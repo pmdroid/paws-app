@@ -11,7 +11,12 @@ function historyEvent(itemId: string, version: number, event: string, at: number
   return { itemId, version, event, at, fromState: "verifying", toState: "verifying" };
 }
 
-type Check = [start: number, finish: number | null, detail?: string];
+type Check = [
+  start: number,
+  finish: number | null,
+  detail?: string,
+  test?: { files?: number; waitMinutes?: number },
+];
 
 function checks(
   db: Db,
@@ -37,9 +42,9 @@ function checks(
     (q) =>
       q.orm.insert(q.t.closeoutStep).values(
         progress.flatMap(({ id }) =>
-          intervals.map(([start, finish, detail], ordinal) => ({
+          intervals.map(([start, finish, detail, selection], ordinal) => ({
             progressId: id,
-            stepId: `check-${ordinal}`,
+            stepId: selection ? "test" : `check-${ordinal}`,
             kind: "command",
             state: finish === null ? "running" : "passed",
             command: "test",
@@ -48,6 +53,11 @@ function checks(
             ordinal,
             startedAt: turnEndedAt + start * MINUTE,
             finishedAt: finish === null ? null : turnEndedAt + finish * MINUTE,
+            laneWaitMs:
+              selection?.waitMinutes === undefined ? null : selection.waitMinutes * MINUTE,
+            testSelection: selection
+              ? { mode: "full", reasons: [], selected: 0, base: "base", files: selection.files }
+              : null,
           })),
         ),
       ),
@@ -78,7 +88,8 @@ async function accepted(
 
 async function latencyAlerts(db: Db, now = NOW) {
   return (await readAlerts(db, now)).filter(
-    ({ id }) => id === "closeout_slow" || id === "closeout_open_long",
+    ({ id }) =>
+      id === "closeout_slow" || id === "closeout_open_long" || id === "closeout_tests_slow",
   );
 }
 
@@ -141,7 +152,7 @@ describeSharedPglite((store) => {
     const db = store();
     await accepted(db, 50, 1, NOW - 7 * HOUR);
     await accepted(db, 10, 22, NOW - MINUTE, [
-      [2, 12],
+      [2, 12, undefined, { waitMinutes: 2 }],
       [2, 12],
       [13, 16, "passed in the agent's turn at an earlier time"],
       [17, 17, "carried from old head"],
@@ -149,6 +160,67 @@ describeSharedPglite((store) => {
     ]);
     expect((await latencyAlerts(db))[0]?.detail).toContain(
       "p50 22.0 min (overhead 12.0 min, checks 10.0 min)",
+    );
+  });
+
+  test.each([
+    [10, 200, 3, 30, false],
+    [10, 10, 6, 30, false],
+    [10, 10, 7, 30, true],
+    [10, 10, 7, 29, false],
+    [9, 10, 7, 30, false],
+  ] as const)(
+    "%i runner test steps with %i files at %i s/file against %i baseline steps",
+    async (count, files, seconds, baselineCount, warns) => {
+      const db = store();
+      const testRuns = (prefix: string, runs: number, at: number, check: Check) =>
+        checks(
+          db,
+          Array.from({ length: runs }, (_, i) => `${prefix}-${i}`),
+          at,
+          null,
+          [check],
+        );
+      await testRuns("baseline", baselineCount, NOW - 7 * HOUR, [0, 0.5, undefined, { files: 10 }]);
+      await testRuns("older-runner", 10, NOW - 7 * HOUR, [0, 0.5, undefined, {}]);
+      await testRuns("empty", 10, NOW - 7 * HOUR, [0, 0.5, undefined, { files: 0 }]);
+      await testRuns("current", count, NOW - HOUR, [
+        0,
+        (files * seconds) / 60,
+        undefined,
+        { files },
+      ]);
+      expect(await latencyAlerts(db)).toEqual(
+        warns
+          ? [
+              expect.objectContaining({
+                id: "closeout_tests_slow",
+                severity: "warning",
+                count,
+                detail:
+                  "Test runs took a median of 7.0 s per file over 10 runs (10 files on median); the preceding 7 days: 3.0 s per file.",
+              }),
+            ]
+          : [],
+      );
+    },
+  );
+
+  test("a ten-minute lane wait contributes to overhead and leaves two minutes of test time", async () => {
+    const db = store();
+    await accepted(db, 50, 1.5, NOW - 7 * HOUR, [[1, 1.5, undefined, { files: 10 }]]);
+    await accepted(db, 10, 12, NOW - MINUTE, [[0, 2, undefined, { files: 10, waitMinutes: 10 }]]);
+    const alerts = await latencyAlerts(db);
+    expect(alerts).toEqual([
+      expect.objectContaining({ id: "closeout_slow", severity: "warning" }),
+      expect.objectContaining({ id: "closeout_tests_slow", severity: "warning" }),
+    ]);
+    expect(alerts[0]?.detail).toContain("p50 12.0 min (overhead 10.0 min, checks 2.0 min)");
+    expect(alerts[0]?.detail).toContain(
+      "The median test run in the last 6 hours covered 10 files.",
+    );
+    expect(alerts[1]?.detail).toBe(
+      "Test runs took a median of 12.0 s per file over 10 runs (10 files on median); the preceding 7 days: 3.0 s per file.",
     );
   });
 

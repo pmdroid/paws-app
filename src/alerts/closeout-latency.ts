@@ -1,4 +1,4 @@
-import type { Db } from "../db";
+import { closeoutTestTimingsSteps, type Db } from "../db";
 import { readCloseoutLatency } from "../metrics";
 import type { Alert } from "./alerts";
 
@@ -17,14 +17,39 @@ function medianDetail(latency: Awaited<ReturnType<typeof readCloseoutLatency>>):
 
 export async function closeoutLatencyAlerts(db: Db, now: number): Promise<Alert[]> {
   const from = now - 6 * HOUR;
+  const baselineFrom = from - 7 * 24 * HOUR;
   const current = await readCloseoutLatency(db, { from, to: now, now });
+  const testTimings = await db.run((q) =>
+    closeoutTestTimingsSteps(q, { from: baselineFrom, split: from, to: now }),
+  );
+  const currentTests = testTimings.find((timing) => timing.current);
+  const baselineTests = testTimings.find((timing) => !timing.current);
+  const testsSlow =
+    currentTests &&
+    currentTests.count >= 10 &&
+    baselineTests &&
+    baselineTests.count >= 30 &&
+    currentTests.medianSecondsPerFile > 2 * baselineTests.medianSecondsPerFile;
   const longOpen = current.open.filter(({ ageMs, executing }) => ageMs > 20 * MINUTE && !executing);
   const hasLongOpen = longOpen.length >= 3;
   const median = current.overheadP50Ms ?? 0;
   const slow = current.count >= 10 && median > 5 * MINUTE;
-  if (!slow && !hasLongOpen) return [];
+  const alerts: Alert[] = [];
+  if (testsSlow) {
+    alerts.push({
+      id: "closeout_tests_slow",
+      severity: "warning",
+      title: "Closeout tests are slow per file",
+      detail:
+        `Test runs took a median of ${currentTests.medianSecondsPerFile.toFixed(1)} s per file over ${currentTests.count} runs (${currentTests.medianFiles} files on median); ` +
+        `the preceding 7 days: ${baselineTests.medianSecondsPerFile.toFixed(1)} s per file.`,
+      since: from,
+      count: currentTests.count,
+    });
+  }
+  if (!slow && !hasLongOpen) return alerts;
 
-  const baseline = await readCloseoutLatency(db, { from: from - 7 * 24 * HOUR, to: from, now });
+  const baseline = await readCloseoutLatency(db, { from: baselineFrom, to: from, now });
   const critical = slow && median > 15 * MINUTE;
   const warning =
     slow &&
@@ -34,13 +59,14 @@ export async function closeoutLatencyAlerts(db: Db, now: number): Promise<Alert[
   const detail =
     `Last 6 hours had ${current.count} accepted episodes with p50 ${medianDetail(current)} and p95 ${minutes(current.p95Ms)}. ` +
     `The preceding 7 days had ${baseline.count} accepted episodes with p50 ${medianDetail(baseline)}.`;
-  const alerts: Alert[] = [];
   if (critical || warning) {
-    alerts.push({
+    alerts.unshift({
       id: "closeout_slow",
       severity: critical ? "critical" : "warning",
       title: "Closeout is slow after agent turns",
-      detail,
+      detail: currentTests
+        ? `${detail} The median test run in the last 6 hours covered ${currentTests.medianFiles} files.`
+        : detail,
       since: from,
       count: current.count,
     });

@@ -7,11 +7,16 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
+import {
+  createCloseoutSession,
+  workspacePolicyFiles,
+  type CloseoutSessionEvent,
+} from "../src/closeout-spec";
 import { FakeClock, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  closeoutTestTimingsSteps,
   getCloseoutProgress,
   listWorkItems,
   releaseTestPermit,
@@ -203,11 +208,16 @@ async function runScenario(
           await releaseTestPermit(db, runId, clock.now(), true);
         }
       }
+      const progressEvents: CloseoutSessionEvent[] = [];
       const session = createCloseoutSession(options.worktreePath, {
         policy: async () => workspacePolicyFiles(options.worktreePath),
+        onProgress: (event) => {
+          if (lane && event.type !== "report" && event.id === "test") progressEvents.push(event);
+        },
       });
       const listed = JSON.parse(await session.report()) as { pending: string[] };
       for (const id of listed.pending) await session.run(id);
+      for (const event of progressEvents) await options.closeoutProgress!.record(event);
       const report = await session.report({ probes: true });
       return {
         role: "implementer",
@@ -298,6 +308,18 @@ async function runScenario(
       const step = progress?.steps.find(({ id }) => id === "test");
       expect(step?.state).toBe("passed");
       expect(step?.laneWaitMs).toBe(lane.expected);
+      expect(step?.durationMs).toBeNull();
+      const timings = await db.run((q) =>
+        closeoutTestTimingsSteps(q, { from: 0, split: 0, to: Number.MAX_SAFE_INTEGER }),
+      );
+      expect(timings).toEqual([
+        {
+          current: true,
+          count: 1,
+          medianFiles: 1,
+          medianSecondsPerFile: (step!.finishedAt! - step!.startedAt!) / 1000,
+        },
+      ]);
       expect(progress?.steps.find(({ id }) => id === "lint")?.laneWaitMs).toBeNull();
       expect(progress?.steps.find(({ id }) => id === "test-extra")?.laneWaitMs).toBe(
         lane.finishWhileWaiting ? lane.expected! + 10_000 : lane.expected,
