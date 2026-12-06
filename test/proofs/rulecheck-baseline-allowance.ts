@@ -46,6 +46,7 @@ exit 1
 export default {
   covers: ["src/closeout-spec/run/rulecheck.ts", "src/closeout/run.ts"],
   summary: "An enforce-mode baseline allowance opens a high-risk PR that waits for approval.",
+  publicUrl: "https://paws.example.test",
   files: {
     ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
     ".rulecheck/rules/format.rule.ts": "export {};\n",
