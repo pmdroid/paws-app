@@ -18,10 +18,12 @@ test("a Closeout policy request without an offset is refused as malformed", () =
   });
 });
 
-test("a Closeout policy request with an offset gets a chunk", () => {
-  const chunk = decodePolicyChunk(
-    answerPolicyRequest(policy, { type: "closeout_policy", offset: 0 }),
-  );
-  expect(chunk?.offset).toBe(0);
-  expect(decodePolicyFiles(chunk!.data)).toEqual(policy);
+test.each([true, undefined] as const)("policy transfer with mode requested: %s", (flag) => {
+  const configured = { ...policy, rulecheckMode: "enforce" } as const;
+  const response = answerPolicyRequest(configured, {
+    type: "closeout_policy",
+    offset: 0,
+    includeRulecheckMode: flag,
+  });
+  expect(decodePolicyFiles(decodePolicyChunk(response)!.data)).toEqual(flag ? configured : policy);
 });

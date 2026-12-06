@@ -29,6 +29,7 @@ export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
     linearUsage?: () => Promise<LinearUsage>;
+    readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
     readRepositoryVm?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryVm"];
   } = {},
 ) {
@@ -188,8 +189,14 @@ export async function startDashboardFixture(
         submit: async (input) => (answers.push(input), "answered"),
       }),
     ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
-    ...(options.agentSettings || options.readRepositoryVm
-      ? { agentSettings: { home, readRepositoryVm: options.readRepositoryVm } }
+    ...(options.agentSettings || options.readRepositoryVm || options.readRepositoryConfig
+      ? {
+          agentSettings: {
+            home,
+            readRepositoryConfig: options.readRepositoryConfig,
+            readRepositoryVm: options.readRepositoryVm,
+          },
+        }
       : {}),
   });
   const session = await issueWorkspaceSession(db, {
@@ -211,6 +218,7 @@ export async function startDashboardFixture(
     answers,
     csrfToken: session.session.csrfToken,
     cookie: `${WORKSPACE_COOKIE}=${session.token}`,
+    adminCsrfToken: admin.session.csrfToken,
     adminCookie: `${WORKSPACE_COOKIE}=${admin.token}`,
     sessionToken: session.token,
     fill: (path: string) =>

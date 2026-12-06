@@ -750,6 +750,13 @@
       "when": 1796505100378,
       "tag": "0106_usage_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1796510697742,
+      "tag": "0107_drop_repository_agent_settings",
+      "breakpoints": true
     }
   ]
 }

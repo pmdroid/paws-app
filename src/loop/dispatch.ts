@@ -42,6 +42,7 @@ import {
   AFTER_PULL_REQUEST_THOUGHT,
   activityPosts,
   canReportProgressSteps,
+  CLOSEOUT_KEEPALIVE_PREFIX,
 } from "./activity-policy";
 import { planFiledResponse } from "./plan-proposal";
 import { slackRouted } from "./slack-route";
@@ -151,6 +152,10 @@ export async function deliverLinearOutbox(
     return;
   }
   if (message.op === "activity") {
+    const closeoutKeepalive =
+      payload.kind === "thought" &&
+      payload.ephemeral === true &&
+      message.idempotencyKey.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
     const terminal =
       (payload.kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(message.idempotencyKey)) ||
       (payload.kind === "thought" && AFTER_PULL_REQUEST_THOUGHT.test(message.idempotencyKey));
@@ -158,13 +163,19 @@ export async function deliverLinearOutbox(
       store &&
       !terminal &&
       !(await store.run((q) =>
-        canReportProgressSteps(q, orderingKey ?? "", message.generation ?? 0, message.id),
+        canReportProgressSteps(
+          q,
+          orderingKey ?? "",
+          message.generation ?? 0,
+          message.id,
+          closeoutKeepalive,
+        ),
       ))
     )
       return;
-    if (store && workspaceDetail) {
+    if (store && (workspaceDetail || closeoutKeepalive)) {
       const chosen = await store.run((q) => sessionDelegatorDetailSteps(q, orderingKey ?? ""));
-      const level = isLinearSessionDetail(chosen) ? chosen : workspaceDetail();
+      const level = isLinearSessionDetail(chosen) ? chosen : (workspaceDetail?.() ?? "standard");
       if (!activityPosts(level, String(payload.kind), message.idempotencyKey)) return;
     }
     const held =

@@ -8,7 +8,6 @@ import {
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
   recentAgentModelsSteps,
-  repositoryReviewerProfilesSteps,
   runnerHealthCommandOutstandingSteps,
   runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
@@ -17,13 +16,13 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   type AgentModelSource,
-  type RepositoryAgentSettings,
   type Q,
   type Steps,
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
+import type { RepositoryAgentLimits } from "../repository-config";
 import type { RunnerWork } from "../runner-work";
 import {
   openRouterModel,
@@ -31,7 +30,14 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import { modelMatches, versionedModel, type AgentProfile, type AgentProfiles } from "../config";
+import {
+  modelMatches,
+  versionedModel,
+  workspaceProfileAllowed,
+  type AgentProfile,
+  type AgentProfiles,
+  type AgentSettings,
+} from "../config";
 import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import {
@@ -97,29 +103,54 @@ export function resolveModelFamily(value: string, catalogIds: readonly string[])
   return selected;
 }
 
+export const WORKSPACE_PROFILE_REFUSAL = "not allowed for this workspace";
+
 export function* repositoryProfileSteps(
   q: Q,
-  placement: Pick<RunnerPlacement, "previewSteps">,
+  placement: Pick<RunnerPlacement, "previewSteps"> | undefined,
   itemId: string,
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
-  limits?: RepositoryAgentSettings,
+  limits?: RepositoryAgentLimits,
+  allowed?: AgentSettings["allowed"],
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
   const allowedModels = limits?.allowedModels?.[agent];
-  const modelAllowed = (id: string) =>
+  const workspaceModels = allowed?.models?.[agent];
+  const workspaceAllowsModel = (id: string) =>
+    workspaceProfileAllowed({ agent, model: id }, allowed);
+  const repositoryAllowsModel = (id: string) =>
     !allowedModels || allowedModels.some((selection) => modelMatches(id, selection));
+  const modelAllowed = (id: string) => workspaceAllowsModel(id) && repositoryAllowsModel(id);
   const maxEffort = limits?.maxEffort?.[agent];
+  if (
+    (allowed?.agents && !allowed.agents.includes(agent)) ||
+    (workspaceModels &&
+      !workspaceModels.some(
+        (selection) =>
+          model === null ||
+          selection.toLowerCase() === model.toLowerCase() ||
+          modelMatches(model, selection) ||
+          modelMatches(selection, model),
+      ))
+  )
+    return WORKSPACE_PROFILE_REFUSAL;
   if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
     return "not allowed for this repository";
-  const preview = placement.previewSteps;
+  const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
-    if (model === null && effort === undefined && !allowedModels && maxEffort === undefined)
+    if (
+      model === null &&
+      effort === undefined &&
+      !allowedModels &&
+      !workspaceModels &&
+      maxEffort === undefined
+    )
       return profile;
     if (
       model !== null &&
@@ -127,7 +158,8 @@ export function* repositoryProfileSteps(
       effort === undefined &&
       maxEffort === undefined
     ) {
-      if (!modelAllowed(model)) return "not allowed for this repository";
+      if (!workspaceAllowsModel(model)) return WORKSPACE_PROFILE_REFUSAL;
+      if (!repositoryAllowsModel(model)) return "not allowed for this repository";
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
         : "no usable agent account for the model";
@@ -164,19 +196,28 @@ export function* repositoryProfileSteps(
         runners.set(runner.id, selectedEffort);
       }
     }
-    if (model === null && !allowedModels && maxEffort === undefined)
+    if (model === null && !allowedModels && !workspaceModels && maxEffort === undefined)
       return supported.size ? profile : "the default model has no matching probed effort";
     const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
     const eligible = [...supported.keys()].filter(modelAllowed);
     const selected = model === null ? eligible[0] : resolveModelFamily(model, eligible);
     const concreteModel = selected && supported.has(selected) ? selected : listedModel;
+    if (workspaceModels && (concreteModel === null || !workspaceAllowsModel(concreteModel))) {
+      const workspaceIds = [...listed].filter(workspaceAllowsModel);
+      if (
+        model === null
+          ? workspaceIds.length === 0
+          : !workspaceIds.includes(resolveModelFamily(model, workspaceIds))
+      )
+        return WORKSPACE_PROFILE_REFUSAL;
+    }
     if (
       allowedModels &&
       (concreteModel !== null ? !modelAllowed(concreteModel) : ![...listed].some(modelAllowed))
     )
       return "not allowed for this repository";
     const runners = concreteModel === null ? undefined : supported.get(concreteModel);
-    if (!runners || concreteModel === null)
+    if (!runners || concreteModel === null || !modelAllowed(concreteModel))
       return model === null
         ? "the default model has no matching probed effort"
         : listed.has(concreteModel ?? model)
@@ -309,10 +350,8 @@ export function createRunnerModels(options: {
       if (cached) return cached;
       const defaults = options.defaultProfiles?.();
       const profiles = defaults ? [defaults.implementer, defaults.reviewer] : [];
-      const overrides = yield* repositoryReviewerProfilesSteps(q, workspaceId);
       const models = [
         ...profiles,
-        ...overrides.flatMap(({ reviewer }) => (reviewer ? [reviewer] : [])),
         ...(yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs)),
       ];
       byWorkspace.set(workspaceId, models);

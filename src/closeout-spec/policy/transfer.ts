@@ -22,6 +22,7 @@ const Transfer = z.union([
       )
       .min(1)
       .max(MAX_FILES),
+    rulecheckMode: z.enum(["shadow", "enforce"]).optional(),
     published: z
       .array(
         z.strictObject({
@@ -44,6 +45,7 @@ export function encodePolicyFiles(load: PolicyFilesLoad): string {
     return JSON.stringify({ error: "The Closeout policy is too large to send to the runner" });
   return JSON.stringify({
     digest: load.digest,
+    rulecheckMode: load.rulecheckMode,
     files: [...load.files].map(([path, bytes]) => ({
       path,
       data: Buffer.from(bytes).toString("base64"),
@@ -80,6 +82,7 @@ export function decodePolicyFiles(text: string): PolicyFilesLoad {
     ok: true,
     absent: false,
     digest: parsed.digest,
+    ...(parsed.rulecheckMode ? { rulecheckMode: parsed.rulecheckMode } : {}),
     files,
     ...(published ? { published } : {}),
   };

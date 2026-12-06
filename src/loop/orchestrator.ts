@@ -108,6 +108,7 @@ import { readTurnSummary, transcriptOffset } from "./turn-summary";
 import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
 import {
   AFTER_PULL_REQUEST_RESPONSE,
+  CLOSEOUT_KEEPALIVE_PREFIX,
   canReportProgressSteps as canReportSessionProgressSteps,
   hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps,
 } from "./activity-policy";
@@ -227,6 +228,8 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  workspaceProfileAllowed,
+  type AgentSettings,
   isImplementer,
   resolveBriefTemplate,
   suggestedFindingsMode,
@@ -239,10 +242,15 @@ import {
 import {
   readMirrorRepositoryConfig,
   resolveRepositorySettings,
+  type RepositoryAgentLimits,
   type RepositoryConfig,
   type RepositoryConfigReader,
 } from "../repository-config";
-import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
+import {
+  resolveModelFamily,
+  WORKSPACE_PROFILE_REFUSAL,
+  type AgentModelCatalog,
+} from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
@@ -279,6 +287,9 @@ import {
   reviewRequirements,
   trustedPolicyFiles,
   trustedProbePassIds,
+  trustedRulecheckPass,
+  RULECHECK_REUSED,
+  type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
   trustedKnownMain,
@@ -493,9 +504,7 @@ import {
   afterCommit,
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
-  repositoryAgentSettingsSteps,
   repositoryRuleModesSteps,
-  type RepositoryAgentSettings,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
   applyLinearCommandSteps,
@@ -762,7 +771,13 @@ import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
-import { readRulecheckResult, incompleteReport, listsNoChecks } from "./incomplete-report";
+import {
+  readRulecheckResult,
+  incompleteReport,
+  listsNoChecks,
+  reusableRulecheck,
+  withRulecheck,
+} from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
@@ -829,7 +844,10 @@ import {
 import { deliverLinearOutbox } from "./dispatch";
 import { durableConversation } from "./conversation";
 import {
+  CLOSEOUT_KEEPALIVE_MS,
+  closeoutKeepaliveLine,
   createLinearSessionProgress,
+  runningCloseoutSteps,
   linearSessionProgressSteps,
   type LinearSessionProgress,
 } from "./session-progress";
@@ -1051,7 +1069,8 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-    limits?: RepositoryAgentSettings,
+    limits?: RepositoryAgentLimits,
+    allowed?: AgentSettings["allowed"],
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
@@ -4783,18 +4802,7 @@ export class Orchestrator {
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
     const sessionProgress = await this.sessionProgress(item);
-    const keepAlive = setInterval(() => {
-      if (this.live.get(run.id) !== live) return;
-      const progress = live.progress;
-      void this.postKeepalive(item, `${run.id}:keep:${this.now()}`, function* (q) {
-        return [
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-          `Working on ${item.linearIdentifier}.`,
-        ];
-      }).then((allowed) => (allowed ? this.flush() : undefined));
-    }, KEEPALIVE_MS);
-    keepAlive.unref?.();
+    const stopKeepalive = this.startKeepalive(item, live, sessionProgress, run.id);
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
     let liveText = "";
@@ -5336,7 +5344,7 @@ export class Orchestrator {
     } finally {
       activity.flush();
       clearTimeout(liveTimer);
-      clearInterval(keepAlive);
+      stopKeepalive();
       await this.releaseAskedRun(run.id);
       if (
         this.options.remoteExecution &&
@@ -6064,21 +6072,13 @@ export class Orchestrator {
     let stoppedOnRule: string | undefined;
     const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
     const repoSettings = repository
-      ? await (async () => {
-          const storedMode = await this.store.run(function* (q) {
-            const scope = yield* itemOwnerScopeRowSteps(q, item.id);
-            if (!scope?.workspaceId) return undefined;
-            const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-            return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-          });
-          const file = await this.readRepositoryFile(item.id, repository);
-          return resolveRepositorySettings(file, { ruleMode: storedMode });
-        })()
+      ? await this.repositorySettings(item.id, repository)
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     let carriedProbes: Promise<string[]> | undefined;
+    let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
@@ -6093,7 +6093,13 @@ export class Orchestrator {
                 head,
               ))
             : Promise.resolve([]);
-        checks = probes.then((ids) =>
+        const rulecheck =
+          commit === head && rulecheckScheduled && mirror
+            ? (carriedRulecheck ??= trustedRulecheckPass(mirror.path, fromTurn, base, head).then(
+                (pass) => (pass ? reusableRulecheck(pass.stdout, rulecheckMode) : undefined),
+              ))
+            : Promise.resolve(undefined);
+        checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
           this.runRunnerCloseout(item, deps, {
             worktree,
             base,
@@ -6114,7 +6120,15 @@ export class Orchestrator {
               commit === head && allowFromCi
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
                 : [],
-            carried: commit === head ? [...carried.map((entry) => entry.id), ...ids] : [],
+            carried:
+              commit === head
+                ? [
+                    ...carried.map((entry) => entry.id),
+                    ...ids,
+                    ...(reused ? [RULECHECK_REUSED] : []),
+                  ]
+                : [],
+            ...(reused ? { rulecheck: reused } : {}),
             ...(commit === head && since ? { since } : {}),
           }),
         );
@@ -6190,7 +6204,18 @@ export class Orchestrator {
     const publishing = this.closeoutEvidence()?.objects?.()
       ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
       : null;
-    const progress = publishing ?? recorded;
+    const recordedProgress = publishing ?? recorded;
+    const progress = {
+      ...recordedProgress,
+      step: async (...args: Parameters<typeof recorded.step>) => {
+        await recordedProgress.step(...args);
+        await live?.refreshCloseout?.();
+      },
+      finish: async (...args: Parameters<typeof recorded.finish>) => {
+        await recordedProgress.finish(...args);
+        await live?.refreshCloseout?.();
+      },
+    };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       checkoutExclusions,
@@ -6249,6 +6274,8 @@ export class Orchestrator {
       headSha: head,
     };
     await this.pullCloseoutEvidence(item, true);
+    const stopKeepalive =
+      live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
     try {
       let rulecheck: GateResult["rulecheck"];
       if (rulecheckScheduled && repository) {
@@ -6295,6 +6322,7 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(evaluated);
     } finally {
+      stopKeepalive?.();
       recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
       await publishing?.settled();
@@ -6325,6 +6353,7 @@ export class Orchestrator {
       probeJobId?: number;
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
+      rulecheck?: RulecheckResult;
     },
   ): Promise<string | undefined> {
     const { worktree, head, assertCurrent } = input;
@@ -6389,6 +6418,11 @@ export class Orchestrator {
           await lane.release();
         }
         if (lane.failed !== undefined) throw lane.failed;
+        if (input.rulecheck && result.closeoutReport)
+          result = {
+            ...result,
+            closeoutReport: withRulecheck(result.closeoutReport, input.rulecheck),
+          };
         await assertCurrent();
         const { ref } = await this.itemHead(item);
         const stored = this.storedCandidates();
@@ -10508,7 +10542,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    if (saved?.sources?.implementer === "override" || saved?.sources?.implementer === "repository")
+    const allowed = config.agentSettings?.allowed;
+    if (
+      saved?.sources?.implementer === "override" ||
+      (saved?.sources?.implementer === "repository" &&
+        workspaceProfileAllowed(saved.profiles.implementer, allowed))
+    )
       return saved.profiles.implementer;
     const entry =
       item.state === "queued"
@@ -10522,15 +10561,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       return undefined;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
-    if (entry?.file?.agents)
+    if (entry?.file?.agents || allowed)
       return (yield* this.selectRunProfileSteps(
         q,
         item.id,
         config,
         labels,
-        entry.file,
+        entry?.file,
         undefined,
-        entry.repository ?? undefined,
+        entry?.repository ?? undefined,
       )).profiles.implementer;
     const requested = resolveAgentProfiles(config, labels).implementer;
     const catalogs =
@@ -10898,6 +10937,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : this.readRepositoryFile(item.id, repository);
   }
 
+  private async repositorySettings(
+    itemId: string,
+    repository: RepositoryBinding,
+    file?: RepositoryConfig,
+  ) {
+    const storedMode = await this.store.run(function* (q) {
+      const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+      if (!scope?.workspaceId) return undefined;
+      const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
+      return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
+    });
+    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)), {
+      ruleMode: storedMode,
+    });
+  }
+
   private async repositoryLimits(itemId: string) {
     const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, itemId));
     if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
@@ -10955,56 +11010,68 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
-    const bound = binding ?? (yield* getWorkItemRepositorySteps(q, itemId));
-    const scope = bound && (yield* itemOwnerScopeRowSteps(q, itemId));
-    const savedLimits =
-      bound && scope?.workspaceId
-        ? yield* repositoryAgentSettingsSteps(q, scope.workspaceId, `${bound.owner}/${bound.repo}`)
-        : null;
-    const { agents: limits, agentSources } = resolveRepositorySettings(repository, {
-      agents: savedLimits,
-    });
+    const { agents: limits } = resolveRepositorySettings(repository);
+    const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
+    const sources: NonNullable<ProfileSnapshot["sources"]> = {
+      implementer: source,
+      reviewer: source,
+    };
     const thoughts: string[] = [];
-    const override = agentSources.reviewer === "dashboard" ? limits.reviewer : null;
-    if (override) {
-      resolved.reviewer = override;
-      const fallback = readAgentSettings(config).defaults.reviewerFallback;
-      if (fallback) resolved.reviewerFallback = fallback;
-      else delete resolved.reviewerFallback;
-    }
-    const selection = yield* this.resolveProfileModelSteps(
-      q,
-      itemId,
-      withoutLabelProblems(resolved),
-      previous,
-    );
+    const requested = withoutLabelProblems(resolved);
+    const roles = ["implementer", "reviewer"] as const;
+    const matches = (a: AgentProfile, b: AgentProfile) =>
+      a.agent === b.agent && a.model === b.model;
+    const useDefault = (role: ProfileRole) => {
+      requested[role] = defaults[role];
+      sources[role] = "workspace";
+    };
+    const check = (role: ProfileRole, profile: AgentProfile) =>
+      this.options.repositoryProfile?.(q, itemId, role, profile, binding, limits, allowed);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
+    const requests = {
+      implementer: preset ? undefined : repository?.agents?.implementer,
+      reviewer: limits.reviewer,
+    };
     if (!problems) {
-      const requests = {
-        implementer: preset ? undefined : repository?.agents?.implementer,
-        reviewer: agentSources.reviewer === "paws.yaml" ? limits.reviewer : undefined,
-      };
-      for (const role of ["implementer", "reviewer"] as const) {
+      for (const role of roles) {
+        const labelProfile = requested[role];
+        if (preset && (allowed?.agents || allowed?.models?.[labelProfile.agent])) {
+          const validation = check(role, labelProfile);
+          const result = validation ? yield* validation : "no usable agent account";
+          if (typeof result === "string") {
+            useDefault(role);
+            thoughts.push(
+              `Linear preset asks for ${role} ${profileDescription(labelProfile)}; ${result}. Using ${profileDescription(defaults[role])}.`,
+            );
+          } else requested[role] = result;
+        }
         const profile = requests[role];
         if (!profile) continue;
+        const pinned =
+          previous?.sources?.[role] === "repository" ? previous.profiles[role] : undefined;
+        const validation = keepRepository ? undefined : check(role, profile);
         const result = keepRepository
-          ? previous?.sources?.[role] === "repository"
-            ? previous.profiles[role]
-            : undefined
-          : this.options.repositoryProfile
-            ? yield* this.options.repositoryProfile(q, itemId, role, profile, binding, limits)
+          ? pinned && !workspaceProfileAllowed(pinned, allowed)
+            ? WORKSPACE_PROFILE_REFUSAL
+            : pinned
+          : validation
+            ? yield* validation
             : "no usable agent account";
+        if (result === WORKSPACE_PROFILE_REFUSAL) useDefault(role);
         checked[role] = result;
         if (typeof result !== "string") accepted[role] = result;
       }
+      if (allowed && preset && matches(requested.implementer, requested.reviewer))
+        for (const role of roles) useDefault(role);
+    }
+    const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
+    if (!problems) {
       const base = selection.profiles;
-      const matches = (a: AgentProfile, b: AgentProfile) =>
-        a.agent === b.agent && a.model === b.model;
       if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
         if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
           delete accepted.reviewer;
@@ -11014,7 +11081,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             delete accepted.reviewer;
         }
       }
-      for (const role of ["implementer", "reviewer"] as const) {
+      for (const role of roles) {
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
@@ -11023,6 +11090,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               `\`.agents/paws.yaml\` ${role} effort was clamped to ${chosen.effort} for this repository.`,
             );
           selection.profiles[role] = chosen;
+          sources[role] = "repository";
           delete selection.requestedModels?.[role];
         } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
@@ -11038,7 +11106,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const { implementer, reviewer, reviewerFallback } = selection.profiles;
     if (
-      (repository || override) &&
+      (repository || allowed) &&
       reviewerFallback &&
       (reviewerFallback.agent === reviewer.agent ||
         (reviewerFallback.agent === implementer.agent &&
@@ -11049,10 +11117,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     return {
       ...selection,
-      sources: {
-        implementer: accepted.implementer ? "repository" : source,
-        reviewer: override ? "override" : accepted.reviewer ? "repository" : source,
-      },
+      sources,
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
@@ -11180,7 +11245,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.fail(
         item,
         "reviewer_profile_conflict",
-        "The repository reviewer override matches the implementer. Choose a different reviewer in repository settings, then retry.",
+        "The saved repository reviewer matches the implementer. Retry to resolve the reviewer again.",
       );
       return false;
     }
@@ -11291,6 +11356,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.transaction((q) =>
           recordAgentCloseoutSteps(q, runId, item.id, stored, this.now()),
         );
+        await this.refreshCloseout(item.id);
       },
     };
   }
@@ -11346,6 +11412,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.transaction((q) =>
           applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
         );
+        await this.refreshCloseout(item.id);
       },
     };
   }
@@ -11545,6 +11612,72 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.posting ?? Promise.resolve();
   }
 
+  private async refreshCloseout(itemId: string): Promise<void> {
+    await [...this.live.values()].find((live) => live.itemId === itemId)?.refreshCloseout?.();
+  }
+
+  private startKeepalive(
+    item: WorkItemRecord,
+    live: LiveOperation,
+    sessionProgress: LinearSessionProgress | null,
+    key: string,
+  ): () => void {
+    let timer: ReturnType<typeof setInterval>;
+    let active = "";
+    const checkKey = (check: { id: string; attempt: number; startedAt: number } | null) =>
+      check ? JSON.stringify([check.id, check.attempt, check.startedAt]) : "";
+    const schedule = () => {
+      clearInterval(timer);
+      timer = setInterval(
+        () => {
+          if (live.controller.signal.aborted) return;
+          const expected = active;
+          const now = this.now();
+          const progress = live.progress;
+          const postKey = expected
+            ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}:${now}`
+            : `${key}:keep:${now}`;
+          void this.postKeepalive(item, postKey, function* (q) {
+            if (expected) {
+              const check = yield* runningCloseoutSteps(q, item.id);
+              return check &&
+                checkKey(check) === expected &&
+                now - check.startedAt >= CLOSEOUT_KEEPALIVE_MS
+                ? [closeoutKeepaliveLine(check, now)]
+                : [];
+            }
+            return [
+              sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
+              sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
+              `Working on ${item.linearIdentifier}.`,
+            ];
+          })
+            .then((allowed) => (allowed ? this.flush() : undefined))
+            .catch((error: unknown) => journalCaught(error, "orchestrator.keepalive", item.id));
+        },
+        active ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS,
+      );
+      timer.unref?.();
+    };
+    live.refreshCloseout = async () => {
+      if (!live.sessionId) return;
+      const session = (q: Q) => this.sessionProgressSteps(q, item);
+      await this.queuePost(item.id, function* (q) {
+        const next = checkKey(yield* runningCloseoutSteps(q, item.id));
+        if (!live.refreshCloseout || live.controller.signal.aborted || next === active) return;
+        active = next;
+        schedule();
+        const progress = yield* session(q);
+        if (progress) yield* progress.refreshCloseout(q);
+      });
+    };
+    schedule();
+    return () => {
+      clearInterval(timer);
+      delete live.refreshCloseout;
+    };
+  }
+
   /**
    * The ephemeral keepalive. The outbox does not store a line that repeats the session's last
    * thought, so the next line is tried, and the session still hears from Paws in time.
@@ -11565,7 +11698,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     key: string,
     deferredLines: Deferred<readonly (string | null | undefined)[]>,
   ): Steps<boolean> {
-    if (!(yield* this.canReportProgressSteps(q, item.id))) return false;
+    const closeout = key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
+    if (!(yield* this.canReportProgressSteps(q, item.id, false, closeout))) return false;
     const lines = yield* deferredSteps(q, deferredLines);
     const tried = new Set<string>();
     for (const line of lines) {
@@ -11602,8 +11736,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (current === null || current.state === "cancelled") return;
     const sessionId = this.activitySession(current);
     if (sessionId === null || body.trim() === "") return;
+    const closeout =
+      kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
     if (
-      !(yield* this.canReportProgressSteps(q, item.id, key === `${item.id}:repository`)) &&
+      !(yield* this.canReportProgressSteps(
+        q,
+        item.id,
+        key === `${item.id}:repository`,
+        closeout,
+      )) &&
       (kind === "thought" ||
         kind === "action" ||
         (yield* this.hasPublishedPullRequestSteps(q, sessionId))) &&
@@ -11664,6 +11805,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     itemId: string,
     repositorySelection = false,
+    closeoutKeepalive = false,
   ): Steps<boolean> {
     if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
     const item = yield* getWorkItemSteps(q, itemId);
@@ -11677,7 +11819,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return (
       sessionId === null ||
       ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-        !(yield* this.hasPublishedPullRequestSteps(q, sessionId)))
+        (closeoutKeepalive || !(yield* this.hasPublishedPullRequestSteps(q, sessionId))))
     );
   }
 
@@ -13802,6 +13944,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     requested: AgentProfiles,
     saved?: ProfileSnapshot,
+    allowed?: AgentSettings["allowed"],
   ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
     if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
@@ -13812,7 +13955,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
       const profile = requested[role];
       if (!profile) continue;
-      const resolved = resolveProfileModel(profile, catalogs, role, saved);
+      const resolved = resolveProfileModel(profile, catalogs, role, saved, allowed);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
         requestedModels[role] = profile.model;
@@ -13880,7 +14023,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
       const selection: ProfileSelection & Pick<ProfileSnapshot, "sources"> =
-        saved.repositoryConfig || this.options.readRepositoryConfig
+        saved.repositoryConfig || this.options.readRepositoryConfig || config.agentSettings?.allowed
           ? await this.selectRunProfiles(
               run.itemId,
               config,
@@ -14169,14 +14312,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     if (input.role !== "implementer") return runtimes;
-    const config =
-      input.readOnly || !this.options.readRepositoryConfig
-        ? undefined
-        : await this.readRepositoryFile(item.id, repository);
-    const refusals = config?.limits?.stop_hook_refusals;
-    const unavailable = config?.limits?.closeout_unavailable;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
+    const file =
+      !input.readOnly && this.options.readRepositoryConfig
+        ? await this.readRepositoryFile(item.id, repository)
+        : undefined;
+    const refusals = file?.limits?.stop_hook_refusals;
+    const unavailable = file?.limits?.closeout_unavailable;
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
@@ -14215,7 +14358,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(refusals !== undefined || unavailable !== undefined
         ? { closeoutStopLimits: { refusals, unavailable } }
         : {}),
-      ...(working && config?.closeout?.check_results === "notify"
+      ...(working && file?.closeout?.check_results === "notify"
         ? { closeoutCheckResults: "notify" }
         : {}),
       ...(hostTools ? { hostTools } : {}),
@@ -14253,10 +14396,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           }
         : {}),
       closeoutPolicy: async () => {
+        const rulecheckMode = working
+          ? (await this.repositorySettings(item.id, repository, file)).ruleMode.value
+          : undefined;
         const load = await trustedPolicyFiles(repo);
         return load.ok && !load.absent
           ? {
               ...load,
+              ...(rulecheckMode ? { rulecheckMode } : {}),
               published: await this.store.run((q) => publishedEvidenceSteps(q, item.id)),
             }
           : load;
@@ -15179,6 +15326,7 @@ type LiveOperation = {
   generation: number;
   controller: AbortController;
   progress: string | null;
+  refreshCloseout?: () => Promise<void>;
   done: Promise<void>;
   finish(): void;
 };
@@ -15323,13 +15471,19 @@ function resolveProfileModel(
   catalogs: readonly ProfileModelCatalog[],
   role: keyof AgentProfiles,
   snapshot?: ProfileSelection | null,
+  allowed?: AgentSettings["allowed"],
 ): AgentProfile {
   if (profile.model === null) return profile;
   const saved = snapshot?.profiles[role];
-  if (saved?.agent === profile.agent && snapshot?.requestedModels?.[role] === profile.model)
+  if (
+    saved?.agent === profile.agent &&
+    snapshot?.requestedModels?.[role] === profile.model &&
+    workspaceProfileAllowed(saved, allowed)
+  )
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
-  return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
+  const eligible = ids?.filter((model) => workspaceProfileAllowed({ ...profile, model }, allowed));
+  return eligible ? { ...profile, model: resolveModelFamily(profile.model, eligible) } : profile;
 }
 
 function profileDescription(profile: AgentProfile): string {
