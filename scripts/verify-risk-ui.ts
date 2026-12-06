@@ -1,14 +1,9 @@
 import { fixtureProvider, fullStatusFixture, issueResource } from "../src/dashboard/test/fixtures";
-// The Risk card on the issue page from the item detail, and Settings › Merging › High-risk paths
-// against the real settings handler and in-memory settings: edit, save, reload, and the
-// repository file read-only. Light and dark, at 1440 and 390 px.
+// The issue detail's Risk card in light and dark, at 1440 and 390 px.
 // Usage: bun run build:dashboard && bun --no-env-file scripts/verify-risk-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { highRiskPaths, loadSettings, readMergeSettings, useMemorySettings } from "../src/config";
-import { handleMergeSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 import type { IssueDetailResponse, StatusItemRisk } from "../src/dashboard/src/contract";
 
@@ -44,7 +39,6 @@ const detail = (id: string): IssueDetailResponse | null =>
     ? { ...issueResource(full, id), risk: RISKS[id] ?? null }
     : null;
 
-const configPath = join(mkdtempSync(join(tmpdir(), "paws-risk-")), "config.toml");
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -54,22 +48,10 @@ const server = Bun.serve({
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     return (
-      (await handleMergeSettingsRequest(request, {
-        configPath,
-        csrfToken: "ui-fixture",
-        repos: ["acme/platform", "acme/web", "acme/docs"],
-        highRiskFile: async (repo) =>
-          repo === "acme/platform"
-            ? { commit: "4b317d5".padEnd(40, "c"), paths: ["infra/**", "deploy/**"] }
-            : repo === "acme/web"
-              ? { commit: "9f1c2aa".padEnd(40, "d"), paths: null }
-              : null,
-      })) ??
       (await handleStatusRequest(request, {
         provider: { ...fixtureProvider(full), issue: detail },
         csrfToken: "ui-fixture",
-      })) ??
-      new Response(null, { status: 404 })
+      })) ?? new Response(null, { status: 404 })
     );
   },
 });
@@ -87,7 +69,6 @@ const fits = (page: import("@playwright/test").Page) =>
 try {
   for (const scheme of ["light", "dark"] as const)
     for (const width of [1440, 390]) {
-      useMemorySettings(configPath, '[merge]\norder = "queue"\nmain_moved = "closeout"\n');
       const page = await browser.newPage({ viewport: { width, height: 1000 } });
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
@@ -112,31 +93,6 @@ try {
       await card.scrollIntoViewIfNeeded();
       await card.screenshot({ path: join(directory, `risk-normal-${scheme}-${width}.png`) });
 
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
-      await expect(page.getByRole("heading", { name: "High-risk paths" })).toBeVisible();
-      const platform = page.locator(".settings-project", {
-        has: page.getByRole("heading", { name: "acme/platform" }),
-      });
-      await expect(platform.locator("code", { hasText: "infra/**" })).toBeVisible();
-      await expect(platform.locator("textarea")).toHaveValue("");
-      await platform.getByLabel("Paws settings").fill("src/auth/**\n.github/workflows/**\n");
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.getByText("Merging settings saved.")).toBeVisible();
-      expect(highRiskPaths(readMergeSettings(loadSettings(configPath)), "acme/platform")).toEqual([
-        "src/auth/**",
-        ".github/workflows/**",
-      ]);
-      await page.reload();
-      await expect(platform.locator("textarea")).toHaveValue("src/auth/**\n.github/workflows/**");
-      await expect(platform).toContainText("Read-only, from origin/main at 4b317d5.");
-      await expect(page.getByText("No file on origin/main at 9f1c2aa.")).toBeVisible();
-      await expect(page.getByText("Paws has no copy of this repository yet.")).toBeVisible();
-      await fits(page);
-      await page.evaluate(() => scrollTo(0, 0));
-      await page.screenshot({
-        path: join(directory, `high-risk-paths-${scheme}-${width}.png`),
-        fullPage: true,
-      });
       await page.close();
     }
   expect(errors).toEqual([]);

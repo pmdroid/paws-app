@@ -472,13 +472,6 @@ export async function probeWorkspaceAuthorization(
     );
     const mergingBody = JSON.stringify({
       default: { order: "queue", mainMoved: "ci" },
-      repositories: {
-        "fixture/allowed": {
-          packages: ["apps/*"],
-          reviewApps: ["review-app"],
-          suggestedFindings: true,
-        },
-      },
       projects: { project: { lane: "repository" } },
     });
     const saveMerging = (session: typeof owner) =>
@@ -495,11 +488,11 @@ export async function probeWorkspaceAuthorization(
     const adminMerging = await saveMerging(admin);
     const mergingRead = await fetch(`${origin}/api/settings/merging`, { headers: headers(admin) });
     observe(
-      "only an authenticated workspace admin can save merging repository and project settings",
+      "only an authenticated workspace admin can save workspace merge policy and project lanes",
       memberMerging.status === 403 &&
         adminMerging.status === 200 &&
-        JSON.stringify(((await mergingRead.json()) as { repositories: unknown }).repositories) ===
-          JSON.stringify(JSON.parse(mergingBody).repositories),
+        JSON.stringify(((await mergingRead.json()) as { projects: unknown }).projects) ===
+          JSON.stringify(JSON.parse(mergingBody).projects),
       { member: memberMerging.status, admin: adminMerging.status },
     );
     const memberRead = await fetch(`${origin}/api/workspaces/repositories`, {

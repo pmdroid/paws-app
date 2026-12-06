@@ -30,7 +30,6 @@ const WRITER_SECTIONS = [
   "agents.presets.fast.reviewer",
   "merge",
   "merge.projects.abc",
-  `merge.repositories.${PROJECT}`,
   "queue",
   "time_limits",
   `checkout.projects.${PROJECT}`,

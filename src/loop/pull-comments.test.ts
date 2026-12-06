@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { StoredReviewFinding } from "../closeout";
-import { DEFAULT_IGNORED_COMMENT_BOTS } from "../config";
+import { resolveRepositoryMergeSettings } from "../repository-config";
 import { JOB_KIND, type WorkItemState } from "../core";
 import {
   beginImplementRun,
@@ -96,7 +96,7 @@ const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
   ignoredComments: (repository) => ({
-    bots: DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
+    bots: resolveRepositoryMergeSettings(undefined).ignoreCommentBots,
     markers:
       repository === "acme/one"
         ? ["<!-- add-pr-comment:todo-count -->", "<!-- deploy-security-proof -->"]

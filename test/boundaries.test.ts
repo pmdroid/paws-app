@@ -534,7 +534,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "vm-hosts": ["db", "journal", "webhook-body", "workspace"],
   costs: ["db", "runner-protocol", "workspace"],
   "vm-provider-checks": ["config", "db", "journal", "provisioning"],
-  "repository-config": ["closeout-spec", "config"],
+  "repository-config": ["closeout-spec", "config", "core"],
   "review-score": ["db"],
   alerts: ["core", "dashboard-links", "db", "metrics", "runner-protocol", "slack", "telemetry"],
 };

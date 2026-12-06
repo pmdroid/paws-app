@@ -1,4 +1,4 @@
-import { DEFAULT_IGNORED_COMMENT_BOTS } from "../config";
+import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 

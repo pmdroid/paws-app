@@ -143,7 +143,6 @@ export {
   createItemCheckout,
   ensureBareMirror,
   ensureCandidateRef,
-  mirrorFiles,
   removeCandidateRef,
   removeWorktree,
   resolveStartRef,

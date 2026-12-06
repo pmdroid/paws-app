@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useMemorySettings } from "../src/config";
+import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { handleMergeSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 
@@ -26,10 +27,10 @@ held.held = {
   files: ["src/dashboard/src/live/provider.ts"],
 };
 const home = mkdtempSync(join(tmpdir(), "paws-hot-files-"));
-const settings = useMemorySettings(
-  home,
-  `[merge]\norder = "queue"\nmain_moved = "ci"\n\n[merge.repositories."acme/platform"]\npackages = []\nparallel_files = ["src/dashboard/src/server/handler.ts"]\n`,
-);
+const settings = useMemorySettings(home, '[merge]\norder = "queue"\nmain_moved = "ci"\n');
+const repositoryConfig = createFakeRepositoryConfigReader({
+  "acme/platform": "version: 1\nmerge:\n  parallel_files: [src/dashboard/src/server/handler.ts]\n",
+});
 /** Keys of each PUT /api/settings/merging body the page sent. */
 const saves: string[][] = [];
 const server = Bun.serve({
@@ -51,6 +52,7 @@ const server = Bun.serve({
       (await handleMergeSettingsRequest(request, {
         home,
         csrfToken: "ui-fixture",
+        readRepositoryConfig: repositoryConfig.read,
         hotFiles: async () => [
           {
             repository: "acme/platform",
