@@ -173,6 +173,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-rulecheck
+      - run: rulecheck test --strict-fixtures
+      - run: rulecheck check --baseline .rulecheck/baseline.json --strict-baseline
       - run: bun run lint
       - run: bun run fmt:check
       - run: bun run typecheck

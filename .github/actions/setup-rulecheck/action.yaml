@@ -1,0 +1,43 @@
+name: Set up Rulecheck
+description: Install the pinned Rulecheck release for Linux x86_64.
+inputs:
+  version:
+    description: Rulecheck release version without the rust-v prefix.
+    default: "0.2.1"
+  sha256:
+    description: SHA-256 of the Linux x86_64 release archive.
+    default: "1d25cbe1ff1b0122ee59848367a053452e7c72aa0a7aa256fb7270006778eb30"
+runs:
+  using: composite
+  steps:
+    - name: Check the mise pin
+      shell: bash
+      env:
+        RULECHECK_VERSION: ${{ inputs.version }}
+      run: |
+        python3 -I -B - <<'PY'
+        import os
+        import tomllib
+
+        with open("mise.toml", "rb") as config:
+            pin = tomllib.load(config).get("tools", {}).get("github:pmdroid/rulecheck")
+        expected = "rust-v" + os.environ["RULECHECK_VERSION"]
+        if pin != expected:
+            raise SystemExit(f"mise.toml pins Rulecheck to {pin!r}, expected {expected!r}")
+        PY
+
+    - name: Download and verify Rulecheck
+      shell: bash
+      env:
+        RULECHECK_VERSION: ${{ inputs.version }}
+        RULECHECK_SHA256: ${{ inputs.sha256 }}
+      run: |
+        install_dir=$(mktemp -d "$RUNNER_TEMP/rulecheck.XXXXXX")
+        release="rulecheck-${RULECHECK_VERSION}-x86_64-unknown-linux-gnu"
+        archive="$install_dir/$release.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/pmdroid/rulecheck/releases/download/rust-v${RULECHECK_VERSION}/$release.tar.gz" \
+          --output "$archive"
+        printf '%s  %s\n' "$RULECHECK_SHA256" "$archive" | sha256sum --check --strict
+        tar -xzf "$archive" -C "$install_dir"
+        printf '%s\n' "$install_dir/$release/bin" >> "$GITHUB_PATH"

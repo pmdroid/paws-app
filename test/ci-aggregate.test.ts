@@ -36,6 +36,8 @@ test("the tooling checks run in a parallel job instead of after every test shard
   expect(checks.needs).toBeUndefined();
   expect(checks.steps.map((step) => step.run).filter(Boolean)).toEqual([
     "bun install --frozen-lockfile",
+    "rulecheck test --strict-fixtures",
+    "rulecheck check --baseline .rulecheck/baseline.json --strict-baseline",
     "bun run lint",
     "bun run fmt:check",
     "bun run typecheck",
