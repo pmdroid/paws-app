@@ -38,7 +38,7 @@ items:
             cwd: input.worktree,
           },
         ]
-      : [{ type: "run_closeout", id: "first" }, { type: "end" }],
+      : [{ type: "run_check", id: "first" }, { type: "end" }],
   async run(proof) {
     await proof.delegate();
     await proof.waitFor(

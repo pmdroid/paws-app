@@ -80,7 +80,7 @@ items:
     ["implement", "fix"].includes(input.purpose)
       ? input.prompt.includes(FAILURE)
         ? [
-            { type: "get_closeout" },
+            { type: "list_checks" },
             ...commit(input.worktree, "shelf a: 12\nshelf b: 7\n", "Count shelf b"),
           ]
         : commit(input.worktree, "shelf a: 12\n", "Count widgets per shelf")
@@ -119,7 +119,7 @@ items:
     };
     const listed = report.required?.find((entry) => entry.id === "independent-review")?.findings;
     proof.expect(
-      "get_closeout lists the finding with its text and location",
+      "list_checks lists the finding with its text and location",
       listed?.some((line) => line.includes(FAILURE) && line.includes("widgets.txt:1")) === true,
       report.required?.map((entry) => ({ id: entry.id, findings: entry.findings })) ?? null,
     );

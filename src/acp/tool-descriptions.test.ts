@@ -44,12 +44,6 @@ const descriptions = {
   },
 };
 
-const expected = {
-  ...descriptions,
-  get_closeout: descriptions.list_checks,
-  run_closeout: descriptions.run_check,
-};
-
 function described(tool: Tool): Record<string, string> {
   const texts: Record<string, string> = { description: tool.description };
   const walk = (properties: Record<string, Schema> | undefined, prefix: string) => {
@@ -63,9 +57,9 @@ function described(tool: Tool): Record<string, string> {
 }
 
 const notified = {
-  ...expected,
+  ...descriptions,
   ...Object.fromEntries(
-    (["list_checks", "get_closeout"] as const).map((name) => [
+    (["list_checks"] as const).map((name) => [
       name,
       {
         description: descriptions.list_checks.description.replace(
@@ -76,7 +70,7 @@ const notified = {
     ]),
   ),
   ...Object.fromEntries(
-    (["run_check", "run_closeout"] as const).map((name) => [
+    (["run_check"] as const).map((name) => [
       name,
       {
         ...descriptions.run_check,
@@ -88,7 +82,7 @@ const notified = {
 };
 
 test.each([
-  ["polling", {}, expected],
+  ["polling", {}, descriptions],
   ["notify", { PAWS_CLOSEOUT_CHECK_RESULTS: "notify" }, notified],
 ] as const)("the built-in tools list their %s descriptions", async (_mode, env, want) => {
   const child = Bun.spawn(["bun", join(import.meta.dir, "ask-team-mcp.ts")], {
@@ -96,7 +90,7 @@ test.each([
       ...process.env,
       ...env,
       PAWS_ASK_TEAM_SOCKET: "/nonexistent.sock",
-      PAWS_HOST_TOOLS: Object.keys(expected).join(","),
+      PAWS_HOST_TOOLS: [...Object.keys(descriptions), "get_closeout", "run_closeout"].join(","),
     },
     stdin: "pipe",
     stdout: "pipe",
@@ -113,14 +107,6 @@ test.each([
       text += decoder.decode(value);
     }
     const tools = (JSON.parse(text) as { result: { tools: Tool[] } }).result.tools;
-    for (const [name, alias] of [
-      ["list_checks", "get_closeout"],
-      ["run_check", "run_closeout"],
-    ]) {
-      expect(tools.find((tool) => tool.name === alias)?.inputSchema).toEqual(
-        tools.find((tool) => tool.name === name)?.inputSchema,
-      );
-    }
     expect(Object.fromEntries(tools.map((tool) => [tool.name, described(tool)]))).toEqual(want);
   } finally {
     child.kill();

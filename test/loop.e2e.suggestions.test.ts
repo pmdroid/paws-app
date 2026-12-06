@@ -68,13 +68,13 @@ test("tool calls after the pull request response post no live line", async () =>
   ).toEqual([]);
 }, 120_000);
 
-test("a CI restart hands the below-failOn finding as a suggestion, and get_closeout lists it apart from pending", async () => {
+test("a CI restart hands the below-failOn finding as a suggestion, and list_checks lists it apart from pending", async () => {
   const result = await runCiFix({
     failRounds: 1,
     findings: (round) => (round === 1 ? [PRE_EXISTING_P1, SUGGESTED_P2] : [PRE_EXISTING_P1]),
     implement: (run, worktree) => [
       writeOk(worktree, `ok-${run}\n`),
-      ...(run === 2 ? [{ type: "get_closeout" } as const] : []),
+      ...(run === 2 ? [{ type: "list_checks" } as const] : []),
       { type: "end" },
     ],
   });

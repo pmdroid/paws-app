@@ -32,7 +32,7 @@ afterEach(() => {
 
 const TOKEN = `ghp_${"x".repeat(36)}`;
 
-test("the agent's get_closeout, failed run_closeout, fix and passing run_closeout are recorded in order", async () => {
+test("the agent's list_checks, failed run_check, fix and passing run_check are recorded in order", async () => {
   const home = tempHome();
   homes.push(home);
   const workspace = join(home, "workspace");
@@ -83,11 +83,11 @@ if (!text.includes("fixed")) {
   const main = join(workspace, "src", "main.ts");
   const steps: FakeScript["steps"] = [
     { type: "fs_write", path: main, content: "export const state = 'broken';\n" },
-    { type: "get_closeout" },
-    { type: "run_closeout", id: "test" },
+    { type: "list_checks" },
+    { type: "run_check", id: "test" },
     { type: "fs_write", path: main, content: "export const state = 'fixed';\n" },
-    { type: "run_closeout", id: "test" },
-    { type: "get_closeout" },
+    { type: "run_check", id: "test" },
+    { type: "list_checks" },
     { type: "end" },
   ];
   const script = join(home, "script.json");

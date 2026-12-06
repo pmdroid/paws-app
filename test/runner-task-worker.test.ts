@@ -154,8 +154,8 @@ for (const purpose of ["answer", "artifact"] as const) {
           "ask_team",
           "update_plan",
           "post_update",
+
           "list_checks",
-          "get_closeout",
         ]);
         expect(existsSync(join(worktree, "note.txt"))).toBe(false);
         expect(existsSync(join(worktree, "report.txt"))).toBe(false);
@@ -169,9 +169,7 @@ for (const purpose of ["answer", "artifact"] as const) {
           "publish_artifact",
           "post_update",
           "list_checks",
-          "get_closeout",
           "run_check",
-          "run_closeout",
         ]);
         expect(readFileSync(join(worktree, "note.txt"), "utf8")).toBe("private");
         expect(readFileSync(join(worktree, "report.txt"), "utf8")).toBe("artifact");
