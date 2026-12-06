@@ -329,7 +329,7 @@ function profileFields(
     .join("")}</select></div>${
     profile
       ? `
-    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
+    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}</div>
     <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
       : ""
   }</div>`;
