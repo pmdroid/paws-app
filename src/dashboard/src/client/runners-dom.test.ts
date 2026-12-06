@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { waitFor } from "../../../../test/wait-for";
 import { createRunners, type MemberVm, type Runner } from "./runners";
 import { unmountReactRoots } from "./react-roots";
 import type { IssueVmRow } from "./issue-vms";
@@ -117,6 +118,49 @@ test("the Agents block lists agents and versions without sign-in or usage", asyn
   expect(requests.some((request) => String(request.init?.body ?? "").includes("sharing"))).toBe(
     false,
   );
+});
+
+test("Packages shows repository requests and install states without editing", async () => {
+  asAdmin();
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = new URL(String(url), ORIGIN).pathname;
+    if (path === "/api/vm-hosts") return Response.json({ hosts: [] });
+    if (path !== "/api/settings/runner-packages") return fallback(url as string, init);
+    requests.push({ url: path, init });
+    return Response.json({
+      runnerId: RUNNER,
+      packages: ["manual-only"],
+      requested: [
+        { name: "git", repositories: ["acme/app"] },
+        { name: "libpq-dev", repositories: ["acme/app"] },
+        { name: "jq", repositories: ["acme/app", "acme/tools"] },
+      ],
+      states: [
+        { name: "git", state: "installed", version: "2.43", error: null },
+        { name: "libpq-dev", state: "failed", version: null, error: "Unavailable" },
+      ],
+      errors: [],
+    });
+  }) as unknown as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
+  createRunners().mount(root, ORIGIN, "live", RUNNER);
+  const section = await waitFor(() =>
+    root.querySelector(`section[aria-labelledby="runner-${RUNNER}-packages"]`),
+  );
+  expect(section.querySelector("h3")?.textContent).toBe("Packages");
+  expect([...section.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+    "gitInstalled 2.43 · acme/app",
+    "libpq-devFailed: Unavailable · acme/app",
+    "jqWaiting · acme/app, acme/tools",
+  ]);
+  expect(section.querySelector("form, input, button")).toBeNull();
+  expect(
+    requests
+      .filter(({ url }) => url === "/api/settings/runner-packages")
+      .map(({ init }) => init?.method ?? "GET"),
+  ).toEqual(["GET"]);
 });
 
 test("Add a runner shows the server's refusal instead of a command", async () => {

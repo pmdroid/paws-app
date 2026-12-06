@@ -539,26 +539,16 @@ async function verifyRunnerPackages() {
   for (const width of [1440, 390]) {
     const page = await open(width, f.adminCookie);
     await mockRunners(page);
-    const initial = ["git", "libpq-dev", "unzip"];
-    let packages = initial;
-    const writes: unknown[] = [];
-    const reads: string[] = [];
-    const csrfHeaders: (string | undefined)[] = [];
-    await page.route(packageApi, async (route) => {
+    let empty = false;
+    const calls: { method: string; runnerId: string | null }[] = [];
+    await page.route(packageApi, (route) => {
       const request = route.request();
       const runnerId = new URL(request.url()).searchParams.get("runner");
-      if (request.method() === "PUT") {
-        csrfHeaders.push(request.headers()["x-paws-csrf"]);
-        const body = request.postDataJSON() as { packages: string[] };
-        writes.push(body);
-        packages = body.packages;
-      } else {
-        reads.push(runnerId!);
-      }
-      await route.fulfill({
+      calls.push({ method: request.method(), runnerId });
+      return route.fulfill({
         json: {
           runnerId,
-          packages,
+          packages: ["unzip"],
           states: [
             { name: "git", state: "installed", version: "2.43", error: null },
             {
@@ -568,63 +558,44 @@ async function verifyRunnerPackages() {
               error: "Package source unavailable",
             },
           ],
-          requested: [
-            { name: "jq", repositories: ["acme/app", "acme/tools"] },
-            { name: "git", repositories: ["acme/app"] },
-          ],
-          errors: [],
+          requested: empty
+            ? []
+            : [
+                { name: "jq", repositories: ["acme/app", "acme/tools"] },
+                { name: "git", repositories: ["acme/app"] },
+                { name: "libpq-dev", repositories: ["acme/tools"] },
+              ],
+          errors: [{ repository: "acme/private", error: "Repository could not be read" }],
         },
       });
     });
     await page.goto(detail(personal.id));
-    const block = page.getByRole("region", { name: "System packages" });
-    const input = block.getByRole("textbox", { name: "Package name" });
-    const add = block.getByRole("button", { name: "Add package", exact: true });
-    const requested = block.getByRole("button", { name: "Add jq", exact: true });
-    await expect(block.getByText("Installed 2.43", { exact: true })).toBeVisible();
-    await expect(
-      block.getByText("Failed: Package source unavailable", { exact: true }),
-    ).toBeVisible();
-    await expect(block.getByText("Waiting", { exact: true })).toBeVisible();
-    await expect(block.getByRole("heading", { name: "Requested by repositories" })).toBeVisible();
-    await expect(block.getByText("acme/app, acme/tools", { exact: true })).toBeVisible();
-    await expect(block.getByRole("button", { name: "Add git", exact: true })).toHaveCount(0);
-    await expect(
-      block.getByText("Packages stay installed after you remove them from this list."),
-    ).toBeVisible();
+    const block = page.getByRole("region", { name: "Packages", exact: true });
+    const rows = block.getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: /^git/ })).toContainText("Installed 2.43 · acme/app");
+    await expect(rows.filter({ hasText: /^libpq-dev/ })).toContainText(
+      "Failed: Package source unavailable · acme/tools",
+    );
+    await expect(rows.filter({ hasText: /^jq/ })).toContainText("Waiting · acme/app, acme/tools");
+    await expect(block.getByText("acme/private · Repository could not be read")).toBeVisible();
+    await expect(block.locator("form, input, button")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await page.screenshot({ path: join(out, `runner-packages-${width}.png`) });
 
-    await input.fill("Invalid/package");
-    await add.click();
-    expect(await input.evaluate((element) => element.validity.valid)).toBe(false);
-    expect(writes).toEqual([]);
-
-    await input.fill("g++");
-    await input.press("Enter");
-    await expect(block.getByRole("button", { name: "Remove g++", exact: true })).toBeEnabled();
-    await expect(input).toHaveValue("");
-    await requested.click();
-    await expect(requested).toHaveCount(0);
-    await expect(block.getByRole("button", { name: "Remove jq", exact: true })).toBeEnabled();
-    await block.getByRole("button", { name: "Remove git", exact: true }).click();
-    await expect(block.getByRole("button", { name: "Remove git", exact: true })).toHaveCount(0);
-    await expect(block.getByRole("button", { name: "Add git", exact: true })).toBeEnabled();
-    const csrf = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
-    expect(csrf).toBeTruthy();
-    expect(csrfHeaders).toEqual([csrf, csrf, csrf]);
-    expect(writes).toEqual([
-      { packages: [...initial, "g++"] },
-      { packages: [...initial, "g++", "jq"] },
-      { packages: ["libpq-dev", "unzip", "g++", "jq"] },
-    ]);
+    empty = true;
+    await page.reload();
+    await expect(block.getByText("No repository asks for packages.")).toBeVisible();
+    await expect(rows).toHaveCount(0);
 
     await page.goto(detail(host.id));
     await expect(page.getByRole("heading", { name: "Execution history" })).toBeVisible();
     await expect(block).toHaveCount(0);
-    expect(reads.length).toBeGreaterThan(0);
-    expect(new Set(reads)).toEqual(new Set([personal.id]));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(
+      calls.every(({ method, runnerId }) => method === "GET" && runnerId === personal.id),
+    ).toBe(true);
 
     const member = await open(width);
     await mockRunners(member);
@@ -635,13 +606,13 @@ async function verifyRunnerPackages() {
     });
     await member.goto(detail(personal.id));
     await expect(member.getByRole("heading", { name: "Execution history" })).toBeVisible();
-    await expect(member.getByRole("region", { name: "System packages" })).toHaveCount(0);
+    await expect(member.getByRole("region", { name: "Packages", exact: true })).toHaveCount(0);
     expect(memberReads).toEqual([]);
     await member.context().close();
     await page.context().close();
   }
   expect(errors).toEqual([]);
-  console.log(`Runner system packages verified at 1440px and 390px. Screenshots: ${out}`);
+  console.log(`Runner repository packages verified at 1440px and 390px. Screenshots: ${out}`);
 }
 
 async function verifyRepositoryRules() {
