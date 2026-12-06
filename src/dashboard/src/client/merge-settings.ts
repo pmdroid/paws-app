@@ -430,7 +430,7 @@ function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
     "Pull request checks",
     tally(ciFixAttempts, "CI fix attempt", "CI fix attempts"),
     false,
-    `<section class="settings-section" id="merge-pull-request-checks">${label}${source ? `<p class="ds-hint">Set by <code>${esc(source.variable)}</code>; <code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p>` : ""}</section>`,
+    `<section class="settings-section" id="merge-pull-request-checks">${label}${source ? `<div class="col"><p class="ds-hint">Set by <code>${esc(source.variable)}</code>; <code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p></div>` : ""}</section>`,
   );
 }
 

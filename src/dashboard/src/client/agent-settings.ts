@@ -250,7 +250,7 @@ export function renderAgentSettings(view: SettingsView): string {
           const hint = variable
             ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
             : "";
-          return `<div class="row"><h3>${LABELS[role]}</h3><p>${esc(summary)}</p>${hint}</div>`;
+          return `<div class="row"><div><h3>${LABELS[role]}</h3><p>${esc(summary)}</p>${hint}</div></div>`;
         },
       ).join(
         "",
