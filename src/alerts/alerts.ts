@@ -725,7 +725,7 @@ function questionAlerts(
   rows: ReturnType<typeof questionAlertFactsSteps> extends Steps<infer T> ? T : never,
 ): Alert[] {
   const groups = Map.groupBy(rows, ({ reason, body }) =>
-    reason === "agent_question" && /get_closeout|Closeout status/i.test(body)
+    reason === "agent_question" && /list_checks|get_closeout|Closeout status/i.test(body)
       ? "closeout_status"
       : reason,
   );

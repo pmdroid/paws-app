@@ -96,7 +96,7 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
         return [write(worktree, "widgets.txt", "12\n"), ...commit(worktree, "widgets.txt")];
       rebased = true;
       focused = input.prompt.includes(
-        "This restart only resolves a merge conflict with main. get_closeout lists only lint, typecheck as pending.",
+        "This restart only resolves a merge conflict with main. list_checks lists only lint, typecheck as pending.",
       );
       if (variant.unreadableCi) context!.github.ci.unreadable = true;
       const extra = variant.extraPath ? [write(worktree, "shelves.txt", "3\n")] : [];
@@ -106,9 +106,9 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
         write(worktree, "widgets.txt", "99\n12\n"),
         ...extra,
         ...commit(worktree, ...files),
-        { type: "get_closeout" },
-        { type: "run_closeout", id: "lint" },
-        { type: "run_closeout", id: "typecheck" },
+        { type: "list_checks" },
+        { type: "run_check", id: "lint" },
+        { type: "run_check", id: "typecheck" },
         ...(variant.commitAfterChecks
           ? [write(worktree, "widgets.txt", "99\n13\n"), ...commit(worktree, "widgets.txt")]
           : []),

@@ -18,18 +18,20 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("implement prompts tell the agent to call get_closeout", () => {
+test("implement prompts tell the agent to call list_checks", () => {
   const text = closeoutPrompt();
-  expect(text).toContain("get_closeout");
-  expect(text).toContain("run_closeout");
+  expect(text).toContain("list_checks");
+  expect(text).toContain("run_check");
+  expect(text).not.toContain("get_closeout");
+  expect(text).not.toContain("run_closeout");
   expect(text).toContain("pending");
   expect(text).toContain(
-    "When get_closeout shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
+    "When list_checks shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
   );
   expect(implementPrompt({ identifier: "ENG-1", title: "Add the tool" })).toContain(text);
 });
 
-test("get_closeout reports path matches and run_closeout runs the pending id", async () => {
+test("list_checks reports path matches and run_check runs the pending id", async () => {
   const root = initRepo();
   writePolicy(root, [
     'specVersion: "0.1"',

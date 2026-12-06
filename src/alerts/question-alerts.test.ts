@@ -61,14 +61,17 @@ describeSharedPglite((db) => {
     expect(await warnings()).toEqual([]);
   });
 
-  test("Closeout status questions form their own burst", async () => {
-    await question(1, "agent_question", "Restore Closeout status");
-    await question(2, "agent_question", "Closeout status unavailable");
-    await question(3, "agent_question", "Which branch should I use?");
-    expect(await warnings()).toEqual([]);
-    await question(4, "agent_question", "get_closeout failed");
-    expect((await warnings()).map(({ id }) => id)).toEqual(["question_burst:closeout_status"]);
-  });
+  test.each(["list_checks", "get_closeout"])(
+    "Closeout status questions about %s form their own burst",
+    async (tool) => {
+      await question(1, "agent_question", "Restore Closeout status");
+      await question(2, "agent_question", "Closeout status unavailable");
+      await question(3, "agent_question", "Which branch should I use?");
+      expect(await warnings()).toEqual([]);
+      await question(4, "agent_question", `${tool} failed`);
+      expect((await warnings()).map(({ id }) => id)).toEqual(["question_burst:closeout_status"]);
+    },
+  );
 
   test("one open out-of-memory question warns immediately", async () => {
     await question(1, "out_of_memory", "Infrastructure fault");

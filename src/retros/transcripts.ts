@@ -24,8 +24,8 @@ type RetroTranscriptSummary = {
   failedTools: number;
   topFailedTools: { title: string; count: number; excerpt: string }[];
   blockedWaits: number;
-  runCloseoutCalls: number;
-  getCloseoutCalls: number;
+  runCheckCalls: number;
+  listChecksCalls: number;
   lastMessages: { at: number | null; before: "question" | "failure"; text: string }[];
 };
 
@@ -175,8 +175,8 @@ function summarizeRetroTranscript(
       })),
     blockedWaits: failed.filter((tool) => /\b(sleep|pgrep)\b/.test(`${tool.title}\n${tool.input}`))
       .length,
-    runCloseoutCalls: titled(/run_closeout/),
-    getCloseoutCalls: titled(/get_closeout/),
+    runCheckCalls: titled(/run_check|run_closeout/),
+    listChecksCalls: titled(/list_checks|get_closeout/),
     lastMessages,
   };
 }
@@ -259,7 +259,7 @@ function transcriptSummaryBlock(entry: RetroTranscriptEntry): string {
     .join(", ");
   return [
     `### run:${entry.runId}${entry.generation === null ? "" : `#${entry.generation}`} ${entry.identifier} ${entry.kind} ${s.agent} ${s.model ?? "unknown model"} ${iso(s.firstEventAt)} to ${iso(s.lastEventAt)}`,
-    `turns ${s.turns} (${reasons || "no stop reason"}); tool calls ${s.toolCalls}; failed ${s.failedTools}; blocked waits ${s.blockedWaits}; run_closeout ${s.runCloseoutCalls}; get_closeout ${s.getCloseoutCalls}`,
+    `turns ${s.turns} (${reasons || "no stop reason"}); tool calls ${s.toolCalls}; failed ${s.failedTools}; blocked waits ${s.blockedWaits}; run_check ${s.runCheckCalls}; list_checks ${s.listChecksCalls}`,
     ...s.topFailedTools.map(
       (tool) =>
         `- failed ${JSON.stringify(tool.title)} x${tool.count}: ${JSON.stringify(tool.excerpt)}`,

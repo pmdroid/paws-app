@@ -256,7 +256,7 @@ test("a conflict-only restart lists only the configured checks; Closeout carries
   expect(await closeoutFocus(repo.db, "acme-1", "conflict")).toBeUndefined();
   expect((await closeoutFocus(repo.db, "acme-1", "review"))?.scope).toBe("changed");
   expect(closeoutFocusPrompt(focus, conflict.run)).toBe(
-    `This restart only resolves a merge conflict with main. get_closeout lists only lint as pending. The other checks passed on ${conflict.head.slice(0, 12)} and Paws does not run them again for this fix. Resolve the conflict and change nothing else.`,
+    `This restart only resolves a merge conflict with main. list_checks lists only lint as pending. The other checks passed on ${conflict.head.slice(0, 12)} and Paws does not run them again for this fix. Resolve the conflict and change nothing else.`,
   );
   expect(closeoutFocusPrompt(focus)).toStartWith(
     `Closeout failed on ${conflict.head.slice(0, 12)}.`,
@@ -291,7 +291,7 @@ test("carried and from-CI ids are not treated as incomplete", () => {
 
 test("the turn prompt runs only the pending checks and leaves the rest to Closeout", () => {
   expect(closeoutPrompt()).toContain(
-    "Run only the pending ids listed, in order, with run_closeout, then call get_closeout again. Closeout reruns every check after the turn.",
+    "Run only the pending ids listed, in order, with run_check, then call list_checks again. Closeout reruns every check after the turn.",
   );
 });
 

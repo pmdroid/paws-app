@@ -108,7 +108,7 @@ export type SessionRuleResult = {
 export type CloseoutSession = {
   /**
    * `probes` adds each listed rule's result. A probe runs at most once per fingerprint (head,
-   * policy digest and changed files). `get_closeout` in implement and fix turns and the turn-end
+   * policy digest and changed files). `list_checks` in implement and fix turns and the turn-end
    * report ask for it. A result never changes `pending` or `blocked` unless `rulesFirst` is set.
    */
   report(options?: {
@@ -470,7 +470,7 @@ export function createCloseoutSession(
           const prepared = await prepare();
           listed = prepared;
           if (prepared.kind === "blocked") return prepared.message;
-          if (prepared.kind === "empty") return `No closeout check ${id}. Call get_closeout.`;
+          if (prepared.kind === "empty") return `No closeout check ${id}. Call list_checks.`;
           const skip = prepared.skipped.get(id);
           if (skip && prepared.required.some((item) => item.id === id)) {
             return skip === "from_ci"
