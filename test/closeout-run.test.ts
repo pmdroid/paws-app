@@ -193,6 +193,7 @@ describe("closeout command runner", () => {
         mode: "selected",
         reasons: ["test/math.test.ts reaches a changed path"],
         selected: 1,
+        files: 1,
         targets: ["test/math.test.ts"],
         base: fx.base,
         head: fx.head,
@@ -229,6 +230,7 @@ describe("closeout command runner", () => {
         mode: "full",
         reasons: ["scripts/x.ts matches select.full_on"],
         selected: 0,
+        files: 1,
         base: fx.base,
         head: fx.head,
       });
