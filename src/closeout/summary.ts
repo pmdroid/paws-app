@@ -1,12 +1,38 @@
-import type { DecisionDocument, GateResult, ReviewFindings } from "./types";
+import { dashboardIssuePath } from "../dashboard-links";
+import type { DecisionDocument, GateResult, ReviewFindings, RulecheckEvaluation } from "./types";
+
+export function formatRulecheckFindings(
+  check: RulecheckEvaluation,
+  itemUrl: string,
+): { count: number; lines: string[] } {
+  const count = check.findings.length + (check.findingsOmitted ?? 0);
+  const lines = check.findings
+    .toSorted((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+    .slice(0, 10)
+    .map(({ ruleId, path, line, remediation }) =>
+      `[${ruleId}] ${path}:${line} — ${remediation}`.replace(/[\r\n]+/g, " "),
+    );
+  const more = count - lines.length;
+  if (more > 0) lines.push(`…and ${more} more on the item page: ${itemUrl}`);
+  return { count, lines };
+}
 
 export function formatEvidenceSummary(
   result: Pick<
     GateResult,
-    "outcome" | "taskId" | "base" | "head" | "fixAttempts" | "evaluations" | "exitCode" | "decision"
+    | "outcome"
+    | "taskId"
+    | "base"
+    | "head"
+    | "fixAttempts"
+    | "evaluations"
+    | "exitCode"
+    | "decision"
+    | "rulecheck"
   > & {
     /** The Linear identifier, such as `PAS-367`. People read this; `taskId` stays the internal path id. */
     taskLabel?: string;
+    rulecheckItemUrl?: string;
   },
 ): string {
   const lines = [
@@ -25,6 +51,13 @@ export function formatEvidenceSummary(
     for (const item of result.decision.items) {
       if (item.kind === "rulecheck") {
         lines.push(item.message);
+        if (result.rulecheck)
+          lines.push(
+            ...formatRulecheckFindings(
+              result.rulecheck,
+              result.rulecheckItemUrl ?? dashboardIssuePath(result.taskLabel ?? result.taskId),
+            ).lines,
+          );
         continue;
       }
       const attempt = item.attempt === undefined ? "" : ` attempt ${item.attempt}`;
@@ -92,7 +125,9 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
   const skipped = new Map<string, string[]>();
   let skippedCount = 0;
   for (const { id, kind, state, attempt, message } of result.decision?.items ?? []) {
-    if (state === "passed") {
+    if (kind === "rulecheck" && message.includes("\n")) {
+      visible.push(message.replaceAll("<", "&lt;").replaceAll("\n", "  \n"));
+    } else if (state === "passed") {
       passed.push(`| ${tableCell(id)} | ${tableCell(compactCiMessage(message))} |`);
     } else if (state === "skipped") {
       const group = skipped.get(message) ?? [];

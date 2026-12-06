@@ -102,9 +102,9 @@ import {
   runOwnerSteps,
   workItemStatesSteps,
 } from "../db";
-import { dashboardUrl } from "../dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
-import { pullRequestReadyResponse } from "./pull-request-response";
+import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
 import { readTurnSummary, transcriptOffset } from "./turn-summary";
 import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
 import {
@@ -251,6 +251,7 @@ import {
   awaitsVisualReview,
   createCloseoutGate,
   formatStoredPullRequestCloseout,
+  formatRulecheckFindings,
   PolicyFetchError,
   bypassable,
   readReviewRounds,
@@ -5587,6 +5588,10 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
+          rulecheckParagraph:
+            verdict.result?.head === acceptedHead
+              ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
+              : undefined,
           now: this.now(),
           ...(options.reverifyJobId !== undefined ? { reverifyJobId: options.reverifyJobId } : {}),
         });
@@ -6288,6 +6293,7 @@ export class Orchestrator {
       },
       reportDir,
       pawsHome: this.options.pawsRoot,
+      rulecheckItemUrl: this.rulecheckItemUrl(item),
       ...recovery,
       progress,
     });
@@ -7281,23 +7287,48 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       fix: FixRound;
       unfinishedCloseout?: string;
       narrow?: boolean;
+      rulecheckThought?: { head: string; body: string };
     },
   ): Steps<boolean> {
     const latest = yield* getWorkItemSteps(q, itemId);
     if (latest?.version !== version) return false;
+    const sessionId = this.activitySession(latest);
+    const thought =
+      input.rulecheckThought && sessionId && (yield* this.canReportProgressSteps(q, itemId))
+        ? input.rulecheckThought
+        : undefined;
     const restarted = yield* restartWithFeedbackSteps(q, latest, {
       reason: "findings",
       ...(input.narrow ? { jobKey: `${narrowKey(itemId)}${latest.version}` } : {}),
       lead: [input.lead],
       reads: input.reads,
       fixRoundLimit: input.limit,
-      sessionId: this.activitySession(latest),
+      sessionId,
       now: this.now(),
       limit: input.attempts,
       fix: input.fix,
       ...(input.unfinishedCloseout ? { unfinishedCloseout: input.unfinishedCloseout } : {}),
     });
+    if (restarted?.armed && thought && sessionId)
+      yield* enqueueOutboxOnceSteps(q, {
+        ...OUTBOX_ACTIVITY,
+        orderingKey: sessionId,
+        idempotencyKey: `${itemId}:rulecheck-findings:${thought.head}`,
+        payload: {
+          sessionId,
+          itemId,
+          issueId: latest.linearIssueId,
+          kind: "thought",
+          body: thought.body,
+        },
+        now: this.now(),
+      });
     return restarted?.armed ?? false;
+  }
+
+  private rulecheckItemUrl(item: WorkItemRecord): string {
+    const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl;
+    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.linearIdentifier ?? item.id);
   }
 
   private *restartWithStoredFeedbackSteps(
@@ -7421,6 +7452,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
+      const rulecheck = result?.rulecheck;
+      const findings =
+        rulecheck?.mode === "enforce" &&
+        free.some((check) => check.kind === "rulecheck" && check.state === "failed")
+          ? formatRulecheckFindings(rulecheck, this.rulecheckItemUrl(item))
+          : undefined;
       await this.assertJobCurrent(item.id);
       const armed = await this.store.transaction((q) =>
         this.restartForFindingsSteps(q, item.id, current.version, {
@@ -7429,6 +7466,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           reads,
           limit,
           attempts: fixAttemptLimit(limit, rounds + 1, result?.fixesLeft ?? null),
+          ...(findings?.count && result
+            ? {
+                rulecheckThought: {
+                  head: result.head,
+                  body: [
+                    `Rulecheck found ${findings.count} issues; the agent is fixing them:`,
+                    ...findings.lines,
+                  ].join("\n"),
+                },
+              }
+            : {}),
           ...(unfinished ? { unfinishedCloseout: unfinished } : {}),
           fix: {
             triggers: {
@@ -8509,6 +8557,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         risk,
         openLine,
         filed,
+        rulecheckParagraph:
+          published.head === readString(run.payload, "head")
+            ? (readString(run.payload, "rulecheckParagraph") ?? undefined)
+            : undefined,
         summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
           ?.resultBody,
         riskApproval: async () =>

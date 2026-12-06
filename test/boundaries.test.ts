@@ -158,7 +158,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "closeout-spec",
     "runner-protocol",
   ],
-  closeout: ["journal", "core", "closeout-spec", "metrics"],
+  closeout: ["journal", "core", "closeout-spec", "metrics", "dashboard-links"],
   "closeout-spec": ["journal", "core", "repository-config", "worktree-checkout"],
   github: ["journal", "core", "process", "webhook-body", "host-operation", "metrics"],
   merge: ["journal", "core", "db", "github", "questions", "closeout-spec"],
