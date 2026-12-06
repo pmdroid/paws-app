@@ -232,9 +232,7 @@ test("repository profiles need a signed-in runner with the model and effort prob
   expect(await select("implementer")).toEqual(profile);
   expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
   const file = parseRepositoryConfig("version: 1\nagents: { allowed: [codex] }\n");
-  const { agents } = resolveRepositorySettings(file, {
-    agents: { allowedAgents: ["claude"], allowedModels: null, maxEffort: null, reviewer: null },
-  });
+  const { agents } = resolveRepositorySettings(file);
   expect(
     await db.run((q) =>
       repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, agents),
@@ -270,7 +268,6 @@ test("an OpenRouter OpenCode model places only on an API-key account, without a 
         allowedAgents: null,
         allowedModels: allowedModels ? { opencode: allowedModels } : null,
         maxEffort: null,
-        reviewer: null,
       }),
     );
   expect(await select()).toBe("no usable agent account for the model");

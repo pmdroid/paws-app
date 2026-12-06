@@ -508,6 +508,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   "runner-models": [
     "config",
+    "repository-config",
     "journal",
     "db",
     "runner-work",
