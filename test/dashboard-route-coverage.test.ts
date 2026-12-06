@@ -136,6 +136,14 @@ describe("dashboard routes on the production server", () => {
     expect(await anonymousMismatches(http)).toEqual([]);
   });
 
+  test("the read-only runner packages endpoint rejects an admin PUT without a write token", async () => {
+    const response = await request("PUT", "/api/settings/runner-packages?runner=box", {
+      cookie: fixture.adminCookie,
+    });
+    expect(response.status).toBe(405);
+    await response.body?.cancel();
+  });
+
   test("a route answering anonymous requests without a declaration fails", async () => {
     const open = http.find((entry) => entry.pattern === "/health")!;
     const { anonymous: _, publicReason: __, ...undeclared } = open;

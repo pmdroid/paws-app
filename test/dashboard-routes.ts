@@ -345,7 +345,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT", "/api/settings/repository-rules", "preserved", "src/settings", {
     sample: "/api/settings/repository-rules",
   }),
-  api("GET PUT", "/api/settings/runner-packages", "preserved", "src/settings"),
+  api("GET", "/api/settings/runner-packages", "preserved", "src/settings"),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,
