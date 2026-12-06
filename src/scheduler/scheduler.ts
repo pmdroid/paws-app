@@ -121,7 +121,7 @@ export type SchedulerOptions = {
    * line: no runner slot would ever be theirs, so it waits for runner setup instead. Null or
    * unset counts as true. Database work only.
    */
-  ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | null>;
+  ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | "no-agent-account" | null>;
   /** Queued items whose owner has no runner they may use, after every admission pass. */
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
   onWaits?: (waits: readonly ItemWait[]) => unknown;
@@ -967,14 +967,15 @@ async function admit(
       tentative.set(item.id, { previous, from, minutes: Math.floor((now - hold.since) / 60_000) });
     }
     const cap = options.ownerCap ?? null;
+    const ownerReadiness = new Map<string, boolean | "no-agent-account" | null>();
+    if (options.ownerHasRunner)
+      for (const item of candidates)
+        ownerReadiness.set(item.id, yield* options.ownerHasRunner(q, item.id));
     const waiters: Item[] = [];
     for (const item of candidates) {
       if (held.some((entry) => entry.itemId === item.id)) continue;
-      if (
-        slots === null ||
-        !options.ownerHasRunner ||
-        (yield* options.ownerHasRunner(q, item.id)) !== false
-      )
+      const readiness = ownerReadiness.get(item.id);
+      if (readiness !== "no-agent-account" && (slots === null || readiness !== false))
         waiters.push(item);
     }
     const vms = new Map<string, IssueVmPlacement | null>();
@@ -1051,16 +1052,15 @@ async function admit(
     }
     skips.clear();
     const order = fairOrder([...unheld, ...deferred], running, cap);
-    // Only checked while runners exist, so a workspace without runners behaves as before.
-    const ownerHasRunner = slots === null ? undefined : options.ownerHasRunner;
     const setup = new Set<string>();
-    if (ownerHasRunner)
-      for (const { item, capped } of order)
-        if (
-          (yield* ownerHasRunner(q, item.id)) === false &&
-          (capped || !(yield* canUseVm(item.id)))
-        )
-          setup.add(item.id);
+    for (const { item, capped } of order) {
+      const readiness = ownerReadiness.get(item.id);
+      if (
+        readiness === "no-agent-account" ||
+        (slots !== null && readiness === false && (capped || !(yield* canUseVm(item.id))))
+      )
+        setup.add(item.id);
+    }
     const vmWaits = new Map<string, string>();
     const vmSlots = new Set<string>();
     function countVmSlot(itemId: string, vm: IssueVmPlacement | null) {

@@ -10,6 +10,7 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
+  ownerHasSignedInAgentAccountSteps,
   runnerFilesystemsSteps,
   runnerHostVersionSteps,
   runnerIsVmHostSteps,
@@ -33,8 +34,8 @@ import type {
   EligibleRunnerReason,
   EligibleRunnersInput,
   RepositoryRefusal,
-  RunnerSetupNeed,
 } from "./index";
+import type { RunnerSetupNeed } from "../core";
 
 /** A runner that has not sent a heartbeat for this long is offline. */
 export const RUNNER_ONLINE_MS = 60_000;
@@ -142,9 +143,11 @@ function* runnerNameOrIdSteps(q: Q, runnerId: string) {
 export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
-  owner: { ownerUserId: string | null },
+  owner: { workspaceId: string; ownerUserId: string | null },
   agent: string,
 ): Steps<RunnerSetupNeed | null> {
+  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent)))
+    return { reason: "no-agent-account", agent };
   if (runners.some((runner) => runner.eligible)) return null;
   const signIn = runners.find(
     (runner) =>
@@ -204,7 +207,10 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
  */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
-  return found === null ? null : found.runners.some((runner) => runner.eligible);
+  if (!found) return null;
+  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.scope, input.agent)))
+    return "no-agent-account" as const;
+  return found.runners.some((runner) => runner.eligible);
 }
 
 /**

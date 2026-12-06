@@ -599,7 +599,12 @@ export const runnerSetupHold = pgTable(
     notifiedAt: bigint("notified_at", { mode: "number" }),
     runId: text("run_id"),
   },
-  () => [check("runner_setup_hold_check_1", sql`reason IN ('no-runner','agent-not-signed-in')`)],
+  () => [
+    check(
+      "runner_setup_hold_check_1",
+      sql`reason IN ('no-runner','agent-not-signed-in','no-agent-account')`,
+    ),
+  ],
 );
 
 export const memberVmEnrollment = pgTable(

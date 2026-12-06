@@ -1,0 +1,2 @@
+ALTER TABLE "runner_setup_hold" DROP CONSTRAINT "runner_setup_hold_check_1";--> statement-breakpoint
+ALTER TABLE "runner_setup_hold" ADD CONSTRAINT "runner_setup_hold_check_1" CHECK (reason IN ('no-runner','agent-not-signed-in','no-agent-account'));

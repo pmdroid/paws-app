@@ -219,7 +219,7 @@ test("healthy bindings work without local sign-in; expired and full accounts are
   await expect(start(admission, "blocked")).rejects.toThrow("concurrency");
 });
 
-test("a runner without a bound account requires adding or binding one", async () => {
+test("a missing owner credential takes precedence over runner setup", async () => {
   const f = await acme();
   const result = await f.place();
   expect(result.placed).toEqual([]);
@@ -234,7 +234,7 @@ test("a runner without a bound account requires adding or binding one", async ()
       role: "implementer",
       profile: { agent: "claude" },
     }),
-  ).toMatchObject({ reason: "agent-not-signed-in", agent: "claude" });
+  ).toMatchObject({ reason: "no-agent-account", agent: "claude" });
   expect(
     await f.db.run((q) =>
       itemOwnerHasEligibleRunnerSteps(q, {
@@ -243,7 +243,7 @@ test("a runner without a bound account requires adding or binding one", async ()
         now: f.now,
       }),
     ),
-  ).toBe(false);
+  ).toBe("no-agent-account");
 });
 
 for (const state of ["exhausted", "restricted"] as const)

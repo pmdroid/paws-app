@@ -170,7 +170,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     await exec(sql`UPDATE runner SET status='active' WHERE id=${runnerId}`);
     await exec(sql`UPDATE runner SET owner_user_id=${userId} WHERE id=${runnerId}`);
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
-    if (ready || (delegatorRunner === "unsigned" && name === "member-vm")) {
+    if (ready || ["unsigned", "offline"].includes(delegatorRunner)) {
       const common = { workspaceId: workspace.id, now };
       const { id } = await createAgentAccount(db, {
         ownerUserId: userId,
@@ -180,7 +180,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       });
       await seedCredential(db, id, "claude", now);
       await bindAgentAccount(db, { userId: userId, ...common, accountId: id, runnerId });
-      if (!ready)
+      if (!ready && delegatorRunner === "unsigned")
         await setAgentAccountEnabled(db, {
           ...common,
           accountId: id,
@@ -436,12 +436,12 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
     });
     expect((await getWorkItem(db, itemId))!.state, detail).toBe("queued");
     expect(await getRunnerSetupHold(db, itemId), detail).toMatchObject({
-      reason: "no-runner",
+      reason: "no-agent-account",
       ownerUserId: fixture.memberId,
       notifiedAt: expect.any(Number),
     });
     expect(await fixture.thoughts(), detail).toEqual([
-      `You don't have a runner Paws can use yet. Create a VM or add a host here: ${RUNNERS_URL}. I'll start on my own once it's ready.`,
+      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
     // No runner slot is held: nothing on any runner, no admission, no live run.
     expect(
@@ -486,18 +486,17 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
   }
 }, 60_000);
 
-test("a delegator whose runner needs its agent signed in hears the runner and the agent", async () => {
+test("a delegator with a disabled account hears that they need to sign in", async () => {
   const fixture = await delegate("unsigned");
   try {
     const { db, itemId } = fixture;
     expect((await getWorkItem(db, itemId))!.state).toBe("queued");
     expect(await getRunnerSetupHold(db, itemId)).toMatchObject({
-      reason: "agent-not-signed-in",
-      runnerId: fixture.memberRunner,
+      reason: "no-agent-account",
       agent: "claude",
     });
     expect(await fixture.thoughts()).toEqual([
-      `Your runner member-vm needs a healthy bound Claude account. Add or bind an account in Settings › Agent accounts; I'll start right after.`,
+      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -511,13 +510,12 @@ test("a reviewer preflight on a runner whose reviewer agent is signed out holds 
     const detail = JSON.stringify(await fixture.thoughts());
     expect((await getWorkItem(db, itemId))!.state, detail).toBe("queued");
     expect(await getRunnerSetupHold(db, itemId), detail).toMatchObject({
-      reason: "agent-not-signed-in",
-      runnerId: fixture.memberRunner,
+      reason: "no-agent-account",
       agent: "codex",
     });
     expect(await rows(db, sql`SELECT 1 FROM question WHERE item_id=${itemId}`)).toEqual([]);
     expect(await fixture.thoughts()).toEqual([
-      `Your runner member-vm needs a healthy bound Codex account. Add or bind an account in Settings › Agent accounts; I'll start right after.`,
+      "You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -640,7 +638,7 @@ test("re-enabling an account resumes the held item in the same run and session, 
       await rows(db, sql`SELECT CAST(count(*) AS integer) AS n FROM run WHERE item_id=${itemId}`),
     ).toEqual([{ n: 1 }]);
     expect((await fixture.thoughts()).slice(0, 2)).toEqual([
-      `Your runner member-vm needs a healthy bound Claude account. Add or bind an account in Settings › Agent accounts; I'll start right after.`,
+      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
       "Starting ENG-1 on member-vm.",
     ]);
     expect((await fixture.thoughts()).filter((body) => body?.startsWith("Starting "))).toHaveLength(

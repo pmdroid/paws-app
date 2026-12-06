@@ -778,6 +778,13 @@
       "when": 1796585628200,
       "tag": "0110_drop_issue_vm_hourly_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1796587838683,
+      "tag": "0111_runner_setup_no_agent_account",
+      "breakpoints": true
     }
   ]
 }
