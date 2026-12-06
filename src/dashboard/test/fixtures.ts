@@ -876,7 +876,6 @@ export function overviewOf(full: FullStatus): OverviewResponse {
         linearWebhook: full.linearWebhook ?? null,
         pushOutages: full.pushOutages ?? [],
         mergeQueueCount: full.items.filter((entry) => entry.state === "merge_queue").length,
-        setup: { github: true, runner: true, agent: true, delegated: full.items.length > 0 },
       }),
     ),
   );

@@ -577,6 +577,7 @@ function paint(): void {
     issues: page.issues,
     issue: page.issue,
     overview: page.overview,
+    setup: page.setup,
     overviewSelection:
       selectedOverviewRow()?.querySelector<HTMLElement>("[data-overview-open]")?.dataset
         .overviewOpen,
@@ -602,7 +603,13 @@ function paint(): void {
           banner: renderBanner(model),
           title: "Paws status · Overview",
           content: model.overview
-            ? viewOverview(model.overview, model.alerts, themedMarkup, model.overviewSelection)
+            ? viewOverview(
+                model.overview,
+                model.setup,
+                model.alerts,
+                themedMarkup,
+                model.overviewSelection,
+              )
             : renderPending(model),
         }
       : route.view === "costs" && CostsPage

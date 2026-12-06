@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import {
   listAgentAccountsSteps,
   listAgentBindingsSteps,
@@ -7,8 +7,6 @@ import {
 import { bindingAccountHealthSteps } from "./agent-account-health";
 import type { Q, Steps } from "./db";
 import { notVmHostEnrollmentWhere } from "./vm-hosts";
-
-export type SetupFacts = { github: boolean; runner: boolean; agent: boolean; delegated: boolean };
 
 function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   const c = q.t.workspaceGithubConnection;
@@ -65,37 +63,6 @@ export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string
     ownRunner: runner !== undefined,
     agent: account !== undefined,
     delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
-  };
-}
-
-export function* setupFactsSteps(q: Q): Steps<SetupFacts> {
-  const r = q.t.runner;
-  const github = yield* githubSetupSteps(q);
-  const live = and(ne(r.status, "revoked"), isNull(r.revokedAt));
-  const runner = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(r)
-      .where(live)
-      .limit(1),
-  );
-  const enrolled = yield* q.all(
-    q.orm.select({ id: r.id, workspaceId: r.workspaceId }).from(r).where(live),
-  );
-  let agent = false;
-  for (const workspaceId of new Set(enrolled.map((row) => row.workspaceId))) {
-    const states = yield* onboardingAccountStatesSteps(q, workspaceId);
-    agent ||= enrolled.some(
-      (row) =>
-        row.workspaceId === workspaceId &&
-        Object.values(states.get(row.id) ?? {}).includes("connected"),
-    );
-  }
-  return {
-    github,
-    runner: runner !== undefined,
-    agent,
-    delegated: yield* delegatedSetupSteps(q),
   };
 }
 
