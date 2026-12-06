@@ -9,7 +9,7 @@ type Access = {
   restartRequired?: boolean;
 };
 const PAWS_YAML_NOTE =
-  '<p class="sub">VM size, Rulecheck mode and description are set in each repository\'s <code>.agents/paws.yaml</code>.</p>';
+  '<p class="sub text-muted-foreground">VM size, Rulecheck mode and description are set in each repository\'s <code>.agents/paws.yaml</code>.</p>';
 
 let repositoryMount: AbortController | undefined;
 

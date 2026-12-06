@@ -185,6 +185,12 @@ async function verifyAlerts() {
 const PAWS_YAML_NOTE =
   "VM size, Rulecheck mode and description are set in each repository's .agents/paws.yaml.";
 async function verifyRepositories() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
   const removed = /\/api\/settings\/repository-(vm|rules|descriptions)/;
   for (const width of [1440, 390])
     for (const [who, cookie] of [
@@ -192,6 +198,9 @@ async function verifyRepositories() {
       ["member", f.cookie],
     ] as const) {
       const page = await open(width, cookie);
+      await page.route("**/api/settings/github-access", (route) =>
+        route.fulfill({ json: { agentRead: true, mirrors: false } }),
+      );
       const hits: string[] = [];
       page.on("request", (request) => {
         if (removed.test(request.url())) hits.push(request.url());
