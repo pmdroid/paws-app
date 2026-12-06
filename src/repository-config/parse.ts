@@ -2,7 +2,8 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { repositoryAgentProfileSchema } from "../config";
+import { repositoryAgentProfileSchema, repositoryMergeSchema } from "../config";
+import type { SuggestedFindingsMode } from "../config";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";
@@ -35,6 +36,16 @@ type RepositoryLimits = {
   closeout_unavailable?: number;
 };
 
+export type RepositoryMerge = {
+  packages?: string[];
+  parallelFiles?: string[];
+  highRiskPaths?: string[];
+  reviewApps?: string[];
+  ignoreCommentBots?: string[];
+  ignoreCommentMarkers?: string[];
+  suggestedFindings?: SuggestedFindingsMode;
+};
+
 export type RepositoryConfig = {
   vm: RepositoryVm;
   description?: string;
@@ -43,6 +54,7 @@ export type RepositoryConfig = {
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
+  merge?: RepositoryMerge;
   mainCommit?: string;
   error?: string;
 };
@@ -56,6 +68,7 @@ type ConfigDocument = {
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
   limits?: RepositoryLimits;
+  merge?: unknown;
 };
 
 const agentsSchema = z.object({
@@ -100,6 +113,11 @@ export function parseRepositoryConfig(
     const issue = agents.error.issues[0]!;
     return invalidRepositoryConfig(`${["", "agents", ...issue.path].join("/")} ${issue.message}`);
   }
+  const merge = repositoryMergeSchema.optional().safeParse(value.merge);
+  if (!merge.success) {
+    const issue = merge.error.issues[0]!;
+    return invalidRepositoryConfig(`${["", "merge", ...issue.path].join("/")} ${issue.message}`);
+  }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
@@ -108,7 +126,21 @@ export function parseRepositoryConfig(
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),
+    ...(merge.data === undefined ? {} : { merge: repositoryMerge(merge.data) }),
   };
+}
+
+function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): RepositoryMerge {
+  const keys = {
+    packages: data.packages,
+    parallelFiles: data.parallel_files,
+    highRiskPaths: data.high_risk_paths,
+    reviewApps: data.review_apps,
+    ignoreCommentBots: data.ignore_comment_bots,
+    ignoreCommentMarkers: data.ignore_comment_markers,
+    suggestedFindings: data.suggested_findings,
+  };
+  return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== undefined));
 }
 
 export function invalidRepositoryConfig(reason: string): RepositoryConfig {

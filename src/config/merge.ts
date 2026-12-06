@@ -217,6 +217,10 @@ const tomlSchema = z.object({
 });
 
 const repositorySchema = tomlSchema.shape.merge.unwrap().shape.repositories.unwrap().valueType;
+/** A repository's merge keys with the same validation, for the `merge` section of `.agents/paws.yaml`. */
+export const repositoryMergeSchema = repositorySchema.omit({ conflict_checks: true }).extend({
+  packages: repositorySchema.shape.packages.removeDefault().optional(),
+});
 const policySchema = z.strictObject({
   default: z.strictObject({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
   repositories: z

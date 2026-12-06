@@ -124,6 +124,7 @@ export {
   parseParallelFileSettings,
   mergeLaneKey,
   readMergeSettings,
+  repositoryMergeSchema,
   repositoryPackages,
   storedMerge,
   suggestedFindingsMode,
