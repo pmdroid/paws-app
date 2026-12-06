@@ -67,9 +67,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "repositories",
     name: "Repositories",
-    description: "Repository access and descriptions.",
+    description: "Repository access.",
 
-    sections: ["GitHub access", "Repository descriptions"],
+    sections: ["GitHub access"],
   },
   {
     id: "closeout",
