@@ -33,6 +33,9 @@ test.each([
   ["high_risk_paths: ['']", "/merge/high_risk_paths/0"],
   ["parallel_files: ['src/*.ts']", "/merge/parallel_files/0 must be an exact path without globs"],
   ["suggested_findings: always", "/merge/suggested_findings"],
+  ["ignore_comment_bots: ['a b']", "/merge/ignore_comment_bots/0 must be a GitHub login"],
+  ["ignore_comment_markers: ['  ']", "/merge/ignore_comment_markers/0 must not be empty"],
+  ["review_apps: ['acme review']", "/merge/review_apps/0 must be a GitHub App slug"],
   ["conflict_checks: true", 'has unknown key "conflict_checks"'],
 ])("merge %s invalidates the whole file", (line, message) => {
   const file = parseRepositoryConfig(

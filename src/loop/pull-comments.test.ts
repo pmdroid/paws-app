@@ -95,11 +95,13 @@ const CLOSEOUT_FINDINGS: StoredReviewFinding[] = [
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
-  ignoredMarkers: (repository) =>
-    repository === "acme/one"
-      ? ["<!-- add-pr-comment:todo-count -->", "<!-- deploy-security-proof -->"]
-      : [],
+  ignoredComments: (repository) => ({
+    bots: DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
+    markers:
+      repository === "acme/one"
+        ? ["<!-- add-pr-comment:todo-count -->", "<!-- deploy-security-proof -->"]
+        : [],
+  }),
 };
 
 function setState(db: Db, state: WorkItemState) {

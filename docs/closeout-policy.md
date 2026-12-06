@@ -149,7 +149,7 @@ Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulechec
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
 
-The optional `merge` section describes how the repository merges. Paws does not read it yet. Until it does, these settings still come from workspace Settings › Merging.
+The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions. The workspace Merging API still exposes the legacy repository settings for compatibility.
 
 ```yaml
 merge:
@@ -170,6 +170,6 @@ merge:
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
 
-An invalid value in `merge` invalidates the whole file. The error names the key.
+An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
 Issue preset labels take precedence over the repository implementer. Paws uses a repository profile when an eligible runner has a usable account and offers the model and effort. Otherwise Paws explains the fallback in the Linear session and uses the preset or workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.

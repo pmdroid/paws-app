@@ -38,6 +38,7 @@ import {
   type Db,
   type SessionDoneSettings,
 } from "../db";
+import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
@@ -70,6 +71,7 @@ export type MergeSettingsOptions = {
   highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
   /** The files with at least `conflicts` merge-queue conflicts in the last `days` days, shown read-only. */
   hotFiles?: (rule: { conflicts: number; days: number }) => Promise<HotFileView[]>;
+  readRepositoryConfig?: RepositoryConfigReader;
   /** Current overlap holds: `held` waits for `holder` to merge because both change `files`. */
   overlapHolds?: () => Promise<OverlapHoldView[]>;
 };
@@ -172,7 +174,7 @@ export async function handleMergeSettingsRequest(
                 days: policy.conflictProneDays,
               }),
             options.overlapHolds,
-            parallelFilesView(policy),
+            options.readRepositoryConfig,
           )
         : {}),
     });
@@ -660,7 +662,7 @@ async function upToDateRuleView(
 async function hotFileView(
   read: () => Promise<HotFileView[]>,
   readHolds: (() => Promise<OverlapHoldView[]>) | undefined,
-  parallel: readonly { repository: string; paths: string[] }[],
+  readRepositoryConfig: RepositoryConfigReader | undefined,
 ): Promise<{ hotFiles?: HotFileView[] }> {
   let files: HotFileView[];
   try {
@@ -669,11 +671,20 @@ async function hotFileView(
     journalCaught(caughtError, "merging.hotFileView.read", null);
     return {};
   }
-  const listed = new Set(files.map((file) => `${file.repository.toLowerCase()}\0${file.path}`));
-  for (const entry of parallel)
-    for (const path of entry.paths)
-      if (!listed.has(`${entry.repository.toLowerCase()}\0${path}`))
-        files.push({ repository: entry.repository, path, conflicts: 0, items: [] });
+  const repositories = new Map(
+    files.map(({ repository }) => [repository.toLowerCase(), repository]),
+  );
+  const exemptions = new Map(
+    await Promise.all(
+      [...repositories].map(async ([key, repository]) => {
+        const file = await readRepositoryConfig?.(repository).catch((error: unknown) => {
+          journalCaught(error, "merging.hotFileView.readRepositoryConfig", null);
+          return undefined;
+        });
+        return [key, resolveRepositoryMergeSettings(file).parallelFiles] as const;
+      }),
+    ),
+  );
   const holds = await (readHolds?.() ?? Promise.resolve([])).catch((caughtError) => {
     journalCaught(caughtError, "merging.hotFileView.readHolds", null);
     return [];
@@ -682,11 +693,7 @@ async function hotFileView(
     hotFiles: files.map((source) => {
       const file = {
         ...source,
-        held: !parallel.some(
-          (entry) =>
-            entry.repository.toLowerCase() === source.repository.toLowerCase() &&
-            entry.paths.includes(source.path),
-        ),
+        held: !exemptions.get(source.repository.toLowerCase())?.includes(source.path),
       };
       const named = holds
         .filter(

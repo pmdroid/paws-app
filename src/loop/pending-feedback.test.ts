@@ -47,8 +47,10 @@ afterEach(async () => {
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({
+    bots: DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
+    markers: [],
+  }),
 };
 
 const FINDINGS = "Closeout found: `src/rank.ts:30` sorts the wrong way round.";

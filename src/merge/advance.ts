@@ -151,8 +151,8 @@ export type MergeCapabilities = OrderCapabilities & {
     worktree: string,
     heads: { base: string; head: string },
   ): MergeResultPolicyError | undefined | Promise<MergeResultPolicyError | undefined>;
-  /** `[merge.repositories."owner/repo"] packages`, the package roots `overlap` compares by. */
-  packages(repository: string): string[];
+  /** `merge.packages` in the repository's `.agents/paws.yaml`, the package roots `overlap` compares by. */
+  packages(repository: string): Promise<string[]>;
   mirrorsOff?(): boolean;
   assertReady(item: WorkItemRecord): Promise<void>;
   /** Whether head S needs, and has, a person's risk approval in Paws. */
@@ -378,7 +378,7 @@ export async function advanceMerge(
     ...(mergeSettings.mainMoved === "overlap" || mergeSettings.mainMoved === "green"
       ? {
           overlap: {
-            packages: caps.packages(`${repository.owner}/${repository.repo}`),
+            packages: await caps.packages(`${repository.owner}/${repository.repo}`),
             anyFiles: mergeSettings.mainMoved === "green",
             ...(caps.mirrorsOff?.() ? { fromGitHub: true } : {}),
           },

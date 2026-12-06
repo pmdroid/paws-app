@@ -22,6 +22,8 @@ import {
   type Db,
 } from "../db";
 import type { ReviewThread } from "../github";
+import { journalCaught } from "../journal";
+import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { REBASE_CONFLICT_INSTRUCTION, rebaseBudgetForSteps } from "../merge";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps, seenReactionSteps } from "./fix-round-notice";
@@ -95,18 +97,34 @@ export type PullCommentFilter = {
   appId(repository: string): Promise<string | null>;
   /** The Paws App's bot login for `owner/repo`, when known. */
   appLogin(repository: string): string | null;
-  /** Lowercased bot logins whose comments only report status on `owner/repo`. */
-  ignoredBots(repository: string): readonly string[];
-  ignoredMarkers(repository: string): readonly string[];
+  /** Bot logins and literal markers that identify status comments on owner/repo. */
+  ignoredComments(repository: string): IgnoredPullComments | Promise<IgnoredPullComments>;
   /** How long comments and reviews are collected before one restart; the defaults when missing. */
   commentWait?(): PullFeedbackWait;
 };
 
+type IgnoredPullComments = { bots: readonly string[]; markers: readonly string[] };
+
+export function repositoryCommentFilter(
+  read: RepositoryConfigReader,
+): PullCommentFilter["ignoredComments"] {
+  return async (repository) => {
+    const file = await read(repository).catch((error: unknown) => {
+      journalCaught(error, "pull-comments.repositoryCommentFilter", null);
+      return undefined;
+    });
+    const merge = resolveRepositoryMergeSettings(file);
+    return {
+      bots: merge.ignoreCommentBots.map((login) => login.toLowerCase()),
+      markers: merge.ignoreCommentMarkers,
+    };
+  };
+}
+
 const NO_FILTER: PullCommentFilter = {
   appId: async () => null,
   appLogin: () => null,
-  ignoredBots: () => [],
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
 /**
@@ -144,27 +162,25 @@ export async function prepareCommentDelivery(
     return null;
   const commentId = comment.id;
   if (typeof commentId !== "number") return null;
-  const user = record(comment.user);
-  const author = typeof user.login === "string" ? user.login : null;
-  const viaApp = record(comment.performed_via_github_app).id;
-  const appId = await filter.appId(name);
-  const appLogin = filter.appLogin(name);
-  if (appId !== null && viaApp !== undefined && String(viaApp) === appId) return null;
-  if (author !== null) {
-    const login = author.toLowerCase();
-    if (appLogin !== null && login === appLogin.toLowerCase()) return null;
-    if (filter.ignoredBots(name).includes(login)) return null;
-  }
+  const issue = record(payload.issue);
+  if (event === "issue_comment" && issue.pull_request === undefined) return null;
   const text = typeof comment.body === "string" ? comment.body : "";
-  if (filter.ignoredMarkers(name).some((marker) => marker !== "" && text.includes(marker)))
-    return null;
-  const wait = filter.commentWait?.();
   // Paws' own replies to handed-off comments, posted with a token that is not the App's.
   if (text.includes(REVIEW_REPLY_MARKER)) return null;
+  const user = record(comment.user);
+  const author = typeof user.login === "string" ? user.login : null;
+  const login = author?.toLowerCase();
+  const viaApp = record(comment.performed_via_github_app).id;
+  const appId = await filter.appId(name);
+  if (appId !== null && viaApp !== undefined && String(viaApp) === appId) return null;
+  if (login !== undefined && login === filter.appLogin(name)?.toLowerCase()) return null;
+  const { bots, markers } = await filter.ignoredComments(name);
+  if (login !== undefined && bots.includes(login)) return null;
+  if (markers.some((marker) => marker !== "" && text.includes(marker))) return null;
+  const wait = filter.commentWait?.();
   if (event === "issue_comment") {
-    const issue = record(payload.issue);
-    if (typeof issue.number !== "number" || issue.pull_request === undefined) return null;
     const pullNumber = issue.number;
+    if (typeof pullNumber !== "number") return null;
     return function* (q: Q): Steps<CommentReceipt> {
       // A conversation comment names no branch; only a pull request Paws recorded opening counts,
       // which also leaves out every fork.

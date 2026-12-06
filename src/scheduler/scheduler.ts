@@ -133,7 +133,7 @@ export type SchedulerOptions = {
   ) => QueueWaitingFor;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   ownerCap?: number | null;
-  /** Hot files in `owner/repo` that never hold work, from `[merge.repositories] parallel_files`. */
+  /** Hot files in `owner/repo` that never hold work, from `merge.parallel_files` in its paws.yaml. */
   parallelFiles?: (repository: string) => readonly string[];
   overlapHold?: boolean;
   /** How many merge-queue conflicts in how many days make a file hot. Without it nothing is hot. */
