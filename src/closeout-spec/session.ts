@@ -36,6 +36,7 @@ import {
   localRulecheckDigest,
   RULECHECK_CHECK_ID,
   RULECHECK_REUSED,
+  rulecheckPasses,
   runRulecheck,
   type RulecheckResult,
 } from "./run/rulecheck";
@@ -286,6 +287,7 @@ export function createCloseoutSession(
   let listed: Prepared | undefined;
   let last: { report: string; head: string | undefined } | undefined;
   let builtin: { base: string; head: string; result: RulecheckResult | undefined } | undefined;
+  let builtinMode: "shadow" | "enforce" | undefined;
   const halt: Halt = { controller: new AbortController(), finished: 0, last: new Map() };
   const running = new Map<string, Promise<{ ok: boolean; text: string }>>();
   const once: Once = (id, work) => {
@@ -420,7 +422,14 @@ export function createCloseoutSession(
       runtimeBinPaths: options.runtimeBinPaths,
       basePath: options.basePath,
     });
-    const result = await runRulecheck({ repo: workspace, base, head, env, signal: options.signal });
+    const result = await runRulecheck({
+      repo: workspace,
+      base,
+      head,
+      env,
+      mode: builtinMode,
+      signal: options.signal,
+    });
     options.signal?.throwIfAborted();
     builtin = { base, head, result };
     return result;
@@ -494,10 +503,16 @@ export function createCloseoutSession(
       return run.finally(() => inFlight.delete(run));
     },
     async runRemaining(rulecheckMode) {
+      if (rulecheckMode !== builtinMode) builtin = undefined;
+      builtinMode = rulecheckMode;
       options.signal?.throwIfAborted();
       const initial = await this.report({ progress: rulecheckMode !== undefined });
       const report = JSON.parse(initial);
-      if (rulecheckMode === "enforce" && report.rulecheck && report.rulecheck.outcome !== "clean")
+      if (
+        rulecheckMode === "enforce" &&
+        report.rulecheck &&
+        !rulecheckPasses(report.rulecheck, rulecheckMode)
+      )
         return initial;
       if (report.blocked !== null || listed?.kind !== "ready") return this.report({ probes: true });
       const commands = listed.policy.items.filter((item) =>
@@ -1005,7 +1020,14 @@ async function runRulecheckCheck(
   options: CloseoutSessionOptions,
 ): Promise<CommandOutcome> {
   const env = commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath });
-  const result = await runRulecheck({ repo: workspace, base, head, env, signal: options.signal });
+  const result = await runRulecheck({
+    repo: workspace,
+    base,
+    head,
+    env,
+    mode,
+    signal: options.signal,
+  });
   if (result === undefined) {
     const output = options.signal?.aborted ? "" : "Main has no Rulecheck rules.";
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
@@ -1023,7 +1045,7 @@ async function runRulecheckCheck(
     .filter(Boolean)
     .join("\n");
   return {
-    code: result.outcome === "clean" || mode === "shadow" ? 0 : 1,
+    code: rulecheckPasses(result, mode) ? 0 : 1,
     timedOut: false,
     cancelled: false,
     output,

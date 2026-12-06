@@ -286,6 +286,7 @@ import {
   trustedProbePassIds,
   trustedRulecheckPass,
   RULECHECK_REUSED,
+  rulecheckPasses,
   type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
@@ -6463,9 +6464,7 @@ export class Orchestrator {
           ? readRulecheckResult(result.closeoutReport)
           : undefined;
         const rulecheckStopped =
-          input.rulecheckMode === "enforce" &&
-          rulecheckResult !== undefined &&
-          rulecheckResult.outcome !== "clean";
+          rulecheckResult !== undefined && !rulecheckPasses(rulecheckResult, input.rulecheckMode);
         if (at !== head) {
           if (!stored)
             await git(

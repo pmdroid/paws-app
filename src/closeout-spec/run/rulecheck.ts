@@ -1,8 +1,8 @@
 import { journalCaught } from "../../journal";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DIFF_OUTPUT_BYTES, git, spawnArgv } from "./exec";
 
 type RulecheckFinding = {
@@ -17,12 +17,17 @@ export type RulecheckResult = {
   outcome: "clean" | "findings" | "unjudged";
   findings: RulecheckFinding[];
   findingsOmitted?: number;
+  baselineAllowed?: true;
   version: string | null;
   stderrTail: string;
   reason?: string;
 };
 
 export const RULECHECK_CHECK_ID = "rulecheck";
+
+export function rulecheckPasses(result: RulecheckResult, mode: "shadow" | "enforce"): boolean {
+  return mode === "shadow" || result.outcome === "clean" || result.baselineAllowed === true;
+}
 
 /**
  * The `carried` entry that tells the checks command Paws reuses the agent's Rulecheck result. No
@@ -64,12 +69,14 @@ const TIMEOUT_SECONDS = 600;
 const STDERR_TAIL_CHARS = 2_000;
 const FINDINGS_KEPT = 20;
 const TEXT_KEPT = 300;
+const BASELINE_PATH = ".rulecheck/baseline.json";
 
 export async function runRulecheck(input: {
   repo: string;
   base: string;
   head: string;
   env: Record<string, string>;
+  mode?: "shadow" | "enforce";
   signal?: AbortSignal;
 }): Promise<RulecheckResult | undefined> {
   const { repo, base, head, env, signal } = input;
@@ -95,20 +102,48 @@ export async function runRulecheck(input: {
     if (signal?.aborted) return undefined;
     if (!asked.started) return unjudged(RULECHECK_MISSING, null, asked.stderr);
     version = asked.stdout.trim().replace(/^rulecheck\s+/, "") || null;
-    const baseline = await run(repo, [
-      "ls-tree",
-      "--full-tree",
-      base,
-      "--",
-      ".rulecheck/baseline.json",
-    ]);
-    const ran = await inWorktree(repo, head, run, async (worktree) => {
+    const baselineAt = (commit: string) =>
+      run(repo, ["ls-tree", "--full-tree", commit, "--", BASELINE_PATH]);
+    const baseline = await baselineAt(base);
+    const proposedBaseline = async (file: string): Promise<boolean> => {
+      const proposed = await baselineAt(head);
+      if (!/^100(644|755) blob /.test(proposed) || proposed === baseline) return false;
+      const fork = (await run(repo, ["merge-base", base, head])).trim();
+      if (proposed === (await baselineAt(fork))) return false;
+      const content = await git(repo, ["cat-file", "blob", `${head}:${BASELINE_PATH}`], env);
+      if (!content.ok) return false;
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content.stdout));
+      await writeFile(file, content.stdout);
+      return true;
+    };
+    const scanned = await inWorktree(repo, head, run, async (worktree) => {
       await run(worktree, ["checkout", "--no-overlay", base, "--", ".rulecheck"]);
       await run(worktree, ["add", "-A", "--", ".rulecheck"]);
       const argv = ["rulecheck", "check", "--root", worktree, "--format", "json"];
-      if (baseline) argv.push("--baseline", ".rulecheck/baseline.json");
-      return spawnArgv(argv, worktree, env, TIMEOUT_SECONDS, undefined, DIFF_OUTPUT_BYTES, capture);
+      const check = (args: string[]) =>
+        spawnArgv(args, worktree, env, TIMEOUT_SECONDS, undefined, DIFF_OUTPUT_BYTES, capture);
+      const ran = await check(baseline ? [...argv, "--baseline", BASELINE_PATH] : argv);
+      const findings =
+        ran.exitCode === 0 || ran.exitCode === 1 ? readFindings(ran.stdout) : undefined;
+      if (input.mode === "enforce" && ran.exitCode === 1 && findings?.length) {
+        try {
+          const file = join(dirname(worktree), "baseline.json");
+          if (!signal?.aborted && (await proposedBaseline(file))) {
+            const retry = await check([...argv, "--baseline", file]);
+            if (
+              retry.exitCode === 0 &&
+              !retry.truncated &&
+              readFindings(retry.stdout)?.length === 0
+            )
+              return { ran, findings, baselineAllowed: true };
+          }
+        } catch (error) {
+          journalCaught(error, "rulecheck.headBaseline", null);
+        }
+      }
+      return { ran, findings };
     });
+    const { ran, findings, baselineAllowed } = scanned;
     if (signal?.aborted) return undefined;
     if (!ran.started) return unjudged(RULECHECK_MISSING, version, ran.stderr);
     if (ran.timedOut)
@@ -117,12 +152,12 @@ export async function runRulecheck(input: {
       return unjudged("Rulecheck couldn't judge this head", version, ran.stderr);
     if (ran.exitCode !== 0 && ran.exitCode !== 1)
       return unjudged(`Rulecheck stopped with exit ${ran.exitCode}`, version, ran.stderr);
-    const findings = readFindings(ran.stdout);
     if (findings === undefined)
       return unjudged("Rulecheck's JSON result could not be read", version, ran.stderr);
     return {
       outcome: ran.exitCode === 0 ? "clean" : "findings",
       findings: findings.slice(0, FINDINGS_KEPT),
+      ...(baselineAllowed ? { baselineAllowed: true } : {}),
       ...(findings.length > FINDINGS_KEPT
         ? { findingsOmitted: findings.length - FINDINGS_KEPT }
         : {}),

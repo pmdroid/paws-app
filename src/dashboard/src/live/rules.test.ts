@@ -252,4 +252,21 @@ test("the issue and its log use only the matching recorded Rulecheck verdict", a
     "test/checks-finish.test.ts",
     "test/runner-wake.test.ts",
   ]);
+  writeFileSync(
+    reportPath,
+    JSON.stringify({
+      ...recorded,
+      taskId: "ENG-7",
+      base: BASE,
+      head: HEAD,
+      rulecheck: { ...recorded.rulecheck, baselineAllowed: true },
+    }),
+  );
+  expect((await lastChecks())?.find((check) => check.id === RULECHECK_RESULT_ID)).toMatchObject({
+    state: "passed",
+    detail: "2 findings allowed by new baseline entries (high-risk approval before merge)",
+  });
+  expect(JSON.parse((await provider.checkLog(checkLog))!.stdout).findings).toEqual(
+    recorded.rulecheck.findings,
+  );
 });
