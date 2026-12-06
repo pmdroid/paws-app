@@ -162,7 +162,7 @@ export type PolicyEvidence = {
   media?: EvidenceMedia[];
   /** Integer from 1 to 100. Defaults to 1. */
   minimum?: number;
-  /** Shown to the agent by `get_closeout`. 1 to 500 characters. */
+  /** Shown to the agent by `list_checks`. 1 to 500 characters. */
   hint?: string;
   /** Omitted means publishing is enough. */
   approval?: EvidenceApprovalMode;
@@ -197,7 +197,7 @@ export type PolicyRule = {
   probe: string;
   /** Argv prefix the probe path follows. Defaults to `["bun"]`. */
   exec?: string[];
-  /** One line shown to the agent by `get_closeout`. 1 to 200 characters. */
+  /** One line shown to the agent by `list_checks`. 1 to 200 characters. */
   summary: string;
   paths?: PolicyPaths;
   except?: PolicyPaths;

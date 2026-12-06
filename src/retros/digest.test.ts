@@ -1135,13 +1135,14 @@ describe("transcript summaries", () => {
     ),
     line(6, tool("t3", { title: "Read", status: "failed", rawOutput: "no such file" })),
     line(7, tool("t4", { title: "mcp__paws__run_closeout", status: "completed" })),
-    line(8, tool("t5", { title: "mcp__paws__run_closeout", status: "completed" })),
+    line(8, tool("t5", { title: "mcp__paws__run_check", status: "completed" })),
     line(9, tool("t6", { title: "mcp__paws__get_closeout", status: "completed" })),
-    line(10, { type: "prompt_complete", stopReason: "end_turn" }),
-    line(11, say("I need a decision; the key is ")),
-    line(12, say("planted-secret-value")),
-    line(13, { type: "ask_team", question: "Which?", phase: "asked" }),
-    line(14, { type: "prompt_complete", stopReason: "cancelled" }),
+    line(10, tool("t7", { title: "mcp__paws__list_checks", status: "completed" })),
+    line(11, { type: "prompt_complete", stopReason: "end_turn" }),
+    line(12, say("I need a decision; the key is ")),
+    line(13, say("planted-secret-value")),
+    line(14, { type: "ask_team", question: "Which?", phase: "asked" }),
+    line(15, { type: "prompt_complete", stopReason: "cancelled" }),
   ].join("\n");
 
   test("collection summarizes, marks missing and unreadable runs, and redacts", async () => {
@@ -1257,27 +1258,27 @@ describe("transcript summaries", () => {
       agent: "codex",
       model: "gpt-5",
       firstEventAt: at(1, 1),
-      lastEventAt: at(1, 14),
+      lastEventAt: at(1, 15),
       turns: 2,
       stopReasons: { end_turn: 1, cancelled: 1 },
-      toolCalls: 6,
+      toolCalls: 7,
       failedTools: 3,
       topFailedTools: [
         { title: "Bash", count: 2, excerpt: "blocked: sleep is not allowed [redacted]" },
         { title: "Read", count: 1, excerpt: "no such file" },
       ],
       blockedWaits: 2,
-      runCloseoutCalls: 2,
-      getCloseoutCalls: 1,
+      runCheckCalls: 2,
+      listChecksCalls: 2,
       lastMessages: [
-        { at: at(1, 13), before: "question", text: "I need a decision; the key is [redacted]" },
+        { at: at(1, 14), before: "question", text: "I need a decision; the key is [redacted]" },
       ],
     });
     const text = boundRetroDigest(digest).text;
     expect(text).toContain(
       `- run:run-fix PAS-1 fix ${new Date(at(1, 100)).toISOString()} 0 bytes missing`,
     );
-    expect(text).toContain("run_closeout 2; get_closeout 1");
+    expect(text).toContain("run_check 2; list_checks 2");
     const many = Array.from({ length: 2_000 }, (_, index) => ({
       ...implement!,
       runId: `01JF${String(index).padStart(22, "0")}`,
@@ -1294,7 +1295,7 @@ describe("transcript summaries", () => {
     expect(compact).toContain(
       "- PAS-1: 2002 runs, 2000 available, 1 missing, 0 unreadable, 1 not stored by design",
     );
-    expect(compact).toContain("run_closeout 2; get_closeout 1");
+    expect(compact).toContain("run_check 2; list_checks 2");
     expect(JSON.stringify(digest)).not.toContain(TOKEN);
     expect(JSON.stringify(digest)).not.toContain("planted-secret-value");
   });

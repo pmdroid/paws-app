@@ -70,15 +70,15 @@ export type AcpAgentDeps = {
 
 export function closeoutPrompt(): string {
   return [
-    "After changes and before finishing, call get_closeout.",
-    "It returns the required checks, matched paths, statuses, and the pending ids to run with run_closeout.",
+    "After changes and before finishing, call list_checks.",
+    "It returns the required checks, matched paths, statuses, and the pending ids to run with run_check.",
     "It does not run checks.",
-    "Run only the pending ids listed, in order, with run_closeout, then call get_closeout again. Closeout reruns every check after the turn.",
-    "run_closeout runs matching setup steps first.",
+    "Run only the pending ids listed, in order, with run_check, then call list_checks again. Closeout reruns every check after the turn.",
+    "run_check runs matching setup steps first.",
     "Further edits can make passed checks stale.",
     "If blocked is non-null, stop retrying. When the blocker is an exhausted check, finish with a short note on why, and Paws asks the team how to continue. Otherwise report the blocker.",
-    "When get_closeout shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
-    "If a required check fails, fix it and call run_closeout again.",
+    "When list_checks shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
+    "If a required check fails, fix it and call run_check again.",
     "If you cannot fix it, call ask_team with the error and what you tried.",
     "Reviews stay in required and are not pending. An independent reviewer runs those.",
     "When CI failed and `gh` is signed in, read the failed jobs' logs with `gh run view <run-id> --log-failed` before changing code.",
@@ -95,7 +95,7 @@ export function closeoutFocusPrompt(
 ): string {
   const head = focus.head.slice(0, 12);
   if (conflictRun?.length)
-    return `This restart only resolves a merge conflict with main. get_closeout lists only ${conflictRun.join(", ")} as pending. The other checks passed on ${head} and Paws does not run them again for this fix. Resolve the conflict and change nothing else.`;
+    return `This restart only resolves a merge conflict with main. list_checks lists only ${conflictRun.join(", ")} as pending. The other checks passed on ${head} and Paws does not run them again for this fix. Resolve the conflict and change nothing else.`;
   if (ciFailed?.length)
     return [
       `CI failed on ${head} in ${ciFailed.join(", ")}. Run the failing tests related to your change before you end your turn.`,
@@ -104,11 +104,11 @@ export function closeoutFocusPrompt(
             `Closeout runs ${focus.since.join(", ")} only for what changed after ${head}; GitHub CI runs the full suite before the merge.`,
           ]
         : []),
-      `If you change files, get_closeout lists as pending the checks CI failed and those whose paths include files you change after ${head}. The others passed on ${head}, and Paws keeps them.`,
+      `If you change files, list_checks lists as pending the checks CI failed and those whose paths include files you change after ${head}. The others passed on ${head}, and Paws keeps them.`,
     ].join("\n");
   return focus.scope === "failed"
-    ? `Closeout failed on ${head}. get_closeout lists only the checks that did not pass there as pending; fix them and rerun only those. The others passed on ${head}, and Closeout reruns them at the end.`
-    : `get_closeout lists as pending only the checks whose paths include files you change after ${head}. The others passed on ${head}, and Closeout reruns them at the end.`;
+    ? `Closeout failed on ${head}. list_checks lists only the checks that did not pass there as pending; fix them and rerun only those. The others passed on ${head}, and Closeout reruns them at the end.`
+    : `list_checks lists as pending only the checks whose paths include files you change after ${head}. The others passed on ${head}, and Closeout reruns them at the end.`;
 }
 
 export const POST_UPDATE_PROMPT =

@@ -23,6 +23,7 @@ const review = (id: string) =>
 
 export default {
   covers: [
+    "src/loop/agents.ts",
     "src/loop/conflict-checks.ts",
     "src/loop/closeout-focus.ts",
     "src/loop/automatic-risk-approval.ts",
@@ -56,9 +57,9 @@ export default {
         write("99\n12\n"),
         git(input.worktree, "add", "widgets.txt"),
         git(input.worktree, "commit", "-q", "-m", "Count widgets per shelf"),
-        { type: "get_closeout" },
-        { type: "run_closeout", id: "lint" },
-        { type: "run_closeout", id: "typecheck" },
+        { type: "list_checks" },
+        { type: "run_check", id: "lint" },
+        { type: "run_check", id: "typecheck" },
       ];
     }
     return [
@@ -96,12 +97,12 @@ export default {
       "the rebase turn is told it lists only lint and typecheck",
       rebasePrompts.length === 1 &&
         rebasePrompts[0]!.includes(
-          `${CONFLICT} get_closeout lists only lint, typecheck as pending.`,
+          `${CONFLICT} list_checks lists only lint, typecheck as pending.`,
         ),
       rebasePrompts.map((prompt) => prompt.slice(0, 2_000)),
     );
     proof.expect(
-      "get_closeout in the rebase turn lists only lint and typecheck as pending",
+      "list_checks in the rebase turn lists only lint and typecheck as pending",
       pending.includes(JSON.stringify(["lint", "typecheck"])),
       pending,
     );
