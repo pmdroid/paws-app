@@ -87,6 +87,7 @@ test("the bun runner runs the full exec with the JUnit flags and names the faile
         "test/ok.test.ts reaches a changed path",
       ],
       selected: 2,
+      files: 2,
     },
   });
   expect(ran.at(-1)).toEqual(["bun", "test", "--timeout=20000"]);
@@ -95,11 +96,40 @@ test("the bun runner runs the full exec with the JUnit flags and names the faile
     exitCode: 1,
     failedTests: [{ file: "test/math.test.ts", name: "math > adds", kind: "failed" }],
   });
+  commit(root, "package.json", "{}\n");
+  await session().run("test");
+  expect(events.at(-1)).toMatchObject({
+    type: "finished",
+    testSelection: { mode: "full", files: 2 },
+  });
   const context = { cwd: root, reportDir: "/r", item: { exec: ["bun", "test"] } };
   expect(bunTestAdapter.full(context as unknown as TestContext)).toMatchObject({
     invocations: [{ argv: ["bun", "test", "--reporter=junit", "--reporter-outfile=/r/junit.xml"] }],
     report: { kind: "junit", paths: ["/r/junit.xml"] },
   });
+});
+
+test("the session report keeps the test count when the targets exceed 60 kB", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-bun-selection-size-"));
+  roots.push(root);
+  spawnSync("git", ["init", "-b", "main"], { cwd: root });
+  commit(root, ".agents/closeout.yaml", POLICY);
+  spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: root });
+  const count = 300;
+  for (let index = 0; index < count; index++) {
+    writeFileSync(
+      join(root, `${"x".repeat(220)}-${index}.test.ts`),
+      'import { test } from "bun:test"; test("passes", () => {});',
+    );
+  }
+  commit(root, "README.txt", "Fixture\n");
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  expect(await session.run("test")).toBe("test passed.");
+  const report = await session.report();
+  const selection = JSON.parse(report).required[0].result.testSelection;
+  expect(Buffer.byteLength(report)).toBeLessThanOrEqual(60_000);
+  expect(selection).not.toHaveProperty("targets");
+  expect(selection).toMatchObject({ mode: "selected", files: count });
 });
 
 const FILES: Record<string, string> = {

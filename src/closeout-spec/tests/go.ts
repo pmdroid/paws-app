@@ -53,6 +53,7 @@ type Graph = {
   owners: Map<string, Set<string>>;
   dirs: [string, string][];
   tests: [string, Set<string>][];
+  testFiles: Set<string>;
 };
 
 export function goExecError(exec: readonly string[]): string | undefined {
@@ -75,6 +76,7 @@ function invocation(
   context: TestContext,
   packages: string[] | undefined,
   reasons: string[],
+  files?: number,
 ): TestPlan {
   const report = join(context.reportDir, "go-test.json");
   const [go = "go", verb = "test", ...rest] = context.item.exec;
@@ -82,7 +84,7 @@ function invocation(
   return {
     selection: packages
       ? { mode: "selected", targets: packages, reasons }
-      : { mode: "full", reasons },
+      : { mode: "full", reasons, ...(files === undefined ? {} : { files }) },
     invocations: [
       { cwd: context.dir, argv: ["sh", "-c", TEE, "sh", report, go, verb, "-json", ...args] },
     ],
@@ -90,8 +92,12 @@ function invocation(
   };
 }
 
-function full(context: TestContext, reason = "the go runner runs every package"): TestPlan {
-  return invocation(context, undefined, [reason]);
+function full(
+  context: TestContext,
+  reason = "the go runner runs every package",
+  head?: Graph,
+): TestPlan {
+  return invocation(context, undefined, [reason], head?.testFiles.size);
 }
 
 async function plan(context: TestContext): Promise<TestPlan> {
@@ -135,11 +141,11 @@ async function plan(context: TestContext): Promise<TestPlan> {
   const head = await listGraph(context, context.dir, "head");
   if (typeof head === "string") return full(context, head);
   const base = await atBase(context);
-  if (typeof base === "string") return full(context, base);
+  if (typeof base === "string") return full(context, base, head);
   const changed = new Set<string>();
   for (const path of local) {
     const owners = [...ownersOf(head, path), ...ownersOf(base, path)];
-    if (owners.length === 0) return full(context, `no package owns ${path}`);
+    if (owners.length === 0) return full(context, `no package owns ${path}`, head);
     for (const owner of owners) changed.add(owner);
   }
   const selected = new Set(changed);
@@ -154,10 +160,10 @@ async function plan(context: TestContext): Promise<TestPlan> {
     .sort()
     .map((pkg) => (prefix === "" ? pkg : packageArg(posix.relative(prefix, dirs.get(pkg) ?? ""))));
   if (targets.length === 0 && always.length === 0) {
-    return full(context, "no package is affected and always is empty");
+    return full(context, "no package is affected and always is empty", head);
   }
   if (select.max_selected !== undefined && targets.length > select.max_selected) {
-    return full(context, `${targets.length} packages are affected, more than max_selected`);
+    return full(context, `${targets.length} packages are affected, more than max_selected`, head);
   }
   const reasons = [...changed].sort().map((pkg) => `${pkg} changed`);
   return invocation(context, [...new Set([...targets, ...always])], reasons);
@@ -200,7 +206,13 @@ async function listGraph(context: TestContext, dir: string, at: string): Promise
 }
 
 export function graphOf(text: string, root: string, prefix = ""): Graph {
-  const graph: Graph = { packages: new Set(), owners: new Map(), dirs: [], tests: [] };
+  const graph: Graph = {
+    packages: new Set(),
+    owners: new Map(),
+    dirs: [],
+    tests: [],
+    testFiles: new Set(),
+  };
   const listed = text
     .split(/^\}$/m)
     .filter((part) => part.trim().length > 0)
@@ -219,6 +231,8 @@ export function graphOf(text: string, root: string, prefix = ""): Graph {
     graph.packages.add(pkg.ImportPath);
     graph.dirs.push([dir, pkg.ImportPath]);
     graph.tests.push([pkg.ImportPath, depsOf(pkg)]);
+    for (const file of [...(pkg.TestGoFiles ?? []), ...(pkg.XTestGoFiles ?? [])])
+      graph.testFiles.add(posix.join(dir, file));
     for (const field of FILE_FIELDS) {
       for (const file of pkg[field] ?? []) {
         const path = posix.join(dir, file);

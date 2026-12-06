@@ -267,7 +267,7 @@ export function loggedSessionCloseout(
 function testSelectionOf(value: unknown): Pick<CommandRunResult, "testSelection"> {
   if (typeof value !== "object" || value === null) return {};
   const selection = value as Record<string, unknown>;
-  const { mode, reasons, selected, base, head, selectedBy, targets } = selection;
+  const { mode, reasons, selected, base, head, selectedBy, targets, files } = selection;
   if (
     (mode !== "full" && mode !== "selected") ||
     !Array.isArray(reasons) ||
@@ -282,6 +282,7 @@ function testSelectionOf(value: unknown): Pick<CommandRunResult, "testSelection"
       mode,
       reasons: reasons.slice(0, 10),
       selected,
+      ...(typeof files === "number" && Number.isSafeInteger(files) && files >= 0 ? { files } : {}),
       ...(mode === "selected" &&
       Array.isArray(targets) &&
       targets.length === selected &&

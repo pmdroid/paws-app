@@ -123,6 +123,7 @@ const closeoutTestSelection = z.object({
   mode: z.enum(["full", "selected"]),
   reasons: z.array(closeoutTestText).max(200),
   selected: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  files: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   total: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   base: closeoutHead,
   head: closeoutHead.optional(),

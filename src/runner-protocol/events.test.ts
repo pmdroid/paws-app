@@ -90,7 +90,7 @@ test("a finished closeout event carries failed tests and the test selection, or 
     testSelection: { mode: "selected", reasons: ["a.test.ts changed"], selected: 1, base: "" },
   };
   const newer = {
-    testSelection: { ...tests.testSelection, head: "b".repeat(40), selectedBy: "direct" },
+    testSelection: { ...tests.testSelection, head: "b".repeat(40), selectedBy: "direct", files: 1 },
   };
   for (const progress of [finished, { ...finished, ...tests }, { ...finished, ...newer }]) {
     const event = { type: "closeout", progress };

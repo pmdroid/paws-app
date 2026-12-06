@@ -5,6 +5,7 @@ import {
   namespaceProblems,
   PYTHON_READ,
   pythonAffected,
+  pythonTestFiles,
   rootOf,
   under,
 } from "./python";
@@ -170,6 +171,13 @@ async function plan(context: TestContext): Promise<TestPlan> {
 export const pytestTestAdapter: TestAdapter = {
   plan,
   full: (context) => fullPlan(context),
+  fullFiles: async (context) => {
+    const head = within(
+      await context.snapshot(context.head, PYTEST_CONFIG),
+      context.item.dir ?? "",
+    );
+    return customFiles(head).length === 0 ? pythonTestFiles(head).length : undefined;
+  },
   plansInDir: true,
 };
 

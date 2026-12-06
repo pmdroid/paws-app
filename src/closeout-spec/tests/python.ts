@@ -41,6 +41,10 @@ export function isPythonTest(path: string): boolean {
   return /^test_.*\.py$/.test(name) || /^.+_test\.py$/.test(name);
 }
 
+export function pythonTestFiles(snapshot: Snapshot): string[] {
+  return [...snapshot.paths].filter((path) => isPythonTest(path) && !SKIPPED.test(path));
+}
+
 export function rootOf(path: string): string {
   const normal = posix.normalize(path).replace(/\/+$/, "");
   return normal === "." ? "" : normal;
@@ -161,7 +165,7 @@ export async function pythonAffected(
   changed: ReadonlySet<string>,
   at: string,
 ): Promise<PythonGraph> {
-  const tests = [...snapshot.paths].filter((path) => isPythonTest(path) && !SKIPPED.test(path));
+  const tests = pythonTestFiles(snapshot);
   const searchRoots = [...new Set([...roots, ...tests.map((test) => testBase(snapshot, test))])];
   const files = [...snapshot.paths].filter(
     (path) =>

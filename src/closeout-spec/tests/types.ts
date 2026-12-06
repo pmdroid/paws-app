@@ -5,7 +5,7 @@ export type SelectedCommand = ResolvedCommand & { select: TestSelect };
 export type TestChange = { status: string; path: string; oldPath?: string };
 
 export type TestSelection =
-  | { mode: "full"; reasons: string[] }
+  | { mode: "full"; reasons: string[]; files?: number }
   | { mode: "selected"; targets: string[]; reasons: string[]; direct?: true; affected?: number };
 
 export type TestInvocation = { cwd: string; argv: string[] };
@@ -38,12 +38,13 @@ export type TestContext = {
   changes(): Promise<TestChange[]>;
   readAtBase(path: string): Promise<string | undefined>;
   readAtHead(path: string): Promise<string | undefined>;
-  snapshot(commit: string, read?: RegExp): Promise<Snapshot>;
+  snapshot(commit: string, read?: RegExp | null): Promise<Snapshot>;
 };
 
 export type TestAdapter = {
   plan(context: TestContext): TestPlan | Promise<TestPlan>;
   full(context: TestContext): TestPlan;
+  fullFiles?(context: TestContext): Promise<number | undefined>;
   plansInDir?: true;
 };
 
@@ -60,6 +61,7 @@ export type StoredTestSelection = {
   mode: "full" | "selected";
   reasons: string[];
   selected: number;
+  files?: number;
   total?: number;
   base: string;
   head?: string;

@@ -28,6 +28,23 @@ function project(files: Record<string, string>): string {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
   }
+  for (const args of [
+    ["init", "-b", "main"],
+    ["add", "."],
+    [
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "head",
+    ],
+  ]) {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(result.stderr);
+  }
   return root;
 }
 
@@ -44,7 +61,7 @@ async function check(root: string, execute: Execute, exec = [PYTEST, "-q"]) {
     },
     cwd: root,
     base: "a".repeat(40),
-    head: "b".repeat(40),
+    head: "HEAD",
     env: {},
     reportRoot: root,
     execute: async ({ argv, cwd }) => (argvs.push(argv), execute(argv, cwd)),
@@ -66,7 +83,11 @@ const real: Execute = (argv, cwd) => {
 };
 
 test("the pytest runner runs exec in full with a JUnit report and names failed and broken tests", async () => {
-  const root = project({});
+  const root = project({
+    "tests/test_math.py": "",
+    "tests/broken_test.py": "",
+    "tests/helper.py": "",
+  });
   const failed = await check(root, writing(FAILED, 1), ["uv", "run", "pytest", "-x"]);
   expect(failed.argvs[0]!.slice(0, 6)).toEqual([
     "uv",
@@ -79,7 +100,7 @@ test("the pytest runner runs exec in full with a JUnit report and names failed a
   expect(failed.argvs[0]![6]).toMatch(/^--junitxml=.+\/junit\.xml$/);
   expect(failed.result).toMatchObject({
     ok: false,
-    selection: { mode: "full" },
+    selection: { mode: "full", files: 2 },
     failures: [
       { file: "tests/test_math.py", name: "tests.test_math.TestAdd > test_bad", kind: "failed" },
     ],

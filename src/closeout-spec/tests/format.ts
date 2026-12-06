@@ -59,10 +59,13 @@ export function storedTestSelection(
     head,
     ...(selection.mode === "selected"
       ? {
+          files: selection.targets.length,
           targets: selection.targets,
           selectedBy: selection.direct ? ("direct" as const) : ("graph" as const),
         }
-      : {}),
+      : selection.files !== undefined
+        ? { files: selection.files }
+        : {}),
   };
 }
 
