@@ -68,9 +68,13 @@ const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
 
 export function settingsProblems(settings: AgentSettings): string[] {
-  return sameProfiles(settings.defaults)
-    ? ["Global defaults: choose a different reviewer agent or model for independent review."]
-    : [];
+  const { defaults } = settings;
+  const problems: string[] = [];
+  if (sameProfiles(defaults))
+    problems.push("Implementer and reviewer must use different agents or different models");
+  if (defaults.reviewerFallback?.agent === defaults.reviewer.agent)
+    problems.push("The reviewer fallback must use a different agent than the reviewer");
+  return problems;
 }
 
 function presetProblem(row: PresetRow): string | null {
@@ -226,20 +230,28 @@ export function renderAgentSettings(view: SettingsView): string {
     Object.entries(view.data.presets ?? {}).map(([name, preset]) => ({ name, preset }));
   const blocked = problems.length > 0 || rows.some((row) => presetProblem(row));
   const feedback =
-    view.error && !allowlistError(view.error)
-      ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`
+    view.error || problems.length
+      ? (view.error ? [view.error] : problems)
+          .map(
+            (error) =>
+              `<p class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>`,
+          )
+          .join("")
       : view.saved
         ? `<p class="settings-message" role="status">${view.waitingRuns === undefined ? "Agent settings saved. New work will use these profiles." : `Saved. ${view.waitingRuns} waiting ${view.waitingRuns === 1 ? "run will" : "runs will"} switch at their next step.`}</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
         : "";
-  const defaultsError = (role: AgentRole) =>
-    errorAt(view.error, "defaults", role) || (role === "reviewer" && problems.length > 0);
+  const defaultsError = (role: AgentRole | OptionalDefault) =>
+    [view.error, ...problems].filter((error) => defaultErrorAt(error, role)).join(". ");
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form"><div id="settings-feedback">${feedback}</div>
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
-        (role) =>
-          `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${defaultsError(role) ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs)}</details></div>`,
-      ).join("")}${OPTIONAL_ROLES.map((role) => optionalDefaultRow(view, role)).join("")}
-      <div id="settings-problems" class="settings-message err" role="alert" ${problems.length ? "" : "hidden"}>${problems.map(esc).join("<br>")}</div></div></section>
+        (role) => {
+          const error = defaultsError(role);
+          return `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${error ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs, { error })}</details></div>`;
+        },
+      ).join(
+        "",
+      )}${OPTIONAL_ROLES.map((role) => optionalDefaultRow(view, role, defaultsError(role))).join("")}</div></section>
       ${failoverContextRow(view.data.failoverContext)}
       <section class="settings-section"><div class="settings-label"><h2>Label presets</h2><p class="sub">Add a Linear label with a preset's name to run that issue with the preset from its next run.</p></div><div class="col">
       ${rows
@@ -248,7 +260,7 @@ export function renderAgentSettings(view: SettingsView): string {
           const error = presetError(view.error, row.name) ?? presetProblem(row);
           return `<section class="settings-project" data-preset-row="${index}"><div class="row"><div><p><strong>${row.name ? esc(row.name) : "New preset"}</strong></p>${ROLES.map((role) => `<p class="sub">${LABELS[role]}: ${esc(profileSummary(row.preset[role], view.catalogs))}</p>`).join("")}</div><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit<span class="sr-only"> ${esc(row.name || "new preset")}</span></summary><div class="col"><div class="settings-field"><label for="${key}-name">Name</label><input id="${key}-name" name="${key}-name" value="${esc(row.name)}" autocapitalize="none" spellcheck="false" ${error ? `aria-invalid="true" aria-describedby="${key}-error"` : ""}></div>
         ${ROLES.map((role) => `<div class="settings-profile"><div class="settings-role"><h3>${LABELS[role]}</h3></div>${profileFields(`${key}-${role}`, row.preset[role], view.catalogs)}</div>`).join("")}
-        ${error ? `<p id="${key}-error" class="settings-message err" role="alert">${esc(error)}</p>` : ""}
+        ${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}
         <button class="btn" type="button" data-settings="remove-preset" data-index="${index}">Remove preset</button></div></details></div></section>`;
         })
         .join("")}
@@ -261,11 +273,10 @@ export function renderAgentSettings(view: SettingsView): string {
 
 const LABELS: Record<AgentRole, string> = { implementer: "Implementer", reviewer: "Reviewer" };
 
-function optionalDefaultRow(view: SettingsView, role: OptionalDefault): string {
+function optionalDefaultRow(view: SettingsView, role: OptionalDefault, error: string): string {
   const key = `defaults-${role}`;
   const { label, empty, help } = OPTIONAL_DEFAULTS[role];
   const profile = view.data!.defaults[role];
-  const error = optionalDefaultError(view.error, role);
   return `<div class="row"><h3>${label}</h3><p class="sub">${esc(profile ? profileSummary(profile, view.catalogs) : empty)}</p><p class="sub">${help}</p><details id="${key}-editor" ${error ? "open" : ""}><summary>Edit ${label.toLowerCase()}</summary>${profileFields(key, profile, view.catalogs, { empty, error })}</details></div>`;
 }
 
@@ -286,7 +297,7 @@ function profileFields(
   key: string,
   profile: AgentProfile | undefined,
   catalogs: AgentModelCatalog[] = [],
-  optional?: { empty: string; error: string | null },
+  { empty, error }: { empty?: string; error?: string } = {},
 ): string {
   const catalog = catalogs.find((value) => value.agent === profile?.agent);
   const selected = catalog?.models.find((model) => model.id === profile?.model);
@@ -308,17 +319,14 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  const error = optional?.error;
-  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${optional ? `<option value="" ${profile ? "" : "selected"}>${optional.empty}</option>` : ""}${Object.entries(
+  return `${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${empty ? `<option value="" ${profile ? "" : "selected"}>${empty}</option>` : ""}${Object.entries(
     AGENTS,
   )
     .map(
       ([id, name]) =>
         `<option value="${id}" ${id === profile?.agent ? "selected" : ""}>${name}</option>`,
     )
-    .join(
-      "",
-    )}</select>${error ? `<p id="${key}-error" class="settings-message err" role="alert">${esc(error)}</p>` : ""}</div>${
+    .join("")}</select></div>${
     profile
       ? `
     <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
@@ -327,39 +335,35 @@ function profileFields(
   }</div>`;
 }
 
-function optionalDefaultError(error: string | null, role: OptionalDefault): string | null {
-  if (!error) return null;
-  if (errorAt(error, "defaults", role)) return error;
-  if (role === "reviewerFallback" && error.includes("reviewer fallback must use ")) return error;
-  const label = OPTIONAL_DEFAULTS[role].label.toLowerCase();
+function defaultErrorAt(error: string | null, role: AgentRole | OptionalDefault): boolean {
+  if (!error || /^(?:Preset |Duplicate preset:)/.test(error)) return false;
+  const issues = schemaIssues(error);
+  if (issues)
+    return issues.some((issue) => issue.path?.[0] === "defaults" && issue.path[1] === role);
   return (
     error
-      .split(/ (?=No runner offers )/)
-      .find(
-        (message) =>
-          message.startsWith("No runner offers ") && message.endsWith(`for the ${label}.`),
-      ) ?? null
+      .match(/\b(?:reviewer\s+fallback|reviewerFallback|implementer|reviewer|helper)\b/gi)
+      ?.some((name) => name.replace(/\s+/g, "").toLowerCase() === role.toLowerCase()) ?? false
   );
 }
 
-function errorAt(error: string | null, scope: string, name: string): boolean {
-  if (!error) return false;
+function schemaIssues(error: string): { path?: unknown[] }[] | null {
   try {
     const issues = JSON.parse(error) as { path?: unknown[] }[];
-    return (
-      Array.isArray(issues) &&
-      issues.some((issue) => issue.path?.[0] === scope && issue.path[1] === name)
-    );
+    return Array.isArray(issues) ? issues : null;
   } catch {
-    // Other settings errors stay in the form feedback.
-    return false;
+    return null;
   }
 }
 
 function presetError(error: string | null, name: string): string | null {
   if (!error) return null;
   if (error === `Duplicate preset: ${name}` || error.startsWith(`Preset ${name}: `)) return error;
-  return errorAt(error, "presets", name) ? error : null;
+  return schemaIssues(error)?.some(
+    (issue) => issue.path?.[0] === "presets" && issue.path[1] === name,
+  )
+    ? error
+    : null;
 }
 
 function editableSettings({
@@ -434,6 +438,14 @@ export function createAgentSettings(
     }
     renderMarkup(root, renderAgentSettings(view));
     if (heldFocus) root.querySelector<HTMLElement>(heldFocus)?.focus({ preventScroll: true });
+  };
+  const revealError = () => {
+    if (!root?.isConnected) return;
+    const error =
+      root.querySelector<HTMLElement>('fieldset [role="alert"][tabindex="-1"]') ??
+      root.querySelector<HTMLElement>('#settings-feedback [role="alert"][tabindex="-1"]');
+    error?.focus({ preventScroll: true });
+    error?.scrollIntoView({ block: "center" });
   };
   const draft = () => {
     if (!root || !view.data) return;
@@ -515,7 +527,7 @@ export function createAgentSettings(
     clearTimeout(catalogTimer);
     catalogTimer = setTimeout(() => void loadCatalog(), 10_000);
   };
-  const request = async (busy: string, operation: () => Promise<void>) => {
+  const request = async (busy: string, operation: () => Promise<void>, revealFailure = false) => {
     const started = generation;
     view.busy = busy;
     view.error = null;
@@ -530,9 +542,8 @@ export function createAgentSettings(
       if (started === generation) {
         view.busy = null;
         paint();
-        if (allowlistError(view.error))
-          root?.querySelector<HTMLElement>('#agent-allowlist [role="alert"]')?.focus();
         invalidate();
+        if (revealFailure && view.error) revealError();
       }
     }
   };
@@ -606,15 +617,10 @@ export function createAgentSettings(
     event.preventDefault();
     if (view.busy || !view.data || !engine) return;
     draft();
-    const problems = settingsProblems(view.data);
-    if (problems.length) {
-      view.error = problems.join(" ");
-      paint();
-      return;
-    }
     const rows = view.presetRows ?? [];
-    if (rows.some((row) => presetProblem(row))) {
+    if (settingsProblems(view.data).length || rows.some(presetProblem)) {
       paint();
+      revealError();
       return;
     }
     const names = new Set<string>();
@@ -622,34 +628,39 @@ export function createAgentSettings(
       if (names.has(row.name)) {
         view.error = `Duplicate preset: ${row.name}`;
         paint();
+        revealError();
         return;
       }
       names.add(row.name);
     }
     view.data!.presets = Object.fromEntries(rows.map(({ name, preset }) => [name, preset]));
     const started = generation;
-    void request("Saving agent settings…", async () => {
-      const data = await settingsRequest<
-        AgentSettings & { waitingRuns?: number; warnings?: string[] }
-      >(
-        engine!,
-        "PUT",
-        { ...editableSettings(view.data!), applyToWaiting: view.applyToWaiting === true },
-        readCsrfToken(document),
-      );
-      if (started !== generation) return;
-      const { waitingRuns, warnings, ...settings } = data;
-      view.data = settings;
-      view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
-        name,
-        preset,
-      }));
-      view.waitingRuns = waitingRuns;
-      view.warnings = warnings;
-      view.applyToWaiting = false;
-      view.saved = true;
-      onSaved();
-    });
+    void request(
+      "Saving agent settings…",
+      async () => {
+        const data = await settingsRequest<
+          AgentSettings & { waitingRuns?: number; warnings?: string[] }
+        >(
+          engine!,
+          "PUT",
+          { ...editableSettings(view.data!), applyToWaiting: view.applyToWaiting === true },
+          readCsrfToken(document),
+        );
+        if (started !== generation) return;
+        const { waitingRuns, warnings, ...settings } = data;
+        view.data = settings;
+        view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
+          name,
+          preset,
+        }));
+        view.waitingRuns = waitingRuns;
+        view.warnings = warnings;
+        view.applyToWaiting = false;
+        view.saved = true;
+        onSaved();
+      },
+      true,
+    );
   };
   const change = (event: Event) => {
     if (view.busy) return;
@@ -661,7 +672,6 @@ export function createAgentSettings(
       return;
     draft();
     const name = target.name;
-    root?.querySelector("#settings-feedback")?.replaceChildren();
     if (name.endsWith("-agent") || name.endsWith("-model")) {
       const key = name.replace(/-(agent|model)$/, "");
       const [scope, first, second] = key.split("-") as [string, string, AgentRole];
@@ -680,14 +690,10 @@ export function createAgentSettings(
       if (effort) effort.value = "";
     }
     if (target instanceof HTMLInputElement && target.type !== "checkbox") {
-      const problems = view.data ? settingsProblems(view.data) : [];
-      const holder = root?.querySelector<HTMLElement>("#settings-problems");
-      if (holder) {
-        holder.textContent = problems.join(" ");
-        holder.hidden = problems.length === 0;
-      }
+      const blocked = view.data ? settingsProblems(view.data).length > 0 : false;
+      if (!blocked) root?.querySelector("#settings-feedback")?.replaceChildren();
       const save = root?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (save) save.disabled = problems.length > 0 || (view.presetRows ?? []).some(presetProblem);
+      if (save) save.disabled = blocked || (view.presetRows ?? []).some(presetProblem);
       return;
     }
     paint();

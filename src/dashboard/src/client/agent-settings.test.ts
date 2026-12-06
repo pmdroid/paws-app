@@ -58,7 +58,9 @@ describe("agent settings", () => {
     const data = settings();
     expect(settingsProblems(data)).toEqual([]);
     data.defaults.reviewer = { ...data.defaults.implementer };
-    expect(settingsProblems(data)[0]).toStartWith("Global defaults:");
+    expect(settingsProblems(data)).toEqual([
+      "Implementer and reviewer must use different agents or different models",
+    ]);
   });
 
   test("the Agents page leaves the merge choices to Settings → Merging", () => {
@@ -119,7 +121,7 @@ describe("agent settings", () => {
     const blocked = renderAgentSettings(view(data));
     expect(blocked).toContain('type="submit" disabled');
     expect(blocked).toContain('<details id="defaults-reviewer-editor" open>');
-    expect(blocked).toContain('<details id="defaults-implementer-editor" >');
+    expect(blocked).toContain('<details id="defaults-implementer-editor" open>');
     const rejected = renderAgentSettings({
       ...view(),
       error: JSON.stringify([{ path: ["defaults", "implementer", "model"], message: "Invalid" }]),
@@ -479,6 +481,80 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
   });
 });
 
+test("a rejected save keeps the draft and focuses the first named role error", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = settings();
+    data.defaults.implementer = { agent: "codex", model: "another-model" };
+    data.defaults.reviewerFallback = { agent: "claude", model: "sonnet" };
+    const refusal =
+      "Implementer and reviewer fallback must use different agents or different models";
+    let loads = 0;
+    let saves = 0;
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
+      if (init?.method !== "PUT") {
+        loads++;
+        return Response.json(data);
+      }
+      saves++;
+      expect(JSON.parse(String(init.body)).defaults.implementer).toEqual({
+        agent: "claude",
+        model: "sonnet",
+      });
+      return Response.json({ error: refusal }, { status: 400 });
+    }) as typeof fetch;
+    const root = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(root as never);
+    let completed = Promise.withResolvers<void>();
+    const controller = createAgentSettings(() => completed.resolve());
+    const field = (id: string) => root.querySelector<HTMLSelectElement>(`#defaults-${id}`)!;
+    const change = (id: string, value: string) => {
+      const select = field(id);
+      select.value = value;
+      select.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
+    };
+    const submit = () =>
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await completed.promise;
+      change("implementer-agent", "claude");
+      change("implementer-model", "sonnet");
+      completed = Promise.withResolvers<void>();
+      submit();
+      await completed.promise;
+
+      expect(loads).toBe(1);
+      expect(saves).toBe(1);
+      expect(field("implementer-agent").value).toBe("claude");
+      expect(field("implementer-model").value).toBe("sonnet");
+      expect(root.querySelector("#settings-feedback")?.textContent).toBe(refusal);
+      expect(
+        root.querySelector("#defaults-reviewerFallback-editor[open] [role=alert]")?.textContent,
+      ).toBe(refusal);
+      expect(root.querySelector("#defaults-reviewer-error")).toBeNull();
+      const firstError = root.querySelector("#defaults-implementer-editor[open] [role=alert]");
+      expect(firstError?.textContent).toBe(refusal);
+      expect(document.activeElement).toBe(firstError);
+
+      change("reviewer-agent", "claude");
+      change("reviewer-model", "sonnet");
+      expect(root.querySelector("#defaults-reviewer-error")?.textContent).toContain(
+        "Implementer and reviewer must use different agents or different models",
+      );
+      expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+      submit();
+      expect(document.activeElement).toBe(root.querySelector("#defaults-implementer-error"));
+      expect(saves).toBe(1);
+    } finally {
+      controller.mount(root, null);
+    }
+  });
+});
+
 test("optional defaults load, save, report field errors and clear", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
@@ -492,8 +568,6 @@ test("optional defaults load, save, report field errors and clear", async () => 
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method !== "PUT") return Response.json(data);
       submitted = JSON.parse(String(init.body)) as AgentSettings;
-      if (submitted.defaults.reviewerFallback?.agent === "codex")
-        return Response.json({ error: refusal }, { status: 400 });
       if (submitted.defaults.helper?.model === "another-model")
         return Response.json({ error: helperError }, { status: 400 });
       return Response.json(submitted);
@@ -528,7 +602,8 @@ test("optional defaults load, save, report field errors and clear", async () => 
       expect(submitted?.defaults).toEqual(data.defaults);
 
       change("reviewerFallback-agent", "codex");
-      await save();
+      expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+      expect(submitted?.defaults.reviewerFallback?.agent).toBe("claude");
       expect(root.querySelector("#defaults-reviewerFallback-editor[open]")).not.toBeNull();
       expect(root.querySelector("#defaults-reviewerFallback-error")?.textContent).toBe(refusal);
       expect(field("reviewerFallback-agent").getAttribute("aria-invalid")).toBe("true");
