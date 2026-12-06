@@ -185,6 +185,59 @@ test.each([
   else expect(order()).toEqual([expect.stringContaining("rulecheck base-rule check")]);
 });
 
+test.each([
+  { baseline: '{"allowed":2}', remaining: [], exit: 0, mode: "enforce", runs: 2 },
+  {
+    baseline: '{"allowed":1}',
+    remaining: JSON.parse(FINDINGS).findings.slice(1),
+    exit: 1,
+    mode: "enforce",
+    runs: 2,
+  },
+  { baseline: "{", remaining: [], exit: 0, mode: "enforce", runs: 1 },
+  { baseline: "{}", remaining: [], exit: 2, mode: "enforce", runs: 2 },
+  { baseline: '{"allowed":2}', remaining: [], exit: 0, mode: "shadow", runs: 1 },
+] as const)("Rulecheck in $mode mode with head baseline $baseline", async (scenario) => {
+  const { root, repo, git, bin, order } = setup("base-rule");
+  const baseline = ".rulecheck/baseline.json";
+  writeFileSync(join(repo, baseline), '{"allowed":0}');
+  git("add", baseline);
+  git("commit", "-m", "Main baseline");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(repo, baseline), scenario.baseline);
+  writeFileSync(join(repo, ".rulecheck/rules/rule"), "head-rule");
+  const [base, head] = commitChange(git, repo);
+  const system = bin("system", "0.2.1", 1, FINDINGS);
+  const executable = join(system, "rulecheck");
+  writeFileSync(
+    executable,
+    readFileSync(executable, "utf8").replace(
+      `echo '${FINDINGS}'`,
+      `[ "$(cat "$7")" = '${scenario.baseline}' ] && {
+  echo '${JSON.stringify({ findings: scenario.remaining })}'
+  exit ${scenario.exit}
+}
+echo '${FINDINGS}'`,
+    ),
+  );
+  const { session, events } = agentSession(repo, system, root, scenario.mode);
+  const answer = await session.run("rulecheck");
+  const allowed = scenario.mode === "enforce" && scenario.exit === 0 && scenario.runs === 2;
+  expect(answer).toStartWith(
+    allowed || scenario.mode === "shadow" ? "rulecheck passed." : "rulecheck failed (exit 1).",
+  );
+  expect(answer).toContain("src/a.ts:3:1 R: Use waitFor.");
+  expect(order()).toHaveLength(scenario.runs);
+  expect(order().every((line) => line.startsWith("rulecheck base-rule check"))).toBe(true);
+  expect(order()[0]).toEndWith("--baseline .rulecheck/baseline.json");
+  const pass = await trustedRulecheckPass(repo, turnPasses(events), base, head);
+  expect(pass && reusableRulecheck(pass.stdout, scenario.mode)).toEqual(
+    allowed || scenario.mode === "shadow"
+      ? expect.objectContaining({ outcome: "findings", findings: JSON.parse(FINDINGS).findings })
+      : undefined,
+  );
+});
+
 test.each(["command", "probe"] as const)("policy %s named rulecheck", async (kind) => {
   const { root, repo, git, bin, order } = setup("base-rule");
   const path = join(repo, ".agents", "closeout.yaml");

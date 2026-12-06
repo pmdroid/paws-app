@@ -25,6 +25,7 @@ const reportSchema = z.object({
       }),
     ),
     findingsOmitted: z.number().int().nonnegative().optional(),
+    baselineAllowed: z.literal(true).optional(),
     reason: z.string().optional(),
   }),
 });

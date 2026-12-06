@@ -7,6 +7,7 @@ type RulecheckResult = {
   outcome: "clean" | "findings" | "unjudged";
   findings: { ruleId: string; path: string; line: number; remediation: string }[];
   findingsOmitted?: number;
+  baselineAllowed?: true;
   reason?: string;
 };
 
@@ -20,13 +21,16 @@ export function rulecheckCheck(result: RulecheckResult): StatusCheck {
     id: RULECHECK_RESULT_ID,
     kind: "command",
     state:
-      result.mode === "shadow" || result.outcome === "clean"
+      result.mode === "shadow" || result.outcome === "clean" || result.baselineAllowed
         ? "passed"
         : result.outcome === "findings"
           ? "failed"
           : "blocked",
     command: "",
-    detail: `${summary} (${result.mode})`,
+    detail:
+      result.mode === "enforce" && result.baselineAllowed
+        ? `${summary} allowed by new baseline entries (high-risk approval before merge)`
+        : `${summary} (${result.mode})`,
     stdout: JSON.stringify(result),
   };
 }

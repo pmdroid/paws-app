@@ -38,6 +38,7 @@ import {
   reviewRoundFindings,
   reviewRequirements,
   decision as decide,
+  rulecheckPasses,
   run,
   scrubText,
   type CloseoutProgress,
@@ -730,7 +731,7 @@ async function repairFeedback(
     }
   }
   const check = evaluation.rulecheck;
-  if (check?.mode === "enforce" && check.outcome === "findings") {
+  if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
     parts.push(
       ...check.findings.map(
         ({ path: file, line, column, ruleId, remediation }) =>
@@ -1105,6 +1106,8 @@ function findingText(review: ReviewFindings): string | null {
 
 function rulecheckSummary(check: RulecheckEvaluation): string {
   const count = check.findings.length + (check.findingsOmitted ?? 0);
+  if (check.mode === "enforce" && check.baselineAllowed)
+    return `rulecheck: ${count} findings allowed by new baseline entries (high-risk approval before merge)`;
   const mode = check.mode === "shadow" ? "monitor" : "fail";
   const reason = check.outcome === "unjudged" ? ` — unjudged: ${check.reason ?? "no verdict"}` : "";
   return `rulecheck: ${count} findings (${mode})${reason}`;
@@ -1134,12 +1137,11 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
       items: decision.items.concat({
         id: "rulecheck",
         kind: "rulecheck",
-        state:
-          rulecheck.mode === "shadow" || rulecheck.outcome === "clean"
-            ? "passed"
-            : rulecheck.outcome === "findings"
-              ? "failed"
-              : "missing",
+        state: rulecheckPasses(rulecheck, rulecheck.mode)
+          ? "passed"
+          : rulecheck.outcome === "findings"
+            ? "failed"
+            : "missing",
         message: rulecheckSummary(rulecheck),
       }),
     },
@@ -1148,7 +1150,7 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
 
 function rejectedByRulecheck(input: EvaluateInput): Evaluation | undefined {
   const check = input.rulecheck;
-  if (check?.mode !== "enforce" || check.outcome === "clean") return undefined;
+  if (!check || rulecheckPasses(check, check.mode)) return undefined;
   const decision = check.outcome === "findings" ? "rejected" : "blocked";
   return recordRulecheck(
     input,

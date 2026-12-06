@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RulecheckResult } from "../closeout-spec";
+import { rulecheckPasses, type RulecheckResult } from "../closeout-spec";
 import { journalCaught } from "../journal";
 
 export function incompleteReport(report: string, skipped: readonly string[]): string | undefined {
@@ -41,6 +41,7 @@ const rulecheckResult = z.object({
     }),
   ),
   findingsOmitted: z.number().int().nonnegative().optional(),
+  baselineAllowed: z.literal(true).optional(),
   version: z.string().nullable(),
   stderrTail: z.string(),
   reason: z.string().optional(),
@@ -56,8 +57,7 @@ export function readRulecheckResult(report: string): RulecheckResult | undefined
 }
 
 /**
- * The agent's recorded Rulecheck result Closeout may reuse: a clean one, or findings in `shadow`
- * mode. In `enforce` mode the checks command runs Rulecheck again and stops on findings first.
+ * The agent's recorded Rulecheck result Closeout may reuse if it judged the head and passed.
  */
 export function reusableRulecheck(
   stdout: string,
@@ -65,7 +65,7 @@ export function reusableRulecheck(
 ): RulecheckResult | undefined {
   try {
     const result = rulecheckResult.safeParse(JSON.parse(stdout)).data;
-    return result?.outcome === "clean" || (result?.outcome === "findings" && mode === "shadow")
+    return result && result.outcome !== "unjudged" && rulecheckPasses(result, mode)
       ? result
       : undefined;
   } catch (error) {
