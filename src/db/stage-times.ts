@@ -142,7 +142,8 @@ export function* closeoutTestTimingsSteps(
   const current = sql<boolean>`${s.finishedAt} >= ${window.split}::bigint`.as("current_window");
   const fileCount = sql`case when jsonb_typeof(${s.testSelection}->'files') = 'number'
     then (${s.testSelection}->>'files')::numeric end`;
-  const executionMs = sql`greatest(0, ${s.finishedAt} - ${s.startedAt} - coalesce(${s.laneWaitMs}, 0))`;
+  // Host replay timestamps are based on the runner's command duration after lane admission.
+  const executionMs = sql`coalesce(${s.durationMs}, ${s.finishedAt} - ${s.startedAt})`;
   return yield* q.all(
     q.orm
       .select({
@@ -160,9 +161,9 @@ export function* closeoutTestTimingsSteps(
           eq(s.kind, "command"),
           gte(s.finishedAt, window.from),
           lt(s.finishedAt, window.to),
-          sql`${s.finishedAt} > ${s.startedAt}`,
-          // Runner completion events set durationMs. A lane wait also identifies runner work.
-          or(isNotNull(s.durationMs), isNotNull(s.laneWaitMs)),
+          sql`${executionMs} > 0`,
+          // Paws persists selected checks from its runner command path, including host replays.
+          // Standalone local Closeout does not write these rows.
           sql`${fileCount} > 0`,
         ),
       )
@@ -227,13 +228,11 @@ export function* closeoutLatencyEpisodesSteps(
     )
     .as("episode");
 
+  // The episode's wall time includes lane admission. The check intervals cover execution.
   const checks = q.orm
     .select({
       intervals: sql`
-        range_agg(int8range(
-          least(${s.startedAt} + coalesce(${s.laneWaitMs}, 0), ${s.finishedAt}, ${episode.acceptedAt}),
-          least(${s.finishedAt}, ${episode.acceptedAt})
-        ))
+        range_agg(int8range(${s.startedAt}, least(${s.finishedAt}, ${episode.acceptedAt})))
           filter (where ${episode.acceptedAt} is not null and ${s.finishedAt} > ${s.startedAt})
       `.as("intervals"),
       executing: sql<boolean>`

@@ -15,7 +15,7 @@ type Check = [
   start: number,
   finish: number | null,
   detail?: string,
-  test?: { files?: number; waitMinutes?: number; local?: boolean },
+  test?: { files?: number; waitMinutes?: number },
 ];
 
 function checks(
@@ -53,8 +53,6 @@ function checks(
             ordinal,
             startedAt: turnEndedAt + start * MINUTE,
             finishedAt: finish === null ? null : turnEndedAt + finish * MINUTE,
-            durationMs:
-              selection && !selection.local && finish !== null ? (finish - start) * MINUTE : null,
             laneWaitMs:
               selection?.waitMinutes === undefined ? null : selection.waitMinutes * MINUTE,
             testSelection: selection
@@ -154,7 +152,7 @@ describeSharedPglite((store) => {
     const db = store();
     await accepted(db, 50, 1, NOW - 7 * HOUR);
     await accepted(db, 10, 22, NOW - MINUTE, [
-      [0, 12, undefined, { waitMinutes: 2 }],
+      [2, 12, undefined, { waitMinutes: 2 }],
       [2, 12],
       [13, 16, "passed in the agent's turn at an earlier time"],
       [17, 17, "carried from old head"],
@@ -185,7 +183,6 @@ describeSharedPglite((store) => {
         );
       await testRuns("baseline", baselineCount, NOW - 7 * HOUR, [0, 0.5, undefined, { files: 10 }]);
       await testRuns("older-runner", 10, NOW - 7 * HOUR, [0, 0.5, undefined, {}]);
-      await testRuns("local", 10, NOW - 7 * HOUR, [0, 0.5, undefined, { files: 10, local: true }]);
       await testRuns("empty", 10, NOW - 7 * HOUR, [0, 0.5, undefined, { files: 0 }]);
       await testRuns("current", count, NOW - HOUR, [
         0,
@@ -212,7 +209,7 @@ describeSharedPglite((store) => {
   test("a ten-minute lane wait contributes to overhead and leaves two minutes of test time", async () => {
     const db = store();
     await accepted(db, 50, 1.5, NOW - 7 * HOUR, [[1, 1.5, undefined, { files: 10 }]]);
-    await accepted(db, 10, 12, NOW - MINUTE, [[0, 12, undefined, { files: 10, waitMinutes: 10 }]]);
+    await accepted(db, 10, 12, NOW - MINUTE, [[0, 2, undefined, { files: 10, waitMinutes: 10 }]]);
     const alerts = await latencyAlerts(db);
     expect(alerts).toEqual([
       expect.objectContaining({ id: "closeout_slow", severity: "warning" }),
