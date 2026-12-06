@@ -11,7 +11,7 @@ const origin = "https://paws.example";
 const line = `You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
 export default {
   covers: [
-    "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/**,account-management/**}",
+    "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
   ],
   summary: "A Codex delegation starts after its owner saves a credential.",
   publicUrl: origin,
