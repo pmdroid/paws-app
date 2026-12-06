@@ -1,21 +1,14 @@
 import { setSettingsAdmin } from "./settings-pages";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { AgentSettings } from "../agent-settings";
 import type { MergeSettingsView } from "../merge-settings";
 import { createMergeSettings } from "./merge-settings";
 import { unmountReactRoots } from "./react-roots";
 
 const MERGING: MergeSettingsView = {
   default: { order: "queue", mainMoved: "overlap" },
-};
-const AGENTS: AgentSettings = {
-  defaults: {
-    implementer: { agent: "claude", model: null },
-    reviewer: { agent: "codex", model: "gpt-5.4" },
-  },
-  revision: "rev-1",
-  queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
+  ciFixAttempts: 5,
+  source: { variable: "FIXTURE_CI_FIX_ATTEMPTS" },
 };
 
 let window: Window;
@@ -23,7 +16,6 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let requests: { url: string; method: string; body: unknown }[];
-let stored: number | undefined;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -37,18 +29,13 @@ beforeEach(() => {
   window.document.body.innerHTML = '<div id="page-chrome"></div>';
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   requests = [];
-  stored = undefined;
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ url: path, method, body });
-    if (path === "/api/settings/merging") return Response.json(body ?? MERGING);
-    if (method === "PUT") stored = body.merge.ciFixAttempts;
-    return Response.json({
-      ...AGENTS,
-      ...(stored === undefined ? {} : { merge: { ciFixAttempts: stored } }),
-    });
+    if (path !== "/api/settings/merging") throw new Error(`Unexpected request to ${path}`);
+    return Response.json({ ...MERGING, ...body });
   }) as typeof fetch;
 });
 
@@ -60,10 +47,10 @@ afterEach(async () => {
   await window.happyDOM.close();
 });
 
-function mount(): HTMLElement {
+function mount(invalidate = () => {}): HTMLElement {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(root as never);
-  createMergeSettings(() => {}).mount(root, "http://127.0.0.1:8787");
+  createMergeSettings(invalidate).mount(root, "http://127.0.0.1:8787");
   return root;
 }
 
@@ -79,44 +66,28 @@ function submit(root: HTMLElement) {
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
 }
 
-test("Merging saves CI fix attempts with the agent settings, as the Agents page did", async () => {
-  const root = mount();
-  await settle();
-  expect(requests.map(({ url, method }) => `${method} ${url}`).sort()).toEqual([
-    "GET /api/settings/agents",
-    "GET /api/settings/merging",
-  ]);
-  expect(root.querySelector<HTMLInputElement>('[name="merge-ci-fix-attempts"]')!.value).toBe("3");
-  setValue(root, "merge-ci-fix-attempts", "5");
+test("Merging displays the host CI fix count and saves only editable settings", async () => {
+  let completed = Promise.withResolvers<void>();
+  const root = mount(() => completed.resolve());
+  await completed.promise;
+
+  const checks = root.querySelector("#merge-pull-request-checks-group")!;
+  expect(checks.querySelector("summary")?.textContent).toContain("5 CI fix attempts");
+  expect(checks.querySelector("code")?.textContent).toBe("FIXTURE_CI_FIX_ATTEMPTS");
+  expect(checks.textContent).toContain("limits.ci_fix_attempts in paws.yaml overrides it.");
+  expect(checks.querySelector("input, select, textarea")).toBeNull();
+
+  setValue(root, "default-main", "green");
+  completed = Promise.withResolvers<void>();
   submit(root);
-  await settle();
-  const writes = requests.slice(2).filter(({ method }) => method === "PUT");
-  expect(writes.map(({ url }) => url)).toEqual(["/api/settings/agents", "/api/settings/merging"]);
-  expect(writes[0]!.body).toEqual({ ...AGENTS, merge: { ciFixAttempts: 5 } });
-  expect(writes[1]!.body).not.toHaveProperty("merge");
-  expect(root.querySelector<HTMLInputElement>('[name="merge-ci-fix-attempts"]')!.value).toBe("5");
+  await completed.promise;
+  expect(requests.map(({ url, method }) => `${method} ${url}`)).toEqual([
+    "GET /api/settings/merging",
+    "PUT /api/settings/merging",
+  ]);
+  expect(requests[1]!.body).toEqual({ default: { order: "queue", mainMoved: "green" } });
   expect(document.querySelector("#merge-feedback [role=status]")?.textContent).toContain(
     "Merging settings saved.",
-  );
-});
-
-test("an unchanged count leaves the agent settings alone, and an invalid one saves nothing", async () => {
-  const root = mount();
-  await settle();
-  submit(root);
-  await settle();
-  expect(requests.filter(({ method }) => method === "PUT").map(({ url }) => url)).toEqual([
-    "/api/settings/merging",
-  ]);
-  const before = requests.length;
-  setValue(root, "merge-ci-fix-attempts", "11");
-  submit(root);
-  await settle();
-  expect(requests.length).toBe(before);
-  const input = root.querySelector('[name="merge-ci-fix-attempts"]')!;
-  expect(input.getAttribute("aria-invalid")).toBe("true");
-  expect(root.querySelector("#merge-ci-fix-attempts-error")!.textContent).toBe(
-    "CI fix attempts: enter a whole number from 0 to 10.",
   );
 });
 

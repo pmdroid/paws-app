@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MergeSettingsView } from "../merge-settings";
 import {
-  ciFixProblem,
   conflictProneProblem,
   mergeSettingsBody,
   mergeSettingsRequest,
@@ -210,45 +209,18 @@ describe("Settings → Merging", () => {
     expect(mergeSettingsBody(data())).not.toHaveProperty("commentWait");
   });
 
-  test("Pull request checks: CI fix attempts follow Pull request comments, 3 when missing", () => {
-    const view = { ...data(), commentWait: { quietSeconds: 90, maxWaitSeconds: 600 } };
-    const ciFix = { attempts: 3, stored: 3 };
-    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false, ciFix });
+  test("Pull request checks: CI fix attempts follow Pull request comments", () => {
+    const view = {
+      ...data(),
+      ciFixAttempts: 0,
+      commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
+    };
+    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain("<h3>Pull request checks</h3>");
     expect(html.indexOf("<h3>Pull request comments</h3>")).toBeLessThan(
       html.indexOf("<h3>Pull request checks</h3>"),
     );
-    expect(html).toContain('<label for="merge-ci-fix-attempts">CI fix attempts</label>');
-    expect(html).toMatch(
-      /name="merge-ci-fix-attempts" type="number"[^>]*min="0" max="10"[^>]*value="3"/,
-    );
-    expect(html).toContain("With 0, Paws asks in Linear on the first failure.");
-    expect(html).not.toContain('aria-invalid="true"');
-    expect(mergeSettingsBody(view)).not.toHaveProperty("merge");
-
-    const invalid = renderMergeSettings({
-      data: data(),
-      busy: null,
-      error: null,
-      saved: false,
-      ciFix: { attempts: 11, stored: 3 },
-    });
-    expect(invalid).toContain('aria-invalid="true"');
-    expect(invalid).toContain("CI fix attempts: enter a whole number from 0 to 10.");
-    expect(ciFixProblem(0)).toBeNull();
-    for (const attempts of [11, -1, 1.5, NaN])
-      expect(ciFixProblem(attempts)).toBe("CI fix attempts: enter a whole number from 0 to 10.");
-
-    const failed = renderMergeSettings({
-      data: data(),
-      busy: null,
-      error: null,
-      saved: false,
-      ciFix: { error: "CI fix attempts could not be loaded. Reload to try again." },
-    });
-    expect(failed).toContain("<h3>Pull request checks</h3>");
-    expect(failed).toContain("CI fix attempts could not be loaded.");
-    expect(failed).not.toContain('name="merge-ci-fix-attempts"');
+    expect(html).toContain("0 CI fix attempts");
     expect(
       renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
     ).not.toContain("Pull request checks");
@@ -478,6 +450,7 @@ describe("grouped by the decision they control", () => {
     commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     sessionDone: "settled",
     sessionQuietMinutes: 10,
+    ciFixAttempts: 3,
     hotFiles: [],
     overlapHold: true,
     conflictProneAfter: 2,
@@ -489,13 +462,12 @@ describe("grouped by the decision they control", () => {
       busy: null,
       error: null,
       saved: false,
-      ciFix: { attempts: 3, stored: 3 },
       ...view,
     });
   const GROUPS = [
     ["merge-projects", "Project lanes", "No overrides"],
     ["merge-comment-wait", "Pull request comments", "Quiet 60 s, at most 300 s"],
-    ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts (default)"],
+    ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts"],
     [
       "merge-session",
       "When Paws finishes the Linear session",
@@ -542,9 +514,6 @@ describe("grouped by the decision they control", () => {
         }),
       ),
     ).toEqual(["merge-hot-files"]);
-    expect(opened(render({ ciFix: { attempts: 11, stored: 3 } }))).toEqual([
-      "merge-pull-request-checks",
-    ]);
     expect(
       opened(
         render({
