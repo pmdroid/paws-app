@@ -14294,6 +14294,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       RunAgentOptions,
       | "closeoutPolicy"
       | "closeoutStopLimits"
+      | "closeoutCheckResults"
       | "runtimes"
       | "githubRead"
       | "ciRerun"
@@ -14356,6 +14357,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...runtimes,
       ...(refusals !== undefined || unavailable !== undefined
         ? { closeoutStopLimits: { refusals, unavailable } }
+        : {}),
+      ...(working && file?.closeout?.check_results === "notify"
+        ? { closeoutCheckResults: "notify" }
         : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(repositories ? { addRepositories: true as const } : {}),

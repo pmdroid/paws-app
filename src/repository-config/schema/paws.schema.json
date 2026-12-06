@@ -46,7 +46,10 @@
     "closeout": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "test": { "enum": ["runner", "ci"] } }
+      "properties": {
+        "test": { "enum": ["runner", "ci"] },
+        "check_results": { "enum": ["poll", "notify"] }
+      }
     },
     "limits": {
       "type": "object",
