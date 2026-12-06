@@ -152,7 +152,12 @@ async function fixture() {
 test("the heartbeat reply carries the chosen concurrency only to runners that report a ceiling", async () => {
   const runner = await fixture();
   const reply = await runner.heartbeat({ capacity: 4, runnerVersion: "0.1.84" });
-  expect(reply).toEqual({ leases: [], fenced: [], protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL });
+  expect(reply).toEqual({
+    leases: [],
+    fenced: [],
+    packages: [],
+    protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
+  });
   expect((await runner.list()).concurrency).toEqual({ desired: null, applied: 4, ceiling: null });
   const old = await runner.set(2);
   expect(old.status).toBe(400);
@@ -162,6 +167,7 @@ test("the heartbeat reply carries the chosen concurrency only to runners that re
     leases: [],
     fenced: [],
     concurrency: 4,
+    packages: [],
     protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
   });
   expect(await runner.list()).toMatchObject({
