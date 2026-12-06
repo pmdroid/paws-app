@@ -342,6 +342,7 @@ type VerifiedMerge = {
   itemId: string;
   head: string;
   summary: string;
+  rulecheckParagraph?: string;
   now: number;
   reverifyJobId?: number;
 };
@@ -349,7 +350,12 @@ type VerifiedMerge = {
 function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
   const suffix = input.reverifyJobId === undefined ? "" : `:reverify:${input.reverifyJobId}`;
   const jobKey = `merge:${input.itemId}:${input.head}${suffix}`;
-  const payload = { itemId: input.itemId, summary: input.summary, head: input.head };
+  const payload = {
+    itemId: input.itemId,
+    summary: input.summary,
+    head: input.head,
+    ...(input.rulecheckParagraph ? { rulecheckParagraph: input.rulecheckParagraph } : {}),
+  };
   return yield* reenqueueJobSteps(q, { queue: JOB_KIND.merge, jobKey, payload, now: input.now });
 }
 
@@ -385,6 +391,7 @@ export async function acceptCloseout(
     base: string;
     head: string;
     summary: string;
+    rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;
   },
@@ -404,6 +411,7 @@ export async function acceptCloseout(
       itemId: input.itemId,
       head: input.head,
       summary: input.summary,
+      rulecheckParagraph: input.rulecheckParagraph,
       now: input.now,
       reverifyJobId: input.reverifyJobId,
     });

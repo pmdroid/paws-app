@@ -102,6 +102,7 @@ export type Evaluation = {
 export type GateInput = {
   ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
+  rulecheckItemUrl?: string;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
@@ -1360,6 +1361,8 @@ async function finalResult(
       evaluations,
       exitCode: evaluation?.exitCode ?? null,
       decision,
+      rulecheck: outcome === "accepted" ? evaluation?.rulecheck : undefined,
+      rulecheckItemUrl: input.rulecheckItemUrl,
     }),
   ];
   if (evaluation?.bypasses?.length) summaryParts.push(bypassSummary(evaluation.bypasses));

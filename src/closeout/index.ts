@@ -36,6 +36,7 @@ export {
   formatEvidenceSummary,
   formatFixFeedback,
   formatPullRequestCloseout,
+  formatRulecheckFindings,
   formatStoredPullRequestCloseout,
   omittedFindings,
   reviewFindingLines,
@@ -46,6 +47,7 @@ export type {
   GateResult,
   RuleApproval,
   ReviewFindings,
+  RulecheckEvaluation,
   StoredReviewFinding,
 } from "./types";
 

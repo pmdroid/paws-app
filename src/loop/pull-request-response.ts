@@ -1,3 +1,4 @@
+import { formatRulecheckFindings, type RulecheckEvaluation } from "../closeout";
 import { riskLine, type RiskClassification } from "../core";
 import { journalCaught } from "../journal";
 import { publicToolText } from "./activity";
@@ -11,6 +12,17 @@ export type FiledFollowUp = {
 };
 
 const FOLLOW_UP_LINES = 10;
+
+export function monitorRulecheckParagraph(
+  check: RulecheckEvaluation | undefined,
+  itemUrl: string,
+): string {
+  if (check?.mode !== "shadow") return "";
+  const { count, lines } = formatRulecheckFindings(check, itemUrl);
+  return count
+    ? [`Rulecheck found ${count} issues (monitor mode, not blocking):`, ...lines].join("\n")
+    : "";
+}
 
 function followUpsParagraph(filed: readonly FiledFollowUp[]): string {
   if (!filed.length) return "";
@@ -35,6 +47,7 @@ export async function pullRequestReadyResponse(input: {
   openLine: string;
   filed: readonly FiledFollowUp[];
   summary?: string;
+  rulecheckParagraph?: string;
   riskApproval?: () => Promise<string>;
   journal?: (line: string) => void;
 }): Promise<string> {
@@ -58,6 +71,7 @@ export async function pullRequestReadyResponse(input: {
     pullRequestSummary(input.summary),
     `Opened ${input.pull.url ?? `pull request #${input.pull.number}`}. CI checks and merging will continue in the background. Reply here to request changes.`,
     followUpsParagraph(input.filed),
+    input.rulecheckParagraph,
     riskLine(risk),
     automatic,
     input.openLine,
