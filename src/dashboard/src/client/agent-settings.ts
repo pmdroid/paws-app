@@ -319,16 +319,14 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${empty ? `<option value="" ${profile ? "" : "selected"}>${empty}</option>` : ""}${Object.entries(
+  return `${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}<div class="settings-controls"><div class="settings-field"><label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent"${error ? ` aria-invalid="true" aria-describedby="${key}-error"` : ""}>${empty ? `<option value="" ${profile ? "" : "selected"}>${empty}</option>` : ""}${Object.entries(
     AGENTS,
   )
     .map(
       ([id, name]) =>
         `<option value="${id}" ${id === profile?.agent ? "selected" : ""}>${name}</option>`,
     )
-    .join(
-      "",
-    )}</select>${error ? `<p id="${key}-error" class="settings-message err" role="alert" tabindex="-1">${esc(error)}</p>` : ""}</div>${
+    .join("")}</select></div>${
     profile
       ? `
     <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
