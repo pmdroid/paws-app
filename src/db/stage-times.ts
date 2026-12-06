@@ -134,6 +134,42 @@ export function* closeoutCheckRunsSteps(
   );
 }
 
+export function* closeoutTestTimingsSteps(
+  q: Q,
+  window: { from: number; split: number; to: number },
+) {
+  const { closeoutStep: s } = q.t;
+  const current = sql<boolean>`${s.finishedAt} >= ${window.split}::bigint`.as("current_window");
+  const fileCount = sql`case when jsonb_typeof(${s.testSelection}->'files') = 'number'
+    then (${s.testSelection}->>'files')::numeric end`;
+  const executionMs = sql`greatest(0, ${s.finishedAt} - ${s.startedAt} - coalesce(${s.laneWaitMs}, 0))`;
+  return yield* q.all(
+    q.orm
+      .select({
+        current,
+        count: sql<number>`count(*)`.mapWith(Number),
+        medianFiles: sql<number>`percentile_cont(0.5) within group (order by ${fileCount})`,
+        medianSecondsPerFile: sql<number>`percentile_cont(0.5) within group (
+          order by ${executionMs} / (1000 * nullif(${fileCount}, 0))
+        )`,
+      })
+      .from(s)
+      .where(
+        and(
+          eq(s.stepId, "test"),
+          eq(s.kind, "command"),
+          gte(s.finishedAt, window.from),
+          lt(s.finishedAt, window.to),
+          sql`${s.finishedAt} > ${s.startedAt}`,
+          // Runner completion events set durationMs. A lane wait also identifies runner work.
+          or(isNotNull(s.durationMs), isNotNull(s.laneWaitMs)),
+          sql`${fileCount} > 0`,
+        ),
+      )
+      .groupBy(current),
+  );
+}
+
 export function* closeoutLatencyEpisodesSteps(
   q: Q,
   window: { from: number; to: number; repository?: { owner: string; repo: string } },
@@ -194,7 +230,10 @@ export function* closeoutLatencyEpisodesSteps(
   const checks = q.orm
     .select({
       intervals: sql`
-        range_agg(int8range(${s.startedAt}, least(${s.finishedAt}, ${episode.acceptedAt})))
+        range_agg(int8range(
+          least(${s.startedAt} + coalesce(${s.laneWaitMs}, 0), ${s.finishedAt}, ${episode.acceptedAt}),
+          least(${s.finishedAt}, ${episode.acceptedAt})
+        ))
           filter (where ${episode.acceptedAt} is not null and ${s.finishedAt} > ${s.startedAt})
       `.as("intervals"),
       executing: sql<boolean>`

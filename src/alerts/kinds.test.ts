@@ -142,6 +142,10 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     ],
     [{ repository: "paws/app", since, error: "Missing policy", waiting: 2 }],
     episodes,
+    [
+      { current: true, count: 10, medianFiles: 10, medianSecondsPerFile: 7 },
+      { current: false, count: 30, medianFiles: 10, medianSecondsPerFile: 3 },
+    ],
     [],
     [{ version: "git:abcdef" }], // Revision availability
     [{ version: "git:abcdef" }], // Running refs
