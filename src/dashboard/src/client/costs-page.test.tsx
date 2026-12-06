@@ -15,8 +15,9 @@ async function withCostsPage(
   admin: boolean,
   fetch: (url: string, init?: RequestInit) => Promise<Response>,
   check: (window: Window) => Promise<void>,
+  search = "",
 ) {
-  const window = new Window({ url: "http://localhost/dashboard/costs" });
+  const window = new Window({ url: `http://localhost/dashboard/costs${search}` });
   const globals = {
     window,
     document: window.document,
@@ -120,6 +121,67 @@ test("the total and affected model show the combined amount and estimated portio
       expect(summary?.querySelector("dd")?.textContent).toBe("$8.25 estimated");
       expect(summary?.querySelector(`[title="${tooltip}"]`)?.textContent).toBe("estimated");
     },
+  );
+});
+
+test("the Costs page defaults to all usage and saves the paid-only filter in the URL", async () => {
+  const requests: (string | null)[] = [];
+  const cost = { currency: "USD", micros: 5_000_000, includedMicros: 2_500_000, unknownMicros: 1 };
+  const usage = { ...total, agent: { ...total.agent, costs: [cost] } };
+  const unknown = '[title="Recorded before Paws knew the account type"]';
+  await withCostsPage(
+    false,
+    async (url) => {
+      requests.push(new URL(url, "http://localhost").searchParams.get("billing"));
+      return Response.json({ total: usage, entries: [{ ...usage, key: "2026-12-05" }] });
+    },
+    async (window) => {
+      const { document } = window;
+      const select = document.querySelector<HTMLSelectElement>('select[aria-label="Billing"]')!;
+      expect(select.value).toBe("all");
+      expect(requests).toEqual([null]);
+      for (const selector of ['[aria-label="Cost totals"] dd', "tbody td"]) {
+        const amount = document.querySelector(selector);
+        expect(amount?.textContent).toContain("≈ $2.50 covered by subscription");
+        expect(amount?.querySelector(unknown)?.textContent).toBe("billing unknown");
+      }
+
+      await act(async () => {
+        select.value = "paid";
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      expect(requests).toEqual([null, "paid"]);
+      expect(window.location.search).toBe("?view=costs&billing=paid");
+      expect(document.querySelector('[aria-label="Cost totals"] dd')?.textContent).toBe("$5.00");
+      expect(document.querySelector("tbody td")?.textContent).toBe("$5.00");
+
+      await act(async () => {
+        select.value = "all";
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      expect(requests).toEqual([null, "paid", null]);
+      expect(window.location.search).toBe("?view=costs");
+      expect(document.querySelectorAll(unknown)).toHaveLength(2);
+    },
+    "?view=costs",
+  );
+});
+
+test("a link to paid usage requests paid costs on mount", async () => {
+  const requests: (string | null)[] = [];
+  await withCostsPage(
+    false,
+    async (url) => {
+      requests.push(new URL(url, "http://localhost").searchParams.get("billing"));
+      return Response.json({ total, entries: [] });
+    },
+    async ({ document }) => {
+      expect(document.querySelector<HTMLSelectElement>('select[aria-label="Billing"]')?.value).toBe(
+        "paid",
+      );
+      expect(requests).toEqual(["paid"]);
+    },
+    "?billing=paid",
   );
 });
 
