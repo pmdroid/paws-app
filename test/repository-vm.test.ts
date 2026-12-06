@@ -188,29 +188,16 @@ describe("parseRepositoryConfig", () => {
     expect(parseRepositoryConfig(`version: 1\nagents:\n  ${entry}\n`).error).toBeDefined();
   });
 
-  test("reads agent limits and accepts models by family", () => {
-    const file = parseRepositoryConfig(`version: 1
-agents:
-  allowed: [claude, codex]
-  models: [opus, gpt-6-astra]
-  max_effort: high
-  implementer: { agent: codex, model: astra }
-  reviewer: { agent: claude, model: claude-opus-5-5 }
-`);
-    expect(file.agents).toMatchObject({
-      allowed: ["claude", "codex"],
-      models: ["opus", "gpt-6-astra"],
-      max_effort: "high",
-    });
-  });
-
   test.each([
-    ["allowed: [codex]", "implementer: { agent: claude }", "implementer/agent"],
-    ["models: [opus]", "reviewer: { agent: claude, model: sonnet }", "reviewer/model"],
-  ])("rejects a profile outside %s", (limit, request, path) => {
+    ["allowed", "allowed: [claude]"],
+    ["models", "models: [opus]"],
+    ["max_effort", "max_effort: high"],
+  ])("rejects the removed agents key %s by name", (key, entry) => {
     expect(
-      parseRepositoryConfig(`version: 1\nagents:\n  ${limit}\n  ${request}\n`).error,
-    ).toContain(`/agents/${path} is outside /agents/`);
+      parseRepositoryConfig(
+        `version: 1\nagents:\n  implementer: { agent: claude, model: opus, effort: high }\n  ${entry}\n`,
+      ).error,
+    ).toBe(`\`.agents/paws.yaml\` is invalid: /agents has unknown key "${key}"`);
   });
 
   test.each([

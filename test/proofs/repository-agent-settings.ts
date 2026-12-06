@@ -16,20 +16,21 @@ import { ACME, ACME_B, type Proof } from "./harness";
 let runnerId: string;
 let workspaceId: string;
 let file: ReturnType<typeof parseRepositoryConfig>;
-const implementer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol", effort: "high" };
-const reviewer: AgentProfile = { agent: "claude", model: "opus" };
+const OPUS = "claude-opus-5-5";
+const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
+const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "grok", model: null };
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "YAML limits clamp the implementer and reject a reviewer outside the model allowlist. A YAML reviewer without a model allowlist takes precedence over the preset reviewer.",
+    "A YAML implementer runs at its own effort when a runner probed it. A YAML reviewer takes precedence over the preset reviewer.",
   secondIssue: true,
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
   modelCatalogs: () => syncSteps(() => []),
-  repositoryProfile: (q, itemId, role, profile, repository, settings) =>
+  repositoryProfile: (q, itemId, role, profile, repository, allowed) =>
     profile.agent === "grok"
       ? syncSteps(() => "no usable agent account")
       : repositoryProfileSteps(
@@ -39,7 +40,7 @@ export default {
           role,
           profile,
           repository,
-          settings,
+          allowed,
         ),
   agent(input) {
     if (input.purpose === "implement") throw new AgentServiceError("Overloaded");
@@ -50,37 +51,30 @@ export default {
     runnerId = await pair("test", 2, null);
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     workspaceId = workspace.id;
-    await offerFixtureModels(proof.store, runnerId, "codex", [implementer.model!, "gpt-6.2-sol"]);
-    const catalog = await proof.store.run((q) => latestModelCatalogSteps(q, runnerId, "codex"));
-    const resultJson = JSON.stringify({
-      ...JSON.parse(catalog!),
-      identity: { session: "probe", model: "gpt-6.2-sol", provider: "openai" },
-      efforts: [
-        { id: "medium", name: "Medium" },
-        { id: "high", name: "High" },
-      ],
+    await offerFixtureModels(proof.store, runnerId, "codex", ["gpt-6.1-sol", "gpt-6.2-sol"]);
+    await offerFixtureModels(proof.store, runnerId, "claude", [OPUS]);
+    const catalog = await proof.store.run((q) => latestModelCatalogSteps(q, runnerId, "claude"));
+    await saveAgentModelCatalog(proof.store, {
+      runnerId,
+      userId,
+      agent: "claude",
+      model: OPUS,
+      updatedAt: Date.now(),
+      resultJson: JSON.stringify({
+        ...JSON.parse(catalog!),
+        efforts: [
+          { id: "medium", name: "Medium" },
+          { id: "high", name: "High" },
+        ],
+      }),
     });
-    for (const model of ["", implementer.model!]) {
-      await saveAgentModelCatalog(proof.store, {
-        runnerId,
-        userId,
-        agent: "codex",
-        model,
-        updatedAt: Date.now(),
-        resultJson,
-      });
-    }
     await writeAgentSettings(process.env.PAWS_HOME!, {
       defaults: { implementer: override, reviewer },
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
     file = parseRepositoryConfig(`version: 1
 agents:
-  allowed: [codex]
-  models: [gpt-6.1-sol]
-  max_effort: medium
-  implementer: { agent: codex, model: sol, effort: high }
-  reviewer: { agent: codex }
+  implementer: { agent: claude, model: opus, effort: high }
 `);
     await proof.delegate();
     const snapshot = async (issueId: string) => {
@@ -89,26 +83,18 @@ agents:
         ? await proof.store.run((q) => getRunProfileSteps(q, item.currentRunId!))
         : null;
     };
-    const reportsLimits = await proof.waitFor("first run reports both limits", () =>
-      ["clamped to medium", "not allowed for this repository"].every((message) =>
-        proof.linear.progress.some(
-          ({ kind, body }) => kind === "thought" && body.includes(message),
-        ),
-      ),
-    );
-    proof.expect("Linear reports the YAML effort clamp and model rejection", reportsLimits);
+    await proof.waitFor("first issue starts", async () => !!(await snapshot(ACME.issueId)));
     const first = (await snapshot(ACME.issueId)) as { profiles: unknown };
     proof.expect(
-      "the workspace reviewer is selected and the implementer runs at medium",
+      "the YAML implementer runs at high with the workspace reviewer",
       Bun.deepEquals(first.profiles, {
-        implementer: { ...implementer, effort: "medium" },
+        implementer: { ...implementer, model: OPUS },
         reviewer,
-      }) && proof.launches.some(({ profile }) => profile?.effort === "medium"),
+      }) && proof.launches.some(({ profile }) => profile?.effort === "high"),
       first,
     );
     file = parseRepositoryConfig(`version: 1
 agents:
-  allowed: [codex]
   reviewer: { agent: codex, model: gpt-6.2-sol }
 `);
     proof.linear.repositoryHints.set(ACME_B.issueId, {

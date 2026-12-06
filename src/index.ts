@@ -2329,7 +2329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         readDescriptionConfig: readRepositoryConfig,
-        repositoryProfile: function* (q, itemId, role, profile, repository, limits, allowed) {
+        repositoryProfile: function* (q, itemId, role, profile, repository, allowed) {
           try {
             return yield* repositoryProfileSteps(
               q,
@@ -2338,7 +2338,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               role,
               profile,
               repository,
-              limits,
               allowed,
             );
           } catch (error) {

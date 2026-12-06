@@ -22,7 +22,6 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
-import type { RepositoryAgentLimits } from "../repository-config";
 import type { RunnerWork } from "../runner-work";
 import {
   openRouterModel,
@@ -112,18 +111,12 @@ export function* repositoryProfileSteps(
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
-  limits?: RepositoryAgentLimits,
   allowed?: AgentSettings["allowed"],
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
-  const allowedModels = limits?.allowedModels?.[agent];
   const workspaceModels = allowed?.models?.[agent];
   const workspaceAllowsModel = (id: string) =>
     workspaceProfileAllowed({ agent, model: id }, allowed);
-  const repositoryAllowsModel = (id: string) =>
-    !allowedModels || allowedModels.some((selection) => modelMatches(id, selection));
-  const modelAllowed = (id: string) => workspaceAllowsModel(id) && repositoryAllowsModel(id);
-  const maxEffort = limits?.maxEffort?.[agent];
   if (
     (allowed?.agents && !allowed.agents.includes(agent)) ||
     (workspaceModels &&
@@ -136,36 +129,21 @@ export function* repositoryProfileSteps(
       ))
   )
     return WORKSPACE_PROFILE_REFUSAL;
-  if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
-    return "not allowed for this repository";
   const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
-    if (
-      model === null &&
-      effort === undefined &&
-      !allowedModels &&
-      !workspaceModels &&
-      maxEffort === undefined
-    )
-      return profile;
-    if (
-      model !== null &&
-      openRouterModel(agent, model) &&
-      effort === undefined &&
-      maxEffort === undefined
-    ) {
+    if (model === null && effort === undefined && !workspaceModels) return profile;
+    if (model !== null && openRouterModel(agent, model) && effort === undefined) {
       if (!workspaceAllowsModel(model)) return WORKSPACE_PROFILE_REFUSAL;
-      if (!repositoryAllowsModel(model)) return "not allowed for this repository";
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
         : "no usable agent account for the model";
     }
     const listed = new Set<string>();
-    const supported = new Map<string, Map<string, string | undefined>>();
+    const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
       const row = yield* latestModelCatalogRowSteps(q, runner.id, agent);
       if (!row) continue;
@@ -174,32 +152,24 @@ export function* repositoryProfileSteps(
       for (const id of ids ?? []) {
         if (!id) continue;
         listed.add(id);
-        let selectedEffort = effort;
-        if (effort !== undefined || maxEffort !== undefined) {
+        if (effort !== undefined) {
           const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
           const result = probe
             ? RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson))
             : header.identity?.model === id
               ? header
               : null;
-          const efforts = result?.efforts?.map((choice) => choice.id) ?? [];
-          const requested = effort ?? result?.effort;
-          const rank = efforts.indexOf(requested ?? "");
-          if (maxEffort !== undefined) {
-            const maximum = efforts.indexOf(maxEffort);
-            if (maximum < 0) continue;
-            selectedEffort = rank < 0 || rank > maximum ? maxEffort : (requested ?? undefined);
-          } else if (rank < 0) continue;
+          if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
         }
         let runners = supported.get(id);
-        if (!runners) supported.set(id, (runners = new Map()));
-        runners.set(runner.id, selectedEffort);
+        if (!runners) supported.set(id, (runners = new Set()));
+        runners.add(runner.id);
       }
     }
-    if (model === null && !allowedModels && !workspaceModels && maxEffort === undefined)
+    if (model === null && !workspaceModels)
       return supported.size ? profile : "the default model has no matching probed effort";
     const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
-    const eligible = [...supported.keys()].filter(modelAllowed);
+    const eligible = [...supported.keys()].filter(workspaceAllowsModel);
     const selected = model === null ? eligible[0] : resolveModelFamily(model, eligible);
     const concreteModel = selected && supported.has(selected) ? selected : listedModel;
     if (workspaceModels && (concreteModel === null || !workspaceAllowsModel(concreteModel))) {
@@ -211,13 +181,8 @@ export function* repositoryProfileSteps(
       )
         return WORKSPACE_PROFILE_REFUSAL;
     }
-    if (
-      allowedModels &&
-      (concreteModel !== null ? !modelAllowed(concreteModel) : ![...listed].some(modelAllowed))
-    )
-      return "not allowed for this repository";
     const runners = concreteModel === null ? undefined : supported.get(concreteModel);
-    if (!runners || concreteModel === null || !modelAllowed(concreteModel))
+    if (!runners || concreteModel === null || !workspaceAllowsModel(concreteModel))
       return model === null
         ? "the default model has no matching probed effort"
         : listed.has(concreteModel ?? model)
@@ -226,12 +191,7 @@ export function* repositoryProfileSteps(
     const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";
-    const chosenEffort = runners.get(runner.id);
-    return {
-      ...profile,
-      model: concreteModel,
-      ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
-    };
+    return { ...profile, model: concreteModel };
   } catch (error) {
     if (error instanceof PlacementUnavailableError) return "no usable agent account";
     throw error;

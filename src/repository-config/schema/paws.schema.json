@@ -30,10 +30,7 @@
       "additionalProperties": false,
       "properties": {
         "implementer": true,
-        "reviewer": true,
-        "allowed": { "type": "array", "items": { "type": "string" } },
-        "models": { "type": "array", "items": { "type": "string" } },
-        "max_effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+        "reviewer": true
       }
     },
     "rulecheck": { "$ref": "#/$defs/rulecheck" },

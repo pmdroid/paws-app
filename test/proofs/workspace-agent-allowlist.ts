@@ -22,7 +22,7 @@ export default {
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
-  repositoryProfile: (q, itemId, role, profile, repository, limits, allowed) =>
+  repositoryProfile: (q, itemId, role, profile, repository, allowed) =>
     repositoryProfileSteps(
       q,
       { previewSteps: () => syncSteps(() => [{ id: runnerId, workspaceId }]) },
@@ -30,7 +30,6 @@ export default {
       role,
       profile,
       repository,
-      limits,
       allowed,
     ),
   agent(input) {
@@ -59,7 +58,6 @@ export default {
     });
     file = parseRepositoryConfig(`version: 1
 agents:
-  models: [gpt-6.2-sol, gpt-6.3-sol]
   implementer: { agent: claude }
   reviewer: { agent: codex, model: sol }
 `);
@@ -93,8 +91,8 @@ agents:
       { first, denials: denials() },
     );
     proof.expect(
-      "the reviewer family resolves to the newest model allowed by both lists",
-      first?.profiles.reviewer.model === "gpt-6.2-sol",
+      "the reviewer family resolves to the newest model the workspace allows",
+      first?.profiles.reviewer.model === "gpt-6.4-sol",
       first,
     );
     file = parseRepositoryConfig("version: 1\n");

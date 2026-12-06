@@ -2,7 +2,7 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { modelMatches, profileSchema, repositoryAgentProfileSchema } from "../config";
+import { repositoryAgentProfileSchema } from "../config";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
 export const REPOSITORY_CONFIG_PATH = ".agents/paws.yaml";
@@ -61,9 +61,6 @@ type ConfigDocument = {
 const agentsSchema = z.object({
   implementer: repositoryAgentProfileSchema.optional(),
   reviewer: repositoryAgentProfileSchema.optional(),
-  allowed: z.array(profileSchema.shape.agent).optional(),
-  models: z.array(profileSchema.shape.model.unwrap()).optional(),
-  max_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
 });
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
@@ -102,20 +99,6 @@ export function parseRepositoryConfig(
   if (!agents.success) {
     const issue = agents.error.issues[0]!;
     return invalidRepositoryConfig(`${["", "agents", ...issue.path].join("/")} ${issue.message}`);
-  }
-  const { allowed, models } = agents.data ?? {};
-  for (const role of ["implementer", "reviewer"] as const) {
-    const profile = agents.data?.[role];
-    if (!profile) continue;
-    const { agent, model } = profile;
-    if (allowed && !allowed.includes(agent))
-      return invalidRepositoryConfig(`/agents/${role}/agent is outside /agents/allowed`);
-    if (
-      models &&
-      model !== null &&
-      !models.some((id) => modelMatches(model, id) || modelMatches(id, model))
-    )
-      return invalidRepositoryConfig(`/agents/${role}/model is outside /agents/models`);
   }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
