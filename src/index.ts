@@ -73,7 +73,7 @@ import {
   readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, git, mirrorFiles, mirrorPath } from "./acp";
-import { repositoryProfileSteps } from "./runner-models";
+import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
 import { createRepositoryVmReader, readMirrorRepositoryConfig } from "./repository-config";
 import { useGitReader } from "./closeout-spec";
 import { credentialSecrets, useEvidenceRecordObjects } from "./closeout-spec";
@@ -1406,6 +1406,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       latestRunner = { at: Date.now(), version: latestRunnerRelease() };
     return latestRunner.version;
   };
+  const runnerModels = createRunnerModelCatalog({ store, secretsDir: paths.secretsDir });
   const runnerReady =
     runnerConfig === null
       ? Promise.resolve(undefined)
@@ -1414,6 +1415,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           hostWarnings: runnerHostRefusals.lines,
           latestRunnerVersion,
           discoverModels: false,
+          modelCatalog: runnerModels,
           defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
           checkSignIn: false,
           root: runnerConfig.root,
@@ -1887,14 +1889,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
       ...(tls ? { tls } : {}),
       ...(proxy ? { proxy } : {}),
-      ...(workspace
-        ? {
-            workspaceAccess:
-              runnerConfig === null
-                ? workspace.access
-                : Promise.all([workspace.access, runnerReady]).then(([access]) => access),
-          }
-        : {}),
+      ...(workspace ? { workspaceAccess: workspace.access } : {}),
+      runnerModels: runnerModels.browser,
       agentAccounts: accountManagement,
       ...(runnerConfig === null
         ? {}
