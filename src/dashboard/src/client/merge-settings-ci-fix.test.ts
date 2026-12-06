@@ -120,19 +120,30 @@ test("an unchanged count leaves the agent settings alone, and an invalid one sav
   );
 });
 
-test("repository and project drafts survive server validation and then save", async () => {
+test("project drafts survive server validation, and the saved body leaves repository settings out", async () => {
   const original = globalThis.fetch;
   let invalid = true;
   globalThis.fetch = (async (url, init) => {
     if (String(url).endsWith("/api/settings/merging")) {
       if (init?.method === "PUT") {
-        if (invalid)
-          return Response.json({ error: "reviewApps must be a GitHub App slug" }, { status: 400 });
+        if (invalid) return Response.json({ error: "Unknown Linear project" }, { status: 400 });
         return original(url, init);
       }
       return Response.json({
         ...MERGING,
-        repositories: { "acme/app": { packages: ["apps/*"], reviewApps: [] } },
+        repositories: { "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
+        highRiskPaths: [{ repository: "acme/app", paths: ["src/auth/**"] }],
+        highRiskRepositories: [
+          {
+            repository: "acme/app",
+            paths: ["src/auth/**"],
+            file: { state: "missing", commit: "a" },
+          },
+        ],
+        ignoredComments: [
+          { repository: "acme/app", ignoreCommentBots: ["codecov[bot]"], ignoreCommentMarkers: [] },
+        ],
+        parallelFiles: [{ repository: "acme/app", paths: ["src/a.ts"] }],
         projects: { abc: { lane: "repository" } },
       });
     }
@@ -140,20 +151,22 @@ test("repository and project drafts survive server validation and then save", as
   }) as typeof fetch;
   const root = mount();
   await settle();
-  setValue(root, "repo-apps-0", "bad slug");
+  expect(root.querySelector("textarea")).toBeNull();
+  expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
+    "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+  );
   setValue(root, "project-lane-0", "project");
   submit(root);
   await settle();
   expect(document.querySelector("#merge-feedback [role=alert]")?.textContent).toContain(
-    "reviewApps must be a GitHub App slug",
+    "Unknown Linear project",
   );
-  expect(root.querySelector<HTMLTextAreaElement>("#repo-apps-0")!.value).toBe("bad slug");
+  expect(root.querySelector<HTMLSelectElement>("#project-lane-0")!.value).toBe("project");
   invalid = false;
-  setValue(root, "repo-apps-0", "review-bot");
   submit(root);
   await settle();
-  expect(requests.find((request) => request.method === "PUT")?.body).toMatchObject({
-    repositories: { "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
+  expect(requests.find((request) => request.method === "PUT")?.body).toEqual({
+    default: MERGING.default,
     projects: { abc: { lane: "project" } },
   });
 });
@@ -168,7 +181,6 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
         overlapHold: true,
         conflictProneAfter: 2,
         conflictProneDays: 7,
-        parallelFiles: [],
         hotFiles: [
           { repository: "acme/app", path: "src/a.ts", conflicts: 2, items: [], held: true },
         ],
@@ -181,8 +193,7 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
   const hold = root.querySelector<HTMLInputElement>('[name="overlap-hold"]')!;
   hold.checked = false;
   hold.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-  expect(root.querySelector<HTMLInputElement>('[name="hot-hold"]')!.disabled).toBe(true);
-  expect(root.querySelector<HTMLInputElement>('[name="hot-hold"]')!.checked).toBe(true);
+  expect(root.querySelector('[name="hot-hold"]')).toBeNull();
   setValue(root, "merge-conflict-prone-days", "31");
   submit(root);
   await settle();
@@ -198,6 +209,5 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
     overlapHold: false,
     conflictProneAfter: 4,
     conflictProneDays: 14,
-    parallelFiles: [],
   });
 });

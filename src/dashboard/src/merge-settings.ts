@@ -12,45 +12,19 @@ export type MergeSettings = {
   conflictProneAfter?: number;
   conflictProneDays?: number;
   default: MergeChoice;
-  repositories?: Record<
-    string,
-    { packages?: string[]; reviewApps?: string[]; suggestedFindings?: boolean }
-  >;
   projects?: Record<string, { lane?: "project" | "repository" }>;
   lanes?: MergeLaneSplit[];
   noProject?: MergeNoProject;
   parallel?: number;
-  /** Replaces every repository's high-risk globs; a repository left out has none. */
-  highRiskPaths?: { repository: string; paths: string[] }[];
   /**
    * How long Paws collects pull request comments and changes-requested reviews before it hands
    * them to the agent together. Missing from an engine without the setting; the page then leaves
    * it alone.
    */
   commentWait?: CommentWait;
-  ignoredComments?: IgnoredComments[];
-  /** Conflict-prone files Paws does not hold work for, per repository. Replaces every list. */
-  parallelFiles?: { repository: string; paths: string[] }[];
-};
-export type IgnoredComments = {
-  repository: string;
-  ignoreCommentBots: string[];
-  ignoreCommentMarkers: string[];
 };
 export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
 
-/**
- * One repository under High-risk paths: `paths` from Paws settings, and its own
- * `.paws/high-risk-paths` on the last fetched `origin/main`, which the page shows read-only.
- */
-export type HighRiskRepository = {
-  repository: string;
-  paths: string[];
-  file:
-    | { state: "present"; commit: string; paths: string[] }
-    | { state: "missing"; commit: string }
-    | { state: "unavailable"; reason: string };
-};
 /**
  * A file that sent work back for a merge-queue conflict often enough in the configured window. While a running or
  * merge-queue item changes it, a queued item that changes it too waits for that one to merge.
@@ -66,9 +40,12 @@ export type HotFile = {
   /** False when the file is in the repository's `parallel_files`. */
   held?: boolean;
 };
-export type MergeSettingsView = Omit<MergeSettings, "highRiskPaths"> & {
-  /** Missing from an engine that does not list them; the page then leaves them alone. */
-  highRiskRepositories?: HighRiskRepository[];
+/**
+ * The page's read. Repository merge settings live in each repository's `.agents/paws.yaml`; until
+ * the server stops sending `repositories`, `highRiskPaths`, `highRiskRepositories`,
+ * `ignoredComments` and `parallelFiles`, the page ignores them and never sends them back.
+ */
+export type MergeSettingsView = MergeSettings & {
   /**
    * Configured repositories whose base branch has a GitHub merge queue. Null when Paws could not
    * check; missing from an engine that does not check.

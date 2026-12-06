@@ -5,11 +5,8 @@ import {
   conflictProneProblem,
   mergeSettingsBody,
   mergeSettingsRequest,
-  fieldProblem,
-  markerLines,
   renderMergeSettings,
   renderMergeChrome,
-  riskGlobs,
 } from "./merge-settings";
 import { parseRoute } from "./route";
 import { WORKSPACE_PAGES } from "./settings-pages";
@@ -19,6 +16,37 @@ function data(): MergeSettingsView {
     default: { order: "queue", mainMoved: "overlap" },
   };
 }
+
+/** What the server still sends for repository merge settings, which the page ignores. */
+const REPOSITORY_SETTINGS = {
+  repositories: {
+    "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"], suggestedFindings: false },
+  },
+  highRiskPaths: [{ repository: "acme/app", paths: ["src/auth/**"] }],
+  highRiskRepositories: [
+    {
+      repository: "acme/app",
+      paths: ["src/auth/**"],
+      file: { state: "present", commit: "a".repeat(40), paths: ["infra/**"] },
+    },
+  ],
+  ignoredComments: [
+    {
+      repository: "acme/app",
+      ignoreCommentBots: ["codecov[bot]"],
+      ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
+    },
+  ],
+  parallelFiles: [{ repository: "acme/app", paths: ["src/index.ts"] }],
+};
+const REPOSITORY_KEYS = [
+  ...Object.keys(REPOSITORY_SETTINGS),
+  "packages",
+  "reviewApps",
+  "suggestedFindings",
+  "ignoreCommentBots",
+  "ignoreCommentMarkers",
+];
 
 describe("Settings → Merging", () => {
   test("is a workspace page after Agents", () => {
@@ -123,46 +151,48 @@ describe("Settings → Merging", () => {
     expect((sent!.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
   });
 
-  test("High-risk paths: each repository's settings are editable and its file is read-only", () => {
-    const html = renderMergeSettings({
-      data: {
-        ...data(),
-        highRiskRepositories: [
-          {
-            repository: "acme/platform",
-            paths: ["src/auth/**", ".github/workflows/**"],
-            file: { state: "present", commit: "a1b2c3d4e5", paths: ["infra/**"] },
-          },
-          { repository: "acme/web", paths: [], file: { state: "missing", commit: "b".repeat(40) } },
-          {
-            repository: "acme/docs",
-            paths: [],
-            file: { state: "unavailable", reason: "Paws has no copy of this repository yet." },
-          },
-        ],
-      },
-      busy: null,
-      error: null,
-      saved: false,
-    });
-    expect(html).toContain('<h2 class="ds-settings-section">High-risk paths</h2>');
+  test("Repository settings: no per-repository controls, a pointer to paws.yaml, none saved", async () => {
+    const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
+    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
     expect(html).toContain(
-      "Paws always treats .agents/**, .paws/** and .rulecheck/** as high-risk.",
+      '<p class="ds-hint" id="merge-repository-settings">Repository merge settings live in <span class="mono">merge:</span> in each repository\'s <span class="mono">.agents/paws.yaml</span>.</p>',
     );
-    expect(html).toContain('<h3 class="mono">acme/platform</h3>');
-    expect(html).toMatch(
-      /<textarea id="risk-0" name="risk-0"[^>]*>src\/auth\/\*\*\n\.github\/workflows\/\*\*<\/textarea>/,
+    for (const gone of [
+      "High-risk paths",
+      "Ignored PR comments",
+      "Repositories and projects",
+      "Package roots",
+      "Review GitHub App",
+      "Suggested findings",
+      "Add repository",
+      "acme/app",
+      "<textarea",
+      'name="repo-',
+      'name="risk-',
+      'name="ignore-',
+      'name="hot-hold"',
+    ])
+      expect(html).not.toContain(gone);
+
+    let sent: Record<string, unknown> | null = null;
+    const fake = (async (_url: URL, init: RequestInit) => {
+      sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return Response.json({ ...sent, ...REPOSITORY_SETTINGS });
+    }) as unknown as typeof fetch;
+    await mergeSettingsRequest(
+      "http://127.0.0.1:8787",
+      "PUT",
+      mergeSettingsBody(view),
+      "csrf",
+      fake,
     );
-    const file = html.slice(
-      html.indexOf('<h3 class="mono">acme/platform</h3>'),
-      html.indexOf('<h3 class="mono">acme/web</h3>'),
-    );
-    expect(file).toMatch(/<textarea id="risk-file-0"[^>]*readonly[^>]*>infra\/\*\*<\/textarea>/);
-    expect(file).toContain('at <span class="mono">a1b2c3d</span>. Change it in the repository.');
-    expect(html).toContain(
-      'No file on <span class="mono">origin/main</span> at <span class="mono">bbbbbbb</span>.',
-    );
-    expect(html).toContain("Paws has no copy of this repository yet.");
+    expect(sent!).toEqual({ default: data().default });
+    const json = JSON.stringify(sent);
+    for (const key of REPOSITORY_KEYS) expect(json).not.toContain(`"${key}"`);
+    const chrome = renderMergeChrome({ data: view, busy: null, error: null, saved: true });
+    expect(chrome).toContain("Merging settings saved.");
+    expect(chrome).toContain('type="submit" form="merge-settings-form"');
+    expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 
   test("Pull request comments: the wait is editable and saved; an engine without it leaves it out", () => {
@@ -222,116 +252,6 @@ describe("Settings → Merging", () => {
     expect(
       renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
     ).not.toContain("Pull request checks");
-  });
-
-  test("Ignored PR comments: both lists per repository, saved as sent, errors at the field", async () => {
-    const view: MergeSettingsView = {
-      ...data(),
-      ignoredComments: [
-        {
-          repository: "acme/monorepo",
-          ignoreCommentBots: ["codecov[bot]"],
-          ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-        },
-      ],
-    };
-    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    expect(html).toContain("<h3>Ignored PR comments</h3>");
-    expect(html).toMatch(/<textarea id="ignore-bots-0" name="ignore-bots-0"[^>]*>codecov\[bot\]</);
-    expect(html).toContain(">&lt;!-- deploy-security-proof --&gt;</textarea>");
-    expect(html).toContain(
-      "Ignore every comment from this account. Use markers instead when the account also posts real failures.",
-    );
-    expect(html).toContain(
-      "A comment that contains this text is ignored, for example <code>&lt;!-- deploy-security-proof --&gt;</code>.",
-    );
-    expect(mergeSettingsBody(view).ignoredComments).toEqual(view.ignoredComments);
-    expect(mergeSettingsBody(data())).not.toHaveProperty("ignoredComments");
-    expect(
-      renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
-    ).not.toContain("Ignored PR comments");
-
-    const fake = (async () =>
-      Response.json(
-        {
-          error: "ignoredComments.0.ignoreCommentMarkers.0 must not be empty",
-          field: "ignoredComments.0.ignoreCommentMarkers",
-        },
-        { status: 400 },
-      )) as unknown as typeof fetch;
-    const failure = (await mergeSettingsRequest(
-      "http://127.0.0.1:8787",
-      "PUT",
-      mergeSettingsBody(view),
-      "csrf",
-      fake,
-    ).catch((error: unknown) => error)) as Error & { field?: string };
-    expect(failure.field).toBe("ignoredComments.0.ignoreCommentMarkers");
-    const failed = renderMergeSettings({
-      data: view,
-      busy: null,
-      error: failure.message,
-      field: failure.field!,
-      saved: false,
-    });
-    expect(failed).toContain(
-      'aria-describedby="ignore-markers-0-help ignore-markers-0-error" aria-invalid="true"',
-    );
-    expect(failed).toContain(
-      '<small class="err" id="ignore-markers-0-error" role="alert">Line 1 must not be empty</small>',
-    );
-    expect(failed).not.toContain('id="ignore-bots-0-error"');
-    expect(fieldProblem("ignoredComments.1.ignoreCommentBots lists more than 100 accounts")).toBe(
-      "Lists more than 100 accounts",
-    );
-  });
-
-  test("High-risk paths: an engine that does not list them leaves the section and body out", () => {
-    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(html).not.toContain("High-risk paths");
-    expect(mergeSettingsBody(data())).not.toHaveProperty("highRiskPaths");
-  });
-
-  test("Comment markers keep their spaces and drop blank lines", () => {
-    expect(markerLines(" Result: PASS \r\n\n  \n<!-- deploy-security-proof -->\n")).toEqual([
-      " Result: PASS ",
-      "<!-- deploy-security-proof -->",
-    ]);
-  });
-
-  test("High-risk paths save every listed repository, one glob per line, and reload", async () => {
-    expect(riskGlobs(" src/auth/**\r\n\n  infra/** \n")).toEqual(["src/auth/**", "infra/**"]);
-    const view: MergeSettingsView = {
-      ...data(),
-      highRiskRepositories: [
-        {
-          repository: "acme/platform",
-          paths: ["src/auth/**"],
-          file: { state: "present", commit: "a".repeat(40), paths: ["infra/**"] },
-        },
-        { repository: "acme/web", paths: [], file: { state: "missing", commit: "b".repeat(40) } },
-      ],
-    };
-    const body = mergeSettingsBody(view);
-    expect(body.highRiskPaths).toEqual([
-      { repository: "acme/platform", paths: ["src/auth/**"] },
-      { repository: "acme/web", paths: [] },
-    ]);
-    // The engine answers with what it saved and the files it read; the page renders that.
-    const fake = (async () =>
-      Response.json({
-        ...body,
-        highRiskPaths: [{ repository: "acme/platform", paths: ["src/auth/**"] }],
-        highRiskRepositories: view.highRiskRepositories,
-      })) as unknown as typeof fetch;
-    const saved = await mergeSettingsRequest("http://127.0.0.1:8787", "PUT", body, "csrf", fake);
-    expect(saved.highRiskRepositories).toEqual(view.highRiskRepositories);
-    const html = renderMergeSettings({ data: saved, busy: null, error: null, saved: true });
-    expect(html).toMatch(/name="risk-0"[^>]*>src\/auth\/\*\*<\/textarea>/);
-    const chrome = renderMergeChrome({ data: saved, busy: null, error: null, saved: true });
-    expect(chrome).toContain("Merging settings saved.");
-    expect(chrome).toContain('type="submit" form="merge-settings-form"');
-    expect(chrome).toContain('type="reset" form="merge-settings-form"');
   });
 });
 
@@ -403,38 +323,20 @@ describe("Conflict-prone files", () => {
     expect(html.indexOf("src/f10.ts")).toBeGreaterThan(html.indexOf("Show all"));
   });
 
-  test("each file has a hold toggle, a not-held file is greyed, and a migration journal has a note", () => {
-    const html = renderMergeSettings({
-      data: {
-        ...data(),
-        parallelFiles: [{ repository: "acme/platform", paths: ["src/index.ts"] }],
-        hotFiles: [
-          { ...file("src/index.ts", 4), held: false, holds: [{ held: "PAS-3", holder: "PAS-2" }] },
-          { ...file("src/db/drizzle-pg/meta/_journal.json", 2), held: true },
-        ],
-      },
-      busy: null,
-      error: null,
-      saved: false,
-    });
+  test("a not-held file is greyed with no toggle, and a migration journal has a note", () => {
+    const html = render([
+      { ...file("src/index.ts", 4), held: false, holds: [{ held: "PAS-3", holder: "PAS-2" }] },
+      { ...file("src/db/drizzle-pg/meta/_journal.json", 2), held: true },
+    ]);
+    expect(html).not.toContain('name="hot-hold"');
+    expect(html).not.toContain("Hold work that changes this file");
     expect(html).toContain(
-      '<input type="checkbox" name="hot-hold" data-repository="acme/platform" data-path="src/index.ts"> Hold work that changes this file</label><span class="sub">Not held</span>',
+      '<li class="hot-file opacity-60"><code>src/index.ts</code><span class="sub">acme/platform · 4 conflicts in 7 days</span><span class="row wrap"><a class="lin-id" href="/issues/PAS-1">PAS-1</a></span><span class="sub">Not held</span></li>',
     );
-    expect(html).toContain('<li class="hot-file opacity-60"><code>src/index.ts</code>');
     expect(html).not.toContain("Holding");
     expect(html).toContain(
-      'data-path="src/db/drizzle-pg/meta/_journal.json" checked> Hold work that changes this file</label><p class="sub">Migrations made side by side need a manual rebase</p>',
+      '<a class="lin-id" href="/issues/PAS-1">PAS-1</a></span><p class="sub">Migrations made side by side need a manual rebase</p>',
     );
-    expect(
-      mergeSettingsBody({
-        ...data(),
-        parallelFiles: [{ repository: "acme/platform", paths: ["src/index.ts"] }],
-      }).parallelFiles,
-    ).toEqual([{ repository: "acme/platform", paths: ["src/index.ts"] }]);
-  });
-
-  test("an engine without parallel files shows the toggle disabled", () => {
-    expect(render([file("src/index.ts", 1)])).toContain(" checked disabled> Hold work");
   });
 
   test("says nothing is held back without conflicts", () => {
@@ -492,25 +394,6 @@ describe("Conflict-prone files", () => {
       expect(mergeSettingsBody(data())).not.toHaveProperty(key);
   });
 
-  test("with the switch off each file's toggle is disabled and keeps its value", () => {
-    const html = ruled({
-      overlapHold: false,
-      parallelFiles: [{ repository: "acme/platform", paths: ["src/index.ts"] }],
-      hotFiles: [
-        { ...file("src/index.ts", 3), held: false },
-        { ...file("src/busy.ts", 4), held: true },
-      ],
-    });
-    expect(html).toContain('data-path="src/index.ts" disabled> Hold work that changes this file');
-    expect(html).toContain('data-path="src/busy.ts" checked disabled> Hold work that changes');
-    expect(
-      ruled({
-        parallelFiles: [],
-        hotFiles: [{ ...file("src/busy.ts", 4), held: true }],
-      }),
-    ).toContain('data-path="src/busy.ts" checked> Hold work');
-  });
-
   test("an out-of-range number is named under its field and blocks the save", () => {
     expect(conflictProneProblem({ ...data(), ...rule })).toBeNull();
     for (const [view, field, max] of [
@@ -564,48 +447,23 @@ test("Linear session controls render saved choices and save only applicable minu
   );
 });
 
-test("repository settings round trip and render as editable controls", () => {
-  const value: MergeSettingsView = {
-    ...data(),
-    repositories: {
-      "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"], suggestedFindings: false },
-    },
-    projects: { abc: { lane: "repository" } },
-  };
+test("project lane overrides round trip and render as editable controls", () => {
+  const value: MergeSettingsView = { ...data(), projects: { abc: { lane: "repository" } } };
   expect(mergeSettingsBody(value)).toEqual(value);
-  const html = renderMergeSettings({
-    data: value,
-    busy: null,
-    error: null,
-    saved: false,
-  });
-  expect(html).toContain('name="repo-packages-0" rows="3" spellcheck="false">apps/*</textarea>');
-  expect(html).toContain('spellcheck="false">review-bot</textarea>');
-  expect(html).toContain('<option value="off" selected>Off</option>');
+  const html = renderMergeSettings({ data: value, busy: null, error: null, saved: false });
   expect(html).toContain('<label for="project-lane-0">abc</label>');
   expect(html).toContain('<option value="repository" selected>Repository lane</option>');
 });
 
 test("a stored conflictChecks list shows no section and is not sent back", () => {
   const stored = Object.assign(data(), {
-    highRiskRepositories: [
-      {
-        repository: "acme/platform",
-        paths: [],
-        file: { state: "missing" as const, commit: "a".repeat(40) },
-      },
-    ],
     conflictChecks: [{ repository: "acme/platform", ids: ["lint"] }],
   });
   const html = renderMergeSettings({ data: stored, busy: null, error: null, saved: false });
   expect(html).not.toContain("merge-conflict-checks");
   expect(html).not.toContain("Checks after a conflict fix");
   expect(html).not.toContain("conflict-checks-0");
-  expect(html).toContain('id="risk-0"');
   expect(mergeSettingsBody(stored)).not.toHaveProperty("conflictChecks");
-  expect(mergeSettingsBody(stored).highRiskPaths).toEqual([
-    { repository: "acme/platform", paths: [] },
-  ]);
 });
 
 describe("grouped by the decision they control", () => {
@@ -616,14 +474,10 @@ describe("grouped by the decision they control", () => {
     parallel: 3,
     riskGate: { on: false, reason: "The risk gate is off: set PAWS_PUBLIC_URL." },
     autoApproveHighRisk: false,
-    repositories: { "acme/app": { packages: ["apps/*"] } },
     projects: {},
     commentWait: { quietSeconds: 60, maxWaitSeconds: 300 },
     sessionDone: "settled",
     sessionQuietMinutes: 10,
-    ignoredComments: [
-      { repository: "acme/app", ignoreCommentBots: ["codecov[bot]"], ignoreCommentMarkers: [] },
-    ],
     hotFiles: [],
     overlapHold: true,
     conflictProneAfter: 2,
@@ -639,7 +493,7 @@ describe("grouped by the decision they control", () => {
       ...view,
     });
   const GROUPS = [
-    ["merge-repositories-projects", "Repositories and projects", "1 repository"],
+    ["merge-projects", "Project lanes", "No overrides"],
     ["merge-comment-wait", "Pull request comments", "Quiet 60 s, at most 300 s"],
     ["merge-pull-request-checks", "Pull request checks", "3 CI fix attempts (default)"],
     [
@@ -647,7 +501,6 @@ describe("grouped by the decision they control", () => {
       "When Paws finishes the Linear session",
       "When CI is green and the pull request has been quiet for 10 minutes",
     ],
-    ["merge-ignored-comments", "Ignored PR comments", "1 bot account"],
     ["merge-hot-files", "Conflict-prone files", "0 files"],
   ] as const;
 
@@ -663,9 +516,7 @@ describe("grouped by the decision they control", () => {
       expect(html).toContain(
         `<details class="ds-fold" id="${id}-group"><summary class="ds-setting"><h3${id === "merge-session" ? ' id="merge-session-title"' : ""}>${title}</h3><span class="ds-fold-value">${summary}`,
       );
-    expect(html).toContain(
-      '<details id="merge-add-repository"><summary class="btn">Add repository</summary>',
-    );
+    expect(html).not.toContain("Add repository");
     expect(html).toContain(
       '<details id="merge-add-project"><summary class="btn">Add project</summary>',
     );
@@ -683,14 +534,6 @@ describe("grouped by the decision they control", () => {
         html.includes(`<details class="ds-fold" id="${id}-group" open="">`),
       ).map(([id]) => id);
     expect(opened(render())).toEqual([]);
-    expect(
-      opened(
-        render({
-          error: "ignoredComments.0.ignoreCommentMarkers.0 must not be empty",
-          field: "ignoredComments.0.ignoreCommentMarkers",
-        }),
-      ),
-    ).toEqual(["merge-ignored-comments"]);
     expect(
       opened(
         render({
