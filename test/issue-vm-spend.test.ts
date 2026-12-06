@@ -143,7 +143,21 @@ describePglite((connect) => {
     const db = await connected(connect);
     const read = await call(db, "GET", { role: "member" });
     expect(read?.status).toBe(200);
-    expect(await read!.json()).toMatchObject({ monthlyLimitUsd: 50, spentUsd: 0 });
+    const spend = (await read!.json()) as { catalog: unknown };
+    expect(spend).toMatchObject({
+      monthlyLimitUsd: 50,
+      spentUsd: 0,
+      catalog: {
+        checkedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        sizes: {
+          "exe-dev": expect.any(Array),
+          boat: expect.arrayContaining([
+            { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018, stoppedHourlyUsd: 0 },
+          ]),
+          instabox: expect.any(Array),
+        },
+      },
+    });
     expect(
       (await call(db, "PUT", { role: "member", body: { monthlyLimitUsd: 500 } }))?.status,
     ).toBe(403);
@@ -165,6 +179,7 @@ describePglite((connect) => {
       body: { snapshots: { boat: " paws.base ", instabox: "snap_paws" } },
     });
     expect(await named!.json()).toMatchObject({
+      catalog: spend.catalog,
       snapshots: { boat: "paws.base", instabox: "snap_paws" },
     });
     const cleared = await call(db, "PUT", { body: { snapshots: { boat: "", instabox: null } } });

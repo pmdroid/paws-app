@@ -31,11 +31,12 @@ type VmSizes = {
   offProviders?: VmProvider[];
   providers: Record<VmProvider, { size: VmSize; allowed?: [number, number][]; note?: string }>;
 };
+type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
   month: string;
   spentUsd: number;
   monthlyLimitUsd: number;
-  prices: Record<VmProvider, number | null>;
+  catalog?: { checkedAt: string; sizes: Record<VmProvider, CatalogSize[]> };
   snapshots?: Record<SnapshotProvider, string | null>;
 };
 
@@ -77,6 +78,25 @@ const EXE_SIZE_HINT =
 const SNAPSHOT_HINT =
   "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
 const usd = (value: number) => `$${value.toFixed(2)}`;
+const hourlyUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+
+function catalogMarkup(catalog: NonNullable<Spend["catalog"]>) {
+  const date = esc(catalog.checkedAt);
+  const providers = VM_PROVIDERS.map(([key, label]) => {
+    const rows = catalog.sizes[key]
+      .map(
+        ({ vcpus, memoryGb, diskGb, hourlyUsd: rate }) =>
+          `<tr><td>${vcpus}</td><td>${memoryGb}</td><td>${diskGb}</td><td>${hourlyUsd.format(rate)}</td></tr>`,
+      )
+      .join("");
+    return `<tbody aria-label="${label}"><tr><th scope="rowgroup" colspan="4">${label}</th></tr>${rows}</tbody>`;
+  }).join("");
+  return `<div class="col"><p class="sub">Hourly prices checked <time datetime="${date}">${date}</time></p><table aria-label="Issue VM hourly prices"><thead><tr><th scope="col">vCPU</th><th scope="col">Memory (GB)</th><th scope="col">Disk (GB)</th><th scope="col">USD/hr</th></tr></thead>${providers}</table></div>`;
+}
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
   const response = await fetch(new URL(path, engine), {
@@ -151,11 +171,9 @@ export function createIssueVmSettings() {
       ])}${editor("issue-vm-limits-edit", "Edit limits", form)}${note("limits")}`,
     );
   };
-  const money = (id: string, name: string, label: string, value: number | null, hint: string) =>
-    `<div class="settings-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" value="${value === null ? "" : String(value)}"><p class="sub">${hint}</p></div>`;
   const spendSection = () => {
     if (!spend) return admin() ? section("Cost", note("spend")) : "";
-    const { spentUsd, monthlyLimitUsd: limit, prices } = spend;
+    const { spentUsd, monthlyLimitUsd: limit, catalog } = spend;
     const share = limit > 0 ? spentUsd / limit : 1;
     const text = `${usd(spentUsd)} of ${usd(limit)} spent in ${spend.month}`;
     const bar = `<div class="col"><div class="between"><span>This month</span><span class="mono">${text}</span></div><progress class="${share >= 1 ? "full" : share >= 0.8 ? "high" : ""}" max="${limit > 0 ? limit : 1}" value="${limit > 0 ? Math.min(spentUsd, limit) : 1}" aria-label="${text}"></progress></div>`;
@@ -163,25 +181,20 @@ export function createIssueVmSettings() {
       share >= 1
         ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
         : "";
-    const keys = providerKeys;
-    const priced = VM_PROVIDERS.filter(([key]) => (prices[key] ?? null) !== null);
     const unavailable =
-      !priced.length || (keys && !priced.some(([key]) => keys[key].set))
-        ? '<p class="settings-message err" data-spend-unavailable>No issue VM can start: set an hourly price for a provider with a saved key.</p>'
+      providerKeys && !VM_PROVIDERS.some(([key]) => providerKeys?.[key].set)
+        ? '<p class="settings-message err" data-spend-unavailable>Save a provider key in Runner VMs to start cloud issue VMs.</p>'
         : "";
-    const price = (value: number | null) =>
-      value === null ? "No hourly price set" : `${usd(value)} an hour`;
-    const list = `<ul class="opts" aria-label="Hourly prices">${VM_PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key] ?? null)}</li>`).join("")}</ul>`;
     const form = admin()
       ? editor(
           "issue-vm-spend-edit",
           "Edit spend",
-          `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.")}${VM_PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key] ?? null, "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
+          `<form data-spend class="col" novalidate><div class="settings-field"><label for="issue-vm-spend-limit">Monthly limit (US dollars)</label><input id="issue-vm-spend-limit" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" value="${limit}"><p class="sub">Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.</p></div><div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
         )
       : "";
     return section(
       "Cost",
-      `${unavailable}${bar}${exhausted}${list}${form}${note("spend")}${note("keys")}`,
+      `${unavailable}${bar}${exhausted}${form}${note("spend")}${note("keys")}${catalog ? catalogMarkup(catalog) : ""}`,
     );
   };
   const snapshotsEditor = () => {
@@ -446,21 +459,12 @@ export function createIssueVmSettings() {
       });
     else if (form.matches("[data-spend]"))
       void run("spend", "Spend settings saved.", async () => {
-        const { monthlyLimitUsd, ...entered } = numbers(form);
-        const prices = Object.fromEntries(
-          Object.entries(entered).filter(([, value]) => value !== null),
-        );
-        if (
-          monthlyLimitUsd === null ||
-          [...form.querySelectorAll<HTMLInputElement>("input")].some(
-            (input) => input.validity?.badInput,
-          ) ||
-          [monthlyLimitUsd, ...Object.values(prices)].some((value) => Number.isNaN(value))
-        )
-          throw new Error("Enter the monthly limit and each price in US dollars.");
+        const input = form.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!;
+        const monthlyLimitUsd = Number(input.value);
+        if (input.value === "" || input.validity?.badInput || !Number.isFinite(monthlyLimitUsd))
+          throw new Error("Enter the monthly limit in US dollars.");
         spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", {
           monthlyLimitUsd,
-          prices,
         });
       });
     else if (form.matches("[data-snapshots]"))
