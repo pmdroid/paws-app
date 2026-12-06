@@ -16,6 +16,54 @@ function tempHome() {
 import { useMemorySettings } from "../config";
 import { handleAgentSettingsRequest } from "./handler";
 
+test("only admins can save the allowlist and it must permit each default", async () => {
+  const options = { home: tempHome(), csrfToken: "test", role: "admin" };
+  const memory = useMemorySettings(options.home);
+  try {
+    const defaults = {
+      implementer: { agent: "codex", model: "gpt-6.1-sol" },
+      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+      reviewerFallback: { agent: "claude", model: "claude-opus-4-7" },
+    };
+    const allowed = { agents: ["codex", "claude"], models: { codex: ["sol"], claude: ["opus"] } };
+    const url = "http://localhost/api/settings/agents";
+    const put = async (body: unknown, role = options.role) =>
+      (await handleAgentSettingsRequest(
+        new Request(url, {
+          method: "PUT",
+          headers: { "content-type": "application/json", "x-paws-csrf": "test" },
+          body: JSON.stringify(body),
+        }),
+        { ...options, role },
+      ))!;
+    const get = async () => (await handleAgentSettingsRequest(new Request(url), options))!.json();
+    expect((await put({ defaults, allowed }, "member")).status).toBe(403);
+    const saved = await put({ defaults, allowed });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ allowed });
+    for (const [role, profile] of Object.entries(defaults)) {
+      const refused = await put({
+        defaults: { ...defaults, [role]: { ...profile, model: null } },
+        allowed,
+      });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({
+        error: `The ${role} default is not allowed for this workspace`,
+      });
+    }
+    const excludedAgent = await put({ defaults, allowed: { agents: ["codex"] } });
+    expect(excludedAgent.status).toBe(400);
+    expect(await excludedAgent.json()).toMatchObject({
+      error: "The reviewerFallback default is not allowed for this workspace",
+    });
+    expect(await get()).toMatchObject({ defaults, allowed });
+    expect((await put({ defaults })).status).toBe(200);
+    expect(await get()).not.toHaveProperty("allowed");
+  } finally {
+    memory.release();
+  }
+});
+
 test("agents settings save and return presets and refuse duplicate names", async () => {
   const options = { home: tempHome(), csrfToken: "test" };
   useMemorySettings(options.home);

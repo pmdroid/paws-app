@@ -23,6 +23,8 @@ const WRITER_SECTIONS = [
   "agents.defaults",
   "agents.defaults.implementer",
   "agents.defaults.reviewer",
+  "agents.allowed",
+  "agents.allowed.models",
   `agents.projects.${PROJECT}`,
   "agents.presets.fast.implementer",
   "agents.presets.fast.reviewer",
@@ -44,6 +46,8 @@ const WRITER_SECTIONS = [
 const BODIES: Record<string, string> = {
   "agents.defaults.implementer": 'agent = "claude"',
   "agents.defaults.reviewer": 'agent = "codex"',
+  "agents.allowed": 'agents = ["claude", "codex"]',
+  "agents.allowed.models": 'grok = ["grok-4"]',
   "agents.presets.fast.implementer": 'agent = "claude"',
   "agents.presets.fast.reviewer": 'agent = "codex"',
   [`skills.projects.${PROJECT}`]: 'root = ".agents/skills"',
@@ -75,7 +79,10 @@ test("every section the startup conversion keeps parses as typed sections", () =
     [...new Set(WRITER_SECTIONS.map((name) => name.replace(/\..*/, "")))].sort(),
   );
   expect(sections["agents"]).not.toHaveProperty("grok");
-  expect(() => configFromSections(sections)).not.toThrow();
+  expect(configFromSections(sections).agentSettings?.allowed).toEqual({
+    agents: ["claude", "codex"],
+    models: { grok: ["grok-4"] },
+  });
 });
 
 test("a settings file in the home is never read or written", async () => {

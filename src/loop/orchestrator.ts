@@ -228,6 +228,8 @@ import {
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
+  workspaceProfileAllowed,
+  type AgentSettings,
   isImplementer,
   resolveBriefTemplate,
   suggestedFindingsMode,
@@ -244,7 +246,11 @@ import {
   type RepositoryConfig,
   type RepositoryConfigReader,
 } from "../repository-config";
-import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
+import {
+  resolveModelFamily,
+  WORKSPACE_PROFILE_REFUSAL,
+  type AgentModelCatalog,
+} from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
@@ -1055,6 +1061,7 @@ export type OrchestratorOptions = {
     profile: AgentProfile,
     repository?: RepositoryBinding,
     limits?: RepositoryAgentLimits,
+    allowed?: AgentSettings["allowed"],
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
@@ -10514,7 +10521,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
-    if (saved?.sources?.implementer === "override" || saved?.sources?.implementer === "repository")
+    const allowed = config.agentSettings?.allowed;
+    if (
+      saved?.sources?.implementer === "override" ||
+      (saved?.sources?.implementer === "repository" &&
+        workspaceProfileAllowed(saved.profiles.implementer, allowed))
+    )
       return saved.profiles.implementer;
     const entry =
       item.state === "queued"
@@ -10528,15 +10540,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       return undefined;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
-    if (entry?.file?.agents)
+    if (entry?.file?.agents || allowed)
       return (yield* this.selectRunProfileSteps(
         q,
         item.id,
         config,
         labels,
-        entry.file,
+        entry?.file,
         undefined,
-        entry.repository ?? undefined,
+        entry?.repository ?? undefined,
       )).profiles.implementer;
     const requested = resolveAgentProfiles(config, labels).implementer;
     const catalogs =
@@ -10962,40 +10974,67 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
     const { agents: limits } = resolveRepositorySettings(repository);
+    const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
     const preset = !problems && Boolean(labels?.implementer || labels?.reviewer);
     const source = preset ? "label" : "workspace";
+    const sources: NonNullable<ProfileSnapshot["sources"]> = {
+      implementer: source,
+      reviewer: source,
+    };
     const thoughts: string[] = [];
-    const selection = yield* this.resolveProfileModelSteps(
-      q,
-      itemId,
-      withoutLabelProblems(resolved),
-      previous,
-    );
+    const requested = withoutLabelProblems(resolved);
+    const roles = ["implementer", "reviewer"] as const;
+    const matches = (a: AgentProfile, b: AgentProfile) =>
+      a.agent === b.agent && a.model === b.model;
+    const useDefault = (role: ProfileRole) => {
+      requested[role] = defaults[role];
+      sources[role] = "workspace";
+    };
+    const check = (role: ProfileRole, profile: AgentProfile) =>
+      this.options.repositoryProfile?.(q, itemId, role, profile, binding, limits, allowed);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
+    const requests = {
+      implementer: preset ? undefined : repository?.agents?.implementer,
+      reviewer: limits.reviewer,
+    };
     if (!problems) {
-      const requests = {
-        implementer: preset ? undefined : repository?.agents?.implementer,
-        reviewer: limits.reviewer,
-      };
-      for (const role of ["implementer", "reviewer"] as const) {
+      for (const role of roles) {
+        const labelProfile = requested[role];
+        if (preset && (allowed?.agents || allowed?.models?.[labelProfile.agent])) {
+          const validation = check(role, labelProfile);
+          const result = validation ? yield* validation : "no usable agent account";
+          if (typeof result === "string") {
+            useDefault(role);
+            thoughts.push(
+              `Linear preset asks for ${role} ${profileDescription(labelProfile)}; ${result}. Using ${profileDescription(defaults[role])}.`,
+            );
+          } else requested[role] = result;
+        }
         const profile = requests[role];
         if (!profile) continue;
+        const pinned =
+          previous?.sources?.[role] === "repository" ? previous.profiles[role] : undefined;
+        const validation = keepRepository ? undefined : check(role, profile);
         const result = keepRepository
-          ? previous?.sources?.[role] === "repository"
-            ? previous.profiles[role]
-            : undefined
-          : this.options.repositoryProfile
-            ? yield* this.options.repositoryProfile(q, itemId, role, profile, binding, limits)
+          ? pinned && !workspaceProfileAllowed(pinned, allowed)
+            ? WORKSPACE_PROFILE_REFUSAL
+            : pinned
+          : validation
+            ? yield* validation
             : "no usable agent account";
+        if (result === WORKSPACE_PROFILE_REFUSAL) useDefault(role);
         checked[role] = result;
         if (typeof result !== "string") accepted[role] = result;
       }
+      if (allowed && preset && matches(requested.implementer, requested.reviewer))
+        for (const role of roles) useDefault(role);
+    }
+    const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
+    if (!problems) {
       const base = selection.profiles;
-      const matches = (a: AgentProfile, b: AgentProfile) =>
-        a.agent === b.agent && a.model === b.model;
       if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
         if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
           delete accepted.reviewer;
@@ -11005,7 +11044,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             delete accepted.reviewer;
         }
       }
-      for (const role of ["implementer", "reviewer"] as const) {
+      for (const role of roles) {
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
@@ -11014,6 +11053,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               `\`.agents/paws.yaml\` ${role} effort was clamped to ${chosen.effort} for this repository.`,
             );
           selection.profiles[role] = chosen;
+          sources[role] = "repository";
           delete selection.requestedModels?.[role];
         } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
@@ -11029,7 +11069,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const { implementer, reviewer, reviewerFallback } = selection.profiles;
     if (
-      repository &&
+      (repository || allowed) &&
       reviewerFallback &&
       (reviewerFallback.agent === reviewer.agent ||
         (reviewerFallback.agent === implementer.agent &&
@@ -11040,10 +11080,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     return {
       ...selection,
-      sources: {
-        implementer: accepted.implementer ? "repository" : source,
-        reviewer: accepted.reviewer ? "repository" : source,
-      },
+      sources,
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
@@ -13870,6 +13907,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     requested: AgentProfiles,
     saved?: ProfileSnapshot,
+    allowed?: AgentSettings["allowed"],
   ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
     if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
@@ -13880,7 +13918,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
       const profile = requested[role];
       if (!profile) continue;
-      const resolved = resolveProfileModel(profile, catalogs, role, saved);
+      const resolved = resolveProfileModel(profile, catalogs, role, saved, allowed);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
         requestedModels[role] = profile.model;
@@ -13948,7 +13986,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (!saved) continue;
       if (applies && !applies(saved)) continue;
       const selection: ProfileSelection & Pick<ProfileSnapshot, "sources"> =
-        saved.repositoryConfig || this.options.readRepositoryConfig
+        saved.repositoryConfig || this.options.readRepositoryConfig || config.agentSettings?.allowed
           ? await this.selectRunProfiles(
               run.itemId,
               config,
@@ -15388,13 +15426,19 @@ function resolveProfileModel(
   catalogs: readonly ProfileModelCatalog[],
   role: keyof AgentProfiles,
   snapshot?: ProfileSelection | null,
+  allowed?: AgentSettings["allowed"],
 ): AgentProfile {
   if (profile.model === null) return profile;
   const saved = snapshot?.profiles[role];
-  if (saved?.agent === profile.agent && snapshot?.requestedModels?.[role] === profile.model)
+  if (
+    saved?.agent === profile.agent &&
+    snapshot?.requestedModels?.[role] === profile.model &&
+    workspaceProfileAllowed(saved, allowed)
+  )
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
-  return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
+  const eligible = ids?.filter((model) => workspaceProfileAllowed({ ...profile, model }, allowed));
+  return eligible ? { ...profile, model: resolveModelFamily(profile.model, eligible) } : profile;
 }
 
 function profileDescription(profile: AgentProfile): string {

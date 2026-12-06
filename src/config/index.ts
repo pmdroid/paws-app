@@ -85,6 +85,7 @@ export type { GitHubAppCredentials } from "./github-app";
 export {
   parseAgentSettings,
   modelMatches,
+  workspaceProfileAllowed,
   readAgentSettings,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,

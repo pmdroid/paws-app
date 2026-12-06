@@ -145,7 +145,7 @@ export function knownConfigSection(section: string): boolean {
     ) ||
     /^vm_sizes\.(exe-dev|boat|instabox)$/.test(section) ||
     /^(merge|checkout|skills|brief|time_limits)\./.test(section) ||
-    /^agents\.(defaults|projects|presets)(\.|$)/.test(section)
+    /^agents\.(allowed|defaults|projects|presets)(\.|$)/.test(section)
   );
 }
 
