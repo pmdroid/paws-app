@@ -2,7 +2,6 @@ import { journalCaught } from "../journal";
 import { accessSync, constants, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkSecrets, isOwnedSecretName, secretFilesOnDisk, storedSecrets } from "../credentials";
-import { GROK_LOGIN_MESSAGE } from "../acp";
 import {
   LINEAR_WORKSPACE_REQUIRED,
   loadEnv,
@@ -19,7 +18,6 @@ import {
   type LinearWebhookWarning,
 } from "../db";
 import { doctorAgentProfiles, type DoctorAgentConfig } from "./agents";
-import type { GrokLoginStatus } from "../install";
 import { realProbeFacts, type GitHubDoctorFacts, type ProbeFacts } from "./probe";
 
 export type DoctorCheck = {
@@ -34,8 +32,6 @@ export type DoctorCheck = {
 
 export type DoctorContext = {
   config?: DoctorAgentConfig;
-  /** Login probe for `agents.implementer = grok`. */
-  grok?: GrokLoginStatus | null;
   deployLagUnavailable?: string | null;
 };
 
@@ -59,8 +55,6 @@ const FIX = {
   team: "Check LINEAR_TEAM or LINEAR_TEAM_ID, or unset them to poll every team.",
   workspace: LINEAR_WORKSPACE_REQUIRED,
   adapter: "Run bun install in the paws checkout.",
-  claude: "Run claude auth login.",
-  codex: "Run codex login.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   repo: "Connect GitHub and choose repositories in workspace settings.",
   webhook:
@@ -336,27 +330,7 @@ function agentChecks(facts: ProbeFacts, context: DoctorContext): DoctorCheck[] {
       ? check("codex-acp", facts.codexAdapter.ok, facts.codexAdapter.detail, FIX.adapter)
       : note("codex-acp", unused),
   ];
-  if (agents.has("grok")) checks.push(grokCheck(context.grok ?? facts.grokLogin));
-  checks.push(
-    agents.has("claude")
-      ? check("claude", facts.claudeLogin.ok, facts.claudeLogin.detail, FIX.claude)
-      : note("claude", unused),
-    agents.has("codex")
-      ? check("codex", facts.codexLogin.ok, facts.codexLogin.detail, FIX.codex)
-      : note("codex", unused),
-  );
   return checks;
-}
-
-function grokCheck(status: GrokLoginStatus | null | undefined): DoctorCheck {
-  if (status == null || !status.installed || !status.loggedIn) {
-    return check(
-      "grok",
-      false,
-      status?.detail && status.detail.length > 0 ? status.detail : GROK_LOGIN_MESSAGE,
-    );
-  }
-  return check("grok", true, status.detail);
 }
 
 function providerKeyCheck(
