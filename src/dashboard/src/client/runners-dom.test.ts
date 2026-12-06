@@ -149,6 +149,7 @@ test("Packages shows repository requests and install states without editing", as
   const section = await waitFor(() =>
     root.querySelector(`section[aria-labelledby="runner-${RUNNER}-packages"]`),
   );
+  if (!section) throw new Error("Packages section was not rendered");
   expect(section.querySelector("h3")?.textContent).toBe("Packages");
   expect([...section.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
     "gitInstalled 2.43 · acme/app",
