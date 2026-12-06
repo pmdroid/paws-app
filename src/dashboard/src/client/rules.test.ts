@@ -9,6 +9,8 @@ import {
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import { parseIssueDetailResponse } from "../contract";
+import recorded from "../../test/recorded-rulecheck.json";
+import { rulecheckCheck } from "../rulecheck-report";
 import { type CloseoutView } from "./closeout";
 import { render } from "./render";
 import { ruleResult } from "./rules";
@@ -145,3 +147,28 @@ describe("repository rules on the run page", () => {
     expect(failed).not.toContain("from main");
   });
 });
+
+test.each(["shadow", "enforce"] as const)(
+  "a recorded Rulecheck report shows both findings in %s mode",
+  (mode) => {
+    const check = rulecheckCheck({ ...recorded.rulecheck, mode, outcome: "findings" });
+    const full = fullStatusFixture();
+    const verdict = full.verdicts.find((entry) => entry.itemId === "ENG-100")!;
+    verdict.attempts!.at(-1)!.checks.push(check);
+    const html = page(openedView({ [`ENG-100\n3\n${check.id}`]: true }), full);
+    expect(html).toContain(`Rulecheck · 2 findings (${mode})`);
+    const panel = html.split('id="check-3-paws_rulecheck-out"')[1]?.split("</section>")[0];
+    const rows = panel?.match(/<li>.*?<\/li>/g);
+    expect(rows).toHaveLength(2);
+    for (const [index, path] of [
+      "test/checks-finish.test.ts:6",
+      "test/runner-wake.test.ts:4",
+    ].entries()) {
+      expect(rows?.[index]).toContain("tests/no-fixed-sleep");
+      expect(rows?.[index]).toContain(path);
+      expect(rows?.[index]).toContain(
+        "Wait for a completion signal (a promise, a fake&#39;s recorded call, or waitFor from test/wait-for.ts), never a fixed sleep.",
+      );
+    }
+  },
+);

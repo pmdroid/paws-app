@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { esc } from "./format";
 
 export interface RulecheckFinding {
   ruleId: string;
@@ -84,4 +85,31 @@ export function parseRulecheckResult(output: string): RulecheckSummary | null {
     version: tools["evaluator"],
     error,
   };
+}
+
+export function renderRecordedRulecheck(output: string): string {
+  let result: unknown;
+  try {
+    result = JSON.parse(output);
+  } catch (error) {
+    journalCaught(error, "rulecheck-result.recorded", null);
+    return '<p class="issue-meta">Could not read Rulecheck findings.</p>';
+  }
+  if (!record(result) || !Array.isArray(result.findings)) return "";
+  const findings = result.findings.map(finding).filter((entry) => entry !== null);
+  const rows = findings
+    .map(
+      ({ ruleId, path, line, remediation }) =>
+        `<li><span class="mono">${esc(ruleId)}</span><span class="mono muted">${esc(path)}:${line}</span><span class="rulecheck-remediation">${esc(remediation)}</span></li>`,
+    )
+    .join("");
+  const reason = typeof result.reason === "string" ? `<p>${esc(result.reason)}</p>` : "";
+  const omitted =
+    typeof result.findingsOmitted === "number" && result.findingsOmitted > 0
+      ? `<p class="issue-meta">${result.findingsOmitted} more ${result.findingsOmitted === 1 ? "finding" : "findings"}.</p>`
+      : "";
+  return (
+    `${rows ? `<ul class="rulecheck-findings">${rows}</ul>` : ""}${reason}${omitted}` ||
+    `<p class="issue-meta">${result.outcome === "clean" ? "No findings." : "No findings recorded."}</p>`
+  );
 }
