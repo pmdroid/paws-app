@@ -1,4 +1,4 @@
-import { capacityWaitReadySteps } from "../runner-placement";
+import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
@@ -481,6 +481,7 @@ import {
   type CloseoutFaults,
   releaseReviewerFaultHoldsSteps,
   enqueueRunnerSetupCheckSteps,
+  type RunnerSetupHold,
   holdForRunnerSetupSteps as storeRunnerSetupHoldSteps,
   markRunnerSetupNotifiedSteps,
   runnerAgentName,
@@ -492,6 +493,8 @@ import {
   cancelItemPendingJobsSteps,
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
+  ownerHasSignedInAgentAccountSteps,
+  workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
   listItemIdsSteps,
@@ -1056,7 +1059,12 @@ export type OrchestratorOptions = {
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
    */
-  ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
+  ownerHasRunner?: (
+    q: Q,
+    itemId: string,
+    agent: string,
+    now: number,
+  ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig?: RepositoryConfigReader;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
@@ -3564,11 +3572,13 @@ export class Orchestrator {
   ): Steps<void> {
     const hold = yield* storeRunnerSetupHoldSteps(q, {
       itemId: current.id,
-      ownerUserId: yield* itemOwnerUserIdSteps(q, current.id),
+      ownerUserId:
+        (yield* itemOwnerUserIdSteps(q, current.id)) ??
+        (yield* itemOwnerScopeSteps(q, current.id))?.ownerUserId ??
+        null,
       reason: need.reason,
-      ...(need.reason === "agent-not-signed-in"
-        ? { runnerId: need.runnerId, agent: need.agent }
-        : {}),
+      ...(need.reason === "no-runner" ? {} : { agent: need.agent }),
+      ...(need.reason === "agent-not-signed-in" ? { runnerId: need.runnerId } : {}),
       runId,
       now,
     });
@@ -3583,8 +3593,12 @@ export class Orchestrator {
         target: OUTBOX_ACTIVITY.target,
         op: OUTBOX_ACTIVITY.op,
         orderingKey: sessionId,
-        idempotencyKey: `runner-setup:${current.id}:${need.reason}:${need.reason === "agent-not-signed-in" ? `${need.runnerId}:${need.agent}` : ""}`,
-        payload: { sessionId, kind: "thought", body: this.runnerSetupLine(need) },
+        idempotencyKey: `runner-setup:${current.id}:${need.reason}:${hold.runnerId ? `${hold.runnerId}:` : ""}${hold.agent ?? ""}:${hold.since}`,
+        payload: {
+          sessionId,
+          kind: "thought",
+          body: yield* this.runnerSetupLineSteps(q, hold, need),
+        },
         now,
       });
     yield* markRunnerSetupNotifiedSteps(q, current.id, now);
@@ -3608,35 +3622,41 @@ export class Orchestrator {
       if (!item || item.state !== "queued" || item.cancelRequested) continue;
       const agent = hold.agent ?? (await this.implementerAgent(item, config));
       const runner = await eligibleRunner(item.id, agent, now);
-      if (!runner) continue;
-      resumed =
-        (await this.store.transaction((q) =>
-          this.resumeRunnerSetupSteps(q, item.id, hold.since, runner.name, now),
-        )) || resumed;
+      if (!runner && hold.reason !== "no-agent-account") continue;
+      const released = await this.store.transaction((q) =>
+        this.resumeRunnerSetupSteps(q, hold, agent, runner?.name, now),
+      );
+      resumed = released || resumed;
     }
     if (resumed) await this.dispatch();
   }
 
   private *resumeRunnerSetupSteps(
     q: Q,
-    itemId: string,
-    since: number,
-    runnerName: string,
+    hold: RunnerSetupHold,
+    agent: string,
+    runnerName: string | undefined,
     now: number,
   ): Steps<boolean> {
-    const current = yield* getWorkItemSteps(q, itemId);
+    const current = yield* getWorkItemSteps(q, hold.itemId);
     if (!current || current.state !== "queued" || current.cancelRequested) return false;
+    if (hold.reason === "no-agent-account") {
+      const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
+      if (!scope?.workspaceId || !hold.ownerUserId) return false;
+      const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
+      if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
+    }
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(
-      `item ${current.linearIdentifier} resumed: runner setup (${runnerName})`,
+      `item ${current.linearIdentifier} resumed: runner setup (${runnerName ?? agent})`,
     );
     const sessionId = this.activitySession(current);
-    if (sessionId !== null)
+    if (sessionId !== null && runnerName !== undefined)
       yield* enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
         op: OUTBOX_ACTIVITY.op,
         orderingKey: sessionId,
-        idempotencyKey: `runner-setup-resume:${current.id}:${since}`,
+        idempotencyKey: `runner-setup-resume:${current.id}:${hold.since}`,
         payload: {
           sessionId,
           itemId: current.id,
@@ -3824,11 +3844,22 @@ export class Orchestrator {
     if (answered) await this.dispatch();
   }
 
-  private runnerSetupLine(need: RunnerSetupNeed): string {
-    const url = this.options.runnersUrl ?? dashboardUrl("http://127.0.0.1:8787", "/runners");
-    return need.reason === "no-runner"
-      ? `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`
-      : `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+  private *runnerSetupLineSteps(q: Q, hold: RunnerSetupHold, need: RunnerSetupNeed): Steps<string> {
+    const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
+    if (need.reason === "no-agent-account") {
+      const url = dashboardUrl(origin, "/settings/agent-accounts");
+      return `You haven't signed in a ${runnerAgentName(need.agent)} account in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+    }
+    if (need.reason === "agent-not-signed-in")
+      return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+    const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
+    const member = scope
+      ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
+      : null;
+    if (member?.role !== "admin")
+      return "No runner or issue VM is available to you yet. Ask a workspace admin to set up issue VMs. I'll start as soon as one is available.";
+    const url = dashboardUrl(origin, "/workspace/issue-vms");
+    return `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`;
   }
 
   private async nextRunnerWait(job: Job, caught: unknown): Promise<RunnerCapacityWaitState | null> {
@@ -10618,7 +10649,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     ownerHasRunner: NonNullable<OrchestratorOptions["ownerHasRunner"]>,
     config: ReturnType<typeof loadSettings>,
-  ): Steps<boolean | null> {
+  ): Steps<boolean | "no-agent-account" | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return null;
     const profile = yield* this.admissionProfileSteps(q, item, config);

@@ -251,6 +251,7 @@ export class SavedWorkRewritten extends Error {
  */
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
+  | { reason: "no-agent-account"; agent: string }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 
 /**
@@ -264,7 +265,7 @@ export class RunnerSetupRequired extends Error {
     super(
       need.reason === "no-runner"
         ? "The delegator has no runner Paws can use"
-        : `${need.agent} isn't signed in on runner ${need.runnerName}`,
+        : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
     );
   }
 }

@@ -1,3 +1,4 @@
+import type { RunnerSetupNeed } from "../core";
 import type { RunnerAccountLimit } from "../core";
 import type { PlacementRefusalCode, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
@@ -77,13 +78,6 @@ export {
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";
-/**
- * Why the owner of the work has no runner Paws may use: no runner of theirs or shared with them,
- * or their own runner whose agent is not signed in. Same shape as `RunnerSetupNeed` in core.
- */
-export type RunnerSetupNeed =
-  | { reason: "no-runner" }
-  | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 export type PlacementProfile = Pick<RunnerProfile, "agent"> & { model?: string | null };
 export type PlacementAccount = { accountId: string; bindingId: string; named: boolean };
 export type PlacementRefusal = {

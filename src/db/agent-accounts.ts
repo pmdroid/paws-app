@@ -558,9 +558,15 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       now,
     });
   }
+  yield* enqueueRunnerSetupChecksSteps(q, now, { runnerId: null, ownerUserId: owned.ownerUserId });
 }
 
-export function signedInAgentAccounts(q: Q, workspaceId: string, ownerUserId: string) {
+export function signedInAgentAccounts(
+  q: Q,
+  workspaceId: string,
+  ownerUserId: string,
+  agent?: string,
+) {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
   return q.orm
     .select({ id: a.id })
@@ -571,6 +577,7 @@ export function signedInAgentAccounts(q: Q, workspaceId: string, ownerUserId: st
       and(
         eq(a.workspaceId, workspaceId),
         eq(a.ownerUserId, ownerUserId),
+        agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
         or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
@@ -607,6 +614,18 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
       now,
     });
   }
+}
+
+export function* ownerHasSignedInAgentAccountSteps(
+  q: Q,
+  owner: { workspaceId: string; ownerUserId: string | null },
+  agent: string,
+) {
+  const { workspaceId, ownerUserId } = owner;
+  return (
+    ownerUserId !== null &&
+    (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1))) !== undefined
+  );
 }
 
 export async function bindAgentAccount(

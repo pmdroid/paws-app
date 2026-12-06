@@ -565,6 +565,9 @@ export type Proof = {
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
   itemRunners?: OrchestratorOptions["itemRunners"];
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
+  runnerSetup?: (
+    db: Db,
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
   conversations?: OrchestratorOptions["conversations"];
   linearProject?: { id: string; name: string };
   delegatePayload?: Record<string, unknown>;
@@ -699,6 +702,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,
+      ...proof.runnerSetup?.(db),
       ...(proof.conversations
         ? { conversations: proof.conversations, linearComments: { appUserId: null } }
         : {}),
