@@ -305,40 +305,31 @@ test("only Claude accounts render a setup token field, on the opened row", () =>
   expect(html("A2")).toMatch(/data-account-id="A2"[^]*data-account-action="sign-in"/);
 });
 
-test("a signed-out row shows its next action with its editors closed", () => {
+test("signed-out rows show their next action with no runners and their editors closed", () => {
   const out = (id: string, kind: CentralAccount["agent"]) => ({
     ...account(id, id),
     agent: kind,
     credential: null,
     usage: null,
   });
-  const render = (owned: Record<string, string>) => {
-    window.document.body.innerHTML = renderAgentAccountSettings({
-      canManage: true,
-      accounts: [out("A1", "claude"), out("A2", "codex"), out("A3", "grok")],
-      runners: owned,
-      busy: null,
-      error: null,
-      confirm: null,
-    });
-    const row = (id: string) => window.document.querySelector(`[data-account-id="${id}"]`)!;
-    return { row, panels: window.document.querySelectorAll(".acct-panel").length };
-  };
-  const owned = render({ R1: "agentbox" });
-  expect(owned.panels).toBe(0);
-  expect(owned.row("A1").querySelector('[data-account-action="open"].primary')?.textContent).toBe(
+  window.document.body.innerHTML = renderAgentAccountSettings({
+    canManage: true,
+    accounts: [out("A1", "claude"), out("A2", "codex"), out("A3", "grok")],
+    runners: {},
+    busy: null,
+    error: null,
+    confirm: null,
+  });
+  const row = (id: string) => window.document.querySelector(`[data-account-id="${id}"]`)!;
+  expect(window.document.querySelectorAll(".acct-panel")).toHaveLength(0);
+  expect(row("A1").querySelector('[data-account-action="open"].primary')?.textContent).toBe(
     "Add setup token",
   );
-  expect(owned.row("A2").querySelector('[data-account-action="sign-in"]')?.textContent).toBe(
+  expect(row("A2").querySelector('button[data-account-action="sign-in"]')?.textContent).toBe(
     "Sign in",
   );
-  const none = render({});
-  expect(none.row("A2").querySelector("[data-account-runnerless] a")?.textContent).toBe(
-    "Add a runner first",
-  );
-  expect(none.row("A2").querySelector('[data-account-action="sign-in"]')).toBeNull();
-  expect(none.row("A3").querySelector('[data-account-action="sign-in"]')).not.toBeNull();
-  expect(window.document.querySelectorAll("[data-account-runnerless]")).toHaveLength(1);
+  expect(row("A3").querySelector('[data-account-action="sign-in"]')).not.toBeNull();
+  expect(window.document.querySelector("[data-account-runnerless]")).toBeNull();
 });
 
 test("Add account sits closed above the lists and opens when there are none", () => {
@@ -380,15 +371,15 @@ test("when runners cannot be loaded, the page says so and keeps sign-in", async 
   expect(root.querySelector('[data-account-action="sign-in"]')).not.toBeNull();
 });
 
-test("with no own runner, Add a runner first replaces the sign-in controls", async () => {
+test("a signed-in Codex account offers Sign in again without an owned runner", async () => {
   agent = "codex";
   runners = [{ id: "R2", name: "otherbox", ownerUserId: "U2" }];
   const root = await mount();
   await click(root, "A1", "open");
-  const link = root.querySelector("[data-account-runnerless] a") as unknown as HTMLAnchorElement;
-  expect(link.textContent).toBe("Add a runner first");
-  expect(link.getAttribute("href")).toBe("/runners");
-  expect(root.querySelectorAll('[data-account-action="sign-in"]')).toHaveLength(0);
+  expect(root.querySelector('button[data-account-action="sign-in"]')?.textContent).toBe(
+    "Sign in again",
+  );
+  expect(root.querySelector("[data-account-runnerless]")).toBeNull();
   await click(root, "A2", "open");
   expect(root.querySelectorAll("[data-account-runnerless]")).toHaveLength(0);
   expect(root.querySelectorAll('[data-account-id="A2"] [data-account-token]')).toHaveLength(1);
@@ -692,7 +683,7 @@ test("opening another row closes the previous row's key field and confirmation",
   expect(root.querySelector('[data-account-id="A1"] .acct-panel')).not.toBeNull();
 });
 
-test("an open key field replaces the row's sign-in action, and a runnerless key account gets no runner hint", () => {
+test("an open key field replaces the signed-out row's sign-in action", () => {
   const html = (row: CentralAccount, view: { open?: string; apiKey?: string }) =>
     renderAgentAccountSettings({
       canManage: true,
@@ -706,15 +697,6 @@ test("an open key field replaces the row's sign-in action, and a runnerless key 
   const out = { ...account("A1", "Work"), agent: "grok" as const, credential: null, usage: null };
   expect(html(out, {})).toContain('data-account-action="sign-in"');
   expect(html(out, { apiKey: "A1" })).not.toContain('data-account-action="sign-in"');
-  const keyAccount = {
-    ...account("A1", "Work"),
-    agent: "codex" as const,
-    auth: "api_key" as const,
-  };
-  expect(html(keyAccount, { open: "A1" })).not.toContain("data-account-runnerless");
-  expect(html({ ...keyAccount, auth: undefined }, { open: "A1" })).toContain(
-    "data-account-runnerless",
-  );
 });
 
 test("j and k move between agent groups, Enter manages the focused account and n opens Add account", async () => {

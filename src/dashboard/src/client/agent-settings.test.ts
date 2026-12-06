@@ -146,14 +146,19 @@ describe("agent settings", () => {
     expect(effort).not.toContain('<option value="high"');
   });
 
-  test("missing catalogs retain saved choices and show a sign-in action", () => {
-    const state = view();
-    state.catalogs = [];
-    const html = renderAgentSettings(state);
-    expect(html).toContain('id="defaults-reviewer-model" name="defaults-reviewer-model" disabled');
-    expect(html).toContain('<option value="gpt-5.4" selected>gpt-5.4</option>');
-    expect(html).toContain("Sign in on a runner to load model choices.");
-    expect(html).toContain("Codex · gpt-5.4 · Agent default effort");
+  test("missing catalogs retain saved and default model choices without a runner hint", async () => {
+    await withSettingsDom(async (win) => {
+      win.document.body.innerHTML = renderAgentSettings({ ...view(), catalogs: [] });
+      const reviewer = win.document.querySelector("#defaults-reviewer-model") as
+        | import("happy-dom").HTMLSelectElement
+        | null;
+      const implementer = win.document.querySelector("#defaults-implementer-model");
+      expect(reviewer?.disabled).toBe(true);
+      expect(reviewer?.value).toBe("gpt-5.4");
+      expect(implementer?.querySelector("option[selected]")?.textContent).toBe("Agent default");
+      expect(win.document.body.textContent).not.toContain("Sign in on a runner");
+      expect(win.document.body.textContent).toContain("Codex · gpt-5.4 · Agent default effort");
+    });
   });
 
   test("a 1M entry is listed next to its standard model and only its selection shows the hint", () => {
