@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { envSetting } from "./env-settings";
+import { readDefaultProfiles } from "./agents";
+import { DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS } from "./merge";
+import { ENV_SETTINGS, envSetting } from "./env-settings";
 
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 8787;
@@ -8,6 +10,7 @@ export const DEFAULT_PORT = 8787;
 export type EnvSource = Record<string, string | undefined>;
 
 export type PawsEnv = {
+  defaults: DeploymentDefaults;
   home: string;
   host: string;
   port: number;
@@ -21,6 +24,7 @@ export type PawsEnv = {
 
 export function loadEnv(source: EnvSource = process.env): PawsEnv {
   return {
+    defaults: loadDeploymentDefaults(source),
     home: optional(source, "PAWS_HOME") ?? join(homedir(), ".paws"),
     host: optional(source, "PAWS_HOST") ?? DEFAULT_HOST,
     port: readPort(source["PAWS_PORT"]),
@@ -31,6 +35,18 @@ export function loadEnv(source: EnvSource = process.env): PawsEnv {
     githubAppPrivateKeyPath: envSetting(source, "github", "privateKeyPath") ?? null,
     githubWebhookSecret: envSetting(source, "github", "webhookSecret") ?? null,
   };
+}
+
+export type DeploymentDefaults = ReturnType<typeof loadDeploymentDefaults>;
+
+export function loadDeploymentDefaults(source: EnvSource = process.env) {
+  const raw = envSetting(source, "merge", "ciFixAttempts");
+  const ciFixAttempts = raw === undefined ? DEFAULT_CI_FIX_ATTEMPTS : Number(raw);
+  if (!Number.isInteger(ciFixAttempts) || ciFixAttempts < 1 || ciFixAttempts > MAX_CI_FIX_ATTEMPTS)
+    throw new Error(
+      `${ENV_SETTINGS.merge.ciFixAttempts} must be an integer from 1 to ${MAX_CI_FIX_ATTEMPTS}`,
+    );
+  return { profiles: readDefaultProfiles(source), ciFixAttempts };
 }
 
 function readPort(value: string | undefined): number {

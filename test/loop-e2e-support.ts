@@ -19,7 +19,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { pgTable, serial, text as textColumn } from "drizzle-orm/pg-core";
 
-import { useMemorySettings } from "../src/config";
+import { loadDeploymentDefaults, useMemorySettings } from "../src/config";
 
 import { worktreePath } from "../src/acp";
 
@@ -72,7 +72,6 @@ import {
 } from "../src/loop";
 
 import {
-  CLOSEOUT_POLICY,
   emptyReview,
   gitIdentity,
   githubClient,
@@ -308,7 +307,7 @@ export async function runGitHubQueue(
 
 export async function runCiFix(options: {
   rebaseAfterPr?: boolean;
-  attempts?: number;
+  ciFixAttempts?: number;
   /** How many distinct head commits report a failing `test` check, in order. */
   failRounds: number;
   answer?: string;
@@ -346,26 +345,20 @@ export async function runCiFix(options: {
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
-  if (options.config) useMemorySettings(layout.pawsRoot, options.config);
+  const config = options.rebaseAfterPr ? '[merge]\nmain_moved = "closeout"\n' : options.config;
+  const defaults =
+    options.ciFixAttempts === undefined
+      ? undefined
+      : loadDeploymentDefaults({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: String(options.ciFixAttempts) });
+  if (config || defaults) useMemorySettings(layout.pawsRoot, config, defaults);
   if (options.repositoryConfig)
     await withGitIdentity(() =>
       commitOnMain(layout.bare, options.repositoryConfig!, ".agents/paws.yaml"),
     );
-  if (options.withoutReview || options.attempts !== undefined) {
-    const policy = options.withoutReview ? CLOSEOUT_POLICY_WITHOUT_REVIEW : CLOSEOUT_POLICY;
-    const configured =
-      options.attempts === undefined
-        ? policy
-        : policy
-            .replace(
-              'specVersion: "0.1"',
-              `specVersion: "0.1"\nretry:\n  attempts_per_check: 3\n  fix_rounds_per_item: ${options.attempts}`,
-            )
-            .replace(/\nretry:\n  maxFailedAttemptsPerItem: 3\n  scope: task/, "");
-    await withGitIdentity(() => commitOnMain(layout.bare, configured, ".agents/closeout.yaml"));
-  }
-  if (options.rebaseAfterPr)
-    useMemorySettings(layout.pawsRoot, '[merge]\nmain_moved = "closeout"\n');
+  if (options.withoutReview)
+    await withGitIdentity(() =>
+      commitOnMain(layout.bare, CLOSEOUT_POLICY_WITHOUT_REVIEW, ".agents/closeout.yaml"),
+    );
   const linearCalls: string[] = [];
   const tracker = new Proxy(
     Object.assign(

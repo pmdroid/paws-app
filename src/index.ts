@@ -723,6 +723,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const savedSettings = await useSettingsStore(
     paths.home,
     settingSectionsStore(store, SETTINGS_SECTIONS),
+    startup.settings.env.defaults,
   );
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
   const settingsTimer = setInterval(() => {

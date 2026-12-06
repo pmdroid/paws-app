@@ -92,6 +92,8 @@ export default {
   summary:
     "An agent reruns CI after the automatic rerun fails. With the accepted head unchanged, the merge lane waits for CI and the turn uses the last fix round.",
   ciPending: true,
+  env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: "1" },
+  config: "[merge]\nci_fix_attempts = 5\n",
   policy: `specVersion: "0.1"
 retry:
   fix_rounds_per_item: 1

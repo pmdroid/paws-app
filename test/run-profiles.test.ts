@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { runDir } from "../src/acp";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";

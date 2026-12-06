@@ -291,7 +291,7 @@ lane = "project"
   expect(loaded).toMatchObject({
     default: initial.default,
     projectLanes: { project: "project" },
-    ciFixAttempts: 5,
+    ciFixAttempts: 3,
   });
   const read = await get();
   expect(read?.status).toBe(200);
@@ -315,7 +315,7 @@ lane = "project"
   expect(readMergeSettings(loadSettings(reopened.configPath))).toMatchObject({
     ...body,
     projectLanes: { project: "project" },
-    ciFixAttempts: 5,
+    ciFixAttempts: 3,
   });
   expect((await put({ ...body, projects: {} }))?.status).toBe(200);
   expect(await (await get())!.json()).toMatchObject({ ...body, projects: {} });

@@ -45,6 +45,8 @@ const defaults = (implementer: string | null, reviewer: string | null) => ({
   },
 });
 
+const helper = (model: string) => ({ defaults: { helper: { agent: "codex", model } } });
+
 const fresh = (name: string, agent: string, models: string[] | null) => ({
   name,
   agent,
@@ -65,41 +67,43 @@ const saved = (options: AgentSettingsOptions) =>
   readAgentSettings(loadSettings(options.home)).defaults;
 
 describe("agent defaults checked against the fleet", () => {
-  test("a model no runner offers is refused and the file keeps the old defaults", async () => {
+  test("a model no runner offers is refused and the helper stays unset", async () => {
     const options = fixture(fleet);
-    const response = await put({ ...defaults("gpt-7", null), confirm: true }, options);
+    const response = await put({ ...helper("gpt-7"), confirm: true }, options);
     expect(response?.status).toBe(400);
     expect(await response!.json()).toEqual({
-      error: "No runner offers codex gpt-7 for the implementer.",
-      refusals: ["No runner offers codex gpt-7 for the implementer."],
+      error: "No runner offers codex gpt-7 for the helper.",
+      refusals: ["No runner offers codex gpt-7 for the helper."],
     });
-    expect(saved(options).implementer).toEqual({ agent: "claude", model: null });
+    expect(saved(options).helper).toBeUndefined();
   });
 
   test("a model on some runners warns, then saves with confirmation", async () => {
     const options = fixture(fleet);
-    const warning = `Only some runners offer codex ${SOL} for the implementer: studio.`;
-    const unconfirmed = await put(defaults(SOL, null), options);
+    const warning = `Only some runners offer codex ${SOL} for the helper: studio.`;
+    const unconfirmed = await put(helper(SOL), options);
     expect(unconfirmed?.status).toBe(409);
     expect(await unconfirmed!.json()).toEqual({
       error: "Confirm these warnings to save the agent defaults.",
       warnings: [warning],
       confirmRequired: true,
     });
-    expect(saved(options).implementer.agent).toBe("claude");
-    const confirmed = await put({ ...defaults(SOL, null), confirm: true }, options);
+    expect(saved(options).helper).toBeUndefined();
+    const confirmed = await put({ ...helper(SOL), confirm: true }, options);
     expect(confirmed?.status).toBe(200);
     expect(((await confirmed!.json()) as { warnings: string[] }).warnings).toEqual([warning]);
-    expect(saved(options).implementer).toEqual({ agent: "codex", model: SOL });
-    expect((await put(defaults(SOL, null), options))?.status).toBe(200);
+    expect(saved(options).helper).toEqual({ agent: "codex", model: SOL });
+    expect((await put(helper(SOL), options))?.status).toBe(200);
   });
 
-  test("reviewer equal to implementer is refused", async () => {
-    const response = await put({ ...defaults(SOL, SOL), confirm: true }, fixture(fleet));
-    expect(response?.status).toBe(400);
+  test("submitted implementer and reviewer are ignored", async () => {
+    const options = fixture(fleet);
+    const response = await put(defaults(SOL, SOL), options);
+    expect(response?.status).toBe(200);
+    expect(saved(options).implementer).toEqual({ agent: "claude", model: null });
   });
 
-  test("names waiting items whose implementation model is the new reviewer, and stale catalogs", async () => {
+  test("warns about stale catalogs when changing the helper", async () => {
     const options = fixture({
       runners: [
         { name: "studio", agent: "codex", models: [SOL, "gpt-6.1"], catalogAt: NOW - 25 * HOUR },
@@ -110,11 +114,13 @@ describe("agent defaults checked against the fleet", () => {
         { identifier: "PAS-2449", model: null },
       ],
     });
-    const response = await put(defaults("gpt-6.1", SOL), options);
+    const response = await put(
+      { defaults: { ...defaults("gpt-6.1", SOL).defaults, ...helper(SOL).defaults } },
+      options,
+    );
     expect(response?.status).toBe(409);
     expect(((await response!.json()) as { warnings: string[] }).warnings).toEqual([
       "These runners' model catalogs are more than 24 hours old: studio.",
-      `These items wait for review and were implemented with ${SOL}, the new reviewer model: PAS-2447.`,
     ]);
   });
 });

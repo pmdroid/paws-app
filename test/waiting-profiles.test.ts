@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -17,9 +18,8 @@ import {
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { readConfigText } from "./saved-settings";
-import { handleAgentSettingsRequest } from "../src/settings";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { answerQuestionSteps, findOpenQuestion } from "../src/questions";
@@ -144,22 +144,11 @@ async function fixture() {
     if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
     return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
   };
-  const save = (applyToWaiting?: boolean) =>
-    handleAgentSettingsRequest(
-      new Request("http://localhost/api/settings/agents", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "x-paws-csrf": "test" },
-        body: JSON.stringify({
-          defaults: profiles,
-          ...(applyToWaiting === undefined ? {} : { applyToWaiting }),
-        }),
-      }),
-      {
-        home: root,
-        csrfToken: "test",
-        applyToWaiting: () => orchestrator.applyAgentSettingsToWaiting(),
-      },
-    );
+  const save = async (applyToWaiting?: boolean) => {
+    await writeAgentSettings(root, { defaults: profiles });
+    const waitingRuns = applyToWaiting ? await orchestrator.applyAgentSettingsToWaiting() : 0;
+    return Response.json({ waitingRuns });
+  };
   return { db, root, orchestrator, seed, save, calls, tracker, journal };
 }
 
@@ -439,6 +428,7 @@ test("a retired account order in saved settings changes no waiting run and reach
   const retired = useMemorySettings(
     config,
     `${readConfigText(config)}\n[agents.defaults.accounts]\nimplementer = ["01J0000000000000000000000A"]\nreviewer = ["01J0000000000000000000000X"]\n`,
+    { profiles: oldProfiles, ciFixAttempts: 3 },
   );
   cleanups.push(async () => retired.release());
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(0);

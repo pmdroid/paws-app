@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
-  emptyConfigFile,
+  loadEnv,
   loadSettings,
   parseAgentSettings,
   readAgentSettings,
@@ -21,7 +21,7 @@ const settings: AgentSettings = {
 };
 
 describe("agent settings config", () => {
-  test("persists role effort", async () => {
+  test("reads role effort from the environment", async () => {
     const path = tempHome();
     useMemorySettings(path);
     const next: AgentSettings = {
@@ -30,9 +30,16 @@ describe("agent settings config", () => {
         reviewer: { agent: "codex", model: "another-model", effort: "xhigh" },
       },
     };
-    await writeAgentSettings(path, next);
-    expect(readAgentSettings(loadSettings(path))).toEqual(next);
-    expect(resolveAgentProfiles(loadSettings(path)).reviewer.effort).toBe("xhigh");
+    const env = loadEnv({
+      PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
+      PAWS_DEFAULT_IMPLEMENTER_MODEL: "claude-sonnet-4-5",
+      PAWS_DEFAULT_IMPLEMENTER_EFFORT: "high",
+      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+      PAWS_DEFAULT_REVIEWER_MODEL: "another-model",
+      PAWS_DEFAULT_REVIEWER_EFFORT: "xhigh",
+    });
+    expect(readAgentSettings(loadSettings(path, env.defaults))).toEqual(next);
+    expect(resolveAgentProfiles(loadSettings(path, env.defaults)).reviewer.effort).toBe("xhigh");
     expect(() =>
       parseAgentSettings({
         ...next,
@@ -52,25 +59,40 @@ describe("agent settings config", () => {
       }),
     ).toThrow(/different/);
   });
-  test("legacy implementer remains the default and reviewer inherits Codex", () => {
-    const config = emptyConfigFile();
-    config.agents.implementer = "grok";
-    expect(readAgentSettings(config).defaults.implementer).toEqual({ agent: "grok", model: null });
+  test("invalid deployment defaults name the variables", () => {
+    for (const [variable, value] of Object.entries({
+      PAWS_DEFAULT_CI_FIX_ATTEMPTS: "11",
+      PAWS_DEFAULT_REVIEWER_AGENT: "unknown",
+      PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
+    }))
+      expect(() => loadEnv({ [variable]: value })).toThrow(variable);
+    expect(() => loadEnv({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex" })).toThrow(
+      "PAWS_DEFAULT_IMPLEMENTER_AGENT",
+    );
+    expect(() =>
+      loadEnv({
+        PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
+        PAWS_DEFAULT_IMPLEMENTER_EFFORT: "unknown",
+      }),
+    ).toThrow("PAWS_DEFAULT_IMPLEMENTER_EFFORT");
+    const config = loadSettings(tempHome(), loadEnv({}).defaults);
     expect(resolveAgentProfiles(config).reviewer).toEqual({
       agent: "codex",
       model: null,
     });
   });
 
-  test("writes valid TOML and saves the same settings again", async () => {
+  test("keeps legacy values without applying them", async () => {
     const path = tempHome();
     useMemorySettings(path, '[agents]\nimplementer = "grok"\n');
     await writeAgentSettings(path, settings);
     const text = readConfigText(path);
-    expect(Bun.TOML.parse(text)).toMatchObject({ agents: { implementer: "claude" } });
+    expect(Bun.TOML.parse(text)).toMatchObject({ agents: { implementer: "grok" } });
     const config = loadSettings(path);
-    expect(readAgentSettings(config)).toEqual(settings);
-    expect(resolveAgentProfiles(config)).toEqual(settings.defaults);
+    expect(readAgentSettings(config).defaults.implementer).toEqual({
+      agent: "claude",
+      model: null,
+    });
     await writeAgentSettings(path, settings);
     expect(Bun.TOML.parse(readConfigText(path))).toEqual(Bun.TOML.parse(text));
   });
@@ -121,10 +143,10 @@ describe("agent settings config", () => {
     expect(readConfigText(path)).toContain(
       '[agents.defaults.reviewer_fallback]\nagent = "claude"\nmodel = "opus"',
     );
-    expect(readAgentSettings(loadSettings(path))).toEqual(next);
-    expect(resolveAgentProfiles(loadSettings(path)).reviewerFallback).toEqual(
-      next.defaults.implementer,
+    expect(readAgentSettings(loadSettings(path)).defaults.reviewerFallback).toEqual(
+      next.defaults.reviewerFallback,
     );
+
     expect(() =>
       parseAgentSettings({
         ...next,

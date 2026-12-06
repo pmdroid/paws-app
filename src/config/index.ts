@@ -1,5 +1,5 @@
-export { loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
-export type { EnvSource, PawsEnv } from "./env";
+export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
+export type { DeploymentDefaults, EnvSource, PawsEnv } from "./env";
 export {
   agentReadAllowed,
   configSettingsSections,
@@ -21,6 +21,7 @@ export {
 export type { AgentsConfig, SettingsSectionName, ImplementerName, PawsConfigFile } from "./file";
 export {
   readSettingSections,
+  readSettingsDefaults,
   SETTINGS_SECTIONS,
   settingsSectionsOf,
   useMemorySettings,
@@ -83,6 +84,7 @@ export type { EnvSettingField, EnvSettingGroup, SettingSource } from "./env-sett
 export type { GitHubAppCredentials } from "./github-app";
 
 export {
+  BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
   modelMatches,
   workspaceProfileAllowed,
@@ -112,7 +114,6 @@ export {
   parseCommentWait,
   parseMergePolicy,
   parseMergeLanes,
-  parseMergeSettings,
   mergeLaneKey,
   readMergeSettings,
   storedMerge,

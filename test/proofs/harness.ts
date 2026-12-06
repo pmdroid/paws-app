@@ -1,3 +1,4 @@
+import { useFixtureSettings } from "../fixture-agent-defaults";
 import {
   createCloseoutGate,
   type CloseoutGate,
@@ -20,7 +21,13 @@ import {
   type Db,
   type Q,
 } from "../../src/db";
-import { ensureLayout, pawsPaths, useMemorySettings } from "../../src/config";
+import {
+  ensureLayout,
+  loadDeploymentDefaults,
+  pawsPaths,
+  useMemorySettings,
+  type EnvSource,
+} from "../../src/config";
 import { count as countRows, inArray, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { createFakeTracker, type AcceptedLinearEvent, type FakeTracker } from "../../src/linear";
@@ -548,6 +555,7 @@ export type Proof = {
   policy?: string | null;
   /** Appended to the scenario's saved settings. */
   config?: string;
+  env?: EnvSource;
   publicUrl?: string;
   forbidRepos?: boolean;
   files?: Record<string, string>;
@@ -596,7 +604,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  useMemorySettings(pawsRoot, `[agents]\nimplementer = "claude"\n${proof.config ?? ""}`);
+  if (proof.env) useMemorySettings(pawsRoot, proof.config, loadDeploymentDefaults(proof.env));
+  else useFixtureSettings(pawsRoot, proof.config ?? "");
   const repos = join(pawsRoot, "repos");
   const reposEvents: string[] = [];
   const reposWatch = proof.forbidRepos

@@ -50,7 +50,7 @@ packages = ["apps/*", "packages/*"]
       projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 2,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
@@ -219,6 +219,8 @@ describe("Merging settings API", () => {
     const response = await handleMergeSettingsRequest(request(), options);
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
+      ciFixAttempts: 3,
+      source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
       autoApproveHighRisk: false,
       overlapHold: true,
       commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
@@ -327,9 +329,14 @@ describe("Merging settings API", () => {
     expect(stored).toMatchObject({ projects: {} });
     expect(Object.keys(stored)).not.toContainEqual("rules");
     const body = { default: { order: "queue", mainMoved: "ci" } };
-    const saved = await handleMergeSettingsRequest(request("PUT", body), options);
+    const saved = await handleMergeSettingsRequest(
+      request("PUT", { ...body, ciFixAttempts: 9 }),
+      options,
+    );
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toEqual({
+      ciFixAttempts: 3,
+      source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
       autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
@@ -355,7 +362,7 @@ describe("Merging settings API", () => {
       projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 5,
+      ciFixAttempts: 3,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,

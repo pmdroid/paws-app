@@ -10,7 +10,7 @@ import { executeItem } from "./executor";
 import { probeAgentProfile } from "./probe";
 import { checkOwnLogin, runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
-import { useMemorySettings } from "../config";
+import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import { setJournalSink } from "../journal";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
@@ -2860,7 +2860,11 @@ test("a read-only session does not install a closeout stop hook", async () => {
 });
 
 function writeGrokConfig(pawsRoot: string): void {
-  useMemorySettings(pawsRoot, `[agents]\nimplementer = "grok"\n`);
+  useMemorySettings(
+    pawsRoot,
+    undefined,
+    loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" }),
+  );
 }
 
 async function writeScript(

@@ -1,4 +1,5 @@
-import { readAgentSettings, loadSettings, writeAgentSettings } from "../../src/config";
+import { writeAgentSettings } from "../fixture-agent-defaults";
+import { readAgentSettings, loadSettings } from "../../src/config";
 import { getWorkItemRepository, listWorkItems, syncSteps } from "../../src/db";
 import { ACME, ACME_B, type Proof } from "./harness";
 

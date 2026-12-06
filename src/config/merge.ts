@@ -159,7 +159,7 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     projectLanes: stored.projectLanes ?? {},
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
-    ciFixAttempts: Math.min(stored.ciFixAttempts ?? DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS),
+    ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
     parallel: stored.parallel ?? 1,
     conflictProneAfter: stored.conflictProneAfter ?? DEFAULT_CONFLICT_PRONE_AFTER,
     conflictProneDays: stored.conflictProneDays ?? DEFAULT_CONFLICT_PRONE_DAYS,
@@ -285,24 +285,6 @@ export function parseMergePolicy(value: unknown): MergePolicy {
     );
   }
   return result.data;
-}
-
-/** Agent settings carry only `ciFixAttempts`. A missing key keeps the stored value. */
-export function parseMergeSettings(value: unknown): { ciFixAttempts?: number } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("merge must be an object");
-  const keys = Object.keys(value);
-  if (keys.some((key) => key !== "ciFixAttempts")) throw new Error("merge has an unknown key");
-  const { ciFixAttempts } = value as Record<string, unknown>;
-  if (
-    ciFixAttempts !== undefined &&
-    (typeof ciFixAttempts !== "number" ||
-      !Number.isInteger(ciFixAttempts) ||
-      ciFixAttempts < 0 ||
-      ciFixAttempts > MAX_CI_FIX_ATTEMPTS)
-  )
-    throw new Error(`merge.ciFixAttempts must be a whole number from 0 to ${MAX_CI_FIX_ATTEMPTS}`);
-  return ciFixAttempts === undefined ? {} : { ciFixAttempts };
 }
 
 export function mergeSection(settings: StoredMerge): Record<string, unknown> | undefined {

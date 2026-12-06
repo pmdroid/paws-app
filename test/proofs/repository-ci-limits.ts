@@ -9,6 +9,7 @@ export default {
   summary:
     "Main sets two CI re-runs and one fix round despite higher limits on the pull request branch.",
   files: { ".agents/paws.yaml": "version: 1\nlimits: { ci_reruns: 2, ci_fix_attempts: 1 }\n" },
+  env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: "4" },
   config: "\n[merge]\nci_fix_attempts = 5\n",
   policy: ci.policy.replace("fix_rounds_per_item: 1", "fix_rounds_per_item: 4"),
   agent(input) {

@@ -1,3 +1,4 @@
+import { useFixtureSettings } from "./fixture-agent-defaults";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
@@ -6,7 +7,6 @@ import path from "node:path";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 
-import { useMemorySettings } from "../src/config";
 import { worktreePath } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
@@ -187,11 +187,11 @@ for (const sameModel of [true, false]) {
   test(`configured Codex role models ${sameModel ? "block identical models before implementation" : "use the global profiles and retain their candidate snapshot"}`, async () => {
     const layout = await repoLayout("paws-e2e-");
     const configPath = layout.pawsRoot;
-    useMemorySettings(
+    useFixtureSettings(
       configPath,
       `[agents.defaults.implementer]\nagent = "codex"\nmodel = "model-a"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "model-b"\n`,
     );
-    if (sameModel) useMemorySettings(configPath, `[agents]\nimplementer = "codex"\n`);
+    if (sameModel) useFixtureSettings(configPath, `[agents]\nimplementer = "codex"\n`);
     const tracker = createFakeTracker([
       {
         linearIssueId: "profile-item",
@@ -236,7 +236,7 @@ for (const sameModel of [true, false]) {
         };
         writeFileSync(scriptPath, JSON.stringify(script));
         if (input.purpose === "implement")
-          useMemorySettings(configPath, `[agents]\nimplementer = "grok"\n`);
+          useFixtureSettings(configPath, `[agents]\nimplementer = "grok"\n`);
         return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
       },
     });
@@ -356,7 +356,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       expect(question.body).not.toContain("Checks you can bypass");
       expect(question.options).toEqual(["Restart implementation"]);
       expect(question.body).not.toContain("Retry Closeout");
-      useMemorySettings(
+      useFixtureSettings(
         layout.pawsRoot,
         `[agents.defaults.implementer]\nagent = "codex"\nmodel = "test-new-implementer"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "test-codex-model"\n`,
       );

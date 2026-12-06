@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -21,7 +22,7 @@ import {
   listJobs,
   type Db,
 } from "../src/db";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { createFakeTracker, type FakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import {

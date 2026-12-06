@@ -25,13 +25,19 @@ const settings = {
   },
 } as const;
 const input = () => parseAgentSettings(settings);
-const config = () => configFromSections({ agents: agentsSection(undefined, input()) });
+const config = () =>
+  configFromSections(
+    { agents: agentsSection(undefined, input()) },
+    { profiles: input().defaults, ciFixAttempts: 3 },
+  );
 
 test("presets round trip with both roles and replace old preset sections", () => {
   const section = agentsSection(undefined, input());
   expect(Object.keys(section["presets"] as object)).toEqual(["Opus", "Codex"]);
-  expect(parseAgentSettingsSection(section, "claude")).toEqual(input());
-  expect(parseAgentSettingsSection(agentsSection(section, input()), "claude")).toEqual(input());
+  expect(parseAgentSettingsSection(section, input().defaults)).toEqual(input());
+  expect(parseAgentSettingsSection(agentsSection(section, input()), input().defaults)).toEqual(
+    input(),
+  );
 });
 
 test("fast = true parses, renders and round trips on a profile", () => {
@@ -48,13 +54,7 @@ test("fast = true parses, renders and round trips on a profile", () => {
   expect((section["presets"] as Record<string, unknown>)["Fast"]).toMatchObject({
     implementer: { agent: "codex", model: "codex", fast: true },
   });
-  expect(parseAgentSettingsSection(section, "claude")).toEqual(fast);
-  expect(
-    parseAgentSettingsSection(
-      { defaults: { implementer: { agent: "claude", fast: true }, reviewer: { agent: "codex" } } },
-      "claude",
-    )?.defaults.implementer,
-  ).toEqual({ agent: "claude", model: null, fast: true });
+  expect(parseAgentSettingsSection(section, fast.defaults)).toEqual(fast);
   expect(() =>
     parseAgentSettings({
       ...settings,

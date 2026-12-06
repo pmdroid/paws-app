@@ -1,7 +1,8 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { writeAgentSettings, type AgentProfile } from "../src/config";
+import { type AgentProfile } from "../src/config";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getLinearSession, getTaskMode, getWorkItem } from "../src/db";
 import type { GitHubBinding } from "../src/github";
