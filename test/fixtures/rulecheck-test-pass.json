@@ -1,0 +1,23 @@
+{
+  "diagnostics": [],
+  "exitCode": 0,
+  "fixtures": {
+    "failed": 0,
+    "passed": 2,
+    "total": 2
+  },
+  "mismatches": [],
+  "outcome": "pass",
+  "policy": {
+    "idPrefix": null,
+    "ruleIds": ["config/no-legacy-mode", "config/no-old-cache"],
+    "sha256": "sha256:fe05d547a7729ac5366a9c0b62ab7d92f2241dd1b185a43017b9654c9dc5e1f2",
+    "version": 1
+  },
+  "testResultVersion": 1,
+  "tools": {
+    "builder": null,
+    "evaluator": "rulecheck 0.2.1"
+  },
+  "uncoveredRuleIds": []
+}

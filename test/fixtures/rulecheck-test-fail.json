@@ -1,0 +1,40 @@
+{
+  "diagnostics": [],
+  "exitCode": 1,
+  "fixtures": {
+    "failed": 2,
+    "passed": 1,
+    "total": 3
+  },
+  "mismatches": [
+    {
+      "actual": "a violation at 1:2",
+      "expected": "a violation at 1:1",
+      "fixture": 1,
+      "message": "config/app.toml:1:2: [config/no-legacy-mode] fixture 1 expected a violation at 1:1, found a violation at 1:2. Use a supported value. Update the rule or fixture.",
+      "path": "config/app.toml",
+      "ruleId": "config/no-legacy-mode"
+    },
+    {
+      "actual": "a violation at 1:2",
+      "expected": "a violation at 1:1",
+      "fixture": 1,
+      "message": "config/cache.toml:1:2: [config/no-old-cache] fixture 1 expected a violation at 1:1, found a violation at 1:2. Use a supported value. Update the rule or fixture.",
+      "path": "config/cache.toml",
+      "ruleId": "config/no-old-cache"
+    }
+  ],
+  "outcome": "fail",
+  "policy": {
+    "idPrefix": null,
+    "ruleIds": ["config/no-deprecated-port", "config/no-legacy-mode", "config/no-old-cache"],
+    "sha256": "sha256:67704c3059b75db6e713702a7b9bac8b4fa34c8e3679fd66fd350cecaa021da0",
+    "version": 1
+  },
+  "testResultVersion": 1,
+  "tools": {
+    "builder": null,
+    "evaluator": "rulecheck 0.2.1"
+  },
+  "uncoveredRuleIds": ["config/no-deprecated-port"]
+}
