@@ -143,11 +143,7 @@ describe("issue page loading", () => {
     expect(await late).toBe("stale");
     sent[2]!.answer(detail("ENG-101"));
     expect(await opened).toBe("applied");
-    expect(sent.map((entry) => entry.path)).toEqual([
-      "/api/overview",
-      "/api/setup",
-      "/api/issues/ENG-101",
-    ]);
+    expect(sent.map((r) => r.path)).toEqual(["/api/overview", "/api/setup", "/api/issues/ENG-101"]);
     expect(pages.data.overview).toBeNull();
   });
 
