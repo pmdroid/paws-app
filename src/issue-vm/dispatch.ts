@@ -32,7 +32,7 @@ import {
   fits,
   resolveIssueVm,
 } from "./resources";
-import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
+import { issueVmAdmissionSteps, issueVmAllowanceSteps, type IssueVmAdmission } from "./admission";
 import { issueVmSpendLimitSteps, priced } from "./spend";
 import {
   createIssueVmLifecycle,
@@ -89,6 +89,33 @@ function sameSize(a: Omit<IssueVmSpec, "packages">, b: IssueVmSpec) {
   return a.vcpus === b.vcpus && a.memoryGb === b.memoryGb && a.diskGb === b.diskGb;
 }
 
+function* configuredProvidersSteps(
+  q: Q,
+  { workspaceId, providers }: Pick<IssueVmDispatchInput, "workspaceId" | "providers">,
+) {
+  const configuredHosts = providers.includes("host")
+    ? yield* workspaceVmHostsSteps(q, workspaceId)
+    : [];
+  const enabledCloudProviders = providers.filter(priced);
+  const prices =
+    enabledCloudProviders.length > 0
+      ? (yield* issueVmSpendLimitSteps(q, workspaceId)).prices
+      : null;
+  const cloudProviders = enabledCloudProviders.filter((provider) => prices?.[provider] != null);
+  return { configuredHosts, cloudProviders };
+}
+
+export function* canCreateIssueVmSteps(
+  q: Q,
+  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
+): Steps<boolean> {
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  return (
+    (configuredHosts.length > 0 || cloudProviders.length > 0) &&
+    (yield* issueVmAllowanceSteps(q, input)) > 0
+  );
+}
+
 function* chosenProviderSteps(
   q: Q,
   input: IssueVmDispatchInput,
@@ -102,16 +129,11 @@ function* chosenProviderSteps(
     (LIVE.includes(latest.state) || (latest.state === "failed" && latest.deletedAt === null))
   )
     return { provider: latest.provider, hostRunnerId: null };
-  const configuredHosts = input.providers.includes("host")
-    ? yield* workspaceVmHostsSteps(q, input.workspaceId)
-    : [];
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
   const fittingHosts = configuredHosts.filter((machine) =>
     vmHostFits(machine, machine.host, spec, []),
   );
-  const prices = input.providers.some(priced)
-    ? (yield* issueVmSpendLimitSteps(q, input.workspaceId)).prices
-    : null;
-  const exeDev = input.providers.includes("exe-dev") && prices?.["exe-dev"] != null;
+  const exeDev = cloudProviders.includes("exe-dev");
   const size = input.exeDevSize;
   const exeDevSize = [
     size?.cpu ?? spec.vcpus,
@@ -119,8 +141,8 @@ function* chosenProviderSteps(
     size?.diskGb,
   ] as const;
   const exeDevFits = exeDev && fits(exeDevSize, spec);
-  const boat = input.providers.includes("boat") && prices?.boat != null;
-  const instabox = input.providers.includes("instabox") && prices?.instabox != null;
+  const boat = cloudProviders.includes("boat");
+  const instabox = cloudProviders.includes("instabox");
   const boatFits = boat && boatIssueVmFits(spec);
   const { workspaceId, now } = input;
   const write = input.create !== false;

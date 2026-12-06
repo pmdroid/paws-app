@@ -1,5 +1,15 @@
-import { and, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, notExists, type AnyColumn } from "drizzle-orm";
 import { type Q } from "./db";
+
+export function notVmHostEnrollmentWhere(q: Q, runnerId: AnyColumn) {
+  const { runnerEnrollment: e } = q.t;
+  return notExists(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(and(eq(e.runnerId, runnerId), eq(e.kind, "vm_host"))),
+  );
+}
 
 export type VmHostSettings = {
   vmVcpus: number;

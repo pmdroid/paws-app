@@ -1813,6 +1813,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       telemetry,
       deployLag,
       costs: createCostsHandler(store),
+      issueVmProviders,
       doctor: () =>
         realProbe(envSource, store).then(
           async (probe) =>

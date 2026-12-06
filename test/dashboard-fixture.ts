@@ -29,6 +29,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
+    issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
     linearUsage?: () => Promise<LinearUsage>;
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
@@ -171,6 +172,7 @@ export async function startDashboardFixture(
     hostname: "127.0.0.1",
     db,
     workspaceAccess: access,
+    issueVmProviders: options.issueVmProviders,
     runnerModels: createRunnerModelCatalog({ store: db }).browser,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),

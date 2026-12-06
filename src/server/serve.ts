@@ -63,6 +63,8 @@ import {
   type FindingGroupServices,
   handleStatusRequest,
   dashboardResources,
+  SETUP_API_PATH,
+  type SetupResponse,
   type ReadLinearArtifact,
   type LiveStatusOptions,
   type StartLinearSession,
@@ -165,6 +167,7 @@ import {
   listItemHoldsSteps,
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
+  viewerSetupFactsSteps,
   type Db,
   type Q,
   type Steps,
@@ -180,6 +183,7 @@ import {
 } from "../workspace";
 import { createNotebookHttp, type NotebookChannelAccess } from "../notebook";
 import {
+  canCreateIssueVmSteps,
   handleIssueVmGrantRequest,
   handleIssueVmListRequest,
   ISSUE_VMS_PATH,
@@ -187,7 +191,7 @@ import {
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
-import type { WorkspaceSession } from "../db";
+import type { IssueVmProvider, WorkspaceSession } from "../db";
 import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
@@ -295,6 +299,7 @@ export type ServerOptions = {
   healthNow?: () => number;
   /** Clock the dashboard resources read their time-derived fields from. Defaults to the system clock. */
   dashboardNow?: () => Date;
+  issueVmProviders?: () => readonly IssueVmProvider[];
   /** Job-loop liveness, read by `/health` apart from the listener accepting connections. */
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
@@ -424,6 +429,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhookSecret,
           linearWebhook,
           linearUsage: options.linearUsage,
+          issueVmProviders: options.issueVmProviders,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
           riskSettingsChanged: options.riskSettingsChanged,
@@ -531,6 +537,7 @@ type Secrets = {
   linearWebhook: LinearWebhookDeps | undefined;
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
+  issueVmProviders?: ServerOptions["issueVmProviders"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: boolean;
@@ -565,6 +572,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
+  const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
+  if (setupHeaders && !secrets.workspaceAccess)
+    return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
   if (secrets.workspaceAccess === null && !path.startsWith("/webhooks")) {
     if (isDashboardPage(path)) {
       const page = await handleStatusRequest(request, {});
@@ -658,7 +668,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
       }
       if (access === null || secrets.store === undefined)
-        return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+        return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
       const { store } = secrets;
       const selected =
         new URL(request.url).searchParams.get("workspaceId") ??
@@ -727,6 +737,27 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken = access.session.csrfToken;
       principal = access.principal;
       const { workspaceId, userId } = access.principal;
+      if (path === SETUP_API_PATH) {
+        if (request.method !== "GET")
+          return Response.json(
+            { error: "Method not allowed" },
+            { status: 405, headers: setupHeaders },
+          );
+        const admin = isWorkspaceAdmin(principal.role);
+        const providers = secrets.issueVmProviders?.() ?? [];
+        const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
+        const setup = await store.run(function* (q): Steps<SetupResponse> {
+          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
+          const issueVms = yield* canCreateIssueVmSteps(q, {
+            workspaceId,
+            memberUserId: userId,
+            providers,
+            at,
+          });
+          return { role: admin ? "admin" : "member", ...facts, issueVms };
+        });
+        return Response.json(setup, { headers: setupHeaders });
+      }
       const clientId = await workspace.clientId();
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
