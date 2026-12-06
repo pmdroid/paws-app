@@ -2,7 +2,6 @@ import type {
   BootstrapClock,
   ExeDev,
   ExeDevBootstrap,
-  ExeDevVmSize,
   InstallStatus,
   StartInstallResult,
 } from "../provisioning";
@@ -19,13 +18,11 @@ const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PAC
 export function createExeDevIssueVms({
   exeDev,
   bootstrap,
-  size,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
   exeDev: ExeDev;
   bootstrap: ExeDevBootstrap;
-  size: () => ExeDevVmSize;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
@@ -58,14 +55,7 @@ export function createExeDevIssueVms({
 
   return {
     async create(input) {
-      const configured = size();
-      const diskGb = Math.max(configured.diskGb ?? 0, input.size.diskGb ?? 0);
-      const created = await exeDev.createVm(input.name, {
-        ...configured,
-        cpu: Math.max(configured.cpu ?? 0, input.size.cpu ?? 0),
-        memoryGb: Math.max(configured.memoryGb ?? 0, input.size.memoryGb ?? 0),
-        ...(diskGb > 0 ? { diskGb } : {}),
-      });
+      const created = await exeDev.createVm(input.name, { ...input.size, standalone: true });
       await remember(input.name, created.id);
       if (input.packages?.length) await installPackages(input.name, input.packages);
       const deadline = clock.now() + 900_000;

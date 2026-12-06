@@ -1,12 +1,7 @@
 import { eq } from "drizzle-orm";
 import { boatTokenPath, exeDevTokenPath } from "../../src/config";
 import { writeSecretFile } from "../../src/credentials";
-import {
-  issueVmProviderIdSteps,
-  latestItemIssueVmSteps,
-  saveIssueVmSpendSettingsSteps,
-  type Q,
-} from "../../src/db";
+import { issueVmProviderIdSteps, latestItemIssueVmSteps, type Q } from "../../src/db";
 import {
   createIssueVmDrivers,
   createIssueVmSweep,
@@ -24,30 +19,32 @@ import {
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/issue-vm/exe-dev.ts", "src/issue-vm/cloud.ts"],
+  covers: ["src/issue-vm/{exe-dev,cloud,resources,spend}.ts"],
   summary: "A priced exe.dev issue VM is provisioned, paused, resumed, billed and deleted.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+    await seedSettings(
+      db,
+      '[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
+    );
     const home = process.env.PAWS_HOME!;
     writeSecretFile(exeDevTokenPath(home), "fake-token");
     const exeDev = createFakeExeDev();
-    exeDev.addPool("schnell");
     const bootstrap = createFakeBootstrap({
       enroll: async (name) => ({
         runnerId: await pair(name, 1, [REPOSITORY]),
         workspaceId: workspace.id,
       }),
     });
-    const size = { cpu: 4, memoryGb: 16, diskGb: 256, pool: "schnell" };
     let now = NOW;
     const drivers = createIssueVmDrivers(db, undefined, {
       exeDev,
-      exeDevSize: () => size,
       boat: createFakeBoat(),
       instaBox: createFakeInstaBox(),
       bootstrap: async () => bootstrap,
@@ -63,7 +60,6 @@ export default {
           memberUserId: userId,
           itemId,
           now,
-          exeDevSize: size,
           providers: enabledIssueVmProviders(
             drivers,
             home,
@@ -81,25 +77,12 @@ export default {
         issueVm: placement(),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
-    const price = (boatHourlyUsd: number | null) =>
-      db.run((q) =>
-        saveIssueVmSpendSettingsSteps(q, {
-          workspaceId: workspace.id,
-          updatedBy: userId,
-          now,
-          defaultLimitUsd: 50,
-          changes: { exeDevHourlyUsd: 2, boatHourlyUsd },
-        }),
-      );
     await queue("first");
-    await db.transaction(placement());
-    proof.expect("an unpriced token creates no VM", (await vm()) === null);
-    await price(null);
     await db.transaction(placement(true));
     proof.expect("a disabled provider creates no VM", (await vm()) === null);
-    const oversized = await db.transaction(placement(false, 8));
+    const oversized = await db.transaction(placement(false, 33));
     proof.expect(
-      "the configured size bounds admission",
+      "the largest catalog size bounds admission",
       !!oversized && "wait" in oversized,
       oversized,
     );
@@ -114,10 +97,10 @@ export default {
     await sweep();
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
-      "the exe.dev-only workspace provisions and enrolls at the configured size",
+      "exe.dev provisions and enrolls at the repository size without any saved price",
       row.provider === "exe-dev" &&
         (await vm())?.state === "awake" &&
-        created?.command === `new --name=${name} --cpu=4 --disk=256GB --memory=16GB --pool=schnell`,
+        created?.command === `new --name=${name} --cpu=4 --disk=25GB --memory=8GB --standalone`,
       { created, vm: await vm() },
     );
     proof.expect(
@@ -143,14 +126,10 @@ export default {
       );
     }
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
-    proof.expect("the two awake hours cost $4", spend.spentUsd === 4, spend);
+    proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
-    await price(1);
     await queue("second");
     await place();
-    proof.expect(
-      "exe.dev is preferred over priced boat",
-      (await vm("second"))?.provider === "exe-dev",
-    );
+    proof.expect("exe.dev is preferred over Boat", (await vm("second"))?.provider === "exe-dev");
   },
 } satisfies Proof;

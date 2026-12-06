@@ -95,7 +95,6 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
     runnerHelper: helper,
     issueVm: vm,
     issueVmAwake: awake,
-    issueVmSpend,
     workItem,
     workItemRepository,
   } = q.t;
@@ -140,15 +139,13 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
         startedAt: awake.startedAt,
         endedAt: awake.endedAt,
         hourlyUsd: awake.hourlyUsd,
-        exeDevHourlyUsd: issueVmSpend.exeDevHourlyUsd,
-        boatHourlyUsd: issueVmSpend.boatHourlyUsd,
-        instaboxHourlyUsd: issueVmSpend.instaboxHourlyUsd,
+        spec: vm.spec,
+        provisionedSize: vm.provisionedSize,
       })
       .from(awake)
       .innerJoin(vm, eq(vm.id, awake.issueVmId))
       .innerJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
-      .leftJoin(issueVmSpend, eq(issueVmSpend.workspaceId, vm.workspaceId))
       .where(
         and(
           lt(awake.startedAt, to),

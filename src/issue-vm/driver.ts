@@ -1,4 +1,10 @@
-import { issueVmByIdSteps, setIssueVmRunnerSteps, type Db } from "../db";
+import {
+  issueVmByIdSteps,
+  setIssueVmProvisionedSizeSteps,
+  setIssueVmRunnerSteps,
+  type Db,
+  type IssueVm,
+} from "../db";
 import { journalCaught } from "../journal";
 import {
   isProvisioningError,
@@ -9,7 +15,7 @@ import {
 } from "../provisioning";
 import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
 
-import { boatIssueVmSize, DEFAULT_ISSUE_VM } from "./resources";
+import { DEFAULT_ISSUE_VM, ISSUE_VM_CATALOG, requireIssueVmSize } from "./resources";
 
 export type ProviderIssueVmCreate = {
   name: string;
@@ -18,6 +24,7 @@ export type ProviderIssueVmCreate = {
   size: ExeDevVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
+  recordSize?: (size: NonNullable<IssueVm["provisionedSize"]>) => Promise<void>;
 };
 
 export type ProviderIssueVms = {
@@ -59,18 +66,31 @@ export function createProviderIssueVmDriver(
     async create(id, call) {
       const spec =
         (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
+      const recordSize: NonNullable<ProviderIssueVmCreate["recordSize"]> = async (size) => {
+        call.signal.throwIfAborted();
+        await options.store.run((q) =>
+          setIssueVmProvisionedSizeSteps(q, { id, generation: call.generation, size }),
+        );
+      };
+      const selected =
+        provider === "instabox" ? null : requireIssueVmSize(ISSUE_VM_CATALOG.sizes[provider], spec);
+      if (selected)
+        await recordSize({
+          vcpus: selected.vcpus,
+          memoryGb: selected.memoryGb,
+          diskGb: selected.diskGb,
+        });
+      const { vcpus, memoryGb, diskGb } = selected ?? spec;
       const runner = await vms.create({
         name: nameFor(id),
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
-        size:
-          provider === "boat"
-            ? boatIssueVmSize(spec)
-            : {
-                cpu: spec.vcpus,
-                memoryGb: spec.memoryGb,
-                ...(spec.diskGb === null ? {} : { diskGb: Math.ceil(spec.diskGb) }),
-              },
+        size: {
+          cpu: vcpus,
+          memoryGb,
+          ...(diskGb === null ? {} : { diskGb: Math.ceil(diskGb) }),
+        },
+        recordSize,
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         mintToken: () => options.mintToken(id),
       });
