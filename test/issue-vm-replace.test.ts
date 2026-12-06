@@ -139,7 +139,7 @@ function spendLimit(db: Db, monthlyLimitUsd: number) {
   return db.run((q) =>
     saveIssueVmSpendSettingsSteps(q, {
       workspaceId: "acme",
-      changes: { monthlyLimitUsd, boatHourlyUsd: 0.5 },
+      changes: { monthlyLimitUsd },
       defaultLimitUsd: 50,
       updatedBy: "admin",
       now: NOW,

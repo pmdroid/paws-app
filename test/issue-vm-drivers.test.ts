@@ -5,7 +5,6 @@ import { join } from "node:path";
 import {
   enrollRunnerSteps,
   recordRunnerHostStatusSteps,
-  saveIssueVmSpendSettingsSteps,
   saveVmHostSteps,
   type Db,
   type IssueVm,
@@ -227,14 +226,14 @@ const SUBJECTS: Record<
     size: { cpu: 4, memoryGb: 8 },
     runner: (name) => `runner-${name}`,
     sleepCheck: true,
-    price: 0.5,
+    price: 0.036,
   },
   instabox: {
     make: instaBoxSubject,
     size: { cpu: 4, memoryGb: 8 },
     runner: (name) => `runner-${name}`,
     sleepCheck: true,
-    price: 0.25,
+    price: 0.0362,
   },
   host: {
     make: hostSubject,
@@ -249,16 +248,6 @@ async function open(connect: () => Promise<PgliteTestDb>) {
   const handle = await connect();
   opened.push(handle);
   await withoutForeignKeys(handle.db);
-  const changes = { boatHourlyUsd: 0.5, instaboxHourlyUsd: 0.25 };
-  await handle.db.run((q) =>
-    saveIssueVmSpendSettingsSteps(q, {
-      workspaceId: "acme",
-      changes,
-      defaultLimitUsd: 50,
-      updatedBy: "admin",
-      now: NOW,
-    }),
-  );
   return handle.db;
 }
 

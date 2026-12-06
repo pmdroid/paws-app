@@ -110,7 +110,6 @@ const setState = (db: Db, state: string) =>
 
 const cloud = (bootstrap = createFakeBootstrap()) => ({
   exeDev: createFakeExeDev(),
-  exeDevSize: () => ({ cpu: 4, memoryGb: 16, diskGb: 256, pool: "schnell" }),
   boat: createFakeBoat(),
   instaBox: createFakeInstaBox(),
   readToken: () => "fake-key",
@@ -199,42 +198,33 @@ const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
     }),
   );
 
-test("a cloud provider without an hourly price is not used, so the item runs on a normal runner", async () => {
-  const db = await world();
-  await spendSettings(db, {
-    boatHourlyUsd: 1,
-    boatSnapshot: "paws-base",
-    instaboxSnapshot: "snap",
-  });
-  const drivers = { host: createFakeIssueVmDriver(), instabox: createFakeIssueVmDriver() };
-  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
-  expect(await vms(db)).toEqual([]);
-});
-
 test.each([
   ["and snapshot", "paws-base"],
   ["and no snapshot", null],
 ])(
-  "with a boat key, hourly price %s, an item creates a boat issue VM and runs on it",
+  "with a boat key %s, an item creates a boat issue VM and runs on it",
   async (_, boatSnapshot) => {
     const db = await world();
     await member(db);
-    await spendSettings(db, {
-      boatHourlyUsd: 1,
-      instaboxHourlyUsd: 1,
-      boatSnapshot,
-    });
+    if (boatSnapshot) await spendSettings(db, { boatSnapshot });
     const options = cloud();
-    const drivers = createIssueVmDrivers(db, undefined, options);
+    const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });
-    expect(await tick(db, drivers)).toEqual([]);
+    expect(await tick(db, drivers, repository(4, 8))).toEqual([]);
     expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
     await sweep();
     const [vm, ...others] = await vms(db);
     expect(others).toEqual([]);
     const name = `paws-${vm!.id.toLowerCase()}`;
     expect(vm).toMatchObject({ provider: "boat", state: "awake", runnerId: `runner-${name}` });
-    expect(options.boat.sandboxes.get(name)).toMatchObject({ from: boatSnapshot, state: "ready" });
+    expect(options.boat.sandboxes.get(name)).toMatchObject({
+      from: boatSnapshot,
+      state: "ready",
+      size: { cpu: 4, memoryGb: 8 },
+    });
+    expect(vm?.provisionedSize).toEqual({ vcpus: 4, memoryGb: 8, diskGb: 51 });
+    const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
+    expect(interval?.hourlyUsd).toBe(0.036);
     expect((vm as IssueVm & { providerVmId: string }).providerVmId).toBe(
       options.boat.sandboxes.get(name)!.id,
     );
@@ -250,13 +240,12 @@ test.each([
 async function failedSetup(provider: "boat" | "instabox", readFails = false) {
   const db = await world();
   await member(db);
-  await spendSettings(db, provider === "boat" ? { boatHourlyUsd: 1 } : { instaboxHourlyUsd: 1 });
   const tail = "E: Unable to locate package foo";
   const bootstrap = createFakeBootstrap({ installLogTail: tail });
   bootstrap.scriptInstallStatus("failed");
   if (readFails) bootstrap.fail("installFailure", "could not read journal");
   const options = cloud(bootstrap);
-  const drivers = createIssueVmDrivers(db, undefined, options);
+  const drivers = { [provider]: createIssueVmDrivers(db, undefined, options)[provider]! };
   const sweep = createIssueVmSweep(db, { drivers });
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -304,9 +293,8 @@ test("an InstaBox issue VM keeps the failed install log", async () => {
 });
 
 test("after a failed issue VM setup, an item with no usable VM provider runs on a normal runner", async () => {
-  const { db, drivers } = await failedSetup("boat", true);
-  await spendSettings(db, { boatHourlyUsd: null });
-  expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+  const { db } = await failedSetup("boat", true);
+  expect(await tick(db, {})).toEqual(["PAS-1"]);
   expect(await vms(db)).toHaveLength(1);
 });
 
@@ -346,9 +334,8 @@ test("with every configured VM host paused or offline, the item waits instead of
 async function cloudVm(provider: "boat" | "instabox") {
   const db = await world();
   await member(db);
-  await spendSettings(db, provider === "boat" ? { boatHourlyUsd: 1 } : { instaboxHourlyUsd: 1 });
   const options = cloud();
-  const drivers = createIssueVmDrivers(db, undefined, options);
+  const drivers = { [provider]: createIssueVmDrivers(db, undefined, options)[provider]! };
   const clock = { at: Date.now() };
   const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
   const lines: string[] = [];
@@ -366,7 +353,7 @@ async function cloudVm(provider: "boat" | "instabox") {
 test.each(["boat", "instabox"] as const)(
   "an issue VM %s no longer has is marked deleted, and its item is placed again",
   async (provider) => {
-    const { db, drivers, sweep, clock, lines, vm, name, machines } = await cloudVm(provider);
+    const { db, sweep, clock, lines, vm, name, machines } = await cloudVm(provider);
     machines.delete(name);
     await sweep();
     expect((await vms(db))[0]).toMatchObject({ state: "awake" });
@@ -375,8 +362,7 @@ test.each(["boat", "instabox"] as const)(
     const [gone] = await vms(db);
     expect(gone).toMatchObject({ id: vm.id, state: "deleted", deletedAt: clock.at });
     expect(lines).toContain(`issue VM ${vm.id} for PAS-1 is gone at ${provider}`);
-    await spendSettings(db, { boatHourlyUsd: null, instaboxHourlyUsd: null });
-    expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+    expect(await tick(db, {})).toEqual(["PAS-1"]);
   },
 );
 
@@ -401,7 +387,6 @@ test.each(["boat", "instabox"] as const)(
 test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
   const db = await world();
   await member(db);
-  await spendSettings(db, { boatHourlyUsd: 1 });
   const clock = { at: Date.now() };
   const id = await db.transaction(function* (q) {
     const vm = yield* recordIssueVmSteps(q, {
@@ -435,7 +420,6 @@ test.each([false, true])(
   async (host) => {
     const db = await world();
     await member(db);
-    await spendSettings(db, { boatHourlyUsd: 1 });
     if (host) await vmHost(db);
     const boat = createFakeIssueVmDriver();
     const drivers = host ? { boat, host: createFakeIssueVmDriver() } : { boat };
@@ -476,7 +460,6 @@ test("an empty host's fit separates oversize from a full host", async () => {
   await tick(db, drivers, repository(8, 16));
   expect(await listItemHolds(db)).toEqual(hold("Waiting for a free slot on a VM host"));
   await tick(db, drivers, repository(24, 32));
-  await spendSettings(db, { instaboxHourlyUsd: 1 });
   await tick(db, { ...drivers, instabox: createFakeIssueVmDriver() }, repository(8, 16));
   expect((await vms(db)).find((vm) => vm.itemId === "PAS-1")?.provider).toBe("instabox");
   expect(await oversize(db)).toEqual([]);
@@ -490,7 +473,6 @@ test("InstaBox holds after a plan refusal and a smaller disk-aware request clear
     repo: "web",
     remoteUrl: "https://github.com/acme/web.git",
   });
-  await spendSettings(db, { instaboxHourlyUsd: 1 });
   const instaBox = createFakeInstaBox({
     plan: {
       sizes: [
@@ -499,7 +481,8 @@ test("InstaBox holds after a plan refusal and a smaller disk-aware request clear
       ],
     },
   });
-  const drivers = createIssueVmDrivers(db, undefined, { ...cloud(), instaBox });
+  const { host, instabox } = createIssueVmDrivers(db, undefined, { ...cloud(), instaBox });
+  const drivers = { host: host!, instabox: instabox! };
   const sweep = createIssueVmSweep(db, { drivers });
   await tick(db, drivers, repository(16, 32));
   await sweep();
@@ -520,7 +503,9 @@ test("InstaBox holds after a plan refusal and a smaller disk-aware request clear
   await tick(db, drivers, repository(4, 8, 80));
   await sweep();
   expect([...instaBox.machines.values()]).toEqual([
-    expect.objectContaining({ size: { cpu: 8, memoryGb: 16, diskGb: 80 } }),
+    expect.objectContaining({ size: { cpu: 8, memoryGb: 16 } }),
   ]);
+  const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
+  expect(interval?.hourlyUsd).toBeCloseTo(0.079, 8);
   expect(await oversize(db)).toEqual([]);
 });

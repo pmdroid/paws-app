@@ -7,7 +7,6 @@ import {
   type ExeDevTokenReader,
   type InstaBox,
   type InstaBoxPlan,
-  type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
@@ -15,8 +14,9 @@ import {
   createProviderIssueVmDriver,
   installFailureMessage,
   type IssueVmDriverOptions,
+  type ProviderIssueVmCreate,
 } from "./driver";
-import { issueVmAptCommand, smallestIssueVmSize } from "./resources";
+import { instaBoxIssueVmSizes, issueVmAptCommand, requireIssueVmSize } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const INSTABOX_BOOT_HOOK = "/usr/local/lib/instabox/data-init.d/50-paws-runner";
@@ -70,14 +70,7 @@ export type InstaBoxIssueVmOptions = {
   installMs?: number;
 };
 
-export type InstaBoxIssueVmCreate = {
-  name: string;
-  key: string;
-  snapshot: string | null;
-  size: ExeDevVmSize;
-  packages?: string[];
-  mintToken: () => Promise<string>;
-};
+export type InstaBoxIssueVmCreate = ProviderIssueVmCreate;
 
 export type InstaBoxIssueVm = EnrolledRunner & { name: string; id: string };
 
@@ -223,18 +216,18 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
       const plan = await instaBox.readPlan();
       const refusal = instaBoxPlanRefusal(plan);
       if (refusal !== null) throw refusal;
-      const size =
-        input.size.cpu === undefined && input.size.memoryGb === undefined
-          ? input.size
-          : smallestIssueVmSize(
-              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024, s.persistentDiskGiB]),
-              {
-                vcpus: input.size.cpu ?? 0,
-                memoryGb: input.size.memoryGb ?? 0,
-                diskGb: input.size.diskGb ?? null,
-                packages: [],
-              },
-            );
+      let size = input.size;
+      if (size.cpu !== undefined || size.memoryGb !== undefined) {
+        const selected = requireIssueVmSize(instaBoxIssueVmSizes(plan.sizes), {
+          vcpus: size.cpu ?? 0,
+          memoryGb: size.memoryGb ?? 0,
+          diskGb: size.diskGb ?? null,
+          packages: [],
+        });
+        const { vcpus, memoryGb, diskGb } = selected;
+        await input.recordSize?.({ vcpus, memoryGb, diskGb });
+        size = { cpu: vcpus, memoryGb };
+      }
       const id = await createMachine({ ...input, size });
       await options.remember(input.name, id);
       await wake(input.name);

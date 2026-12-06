@@ -518,7 +518,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   provisioning: ["journal", "config"],
   "member-vm": ["journal", "config", "db", "provisioning", "vm-provider-checks", "workspace"],
-  "infra-costs": ["db", "settings", "workspace"],
+  "infra-costs": ["db", "issue-vm", "settings", "workspace"],
   "cost-export": ["core", "credentials", "db", "settings", "workspace"],
   "issue-vm": [
     "config",

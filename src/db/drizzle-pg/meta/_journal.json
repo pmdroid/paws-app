@@ -771,6 +771,13 @@
       "when": 1796580402684,
       "tag": "0109_drop_runner_package_list",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1796585628200,
+      "tag": "0110_drop_issue_vm_hourly_prices",
+      "breakpoints": true
     }
   ]
 }

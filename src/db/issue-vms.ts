@@ -56,6 +56,7 @@ export type IssueVm = {
   generation: number;
   failure: string | null;
   spec?: IssueVmSpec | null;
+  provisionedSize?: { vcpus: number; memoryGb: number; diskGb: number } | null;
 };
 
 export type IssueVmOperation = "create" | "wake" | "sleep";
@@ -509,6 +510,8 @@ export function* issueVmAwakeIntervalsSteps(
         startedAt: a.startedAt,
         endedAt: a.endedAt,
         hourlyUsd: a.hourlyUsd,
+        spec: v.spec,
+        provisionedSize: v.provisionedSize,
       })
       .from(a)
       .innerJoin(v, eq(v.id, a.issueVmId))
@@ -525,9 +528,6 @@ export function* issueVmAwakeIntervalsSteps(
 
 export type IssueVmSpendSettings = {
   monthlyLimitUsd: number;
-  exeDevHourlyUsd: number | null;
-  boatHourlyUsd: number | null;
-  instaboxHourlyUsd: number | null;
   boatSnapshot: string | null;
   instaboxSnapshot: string | null;
 };
@@ -560,6 +560,23 @@ export function* saveIssueVmSpendSettingsSteps(
 export function* setIssueVmRunnerSteps(q: Q, input: { id: string; runnerId: string }) {
   const { issueVm: v } = q.t;
   yield* q.exec(q.orm.update(v).set({ runnerId: input.runnerId }).where(eq(v.id, input.id)));
+}
+
+export function* setIssueVmProvisionedSizeSteps(
+  q: Q,
+  {
+    id,
+    generation,
+    size,
+  }: { id: string; generation: number; size: NonNullable<IssueVm["provisionedSize"]> },
+) {
+  const { issueVm: v } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ provisionedSize: size })
+      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create"))),
+  );
 }
 
 export function* setIssueVmProviderIdSteps(q: Q, input: { id: string; providerVmId: string }) {

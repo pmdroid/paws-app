@@ -5,7 +5,6 @@ import {
   listQueuePositions,
   recordRebaseReturn,
   runnerTaskSlotsSteps,
-  saveIssueVmSpendSettingsSteps,
   saveVmHostSteps,
   syncSteps,
   updateLiveIssueVmStateSteps,
@@ -219,15 +218,6 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
     const runnerId = await pair("other-runner", 1, null);
-    await db.run((q) =>
-      saveIssueVmSpendSettingsSteps(q, {
-        workspaceId: workspace.id,
-        updatedBy: userId,
-        now: NOW,
-        defaultLimitUsd: 50,
-        changes: { boatHourlyUsd: 1 },
-      }),
-    );
     await queue("a-first");
     await queue("b-overlap");
     await saveChangedPaths(db, {
