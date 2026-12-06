@@ -66,6 +66,7 @@ export type CloseoutStepWrite = {
 export type CloseoutOutputPointer = { key: string; bytes: number; sha256: string };
 
 export type CloseoutStepRecord = CloseoutStepWrite & {
+  laneWaitMs: number | null;
   stdout: string;
   stderr: string;
   output?: CloseoutOutputPointer | null;
@@ -259,7 +260,7 @@ export function* upsertCloseoutStepSteps(
   yield* q.exec(
     q.orm
       .update(closeoutStep)
-      .set({ stdout: "", stderr: "", ...NO_POINTER })
+      .set({ stdout: "", stderr: "", laneWaitMs: null, ...NO_POINTER })
       .where(key),
   );
   return existing.outputKey;
@@ -745,6 +746,7 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     ...reviewSnapshot(row),
     ordinal: row.ordinal,
     durationMs: row.durationMs,
+    laneWaitMs: row.laneWaitMs,
     tokens: row.tokens,
     failOn: row.reviewFailOn as CloseoutStepRecord["failOn"],
     preExisting: indexes(row.reviewPreExisting),
@@ -872,6 +874,38 @@ export function* setRunningCloseoutStepDetailSteps(
             closeoutProgress.id,
             q.orm.select({ id: closeoutStep.progressId }).from(closeoutStep).where(running),
           ),
+        ),
+      ),
+  );
+}
+
+export function* addCloseoutStepLaneWaitSteps(
+  q: Q,
+  itemId: string,
+  head: string,
+  stepId: string,
+  elapsedMs: number,
+) {
+  const { closeoutProgress, closeoutStep } = q.t;
+  const open = q.orm
+    .select({ id: closeoutProgress.id })
+    .from(closeoutProgress)
+    .where(
+      and(
+        eq(closeoutProgress.itemId, itemId),
+        eq(closeoutProgress.head, head),
+        isNull(closeoutProgress.finishedAt),
+      ),
+    );
+  yield* q.exec(
+    q.orm
+      .update(closeoutStep)
+      .set({ laneWaitMs: sql`COALESCE(${closeoutStep.laneWaitMs}, 0) + ${elapsedMs}` })
+      .where(
+        and(
+          eq(closeoutStep.stepId, stepId),
+          eq(closeoutStep.state, "running"),
+          inArray(closeoutStep.progressId, open),
         ),
       ),
   );

@@ -1,0 +1,1 @@
+ALTER TABLE "closeout_step" ADD COLUMN "lane_wait_ms" integer;

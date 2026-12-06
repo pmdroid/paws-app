@@ -8,8 +8,15 @@ import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
-import type { Clock } from "../src/core";
-import { JobLoop, OutboxDispatcher, listWorkItems } from "../src/db";
+import { FakeClock, systemClock } from "../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getCloseoutProgress,
+  listWorkItems,
+  releaseTestPermit,
+  takeTestPermit,
+} from "../src/db";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
@@ -28,7 +35,7 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 
-async function originRepo(root: string): Promise<string> {
+async function originRepo(root: string, testLane: boolean): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   await mkdir(seed, { recursive: true });
@@ -41,13 +48,19 @@ async function originRepo(root: string): Promise<string> {
     path.join(seed, ".agents", "closeout.yaml"),
     `specVersion: "0.1"
 items:
-  - id: lint
+  - id: ${testLane ? "test" : "lint"}
     kind: command
     gate: beforePR
-    exec: ["true"]
+    exec: ${testLane ? '["bun", "test"]' : '["true"]'}
     timeoutSeconds: 10
+${testLane ? "    select: { runner: bun }" : ""}
 `,
   );
+  if (testLane)
+    await writeFile(
+      path.join(seed, "check.test.ts"),
+      'import { test } from "bun:test"; test("pass", () => {});\n',
+    );
   await writeFile(path.join(seed, "README.md"), "seed\n");
   await exec("git", ["-C", seed, "add", "."]);
   await exec("git", ["-C", seed, "commit", "-m", "seed"]);
@@ -56,16 +69,24 @@ items:
   return bare;
 }
 
-async function runScenario(commandFailure?: "lost" | "empty") {
+async function runScenario(
+  commandFailure?: "lost" | "empty",
+  lane?: { waits: readonly number[]; finishWhileWaiting?: boolean; expected: number | null },
+) {
   const checks: boolean[] = [];
   const root = await mkdtemp(path.join(tmpdir(), "paws-closeout-metrics-"));
-  const bare = await originRepo(root);
+  const bare = await originRepo(root, lane !== undefined);
   const pawsRoot = path.join(root, "paws");
   const home = path.join(root, "home");
   await mkdir(pawsRoot, { recursive: true });
   await mkdir(home, { recursive: true });
   const { db, close } = await tempStore();
-  const clock: Clock = { now: () => Date.now(), mono: () => Math.floor(performance.now()) };
+  const fakeClock = new FakeClock(Date.now());
+  const clock = lane ? fakeClock : systemClock;
+  const runnerId = "test-runner";
+  const holder = "other-check";
+  let waited = 0;
+  let finish: (() => unknown) | undefined;
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
   const tracker = createFakeTracker([
@@ -81,6 +102,32 @@ async function runScenario(commandFailure?: "lost" | "empty") {
   const runner = cloneRunnerPg(
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
+      if (lane && options.checkpoint !== false) {
+        if (!options.prepareOnly) {
+          await writeFile(path.join(options.worktreePath, "feature.txt"), "ok\n");
+          await exec("git", ["-C", options.worktreePath, "add", "feature.txt"]);
+          await exec("git", [
+            "-C",
+            options.worktreePath,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Add feature",
+          ]);
+        }
+        return {
+          role: options.role,
+          identity: { session: "test-session", provider: "fixture", model: "fixture-model" },
+          stopReason: "end_turn",
+          timedOut: false,
+          cancelled: false,
+          authRequired: false,
+          agentExited: true,
+        };
+      }
       if (options.checkpoint !== false) return runAgent(options);
       checks.push(Boolean(options.checksCommand));
       if (commandFailure === "lost") throw new Error("Runner work is fenced.");
@@ -93,6 +140,39 @@ async function runScenario(commandFailure?: "lost" | "empty") {
           authRequired: false,
           agentExited: true,
         };
+      if (lane) {
+        const head = (
+          await exec("git", ["-C", options.worktreePath, "rev-parse", "HEAD"])
+        ).stdout.trim();
+        finish = () =>
+          options.closeoutProgress!.record({
+            type: "finished",
+            id: "test",
+            kind: "command",
+            head,
+            command: "bun test",
+            attempt: 1,
+            maxAttempts: null,
+            state: "passed",
+            durationMs: 100,
+            exitCode: 0,
+            timedOut: false,
+            stdout: "",
+            stderr: "",
+            truncated: false,
+          });
+        for (const [index] of (lane.waits.length > 0 ? lane.waits : [0]).entries()) {
+          if (lane.waits.length > 0)
+            expect(await takeTestPermit(db, { runId: holder, runnerId, now: clock.now() })).toEqual(
+              {
+                granted: true,
+              },
+            );
+          const runId = `checks-${index}`;
+          await options.testLane!({ runId, runnerId, runner: runnerId, hold: async () => {} });
+          await releaseTestPermit(db, runId, clock.now(), true);
+        }
+      }
       const session = createCloseoutSession(options.worktreePath, {
         policy: async () => workspacePolicyFiles(options.worktreePath),
       });
@@ -147,6 +227,20 @@ async function runScenario(commandFailure?: "lost" | "empty") {
     }),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    ...(lane && {
+      testLaneWait: {
+        pollMs: 1,
+        askAfterMs: 30 * 60_000,
+        sleep: async () => {
+          fakeClock.advance(lane.waits[waited++]!);
+          if (lane.finishWhileWaiting) {
+            await finish!();
+            fakeClock.advance(10_000);
+          }
+          await releaseTestPermit(db, holder, clock.now(), true);
+        },
+      },
+    }),
   });
   defaultRecorder.drain(Number.POSITIVE_INFINITY);
   try {
@@ -162,6 +256,13 @@ async function runScenario(commandFailure?: "lost" | "empty") {
     expect(items.length).toBe(1);
     expect(checks).toEqual([true]);
     expect(Boolean(items[0]?.acceptedHead)).toBe(commandFailure === undefined);
+    if (lane) {
+      expect(waited).toBe(lane.waits.length);
+      const progress = await getCloseoutProgress(db, items[0]!.id, items[0]!.acceptedHead!);
+      const step = progress?.steps.find(({ id }) => id === "test");
+      expect(step?.state).toBe("passed");
+      expect(step?.laneWaitMs).toBe(lane.expected);
+    }
     if (commandFailure) expect(items[0]?.state).toBe("awaiting_input");
     return defaultRecorder.drain(Number.POSITIVE_INFINITY);
   } finally {
@@ -182,3 +283,16 @@ test("Closeout records agent turns per verification and checks runs without resu
     expect(rows.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
   }
 }, 60_000);
+
+test.each([
+  { waits: [240_000], expected: 240_000 },
+  { waits: [60_000, 90_000], expected: 150_000 },
+  { waits: [120_000], finishWhileWaiting: true, expected: 120_000 },
+  { waits: [], expected: null },
+])(
+  "Closeout records test lane waits of $waits as $expected ms",
+  async (lane) => {
+    await runScenario(undefined, lane);
+  },
+  60_000,
+);

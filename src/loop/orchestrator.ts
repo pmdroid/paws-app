@@ -415,6 +415,7 @@ import {
   getWorkItemLinearProjectIdSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
+  addCloseoutStepLaneWaitSteps,
   lastOutboxSequenceSteps,
   latestHumanTurnSteps,
   itemIdsWithLinearIdentifierSteps,
@@ -6518,6 +6519,16 @@ export class Orchestrator {
     const tests = new Set<string>();
     let changed: readonly string[] | undefined;
     let waitedOn: string | null | undefined;
+    const stepId = input.stepId;
+    let waitStartedAt: number | undefined;
+    const endWait = (now: number) => {
+      if (stepId === undefined || waitStartedAt === undefined) return;
+      const elapsedMs = Math.max(0, now - waitStartedAt);
+      waitStartedAt = undefined;
+      return this.store.transaction((q) =>
+        addCloseoutStepLaneWaitSteps(q, item.id, input.head, stepId, elapsedMs),
+      );
+    };
     const need = { cpus: 0, memoryGb: 0 };
     const testIds = async () => {
       const { repo } = await this.itemHead(item);
@@ -6542,11 +6553,13 @@ export class Orchestrator {
     const lane = {
       failed: undefined as unknown,
       finished: async (id: string) => {
+        if (id === stepId) await endWait(this.now());
         if (!tests.delete(id) || tests.size > 0) return;
         for (const runId of runs) await releaseTestPermit(this.store, runId, this.now(), true);
         runs.clear();
       },
       release: async () => {
+        await endWait(this.now());
         if (!(signal?.reason instanceof PawsShutdown))
           for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
         runs.clear();
@@ -6585,6 +6598,9 @@ export class Orchestrator {
               return owner?.linearIdentifier ?? holder;
             },
             waiting: async (reason) => {
+              const now = this.now();
+              if (reason) waitStartedAt ??= now;
+              else await endWait(now);
               const activity = this.checksActivity.get(item.id);
               if (activity) {
                 activity.since = this.now();
@@ -6592,13 +6608,13 @@ export class Orchestrator {
                 else activity.commands.delete(TEST_LANE_ACTIVITY);
               }
               if (reason) input.report(reason);
-              if (input.stepId)
+              if (stepId)
                 await this.store.transaction((q) =>
                   setRunningCloseoutStepDetailSteps(
                     q,
                     item.id,
                     input.head,
-                    input.stepId!,
+                    stepId,
                     reason,
                     this.now(),
                   ),
