@@ -2,14 +2,9 @@ import { expect, test } from "bun:test";
 import { parseRepositoryConfig, resolveRepositorySettings } from "../src/repository-config";
 import { startDashboardFixture } from "./dashboard-fixture";
 
-test("a repository without an agents section has no repository agent limits", () => {
+test("a repository without an agents section has no repository reviewer", () => {
   const file = parseRepositoryConfig("version: 1\nrulecheck: { mode: enforce }");
-  expect(resolveRepositorySettings(file).agents).toEqual({
-    allowedAgents: null,
-    allowedModels: null,
-    maxEffort: null,
-    reviewer: null,
-  });
+  expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
 });
 
 test("repository agent settings GET and PUT return the server's 404 for an admin", async () => {

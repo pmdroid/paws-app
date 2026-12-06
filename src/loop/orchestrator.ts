@@ -242,7 +242,6 @@ import {
 import {
   readMirrorRepositoryConfig,
   resolveRepositorySettings,
-  type RepositoryAgentLimits,
   type RepositoryConfig,
   type RepositoryConfigReader,
 } from "../repository-config";
@@ -1069,7 +1068,6 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-    limits?: RepositoryAgentLimits,
     allowed?: AgentSettings["allowed"],
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
@@ -11038,7 +11036,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
-    const { agents: limits } = resolveRepositorySettings(repository);
+    const { agents: repositoryAgents } = resolveRepositorySettings(repository);
     const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
@@ -11058,12 +11056,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       sources[role] = "workspace";
     };
     const check = (role: ProfileRole, profile: AgentProfile) =>
-      this.options.repositoryProfile?.(q, itemId, role, profile, binding, limits, allowed);
+      this.options.repositoryProfile?.(q, itemId, role, profile, binding, allowed);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
     const requests = {
       implementer: preset ? undefined : repository?.agents?.implementer,
-      reviewer: limits.reviewer,
+      reviewer: repositoryAgents.reviewer,
     };
     if (!problems) {
       for (const role of roles) {
@@ -11113,10 +11111,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
-          if (!keepRepository && profile?.effort && chosen.effort !== profile.effort)
-            thoughts.push(
-              `\`.agents/paws.yaml\` ${role} effort was clamped to ${chosen.effort} for this repository.`,
-            );
           selection.profiles[role] = chosen;
           sources[role] = "repository";
           delete selection.requestedModels?.[role];

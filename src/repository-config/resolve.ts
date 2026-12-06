@@ -1,4 +1,3 @@
-import { profileSchema } from "../config";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
@@ -55,30 +54,14 @@ export function resolveRepositoryVmSettings(
   };
 }
 
-const forEachAgent = <T>(value: T | undefined): Record<string, T> | undefined =>
-  value === undefined
-    ? undefined
-    : Object.fromEntries(profileSchema.shape.agent.options.map((agent) => [agent, value]));
-
 export function resolveRepositorySettings(
   file: RepositoryConfig | undefined,
   stored: { ruleMode?: RuleMode } = {},
 ) {
   const config = file?.error === undefined ? file : undefined;
-  const agents = config?.agents;
   return {
     ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, stored.ruleMode, "shadow"),
     closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
-    agents: {
-      allowedAgents: agents?.allowed ?? null,
-      allowedModels: forEachAgent(agents?.models) ?? null,
-      maxEffort: forEachAgent(agents?.max_effort) ?? null,
-      reviewer: agents?.reviewer ?? null,
-    },
+    agents: { reviewer: config?.agents?.reviewer ?? null },
   };
 }
-
-export type RepositoryAgentLimits = Omit<
-  ReturnType<typeof resolveRepositorySettings>["agents"],
-  "reviewer"
->;
