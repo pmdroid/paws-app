@@ -18,6 +18,8 @@ import {
 } from "../../../db";
 import { parseIssueDetailResponse } from "../contract";
 import { handleStatusRequest } from "../server/handler";
+import recorded from "../../test/recorded-rulecheck.json";
+import { RULECHECK_RESULT_ID } from "../rulecheck-report";
 import { createLiveStatusProvider } from "./provider";
 import { seed as insertRows } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
@@ -223,4 +225,28 @@ describe("rule results in the issue resources", () => {
     const detail = await createLiveStatusProvider(db, { env: {} }).issue("ENG-7");
     expect(detail?.verdicts[0]?.checks[0]?.probeSha256).toBeNull();
   });
+});
+
+test("the issue and its log use only the matching recorded Rulecheck verdict", async () => {
+  const { db, home } = await seed();
+  const provider = createLiveStatusProvider(db, { pawsHome: home, env: {} });
+  const dir = join(home, "runs", "ENG-7");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "closeout-verdict.json");
+  const checkLog = { itemId: "ENG-7", attempt: 1, checkId: RULECHECK_RESULT_ID };
+  const lastChecks = async () =>
+    (await provider.issue("ENG-7"))?.verdicts[0]?.attempts?.at(-1)?.checks;
+  writeFileSync(path, JSON.stringify({ ...recorded, taskId: "ENG-7", base: BASE }));
+  expect((await lastChecks())?.find((check) => check.id === RULECHECK_RESULT_ID)).toBeUndefined();
+  expect(await provider.checkLog(checkLog)).toBeNull();
+
+  writeFileSync(path, JSON.stringify({ ...recorded, taskId: "ENG-7", base: BASE, head: HEAD }));
+  const check = (await lastChecks())?.find((check) => check.id === RULECHECK_RESULT_ID);
+  expect(check).toMatchObject({ state: "failed", detail: "2 findings (enforce)" });
+  expect(check?.stdout).toBeUndefined();
+  const log = await provider.checkLog(checkLog);
+  expect(JSON.parse(log!.stdout).findings.map(({ path }: { path: string }) => path)).toEqual([
+    "test/checks-finish.test.ts",
+    "test/runner-wake.test.ts",
+  ]);
 });

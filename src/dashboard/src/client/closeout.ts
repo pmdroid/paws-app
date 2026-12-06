@@ -1,3 +1,5 @@
+import { RULECHECK_RESULT_ID } from "../rulecheck-report";
+import { renderRecordedRulecheck } from "./rulecheck-result";
 import { journalCaught } from "../journal";
 import type {
   StatusCheck,
@@ -182,7 +184,9 @@ export function renderCloseoutChecks(
               : check.state === "skipped" || check.state === "stopped"
                 ? "stopped"
                 : "queued";
-      const chip = `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(check.id)}</button>`;
+      const name =
+        check.id === RULECHECK_RESULT_ID ? `Rulecheck · ${check.detail ?? ""}` : check.id;
+      const chip = `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(name)}</button>`;
       if (check.state !== "running" && check.state !== "pending") return chip;
       const activity = liveCheckDetails(check, snapshotTime, now);
       return activity
@@ -194,6 +198,14 @@ export function renderCloseoutChecks(
     .filter((check) => isOpen(view, verdict.itemId, attempt.number, check))
     .map((check) => {
       const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
+      if (check.id === RULECHECK_RESULT_ID) {
+        const log = view.logs?.[checkKey(verdict.itemId, attempt.number, check.id)];
+        const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
+        const body = stdout
+          ? renderRecordedRulecheck(stdout)
+          : `<p class="issue-meta" role="status">${log?.status === "error" ? "Could not load Rulecheck findings." : "Loading findings."}</p>`;
+        return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}">${body}</section>`;
+      }
       return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.id)}</strong><span class="issue-meta">${checkMeta(check, check.state !== "running" && check.state !== "pending")}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
     })
     .join("");

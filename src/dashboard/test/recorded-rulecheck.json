@@ -1,0 +1,27 @@
+{
+  "taskId": "ENG-100",
+  "base": "109a4822701f0ec12cb23cdeb02f516cb4b71ada",
+  "head": "0bff29c5426e38490b13ffc1e2e33fef711bf5a7",
+  "rulecheck": {
+    "outcome": "findings",
+    "findings": [
+      {
+        "path": "test/checks-finish.test.ts",
+        "line": 6,
+        "column": 3,
+        "ruleId": "tests/no-fixed-sleep",
+        "remediation": "Wait for a completion signal (a promise, a fake's recorded call, or waitFor from test/wait-for.ts), never a fixed sleep."
+      },
+      {
+        "path": "test/runner-wake.test.ts",
+        "line": 4,
+        "column": 9,
+        "ruleId": "tests/no-fixed-sleep",
+        "remediation": "Wait for a completion signal (a promise, a fake's recorded call, or waitFor from test/wait-for.ts), never a fixed sleep."
+      }
+    ],
+    "version": "0.2.1",
+    "stderrTail": "FAIL [tests/no-fixed-sleep]",
+    "mode": "enforce"
+  }
+}

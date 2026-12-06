@@ -18,8 +18,8 @@ import { journalCaught } from "../journal";
  *   Recommended option and claim are not stored.
  * - No Closeout table. Verdicts are parsed from outbox activity
  *   (`${itemId}:verdict:${head}:${outcome}` and `${itemId}:exhausted`) and
- *   from `github.merge` job payloads. Checks are parsed from the evidence
- *   summary text. `closeout-verdict.json` on disk is not read.
+ *   from `github.merge` job payloads. Rulecheck results come from the latest
+ *   verdict report on disk, matched to the candidate shown on the item page.
  * - No pull-request table. Number and URL come from outbox activity
  *   `${itemId}:pr:${number}`.
  * - No enqueue timestamp on the work item. Merge `enqueuedAt` is the merge
@@ -136,6 +136,7 @@ import { redactCloseoutText } from "../server/artifact";
 import { doingOf } from "./doing";
 import { readOverview } from "./overview";
 import { itemReviews } from "./reviews";
+import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
 import { isRuleStep, skippedRules, withRuleDetail } from "./rules";
 import { mergedTimes, stateTotals, toStateTimes, type StateTotals } from "./state-times";
 import {
@@ -822,7 +823,18 @@ async function readCheckLog(
   const nowMs = (options.now?.() ?? new Date()).getTime();
   // A verdict without recorded attempts is one attempt, as the issue page shows it.
   const verdict = records
-    .flatMap((record) => verdictFor(record, rows, reads.jobs, progress, reads.rounds, nowMs, env))
+    .flatMap((record) =>
+      verdictFor(
+        record,
+        rows,
+        reads.jobs,
+        progress,
+        reads.rounds,
+        nowMs,
+        env,
+        options.pawsHome ?? env.PAWS_HOME,
+      ),
+    )
     .at(0);
   if (!verdict) return null;
   const attempts: Array<Pick<StatusCloseoutAttempt, "number" | "checks">> = verdict.attempts?.length
@@ -1280,7 +1292,16 @@ async function readIssueScope(
         runUrl: ciUrl(record.id, "pull_request", mergePayload.ciWaitHead ?? null),
         since: iso(mergePayload.ciWaitStartedAt ?? mergePayload.mergeWait.at),
       };
-    for (const found of verdictFor(record, rows, jobs, progress, rounds, now.getTime(), env)) {
+    for (const found of verdictFor(
+      record,
+      rows,
+      jobs,
+      progress,
+      rounds,
+      now.getTime(),
+      env,
+      only === undefined ? undefined : (options.pawsHome ?? env.PAWS_HOME),
+    )) {
       const live =
         record.state === "verifying" || record.state === "running"
           ? await withCheckActivity(
@@ -2351,15 +2372,38 @@ function verdictFor(
   rounds: readonly CloseoutRound[],
   nowMs: number,
   env: NodeJS.ProcessEnv,
+  pawsHome?: string,
 ): StatusVerdict[] {
   const live = progressFor(record, progress);
   const base = baseVerdict(record, rows, jobs);
   if (base === null) return [];
-  if (!live) return [base];
+  const report = pawsHome ? readRulecheckReport(pawsHome, record) : undefined;
+  if (!live) return [withRulecheckCheck(base, report)];
   const verdict = withProgress(base, live, nowMs, env);
-  return [
-    { ...verdict, attempts: attemptsFor(record, progress, rounds, live, verdict, nowMs, env) },
-  ];
+  const attempts = attemptsFor(record, progress, rounds, live, verdict, nowMs, env);
+  // An enforcing result can stop before Closeout records any steps for the new head.
+  if (!unfinished(live) && report?.rulecheck.mode === "enforce" && !sameCandidate(base, live)) {
+    const stopped = withRulecheckCheck(base, report);
+    if (stopped !== base)
+      return [
+        {
+          ...stopped,
+          attempts: [
+            ...attempts,
+            {
+              number: attempts.length + 1,
+              decision: stopped.decision,
+              baseSha: stopped.baseSha,
+              headSha: stopped.headSha,
+              policyDigest: stopped.policyDigest ?? null,
+              startedAt: report.recordedAt,
+              checks: stopped.checks,
+            },
+          ],
+        },
+      ];
+  }
+  return [withRulecheckCheck({ ...verdict, attempts }, report)];
 }
 
 function baseVerdict(
