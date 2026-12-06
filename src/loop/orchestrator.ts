@@ -6112,8 +6112,8 @@ export class Orchestrator {
             assertCurrent,
             report: (body) => report(body),
             recordLaneWait: (id, elapsed) => {
-              const key = `${commit}:${id}`;
-              laneWaits.set(key, (laneWaits.get(key) ?? 0) + elapsed);
+              const stepKey = `${commit}:${id}`;
+              laneWaits.set(stepKey, (laneWaits.get(stepKey) ?? 0) + elapsed);
             },
             rulesFirst,
             rulecheckScheduled,
@@ -6205,10 +6205,10 @@ export class Orchestrator {
       item.id,
       () => this.now(),
       this.options.closeoutLogs,
-      (head, id) => {
-        const key = `${head}:${id}`;
-        const elapsed = laneWaits.get(key);
-        laneWaits.delete(key);
+      (stepHead, id) => {
+        const stepKey = `${stepHead}:${id}`;
+        const elapsed = laneWaits.get(stepKey);
+        laneWaits.delete(stepKey);
         return elapsed;
       },
     );
