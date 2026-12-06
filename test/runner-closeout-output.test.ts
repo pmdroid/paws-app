@@ -136,9 +136,9 @@ test("the checks command journals growing output at 15-second intervals", async 
     });
     const first = await Promise.race([
       loud.promise,
-      run.then(({ run }) => {
+      run.then(({ run: result }) => {
         throw new Error(
-          `Checks finished before spawning: ${run.errorMessage ?? run.closeoutReport}`,
+          `Checks finished before spawning: ${result.errorMessage ?? result.closeoutReport}`,
         );
       }),
     ]);
