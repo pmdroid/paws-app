@@ -1367,12 +1367,8 @@ function runtimeCountLabel(runtimes: readonly RunnerRuntime[]): string {
   return [`${installed} installed`, failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }
 
-const MAX_RUNNER_PACKAGES = 200;
-const RUNNER_PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{0,99}$/;
-
 type RunnerPackages = {
   runnerId: string;
-  packages: string[];
   requested: { name: string; repositories: string[] }[];
   states: {
     name: string;
@@ -1389,15 +1385,11 @@ function runnerPackagesPath(runnerId: string): string {
   return `/api/settings/runner-packages?runner=${encodeURIComponent(runnerId)}`;
 }
 
-function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string {
+function runnerPackagesMarkup(list: RunnerPackageListing): string {
   if ("error" in list) return `<p role="status">${esc(list.error)}</p>`;
-  const disabled = busy ? " disabled" : "";
-  const full = list.packages.length >= MAX_RUNNER_PACKAGES;
-  const addDisabled = busy || full ? " disabled" : "";
-  const inputId = `runner-package-${esc(list.runnerId)}`;
   const states = new Map(list.states.map((state) => [state.name, state]));
-  const rows = list.packages
-    .map((name) => {
+  const rows = list.requested
+    .map(({ name, repositories }) => {
       const state = states.get(name);
       const status =
         state?.state === "installed"
@@ -1409,15 +1401,8 @@ function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string
               ? `Failed: ${state.error}`
               : "Failed"
             : "Waiting";
-      return `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(status)}</p></div><button class="btn shrink-0" type="button" aria-label="Remove ${esc(name)}" data-package-remove="${esc(name)}"${disabled}>Remove</button></li>`;
+      return `<li class="min-w-0 wrap-anywhere border-b border-border py-2"><p><strong>${esc(name)}</strong></p><p class="text-muted-foreground">${esc(status)} · ${esc(repositories.join(", "))}</p></li>`;
     })
-    .join("");
-  const requested = list.requested
-    .filter(({ name }) => !list.packages.includes(name))
-    .map(
-      ({ name, repositories }) =>
-        `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(repositories.join(", "))}</p></div><button class="btn shrink-0" type="button" aria-label="Add ${esc(name)}" data-package-request="${esc(name)}"${addDisabled}>Add</button></li>`,
-    )
     .join("");
   const errors = list.errors
     .map(
@@ -1425,14 +1410,8 @@ function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string
         `<p class="muted wrap-anywhere">${esc(repository)} · ${esc(error)}</p>`,
     )
     .join("");
-  return `${rows ? `<ul aria-label="Configured packages" role="list">${rows}</ul>` : '<p class="muted">No packages configured.</p>'}
-    <form class="flex min-w-0 flex-col gap-1" data-runner-packages>
-      <label for="${inputId}">Package name</label>
-      <div class="flex min-w-0 items-center gap-2"><input class="min-w-0 max-w-sm flex-1" id="${inputId}" name="package" data-focus="${inputId}" autocapitalize="off" spellcheck="false" required${addDisabled}><button class="btn shrink-0" type="submit"${addDisabled}>Add package</button></div>
-    </form>
-    ${full ? `<p class="muted">This runner has the maximum of ${MAX_RUNNER_PACKAGES} packages.</p>` : ""}
-    <p class="muted">Packages stay installed after you remove them from this list.</p>
-    ${requested ? `<div class="min-w-0"><h4>Requested by repositories</h4><ul role="list">${requested}</ul></div>` : ""}
+  return `<p class="text-muted-foreground">Installed from <code>vm.packages</code> in <code>.agents/paws.yaml</code> of the repositories this runner worked on in the last 30 days.</p>
+    ${rows ? `<ul role="list">${rows}</ul>` : '<p class="text-muted-foreground">No repository asks for packages.</p>'}
     ${errors}`;
 }
 
@@ -1514,8 +1493,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const packages =
-    manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages, view.busy) : "";
+  const packages = manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages) : "";
   const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
     revoked
       ? ""
@@ -1544,7 +1522,7 @@ export function runnerDetailMarkup(
     skills && runtimes
       ? `<div class="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">${skills}${runtimes}</div>`
       : skills + runtimes
-  }${packages ? block("packages", "System packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
+  }${packages ? block("packages", "Packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""
@@ -2093,53 +2071,6 @@ export function createRunners() {
     pendingFocus = key;
   }
   function bind() {
-    const packageForm = root!.querySelector<HTMLFormElement>("form[data-runner-packages]");
-    const packageInput = packageForm?.querySelector<HTMLInputElement>("input");
-    const listing = packageListing;
-    if (packageForm && packageInput && listing?.runnerId === selected && "packages" in listing) {
-      const save = (packages: string[], clearInput: boolean) => {
-        if (packages.length > MAX_RUNNER_PACKAGES) return;
-        void change(async () => {
-          packageListing = await api<RunnerPackages>(
-            runnerPackagesPath(listing.runnerId),
-            { packages },
-            undefined,
-            "PUT",
-          );
-          if (selected !== listing.runnerId) return;
-          const input = root!.querySelector<HTMLInputElement>("form[data-runner-packages] input");
-          if (input) {
-            if (clearInput) input.value = "";
-            refocus(input.id);
-          }
-          feedback = "System packages saved.";
-        });
-      };
-      packageInput.addEventListener("input", () => packageInput.setCustomValidity(""));
-      packageForm.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const name = packageInput.value.trim();
-        const message = !RUNNER_PACKAGE_NAME.test(name)
-          ? "Use 1–100 lowercase letters, digits, +, . or -. Start with a letter or digit."
-          : listing.packages.includes(name)
-            ? "This package is already on the list."
-            : "";
-        packageInput.setCustomValidity(message);
-        if (packageInput.reportValidity()) save([...listing.packages, name], true);
-      });
-      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-request]"))
-        button.addEventListener("click", () => {
-          const name = button.dataset.packageRequest!;
-          if (RUNNER_PACKAGE_NAME.test(name)) save([...listing.packages, name], false);
-        });
-      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-remove]"))
-        button.addEventListener("click", () => {
-          save(
-            listing.packages.filter((name) => name !== button.dataset.packageRemove),
-            false,
-          );
-        });
-    }
     const updatesForm = root!.querySelector<HTMLFormElement>("[data-agent-updates]");
     updatesForm?.addEventListener("change", () => {
       if (!agentUpdates || busy) return;
