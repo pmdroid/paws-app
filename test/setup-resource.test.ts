@@ -3,7 +3,6 @@ import { parseSetupResponse, SETUP_API_PATH } from "../src/dashboard";
 import {
   createAgentAccount,
   insertIssueVmGrantSteps,
-  saveIssueVmSpendSettingsSteps,
   saveVmHostSteps,
   type IssueVmProvider,
 } from "../src/db";
@@ -12,7 +11,7 @@ import { seed, seedCredential } from "./pglite-fixtures";
 import { seedSettings } from "./saved-settings";
 
 let f: DashboardFixture;
-let providers: IssueVmProvider[] = ["host", "boat"];
+let providers: IssueVmProvider[] = ["host"];
 beforeAll(async () => {
   f = await startDashboardFixture({ issueVmProviders: () => providers });
 });
@@ -88,16 +87,6 @@ test("setup facts use configured providers and the viewer's VM allowance", async
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 
   providers = ["boat"];
-  expect((await readSetup(f.cookie)).issueVms).toBe(false);
-  await f.db.run((q) =>
-    saveIssueVmSpendSettingsSteps(q, {
-      workspaceId: "workspace",
-      changes: { boatHourlyUsd: 0.1 },
-      defaultLimitUsd: 50,
-      updatedBy: "admin",
-      now,
-    }),
-  );
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 });
 

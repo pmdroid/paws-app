@@ -1169,14 +1169,6 @@ export interface OverviewResponse {
   linearWebhook: StatusLinearWebhook | null;
   pushOutages: StatusPushOutage[];
   mergeQueueCount: number;
-  setup: OverviewSetup;
-}
-
-export interface OverviewSetup {
-  github: boolean;
-  runner: boolean;
-  agent: boolean;
-  delegated: boolean;
 }
 
 export type OverviewParseResult =
@@ -1203,22 +1195,11 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
         linearWebhook: nullable("linearWebhook", readLinearWebhook),
         pushOutages: list("pushOutages", readPushOutage),
         mergeQueueCount: count(body, "mergeQueueCount", path),
-        setup: readOverviewSetup(body.setup, `${path}.setup`),
       };
     },
     "contract.parseOverviewResponse",
     "Invalid overview",
   );
-}
-
-function readOverviewSetup(input: unknown, path: string): OverviewSetup {
-  const body = object(input, path);
-  return {
-    github: boolean(body, "github", path),
-    runner: boolean(body, "runner", path),
-    agent: boolean(body, "agent", path),
-    delegated: boolean(body, "delegated", path),
-  };
 }
 
 function readListItem(input: unknown, path: string): IssueListItem {

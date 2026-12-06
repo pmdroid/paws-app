@@ -11,7 +11,7 @@ import {
   type NewIssueVm,
   type Q,
 } from "../db";
-import { issueVmSpendLimitSteps, priced } from "./spend";
+import { issueVmHourlyUsd } from "./resources";
 
 export function* recordIssueVmSteps(q: Q, input: NewIssueVm) {
   return yield* insertIssueVmSteps(q, input);
@@ -32,8 +32,7 @@ export function* followIssueVmSpendSteps(q: Q, id: string, state: IssueVmState, 
 function* openAwakeSteps(q: Q, id: string, now: number) {
   const vm = yield* issueVmByIdSteps(q, id);
   if (vm === null) return;
-  const limit = yield* issueVmSpendLimitSteps(q, vm.workspaceId);
-  const hourlyUsd = priced(vm.provider) ? limit.prices[vm.provider] : null;
+  const hourlyUsd = issueVmHourlyUsd(vm);
   yield* openIssueVmAwakeSteps(q, { issueVmId: id, hourlyUsd, now });
 }
 

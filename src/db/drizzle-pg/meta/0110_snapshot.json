@@ -1,5 +1,5 @@
 {
-  "id": "b79f2307-be46-4f28-b4bb-54809d526bc3",
+  "id": "862ac6b7-87f8-4490-955b-2fcefbe95134",
   "prevId": "40ee41c0-5885-4239-a47c-38966c4f74a3",
   "version": "7",
   "dialect": "postgresql",
@@ -15626,7 +15626,7 @@
       "checkConstraints": {
         "runner_setup_hold_check_1": {
           "name": "runner_setup_hold_check_1",
-          "value": "reason IN ('no-runner','agent-not-signed-in','no-agent-account')"
+          "value": "reason IN ('no-runner','agent-not-signed-in')"
         }
       },
       "isRLSEnabled": false
@@ -21074,6 +21074,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provisioned_size": {
+          "name": "provisioned_size",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "provider_vm_id": {
           "name": "provider_vm_id",
           "type": "text",
@@ -21476,24 +21482,6 @@
           "type": "double precision",
           "primaryKey": false,
           "notNull": true
-        },
-        "exe_dev_hourly_usd": {
-          "name": "exe_dev_hourly_usd",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "boat_hourly_usd": {
-          "name": "boat_hourly_usd",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "instabox_hourly_usd": {
-          "name": "instabox_hourly_usd",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
         },
         "boat_snapshot": {
           "name": "boat_snapshot",

@@ -13,7 +13,6 @@ import type {
   BootstrapClock,
   ExeDev,
   ExeDevBootstrap,
-  ExeDevVmSize,
   InstaBox,
   ProviderVm,
 } from "../provisioning";
@@ -33,7 +32,6 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 export type CloudIssueVmDriverOptions = {
   store: Db;
   exeDev: ExeDev;
-  exeDevSize: () => ExeDevVmSize;
   boat: BoatProvider;
   instaBox: Omit<InstaBox, "listVms" | "listSizes">;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
@@ -143,7 +141,6 @@ export function createCloudIssueVmDrivers(
         "exe-dev",
         createExeDevIssueVms({
           exeDev: options.exeDev,
-          size: options.exeDevSize,
           ...vms("exe-dev"),
         }),
         shared("exe-dev", (name) => options.exeDev.getVm(name)),

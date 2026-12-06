@@ -1497,7 +1497,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
-    exeDevSize: () => vmSizeFor(memberVmSettings(), "exe-dev"),
     boat: memberVmBoat,
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
@@ -2395,7 +2394,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
-                  exeDevSize: vmSizeFor(memberVmSettings(), "exe-dev"),
                   now,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });

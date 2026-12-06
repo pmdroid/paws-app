@@ -21,19 +21,16 @@ import {
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { vmHostFits } from "../vm-hosts";
-import type { ExeDevVmSize } from "../provisioning";
 import type { RepositoryVm } from "../repository-config";
 import {
-  boatIssueVmFits,
+  ISSUE_VM_CATALOG,
   DEFAULT_ISSUE_VM,
   IssueVmTooLargeError,
-  largestBoatSize,
   largestIssueVmSize,
-  fits,
+  smallestIssueVmSize,
   resolveIssueVm,
 } from "./resources";
 import { issueVmAdmissionSteps, issueVmAllowanceSteps, type IssueVmAdmission } from "./admission";
-import { issueVmSpendLimitSteps, priced } from "./spend";
 import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
@@ -60,7 +57,6 @@ type IssueVmDispatchInput = {
   itemId: string;
   memberUserId: string;
   providers: readonly IssueVmProvider[];
-  exeDevSize?: ExeDevVmSize;
   now: number;
   repository?: { name: string; read: () => RepositoryVm | undefined } | null;
   /** When false, probes whether an issue VM is available without creating or waking one. */
@@ -96,12 +92,7 @@ function* configuredProvidersSteps(
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
-  const enabledCloudProviders = providers.filter(priced);
-  const prices =
-    enabledCloudProviders.length > 0
-      ? (yield* issueVmSpendLimitSteps(q, workspaceId)).prices
-      : null;
-  const cloudProviders = enabledCloudProviders.filter((provider) => prices?.[provider] != null);
+  const cloudProviders = providers.filter((provider) => provider in ISSUE_VM_CATALOG.sizes);
   return { configuredHosts, cloudProviders };
 }
 
@@ -134,16 +125,11 @@ function* chosenProviderSteps(
     vmHostFits(machine, machine.host, spec, []),
   );
   const exeDev = cloudProviders.includes("exe-dev");
-  const size = input.exeDevSize;
-  const exeDevSize = [
-    size?.cpu ?? spec.vcpus,
-    size?.memoryGb ?? spec.memoryGb,
-    size?.diskGb,
-  ] as const;
-  const exeDevFits = exeDev && fits(exeDevSize, spec);
+  const { "exe-dev": exeDevSizes, boat: boatSizes } = ISSUE_VM_CATALOG.sizes;
+  const exeDevFits = exeDev && smallestIssueVmSize(exeDevSizes, spec) !== undefined;
   const boat = cloudProviders.includes("boat");
   const instabox = cloudProviders.includes("instabox");
-  const boatFits = boat && boatIssueVmFits(spec);
+  const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
   const { workspaceId, now } = input;
   const write = input.create !== false;
   if (write && repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
@@ -160,12 +146,12 @@ function* chosenProviderSteps(
     const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
       const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
       const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
-      return [cpu, Math.min(128, Math.max(0, memory)), 500] as const;
+      return { vcpus: cpu, memoryGb: Math.min(128, Math.max(0, memory)), diskGb: 500 };
     });
     const largest = largestIssueVmSize([
       ...sizes,
-      ...(exeDev ? [exeDevSize] : []),
-      ...(boat ? [largestBoatSize] : []),
+      ...(exeDev ? exeDevSizes : []),
+      ...(boat ? boatSizes : []),
     ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);

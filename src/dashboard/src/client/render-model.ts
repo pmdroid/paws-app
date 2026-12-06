@@ -7,6 +7,7 @@ import type {
   OverviewResponse,
   QuestionDetailResponse,
   QuestionListResponse,
+  SetupResponse,
 } from "../contract";
 import type { CloseoutView } from "./closeout";
 import type { MediaInfo } from "./evidence";
@@ -20,6 +21,7 @@ export interface RenderModel {
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;
+  setup?: SetupResponse | null;
   overviewSelection?: string;
   alerts?: readonly HealthAlert[];
   mergeQueue?: MergeQueueResponse | null;

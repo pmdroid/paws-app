@@ -455,16 +455,10 @@ describe("overview resource", () => {
     expect(all.issues.find((issue) => issue.id === "OTHER-3")?.pr?.number).toBe(4);
   });
 
-  test("setup reads which first-run steps are done", async () => {
+  test("overview omits setup facts even when workspace setup is complete", async () => {
     const db = await database();
     const read = () =>
       createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} }).overview();
-    expect((await read()).setup).toEqual({
-      github: false,
-      runner: false,
-      agent: false,
-      delegated: false,
-    });
     await withoutForeignKeys(db);
     const runner = { workspaceId: "ws", ownerUserId: "owner", status: "active", createdAt: 0 };
     await seed(
@@ -484,12 +478,6 @@ describe("overview resource", () => {
         ]),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: "old", agent: "claude" }),
     );
-    expect((await read()).setup).toEqual({
-      github: true,
-      runner: true,
-      agent: false,
-      delegated: false,
-    });
     await seed(
       db,
       (q) =>
@@ -523,21 +511,16 @@ describe("overview resource", () => {
       clears: ["auth"],
     });
     await insertQueuedItem(db, { id: "ENG-1", title: "First", sessionKey: "s1", now: NOW });
-    expect((await read()).setup).toEqual({
-      github: true,
-      runner: true,
-      agent: true,
-      delegated: true,
-    });
+    expect(await read()).not.toHaveProperty("setup");
   });
 
-  test("the parser rejects an overview without setup", async () => {
+  test("the parser accepts an overview without setup", async () => {
     const db = await database();
     const body = JSON.parse(
       JSON.stringify(await createLiveStatusProvider(db, { env: {} }).overview()),
     );
     expect(parseOverviewResponse(body).ok).toBe(true);
     delete body.setup;
-    expect(parseOverviewResponse(body).ok).toBe(false);
+    expect(parseOverviewResponse(body).ok).toBe(true);
   });
 });
