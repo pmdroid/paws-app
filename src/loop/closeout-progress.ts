@@ -2,6 +2,7 @@ import type { CloseoutProgress } from "../closeout-spec";
 import { moveCloseoutOutput, removeEvidenceFile, type EvidenceStorage } from "../evidence";
 import { journalCaught } from "../journal";
 import {
+  addCloseoutStepLaneWaitSteps,
   appendCloseoutOutputSteps,
   closeoutProgressId,
   finishedStepOutputSteps,
@@ -18,6 +19,7 @@ export function createDbCloseoutProgress(
   itemId: string,
   now: () => number = Date.now,
   logs?: EvidenceStorage,
+  takeLaneWait?: (head: string, id: string) => number | undefined,
 ): CloseoutProgress {
   return {
     begin: (identity) =>
@@ -34,14 +36,18 @@ export function createDbCloseoutProgress(
         });
       }),
     step: async (identity, step) => {
-      const dropped = await store.transaction((q) =>
-        upsertCloseoutStepSteps(q, itemId, identity, step, now()),
-      );
+      const laneWait =
+        step.finishedAt === null ? undefined : takeLaneWait?.(identity.head, step.id);
+      const id = closeoutProgressId(itemId, identity);
+      const dropped = await store.transaction(function* (q) {
+        const output = yield* upsertCloseoutStepSteps(q, itemId, identity, step, now());
+        if (laneWait !== undefined) yield* addCloseoutStepLaneWaitSteps(q, id, step.id, laneWait);
+        return output;
+      });
       if (!logs) return;
       try {
         if (dropped !== null) await removeEvidenceFile(store, logs, dropped);
         if (step.state === "pending" || step.state === "running") return;
-        const id = closeoutProgressId(itemId, identity);
         const row = await store.run((q) => finishedStepOutputSteps(q, id, step.id));
         if (row !== null) await moveCloseoutOutput(store, logs, row, now());
       } catch (error) {

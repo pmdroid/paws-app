@@ -166,6 +166,7 @@ describePglite((open) => {
           durationMs: 40,
           tokens: 7,
           failOn: null,
+          laneWaitMs: null,
           preExisting: null,
           stdout: "one two",
           stderr: "err",

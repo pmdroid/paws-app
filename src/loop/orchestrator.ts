@@ -6077,6 +6077,7 @@ export class Orchestrator {
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     const runnerChecks = new Map<string, Promise<string | undefined>>();
+    const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
@@ -6110,6 +6111,10 @@ export class Orchestrator {
             policy,
             assertCurrent,
             report: (body) => report(body),
+            recordLaneWait: (id, elapsed) => {
+              const stepKey = `${commit}:${id}`;
+              laneWaits.set(stepKey, (laneWaits.get(stepKey) ?? 0) + elapsed);
+            },
             rulesFirst,
             rulecheckScheduled,
             rulecheckMode,
@@ -6200,6 +6205,12 @@ export class Orchestrator {
       item.id,
       () => this.now(),
       this.options.closeoutLogs,
+      (stepHead, id) => {
+        const stepKey = `${stepHead}:${id}`;
+        const elapsed = laneWaits.get(stepKey);
+        laneWaits.delete(stepKey);
+        return elapsed;
+      },
     );
     const publishing = this.closeoutEvidence()?.objects?.()
       ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
@@ -6345,6 +6356,7 @@ export class Orchestrator {
       policy: GitCommitPolicy | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
+      recordLaneWait: (id: string, elapsed: number) => void;
       /** Checks Closeout took from CI, which the runner leaves alone. */
       fromCi?: readonly string[];
       carried?: readonly string[];
@@ -6505,6 +6517,7 @@ export class Orchestrator {
       stepId: string | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
+      recordLaneWait: (id: string, elapsed: number) => void;
     },
     skipped: readonly string[],
     signal: AbortSignal | undefined,
@@ -6518,6 +6531,16 @@ export class Orchestrator {
     const tests = new Set<string>();
     let changed: readonly string[] | undefined;
     let waitedOn: string | null | undefined;
+    const stepId = input.stepId;
+    const waitingTests = new Map<string, number>();
+    const endWait = (now: number, ids: Iterable<string> = waitingTests.keys()) => {
+      for (const id of ids) {
+        const startedAt = waitingTests.get(id);
+        if (startedAt === undefined) continue;
+        input.recordLaneWait(id, Math.max(0, now - startedAt));
+        waitingTests.delete(id);
+      }
+    };
     const need = { cpus: 0, memoryGb: 0 };
     const testIds = async () => {
       const { repo } = await this.itemHead(item);
@@ -6542,11 +6565,13 @@ export class Orchestrator {
     const lane = {
       failed: undefined as unknown,
       finished: async (id: string) => {
+        endWait(this.now(), [id]);
         if (!tests.delete(id) || tests.size > 0) return;
         for (const runId of runs) await releaseTestPermit(this.store, runId, this.now(), true);
         runs.clear();
       },
       release: async () => {
+        endWait(this.now());
         if (!(signal?.reason instanceof PawsShutdown))
           for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
         runs.clear();
@@ -6585,6 +6610,10 @@ export class Orchestrator {
               return owner?.linearIdentifier ?? holder;
             },
             waiting: async (reason) => {
+              const now = this.now();
+              if (reason) {
+                for (const id of tests) waitingTests.set(id, waitingTests.get(id) ?? now);
+              } else endWait(now);
               const activity = this.checksActivity.get(item.id);
               if (activity) {
                 activity.since = this.now();
@@ -6592,13 +6621,13 @@ export class Orchestrator {
                 else activity.commands.delete(TEST_LANE_ACTIVITY);
               }
               if (reason) input.report(reason);
-              if (input.stepId)
+              if (stepId)
                 await this.store.transaction((q) =>
                   setRunningCloseoutStepDetailSteps(
                     q,
                     item.id,
                     input.head,
-                    input.stepId!,
+                    stepId,
                     reason,
                     this.now(),
                   ),

@@ -63,6 +63,7 @@ export const closeoutStep = pgTable(
     findings: text(),
     ordinal: bigint({ mode: "number" }).notNull(),
     durationMs: bigint("duration_ms", { mode: "number" }),
+    laneWaitMs: integer("lane_wait_ms"),
     tokens: bigint({ mode: "number" }),
     reviewFailOn: text("review_fail_on"),
     reviewPreExisting: text("review_pre_existing"),
