@@ -326,6 +326,181 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
         })
       ).status,
     ).toBe(400);
+
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values({
+          ...turn,
+          id: "included-only",
+          commandId: "included-only",
+          itemId: otherProjectItemId,
+          linearProjectId: "included-only",
+          billing: "included",
+        }),
+      (q) =>
+        q.orm.insert(q.t.infraCost).values({
+          ...infra,
+          itemId: otherProjectItemId,
+          linearProjectId: "included-only",
+          ownerUserId: "admin",
+        }),
+    );
+    for (const billing of ["all", "paid"]) {
+      const response = await request(
+        `group=project&project=included-only&billing=${billing}`,
+        cookie,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            key: "included-only",
+            scope: "project",
+            runner: { micros: 500, seconds: 10 },
+          }),
+        ]),
+      });
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("costs filter agent usage to paid billing on request", async () => {
+  const fixture = await startDashboardFixture();
+  try {
+    const { db, adminCookie, origin } = fixture;
+    const turn = { workspaceId: "workspace", agent: "codex", reported: true, observedAt };
+    const rows = [
+      ["included", 1n],
+      ["extra_usage", 10n],
+      ["pay_per_use", 100n],
+      [null, 1000n],
+    ] as const;
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values(
+          rows.map(([billing, costMicros], index) => ({
+            ...turn,
+            id: `turn-${index}`,
+            commandId: `turn-${index}`,
+            billing,
+            currency: "USD",
+            costMicros,
+            inputTokens: Number(costMicros),
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.runner).values({
+          id: "runner",
+          name: "Runner",
+          workspaceId: "workspace",
+          ownerUserId: "admin",
+          status: "active",
+          createdAt: 0,
+        }),
+      (q) => q.orm.insert(q.t.infraCostDay).values({ day }),
+      (q) =>
+        q.orm.insert(q.t.infraCost).values({
+          day,
+          sourceId: "runner",
+          kind: "runner",
+          seconds: 10n,
+          amountMicros: 500n,
+        }),
+    );
+    const request = (query: string) =>
+      fetch(`${origin}/api/costs?from=${day}&to=${day}&group=kind${query}`, {
+        headers: { cookie: adminCookie },
+      });
+    type Totals = {
+      billing: string;
+      total: {
+        agent: { inputTokens: number; turns: number; costs: Record<string, unknown>[] };
+        runner: { micros: number };
+      };
+    };
+    const read = async (query: string) => (await (await request(query)).json()) as Totals;
+
+    const all = await read("");
+    expect(all.billing).toBe("all");
+    expect(all.total.agent).toMatchObject({ inputTokens: 1111, turns: 4 });
+    expect(all.total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 1111,
+        estimatedMicros: 0,
+        paidMicros: 110,
+        includedMicros: 1,
+        unknownMicros: 1000,
+      },
+    ]);
+    expect(await read("&billing=all")).toEqual(all);
+
+    const paid = await read("&billing=paid");
+    expect(paid.billing).toBe("paid");
+    expect(paid.total.agent).toMatchObject({ inputTokens: 110, turns: 2 });
+    expect(paid.total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 110,
+        estimatedMicros: 0,
+        paidMicros: 110,
+        includedMicros: 0,
+        unknownMicros: 0,
+      },
+    ]);
+    expect(paid.total.runner).toEqual(all.total.runner);
+    expect(paid.total.runner.micros).toBe(500);
+
+    expect((await request("&billing=foo")).status).toBe(400);
+    expect((await request("&billing=paid&billing=all")).status).toBe(400);
+
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.modelPrice).values({
+          workspaceId: turn.workspaceId,
+          agent: turn.agent,
+          model: "fractional",
+          inputMicros: 600_000,
+          cachedReadMicros: 0,
+          outputMicros: 0,
+        }),
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values(
+          (["included", "pay_per_use"] as const).map((billing) => ({
+            ...turn,
+            id: billing,
+            commandId: billing,
+            model: "fractional",
+            inputTokens: 1,
+            billing,
+          })),
+        ),
+    );
+    expect((await read("&billing=all")).total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 1112,
+        estimatedMicros: 1,
+        paidMicros: 111,
+        includedMicros: 1,
+        unknownMicros: 1000,
+      },
+    ]);
+    expect((await read("&billing=paid")).total.agent.costs).toEqual([
+      {
+        currency: "USD",
+        micros: 111,
+        estimatedMicros: 1,
+        paidMicros: 111,
+        includedMicros: 0,
+        unknownMicros: 0,
+      },
+    ]);
   } finally {
     await fixture.close();
   }

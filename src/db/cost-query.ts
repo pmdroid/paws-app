@@ -25,6 +25,7 @@ export const COST_FILTERS = [
   "kind",
 ] as const;
 export const COST_KINDS = ["agent", "runner", "vm", "unused runner time"] as const;
+export const COST_BILLING = ["all", "paid"] as const;
 
 type Group = (typeof COST_GROUPS)[number];
 export type CostQuery = {
@@ -36,6 +37,8 @@ export type CostQuery = {
   itemIds?: readonly string[];
   projects?: string[];
   excludeSystem?: boolean;
+  /** `paid` keeps only agent usage billed per use; infra costs ignore it. Default `all`. */
+  billing?: (typeof COST_BILLING)[number];
 };
 
 export type CostDimensions = Record<Group, SQLWrapper>;

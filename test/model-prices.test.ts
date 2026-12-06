@@ -133,9 +133,10 @@ test("workspace admins price seen models and cost reads reprice historical turns
     }
     expect(await (await request()).json()).toEqual({ prices: [claudeRate, rate], seenModels });
 
+    const split = { paidMicros: 0, includedMicros: 0 };
     const amounts = [
-      { currency: "EUR", micros: 9, estimatedMicros: 0 },
-      { currency: "USD", micros: 73, estimatedMicros: 66 },
+      { currency: "EUR", micros: 9, estimatedMicros: 0, ...split, unknownMicros: 9 },
+      { currency: "USD", micros: 73, estimatedMicros: 66, ...split, unknownMicros: 73 },
     ];
     for (const [group, key] of [
       ["member", "member"],
