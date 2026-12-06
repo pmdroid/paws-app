@@ -110,9 +110,10 @@ export async function runRulecheck(input: {
       if (!/^100(644|755) blob /.test(proposed) || proposed === baseline) return false;
       const fork = (await run(repo, ["merge-base", base, head])).trim();
       if (proposed === (await baselineAt(fork))) return false;
-      const content = await run(repo, ["cat-file", "blob", `${head}:${BASELINE_PATH}`]);
-      JSON.parse(content);
-      await writeFile(file, content);
+      const content = await git(repo, ["cat-file", "blob", `${head}:${BASELINE_PATH}`], env);
+      if (!content.ok) return false;
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content.stdout));
+      await writeFile(file, content.stdout);
       return true;
     };
     const scanned = await inWorktree(repo, head, run, async (worktree) => {
