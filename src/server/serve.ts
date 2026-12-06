@@ -683,7 +683,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
-      const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      const unsafe =
+        path !== RUNNER_PACKAGES_SETTINGS_PATH &&
+        !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
         (privileged && !isWorkspaceAdmin(access.principal.role)) ||
         (unsafe &&
@@ -1230,18 +1232,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
     return (await handleRunnerPackagesSettingsRequest(request, {
       store,
-      csrfToken,
       workspaceId,
       readVm: secrets.agentSettings.readRepositoryVm,
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
+      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

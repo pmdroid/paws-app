@@ -911,7 +911,7 @@ export function createRunnerWork(options: {
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (packageStates) yield* recordRunnerPackageStatesSteps(q, runnerId, packageStates, at);
-        const packageRequest = yield* runnerPackageRequestSteps(q, runnerId, at);
+        const packageRepositories = yield* runnerPackageRequestSteps(q, runnerId, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1006,23 +1006,20 @@ export function createRunnerWork(options: {
           ...(concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
-          packageRequest,
+          packageRepositories,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
       if (woke) emitJobReady(store);
-      const { packageRequest, ...heartbeat } = reply;
-      if (!packageRequest) return heartbeat;
-      const { packages: adminPackages, repositories: recentRepositories } = packageRequest;
+      const { packageRepositories, ...heartbeat } = reply;
+      if (packageRepositories === undefined) return heartbeat;
       const readVm = options.readRepositoryVm;
-      if (!readVm) return adminPackages ? { ...heartbeat, packages: adminPackages } : heartbeat;
-      const deadline = recentRepositories.length
-        ? delay(1_000, undefined, { ref: false })
-        : undefined;
+      if (!readVm || packageRepositories.length === 0) return { ...heartbeat, packages: [] };
+      const deadline = delay(1_000, undefined, { ref: false });
       const repositoryPackages = await Promise.all(
-        recentRepositories.map(async (repository) => {
+        packageRepositories.map(async (repository) => {
           try {
-            const vm = await Promise.race([repositoryVm(readVm, repository), deadline!]);
+            const vm = await Promise.race([repositoryVm(readVm, repository), deadline]);
             return vm && !vm.error ? vm.packages : [];
           } catch (error) {
             journalCaught(error, "control.heartbeat.readRepositoryVm", null);
@@ -1030,7 +1027,7 @@ export function createRunnerWork(options: {
           }
         }),
       );
-      const packages = [...new Set([...(adminPackages ?? []), ...repositoryPackages.flat()])];
+      const packages = [...new Set(repositoryPackages.flat())];
       return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
     },
     /** The registered bundle a runner may download: only the current pin of a skill that is not removed. */
