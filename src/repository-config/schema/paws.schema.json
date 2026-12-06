@@ -36,7 +36,6 @@
         "max_effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
       }
     },
-    "rules": { "$ref": "#/$defs/rulecheck" },
     "rulecheck": { "$ref": "#/$defs/rulecheck" },
     "probes": {
       "type": "array",

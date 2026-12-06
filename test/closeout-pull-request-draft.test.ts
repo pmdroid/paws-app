@@ -200,7 +200,7 @@ test("a new title probes the rules again instead of reusing the result for the o
     root,
     [command("unit", ["true"])],
     [
-      "rules:",
+      "probes:",
       "  - id: pr-title",
       "    summary: The title starts with a type.",
       "    probe: .agents/probes/title.ts",
@@ -274,12 +274,14 @@ function initRepo(): string {
   return root;
 }
 
-function writePolicy(root: string, items: string[], rules: string[] = []): void {
+function writePolicy(root: string, items: string[], probes: string[] = []): void {
   mkdirSync(join(root, ".agents"), { recursive: true });
   writeFileSync(
     join(root, ".agents", "closeout.yaml"),
-    ['specVersion: "0.1"', "items:", ...items, ...rules, ""].join("\n"),
+    ['specVersion: "0.1"', "items:", ...items, ""].join("\n"),
   );
+  if (probes.length > 0)
+    writeFileSync(join(root, ".agents", "paws.yaml"), ["version: 1", ...probes].join("\n"));
 }
 
 function command(id: string, exec: string[]): string {

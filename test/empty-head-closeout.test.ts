@@ -53,7 +53,11 @@ async function scenario(commits: boolean) {
   await mkdir(path.join(seed, ".agents"), { recursive: true });
   await writeFile(
     path.join(seed, ".agents", "closeout.yaml"),
-    'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\nrules:\n  - id: contract\n    summary: No removed route.\n    probe: .agents/probe.ts\n    failOn: P1\n    onFail: approve\n',
+    'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n',
+  );
+  await writeFile(
+    path.join(seed, ".agents", "paws.yaml"),
+    "version: 1\nprobes:\n  - id: contract\n    summary: No removed route.\n    probe: .agents/probe.ts\n    failOn: P1\n    onFail: approve\n",
   );
   await writeFile(path.join(seed, ".agents", "probe.ts"), "process.exit(0);\n");
   await exec("git", ["-C", seed, "add", "."]);

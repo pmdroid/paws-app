@@ -28,16 +28,18 @@ if (!existsSync(${JSON.stringify(repaired)})) {
   process.exit(2);
 }
 `,
-  },
-  policy: `specVersion: "0.1"
-items:
-  - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
-rules:
+    ".agents/paws.yaml": `version: 1
+probes:
   - id: rules
     summary: Run Rulecheck
     probe: .agents/probes/rules.ts
     failOn: P1
     onFail: approve
+`,
+  },
+  policy: `specVersion: "0.1"
+items:
+  - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
 `,
   agent: ({ purpose, worktree }) =>
     purpose === "implement"

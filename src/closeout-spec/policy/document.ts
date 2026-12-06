@@ -1,4 +1,5 @@
 import { journalCaught } from "../../journal";
+import { REPOSITORY_CONFIG_PATH } from "../../repository-config";
 import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ErrorObject, ValidateFunction } from "ajv/dist/2020";
 import { posix } from "node:path";
@@ -21,7 +22,6 @@ import type {
   RerunPolicy,
   RetryPolicy,
   RetryScope,
-  RuleOnFail,
   Severity,
   TestSelect,
 } from "../types";
@@ -34,11 +34,10 @@ export type ParsedPolicy =
       document: PolicyDocument;
       /** JSON pointers of the keys the schema does not know, dropped before validation. */
       unknownKeys: string[];
-      replacedRules?: true;
     }
   | { ok: false; message: string };
 
-export type PolicyParser = (text: string, probes?: readonly unknown[]) => ParsedPolicy;
+export type PolicyParser = (text: string) => ParsedPolicy;
 
 /**
  * A parser for one edition of `policy.schema.json`. A key the schema does not know is dropped
@@ -57,7 +56,7 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     evidence: ajv.compile({ $ref: "urn:closeout:policy:0.1#/$defs/evidence" }),
     preview: ajv.compile({ $ref: "urn:closeout:policy:0.1#/$defs/preview" }),
   };
-  return (text, probes) => {
+  return (text) => {
     let value: unknown;
     try {
       value = parse(text, YAML_OPTIONS);
@@ -68,11 +67,8 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
       }
       return { ok: false, message: "invalid YAML" };
     }
-    const replacedRules = probes !== undefined && isRecord(value) && "rules" in value;
-    if (probes !== undefined && isRecord(value)) {
-      if (probes.length === 0) delete value.rules;
-      else value.rules = probes;
-    }
+    if (isRecord(value) && "rules" in value)
+      return { ok: false, message: "Move 'rules:' to 'probes:' in .agents/paws.yaml." };
     const unknownKeys: string[] = [];
     const known = knownKeys(value, schema, schema, "", unknownKeys);
     const misplaced = unknownKeys.find((key) =>
@@ -88,7 +84,6 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
         ok: true,
         document: decodeDocument(known),
         unknownKeys,
-        ...(replacedRules ? { replacedRules: true } : {}),
       };
     } catch (error) {
       journalCaught(error, "document.parsePolicy.decodeDocument", null);
@@ -286,34 +281,27 @@ function decodeDocument(value: unknown): PolicyDocument {
   if (value.retry !== undefined) document.retry = decodeRetry(value.retry);
   if (value.rerun !== undefined) document.rerun = decodeRerun(value.rerun);
   if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
-  if (value.rules !== undefined) document.rules = decodeRules(value.rules);
   return document;
 }
 
-function decodeRules(value: unknown): PolicyRule[] {
-  if (!Array.isArray(value)) throw new Error("document does not match the schema");
-  return value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.id !== "string") {
-      throw new Error("document does not match the schema");
-    }
-    const rule: PolicyRule = {
-      id: entry.id,
-      probe: expectString(entry.probe),
-      summary: expectString(entry.summary),
-      failOn: expectSeverity(entry.failOn),
-    };
-    if (entry.exec !== undefined) rule.exec = expectStrings(entry.exec);
-    if (entry.paths !== undefined) rule.paths = expectStrings(entry.paths);
-    if (entry.except !== undefined) rule.except = expectStrings(entry.except);
-    if (entry.onFail !== undefined) rule.onFail = expectOnFail(entry.onFail);
-    if (entry.recheck !== undefined) rule.recheck = expectBoolean(entry.recheck);
-    return rule;
-  });
-}
+const probeValidator = new Ajv2020({ strict: true })
+  .addSchema(policySchema)
+  .compile<PolicyRule>({ $ref: "urn:closeout:policy:0.1#/$defs/rule" });
 
-function expectOnFail(value: unknown): RuleOnFail {
-  if (value === "fix" || value === "approve") return value;
-  throw new Error("document does not match the schema");
+export function parseProbe(
+  value: unknown,
+  index: number,
+  unknownKeys: string[],
+): PolicyRule | string {
+  const path = `/probes/${index}`;
+  const known = knownKeys(
+    value,
+    policySchema.$defs.rule,
+    policySchema,
+    `${REPOSITORY_CONFIG_PATH}:${path}`,
+    unknownKeys,
+  );
+  return probeValidator(known) ? known : formatUnder(path, probeValidator.errors?.[0]);
 }
 
 function decodeRetry(value: unknown): RetryPolicy {

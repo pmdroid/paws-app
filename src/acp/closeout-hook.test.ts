@@ -293,10 +293,8 @@ test("list_checks preserves completed probes at the 60-second deadline", async (
   const rules = ["fast", "slow"].map(
     (id) => `  - { id: ${id}, summary: Test rule, probe: .agents/probes/${id}.ts, failOn: P1 }`,
   );
-  writeFileSync(
-    join(root, ".agents/closeout.yaml"),
-    `specVersion: "0.1"\nitems: []\nrules:\n${rules.join("\n")}\n`,
-  );
+  writeFileSync(join(root, ".agents/paws.yaml"), `version: 1\nprobes:\n${rules.join("\n")}\n`);
+  writeFileSync(join(root, ".agents/closeout.yaml"), 'specVersion: "0.1"');
   writeFileSync(join(root, "README.md"), "changed\n");
   const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
   const signal = new AbortController().signal;
@@ -694,7 +692,12 @@ items:
   - { id: test, kind: command, gate: beforePR, exec: ["touch", "${marker}"], timeoutSeconds: 1 }
   - { id: lint, kind: command, gate: beforePR, exec: ["touch", "${marker}"], timeoutSeconds: 1 }
   - { id: other, kind: command, gate: beforePR, exec: ["sh", "-c", "exit ${exitCode}"], timeoutSeconds: 30 }
-rules:
+`,
+  );
+  writeFileSync(
+    join(repo, ".agents/paws.yaml"),
+    `version: 1
+probes:
   - { id: fast, summary: Test rule, probe: .agents/probes/fast.ts, failOn: P1 }
 `,
   );

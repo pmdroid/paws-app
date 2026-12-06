@@ -687,7 +687,14 @@ async function originWithPolicy(
       `    exec: ${JSON.stringify(ci ? ["bun", "test"] : check)}`,
       "    timeoutSeconds: 30",
       ...(ci ? ['    ci: "test (*)"', '    select: { runner: bun, full_on: ["**"] }'] : []),
-      "rules:",
+    ].join("\n"),
+  );
+  await writeFile(
+    path.join(seed, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      ...(testMode === null ? [] : [`closeout: { test: ${testMode} }`]),
+      "probes:",
       "  - id: api-contract",
       "    summary: No removed field or route.",
       "    probe: .agents/probes/contract.ts",
@@ -697,11 +704,6 @@ async function originWithPolicy(
     ].join("\n"),
   );
   await writeFile(path.join(seed, "README.md"), "paws demo\n");
-  if (testMode !== null)
-    await writeFile(
-      path.join(seed, ".agents", "paws.yaml"),
-      `version: 1\ncloseout: { test: ${testMode} }\n`,
-    );
   if (ci)
     await writeFile(
       path.join(seed, "ci.test.ts"),

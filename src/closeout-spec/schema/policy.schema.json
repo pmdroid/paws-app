@@ -44,12 +44,6 @@
       "maxItems": 32,
       "items": { "$ref": "#/$defs/setupStep" }
     },
-    "rules": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 64,
-      "items": { "$ref": "#/$defs/rule" }
-    },
     "rerun": {
       "type": "object",
       "unevaluatedProperties": false,

@@ -92,7 +92,13 @@ function acme(slow: Record<string, number> = {}, attempts?: number): Acme {
       "      differentSession: true",
       "      differentModel: true",
       "    failOn: P1",
-      "rules:",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(repo, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
       "  - id: api-contract",
       "    summary: No removed field.",
       "    probe: .agents/probes/rule.ts",

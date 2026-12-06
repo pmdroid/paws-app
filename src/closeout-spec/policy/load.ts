@@ -251,7 +251,7 @@ function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
 
 function policyWarnings(policy: TreePolicy): DecisionWarning[] {
   const warning = unknownKeysWarning(policy);
-  return warning === undefined ? policy.warnings : [...policy.warnings, warning];
+  return warning === undefined ? [] : [warning];
 }
 
 function unavailable(stderr: string): string {

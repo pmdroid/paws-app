@@ -420,7 +420,13 @@ async function originWithPolicy(root: string, checkMark: string): Promise<string
       "    gate: beforePR",
       `    exec: ${JSON.stringify(check)}`,
       "    timeoutSeconds: 30",
-      "rules:",
+    ].join("\n"),
+  );
+  await writeFile(
+    path.join(seed, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
       "  - id: api-contract",
       "    summary: No removed field or route.",
       "    probe: .agents/probes/contract.ts",

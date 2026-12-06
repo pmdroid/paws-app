@@ -191,15 +191,15 @@ test.each(["command", "probe"] as const)("policy %s named rulecheck", async (kin
   const policy = readFileSync(path, "utf8").replace("echo test", "echo policy");
   mkdirSync(join(repo, ".agents", "probes"));
   writeFileSync(join(repo, ".agents", "probes", "rule.ts"), "");
-  writeFileSync(
-    path,
-    kind === "command"
-      ? policy.replace("id: test", "id: rulecheck")
-      : policy +
-          `rules:
+  writeFileSync(path, kind === "command" ? policy.replace("id: test", "id: rulecheck") : policy);
+  if (kind === "probe")
+    writeFileSync(
+      join(repo, ".agents", "paws.yaml"),
+      `version: 1
+probes:
   - { id: rulecheck, summary: Probe, probe: .agents/probes/rule.ts, exec: [${JSON.stringify(process.execPath)}], failOn: P1, onFail: approve }
 `,
-  );
+    );
   git("add", "-A");
   git("commit", "-m", "trusted policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");

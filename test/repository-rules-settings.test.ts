@@ -141,7 +141,7 @@ test("an unknown repository gets 404 and an unknown mode 400", async () => {
 
 test("main owns the effective mode and rejects changes without replacing the stored mode", async () => {
   expect((await call("PUT", { repository: "acme/api", mode: "shadow" })).status).toBe(200);
-  mirrorMain("acme/api", { ".agents/paws.yaml": "version: 1\nrules: { mode: enforce }\n" });
+  mirrorMain("acme/api", { ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n" });
 
   expect(await listed()).toContainEqual({
     repository: "acme/api",

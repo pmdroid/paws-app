@@ -8,18 +8,16 @@ type SchemaObject = {
 export type PolicySchemaDocument = SchemaObject & {
   $defs: Readonly<Record<string, unknown>> & {
     item: { oneOf: readonly { $ref: string }[] };
-    rule: SchemaObject;
     setupStep: SchemaObject;
   };
 };
 
 export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.
-- top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rules, rerun
+- top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rerun
 - items[] kind "command": requires id, gate="beforePR", exec, timeoutSeconds; optional except, paths, ci, recheck, since, select, dir, parallel, resources
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional scope, parallel, minChangedLines, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, except, paths, recheck
 - items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, except, paths, recheck
-- rules[]: requires id, probe, summary, failOn=P0|P1|P2|P3; optional exec, except, paths, onFail, recheck
 - setup[]: requires id, exec, timeoutSeconds; optional except, paths`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {
@@ -31,7 +29,6 @@ export function summarizePolicySchema(schema: PolicySchemaDocument): string {
     "Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.",
     `- top level: ${fields(schema)}`,
     ...kinds,
-    `- rules[]: ${fields(schema.$defs.rule)}`,
     `- setup[]: ${fields(schema.$defs.setupStep)}`,
   ].join("\n");
 }

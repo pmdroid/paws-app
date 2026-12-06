@@ -49,16 +49,20 @@ function policy(root: string): string {
     "      differentSession: true",
     "      differentModel: true",
     "    failOn: P1",
-    "rules:",
-    "  - id: contract",
-    "    summary: Nothing breaks.",
-    "    probe: .agents/probes/contract.ts",
-    "    failOn: P1",
-    "",
   ].join("\n");
 }
 
-async function seed(edit: (yaml: string) => string = (yaml) => yaml) {
+const REPOSITORY_CONFIG = [
+  "version: 1",
+  "probes:",
+  "  - id: contract",
+  "    summary: Nothing breaks.",
+  "    probe: .agents/probes/contract.ts",
+  "    failOn: P1",
+  "",
+].join("\n");
+
+async function seed(edit: (yaml: string) => string = (yaml) => yaml, probes = true) {
   const root = mkdtempSync(path.join(tmpdir(), "paws-carried-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -71,6 +75,7 @@ async function seed(edit: (yaml: string) => string = (yaml) => yaml) {
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
   await mkdir(path.join(dir, ".agents/probes"), { recursive: true });
   await writeFile(path.join(dir, ".agents/closeout.yaml"), edit(policy(root)));
+  if (probes) await writeFile(path.join(dir, ".agents/paws.yaml"), REPOSITORY_CONFIG);
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   await writeFile(
     path.join(dir, ".agents/probes/contract.ts"),
@@ -188,9 +193,7 @@ test("a setup step, a rule or an unknown id named in carried runs as today", asy
 }, 60_000);
 
 test("checks that are all carried or skipped create no worktree", async () => {
-  const repo = await seed((yaml) =>
-    yaml.replace(/setup:\n {2}- id: install\n.*\n.*\n/, "").replace(/rules:\n[\s\S]*$/, ""),
-  );
+  const repo = await seed((yaml) => yaml.replace(/setup:\n {2}- id: install\n.*\n.*\n/, ""), false);
   const head = repo.head;
   const worktrees = path.join(repo.pawsHome, "closeout", "tmp");
   const result = await runCloseoutGate({

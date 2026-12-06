@@ -3079,7 +3079,13 @@ test("turn-end Closeout marks agent state as closeout and evaluates unprobed rul
       'specVersion: "0.1"',
       "items:",
       '  - { id: check, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }',
-      "rules:",
+    ].join("\n"),
+  );
+  await writeFile(
+    join(layout.worktree, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
       "  - { id: ok-rule, summary: Rule passes, probe: .agents/probes/ok.ts, failOn: P1 }",
       "",
     ].join("\n"),

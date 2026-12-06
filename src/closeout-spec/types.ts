@@ -244,8 +244,6 @@ export type PolicyDocument = {
   /** At most 128 items. */
   items?: PolicyItem[];
   setup?: PolicySetupStep[];
-  /** Entry policy only. */
-  rules?: PolicyRule[];
 };
 
 /** One file that contributes to the policy digest. `sha256` is 64 lowercase hex characters. */

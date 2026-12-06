@@ -16,12 +16,12 @@ const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
 
 test("Rulecheck mode resolves from the file, the dashboard, then the default", () => {
-  const enforce = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n");
-  const shadow = parseRepositoryConfig("version: 1\nrules: { mode: shadow }\n");
-  const invalid = parseRepositoryConfig("version: 1\nrules: { mode: off }\n");
-  expect(enforce.rules).toEqual({ mode: "enforce" });
-  expect(shadow.rules).toEqual({ mode: "shadow" });
-  expect(invalid.error).toContain("/rules/mode");
+  const enforce = parseRepositoryConfig("version: 1\nrulecheck: { mode: enforce }\n");
+  const shadow = parseRepositoryConfig("version: 1\nrulecheck: { mode: shadow }\n");
+  const invalid = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
+  expect(enforce.rulecheck).toEqual({ mode: "enforce" });
+  expect(shadow.rulecheck).toEqual({ mode: "shadow" });
+  expect(invalid.error).toContain("/rulecheck/mode");
   expect(resolveRepositorySettings(enforce, { ruleMode: "shadow" }).ruleMode).toEqual({
     value: "enforce",
     source: "paws.yaml",
@@ -38,8 +38,7 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 
 test.each([
   ["rulecheck: { mode: enforce }", "enforce"],
-  ["rulecheck: { mode: shadow }\nrules: { mode: enforce }", "shadow"],
-  ["rulecheck: {}\nrules: { mode: enforce }", "enforce"],
+  ["rulecheck: { mode: shadow }", "shadow"],
 ] as const)("resolves Rulecheck mode for %s", (fields, mode) => {
   const config = parseRepositoryConfig(`version: 1\n${fields}\n`);
   expect(resolveRepositorySettings(config, { ruleMode: "shadow" }).ruleMode).toEqual({
@@ -49,6 +48,11 @@ test.each([
 });
 
 describe("parseRepositoryConfig", () => {
+  test.each(["all", "probes"] as const)("rejects legacy rules in %s scope", (scope) => {
+    const config = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n", scope);
+    expect(config.error).toContain("rulecheck.mode");
+  });
+
   test("rejects an invalid rulecheck.mode", () => {
     const config = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
     expect(config.error).toContain("/rulecheck/mode");
