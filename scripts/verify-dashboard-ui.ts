@@ -548,14 +548,14 @@ async function verifyRunnerPackages() {
     ).toBeVisible();
     const rows = block.getByRole("listitem");
     await expect(rows).toHaveCount(3);
-    for (const [name, detail] of [
+    for (const [name, statusAndRepositories] of [
       ["git", "Installed 2.43 · acme/app"],
       ["libpq-dev", "Failed: Package source unavailable · acme/tools"],
       ["jq", "Waiting · acme/app, acme/tools"],
     ]) {
       const row = rows.filter({ has: page.getByText(name, { exact: true }) });
       await expect(row.getByText(name, { exact: true })).toBeVisible();
-      await expect(row.getByText(detail, { exact: true })).toBeVisible();
+      await expect(row.getByText(statusAndRepositories, { exact: true })).toBeVisible();
     }
     await expect(block.getByText("acme/worker · Repository config unavailable")).toBeVisible();
     await expect(block.locator("form, input")).toHaveCount(0);
