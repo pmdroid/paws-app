@@ -1,6 +1,6 @@
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
-import { migratedHome, withHomeStore } from "../helpers";
+import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, type SQL } from "drizzle-orm";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
@@ -12,7 +12,6 @@ import * as acp from "../../src/acp";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
-  CONFIG_SETTINGS_KEY,
   commandInstance,
   beginImplementRun,
   bindLinearSessionTask,
@@ -27,11 +26,9 @@ import {
   recordLinearInstallation,
   saveTaskMode,
   setJournalSink,
-  updateSettingSteps,
   type Q,
 } from "../../src/db";
 import { JOB_KIND } from "../../src/core";
-import { parseConfigToml, resolveAgentProfiles } from "../../src/config";
 import { createFakeTracker } from "../../src/linear";
 import { createFakeGitHub } from "../../src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
@@ -118,15 +115,6 @@ const head = await git(["-C", source, "rev-parse", "HEAD"]);
 await git(["-C", source, "bundle", "create", join(root, "candidate.bundle"), "HEAD", `^${base}`]);
 mkdirSync(home, { recursive: true });
 await migratedHome(home);
-const agentSettings =
-  '[agents.defaults.implementer]\nagent = "claude"\nmodel = "implement-model"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "review-model"\n';
-await withHomeStore(home, (store) =>
-  store.transaction((q) => updateSettingSteps(q, CONFIG_SETTINGS_KEY, () => agentSettings)),
-);
-assert.deepEqual(resolveAgentProfiles(parseConfigToml(agentSettings)), {
-  implementer: { agent: "claude", model: "implement-model" },
-  reviewer: { agent: "codex", model: "review-model" },
-});
 
 const tracker = createFakeTracker();
 const github = createFakeGitHub();
@@ -205,7 +193,14 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
 const transcripts = new Map<string, string>();
 const start = () =>
   startPaws(
-    { PAWS_HOME: home, PAWS_PORT: "0" },
+    {
+      PAWS_HOME: home,
+      PAWS_PORT: "0",
+      PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
+      PAWS_DEFAULT_IMPLEMENTER_MODEL: "implement-model",
+      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+      PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
+    },
     { refreshAgentCatalog: false, refreshRepositories: false },
   );
 let paws = await start();

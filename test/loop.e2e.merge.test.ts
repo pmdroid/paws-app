@@ -202,7 +202,7 @@ test("CI green on the first round merges without a fix round, and no open findin
 
 test("a reply with guidance after the last CI fix attempt starts one more fix round", async () => {
   const result = await runCiFix({
-    attempts: 1,
+    ciFixAttempts: 1,
     failRounds: 2,
     answer: "Pin the clock in the test.",
   });
