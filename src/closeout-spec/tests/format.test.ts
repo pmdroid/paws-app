@@ -24,16 +24,27 @@ test("fitted tests keep the failures and reasons that fit the byte budget", () =
 
 test("a stored selection keeps 10 reasons, the head and whether the graph or direct tests chose it", () => {
   const reasons = Array.from({ length: 12 }, (_, index) => `r${index}`);
-  const targets = ["a.test.ts", "b.test.ts"];
+  const targets = ["a.test.ts", "b.test.ts", "c.test.ts"];
   expect(storedTestSelection({ mode: "selected", targets, reasons }, "b", "h")).toEqual({
     mode: "selected",
     reasons: reasons.slice(0, 10),
-    selected: 2,
+    selected: 3,
+    files: 3,
     targets,
     base: "b",
     head: "h",
     selectedBy: "graph",
   });
   const direct = { mode: "selected" as const, targets, reasons, direct: true as const };
-  expect(storedTestSelection(direct, "b", "h").selectedBy).toBe("direct");
+  const stored = storedTestSelection(direct, "b", "h");
+  expect(stored).toMatchObject({ selectedBy: "direct", files: 3 });
+  expect(fittedTests(storedFailedTests([]), stored, 0).testSelection).toEqual({
+    mode: "selected",
+    reasons: [],
+    selected: 3,
+    files: 3,
+    base: "b",
+    head: "h",
+    selectedBy: "direct",
+  });
 });

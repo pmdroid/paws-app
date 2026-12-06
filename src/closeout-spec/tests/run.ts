@@ -89,12 +89,28 @@ export async function runTestCheck<R extends TestExecuted>(input: {
     return {
       ok,
       results,
-      selection: plan.selection,
+      selection: await withFullFileCount(adapter, context, plan.selection),
       ...read,
       ...(plan.note ? { note: plan.note } : {}),
     };
   } finally {
     rmSync(reportDir, { recursive: true, force: true });
+  }
+}
+
+async function withFullFileCount(
+  adapter: TestAdapter,
+  context: TestContext,
+  selection: TestSelection,
+): Promise<TestSelection> {
+  if (selection.mode !== "full" || selection.files !== undefined || !adapter.fullFiles)
+    return selection;
+  try {
+    const files = await adapter.fullFiles(context);
+    return files === undefined ? selection : { ...selection, files };
+  } catch (error) {
+    journalCaught(error, "tests.withFullFileCount", context.item.id);
+    return selection;
   }
 }
 

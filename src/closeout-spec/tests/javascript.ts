@@ -154,6 +154,12 @@ export function javascriptAdapter(runner: JavaScriptRunner): TestAdapter {
   return {
     plan: (context) => plan(runner, context),
     full: (context) => fullPlan(runner, context),
+    fullFiles: async (context) => {
+      const { item } = context;
+      const head = await context.snapshot(context.head, null);
+      return testFilesOf(head).filter((path) => !item.dir || path.startsWith(`${item.dir}/`))
+        .length;
+    },
   };
 }
 
