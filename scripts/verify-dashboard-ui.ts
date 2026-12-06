@@ -19,8 +19,7 @@ import {
 } from "../src/db";
 
 const args = process.argv.slice(2);
-const repositoryRulesOnly = args.includes("--repository-rules");
-const repositoriesOnly = args.includes("--repository-vm");
+const repositoriesOnly = args.includes("--repositories");
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
@@ -28,19 +27,9 @@ const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture(
-  repositoriesOnly
-    ? {
-        readRepositoryVm: async (repository) =>
-          repository === "acme/app"
-            ? {
-                resources: { cpus: 16, memory_gb: 32, disk_gb: 80 },
-                packages: ["binutils", "libc6-dev"],
-              }
-            : { packages: [] },
-      }
-    : { agentSettings: args.includes("--failover-context") },
-);
+const f = await startDashboardFixture({
+  agentSettings: repositoriesOnly || args.includes("--failover-context"),
+});
 
 const browser = await chromium.launch({
   headless: true,
@@ -195,84 +184,66 @@ async function verifyAlerts() {
   }
 }
 
-async function verifyRepositoryVm() {
+const PAWS_YAML_LINE =
+  "VM size, Rulecheck mode and description are set in each repository's .agents/paws.yaml.";
+const REMOVED_REPOSITORY_SETTINGS = /\/api\/settings\/repository-(vm|rules|descriptions)(\?|$)/;
+
+async function verifyRepositories() {
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
     actorId: "admin",
-    repositories: [
-      { repository: "acme/app", teamId: "team" },
-      { repository: "acme/docs", teamId: "team" },
-      { repository: "acme/internal", teamId: "other-team" },
-    ],
+    repositories: [{ repository: "acme/app", teamId: "team" }],
     now: Date.now(),
   });
   const path = "/dashboard/workspace/repositories";
   for (const width of [1440, 390]) {
+    const removed: string[] = [];
     const admin = await open(width, f.adminCookie);
+    admin.on("request", (request) => {
+      const url = new URL(request.url());
+      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
+    });
     await admin.goto(`${f.origin}${path}`);
-    const row = admin
-      .getByRole("listitem")
-      .filter({ has: admin.getByRole("heading", { name: "acme/app", exact: true }) });
-    await expect(row.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
-    await expect(row.getByText("Packages: binutils, libc6-dev")).toBeVisible();
-    await expect(row.getByText("Installed in issue VMs only")).toBeVisible();
-    await expect(admin.getByText("No vm.yaml: default 4 vCPU / 8 GB").first()).toBeVisible();
-    await row.getByLabel("VM cap").selectOption("8/16");
-    await row.getByLabel("VM pin").selectOption("4/8");
-    await row.getByRole("button", { name: "Save VM settings" }).click();
-    await expect(row.getByText("VM settings saved.")).toBeVisible();
-    await expect(row.getByRole("button", { name: "Save VM settings" })).toBeFocused();
+    const root = admin.locator("#repositories-settings");
+    await expect(root.getByRole("heading", { name: "GitHub access" })).toBeVisible();
+    await expect(root.getByText(PAWS_YAML_LINE)).toBeVisible();
+    await expect(root.locator("code")).toHaveText(".agents/paws.yaml");
+    await expect(root.locator('[role="alert"]')).toHaveCount(0);
+    await expect(root.getByLabel("Agents may read the repository")).toBeChecked();
+    await root.getByLabel("Use local mirrors").check();
+    await root.getByRole("button", { name: "Save GitHub access" }).click();
+    await expect(root.getByText("Settings saved.")).toBeVisible();
     await admin.reload();
-    await expect(row.getByLabel("VM cap")).toHaveValue("8/16");
-    await expect(row.getByLabel("VM pin")).toHaveValue("4/8");
-    await expect(row.getByText("The VM request exceeds the cap.")).toBeVisible();
+    await expect(root.getByLabel("Use local mirrors")).toBeChecked();
+    await root.getByLabel("Use local mirrors").uncheck();
+    await root.getByRole("button", { name: "Save GitHub access" }).click();
+    await expect(root.getByText("Settings saved.")).toBeVisible();
+    for (const label of ["VM cap", "VM pin"]) await expect(admin.getByLabel(label)).toHaveCount(0);
+    for (const name of ["Save VM settings", "Rules", "Save rule settings", "Add description"])
+      await expect(admin.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await expect(admin.locator(".repository-description")).toHaveCount(0);
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await admin.screenshot({ path: join(out, `repository-vm-${width}.png`), fullPage: true });
+    await admin.screenshot({ path: join(out, `repositories-${width}.png`), fullPage: true });
     const member = await open(width);
+    member.on("request", (request) => {
+      const url = new URL(request.url());
+      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
+    });
     await member.goto(`${f.origin}${path}`);
     await expect(member).toHaveURL(`${f.origin}${path}`);
     if (width > 390)
       await expect(member.getByRole("link", { name: "Repositories", exact: true })).toBeVisible();
-    await expect(member.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
-    await expect(member.getByText("Packages: binutils, libc6-dev")).toBeVisible();
-    await expect(member.getByText("VM cap: 8 vCPU / 16 GB")).toBeVisible();
-    await expect(member.getByText("VM pin: 4 vCPU / 8 GB")).toBeVisible();
-    await expect(member.getByText("The VM request exceeds the cap.")).toBeVisible();
-    await expect(member.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
-    await expect(member.getByText("acme/internal")).toHaveCount(0);
+    await expect(member.locator("#repositories-settings").getByText(PAWS_YAML_LINE)).toBeVisible();
     await expect(member.locator("#repositories-settings form")).toHaveCount(0);
     expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await member.screenshot({ path: join(out, `repository-vm-member-${width}.png`) });
+    await member.screenshot({ path: join(out, `repositories-member-${width}.png`) });
     await member.context().close();
-    await row.getByLabel("VM cap").selectOption("/");
-    await row.getByLabel("VM pin").selectOption("/");
-    await row.getByRole("button", { name: "Save VM settings" }).click();
-    await expect(row.getByText("VM settings saved.")).toBeVisible();
-    await expect(row.getByText("The VM request exceeds the cap.")).toHaveCount(0);
     await admin.context().close();
+    expect(removed).toEqual([]);
   }
-  const vmUrl = `${f.origin}/api/settings/repository-vm`;
-  expect((await fetch(vmUrl)).status).toBe(401);
-  const headers = { cookie: f.cookie, origin: f.origin, "x-paws-csrf": f.csrfToken };
-  const read = await fetch(vmUrl, { headers });
-  expect(read.status).toBe(200);
-  expect(
-    (await read.json()).repositories.map(({ repository }: { repository: string }) => repository),
-  ).toEqual(["acme/app", "acme/docs"]);
-  expect((await fetch(`${vmUrl}?workspaceId=other`, { headers })).status).toBe(403);
-  for (const method of ["PUT", "DELETE"])
-    expect(
-      (
-        await fetch(vmUrl, {
-          method,
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ repository: "acme/app", maxCpus: 2, maxMemoryGb: 4 }),
-        })
-      ).status,
-    ).toBe(403);
   expect(errors).toEqual([]);
   console.log(
-    `PASS: repository VM save, reload, cap warning and member access. Evidence in ${out}`,
+    `PASS: Settings › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
   );
 }
 
@@ -644,70 +615,6 @@ async function verifyRunnerPackages() {
   console.log(`Runner system packages verified at 1440px and 390px. Screenshots: ${out}`);
 }
 
-async function verifyRepositoryRules() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [
-      { repository: "acme/app", teamId: "team" },
-      { repository: "acme/docs", teamId: "team" },
-    ],
-    now: Date.now(),
-  });
-  for (const width of [1440, 390]) {
-    const page = await open(width, f.adminCookie);
-    await page.route("**/api/settings/github-access", (route) =>
-      route.fulfill({ json: { agentRead: true, mirrors: false } }),
-    );
-    await page.route("**/api/settings/repository-descriptions", (route) =>
-      route.fulfill({
-        json: {
-          repositories: ["acme/app", "acme/docs"].map((repository) => ({
-            repository,
-            text: null,
-            source: null,
-          })),
-        },
-      }),
-    );
-    await page.route("**/api/settings/repository-vm", (route) =>
-      route.fulfill({ json: { repositories: [], sizes: [] } }),
-    );
-    let mode = "shadow";
-    await page.route("**/api/settings/repository-rules", async (route) => {
-      if (route.request().method() === "PUT") {
-        expect(route.request().postDataJSON()).toEqual({ repository: "acme/app", mode: "enforce" });
-        mode = "enforce";
-      }
-      await route.fulfill({
-        json: {
-          repositories: [
-            { repository: "acme/app", mode, hasRules: true },
-            { repository: "acme/docs", mode: "shadow", hasRules: false },
-          ],
-        },
-      });
-    });
-    await page.goto(`${f.origin}${f.fill("/dashboard/workspace/repositories")}`);
-    await expect(page.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
-    const app = page.locator(".repository-description").filter({ hasText: "acme/app" });
-    await app.getByRole("button", { name: "Rules", exact: true }).click();
-    await expect(app.getByRole("radio", { name: "Monitor" })).toBeChecked();
-    await app.getByRole("radio", { name: "Fail" }).check();
-    await app.getByRole("button", { name: "Save rule settings" }).click();
-    await expect(app.getByRole("status")).toHaveText("Rule settings saved.");
-    await expect(app.getByRole("radio", { name: "Fail" })).toBeChecked();
-    await page.screenshot({ path: join(out, `repository-rules-${width}.png`) });
-    const docs = page.locator(".repository-description").filter({ hasText: "acme/docs" });
-    await docs.getByRole("button", { name: "Rules", exact: true }).click();
-    await expect(docs.getByText("No rules on main yet.")).toBeVisible();
-    await expect(docs.getByRole("radio", { name: "Fail" })).toBeDisabled();
-    await page.context().close();
-  }
-  expect(errors).toEqual([]);
-  console.log(`Repository Rules verified at 1440px and 390px. Screenshots in ${out}`);
-}
-
 try {
   if (args.includes("--alerts")) {
     await replaceWorkspaceRepositories(f.db, {
@@ -725,8 +632,7 @@ try {
   } else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (args.includes("--runner-packages")) await verifyRunnerPackages();
-  else if (repositoryRulesOnly) await verifyRepositoryRules();
-  else if (repositoriesOnly) await verifyRepositoryVm();
+  else if (repositoriesOnly) await verifyRepositories();
   else {
     await prepareDashboard();
     await verifyAlerts();
@@ -2729,25 +2635,6 @@ async function verifyDashboard() {
           saved = { ...route.request().postDataJSON(), restartRequired: true };
         await route.fulfill({ json: saved });
       });
-      await viewer.route("**/api/settings/repository-vm", (route) =>
-        route.fulfill({ json: { repositories: [], sizes: [] } }),
-      );
-      await viewer.route("**/api/settings/repository-descriptions", async (route) => {
-        const body = route.request().postDataJSON();
-        const text = route.request().method() === "PUT" ? body.text : null;
-        await route.fulfill({
-          json: {
-            repositories: [
-              {
-                repository: "pmdroid/paws-app",
-                text: text ?? "Paws service, dashboard and runner for delegated Linear work.",
-                source: text ? "admin" : "paws",
-              },
-              { repository: "pmdroid/docs", text: null, source: null },
-            ],
-          },
-        });
-      });
     }
     await visit(
       admin,
@@ -2762,12 +2649,8 @@ async function verifyDashboard() {
     await expect(
       admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
     ).toBeVisible();
-    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
-    await expect(admin.locator("#description-0")).toHaveCount(0);
-    await admin.locator('[data-description-edit="0"]').click();
-    await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
-    await admin.getByRole("button", { name: "Save description" }).first().click();
-    await expect(admin.getByText("Written by an admin")).toBeVisible();
+    await expect(admin.getByText(PAWS_YAML_LINE)).toBeVisible();
+    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(0);
     await admin.screenshot({
       path: join(out, `settings-repositories-${width}.png`),
       fullPage: true,
@@ -2780,6 +2663,7 @@ async function verifyDashboard() {
       "Repositories",
     );
     await expect(page.locator("#repositories-settings form")).toHaveCount(0);
+    await expect(page.getByText(PAWS_YAML_LINE)).toBeVisible();
     const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
     await admin.route("**/api/settings/closeout-summary", (route) =>
       route.fulfill({
