@@ -1,5 +1,5 @@
 version: 1
-closeout: { test: runner }
+closeout: { test: runner, check_results: notify }
 vm:
   packages:
     - libnspr4
