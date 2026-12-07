@@ -26,6 +26,9 @@ import {
   recordPlanFiledSteps,
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
+  OutboxQuestionHold,
+  questionEventConsumedSteps,
+  sentOpenElicitationSteps,
   sessionAwaitsFinishSteps,
   sessionDelegatorDetailSteps,
   type Db,
@@ -155,6 +158,19 @@ export async function deliverLinearOutbox(
     return;
   }
   if (message.op === "activity") {
+    const sessionId = readString(payload, "sessionId") ?? orderingKey ?? "";
+    const key = message.idempotencyKey;
+    if (store && !/^(command:stop:|risk-approval:(?:decided|reply):|paws-answer:)/.test(key)) {
+      const waiting = await store.run(function* (q) {
+        if (!(yield* sentOpenElicitationSteps(q, sessionId))) return false;
+        const answerEvent = /^(?:link-ask-reply:|turn:ack:)(.+)$/.exec(key)?.[1];
+        return !answerEvent || !(yield* questionEventConsumedSteps(q, sessionId, answerEvent));
+      });
+      if (waiting)
+        throw new OutboxQuestionHold(
+          payload.ephemeral === true && (payload.kind === "thought" || payload.kind === "action"),
+        );
+    }
     const closeoutKeepalive =
       payload.kind === "thought" &&
       payload.ephemeral === true &&

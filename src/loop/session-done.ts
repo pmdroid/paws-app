@@ -4,6 +4,7 @@ import {
   getItemPullRequestSteps,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
+  itemHasOpenQuestionSteps,
   lastPullActivityAtSteps,
   openedSessionsSteps,
   readSessionDone,
@@ -91,6 +92,7 @@ async function finishOpenedSession(
     const generation = yield* getLinearSessionGenerationSteps(q, session.sessionId);
     if (
       generation !== session.generation ||
+      (yield* itemHasOpenQuestionSteps(q, session.itemId)) ||
       (yield* sessionHasFinalResponseSteps(q, session.sessionId, generation))
     )
       return null;
@@ -138,6 +140,7 @@ async function finishOpenedSession(
       current.version !== item.version ||
       current.acceptedHead !== item.acceptedHead ||
       ["merged", "cancelled", "completed"].includes(current.state) ||
+      (yield* itemHasOpenQuestionSteps(q, session.itemId)) ||
       (yield* sessionHasFinalResponseSteps(q, session.sessionId, session.generation))
     )
       return;

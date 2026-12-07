@@ -9,6 +9,7 @@ import {
   currentOutboxIdsSteps,
   isOutboxCurrentSteps,
   onOutboxReady,
+  OutboxQuestionHold,
   retryOutbox,
   releaseOutboxLeaseSteps,
   renewOutboxLeaseSteps,
@@ -211,9 +212,11 @@ export class OutboxDispatcher {
         outcome = "delivered";
       }
     } catch (error) {
-      outcome = "failed";
+      outcome =
+        error instanceof OutboxQuestionHold ? (error.drop ? "dropped" : "deferred") : "failed";
       failure = { error };
-      journalCaught(error, "dispatcher.deliver", journalItemId(message.payload));
+      if (outcome === "failed")
+        journalCaught(error, "dispatcher.deliver", journalItemId(message.payload));
     }
     const labels = { kind: kindOf(message), outcome };
     this.options.observe?.("outbox.deliver", labels, this.clock.now() - startedAt);
