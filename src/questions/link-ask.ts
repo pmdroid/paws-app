@@ -32,18 +32,69 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   rule: "rule",
 };
 
-/** The last line of the Linear message: what a reply does, and what it never does. */
-export const LINK_ASK_REPLY: Record<LinkAskKind, string> = {
-  bypass: "Reply here to send the agent guidance instead. A reply here cannot bypass a check.",
-  screenshots:
-    "Reply here to send the agent the changes you want instead. A reply here cannot approve the screens.",
-  risk: "Reply here to send the agent guidance instead. A reply here cannot approve the risk.",
-  question:
-    "Reply here to send the agent guidance instead. A reply here does not answer the question.",
-  rounds:
-    "A reply here asks the agent to rethink the approach, with your reply as the note and the open findings.",
-  rule: "Reply here to send the finding back to the agent instead. A reply here cannot approve the break.",
+export const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
+
+type LinkAskChoice = {
+  label: string;
+  decision: LinkAskDecision;
+  checks?: readonly string[];
 };
+
+export function linkAskChoices(
+  kind: LinkAskKind,
+  head: string,
+  checks: readonly string[] = [],
+  split?: number,
+): LinkAskChoice[] {
+  const commit = shortCommit(head);
+  const changes = { label: "Request changes", decision: "changes" } as const;
+  const sendBack = { label: "Send back to the agent", decision: "changes" } as const;
+  const stop = { label: "Stop", decision: "stop" } as const;
+  switch (kind) {
+    case "risk":
+      return [{ label: `Approve ${commit}`, decision: "approve" }, changes, stop];
+    case "screenshots":
+      return [{ label: `Accept the screens of ${commit}`, decision: "approve" }, changes, stop];
+    case "bypass":
+      return [
+        ...[...checks]
+          .sort()
+          .filter((id) => [...`Bypass ${id} on ${commit}`].length <= 80)
+          .slice(0, 5)
+          .map((id) => ({
+            label: `Bypass ${id} on ${commit}`,
+            decision: "approve" as const,
+            checks: [id],
+          })),
+        ...(checks.length >= 2
+          ? [
+              {
+                label: `Bypass all failed checks on ${commit}`,
+                decision: "approve" as const,
+                checks,
+              },
+            ]
+          : []),
+        sendBack,
+        stop,
+      ];
+    case "rule":
+      return [
+        { label: `Approve the rule break on ${commit}`, decision: "approve" },
+        sendBack,
+        stop,
+      ];
+    case "rounds":
+      return [
+        { label: "Allow more rounds", decision: "continue" },
+        { label: "Rethink the approach", decision: "rethink" },
+        ...(split ? [{ label: "Split the issue", decision: "split" as const }] : []),
+        stop,
+      ];
+    case "question":
+      return [stop];
+  }
+}
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
 export const LINK_ASK_REMINDER_MS = 24 * 60 * 60 * 1000;
@@ -67,16 +118,11 @@ export function linkAskTitle(kind: LinkAskKind, head: string): string {
 }
 
 /** The Markdown of the one elicitation: what needs a decision, the commit, and the link. */
-export function linkAskBody(input: {
-  kind: LinkAskKind;
-  title: string;
-  detail: string;
-  link: string;
-}): string {
+export function linkAskBody(input: { title: string; detail: string; link: string }): string {
   return [
     `**${input.title}**${input.detail.trim() ? `\n${input.detail.trim()}` : ""}`,
     `Decide in Paws: ${input.link}`,
-    LINK_ASK_REPLY[input.kind],
+    LINK_ASK_REPLY,
   ].join("\n\n");
 }
 
@@ -84,7 +130,7 @@ export function linkAskReminderBody(ask: LinkAsk): string {
   return [
     `**Still waiting for your decision on ${shortCommit(ask.headCommit)}.**`,
     `Decide in Paws: ${ask.link}`,
-    LINK_ASK_REPLY[ask.kind],
+    LINK_ASK_REPLY,
   ].join("\n\n");
 }
 
@@ -242,6 +288,7 @@ type OpenLinkAsk = {
   answerers: readonly string[];
   rounds?: LinkAskRounds;
   findings?: string;
+  failedChecks?: readonly string[];
   now: number;
 };
 
@@ -250,7 +297,7 @@ type LinkAskSteps = (
   asker: QuestionAsker,
   kind: "link",
   body: string,
-  input: { reason: string; context: string; now: number },
+  input: { reason: string; context: string; options: string[]; now: number },
 ) => Steps<{ question: StoredQuestion }>;
 
 export function* openLinkAskSteps(
@@ -263,13 +310,15 @@ export function* openLinkAskSteps(
     input.asker,
     "link",
     linkAskBody({
-      kind: input.kind,
       title,
       detail: [input.detail, input.findings].filter(Boolean).join("\n"),
       link: input.link,
     }),
     {
       reason: `link:${input.kind}`,
+      options: linkAskChoices(input.kind, input.head, input.failedChecks, input.rounds?.split).map(
+        ({ label }) => label,
+      ),
       context: JSON.stringify({ link: input.link, label: LINK_ASK_ACTIONS[input.kind] }),
       now: input.now,
     },

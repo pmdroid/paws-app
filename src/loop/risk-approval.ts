@@ -25,7 +25,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
-import { shortCommit } from "../questions";
+import { LINK_ASK_REPLY, shortCommit } from "../questions";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
 
 /** Why Settings › Merging shows the risk gate as off on a Paws without an https dashboard link. */
@@ -33,8 +33,7 @@ export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
 
 /** What Paws posts when a Linear reply on the risk approval became a change request. */
-export const RISK_REPLY_NOTE =
-  "Sent your reply to the agent as the changes you want. A reply in Linear never approves high-risk changes; approve them in Paws.";
+export const RISK_REPLY_NOTE = LINK_ASK_REPLY;
 
 /** Why a Linear reply from someone else does not request changes on the risk approval. */
 export const RISK_ANSWERERS =

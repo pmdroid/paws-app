@@ -1,0 +1,1 @@
+ALTER TABLE "link_ask" ADD COLUMN "pending_linear_choice" jsonb;

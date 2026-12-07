@@ -41,6 +41,7 @@ import {
   getQuestionSteps,
   LINK_ASK_ANCHORS,
   LINK_ASK_REMINDER_MS,
+  LINK_ASK_REPLY,
   linkAskDecidedNote,
   linkAskHandoff,
   linkAskReminderBody,
@@ -66,9 +67,6 @@ import { dashboardIssuePath } from "../dashboard-links";
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
 
-export const LINK_ASK_GUIDANCE_NOTE =
-  "Sent your reply to the agent as guidance. A reply in Linear decides nothing; Paws asks again on the next commit.";
-
 /** What Paws posts when a reply in Linear answers a rounds ask. */
 export const REVIEW_ROUNDS_REPLY_NOTE =
   "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.";
@@ -88,7 +86,7 @@ export function linkAskUrl(publicUrl: string, item: WorkItemRecord, kind: LinkAs
 
 /**
  * Asks the delegator or the project lead for a decision on the item page:
- * one elicitation with a Markdown body and no options, the link on the
+ * the elicitation and the link on the
  * session, and one reminder after 24 hours. `pending` asks while the item
  * keeps verifying, as a pending-human check does.
  */
@@ -106,6 +104,7 @@ type AskWithLink = {
   version?: number;
   rounds?: LinkAskRounds;
   findings?: string;
+  failedChecks?: readonly string[];
 };
 
 export function* askWithLinkSteps(
@@ -139,6 +138,7 @@ export function* askWithLinkSteps(
     answerers,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
     ...(input.findings ? { findings: input.findings } : {}),
+    failedChecks: input.failedChecks,
     now: input.now,
   });
   yield* enqueueJobOnceSteps(q, {
@@ -170,7 +170,7 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
         sessionId: question.sessionId,
         questionId,
         body: linkAskReminderBody(linkAsk),
-        options: [],
+        options: question.options,
       },
       now,
     });
@@ -201,6 +201,10 @@ export const BYPASS_REPLY_NOTE =
 export const RULE_REPLY_NOTE =
   "A reply in Linear cannot approve a rule break. I sent the finding back to the agent with your reply. Approve a break with a reason on the item page in Paws:";
 
+export function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): boolean {
+  return canAnswer({ kind: "link", allowedIds: linkAsk.answerers }, { id: answeredBy });
+}
+
 /**
  * A signed-in person decided on the item page. Checks `canAnswer` against the
  * delegator and the project lead, writes the Audit history row, closes the
@@ -216,6 +220,7 @@ export async function decideLinkAsk(
     /** The checks a bypass approval bypasses, each with its reason. */
     bypasses?: readonly LinkAskBypass[];
     answeredBy: string;
+    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     /** Screenshots a person drew on to request changes on a visual review. */
     marks?: readonly VisualReviewMark[];
@@ -235,9 +240,12 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (!canAnswer({ kind: "link", allowedIds: linkAsk.answerers }, { id: input.answeredBy }))
-      return "forbidden";
-    if (!LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision)) return "rejected";
+    if (input.eventKey && (item.sessionKey !== question.sessionId || item.state === "paused"))
+      return "rejected";
+    if (!linkAskAnswerAllowed(linkAsk, input.answeredBy)) return "forbidden";
+    const linearStop = input.eventKey !== undefined && input.decision === "stop";
+    if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
+      return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !linkAsk.rounds?.split) return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
@@ -265,10 +273,12 @@ export async function decideLinkAsk(
     const answered = yield* answerQuestionSteps(q, question.id, {
       answer: note ? `${input.decision}: ${note}` : input.decision,
       answeredBy: input.answeredBy,
-      eventKey: `dashboard:${crypto.randomUUID()}`,
+      eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
       now,
     });
     if (answered === null) return "rejected";
+    if (input.eventKey)
+      yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     yield* recordLinkAskDecisionSteps(q, linkAsk.questionId, {
       decision: input.decision,
       note,
@@ -346,12 +356,14 @@ export async function decideLinkAsk(
       if (result.applied) return "answered";
     }
     if (input.decision === "stop") {
-      if (linkAsk.kind === "bypass")
+      if (linkAsk.kind !== "rounds")
         yield* failWorkItemSteps(
           q,
           current,
           "closeout",
-          "Stopped while Closeout was blocked.",
+          linkAsk.kind === "bypass"
+            ? "Stopped while Closeout was blocked."
+            : `Stopped by ${input.actor.name} while waiting for a decision.`,
           now,
           {
             stoppedByAnswer: true,
@@ -405,6 +417,7 @@ function* stopRiskAskSteps(
     questionId: string;
     note: string | null;
     answeredBy: string;
+    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     now: number;
   },
@@ -414,10 +427,12 @@ function* stopRiskAskSteps(
   const answered = yield* answerQuestionSteps(q, linkAsk.questionId, {
     answer: input.note ? `stop: ${input.note}` : "stop",
     answeredBy: input.answeredBy,
-    eventKey: `dashboard:${crypto.randomUUID()}`,
+    eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
     now,
   });
   if (answered === null) return "rejected";
+  if (input.eventKey)
+    yield* applyLinearTurnsSteps(q, answered.sessionId, [input.eventKey], item.id);
   yield* closeLinkAskSteps(q, linkAsk.questionId, {
     reason: "cancelled",
     ...(input.note ? { note: input.note } : {}),
@@ -512,11 +527,8 @@ export function* reverifyBypassedSteps(
 }
 
 /**
- * A reply in Linear while a link ask is open. It is guidance for the agent and
- * never approves, bypasses or answers the ask, whatever it says: the ask
- * closes undecided and the item goes back to the agent with the reply. On a
- * visual review or a risk approval the reply is the change request, as
- * Request changes on the page.
+ * Hands a guidance reply to the agent. On a visual review or risk approval
+ * the reply is the change request, as Request changes on the page.
  */
 export async function guideLinkAsk(
   store: Db,
@@ -602,7 +614,7 @@ export async function guideLinkAsk(
             ? `${BYPASS_REPLY_NOTE} ${linkAsk.link}`
             : linkAsk.kind === "rule"
               ? `${RULE_REPLY_NOTE} ${linkAsk.link}`
-              : LINK_ASK_GUIDANCE_NOTE,
+              : LINK_ASK_REPLY,
       `link-ask-guidance:${linkAsk.questionId}`,
       now,
     );

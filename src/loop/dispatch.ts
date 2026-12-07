@@ -245,6 +245,7 @@ async function mirrorToSlack(
   payload: Record<string, unknown>,
 ): Promise<boolean> {
   const key = message.idempotencyKey;
+  if (key.startsWith("linear-link-ask:")) return false;
   const kind: SlackTaskUpdateKind | null =
     message.op === "elicitation"
       ? "question"

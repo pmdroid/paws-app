@@ -135,7 +135,7 @@ test("a broken approve rule is a rule link ask with its summary and the link", a
     "Rule api-contract broke: No removed field or route, new required input, or narrowed type. Finding: probe exited 1; P1 finding.",
   );
   expect(question.body).toContain(`Decide in Paws: ${LINK}`);
-  expect(question.body).toContain("A reply here cannot approve the break.");
+  expect(question.options).toContain("Approve the rule break on 7f65200");
   // The probe output stays out of Linear; the agent gets it on a send back.
   expect(question.body).not.toContain("removed field Task.title");
   expect(await listCloseoutBypassChecks(db, question.id)).toMatchObject([

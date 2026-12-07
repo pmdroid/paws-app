@@ -100,7 +100,7 @@ function publishTwo(worktree: string, n: number): Step[] {
   return names.map((name) => ({ type: "publish_artifact", path: name, checkId: "visual-proof" }));
 }
 
-test("two screenshots published 10 s apart end the turn with one link ask that names both, reminded once after 24 hours without buttons", async () => {
+test("two screenshots published 10 s apart end the turn with one link ask that names both, with options and one reminder after 24 hours", async () => {
   const f = await pausedForReview();
   try {
     const item = (await listWorkItems(f.db))[0]!;
@@ -122,13 +122,11 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     });
     expect(f.tracker.questions).toHaveLength(1);
     const [question] = f.tracker.questions;
-    // No answer buttons: the screens are approved on the item page, where they are in view.
-    expect(question!.options ?? []).toEqual([]);
+    expect(question!.options).toContain("Request changes");
     expect(question!.body).toContain("2 changed screens for visual-proof: shot-1.png, shot-2.png.");
     expect(question!.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#visual-review",
     );
-    expect(question!.body).toContain("A reply here cannot approve the screens.");
     expect(f.log.filter((entry) => entry.kind === "elicitation")).toHaveLength(1);
 
     const posted = f.log.length;
@@ -147,7 +145,7 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     expect(reminder.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#visual-review",
     );
-    expect(reminder).not.toHaveProperty("options");
+    expect(reminder.options).toEqual(question!.options);
 
     f.advance(VISUAL_REVIEW_REMINDER_MS * 3);
     await f.tickAll();
@@ -1107,7 +1105,7 @@ async function coverOnlyFirstShot(db: Db, itemId: string, questionId: string): P
 
 /** shot-1.png carries its acceptance over; only shot-2.png is asked. */
 function expectReviewOfSecondShot(question: { body: string; options?: readonly unknown[] }): void {
-  expect(question.options ?? []).toEqual([]);
+  expect(question.options).toContain("Request changes");
   expect(question.body).toContain(
     "1 changed screen for visual-proof: shot-2.png. Unchanged since your approval, so not asked again: shot-1.png.",
   );

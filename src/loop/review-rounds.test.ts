@@ -106,7 +106,7 @@ test("the limit comes from the exhausted review check", () => {
   expect(reviewRoundLimit(undefined)).toBeNull();
 });
 
-test("one elicitation without options names the recurring bug class and links to the item", async () => {
+test("one elicitation with options names the recurring bug class and links to the item", async () => {
   const { db, itemId, question } = await asked();
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
   expect(await getLinkAsk(db, question.id)).toMatchObject({
@@ -116,12 +116,12 @@ test("one elicitation without options names the recurring bug class and links to
   const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
   expect(elicitations).toHaveLength(1);
   const payload = elicitations[0]!.payload as { body: string; options: unknown[] };
-  expect(payload.options).toEqual([]);
+  expect(payload.options).toEqual(["Allow more rounds", "Rethink the approach", "Stop"]);
   expect(payload.body).toBe(
     [
       '**Review rounds ran out on 4b317d5.**\nThe independent review failed 4 rounds and 2 findings are still open. The class of bug that keeps coming back is "unchecked null" (1 of 2 open findings). Rethink the approach, keep going, or stop.',
       "Decide in Paws: https://paws.example/dashboard/issues/PAS-759#review-rounds",
-      "A reply here asks the agent to rethink the approach, with your reply as the note and the open findings.",
+      "Choose an option above, or reply to send the agent guidance.",
     ].join("\n\n"),
   );
   const links = (await listOutbox(db)).filter((row) => row.op === "linear.session.links");

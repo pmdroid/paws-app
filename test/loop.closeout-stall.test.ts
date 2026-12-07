@@ -1078,7 +1078,7 @@ test("running out of review attempts asks on the item page instead of failing", 
       question.id,
     ]);
     const asked = f.tracker.questions.at(-1)!;
-    expect(asked.options ?? []).toEqual([]);
+    expect(asked.options).toContain("Split the issue");
     expect(asked.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#review-rounds",
     );
@@ -1163,7 +1163,7 @@ test("a broken approve rule waits for a person on the item page and uses no fix 
       "api-contract",
     ]);
     const asked = f.tracker.questions.at(-1)!;
-    expect(asked.options ?? []).toEqual([]);
+    expect(asked.options).toContain("Send back to the agent");
     expect(asked.body).toContain("Rule api-contract broke: No removed field or route.");
     expect(asked.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#rule",

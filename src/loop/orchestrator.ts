@@ -712,6 +712,7 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
+import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
   askAboutSlowCi,
@@ -1390,11 +1391,23 @@ export class Orchestrator {
     if (event.action === "prompted" && (await this.commentAlreadyHandedOff(event))) return;
     if (!enriched) await this.taskAccess()?.assertOpenIssue(event);
     let turnEventKey = event.dedupeKey;
+    const prompt =
+      event.action === "prompted" && event.sessionId && event.body?.trim()
+        ? { sessionId: event.sessionId, body: event.body.trim() }
+        : null;
+    const openQuestion = prompt
+      ? await this.store.run((q) => findOpenQuestionSteps(q, prompt.sessionId))
+      : null;
     if (
       event.action === "prompted" &&
       event.sessionId &&
       event.body !== null &&
-      (!(await this.store.run((q) => findOpenQuestionSteps(q, event.sessionId!))) ||
+      openQuestion?.kind !== "link" &&
+      !(
+        prompt &&
+        (await this.store.run((q) => closedLinearChoiceSteps(q, prompt.sessionId, prompt.body)))
+      ) &&
+      (!openQuestion ||
         (await this.store.run((q) => this.hasPublishedPullRequestSteps(q, event.sessionId!))) ||
         (await this.sessionPaused(event.sessionId)))
     ) {
@@ -1728,7 +1741,21 @@ export class Orchestrator {
         }
         const turn = await this.recordTurn(event);
         if (turn?.state !== "pending") return;
-        event = { ...event, dedupeKey: turn.eventKey, body: turn.body, payload: turn.payload };
+        event = {
+          ...event,
+          dedupeKey: turn.eventKey,
+          body: turn.body,
+          payload: turn.payload,
+          actorId: turn.actorId,
+        };
+        if (
+          await answerLinearLinkAsk(this.store, event, question, this.now(), (input) =>
+            this.decideLinkAsk(input),
+          )
+        ) {
+          await this.flush();
+          return;
+        }
       }
       if (!question && event.sessionId) {
         await this.resumeLinearSession(event.sessionId);
@@ -9833,7 +9860,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       return this.answerVisualReview(open, review, event.dedupeKey, answer, answeredBy);
     }
-    // A reply never decides a link ask: it goes to the agent as guidance.
     if (open.kind === "link") {
       // On a visual review or a risk approval the reply requests changes, so only the delegator
       // or the lead may send it.
