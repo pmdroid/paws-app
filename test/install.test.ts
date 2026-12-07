@@ -271,6 +271,12 @@ test("every APT install resolves conffile prompts noninteractively", () => {
   }
 });
 
+test("the issue VM image includes Docker Compose v2 in its APT packages", () => {
+  const image = readFileSync(resolve(import.meta.dir, "../deploy/issue-vm/image.env"), "utf8");
+  const packages = /^APT_PACKAGES="([^"]*)"$/m.exec(image)?.[1]?.split(/\s+/);
+  expect(packages).toContain("docker-compose-v2");
+});
+
 test("installer refuses an http download base outside the loopback opt-in", async () => {
   await withRelease({}, "/tag/v1.2.3", async (origin, directory, aptLog, installed) => {
     const remote = await install(
