@@ -19,8 +19,10 @@ import {
   createIssueVmDrivers,
   createIssueVmSweep,
   issueVmPlacementSteps,
+  issueVmHourlyUsd,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
+  ISSUE_VM_CATALOG,
   type IssueVmDrivers,
 } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
@@ -199,6 +201,51 @@ const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
   );
 
 test.each([
+  [undefined, 25],
+  [12, 25],
+  [39.5, 40],
+  [40, 40],
+  [1000, 1000],
+])("exe.dev provisions disk_gb %s as %i GB and records the price", async (requested, diskGb) => {
+  const db = await world();
+  await member(db);
+  const options = cloud();
+  const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
+  await tick(db, drivers, repository(3, 5, requested));
+  const hourlyUsd = 0.21 + ((diskGb - 25) * 0.08) / 730.5;
+  expect(issueVmHourlyUsd((await vms(db))[0]!)).toBeCloseTo(hourlyUsd, 12);
+  await createIssueVmSweep(db, { drivers })();
+  expect((await vms(db))[0]).toMatchObject({
+    provider: "exe-dev",
+    state: "awake",
+    provisionedSize: { vcpus: 4, memoryGb: 8, diskGb },
+  });
+  const create = options.exeDev.calls.find((call) => call.operation === "createVm");
+  expect(create?.command).toEndWith(`--cpu=4 --disk=${diskGb}GB --memory=8GB`);
+  const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
+  expect(interval?.hourlyUsd).toBeCloseTo(hourlyUsd, 12);
+  if (requested === undefined)
+    expect(ISSUE_VM_CATALOG.sizes["exe-dev"][2]?.stoppedHourlyUsd).toBeCloseTo(
+      (25 * 0.08) / 730.5,
+      12,
+    );
+});
+
+test("exe.dev reports its 1000 GB disk limit for an oversized VM", async () => {
+  const db = await world();
+  await tick(db, { "exe-dev": createFakeIssueVmDriver() }, repository(33, 64, 40));
+  expect(await listItemHolds(db)).toEqual(hold(expect.stringContaining("largest: 32/64/1000")));
+  expect(await vms(db)).toEqual([]);
+});
+
+test("boat refuses a request above its largest disk", async () => {
+  const db = await world();
+  await tick(db, { boat: createFakeIssueVmDriver() }, repository(2, 4, 300));
+  expect(await listItemHolds(db)).toEqual(hold(expect.stringContaining("largest: 16/32/251")));
+  expect(await vms(db)).toEqual([]);
+});
+
+test.each([
   ["and snapshot", "paws-base"],
   ["and no snapshot", null],
 ])(
@@ -210,7 +257,7 @@ test.each([
     const options = cloud();
     const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });
-    expect(await tick(db, drivers, repository(4, 8))).toEqual([]);
+    expect(await tick(db, drivers, repository(4, 8, 40))).toEqual([]);
     expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
     await sweep();
     const [vm, ...others] = await vms(db);
@@ -465,7 +512,7 @@ test("an empty host's fit separates oversize from a full host", async () => {
   expect(await oversize(db)).toEqual([]);
 });
 
-test("InstaBox holds after a plan refusal and a smaller disk-aware request clears the record", async () => {
+test("InstaBox holds after a plan refusal and a fitting compute request clears the record", async () => {
   const db = await world();
   await member(db);
   await bindWorkItemRepository(db, "PAS-1", {
@@ -503,9 +550,9 @@ test("InstaBox holds after a plan refusal and a smaller disk-aware request clear
   await tick(db, drivers, repository(4, 8, 80));
   await sweep();
   expect([...instaBox.machines.values()]).toEqual([
-    expect.objectContaining({ size: { cpu: 8, memoryGb: 16 } }),
+    expect.objectContaining({ size: { cpu: 4, memoryGb: 8, diskGb: 80 } }),
   ]);
   const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
-  expect(interval?.hourlyUsd).toBeCloseTo(0.079, 8);
+  expect(interval?.hourlyUsd).toBeCloseTo(0.0428, 8);
   expect(await oversize(db)).toEqual([]);
 });

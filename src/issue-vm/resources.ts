@@ -8,6 +8,18 @@ type Size = { vcpus: number; memoryGb: number; diskGb: number };
 type CatalogSize = Size & { hourlyUsd: number; stoppedHourlyUsd: number };
 type CloudProvider = Exclude<IssueVm["provider"], "host">;
 
+const EXE_DEV_DEFAULT_DISK_GB = 25;
+
+function exeDevSize(vcpus: number, diskGb = EXE_DEV_DEFAULT_DISK_GB): CatalogSize {
+  return {
+    vcpus,
+    memoryGb: vcpus * 2,
+    diskGb,
+    hourlyUsd: (vcpus / 2) * 0.105 + ((diskGb - EXE_DEV_DEFAULT_DISK_GB) * 0.08) / 730.5,
+    stoppedHourlyUsd: (diskGb * 0.08) / 730.5,
+  };
+}
+
 const instaboxDiskHourlyUsd = 0.00011;
 function instaboxSize(vcpus: number, memoryGb: number, diskGb = 20): CatalogSize {
   const stoppedHourlyUsd = diskGb * instaboxDiskHourlyUsd;
@@ -23,13 +35,7 @@ function instaboxSize(vcpus: number, memoryGb: number, diskGb = 20): CatalogSize
 export const ISSUE_VM_CATALOG = {
   checkedAt: "2026-12-06",
   sizes: {
-    "exe-dev": [1, 2, 4, 8, 16, 32].map((vcpus) => ({
-      vcpus,
-      memoryGb: vcpus * 2,
-      diskGb: 25,
-      hourlyUsd: (vcpus / 2) * 0.105,
-      stoppedHourlyUsd: (25 * 0.08) / 730.5,
-    })),
+    "exe-dev": [1, 2, 4, 8, 16, 32].map((vcpus) => exeDevSize(vcpus)),
     boat: [
       { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018, stoppedHourlyUsd: 0 },
       { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036, stoppedHourlyUsd: 0 },
@@ -39,6 +45,10 @@ export const ISSUE_VM_CATALOG = {
     instabox: [2, 4, 8, 16, 32].map((vcpus) => instaboxSize(vcpus, vcpus * 2)),
   } satisfies Record<CloudProvider, readonly CatalogSize[]>,
 };
+
+export const EXE_DEV_ISSUE_VM_LIMITS = ISSUE_VM_CATALOG.sizes["exe-dev"].map(
+  ({ vcpus, memoryGb }) => ({ vcpus, memoryGb, diskGb: 1000 }),
+);
 
 const compareSizes = (a: Size, b: Size) =>
   a.vcpus - b.vcpus || a.memoryGb - b.memoryGb || a.diskGb - b.diskGb;
@@ -75,12 +85,19 @@ export function requireIssueVmSize<T extends Size>(sizes: readonly T[], spec: Is
   return size;
 }
 
-export function instaBoxIssueVmSizes(allowed: readonly InstaBoxSpec[]) {
+export function exeDevIssueVmSize(spec: IssueVmSpec) {
+  const size = smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec);
+  return (
+    size && exeDevSize(size.vcpus, Math.max(EXE_DEV_DEFAULT_DISK_GB, Math.ceil(spec.diskGb ?? 0)))
+  );
+}
+
+export function instaBoxIssueVmSizes(allowed: readonly InstaBoxSpec[], diskGb: number | null) {
   return ISSUE_VM_CATALOG.sizes.instabox.flatMap((size) => {
     const plan = allowed.find((s) => s.vcpus === size.vcpus && s.memMiB === size.memoryGb * 1024);
-    return plan
-      ? [instaboxSize(size.vcpus, size.memoryGb, plan.persistentDiskGiB ?? size.diskGb)]
-      : [];
+    if (!plan) return [];
+    const disk = diskGb === null ? (plan.persistentDiskGiB ?? size.diskGb) : Math.ceil(diskGb);
+    return [instaboxSize(size.vcpus, size.memoryGb, Math.max(size.diskGb, disk))];
   });
 }
 
@@ -90,11 +107,24 @@ export function issueVmHourlyUsd({
   provisionedSize,
 }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">) {
   if (provider === "host") return null;
+  const requested = spec ?? DEFAULT_ISSUE_VM;
   const sizes = ISSUE_VM_CATALOG.sizes[provider];
-  if (spec && provider === "exe-dev") spec = { ...spec, diskGb: null };
-  if (!provisionedSize)
-    return smallestIssueVmSize(sizes, spec ?? DEFAULT_ISSUE_VM)?.hourlyUsd ?? null;
+  if (!provisionedSize) {
+    if (provider === "exe-dev") return exeDevIssueVmSize(requested)?.hourlyUsd ?? null;
+    if (provider === "instabox") {
+      const size = smallestIssueVmSize(sizes, { ...requested, diskGb: null });
+      return size
+        ? instaboxSize(
+            size.vcpus,
+            size.memoryGb,
+            Math.max(size.diskGb, Math.ceil(requested.diskGb ?? 0)),
+          ).hourlyUsd
+        : null;
+    }
+    return smallestIssueVmSize(sizes, requested)?.hourlyUsd ?? null;
+  }
   const { vcpus, memoryGb, diskGb } = provisionedSize;
+  if (provider === "exe-dev") return exeDevSize(vcpus, diskGb).hourlyUsd;
   if (provider === "instabox") return instaboxSize(vcpus, memoryGb, diskGb).hourlyUsd;
   return sizes.find((row) => compareSizes(row, provisionedSize) === 0)?.hourlyUsd ?? null;
 }

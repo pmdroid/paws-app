@@ -55,6 +55,7 @@ type Subject = {
   sizeOf(id: string): unknown;
   stateOf(id: string): string | undefined;
   commands(): string[];
+  diskCommands?(): string[];
 };
 
 function fakeClock() {
@@ -208,6 +209,7 @@ async function hostSubject(store: Db): Promise<Subject> {
     stateOf: (id) =>
       unitOf(id) !== undefined ? "running" : disk.volumes.has(id) ? "stopped" : undefined,
     commands: () => packages,
+    diskCommands: () => disk.calls,
   };
 }
 
@@ -320,4 +322,45 @@ describePglite((connect) => {
       expect(await subject.driver.reconcile(created.id, call)).toBe("missing");
     });
   }
+
+  test.each([
+    ["instabox", 40, 40],
+    ["instabox", 39.5, 40],
+    ["instabox", 12, 20],
+    ["host", 40, 40],
+    ["host", 20, 20],
+    ["host", null, 30],
+  ] as const)(
+    "the %s driver provisions disk_gb %s as %i GB",
+    async (provider, requested, diskGb) => {
+      const db = await open(connect);
+      const subject = await SUBJECTS[provider].make(db);
+      const lifecycle = createIssueVmLifecycle(db, {
+        drivers: { [provider]: subject.driver },
+        now: () => NOW,
+      });
+      await db.transaction((q) =>
+        requestIssueVmAwakeSteps(q, {
+          workspaceId: "acme",
+          itemId: "item-1",
+          memberUserId: "ada",
+          provider,
+          hostRunnerId: subject.hostRunnerId ?? null,
+          spec: { vcpus: 4, memoryGb: 8, diskGb: requested, packages: [] },
+          now: NOW,
+        }),
+      );
+      await lifecycle.sweep();
+      const vm = await row(db);
+      expect(vm.state).toBe("awake");
+      if (provider === "host") {
+        expect(subject.diskCommands?.()).toContain(`create-${vm.id}-${diskGb}-8`);
+      } else {
+        expect(subject.sizeOf(vm.id)).toEqual({ cpu: 4, memoryGb: 8, diskGb });
+        expect(vm.provisionedSize).toEqual({ vcpus: 4, memoryGb: 8, diskGb });
+        const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
+        expect(interval?.hourlyUsd).toBeCloseTo(0.034 + diskGb * 0.00011, 12);
+      }
+    },
+  );
 });

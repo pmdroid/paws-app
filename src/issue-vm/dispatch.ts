@@ -32,6 +32,7 @@ import type { RepositoryVm } from "../repository-config";
 import {
   ISSUE_VM_CATALOG,
   DEFAULT_ISSUE_VM,
+  EXE_DEV_ISSUE_VM_LIMITS,
   IssueVmTooLargeError,
   largestIssueVmSize,
   smallestIssueVmSize,
@@ -139,8 +140,8 @@ function* chosenProviderSteps(
     vmHostFits(machine, machine.host, spec, []),
   );
   const exeDev = cloudProviders.includes("exe-dev");
-  const { "exe-dev": exeDevSizes, boat: boatSizes } = ISSUE_VM_CATALOG.sizes;
-  const exeDevFits = exeDev && smallestIssueVmSize(exeDevSizes, spec) !== undefined;
+  const boatSizes = ISSUE_VM_CATALOG.sizes.boat;
+  const exeDevFits = exeDev && smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec) !== undefined;
   const boat = cloudProviders.includes("boat");
   const instabox = cloudProviders.includes("instabox");
   const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
@@ -164,7 +165,7 @@ function* chosenProviderSteps(
     });
     const largest = largestIssueVmSize([
       ...sizes,
-      ...(exeDev ? exeDevSizes : []),
+      ...(exeDev ? EXE_DEV_ISSUE_VM_LIMITS : []),
       ...(boat ? boatSizes : []),
     ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
