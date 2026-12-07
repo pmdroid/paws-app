@@ -704,9 +704,16 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
         identifier: "PAS-2",
         failure: "Capacity exhausted\nProvider trace",
       },
+      { ...creating, identifier: "PAS-3", phase: "installing" },
+      {
+        ...creating,
+        identifier: "PAS-4",
+        phase: "failed",
+        detail: "Installation failed: <script>alert(1)</script>",
+      },
     ],
   });
-  const [first, second] = root.querySelectorAll("#issue-vms-heading + ul li");
+  const [first, second, installing, failed] = root.querySelectorAll("#issue-vms-heading + ul li");
   expect(first!.querySelector(".tag")?.textContent).toMatch(/^Creating · 1m \d+s$/);
   expect(first!.querySelector(".ds-glyph-running")).not.toBeNull();
   expect(first!.querySelector("a")?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
@@ -715,6 +722,14 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
   expect(second!.querySelector(".tag.text-state-failed")?.textContent).toBe("Failed");
   expect(second!.querySelector("p.text-state-failed")?.textContent).toBe("Capacity exhausted");
   expect(second!.textContent).not.toContain("Provider trace");
+  expect(installing!.querySelector(".tag")?.textContent).toBe("Installing runner");
+  expect(installing!.querySelector(".ds-glyph-running")).not.toBeNull();
+  expect(failed!.querySelector(".tag .ds-glyph-human")).not.toBeNull();
+  expect(failed!.querySelector(".tag")?.textContent).toBe("Failed");
+  expect(failed!.querySelector("p.text-state-failed")?.textContent).toBe(
+    "Installation failed: <script>alert(1)</script>",
+  );
+  expect(failed!.querySelector("script")).toBeNull();
 });
 
 test.each([true, false])("empty Issue VMs with provider configured: %s", async (providerSet) => {
