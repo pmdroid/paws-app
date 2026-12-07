@@ -1,0 +1,253 @@
+import { generateKeyPairSync } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { FakeClock, JOB_KIND } from "../../src/core";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  applyWorkItemEvent,
+  cancelPendingItemJobsSteps,
+  enqueueJob,
+  getWorkItem,
+  listItemHolds,
+  listJobs,
+  listWorkItemEventRows,
+  saveSchedulerAdmission,
+  setIssueVmRunnerSteps,
+} from "../../src/db";
+import {
+  createFakeIssueVmDriver,
+  createIssueVmSweep,
+  issueVmPlacementSteps,
+  type IssueVmDrivers,
+} from "../../src/issue-vm";
+import { attachOrchestrator } from "../../src/loop";
+import { createRemoteAgentRunner } from "../../src/runner-backend";
+import { createRunnerHealth } from "../../src/runner-health";
+import { createRunnerPlacement, itemOwnerScopeSteps } from "../../src/runner-placement";
+import { createRunnerResults } from "../../src/runner-results";
+import { createRunnerWork } from "../../src/runner-work";
+import { repoLayout } from "../e2e-harness";
+import { workspaceAdmission } from "../fake-workspace";
+import { seed } from "../pglite-fixtures";
+import { seedSettings } from "../saved-settings";
+import { runnerFixtureInstance } from "../runner-instance-fixture";
+import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
+import type { Proof } from "./harness";
+
+export default {
+  covers: ["src/loop/orchestrator.ts", "src/runner-backend/index.ts"],
+  summary: "A repository-bound item without a paired runner requests an issue VM.",
+  agent: () => [],
+  async run(proof) {
+    const store = proof.store;
+    const repository = "acme/widgets";
+    const { queue, pair, userId } = await workspaceWithRunners(store, repository);
+    const layout = await repoLayout("bound-issue-vm-");
+    const clock = new FakeClock(NOW);
+    const now = () => clock.now();
+    const work = createRunnerWork({
+      store,
+      keyId: "fixture",
+      privateKey: generateKeyPairSync("ed25519").privateKey,
+      eventKey: Buffer.alloc(32, 7),
+      now,
+    });
+    const results = createRunnerResults({ store, work, now });
+    const health = createRunnerHealth({ store, work, now });
+    const placement = createRunnerPlacement({ store, now });
+    const runnerProbes: string[] = [];
+    health.read = async (runnerId) => {
+      runnerProbes.push(runnerId);
+      throw new Error("Fixture stopped after runner selection");
+    };
+    let providerEnabled = true;
+    let enableOnPlacementFailure = false;
+    const remote = createRemoteAgentRunner({
+      store,
+      work,
+      results,
+      health,
+      now,
+      placement: {
+        ...placement,
+        setupNeed: undefined,
+        async candidates(request) {
+          const candidates = await placement.candidates(request);
+          if (enableOnPlacementFailure && candidates.length === 0) providerEnabled = true;
+          return candidates;
+        },
+      },
+      instanceId: await runnerFixtureInstance(store, now()),
+      fetchCandidate: async () => {
+        throw new Error("No candidate expected");
+      },
+    });
+    const jobs = new JobLoop(store, clock);
+    const otherJobs = new JobLoop(store, clock);
+    const outbox = new OutboxDispatcher(store, clock);
+    const driver = createFakeIssueVmDriver();
+    const issueVmDrivers = { "exe-dev": driver } satisfies IssueVmDrivers;
+    const journal: string[] = [];
+    const attach = (jobLoop: JobLoop) =>
+      attachOrchestrator({
+        store,
+        clock,
+        jobs: jobLoop,
+        outbox,
+        pawsRoot: layout.pawsRoot,
+        home: layout.home,
+        admission: workspaceAdmission(store),
+        tracker: proof.linear,
+        journal: (line) => journal.push(line),
+        remoteExecution: {
+          agentForItem: remote.forItem,
+          agentForSession: () => {
+            throw new Error("No helper expected");
+          },
+        },
+        issueVm: function* (q, itemId, at) {
+          const scope = yield* itemOwnerScopeSteps(q, itemId);
+          if (!scope) throw new Error("No item owner");
+          return yield* issueVmPlacementSteps(q, {
+            workspaceId: scope.workspaceId,
+            memberUserId: scope.ownerUserId,
+            itemId,
+            now: at,
+            providers: providerEnabled
+              ? (Object.keys(issueVmDrivers) as (keyof IssueVmDrivers)[])
+              : [],
+            repository: { name: repository, read: () => ({ packages: [] }) },
+          });
+        },
+      });
+    const orchestrator = attach(jobs);
+    const otherOrchestrator = attach(otherJobs);
+    const bind = async (itemId: string) => {
+      await queue(itemId);
+      await seed(store, (q) =>
+        q.orm
+          .update(q.t.workItemRepository)
+          .set({ remoteUrl: layout.bare })
+          .where(eq(q.t.workItemRepository.itemId, itemId)),
+      );
+    };
+    const start = async (itemId: string, runnerId?: string) => {
+      await bind(itemId);
+      const jobId = await enqueueJob(store, {
+        queue: JOB_KIND.start,
+        payload: { itemId },
+        now: now(),
+      });
+      await saveSchedulerAdmission(store, {
+        itemId,
+        jobId,
+        repositoryKey: repository,
+        sessionId: `session-${itemId}`,
+        now: now(),
+        ...(runnerId ? { runnerId } : {}),
+      });
+    };
+    const recover = async (itemId: string) => {
+      await applyWorkItemEvent(store, itemId, "dispatched");
+      await applyWorkItemEvent(store, itemId, "lease_expired");
+      await enqueueJob(store, { queue: JOB_KIND.resume, payload: { itemId }, now: now() });
+    };
+    const vms = (itemId: string) =>
+      store.run((q) =>
+        q.all(q.orm.select().from(q.t.issueVm).where(eq(q.t.issueVm.itemId, itemId))),
+      );
+    const wait = async (itemId: string) =>
+      (await getWorkItem(store, itemId))?.state === "queued" &&
+      (await listJobs(store)).some(({ status, payload }) => {
+        const { itemId: id, handoff } = payload as { itemId: string; handoff?: string };
+        return (
+          id === itemId && status === "pending" && handoff === "Wait for the repository's issue VM."
+        );
+      });
+    const noRunner = (itemId: string) =>
+      journal.some(
+        (line) =>
+          line.includes(`item=${itemId} `) &&
+          line.includes("No available paired runner can access this Linear task repository"),
+      );
+    try {
+      await start("bound");
+      await Promise.all([jobs.tick([JOB_KIND.start]), otherJobs.tick([JOB_KIND.start])]);
+      const [bound] = await vms("bound");
+      proof.expect(
+        "Concurrent starts request one VM for the owner and queue the existing wait",
+        (await vms("bound")).length === 1 &&
+          bound?.memberUserId === userId &&
+          (await wait("bound")),
+      );
+      await bind("recovering");
+      await recover("recovering");
+      await jobs.tick([JOB_KIND.resume]);
+      const events = (await listWorkItemEventRows(store, "recovering")).map((event) => event.event);
+      proof.expect(
+        "Lease expiry and recovery lead to a VM wait",
+        (await vms("recovering")).length === 1 &&
+          (await wait("recovering")) &&
+          Bun.deepEquals(events, ["dispatched", "lease_expired", "recovered", "restart"]),
+        events,
+      );
+      providerEnabled = false;
+      await start("disabled");
+      await jobs.tick([JOB_KIND.start]);
+      proof.expect(
+        "Disabling providers preserves the no-runner error with no VM",
+        (await vms("disabled")).length === 0 && noRunner("disabled"),
+      );
+      await seedSettings(store, "[issue_vm]\nper_member = 3\n");
+      await bind("late-provider");
+      await recover("late-provider");
+      enableOnPlacementFailure = true;
+      await jobs.tick([JOB_KIND.resume]);
+      enableOnPlacementFailure = false;
+      proof.expect(
+        "A no-runner error during resume requeues when the provider becomes available",
+        (await vms("late-provider")).length === 1 && (await wait("late-provider")),
+      );
+      await start("admitted", "scheduler-runner");
+      await jobs.tick([JOB_KIND.start]);
+      proof.expect(
+        "A scheduler runner assignment skips issue VM placement",
+        (await vms("admitted")).length === 0 && noRunner("admitted"),
+      );
+      await seedSettings(store, "[issue_vm]\nper_member = 1\n");
+      await start("over-limit");
+      await jobs.tick([JOB_KIND.start]);
+      await orchestrator.reconcileExecution();
+      const hold = (await listItemHolds(store)).find((item) => item.itemId === "over-limit");
+      proof.expect(
+        "An admission refusal preserves its wait line and creates no VM",
+        (await vms("over-limit")).length === 0 &&
+          (await wait("over-limit")) &&
+          hold?.blockers.some((line) => line.startsWith("Waiting for an issue VM: its owner")) ===
+            true,
+        hold,
+      );
+
+      const vmRunner = await pair("issue-vm-runner", 1, [repository]);
+      await store.run((q) => setIssueVmRunnerSteps(q, { id: bound!.id, runnerId: vmRunner }));
+      await createIssueVmSweep(store, { drivers: issueVmDrivers, now })();
+      const [awake] = await vms("bound");
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "bound", now()),
+      );
+      await recover("bound");
+      await jobs.tick([JOB_KIND.resume]);
+      proof.expect(
+        "An awake issue VM is reused for remote preparation",
+        awake?.state === "awake" &&
+          (await vms("bound")).length === 1 &&
+          Bun.deepEquals(runnerProbes, [vmRunner]),
+        { awake, calls: driver.calls, runnerProbes },
+      );
+    } finally {
+      await Promise.all([orchestrator.shutdown(), otherOrchestrator.shutdown()]);
+      await outbox.idle();
+      await layout.cleanup();
+    }
+  },
+} satisfies Proof;
