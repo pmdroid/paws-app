@@ -11,7 +11,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RunnerWork } from "../runner-work";
-import { createRunFileChunks, type RunFileObjects } from "../run-files";
+import { createRunFileChunks, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 import {
   AgentSessionChunkSchema,
   AgentSessionFinishSchema,
@@ -22,7 +22,7 @@ import {
 
 type SnapshotFile = Pick<AgentSessionSnapshot, "workspaceId" | "runId" | "generation">;
 export const agentSessionPrefix = (row: SnapshotFile) =>
-  `paws/agent-sessions/${row.workspaceId}/${row.runId}/${row.generation}`;
+  `${S3_OBJECT_PREFIXES.agentSessions}/${row.workspaceId}/${row.runId}/${row.generation}`;
 
 export class AgentSessionRefusedError extends Error {}
 

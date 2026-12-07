@@ -11,7 +11,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { missingRunFileObject, type RunFileObjects } from "../run-files";
+import { missingRunFileObject, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 import {
   readChunks,
   removeEvidenceChunks,
@@ -79,7 +79,7 @@ export async function publishCloseoutEvidence(
       await store.run((q) => saveCloseoutEvidenceObjectSteps(q, { ...previous, modifiedAt }));
       continue;
     }
-    const prefix = ["closeout-evidence", task, ...parts, randomUUID()].join("/");
+    const prefix = [S3_OBJECT_PREFIXES.closeoutEvidence, task, ...parts, randomUUID()].join("/");
     const hash = createHash("sha256");
     async function* hashed() {
       for await (const bytes of file.stream()) {
@@ -262,7 +262,7 @@ export function closeoutRecordObjects(
         if (await db.run((q) => getCloseoutEvidenceObjectSteps(q, task, path)))
           throw new Error(`evidence file already exists: ${basename(path)}`);
         const bytes = Buffer.from(body, "utf8");
-        const prefix = ["closeout", "evidence", task, path].join("/");
+        const prefix = [S3_OBJECT_PREFIXES.closeoutEvidence, task, path].join("/");
         const sizeBytes = await writeEvidenceChunks(objects, prefix, [bytes]);
         const sha256 = createHash("sha256").update(bytes).digest("hex");
         const at = now();

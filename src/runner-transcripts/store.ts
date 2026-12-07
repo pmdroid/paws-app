@@ -9,7 +9,7 @@ import {
   type Db,
 } from "../db";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
-import { createRunFileChunks, type RunFileObjects } from "../run-files";
+import { createRunFileChunks, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 import {
   RunnerTranscriptChunkSchema,
   RunnerTranscriptFinishSchema,
@@ -29,7 +29,7 @@ export function transcriptPrefix(row: {
   commandId: string;
   executionId: string;
 }) {
-  return `paws/transcripts/${row.workspaceId}/${row.commandId}/${row.executionId}/chunks`;
+  return `${S3_OBJECT_PREFIXES.transcripts}/${row.workspaceId}/${row.commandId}/${row.executionId}/chunks`;
 }
 
 export function denied(): never {

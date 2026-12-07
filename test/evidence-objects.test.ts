@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { envelopeSubkey } from "../src/credentials";
-import { getEvidenceObject, insertQueuedItem, type Db } from "../src/db";
+import { getEvidenceObject, insertQueuedItem, saveEvidenceObject, type Db } from "../src/db";
 import {
   createEvidenceStore,
   EvidenceRejectedError,
@@ -81,7 +81,7 @@ describe("evidence in the run file object store", () => {
     const a = instance(db, () => s3);
     const b = instance(db, () => s3);
     const saved = await save(a.store, VIDEO);
-    const prefix = `evidence/item-acme/${HEAD}/e2e%2Fcheckout/${saved.id}`;
+    const prefix = `paws/evidence/item-acme/${HEAD}/e2e%2Fcheckout/${saved.id}`;
     expect(s3.writes).toEqual([`${prefix}/0`, `${prefix}/1`, `${prefix}/2`]);
     expect(existsSync(join(a.root, saved.id))).toBe(false);
 
@@ -96,6 +96,18 @@ describe("evidence in the run file object store", () => {
     expect(partial.status).toBe(206);
     expect(partial.headers.get("content-range")).toBe(`bytes ${start}-${end}/${VIDEO.length}`);
     expect(new Uint8Array(await partial.arrayBuffer())).toEqual(VIDEO.slice(start, end + 1));
+  });
+
+  test("evidence with a legacy prefix is still served", async () => {
+    const { db, save, s3 } = await setup();
+    const saved = await save(instance(db, () => null).store, WEBM);
+    const prefix = `evidence/item-acme/${HEAD}/e2e%2Fcheckout/${saved.id}`;
+    const sealed = withSealedRunFileObjects(s3, Buffer.alloc(32, 7));
+    await sealed.write(`${prefix}/0`, WEBM);
+    await saveEvidenceObject(db, { id: saved.id, prefix, sizeBytes: WEBM.length, storedAt: 1 });
+    const response = await instance(db, () => sealed).get(saved.id);
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(WEBM);
   });
 
   test("a missing object answers 404", async () => {

@@ -1,10 +1,15 @@
+import { S3Client } from "bun";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beginImplementRun, insertQueuedItem, type Db } from "../src/db";
-import { createFakeRunFileObjects, createSealedRunnerFiles } from "../src/run-files";
+import {
+  createFakeRunFileObjects,
+  createS3RunnerFileObjects,
+  createSealedRunnerFiles,
+} from "../src/run-files";
 import { createRunnerArtifactStore, RUNNER_ARTIFACT_CHUNK_BYTES } from "../src/runner-artifacts";
 import { createRunnerInputStore } from "../src/runner-inputs";
 import type { RunnerArtifact, RunnerCommand } from "../src/runner-protocol";
@@ -81,6 +86,51 @@ async function fixture() {
 const attachment = Buffer.from("Acme quarterly report: private attachment\n".repeat(20_000));
 
 describe("runner inputs and artifacts in the shared store", () => {
+  test("S3 uses the runner-files folder and can read legacy sealed chunks", async () => {
+    const { db, command, access, objects, instance, work } = await fixture();
+    const a = instance();
+    const secret = Buffer.from("acme attachment");
+    const inputs = [{ path: "acme.txt", mimeType: "text/plain", bytes: secret }];
+    const [file] = await a.inputs.stage(command.id, inputs, access.runId);
+    const legacy = `runner-inputs/${access.runId}/${command.id}/0/0`;
+    const current = `paws/runner-files/${legacy}`;
+    const bucket = "fixture-runner-files";
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const key = new URL(request.url).pathname.slice(bucket.length + 2);
+        if (request.method === "PUT") {
+          await objects.write(key, new Uint8Array(await request.arrayBuffer()));
+          return new Response(null, { headers: { etag: '"fixture"' } });
+        }
+        const bytes = objects.objects.get(key);
+        if (bytes) return new Response(bytes);
+        return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      },
+    });
+    try {
+      const client = new S3Client({
+        bucket,
+        endpoint: `http://127.0.0.1:${server.port}`,
+        region: "fixture-region",
+        accessKeyId: "fixture-key",
+        secretAccessKey: "fixture-secret",
+      });
+      const remote = createS3RunnerFileObjects({ client, bucket });
+      const files = createSealedRunnerFiles({ store: db, objects: remote, key: KEY });
+      expect(await files.read(legacy, file!.sha256)).toEqual(secret);
+      const b = createRunnerInputStore({ root: join(a.root, "inputs"), work, remote: files });
+      await b.stage(command.id, inputs, access.runId);
+      expect(objects.writes).toEqual([legacy, current]);
+      expect(objects.objects.has(legacy)).toBe(true);
+      objects.objects.delete(legacy);
+      expect(await files.read(legacy, file!.sha256)).toEqual(secret);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test("an input staged through instance A is served to the runner by instance B", async () => {
     const { command, access, instance } = await fixture();
     const a = instance();
