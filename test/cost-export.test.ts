@@ -16,7 +16,7 @@ const base = "/api/settings/cost-export";
 const from = "2026-12-01";
 const to = "2026-12-03";
 const time = Date.parse(from);
-const secret = "fake-shared-secret";
+const secret = "fake-shared-key-secret";
 
 test("admin export writes typed daily Parquet and records redacted failures", async () => {
   const home = await mkdtemp(join(tmpdir(), "cost-export-test-"));

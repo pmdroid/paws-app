@@ -142,13 +142,11 @@ function s3From(plain: string | null) {
     "X-Amz-Security-Token",
   );
   if (token !== (config.sessionToken ?? null)) throw new Error();
-  const redact = (message: string) => {
-    for (const key of CREDENTIALS) {
-      const value = config[key];
-      if (value) message = message.replaceAll(value, "[redacted]");
-    }
-    return message;
-  };
+  const credentials = CREDENTIALS.map((key) => config[key])
+    .filter((value) => value !== undefined)
+    .sort((a, b) => b.length - a.length);
+  const redact = (message: string) =>
+    credentials.reduce((text, value) => text.replaceAll(value, "[redacted]"), message);
   return { client, bucket: config.bucket, redact };
 }
 
