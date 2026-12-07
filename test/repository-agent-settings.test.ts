@@ -2,6 +2,17 @@ import { expect, test } from "bun:test";
 import { parseRepositoryConfig, resolveRepositorySettings } from "../src/repository-config";
 import { startDashboardFixture } from "./dashboard-fixture";
 
+test("paws-app configures its implementer and reviewer", async () => {
+  const yaml = await Bun.file(new URL("../.agents/paws.yaml", import.meta.url)).text();
+  const config = parseRepositoryConfig(yaml);
+
+  expect(config.error).toBeUndefined();
+  expect(config.agents).toEqual({
+    implementer: { agent: "claude", model: "claude-opus-5-5", effort: "medium" },
+    reviewer: { agent: "codex", model: "gpt-6.2-sol", effort: "medium" },
+  });
+});
+
 test("a repository without an agents section has no repository reviewer", () => {
   const file = parseRepositoryConfig("version: 1\nrulecheck: { mode: enforce }");
   expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
