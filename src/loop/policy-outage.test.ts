@@ -10,6 +10,7 @@ import {
   getPolicyOutage,
   getWorkItem,
   insertQueuedItem,
+  syncSteps,
   type Db,
 } from "../db";
 import { createFakeTracker } from "../linear";
@@ -163,9 +164,7 @@ test("an invalid repository config holds a new start while an existing run stays
     pawsRoot: "/tmp/paws-policy-outage-test",
     repositories: [repository],
     readRepositoryConfig: () => fake.read(REPOSITORY),
-    itemRunners: function* () {
-      return null;
-    },
+    itemRunners: () => syncSteps(() => null),
     journal: (line) => lines.push(line),
   });
   open.unshift(() => orchestrator.shutdown());
