@@ -958,6 +958,11 @@ function onClick(event: MouseEvent): void {
     closeout.wrap[key] = !closeout.wrap[key];
     paint();
   }
+  if (action === "toggle-live-tail") {
+    closeout.expandedTail ??= {};
+    closeout.expandedTail[key] = closeout.expandedTail[key] !== true;
+    paint();
+  }
   if (action === "copy-check-link") {
     const url = new URL(location.href);
     url.hash = checkHash(attempt, checkId);

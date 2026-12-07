@@ -17,6 +17,7 @@ function age(ms: number): string {
 function clockText(kind: string, ms: number): string {
   if (kind === "elapsed") return durationLabel(ms);
   if (kind === "wait") return age(ms);
+  if (kind === "output") return `updated ${Math.floor(ms / 1000)} s ago`;
   return ms >= QUIET_MS ? `quiet for ${age(ms)}` : `active ${age(ms)} ago`;
 }
 
@@ -83,6 +84,15 @@ export function liveCheckDetails(check: StatusCheck, snapshotTime: number, now: 
     check.waiting ? waitingText(check.waiting, now) : elapsed,
     check.lastActivityAt && liveTime("activity", Date.parse(check.lastActivityAt), now),
     check.kind === "review" && check.lastAction && `last: ${esc(check.lastAction)}`,
+    check.state === "running" &&
+      check.liveTail &&
+      check.id === "test" &&
+      check.selectedFileCount != null &&
+      `${check.selectedFileCount} ${check.selectedFileCount === 1 ? "file" : "files"}`,
+    check.state === "running" &&
+      check.liveTail &&
+      check.liveAt != null &&
+      liveTime("output", check.liveAt, now),
   ]
     .filter(Boolean)
     .join(" · ");

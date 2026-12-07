@@ -25,6 +25,7 @@ export interface CloseoutView {
   open: Record<string, boolean>;
   /** Rows whose output wraps long lines, by `checkKey`. */
   wrap: Record<string, boolean>;
+  expandedTail?: Record<string, boolean>;
   stream?: Record<string, "stdout" | "stderr">;
   /** Logs loaded for opened rows, by `checkKey`. A row without one shows the check's own output. */
   logs?: Record<string, CheckLogView>;
@@ -189,8 +190,12 @@ export function renderCloseoutChecks(
       const chip = `<button class="closeout-chip" id="${anchor}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" aria-expanded="${open}"${open ? ` aria-controls="${anchor}-out"` : ""}><span aria-hidden="true">${detailGlyph(glyph)}</span><span class="sr-only">${esc(state)}: </span>${esc(name)}</button>`;
       if (check.state !== "running" && check.state !== "pending") return chip;
       const activity = liveCheckDetails(check, snapshotTime, now);
-      return activity
-        ? `<div class="closeout-live-check">${chip}<span class="issue-meta">${activity}</span></div>`
+      const tail =
+        check.state === "running" && check.liveTail
+          ? liveOutput(verdict.itemId, attempt.number, check.id, check.liveTail, view)
+          : "";
+      return activity || tail
+        ? `<div class="closeout-live-check">${chip}${activity ? `<span class="issue-meta">${activity}</span>` : ""}${tail}</div>`
         : chip;
     })
     .join("");
@@ -363,6 +368,36 @@ function logStreams(
   return { stdout: check.stdout ?? "", stderr: check.stderr ?? "" };
 }
 
+function liveOutput(
+  itemId: string,
+  attempt: number,
+  checkId: string,
+  tail: string,
+  view: CloseoutView,
+): string {
+  const key = checkKey(itemId, attempt, checkId);
+  const anchor = `${checkAnchor(attempt, checkId, itemId)}-tail`;
+  const lines = tail.split("\n");
+  const limit = tail.endsWith("\n") ? 9 : 8;
+  const expanded = view.expandedTail?.[key] === true;
+  const toggle =
+    lines.length > limit
+      ? `<button class="btn sm ghost" type="button" data-action="toggle-live-tail" data-item="${esc(itemId)}" data-attempt="${attempt}" data-check="${esc(checkId)}" aria-expanded="${expanded}" aria-controls="${anchor}">${expanded ? "Show less" : "Show more"}</button>`
+      : "";
+  const visible = expanded ? tail : lines.slice(-limit).join("\n");
+  const block = outputBlock(
+    esc(visible),
+    false,
+    ` id="${anchor}" aria-label="Live output" data-log="${logKey(itemId, attempt, checkId, "live")}"`,
+  );
+  return `<div class="w-full min-w-0"><div class="check-terminal">${block}</div>${toggle}</div>`;
+}
+
+function outputBlock(content: string, wrap: boolean, attributes: string): string {
+  const lines = wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre";
+  return `<pre class="out ${lines}" tabindex="0"${attributes}>${content}</pre>`;
+}
+
 function output(
   itemId: string,
   attempt: number,
@@ -372,13 +407,16 @@ function output(
   selected: "stdout" | "stderr",
   emptyMessage: string,
 ): string {
-  const lines = wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre";
   return (["stdout", "stderr"] as const)
     .map((stream) => {
       const hidden = selected === stream ? "" : " hidden";
       const text = streams[stream];
       return text
-        ? `<pre class="out ${lines}" tabindex="0" aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${check.state === "running" ? " data-follow" : ""}${hidden}>${ansiToHtml(text)}</pre>`
+        ? outputBlock(
+            ansiToHtml(text),
+            wrap,
+            ` aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${check.state === "running" ? " data-follow" : ""}${hidden}`,
+          )
         : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
     })
     .join("");
