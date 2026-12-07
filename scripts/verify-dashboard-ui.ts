@@ -1566,15 +1566,15 @@ async function verifyDashboard() {
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
-    const providers = admin.locator("#vm-sizes");
-    await expect(providers.locator("[data-vm-size], select")).toHaveCount(0);
-    await expect(providers).not.toContainText("This size applies");
-    const boat = providers.getByRole("switch", { name: "Make new VMs on boat" });
+    const cloudProviders = admin.locator("#vm-sizes");
+    await expect(cloudProviders.locator("[data-vm-size], select")).toHaveCount(0);
+    await expect(cloudProviders).not.toContainText("This size applies");
+    const boat = cloudProviders.getByRole("switch", { name: "Make new VMs on boat" });
     await boat.uncheck();
-    await expect(providers).toContainText("boat is off for new VMs.");
+    await expect(cloudProviders).toContainText("boat is off for new VMs.");
     expect(offProviders).toEqual(["boat"]);
     await boat.check();
-    await expect(providers).toContainText("boat is on for new VMs.");
+    await expect(cloudProviders).toContainText("boat is on for new VMs.");
     expect(offProviders).toEqual([]);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
