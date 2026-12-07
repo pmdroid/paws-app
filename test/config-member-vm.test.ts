@@ -10,9 +10,46 @@ import {
   parseConfigToml,
   pawsPaths,
   memberVmSection,
+  readMemberVmSizes,
   vmProviderTokenStatus,
 } from "../src/config";
 import { removeSecret, writeSecretFile } from "../src/credentials";
+import { startPaws } from "../src/index";
+
+test.each([
+  {
+    env: { PAWS_MEMBER_VM_BOAT_CPU: "4", PAWS_MEMBER_VM_BOAT_MEMORY_GB: "16" },
+    variable: "PAWS_MEMBER_VM_BOAT_CPU",
+  },
+  { env: { PAWS_MEMBER_VM_BOAT_CPU: "4" }, variable: "PAWS_MEMBER_VM_BOAT_CPU" },
+  {
+    env: { PAWS_MEMBER_VM_INSTABOX_MEMORY_GB: "8" },
+    variable: "PAWS_MEMBER_VM_INSTABOX_MEMORY_GB",
+  },
+])("startup rejects an invalid size and names $variable", async ({ env, variable }) => {
+  await expect(startPaws(env)).rejects.toThrow(variable);
+});
+
+test.each(["", "0", "-1", "3.5", "1e2", "9007199254740993"])(
+  "member VM counts reject '%s'",
+  (value) => {
+    expect(() => readMemberVmSizes({ PAWS_MEMBER_VM_EXE_DEV_DISK_GB: value })).toThrow(
+      "PAWS_MEMBER_VM_EXE_DEV_DISK_GB",
+    );
+  },
+);
+
+test("boat accepts its four size pairs and InstaBox accepts disk on its own", () => {
+  for (const cpu of [2, 4, 8, 16]) {
+    expect(
+      readMemberVmSizes({
+        PAWS_MEMBER_VM_BOAT_CPU: String(cpu),
+        PAWS_MEMBER_VM_BOAT_MEMORY_GB: String(cpu * 2),
+        PAWS_MEMBER_VM_INSTABOX_DISK_GB: "50",
+      }),
+    ).toEqual({ boat: { cpu, memoryGb: cpu * 2 }, instabox: { diskGb: 50 } });
+  }
+});
 
 describe("[vm_sizes]", () => {
   test("provider settings round-trip while legacy sizes are ignored", () => {

@@ -1,3 +1,4 @@
+import type { MemberVmSize } from "../config";
 import {
   createExeDev,
   createExeDevBootstrap,
@@ -30,6 +31,7 @@ export type MemberVmProvisioningSource = {
   tailscaleAuthKey?: () => string | null;
   exeDev?: ExeDev;
   providers?: readonly VmProvider[];
+  sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   /** Replaces the bootstrap built from the release and installer. Tests pass the fake. */
   bootstrap?: ExeDevBootstrap;
 };
@@ -54,11 +56,12 @@ export function createMemberVmProvisioning(
       );
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
+    const size = source.sizes?.[id];
+    const vm = { provider, mintEnrollment: control.mintEnrollment, ...(size && { size }) };
     if (source.bootstrap)
       return {
-        provider,
+        ...vm,
         bootstrap: source.bootstrap,
-        mintEnrollment: control.mintEnrollment,
       };
     const runnerVersion = control.serverVersion ?? (await source.latestRelease());
     if (runnerVersion === null)
@@ -80,6 +83,6 @@ export function createMemberVmProvisioning(
       serverCa: source.serverCa ?? null,
       tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
     });
-    return { provider, bootstrap, mintEnrollment: control.mintEnrollment };
+    return { ...vm, bootstrap };
   };
 }

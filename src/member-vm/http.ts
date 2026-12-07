@@ -1,12 +1,14 @@
 import {
   auditWorkspaceAccessSteps,
   memberVmByIdSteps,
+  memberVmReportedSizesSteps,
   memberVmsForMemberSteps,
   setMemberVmPoolSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserContactSteps,
   type Db,
+  type MemberVmReportedSize,
 } from "../db";
 import { journalCaught } from "../journal";
 import {
@@ -71,6 +73,7 @@ export type MemberVmView = {
   step: MemberVm["step"];
   failure: string | null;
   runnerId: string | null;
+  size: MemberVmReportedSize | null;
   steps: MemberVmStepView[];
   deleting: MemberVmDeleteView | null;
 };
@@ -93,6 +96,7 @@ export function memberVmView(
   row: MemberVm,
   now: number,
   ownerName: string | null = null,
+  size: MemberVmReportedSize | null = null,
 ): MemberVmView {
   const began: Record<MemberVm["step"], number | null> = {
     create: row.createdAt,
@@ -131,6 +135,7 @@ export function memberVmView(
     step: row.step,
     failure: row.failure,
     runnerId: row.runnerId ?? row.deleteRunnerId,
+    size,
     steps,
     deleting: deleteView(row, now),
   };
@@ -341,12 +346,16 @@ export function createMemberVmHttp(options: {
         await store.run((q) => memberVmsForMemberSteps(q, member.workspaceId, member.userId)),
       );
       const size = readSize(options.size);
+      const rows = await listDeletableMemberVms(store, member);
+      const ids = rows.map((row) => row.id);
+      if (own !== null) ids.push(own.id);
+      const sizes = await store.run((q) => memberVmReportedSizesSteps(q, member.workspaceId, ids));
       const vms: MemberVmView[] = [];
-      for (const row of await listDeletableMemberVms(store, member))
-        vms.push(memberVmView(row, at, await memberName(store, row.userId)));
+      for (const row of rows)
+        vms.push(memberVmView(row, at, await memberName(store, row.userId), sizes.get(row.id)));
       return json({
         available: true,
-        vm: own === null ? null : memberVmView(own, at),
+        vm: own === null ? null : memberVmView(own, at, null, sizes.get(own.id)),
         vms,
         ...(size === null ? {} : { size }),
       } satisfies MemberVmResponse);
