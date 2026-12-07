@@ -109,6 +109,7 @@ if (!text.includes("fixed")) {
     postUpdate: { post: async () => ({ posted: true }) },
     closeoutProgress: {
       async record(progress) {
+        if (progress.type === "output") return;
         clock += 1_000;
         await recordAgentCloseout(db, run.id, "ENG-7", progress, clock);
       },

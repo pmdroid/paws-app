@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, type RunnerEvent } from "../src/runner-protocol";
 
 type Paws = {
   coordinator: typeof import("../src/runner-coordinator");
@@ -228,6 +228,7 @@ export async function checkRunnerCompatibility(options: {
   root: string;
   unknownHostField?: string;
   refusedIssueVmField?: string;
+  withoutCloseoutOutput?: boolean;
 }): Promise<CompatibilityReport> {
   const paws = await loadPaws(options.pawsTree);
   const runner = await loadRunner(options.runnerTree);
@@ -371,7 +372,14 @@ export async function checkRunnerCompatibility(options: {
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
     const eventSchema = runner.protocol.RunnerEventSchema as unknown as Schema;
-    const events = eventSamples(eventSchema) as { type: string }[];
+    const events = (eventSamples(eventSchema) as RunnerEvent[]).filter(
+      (event) =>
+        !(
+          options.withoutCloseoutOutput &&
+          event.type === "closeout" &&
+          event.progress.type === "output"
+        ),
+    );
     const eventTypes = eventSchema.def.options.flatMap(
       (option) => option.def.shape.type!.def.values as string[],
     );
@@ -446,23 +454,31 @@ async function revision(ref: string) {
 async function main(args: string[]) {
   const { values } = parseArgs({
     args,
-    options: { "paws-ref": { type: "string" }, "runner-ref": { type: "string", default: "." } },
+    options: {
+      "paws-ref": { type: "string" },
+      "runner-ref": { type: "string", default: "." },
+      "paws-first": { type: "boolean" },
+    },
   });
   if (!values["paws-ref"]) {
-    console.error("Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>]");
+    console.error(
+      "Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>] [--paws-first]",
+    );
     return 2;
   }
   const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
   const pairs = [
     { paws: values["paws-ref"], runner: values["runner-ref"] },
     { paws: ".", runner: minimum },
+    ...(values["paws-first"] ? [{ paws: ".", runner: values["runner-ref"] }] : []),
   ];
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));
   let failed = false;
   try {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
-      const label = `runner ${revisions.runner} against Paws ${revisions.paws}`;
+      const withoutCloseoutOutput = values["paws-first"] && index === 0;
+      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${withoutCloseoutOutput ? " (pre-deploy, excluding Closeout output)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
       const failures = compatibilityFailures(
@@ -470,6 +486,7 @@ async function main(args: string[]) {
           pawsTree: await checkout(pair.paws, dir, "paws"),
           runnerTree: await checkout(pair.runner, dir, "runner"),
           root: dir,
+          withoutCloseoutOutput,
         }),
         revisions,
       );

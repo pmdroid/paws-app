@@ -238,7 +238,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Test the candidate against the latest release
         if: steps.changed.outputs.run == 'true'
-        run: bun scripts/runner-compat.ts --paws-ref "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+        run: bun scripts/runner-compat.ts --paws-first --paws-ref "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
 
   replay-test-selection:
     if: github.event_name == 'pull_request'

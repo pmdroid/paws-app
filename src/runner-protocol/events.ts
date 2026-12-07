@@ -150,6 +150,13 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("started"), ...closeoutAttempt }),
   z.object({
+    type: z.literal("output"),
+    ...closeoutAttempt,
+    tail: z.string().max(4_000),
+    bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    elapsedMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  }),
+  z.object({
     type: z.literal("finished"),
     ...closeoutAttempt,
     state: z.enum(["passed", "failed", "exhausted", "cancelled"]),
