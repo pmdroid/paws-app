@@ -42,7 +42,7 @@ Each Create VM makes a new VM, so a member may have several: `<name>-paws`, then
 
 ## Issue VMs
 
-Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev, boat and InstaBox in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. exe.dev issue VMs use standalone billing. Settings › Issue VMs controls the monthly spend limit.
+Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev, boat and InstaBox in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Settings › Issue VMs controls the monthly spend limit.
 
 A snapshot under Snapshots on Settings › Issue VMs is optional. It is the boat snapshot or the InstaBox snapshot id that every new issue VM on that provider starts from, set per workspace. Without one, Paws creates the VM from the provider's base image, as Create VM does: boat's default image, or InstaBox's `agent-browser` template. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
 

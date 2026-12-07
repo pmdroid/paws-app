@@ -72,7 +72,6 @@ export function newVmCommand(name: string, size: ExeDevVmSize = {}): string {
   }
   if (size.memoryGb !== undefined) flags.push(`--memory=${count("memory", size.memoryGb)}GB`);
   if (size.pool !== undefined) flags.push(`--pool=${assertPoolName("createVm", size.pool)}`);
-  if (size.standalone) flags.push("--standalone");
   return `new ${flags.join(" ")}`;
 }
 

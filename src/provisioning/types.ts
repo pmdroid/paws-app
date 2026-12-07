@@ -88,7 +88,6 @@ export type ExeDevVmSize = {
   diskGb?: number;
   image?: string;
   pool?: string;
-  standalone?: boolean;
 };
 
 /** One row of `pool list`: vCPU and memory reserved in one region. */
