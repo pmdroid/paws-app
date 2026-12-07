@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  enqueueOutbox,
   getLinkAsk,
   latestCandidateRisk,
   listWorkItemsByStates,
@@ -13,7 +14,13 @@ import { ACME, type Proof } from "./harness";
 const POLICY = ".agents/closeout.yaml";
 
 export default {
-  covers: ["src/core/risk.ts", "src/loop/candidate-risk.ts", "src/loop/linear-link-ask.ts"],
+  covers: [
+    "src/core/risk.ts",
+    "src/loop/candidate-risk.ts",
+    "src/loop/linear-link-ask.ts",
+    "src/loop/dispatch.ts",
+    "src/db/outbox.ts",
+  ],
   summary:
     "A change to the Closeout policy alone records high risk and waits for an authorized approval in Linear.",
   delegatePayload: { organizationId: "org", agentSession: { creatorId: "acme-user" } },
@@ -80,6 +87,15 @@ export default {
       });
     }
     await proof.answerInLinear(approval, ACME, "other-user");
+    const body = "PR ready while approval is pending.";
+    await enqueueOutbox(proof.store, {
+      target: "linear",
+      op: "activity",
+      orderingKey: ACME.sessionId,
+      delivery: "ordered",
+      idempotencyKey: `pull-request-ready:${question.itemId}:proof`,
+      payload: { sessionId: ACME.sessionId, itemId: question.itemId, kind: "response", body },
+    });
     await proof.flushLinear();
     const audit = await listWorkspaceAudit(proof.store, "workspace", Date.now() + 1);
     proof.expect(
@@ -87,10 +103,24 @@ export default {
       (await getLinkAsk(proof.store, question.id))?.closedAt === null &&
         audit.entries.some(
           (row) => row.action === "decision.refused" && row.actorId === "other-user",
-        ) &&
-        proof.linear.progress.some((entry) => entry.body.includes("Only the person who delegated")),
+        ),
+    );
+    const ready = () => proof.linear.progress.filter((entry) => entry.body === body);
+    proof.expect(
+      "Neither the refusal nor PR-ready hides the risk options",
+      ready().length === 0 &&
+        !proof.linear.progress.some((entry) =>
+          entry.body.includes("Only the person who delegated"),
+        ),
+      [...proof.linear.progress],
     );
     await proof.answerInLinear(`  ${approval}  `);
+    await proof.flushLinear();
+    proof.expect(
+      "The deferred PR-ready response posts once after approval",
+      ready().length === 1,
+      ready(),
+    );
     const decided = await getLinkAsk(proof.store, question.id);
     proof.expect(
       "The delegator approves exactly the waiting head",
