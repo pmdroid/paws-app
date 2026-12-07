@@ -115,6 +115,7 @@ import {
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
+  readMemberVmSizes,
   readVmProviderToken,
   resolveTimeLimits,
   loadRunnerControl,
@@ -601,6 +602,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
+  const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
@@ -1526,6 +1528,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
+    sizes: memberVmSizes,
     tailscaleAuthKey,
     providers: [memberVmBoat, memberVmInstaBox],
     ...(options?.memberVm

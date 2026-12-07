@@ -45,6 +45,7 @@ export {
   parseMemberVmSettings,
 } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
+export { readMemberVmSizes } from "./member-vm-env";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { readMemberVmSizes } from "../src/config";
 import {
   createMemberVmProvisioning,
   type MemberVmProvisioningSource,
@@ -7,6 +8,7 @@ import {
 } from "../src/member-vm";
 import {
   createFakeExeDev,
+  createInstaBox,
   isBootstrapError,
   latestRunnerRelease,
   PINNED_MISE,
@@ -41,6 +43,30 @@ function source(overrides: Partial<MemberVmProvisioningSource> = {}) {
   };
   return { value, exeDev, minted, control };
 }
+
+test("InstaBox receives its configured vCPUs, memory in MiB and persistent disk", async () => {
+  const sizes = readMemberVmSizes({
+    PAWS_MEMBER_VM_EXE_DEV_CPU: "2",
+    PAWS_MEMBER_VM_INSTABOX_CPU: "4",
+    PAWS_MEMBER_VM_INSTABOX_MEMORY_GB: "8",
+    PAWS_MEMBER_VM_INSTABOX_DISK_GB: "50",
+  });
+  const requests: unknown[] = [];
+  const box = createInstaBox({
+    readToken: () => "ibk_fake0test0key0do0not0use",
+    lookup: () => null,
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({ machineId: "m_01k0000000000000000000000a" }, { status: 202 });
+    },
+  });
+  const { value } = source({ sizes, providers: [box] });
+  const { provider, size } = await createMemberVmProvisioning(value)("instabox");
+  await provider.createVm(VM, size, { key: "vm-1" });
+  expect(requests).toEqual([
+    expect.objectContaining({ vcpus: 4, memMiB: 8192, persistentDiskGiB: 50 }),
+  ]);
+});
 
 test("the pinned mise release matches the one the runner package ships", () => {
   const release = readFileSync(new URL("../deploy/linux/release.py", import.meta.url), "utf8");

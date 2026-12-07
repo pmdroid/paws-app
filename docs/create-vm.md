@@ -18,9 +18,19 @@ Create VM appears on the Runners page once the key of the configured provider is
 
 `provider` in `[vm_sizes]` names where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. Each VM keeps the provider it was created with, so changing the setting affects only VMs created afterwards. Save the provider's API key on Settings › Runner VMs: the boat key or the InstaBox key. The Prerequisites checks report them as `boat` and `instabox` once the setting or a VM names that provider.
 
-Create VM uses the provider's default size.
-
 To stop Create VM from using a provider without removing its key, list it in `off_providers`, for example `off_providers = ["boat"]`. Create VM also refuses a provider whose key the background check last found rejected. In both cases it creates nothing and names the reason, for example `boat is turned off on Settings › Runner VMs.` It doesn't fall back to another provider. VMs already on that provider can still be read, woken and deleted.
+
+## Choose the size
+
+Set these environment variables on the Paws process before starting it. Values must be positive whole numbers. Unset variables use the provider's defaults.
+
+| Provider | vCPUs                         | Memory in GB                        | Disk in GB                        |
+| -------- | ----------------------------- | ----------------------------------- | --------------------------------- |
+| exe.dev  | `PAWS_MEMBER_VM_EXE_DEV_CPU`  | `PAWS_MEMBER_VM_EXE_DEV_MEMORY_GB`  | `PAWS_MEMBER_VM_EXE_DEV_DISK_GB`  |
+| boat     | `PAWS_MEMBER_VM_BOAT_CPU`     | `PAWS_MEMBER_VM_BOAT_MEMORY_GB`     | Provider default                  |
+| InstaBox | `PAWS_MEMBER_VM_INSTABOX_CPU` | `PAWS_MEMBER_VM_INSTABOX_MEMORY_GB` | `PAWS_MEMBER_VM_INSTABOX_DISK_GB` |
+
+For boat and InstaBox, set CPU and memory together or leave both unset. boat accepts these CPU and memory pairs in GB: 2/4, 4/8, 8/16 and 16/32. The variables apply to new VMs created through Create VM.
 
 ## boat
 
