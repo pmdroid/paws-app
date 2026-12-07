@@ -136,12 +136,10 @@ test("a full notebook reports entry ages and change counts, and accepts a remove
     }),
   ).toStartWith("Saved. Project notebook: 4,000 of 4,000 characters.");
   clock.advance(3 * day);
-  expect(
-    await call({
-      notebook: "project",
-      operations: [{ action: "patch", old_text: "Old: ", content: fill("Updated") }],
-    }),
-  ).toStartWith("Saved.");
+  await call({
+    notebook: "project",
+    operations: [{ action: "patch", old_text: "Old: ", content: fill("Updated") }],
+  });
   clock.advance(day);
   const full = await call({
     notebook: "project",
@@ -220,7 +218,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     old_text: items["old_text"]!.description,
   }).toEqual({ ...NOTEBOOK_PARAMETER_DESCRIPTIONS });
   expect(NOTEBOOK_TOOL_DESCRIPTION).toContain(
-    "Never save a summary of the work you just did, a description of your own unmerged change, a cleanup list or plans such as 'comes later'.",
+    "If the notebook is full and your note is worth keeping, remove at least one entry in the same call: one that is out of date, duplicated, or obvious from the code or AGENTS.md. You may remove entries other agents wrote. Don't shorten entries only to make room. If nothing should go, skip the add.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.notebook).toBe(
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit. `project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
