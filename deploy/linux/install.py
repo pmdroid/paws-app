@@ -1147,7 +1147,7 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
     try:
         accepted = admitted_release(manifest, fingerprint, reinstall)
         # The provider launchers (claude, codex, ...) are written by activate_agents, not linked to the release.
-        pointers = {"bun": "../current/bin/bun", "mise": "../current/bin/mise", "paws-runner": "../current/bin/paws-runner"}
+        pointers = {"bun": "../current/bin/bun", "mise": "../current/bin/mise", "paws-runner": "../current/bin/paws-runner", "rulecheck": "../current/bin/rulecheck"}
         for name, target in pointers.items():
             pointer = BASE / "bin" / name
             if pointer.is_symlink():

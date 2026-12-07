@@ -44,6 +44,7 @@ def synthetic_source(source, agents=None):
         path.write_bytes(b"synthetic package file")
     agents = agents if agents is not None else AGENT_MANIFEST.read_bytes()
     (source / "deploy/linux/agents.json").write_bytes(agents)
+    (source / "mise.toml").write_bytes(AGENT_MANIFEST.parents[2].joinpath("mise.toml").read_bytes())
     for name in ("adapter", "media"):
         (source / "node_modules" / name).mkdir(parents=True, exist_ok=True)
         (source / "node_modules" / name / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0"}))
@@ -158,7 +159,7 @@ class ReleaseVerification(unittest.TestCase):
                 runtime.write_bytes(b"synthetic Bun runtime")
                 output = self.root / ("package-" + str(index))
                 arguments = argparse.Namespace(source=source, bun=runtime, version="1.2.3", platform={"x86_64":"linux-x64","aarch64":"linux-arm64"}[platform.machine()], output=output, mise=None, gh=None)
-                with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"):
+                with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
                     if index == 0:
                         packager.pack(arguments)
                         members = release.inspect_archive(output / "artifact.tar")
@@ -191,13 +192,13 @@ class ReleaseVerification(unittest.TestCase):
         runtime.write_bytes(b"synthetic Bun runtime")
         output = self.root / "package-unsafe"
         arguments = argparse.Namespace(source=source, bun=runtime, version="1.2.3", platform={"x86_64":"linux-x64","aarch64":"linux-arm64"}[platform.machine()], output=output, mise=None, gh=None)
-        with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"):
+        with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
             packager.pack(arguments)
         members = release.inspect_archive(output / "artifact.tar")
         self.assertIn("app/node_modules/media/index.js", members)
         self.assertFalse(any("av01" in name or "odd" in name for name in members))
         (source / "src/bad,name.ts").write_bytes(b"source")
-        with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"):
+        with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
             with self.assertRaises(ValueError):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-unsafe-src"}))
 
@@ -257,9 +258,9 @@ class ReleaseVerification(unittest.TestCase):
         runtime.write_bytes(b"synthetic Bun runtime")
         arguments = argparse.Namespace(source=source, bun=runtime, version="1.2.3", platform={"x86_64":"linux-x64","aarch64":"linux-arm64"}[platform.machine()], output=self.root / "package-production", mise=None, gh=None)
         def patches():
-            return mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=production), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh")
-        first, second, third, fourth = patches()
-        with first, second, third, fourth:
+            return mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=production), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"})
+        first, second, third, fourth, fifth = patches()
+        with first, second, third, fourth, fifth:
             packager.pack(arguments)
         members = release.inspect_archive(self.root / "package-production/artifact.tar")
         self.assertLessEqual(release.REQUIRED, members.keys())
@@ -271,8 +272,8 @@ class ReleaseVerification(unittest.TestCase):
         self.assertNotIn("app/node_modules/.bin/tsc", members)
         self.assertFalse(any("only-in-checkout" in name for name in members))
         (production / "media/package.json").write_text(json.dumps({"name": "media", "dependencies": {"typescript": "1.0.0"}}))
-        first, second, third, fourth = patches()
-        with first, second, third, fourth:
+        first, second, third, fourth, fifth = patches()
+        with first, second, third, fourth, fifth:
             with self.assertRaisesRegex(ValueError, "needs a development dependency: typescript"):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-production-hard"}))
 
@@ -656,7 +657,7 @@ class AgentInstallation(unittest.TestCase):
         arguments = argparse.Namespace(source=source, bun=pathlib.Path(BUN), version="1.2.3", platform={"x86_64": "linux-x64", "aarch64": "linux-arm64"}[platform.machine()], output=output, mise=None, gh=None)
         if subprocess.run([BUN, "--version"], capture_output=True, check=True).stdout.decode().strip() != release.BUN_VERSION:
             self.skipTest("the pinned Bun version is required")
-        with mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"):
+        with mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
             packager.pack(arguments)
         unpacked = self.work / "unpacked"
         unpacked.mkdir()
