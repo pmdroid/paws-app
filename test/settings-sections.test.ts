@@ -137,17 +137,12 @@ test("an old single VM size converts to the provider it names, from a blob or a 
     '[member_vm]\nprovider = "boat"\ncpu = 8\nmemory_gb = 16\n\n[queue]\nstart_timeout_hours = 12\n';
   await updateSetting(db, CONFIG_SETTINGS_KEY, () => legacy, 1);
   expect(await convert(db)).toBe(true);
-  expect(loadSettings(await open(db)).vmSizes).toEqual({
-    provider: "boat",
-    sizes: { boat: { cpu: 8, memoryGb: 16 } },
-  });
+  expect(loadSettings(await open(db)).vmSizes).toEqual({ provider: "boat" });
   const row = await database();
   await updateSetting(row, "settings.member_vm", () => '{"cpu":4,"pool":"build"}', 1);
   expect(await convert(row)).toBe(false);
   expect(Object.keys(await rows(row))).toEqual(["settings.vm_sizes"]);
-  expect(loadSettings(await open(row)).vmSizes).toEqual({
-    sizes: { "exe-dev": { cpu: 4, pool: "build" } },
-  });
+  expect(loadSettings(await open(row)).vmSizes).toBeUndefined();
 });
 
 test("startup without a blob writes nothing", async () => {

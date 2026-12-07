@@ -148,9 +148,14 @@ function assignTable(config: PawsConfigFile, section: string, table: Record<stri
   const values = Object.values(table);
   if (!knownConfigSection(section) && !(values.length > 0 && values.every(isTable)))
     throw new Error(`Saved settings have an unknown section: ${section}`);
-  if (/^(brief|time_limits|member_vm|splits|linear_session)(\.|$)/.test(section)) return;
+  if (
+    /^(brief|time_limits|member_vm|splits|linear_session)(\.|$)/.test(section) ||
+    section.startsWith("vm_sizes.")
+  )
+    return;
   for (const [key, value] of Object.entries(table)) {
     if (section === "merge" && key.toLowerCase() === "repositories") continue;
+    if (section === "vm_sizes" && key.toLowerCase() === "sizes") continue;
     const nested = `${section}.${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)}`;
     if (isTable(value)) assignTable(config, nested.toLowerCase(), value);
     else if (Array.isArray(value) && value.length > 0 && value.every(isTable))
@@ -243,8 +248,8 @@ function assignConfig(
     if (key === "max_running_per_owner") config.queueMaxRunningPerOwner = asInt(value, at);
     return;
   }
-  if (section === "vm_sizes" || section.startsWith("vm_sizes.")) {
-    assignMemberVmKey((config.vmSizes ??= {}), section, key, value);
+  if (section === "vm_sizes") {
+    assignMemberVmKey((config.vmSizes ??= {}), key, value);
     return;
   }
   if (section === "issue_vm") {
@@ -281,20 +286,28 @@ export function saveSettingsSection(
   return saveSettingsSections(path, { [name]: value });
 }
 
-export function updateVmSizes(path: string, change: (saved: VmSizes) => VmSizes): Promise<void> {
-  return saveSettingsSections(path, (stored) => ({
-    vm_sizes: memberVmSection(change(configFromSections(stored).vmSizes ?? {})),
-  }));
-}
-
 export function writeMemberVmProviderOff(
   path: string,
   provider: MemberVmProviderName,
   off: boolean,
 ): Promise<void> {
-  return updateVmSizes(path, (size) => {
-    const others = (size.offProviders ?? []).filter((name) => name !== provider);
-    return { ...size, offProviders: off ? [...others, provider] : others };
+  return updateMemberVmProvidersOff(path, (saved) => {
+    const others = saved.filter((name) => name !== provider);
+    return off ? [...others, provider] : others;
+  });
+}
+
+export function updateMemberVmProvidersOff(
+  path: string,
+  change: (saved: MemberVmProviderName[]) => MemberVmProviderName[],
+): Promise<void> {
+  return saveSettingsSections(path, (stored) => {
+    const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
+    const section = { ...(stored["vm_sizes"] as Record<string, unknown> | undefined) };
+    delete section["off_providers"];
+    const flags = memberVmSection({ offProviders: change(saved) });
+    const next = { ...section, ...flags };
+    return { vm_sizes: Object.keys(next).length ? next : undefined };
   });
 }
 

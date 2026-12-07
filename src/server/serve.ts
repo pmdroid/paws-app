@@ -143,7 +143,6 @@ import {
   type BriefSettingsOptions,
   type StorageCleanupSettingsOptions,
   type StorageUsageSettingsOptions,
-  type MemberVmSettingsOptions,
   type VmProviderCheckService,
   type OverlapHoldView,
 } from "../settings";
@@ -317,7 +316,6 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
-    instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
     readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
@@ -1191,21 +1189,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
   if (path === MEMBER_VM_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const { instaBoxSizes } = secrets.agentSettings;
     return (await handleMemberVmSettingsRequest(request, {
       home: secrets.agentSettings.home,
       csrfToken,
-      ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
       ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }

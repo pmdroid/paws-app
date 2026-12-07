@@ -29,7 +29,7 @@ type ProviderKeys = Record<VmProvider, { set: boolean }>;
 type VmSize = { cpu?: number; memoryGb?: number; diskGb?: number; image?: string; pool?: string };
 type VmSizes = {
   offProviders?: VmProvider[];
-  providers: Record<VmProvider, { size: VmSize; allowed?: [number, number][]; note?: string }>;
+  providers?: Record<VmProvider, { size: VmSize; allowed?: [number, number][]; note?: string }>;
 };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
@@ -280,7 +280,7 @@ export function createIssueVmSettings() {
       ? "Provider default"
       : `${size.cpu ?? "default"} vCPUs · ${size.memoryGb ?? "default"} GB`;
   const vmRow = ([key, label]: [VmProvider, string]) => {
-    const { size, allowed, note: hint } = vm!.providers[key];
+    const { size = {}, allowed, note: hint } = vm!.providers?.[key] ?? {};
     const on = !vm!.offProviders?.includes(key);
     const extra =
       key === "exe-dev"

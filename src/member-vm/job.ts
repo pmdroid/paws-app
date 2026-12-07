@@ -39,7 +39,6 @@ export type MemberVmProvisioning = {
   provider: VmProvider;
   bootstrap: ExeDevBootstrap;
   mintEnrollment: MintEnrollment;
-  /** The VM size from Settings. Missing: a bare `new`, exe.dev's default size. */
   size?: ExeDevVmSize;
 };
 
