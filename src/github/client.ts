@@ -50,9 +50,11 @@ export function createFetchGitHubClient(
         }
       }
       const requestId = response.headers.get("x-github-request-id");
+      const link = response.headers.get("link");
       return checkedResponse({
         status: response.status,
         body: parsed,
+        ...(link ? { link } : {}),
         ...limitsOf(response),
         ...(requestId ? { requestId } : {}),
       });

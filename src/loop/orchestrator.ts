@@ -726,7 +726,12 @@ import {
   waitForGitHubRateLimit,
   waitForRunnerSlot,
 } from "./merge-jobs";
-import { handlePullComments } from "./pull-comments";
+import {
+  handlePullComments,
+  repositoryCommentFilter,
+  syncPullComments,
+  type PullCommentFilter,
+} from "./pull-comments";
 import { pullRequestScreenshots } from "./pull-screenshots";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -1028,6 +1033,7 @@ export type OrchestratorOptions = {
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
   appLogin?: (repository: string) => string | null;
+  commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy | undefined>;
   pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
@@ -8233,6 +8239,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       { itemId, payload, jobId },
       {
         ...this.orderCapabilities(itemId),
+        syncPullComments: (item, { repository, github, pull, signal }) =>
+          this.syncPullComments(item, repository, github, pull.number, signal),
         publish: (item) => this.publishForMerge(item, run),
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
@@ -12702,6 +12710,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const before = await this.store.run((q) => getWorkItemSteps(q, item.id));
     const branchHead =
       (await this.store.run((q) => getItemBranchStateSteps(q, item.id)))?.head ?? null;
+    const opened = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+    const repository = opened && (await this.repositoryForItem(item));
+    const github = repository && this.githubForRepository(repository);
+    if (repository && github && opened)
+      await this.syncPullComments(item, repository, github, opened.pullNumber);
     const ci = rebase ? null : await this.followUpCi(item);
     await this.pullCloseoutEvidence(item);
     const retryBaseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
@@ -12710,6 +12723,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const now = this.now();
     const caps = this.options.caps;
     const timeLimits = () => this.timeLimits();
+    const restartWithFeedback = this.restartWithStoredFeedbackSteps.bind(this);
     const restarted = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, target.id);
       if (
@@ -12736,9 +12750,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 "the task changed while Paws read it",
               ).section
             : ci.section;
-      const handoff = durableReplies
-        ? (context ?? "")
-        : [...pending.map((turn) => turn.body), ...(context ? [context] : [])].join("\n\n");
+      const repo = repository && `${repository.owner}/${repository.repo}`;
+      const handoff = [
+        ...(rebase ? [REBASE_CONFLICT_INSTRUCTION] : []),
+        ...(durableReplies ? [] : pending.map((turn) => turn.body)),
+        context,
+        repo &&
+          pull &&
+          `Read comments on ${repo}#${pull.pullNumber} with \`gh pr view --comments\` and \`gh api repos/${repo}/pulls/${pull.pullNumber}/comments\`.`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       if (current.state === "paused") yield* cancelItemQuestionsSteps(q, current.id, now);
       if (target.cancelRequested || target.state === "failed")
         yield* clearItemRecoverySteps(q, target.id);
@@ -12750,9 +12772,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         limits: timeLimits(),
         now,
       });
-      const restartedJob = yield* restartSteps(q, (yield* getWorkItemSteps(q, target.id))!, {
+      const restartTurn = pull ? restartWithFeedback : restartSteps;
+      const restartedJob = yield* restartTurn(q, (yield* getWorkItemSteps(q, target.id))!, {
         reason: rebase ? "conflict" : "follow_up",
-        body: rebase ? `${REBASE_CONFLICT_INSTRUCTION}\n\n${handoff}` : handoff,
+        body: handoff,
         jobKey,
         now,
       });
@@ -12788,6 +12811,36 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       `linear-turns:${item.id}:${(await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId)))[0]?.eventKey ?? ""}`,
     );
     return true;
+  }
+
+  private syncPullComments(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    github: GitHubBinding,
+    number: number,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const timeout = AbortSignal.timeout(10_000);
+    return syncPullComments(
+      this.store,
+      item,
+      {
+        ...repository,
+        client: github.client,
+        ...this.gitHubCredentials(github),
+        number,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      },
+      this.options.commentFilter ?? {
+        appId: async () => github.appId,
+        appLogin: (name) => this.options.appLogin?.(name) ?? null,
+        ignoredComments: repositoryCommentFilter(() =>
+          this.readRepositoryFile(item.id, repository),
+        ),
+        commentWait: () => this.feedbackWait(),
+      },
+      () => this.now(),
+    );
   }
 
   private async followUpCi(item: WorkItemRecord): Promise<FollowUpCi | null> {
