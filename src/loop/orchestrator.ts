@@ -10929,12 +10929,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const name = item.linearIdentifier;
     if (wait.kind === "blocked") {
       const blockers = wait.blockers.length ? wait.blockers.join(", ") : "a blocking issue";
-      yield* progress.wait(q, `Wait for ${blockers}`, `${name}: waiting for ${blockers}`, true);
+      yield* progress.wait(q, `Waiting for ${blockers}`, `${name}: waiting for ${blockers}`, true);
     } else if (wait.kind === "overlap") {
+      const reason = overlapLine(wait.blocker, wait.files, wait.start);
       yield* progress.wait(
         q,
-        `Wait for ${wait.blocker} to merge`,
-        `${name} held: ${overlapLine(wait.blocker, wait.files, wait.start)}`,
+        reason.charAt(0).toUpperCase() + reason.slice(1),
+        `${name} held: ${reason}`,
         true,
       );
     } else if (wait.kind === "runner" && wait.restart) {
