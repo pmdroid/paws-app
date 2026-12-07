@@ -132,6 +132,7 @@ export async function openRunnerCoordinator(options: {
   checkSignIn?: boolean;
   /** Registered skill bundles runners download, `<name>/<version>/skill.tar.gz`. */
   skillsRoot?: string;
+  skillObjects?: RunFileObjects;
   /** The dashboard's public HTTPS origin, written into a new host's config on Add a host. */
   publicUrl?: string | null;
   runnerUrl?: string | null;
@@ -165,7 +166,10 @@ export async function openRunnerCoordinator(options: {
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });
-  const workHttp = createRunnerWorkHttp(work, { skillsRoot: options.skillsRoot });
+  const workHttp = createRunnerWorkHttp(work, {
+    skillsRoot: options.skillsRoot,
+    skillObjects: options.skillObjects,
+  });
   const runnerFiles = options.runnerFiles
     ? createSealedRunnerFiles({
         store: options.db,

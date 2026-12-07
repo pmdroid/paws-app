@@ -8,6 +8,7 @@ import {
   assignRunnerWorkSteps,
   applyWorkItemEventSteps,
   availableRunnerIdentitySteps,
+  firstWorkspaceIdSteps,
   confirmRunnerWorkSteps,
   confirmRunnerWorkTeardownSteps,
   deleteRunnerWorkGrantsSteps,
@@ -1031,12 +1032,14 @@ export function createRunnerWork(options: {
       return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
     },
     /** The registered bundle a runner may download: only the current pin of a skill that is not removed. */
-    skillBundle(runnerId: string, name: string, version: string): Promise<RunnerSkill> {
+    skillBundle(runnerId: string, name: string, version: string, durable = false) {
       return store.run(function* (q) {
-        yield* runnerSteps(q, runnerId);
+        const { workspaceId } = yield* runnerSteps(q, runnerId);
+        if (durable && workspaceId !== (yield* firstWorkspaceIdSteps(q)))
+          throw new Error("Skill bundle is not registered.");
         const skill = (yield* skillManifestSteps(q)).find((entry) => entry.name === name);
         if (!skill || skill.version !== version) throw new Error("Skill bundle is not registered.");
-        return skill;
+        return { ...skill, workspaceId };
       });
     },
     issueGrant(input: { runnerId: string; runId: string; commandId: string; generation: number }) {

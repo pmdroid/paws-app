@@ -431,7 +431,13 @@ import {
   startImprovementOutcomeSync,
 } from "./improvements";
 import { itemReviews } from "./dashboard";
-import { createSkillResolver, createSkillUpdates, SKILL_UPDATE_INTERVAL } from "./skills";
+import {
+  createSkillResolver,
+  createSkillUpdates,
+  repairSkillBundles,
+  SKILL_BUNDLE_LIMIT,
+  SKILL_UPDATE_INTERVAL,
+} from "./skills";
 import { createAgentCatalog, createNpmRegistry } from "./agent-catalog";
 import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
@@ -603,12 +609,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { publicDashboard, proxy, tls, runnerConfig, runnerTls } = startup;
   const { databaseUrl } = startup.settings;
   const paths = pawsPaths(startup.settings.env.home);
-  const loadTranscripts = () =>
-    options?.runnerTranscriptObjects
-      ? { objects: options.runnerTranscriptObjects, stores: [options.runnerTranscriptObjects] }
-      : runnerConfig !== null
-        ? loadRunnerTranscriptStores(paths.home)
-        : undefined;
   ensureLayout(paths);
   useGitTempDirectory(paths.tmpDir);
   usePublicationRepositories(paths.publicationDir);
@@ -648,10 +648,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  const transcriptStorage = await Promise.try(loadTranscripts).catch(async (error: unknown) => {
+  const s3 = await Promise.try(() =>
+    options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
+  ).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
+  const transcriptStorage = options?.runnerTranscriptObjects
+    ? { objects: options.runnerTranscriptObjects, stores: [options.runnerTranscriptObjects] }
+    : runnerConfig !== null
+      ? loadRunnerTranscriptStores(paths.home, s3)
+      : undefined;
   const transcriptObjects = transcriptStorage?.objects;
   await convertLinearUploadManifests(paths.secretsDir);
   await importLinearTokenFile(store, paths.secretsDir, runtime.linearTokenFile);
@@ -906,7 +913,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       run: (signal) => agentCatalog.refreshIfDue(AbortSignal.any([signal, abort.signal])),
     });
   }
+  const skillRegistry = {
+    store,
+    root: paths.skillsDir,
+    resolver: createSkillResolver(),
+    objects: s3
+      ? createS3RunFileObjects("skill bundle", { ...s3, maxBytes: SKILL_BUNDLE_LIMIT })
+      : undefined,
+  };
   const skillUpdates = createSkillUpdates({
+    repair: (skills) => repairSkillBundles(skillRegistry, skills),
     store: {
       read: async () =>
         JSON.parse(
@@ -921,7 +937,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   periodic.push({
     queue: "skills.updates.check",
     everyMs: SKILL_UPDATE_INTERVAL,
-    run: async () => skillUpdates.check(await store.run(listSkillsSteps)),
+    run: async () => {
+      await skillUpdates.check(await store.run(listSkillsSteps));
+    },
   });
   const webhooks = runtime.webhooks;
   const inbox = createInboxStore(store);
@@ -1321,13 +1339,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return policy;
   };
   const agentSessionObjects = () => {
-    const s3 = options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(runtime.env.home);
     return s3
       ? createS3AgentSessionObjects(s3)
       : createLocalAgentSessionObjects(join(paths.home, "agent-sessions"));
   };
   const runnerFileObjects = () => {
-    const s3 = options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(runtime.env.home);
     return s3
       ? {
           objects: createS3RunnerFileObjects(s3),
@@ -1439,6 +1455,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : undefined,
           skillsRoot: paths.skillsDir,
+          skillObjects: skillRegistry.objects,
           publicUrl: runtime.publicUrl,
           runnerUrl: runnerConfig.url,
           onError: () => console.error("Paws runner connection failed."),
@@ -1985,8 +2002,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(linear?.startSession ? { startLinearSession: linear.startSession } : {}),
       skillSettings: {
         home: paths.home,
-        root: paths.skillsDir,
-        resolver: createSkillResolver(),
+        root: skillRegistry.root,
+        resolver: skillRegistry.resolver,
+        objects: skillRegistry.objects,
         updates: skillUpdates,
       },
       agentSettings: {

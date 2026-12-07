@@ -8,10 +8,10 @@ import {
 } from "../config";
 import { journalCaught } from "../journal";
 import {
+  firstWorkspaceId,
   listSkillsSteps,
   SKILL_AGENTS,
   skillRolloutsSteps,
-  type Db,
   type SkillPin,
   type SkillSource,
 } from "../db";
@@ -28,8 +28,8 @@ import {
   SkillError,
   updateSkill,
   type FoundSkill,
+  type SkillRegistry,
   type SkillRequest,
-  type SkillResolver,
   type SkillUpdates,
 } from "../skills";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
@@ -38,20 +38,19 @@ import { readSkillUpload } from "./upload";
 
 export const SKILL_SETTINGS_PATH = "/api/settings/skills";
 
-export type SkillSettingsOptions = {
-  store: Db;
+export type SkillSettingsOptions = Pick<
+  SkillRegistry,
+  "store" | "root" | "objects" | "resolver" | "limit"
+> & {
   home?: string;
-  /** `~/.paws/skills`. */
-  root: string;
-  resolver: SkillResolver;
   updates?: SkillUpdates;
+  workspaceId?: string;
   csrfToken: string;
   trustedOrigin?: string;
   /** The signed-in member's workspace role. Absent on a local Paws without workspaces. */
   role?: string;
   /** Records every skill change in the audit history. */
   audit: (action: string, subject: string) => Promise<void>;
-  limit?: number;
   now?: () => number;
 };
 
@@ -69,6 +68,12 @@ export async function handleSkillSettingsRequest(
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can change skills." }, 403);
   const { store } = options;
+  if (
+    options.objects &&
+    options.workspaceId &&
+    options.workspaceId !== (await firstWorkspaceId(store))
+  )
+    return json({ error: "Skill settings are available in the primary workspace." }, 403);
   const listing = async (notice?: string, found?: FoundSkill[]) => {
     const skills = await store.run(listSkillsSteps);
     return json({
@@ -83,8 +88,12 @@ export async function handleSkillSettingsRequest(
     });
   };
   if (request.method === "GET") {
-    await options.updates?.check(await store.run(listSkillsSteps));
-    return await listing();
+    const reinstall = await options.updates?.check(await store.run(listSkillsSteps));
+    return await listing(
+      reinstall?.length
+        ? `Reinstall these skills to restore their bundles: ${reinstall.join(", ")}.`
+        : undefined,
+    );
   }
   const home = request.method === "PUT" ? options.home : undefined;
   if (request.method !== "POST" && home === undefined)
@@ -111,12 +120,9 @@ export async function handleSkillSettingsRequest(
     return await listing("Saved project skill roots.");
   }
   const registry = {
-    store: options.store,
-    root: options.root,
-    resolver: options.resolver,
+    ...options,
     now: (options.now ?? Date.now)(),
     signal: request.signal,
-    ...(options.limit === undefined ? {} : { limit: options.limit }),
   };
   try {
     const type = request.headers.get("content-type")?.split(";")[0]?.trim();

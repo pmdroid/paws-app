@@ -3,9 +3,11 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { HOOK_AGENTS, WORKSPACE_HOOK_LIMIT, type HookAgent, type WorkspaceHook } from "../core";
 import {
+  firstWorkspaceId,
   getSkillSteps,
   listHooksSteps,
   markSkillRemovedSteps,
+  repairSkillBundleSteps,
   saveHookSteps,
   saveSkillSteps,
   setSkillAgentsSteps,
@@ -16,7 +18,13 @@ import {
   type SkillPin,
   type SkillSource,
 } from "../db";
+import { journalCaught } from "../journal";
+import type { RunFileObjects } from "../run-files";
 import {
+  digest,
+  readStoredBundle,
+  skillBundleKey,
+  skillBundlePath,
   skillContentHash,
   skillManifestName,
   SkillError,
@@ -35,6 +43,7 @@ export type SkillRegistry = {
   /** `~/.paws/skills`. */
   root: string;
   resolver: SkillResolver;
+  objects?: RunFileObjects;
   now: number;
   limit?: number;
   signal?: AbortSignal;
@@ -191,6 +200,55 @@ export async function updateSkill(
   return { before, after };
 }
 
+export async function repairSkillBundles(
+  registry: Pick<SkillRegistry, "store" | "root" | "resolver" | "objects">,
+  skills: readonly SkillPin[],
+): Promise<string[]> {
+  const { objects, store, root, resolver } = registry;
+  if (!objects) return [];
+  const workspaceId = await firstWorkspaceId(store);
+  if (!workspaceId) return [];
+  const reinstall: string[] = [];
+  for (const skill of skills) {
+    if (skill.removedAt !== null) continue;
+    try {
+      if (await readStoredBundle(objects, workspaceId, skill)) continue;
+      const local = Bun.file(skillBundlePath(root, skill));
+      const bytes = (await local.exists()) ? await local.bytes() : null;
+      if (bytes && digest(bytes) === skill.sha256) {
+        await objects.write(skillBundleKey(workspaceId, skill), bytes);
+        continue;
+      }
+    } catch (error) {
+      journalCaught(error, "skills.repairSkillBundles.storage");
+      continue;
+    }
+    try {
+      if (skill.source.kind === "upload") {
+        reinstall.push(skill.name);
+        continue;
+      }
+      const source =
+        skill.source.kind === "git"
+          ? { ...skill.source, ref: skill.version }
+          : { ...skill.source, version: skill.version };
+      const resolved = await resolver.resolve(source, AbortSignal.timeout(15_000));
+      if (resolved.version !== skill.version)
+        throw new SkillError("The pinned version is unavailable.");
+      const bundle = await writeSkillBundle(resolved.files, {
+        root,
+        ...skill,
+        durable: { objects, workspaceId },
+      });
+      await store.run((q) => repairSkillBundleSteps(q, skill, bundle));
+    } catch (error) {
+      journalCaught(error, "skills.repairSkillBundles.source");
+      reinstall.push(skill.name);
+    }
+  }
+  return reinstall;
+}
+
 export async function changeSkillAgents(
   registry: Pick<SkillRegistry, "store" | "now">,
   name: string,
@@ -249,12 +307,10 @@ async function pin(
       `A skill named ${skill.name} is already registered. Update it instead.`,
       409,
     );
-  const bundle = await writeSkillBundle(files, {
-    root: registry.root,
-    name: skill.name,
-    version: skill.version,
-    ...(registry.limit === undefined ? {} : { limit: registry.limit }),
-  });
+  const { root, limit, objects } = registry;
+  const workspaceId = objects && (await firstWorkspaceId(store));
+  const durable = objects && workspaceId ? { objects, workspaceId } : undefined;
+  const bundle = await writeSkillBundle(files, { ...skill, root, limit, durable });
   const saved = {
     ...skill,
     sha256: bundle.sha256,

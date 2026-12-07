@@ -16,7 +16,6 @@ import { isAbsolute } from "node:path";
 import { openRunFileChunk, sealRunFileChunk } from "./key";
 import { RUN_FILE_KINDS, RUN_FILE_OBJECT_MAX_BYTES, type RunFileKind } from "./kinds";
 
-/** Encrypted run file chunks, one object per chunk. Callers only ever hand it ciphertext. */
 export interface RunFileObjects {
   write(key: string, bytes: Uint8Array): Promise<void>;
   read(key: string): Promise<Uint8Array>;
@@ -30,10 +29,10 @@ export function missingRunFileObject(error: unknown) {
   return code === "ENOENT" || code === "NoSuchKey";
 }
 
-type RunFileObjectKind = RunFileKind | "evidence";
+type RunFileObjectKind = RunFileKind | "evidence" | "skill bundle";
 
 function label(kind: RunFileObjectKind) {
-  const noun = kind === "evidence" ? kind : RUN_FILE_KINDS[kind].noun;
+  const noun = kind === "evidence" || kind === "skill bundle" ? kind : RUN_FILE_KINDS[kind].noun;
   return { noun, Noun: noun[0]!.toUpperCase() + noun.slice(1) };
 }
 
@@ -142,9 +141,9 @@ export function createLocalRunFileObjects(kind: RunFileKind, root: string): RunF
 /** Chunks in the configured transcript S3 bucket. Each object is one sealed chunk. */
 export function createS3RunFileObjects(
   kind: RunFileObjectKind,
-  options: { client: S3Client; bucket: string },
+  options: { client: S3Client; bucket: string; maxBytes?: number },
 ): RunFileObjects {
-  return s3Objects(label(kind), options);
+  return s3Objects(label(kind), options, options.maxBytes);
 }
 
 export function createS3RunnerFileObjects(options: {
@@ -157,13 +156,13 @@ export function createS3RunnerFileObjects(options: {
 function s3Objects(
   { noun, Noun }: { noun: string; Noun: string },
   options: { client: S3Client; bucket: string },
+  maxBytes = RUN_FILE_OBJECT_MAX_BYTES,
 ): RunFileObjects {
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(options.bucket))
     throw new Error(`Invalid ${noun} bucket`);
   return {
     async write(key, bytes) {
-      if (bytes.byteLength > RUN_FILE_OBJECT_MAX_BYTES)
-        throw new Error(`${Noun} chunk exceeds size limit`);
+      if (bytes.byteLength > maxBytes) throw new Error(`${Noun} chunk exceeds size limit`);
       await options.client.file(key).write(bytes, { type: "application/octet-stream", retry: 1 });
     },
     async read(key) {
@@ -171,7 +170,7 @@ function s3Objects(
       let size = 0;
       for await (const part of options.client.file(key).stream()) {
         size += part.byteLength;
-        if (size > RUN_FILE_OBJECT_MAX_BYTES) throw new Error(`${Noun} object exceeds size limit`);
+        if (size > maxBytes) throw new Error(`${Noun} object exceeds size limit`);
         parts.push(part);
       }
       return Buffer.concat(parts);

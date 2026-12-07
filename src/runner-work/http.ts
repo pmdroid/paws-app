@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
-import { join } from "node:path";
+import type { RunFileObjects } from "../run-files";
+import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
@@ -72,7 +73,11 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
 /** `skillsRoot` holds registered bundles at `<name>/<version>/skill.tar.gz`. */
 export function createRunnerWorkHttp(
   work: RunnerWork,
-  options: { skillsRoot?: string; log?: (line: string) => void } = {},
+  options: {
+    skillsRoot?: string;
+    skillObjects?: RunFileObjects;
+    log?: (line: string) => void;
+  } = {},
 ) {
   const warned = new Set<string>();
   const log = options.log ?? console.warn;
@@ -148,9 +153,10 @@ export function createRunnerWorkHttp(
           runnerId,
           RunnerSkillSchema.shape.name.parse(decodeURIComponent(download[1]!)),
           RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
+          options.skillObjects !== undefined,
         );
-        const file = Bun.file(join(options.skillsRoot, skill.name, skill.version, "skill.tar.gz"));
-        if (!(await file.exists())) return jsonResponse({ error: "Skill bundle is missing." }, 404);
+        const file = await readSkillBundle(options.skillsRoot, skill, options.skillObjects);
+        if (file === null) return jsonResponse({ error: "Skill bundle is missing." }, 404);
         return new Response(file, {
           headers: { "content-type": "application/gzip", "cache-control": "no-store" },
         });
