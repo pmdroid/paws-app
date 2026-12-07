@@ -65,6 +65,15 @@ const RUN_SCRIPT = [
   "  export DEBIAN_FRONTEND=noninteractive",
   "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
   "fi",
+  "if ! docker compose version >/dev/null 2>&1; then",
+  "  export DEBIAN_FRONTEND=noninteractive",
+  "  apt-get update || true",
+  "  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose-v2 ||",
+  "    apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose || true",
+  "  if ! docker compose version >/dev/null 2>&1; then",
+  "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
+  "  fi",
+  "fi",
   'installer_log=$(mktemp "$stage/installer.XXXXXX")',
   `trap 'rm -f "$installer_log"' EXIT`,
   `installer_output() { awk -v file="/var/lib/paws-bootstrap/enrollment-token" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
@@ -692,14 +701,18 @@ test("a second startInstall or enroll puts the config it computes now over an ea
 });
 
 /** Run the staged run.sh with stub host commands; `host` names which ones the VM has and how they behave. */
-function runInstall(host: {
-  dockerd: boolean;
-  aptGet: number;
-  runuser: number;
-  installer?: string;
-}) {
+function runInstall(
+  host: {
+    dockerd: boolean;
+    aptGet: number;
+    runuser: number;
+    installer?: string;
+    composePackage?: "docker-compose-v2" | "docker-compose" | "unavailable";
+  },
+  stage = STAGE,
+) {
   const vm = localVm();
-  expect(vm.run(STAGE).exitCode).toBe(0);
+  expect(vm.run(stage).exitCode).toBe(0);
   if (host.installer) {
     writeFileSync(join(vm.stage, "install.sh"), host.installer);
     writeFileSync(join(vm.stage, "enrollment-token"), TOKEN);
@@ -711,7 +724,18 @@ function runInstall(host: {
     writeFileSync(join(bin, name), `#!/bin/sh\n${line}\n${body}\n`, { mode: 0o755 });
   };
   if (host.dockerd) stub("dockerd", 0);
-  stub("apt-get", host.aptGet);
+  const compose = q(join(bin, "compose-installed"));
+  stub("docker", 0, "", host.composePackage ? `test -f ${compose}` : "exit 0");
+  stub(
+    "apt-get",
+    host.aptGet,
+    "",
+    `case "$*" in
+      *" ${host.composePackage}") : > ${compose}; exit 0 ;;
+      *" docker-compose-v2"|*" docker-compose") exit 100 ;;
+      *) exit ${host.aptGet} ;;
+    esac`,
+  );
   stub("sh", 0, " access=$PAWS_RUNNER_DOCKER_ACCESS", 'exec /bin/sh "$@"');
   stub("runuser", host.runuser);
   stub("sleep", 0);
@@ -730,26 +754,31 @@ exec ${Bun.which(tool)} "$@"
     exitCode: result.exitCode,
     calls: read(log).replaceAll(vm.stage, "<stage>").trim().split("\n"),
     error: read(join(vm.stage, "install-error")),
+    stdout: result.stdout.toString(),
   };
 }
 
 test("the run script installs docker.io when the image has no Docker Engine and grants Docker to the runner", () => {
   const run = runInstall({ dockerd: false, aptGet: 0, runuser: 0 });
-  expect(run.calls.slice(0, 4)).toEqual([
+  expect(run.calls.slice(0, 5)).toEqual([
     "apt-get update",
     "apt-get install -y docker.io",
+    "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
     "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
   // It goes on to mise, which this stub refuses.
-  expect(run.calls[4]).toStartWith("curl ");
+  expect(run.calls[5]).toStartWith("curl ");
   expect(run.error).toBe("");
 });
 
 test("the run script keeps an installed Docker Engine and fails clearly when the runner's daemon never answers", () => {
   const run = runInstall({ dockerd: true, aptGet: 0, runuser: 1 });
   expect(run.exitCode).toBe(1);
-  expect(run.calls[0]).toBe("sh access=grant <stage>/install.sh --runner 1.4.0");
+  expect(run.calls.slice(0, 2)).toEqual([
+    "docker compose version",
+    "sh access=grant <stage>/install.sh --runner 1.4.0",
+  ]);
   expect(run.calls.filter((call) => call.startsWith("runuser ")).length).toBe(30);
   expect(run.calls.some((call) => call.startsWith("curl ") || call.startsWith("apt-get "))).toBe(
     false,
@@ -763,6 +792,39 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
   expect(apt.calls).toEqual(["apt-get update"]);
   expect(apt.error).toStartWith("Could not install Docker Engine (the docker.io package)");
 });
+
+test.each(["docker-compose-v2", "docker-compose", "unavailable"] as const)(
+  "the run script handles the %s Compose package with Docker Engine already installed",
+  async (composePackage) => {
+    const exe = setup();
+    exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+    const stage = /^sudo install -d -o root -g root -m 0700 .*\/paws-bootstrap/;
+    exe.scriptExec(VM, stage, {});
+    scriptToken(exe);
+    exe.scriptExec(VM, START_INSTALL, {});
+    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+    const stageCommand = commands(exe).find((command) => stage.test(command));
+    expect(stageCommand).toBeDefined();
+    const run = runInstall({ dockerd: true, aptGet: 0, runuser: 0, composePackage }, stageCommand!);
+    const install =
+      "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
+    const steps = [
+      "docker compose version",
+      "apt-get update",
+      `${install} docker-compose-v2`,
+      ...(composePackage === "docker-compose-v2" ? [] : [`${install} docker-compose`]),
+      "docker compose version",
+      "sh access=grant <stage>/install.sh --runner 1.4.0",
+    ];
+    expect(run.calls.slice(0, steps.length)).toEqual(steps);
+    expect(run.error).toBe("");
+    const warning =
+      "docker compose is not available on this distribution; agent jobs that need it will fail";
+    expect(run.stdout.split("\n").filter((line) => line === warning)).toHaveLength(
+      composePackage === "unavailable" ? 1 : 0,
+    );
+  },
+);
 
 test("installStatus reports bounded, redacted output from a failed runner installer", async () => {
   const exe = setup();
@@ -778,7 +840,10 @@ test("installStatus reports bounded, redacted output from a failed runner instal
       installer: `echo '${"x".repeat(450)}'; echo 'apt failed with ${TOKEN}' >&2; exit 100`,
     });
     expect(run.exitCode).toBe(1);
-    expect(run.calls).toEqual(["sh access=grant <stage>/install.sh --runner 1.4.0"]);
+    expect(run.calls).toEqual([
+      "docker compose version",
+      "sh access=grant <stage>/install.sh --runner 1.4.0",
+    ]);
     expect(Buffer.byteLength(run.error)).toBeLessThanOrEqual(400);
     expect(run.error).not.toContain(TOKEN);
     exe.scriptExec(VM, PROBE, {
