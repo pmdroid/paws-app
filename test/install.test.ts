@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "bun:test";
 
 const script = resolve(import.meta.dir, "../deploy/linux/install.sh");
+const conffileOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
 function digest(body: string) {
   return createHash("sha256").update(body).digest("hex");
@@ -55,6 +56,7 @@ if [ "$1" = install ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
       -y|--reinstall) shift ;;
+      -o) shift 2 ;;
       rootlesskit|uidmap|slirp4netns|dbus-user-session) shift ;;
       paws-runner*) printf package > "$PAWS_INSTALLED_DEB"; exit 0 ;;
       paws-control-plane*) printf '%s' "$1" > "$PAWS_INSTALLED_DEB"; exit 0 ;;
@@ -183,7 +185,7 @@ test("installer installs latest through apt with the mirror keyring and source",
       expect(readFileSync(installed, "utf8")).toBe("package");
       const log = readFileSync(aptLog, "utf8");
       expect(log.startsWith("update\ninstall -y ")).toBe(true);
-      expect(log).toBe("update\ninstall -y paws-runner\n");
+      expect(log).toBe(`update\ninstall -y ${conffileOptions} paws-runner\n`);
     },
   );
 });
@@ -206,7 +208,9 @@ test("installer selects the requested version and architecture", async () => {
       expect(result.code).toBe(0);
       expect(readFileSync(installed, "utf8")).toBe("package");
       expect(result.stdout).toContain("Installing paws-runner 2.0.0 (arm64)");
-      expect(readFileSync(aptLog, "utf8")).toBe("update\ninstall -y paws-runner=2.0.0\n");
+      expect(readFileSync(aptLog, "utf8")).toBe(
+        `update\ninstall -y ${conffileOptions} paws-runner=2.0.0\n`,
+      );
     },
   );
 });
@@ -254,6 +258,19 @@ test("installer help and the default download command stay on https", () => {
   expect(source).toContain("https://get.paws.boo/apt");
 });
 
+test("every APT install resolves conffile prompts noninteractively", () => {
+  for (const path of [script, resolve(import.meta.dir, "../deploy/issue-vm/provision.sh")]) {
+    const installs = readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => /\bapt-get\b.*\binstall\s/.test(line));
+    expect(installs.length).toBeGreaterThan(0);
+    for (const line of installs) {
+      expect(line).toContain("-o Dpkg::Options::=--force-confdef");
+      expect(line).toContain("-o Dpkg::Options::=--force-confold");
+    }
+  }
+});
+
 test("installer refuses an http download base outside the loopback opt-in", async () => {
   await withRelease({}, "/tag/v1.2.3", async (origin, directory, aptLog, installed) => {
     const remote = await install(
@@ -290,7 +307,9 @@ test("installer passes the Docker access choice to package configuration", async
       expect(choice()).toBe("unset");
       expect((await install(["--runner", "--docker-access", "1.2.3"], env)).code).toBe(0);
       expect(choice()).toBe("grant");
-      expect(readFileSync(aptLog, "utf8")).toContain("install --reinstall -y paws-runner=1.2.3");
+      expect(readFileSync(aptLog, "utf8")).toContain(
+        `install --reinstall -y ${conffileOptions} paws-runner=1.2.3`,
+      );
       expect((await install(["--runner", "1.2.3", "--no-docker-access"], env)).code).toBe(0);
       expect(choice()).toBe("deny");
       const fromEnv = await install(
@@ -345,12 +364,14 @@ test("installer adds the rootless Docker tools before the package when Docker ac
       writeExecutable(join(directory, "bin"), "dockerd", "#!/bin/sh\nexit 0\n");
       expect((await install(["--runner", "--docker-access", "1.2.3"], env)).code).toBe(0);
       expect(installs()).toHaveLength(2);
-      expect(installs()[0]).toBe("install -y rootlesskit uidmap slirp4netns dbus-user-session");
-      expect(installs()[1]).toBe("install --reinstall -y paws-runner=1.2.3");
+      expect(installs()[0]).toBe(
+        `install -y ${conffileOptions} rootlesskit uidmap slirp4netns dbus-user-session`,
+      );
+      expect(installs()[1]).toBe(`install --reinstall -y ${conffileOptions} paws-runner=1.2.3`);
       rmSync(aptLog);
       expect((await install(["--runner", "--no-docker-access", "1.2.3"], env)).code).toBe(0);
       expect(installs()).toHaveLength(1);
-      expect(installs()[0]).toBe("install --reinstall -y paws-runner=1.2.3");
+      expect(installs()[0]).toBe(`install --reinstall -y ${conffileOptions} paws-runner=1.2.3`);
       rmSync(join(directory, "bin", "dockerd"));
       if (!existsSync("/usr/bin/dockerd") && !existsSync("/bin/dockerd")) {
         rmSync(aptLog);
@@ -382,7 +403,9 @@ test("installer installs the control plane by default", async () => {
       origin + " stable main",
     );
     expect(readFileSync(installed, "utf8")).toBe("paws-control-plane");
-    expect(readFileSync(aptLog, "utf8")).toBe("update\ninstall -y paws-control-plane\n");
+    expect(readFileSync(aptLog, "utf8")).toBe(
+      `update\ninstall -y ${conffileOptions} paws-control-plane\n`,
+    );
     expect(result.stdout).toContain("/etc/paws/control-plane.env");
   });
 });
@@ -493,7 +516,9 @@ test("installer prefers apt when a host has both apt-get and dnf", async () => {
     writeExecutable(join(directory, "bin"), "dnf", "#!/bin/sh\nexit 1\n");
     const result = await install([], envFor(origin, directory, aptLog, installed));
     expect(result.code).toBe(0);
-    expect(readFileSync(aptLog, "utf8")).toBe("update\ninstall -y paws-control-plane\n");
+    expect(readFileSync(aptLog, "utf8")).toBe(
+      `update\ninstall -y ${conffileOptions} paws-control-plane\n`,
+    );
     expect(existsSync(join(directory, "yum.repos.d/paws.repo"))).toBe(false);
   });
 });

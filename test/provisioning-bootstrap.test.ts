@@ -65,7 +65,12 @@ const RUN_SCRIPT = [
   "  export DEBIAN_FRONTEND=noninteractive",
   "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
   "fi",
-  `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner '1.4.0'`,
+  'installer_log=$(mktemp "$stage/installer.XXXXXX")',
+  `trap 'rm -f "$installer_log"' EXIT`,
+  `installer_output() { awk -v file="/var/lib/paws-bootstrap/enrollment-token" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
+  `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner '1.4.0' > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
+  "installer_output",
+  'rm -f "$installer_log"',
   "tries=0",
   "until detail=$(runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
   "  tries=$((tries + 1))",
@@ -687,22 +692,31 @@ test("a second startInstall or enroll puts the config it computes now over an ea
 });
 
 /** Run the staged run.sh with stub host commands; `host` names which ones the VM has and how they behave. */
-function runInstall(host: { dockerd: boolean; aptGet: number; runuser: number }) {
+function runInstall(host: {
+  dockerd: boolean;
+  aptGet: number;
+  runuser: number;
+  installer?: string;
+}) {
   const vm = localVm();
   expect(vm.run(STAGE).exitCode).toBe(0);
+  if (host.installer) {
+    writeFileSync(join(vm.stage, "install.sh"), host.installer);
+    writeFileSync(join(vm.stage, "enrollment-token"), TOKEN);
+  }
   const bin = mkdtempSync(join(tmpdir(), "paws-run-script-"));
   const log = join(bin, "calls");
-  const stub = (name: string, exit: number, echo = "") => {
+  const stub = (name: string, exit: number, echo = "", body = `exit ${exit}`) => {
     const line = `printf '%s\\n' "${name}${echo} $*" >> ${q(log)}`;
-    writeFileSync(join(bin, name), `#!/bin/sh\n${line}\nexit ${exit}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, name), `#!/bin/sh\n${line}\n${body}\n`, { mode: 0o755 });
   };
   if (host.dockerd) stub("dockerd", 0);
   stub("apt-get", host.aptGet);
-  stub("sh", 0, " access=$PAWS_RUNNER_DOCKER_ACCESS");
+  stub("sh", 0, " access=$PAWS_RUNNER_DOCKER_ACCESS", 'exec /bin/sh "$@"');
   stub("runuser", host.runuser);
   stub("sleep", 0);
   stub("curl", 1);
-  for (const tool of ["rm", "tr", "tail", "mktemp"])
+  for (const tool of ["rm", "tr", "tail", "mktemp", "awk"])
     writeFileSync(
       join(bin, tool),
       `#!/bin/sh
@@ -748,6 +762,35 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
   expect(apt.exitCode).toBe(1);
   expect(apt.calls).toEqual(["apt-get update"]);
   expect(apt.error).toStartWith("Could not install Docker Engine (the docker.io package)");
+});
+
+test("installStatus reports bounded, redacted output from a failed runner installer", async () => {
+  const exe = setup();
+  const bootstrap = createExeDevBootstrap(options(exe));
+  exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+  exe.scriptExec(VM, STAGE, {});
+  scriptToken(exe);
+  exe.scriptExec(VM, START_INSTALL, () => {
+    const run = runInstall({
+      dockerd: true,
+      aptGet: 0,
+      runuser: 0,
+      installer: `echo '${"x".repeat(450)}'; echo 'apt failed with ${TOKEN}' >&2; exit 100`,
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.calls).toEqual(["sh access=grant <stage>/install.sh --runner 1.4.0"]);
+    expect(Buffer.byteLength(run.error)).toBeLessThanOrEqual(400);
+    expect(run.error).not.toContain(TOKEN);
+    exe.scriptExec(VM, PROBE, {
+      stdout: probe({ active: "failed", sub: "failed", error: run.error.trim() }),
+    });
+    return {};
+  });
+  expect(await bootstrap.startInstall(VM, TOKEN)).toBe("started");
+  const error = await bootstrapError(bootstrap.installStatus(VM));
+  expect(error.message).toMatch(
+    /^ada-paws: the runner install failed: The runner installer failed: x+ apt failed with \[redacted\]$/,
+  );
 });
 
 test("the VM's own openssl key receives the token, and a failed enroll still removes it", async () => {

@@ -31,7 +31,7 @@ sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
-apt-get -y --no-install-recommends install $APT_PACKAGES
+apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --no-install-recommends install $APT_PACKAGES
 
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
@@ -39,7 +39,7 @@ trap 'rm -rf "$workdir"' EXIT
 deb="$workdir/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb"
 fetch "$deb" "https://github.com/pmdroid/paws-app/releases/download/v$PAWS_RUNNER_VERSION/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb" "$runner_sha256"
 chmod 0644 "$deb"
-PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y install "$deb"
+PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install "$deb"
 
 fetch "$workdir/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch" "$kind_sha256"
 install -m 0755 "$workdir/kind" /usr/local/bin/kind
