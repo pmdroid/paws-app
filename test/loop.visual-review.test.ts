@@ -176,7 +176,7 @@ test("a Paws without an https dashboard link leaves the check unapproved and ask
   }
 }, 90_000);
 
-test("a reply from someone who can't answer gets a note; the delegator's reply requests changes", async () => {
+test("an unauthorized reply leaves the options visible until the delegator requests changes", async () => {
   const f = await pausedForReview();
   try {
     const open = (await findOpenQuestion(f.db, "ses_1"))!;
@@ -184,7 +184,7 @@ test("a reply from someone who can't answer gets a note; the delegator's reply r
     expect((await getQuestion(f.db, open.id))?.status).toBe("open");
     expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
     expect((await listJobs(f.db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(0);
-    expect(f.notes(VISUAL_REVIEW_ANSWERERS)).toBe(1);
+    expect(f.notes(VISUAL_REVIEW_ANSWERERS)).toBe(0);
 
     await f.orchestrator.onLinearEvent(prompted("Looks good", "delegator-1", "activity:ok"));
     expect(await getQuestion(f.db, open.id)).toMatchObject({

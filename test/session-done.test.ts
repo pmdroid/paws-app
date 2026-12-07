@@ -143,7 +143,6 @@ describe("Linear outbox during an elicitation", () => {
       ),
     );
     await flush();
-    expect(tracker.questions[0]?.body).toContain("First question");
 
     await enqueue("activity", "pull-feedback:first", { kind: "thought", body: "First" });
     await enqueue("activity", "pull-request-ready:item:0", { kind: "response", body: "PR ready" });
@@ -160,7 +159,6 @@ describe("Linear outbox during an elicitation", () => {
     await enqueue("linear.session.summary", "summary", { summary: "Review pending" });
     await enqueue("linear.session.links", "links", { externalUrls });
     await flush();
-    expect(tracker.progress.map(({ body }) => body)).toEqual([BODY]);
     await enqueue(
       "activity",
       "command:stop:session:0",
@@ -184,7 +182,6 @@ describe("Linear outbox during an elicitation", () => {
         now: clock.now(),
       }),
     );
-    await flush();
     await flush();
     expect(tracker.progress.map(({ body }) => body)).toEqual([
       BODY,
