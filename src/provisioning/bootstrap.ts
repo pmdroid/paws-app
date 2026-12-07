@@ -34,6 +34,7 @@ export type BootstrapStep =
   | "token"
   | "enroll"
   | "reset"
+  | "account-homes-tmpfs"
   | "start";
 
 export class BootstrapError extends Error {
@@ -145,7 +146,7 @@ export type ExeDevBootstrap = {
   /** Enroll the runner with the staged token, then delete the token file whatever the outcome. */
   enroll(vm: string): Promise<EnrolledRunner>;
   /** Enable and start the runner service. */
-  startRunner(vm: string): Promise<void>;
+  startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
 };
 
@@ -469,8 +470,14 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       return { runnerId: parsed.runnerId, workspaceId: parsed.workspaceId };
     },
 
-    async startRunner(vm) {
+    async startRunner(vm, mode) {
       checkVm("start", vm);
+      if (mode === "issue-vm") {
+        const step = "account-homes-tmpfs";
+        const mounted = await exec(step, vm, ACCOUNT_HOMES_TMPFS_COMMAND);
+        if (mounted.exitCode !== 0)
+          throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
+      }
       const result = await detached(
         "start",
         "runner-start",
@@ -713,6 +720,23 @@ const START_INSTALL_COMMAND = [
   `sudo systemd-run --unit=${BOOTSTRAP_UNIT} --description='Paws runner bootstrap' --property=RemainAfterExit=yes /bin/sh ${BOOTSTRAP_STAGE_DIR}/run.sh`,
 ].join("; ");
 
+const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
+  [
+    "set -eu",
+    "homes=/var/lib/paws-agent/.paws-accounts",
+    "uid=$(id -u paws-runner)",
+    "gid=$(id -g paws-agent)",
+    '[ ! -L "$homes" ]',
+    'mkdir -p "$homes"',
+    'entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=$uid,gid=$gid 0 0"',
+    'if ! grep -Fxq -- "$entry" /etc/fstab; then',
+    `  printf '%s\\n' "$entry" >> /etc/fstab`,
+    "fi",
+    'if ! mountpoint -q -- "$homes"; then mount -- "$homes"; fi',
+    'findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null',
+    '[ "$(stat -c %u:%g:%a -- "$homes")" = "$uid:$gid:770" ]',
+  ].join("\n"),
+)}`;
 const START_RUNNER_COMMAND = `sudo systemctl enable --now ${RUNNER_SERVICE}`;
 
 const RESET_IDENTITY_COMMAND = [

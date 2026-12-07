@@ -55,7 +55,7 @@ function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
     joinTailnet: async (vm) => (await load()).joinTailnet(vm),
     enroll: async (vm) => (await load()).enroll(vm),
-    startRunner: async (vm) => (await load()).startRunner(vm),
+    startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
   };
 }

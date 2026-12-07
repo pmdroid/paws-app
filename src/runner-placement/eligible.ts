@@ -84,6 +84,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         if (input.agent !== undefined) {
           let expired = false;
           let healthy = false;
+          let signInsOnDisk = false;
           for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
             if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
@@ -96,7 +97,9 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
             )
               healthy = true;
             else if (readiness.reason === "auth-required") expired = true;
+            else if (readiness.reason === "sign-ins-on-disk") signInsOnDisk = true;
           }
+          if (!healthy && signInsOnDisk) return "sign-ins-on-disk";
           if (!healthy) return expired ? "auth-expired" : "agent-not-signed-in";
         }
       }
@@ -115,6 +118,8 @@ export function eligibleReasonText({
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
+  if (reason === "sign-ins-on-disk")
+    return "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs";
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
 }
 
