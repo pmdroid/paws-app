@@ -1,12 +1,18 @@
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
+  afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
+  getWorkItemSteps,
+  hasLiveIssueVm,
+  ISSUE_VM_KEEP_ITEM_STATES,
   listIssueVmOversizeSteps,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
+  reusableIssueVmSteps,
+  reuseIssueVmSteps,
   runnerStandingSteps,
   undeletedFailedIssueVmsSteps,
   workspaceVmHostsSteps,
@@ -31,7 +37,12 @@ import {
   smallestIssueVmSize,
   resolveIssueVm,
 } from "./resources";
-import { issueVmAdmissionSteps, issueVmAllowanceSteps, type IssueVmAdmission } from "./admission";
+import {
+  issueVmAdmissionSteps,
+  issueVmAllowanceSteps,
+  issueVmWakeAdmissionSteps,
+  type IssueVmAdmission,
+} from "./admission";
 import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
@@ -41,14 +52,12 @@ import {
 } from "./lifecycle";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
-import { createIssueVmDeleter } from "./delete";
+import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
 import { createIssueVmReplacer } from "./replace";
 
 export const ISSUE_VM_SWEEP_JOB = "issue-vm.sweep";
 export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 
-const AWAKE_ITEM_STATES = ["running", "verifying", "recovering"];
-const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
@@ -114,7 +123,11 @@ function* chosenProviderSteps(
   spec: IssueVmSpec,
   latest: IssueVm | null,
   repository?: string,
-): Steps<{ provider: IssueVmProvider; hostRunnerId: string | null } | { wait: string } | null> {
+): Steps<
+  | { provider: IssueVmProvider; hostRunnerId: string | null }
+  | { wait: string; provider?: IssueVmProvider }
+  | null
+> {
   if (
     latest !== null &&
     input.providers.includes(latest.provider) &&
@@ -190,7 +203,9 @@ function* chosenProviderSteps(
     )
       return { provider: "instabox", hostRunnerId: null };
   }
-  return hostWait === null ? null : { wait: hostWait };
+  return hostWait === null
+    ? null
+    : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
 export function* issueVmPlacementSteps(
@@ -198,7 +213,13 @@ export function* issueVmPlacementSteps(
   input: IssueVmDispatchInput,
 ): Steps<IssueVmPlacement | null> {
   if (input.providers.length === 0) return null;
-  const latest = yield* latestItemIssueVmSteps(q, input.itemId);
+  const { workspaceId, itemId, memberUserId, now } = input;
+  const write = input.create !== false;
+  let latest = yield* latestItemIssueVmSteps(q, itemId);
+  if (write && !hasLiveIssueVm(latest)) {
+    yield* getWorkItemSteps(q, itemId, true);
+    latest = yield* latestItemIssueVmSteps(q, itemId);
+  }
   let spec = latest?.spec ?? DEFAULT_ISSUE_VM;
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
   if (chosen && (!latest || latest.deletedAt !== null)) {
@@ -211,9 +232,29 @@ export function* issueVmPlacementSteps(
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     }
   }
-  if (chosen === null || "wait" in chosen) return chosen;
+  if (chosen === null) return null;
+  if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
+    const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
+    const candidate = yield* reusableIssueVmSteps(q, {
+      ...request,
+      asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
+      claim: write,
+    });
+    if (candidate) {
+      const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });
+      if (!admission.ok) return { wait: refusalLine(admission) };
+      if (!write) return { prepare: true };
+      if (yield* reuseIssueVmSteps(q, request, candidate)) {
+        afterCommit(q, () =>
+          journal(`issue_vm_reused vm=${candidate.id} from=${candidate.itemId} item=${itemId}`),
+        );
+        yield* requestIssueVmAwakeSteps(q, request);
+        return { wait: "Waiting for its issue VM to wake" };
+      }
+    }
+  }
+  if ("wait" in chosen) return { wait: chosen.wait };
   const { provider, hostRunnerId } = chosen;
-  const { workspaceId, itemId, memberUserId, now } = input;
   if (input.create === false) {
     if (latest?.state === "failed" && latest.deletedAt === null)
       return { wait: "Waiting for its issue VM to be replaced" };
@@ -270,10 +311,10 @@ export function* issueVmPlacementSteps(
 function* followIssueVmItemsSteps(q: Q, now: number, onPhase?: IssueVmPhaseObserver) {
   for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
     if (onPhase) yield* onPhase(q, vm.itemId, now);
-    if (!KEEP_ITEM_STATES.includes(itemState)) {
+    if (!ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
-    } else if (AWAKE_ITEM_STATES.includes(itemState) && vm.want === "asleep")
+    } else if (itemState !== "queued" && vm.want === "asleep")
       yield* requestIssueVmAwakeSteps(q, { ...vm, now });
   }
 }

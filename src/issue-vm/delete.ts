@@ -9,6 +9,7 @@ import {
   type Db,
   type IssueVm,
   type IssueVmMove,
+  type Q,
 } from "../db";
 import { journal } from "../journal";
 import type { IssueVmDrivers } from "./dispatch";
@@ -20,6 +21,12 @@ const HOUR = 3_600_000;
 const MAX_FAILURE = 500;
 
 type IssueVmDeleter = { claim(): Promise<string[]>; sweep(): Promise<void> };
+
+export function* issueVmIdleCutoffSteps(q: Q, at: number) {
+  const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
+  const { deleteAfterHours } = issueVmSettings(configFromSections(sections).issueVm);
+  return at - deleteAfterHours * HOUR;
+}
 
 export function createIssueVmDeleter(
   store: Db,
@@ -75,10 +82,8 @@ export function createIssueVmDeleter(
     async claim() {
       const at = now();
       const claimed = await store.transaction(function* (q) {
-        const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
-        const { deleteAfterHours } = issueVmSettings(configFromSections(sections).issueVm);
         const found = yield* issueVmsToDeleteSteps(q, {
-          asleepBefore: at - deleteAfterHours * HOUR,
+          asleepBefore: yield* issueVmIdleCutoffSteps(q, at),
         });
         const moved: IssueVm[] = [];
         for (const vm of found) {

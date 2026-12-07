@@ -26,6 +26,8 @@ function thought({ phase, provider, detail }: IssueVmPhase): string | null {
       return "Waiting for the issue VM's runner to connect.";
     case "ready":
       return "The issue VM is ready; starting the agent.";
+    case "waking":
+      return detail;
     case "failed":
       return `The issue VM failed: ${detail?.replace(/\.+$/, "") || "no failure detail was recorded"}. Paws replaces it.`;
     default:
@@ -60,7 +62,7 @@ export function* reportIssueVmPhaseSteps(
   yield* enqueueOutboxOnceSteps(q, {
     ...OUTBOX_ACTIVITY,
     orderingKey: sessionId,
-    idempotencyKey: `issue-vm:${vm?.id ?? itemId}:${phase.phase}`,
+    idempotencyKey: `issue-vm:${vm && phase.detail === "Reused issue VM" ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}`,
     payload: { sessionId, itemId, issueId: item.linearIssueId, kind: "thought", body },
     now,
   });
