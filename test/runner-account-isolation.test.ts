@@ -170,12 +170,19 @@ test.skipIf(!shmTmpfs)("an issue VM moves caches out of the tmpfs account home t
   expect(onTmpfs(cache!)).toBe(false);
 });
 
-test("a named check for a binding this runner does not hold fails instead of using the default", async () => {
+test("a named check reports a missing sign-in without opening the default home", async () => {
   const root = temporary("paws-account-missing-");
   writeFileSync(join(root, "marker"), "");
   mkdirSync(join(root, ".codex"));
   writeFileSync(join(root, ".codex", "auth.json"), JSON.stringify({ token: "synthetic-default" }));
-  await expect(check(root, a)).rejects.toThrow(/not signed in/);
+  const named = await check(root, a);
+  expect(named.result.run).toMatchObject({
+    authRequired: true,
+    errorMessage: "No signed-in codex account on this runner",
+  });
+  expect(named.result.login).toEqual({ agent: "codex", authenticated: false, method: "none" });
+  expect(named.reads).toEqual([]);
+  expect(named.files.join()).not.toContain("synthetic-default");
 });
 
 test("Claude token login checks receive the account credential", async () => {
