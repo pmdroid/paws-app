@@ -159,7 +159,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
   ],
   closeout: ["journal", "core", "closeout-spec", "metrics", "dashboard-links"],
-  "closeout-spec": ["journal", "core", "repository-config", "worktree-checkout"],
+  "closeout-spec": ["journal", "core", "repository-config", "worktree-checkout", "runner-protocol"],
   github: ["journal", "core", "process", "webhook-body", "host-operation", "metrics"],
   merge: ["journal", "core", "db", "github", "questions", "closeout-spec"],
   questions: ["core", "db", "workspace"],
@@ -308,7 +308,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   // setup is the wizard. It is allowed to import install (and comments) through index.ts.
   auth: ["journal", "config", "github", "credentials", "core", "db"],
   workspace: ["journal", "credentials", "db", "linear", "decisions", "dashboard-links", "core"],
-  "runner-identity": ["journal", "credentials"],
+  "runner-identity": ["journal", "credentials", "runner-protocol"],
   "runner-repository-access": [
     "journal",
     "github",

@@ -26,6 +26,7 @@ import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
+import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../src/runner-protocol";
 import { cloneRunnerPg, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -271,16 +272,17 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
               const first = await readTest();
               expect(first).toMatchObject({ state: "running", liveTail: "first line" });
               elapsed++;
-              const tail = "  <result>\nsecond line\n";
+              const tail = "é".repeat(CLOSEOUT_LIVE_OUTPUT_MAX_BYTES / 2);
               await output(tail);
               const latest = await readTest();
-              expect(latest?.liveTail).toBe(tail);
+              expect(latest?.liveTail === tail).toBe(true);
               expect(latest?.liveAt).toBeGreaterThan(first!.liveAt!);
               const detail = await provider.issue("ENG-8");
               expect(
                 detail?.verdicts[0]?.checks.find((check) => check.id === "install"),
               ).not.toHaveProperty("liveTail");
               const steps = (await listCloseoutProgress(db)).at(-1)?.steps ?? [];
+              expect(steps.find((step) => step.id === "test")?.liveTail === tail).toBe(true);
               midRun.push(Object.fromEntries(steps.map((step) => [step.id, step.state])));
               elapsed += 20 * 60_000;
               await orchestrator.recoverStalledCloseout();

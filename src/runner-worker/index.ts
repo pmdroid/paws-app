@@ -665,6 +665,7 @@ function decodeHostAnswer(response: string, what: string): string {
 }
 
 export type RunnerWorkerEvent =
+  | { type: "closeout_output"; sha256: string }
   | {
       type: "closeout_policy";
       requestId: string;
@@ -1329,7 +1330,12 @@ export async function executeRunnerCommand(
   function recordCloseout(progress: CloseoutSessionEvent): void {
     if (journalSize > 8_388_608) return;
     const parsed = RunnerEventSchema.safeParse({ type: "closeout", progress });
-    if (parsed.success && parsed.data.type === "closeout") emit(parsed.data);
+    if (!parsed.success || parsed.data.type !== "closeout") return;
+    if (parsed.data.progress.type !== "output") return emit(parsed.data);
+    // Keep repeated live snapshots out of the bounded append-only journal.
+    const snapshot = redactedJson(parsed.data, githubRead?.tokens());
+    replaceOutputFile(options, "closeout-output.json", snapshot);
+    emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
   function finishResult(contents: string): void {
     replaceOutputFile(options, "result.json", contents);

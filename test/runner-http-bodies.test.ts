@@ -95,7 +95,7 @@ const routes: Route[] = [
   {
     name: "runner-work /v1/events",
     path: "/v1/events",
-    limit: 1_048_576,
+    limit: 6_324_224,
     headers: { authorization: GRANT },
     handle: (request) => runnerWork(request, RUNNER),
     ...work403,
