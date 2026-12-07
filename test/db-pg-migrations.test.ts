@@ -3,9 +3,11 @@ import { cpSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
-import { getTableName } from "drizzle-orm";
+import { asc, getTableName } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
+import { drizzle } from "drizzle-orm/pglite";
 import {
+  aggregateAgentCostsSteps,
   applyWorkItemEvent,
   commandDeliveryQueue,
   enqueueJob,
@@ -16,9 +18,11 @@ import {
   openPawsStore,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
+  postgresDb,
   UnknownDatabaseError,
 } from "../src/db";
 import { tempHome } from "./helpers";
+import { seed } from "./pglite-fixtures";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const MIGRATIONS = readMigrationFiles({ migrationsFolder: PG_MIGRATIONS_FOLDER });
@@ -107,6 +111,104 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("the billing backfill classifies account rows and restores subscription cost totals", async () => {
+    const pgliteDir = join(tempHome(), "pglite");
+    const { close } = await openPawsStore({ url: null, pgliteDir });
+    await close();
+
+    await withPglite(pgliteDir, async (client) => {
+      const store = postgresDb(drizzle({ client, schema: pgSchema }));
+      const workspaces = ["subscriptions", "mixed"];
+      const accounts = [
+        ["sub", "subscriptions", "subscription", 0],
+        ["api", "mixed", "api_key", 0],
+        ["extra", "mixed", "subscription", 1],
+      ] as const;
+      const turns = [
+        ["subscriptions", "sub", null, "included"],
+        ["subscriptions", "sub", "extra_usage", "included"],
+        ["mixed", "api", null, "pay_per_use"],
+        ["mixed", "extra", "extra_usage", "extra_usage"],
+        ["mixed", "missing", null, null],
+        ["mixed", null, null, null],
+      ] as const;
+      await seed(
+        store,
+        (q) =>
+          q.orm
+            .insert(q.t.workspace)
+            .values(
+              workspaces.map((id) => ({ id, linearOrganizationId: id, name: id, createdAt: 0 })),
+            ),
+        (q) =>
+          q.orm.insert(q.t.agentAccount).values(
+            accounts.map(([id, workspaceId, auth, extraUsage]) => ({
+              id,
+              workspaceId,
+              auth,
+              extraUsage,
+              agent: "claude",
+              label: id,
+              createdAt: 0,
+              updatedAt: 0,
+            })),
+          ),
+        (q) =>
+          q.orm.insert(q.t.agentUsage).values(
+            turns.map(([workspaceId, accountId, billing], index) => ({
+              id: `billing-${index}`,
+              commandId: `billing-${index}`,
+              workspaceId,
+              accountId,
+              billing,
+              agent: "claude",
+              costMicros: 10n,
+              currency: "USD",
+              reported: true,
+              observedAt: 0,
+            })),
+          ),
+      );
+      const costs = async () => {
+        const rows = await store.run((q) =>
+          aggregateAgentCostsSteps(q, {
+            workspaceId: "subscriptions",
+            from: "1970-01-01",
+            to: "1970-01-01",
+            group: "kind",
+            filters: {},
+          }),
+        );
+        return rows.find((row) => row.total);
+      };
+      expect(await costs()).toMatchObject({
+        micros: 20,
+        includedMicros: 0,
+        paidMicros: 10,
+        unknownMicros: 10,
+      });
+
+      const migration = join(PG_MIGRATIONS_FOLDER, "0116_agent_usage_billing_backfill.sql");
+      await client.exec(await Bun.file(migration).text());
+
+      const rows = await store.run((q) =>
+        q.all(
+          q.orm
+            .select({ billing: q.t.agentUsage.billing })
+            .from(q.t.agentUsage)
+            .orderBy(asc(q.t.agentUsage.id)),
+        ),
+      );
+      expect(rows.map((row) => row.billing)).toEqual(turns.map((turn) => turn[3]));
+      expect(await costs()).toMatchObject({
+        micros: 20,
+        includedMicros: 20,
+        paidMicros: 0,
+        unknownMicros: 0,
+      });
+    });
+  });
+
   test("the delivery backfill finishes only pending deliveries for terminal items", async () => {
     const pgliteDir = join(tempHome(), "pglite");
     const { store, close } = await openPawsStore({ url: null, pgliteDir });
