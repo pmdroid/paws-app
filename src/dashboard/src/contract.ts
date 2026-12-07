@@ -866,9 +866,9 @@ const ISSUE_VM_PHASES = [
 export type StatusIssueVm = {
   provider: string;
   state: (typeof ISSUE_VM_STATES)[number];
-  phase: (typeof ISSUE_VM_PHASES)[number];
-  since: string;
-  detail: string | null;
+  phase?: (typeof ISSUE_VM_PHASES)[number];
+  since?: string;
+  detail?: string | null;
 };
 
 export interface StatusAgentCheck {
@@ -1061,13 +1061,17 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                   ISSUE_VM_STATES,
                   "issue.issueVm.state",
                 ),
-                phase: oneOf(
-                  string(vm, "phase", "issue.issueVm"),
-                  ISSUE_VM_PHASES,
-                  "issue.issueVm.phase",
-                ),
-                since: dateString(vm, "since", "issue.issueVm"),
-                detail: nullableText(vm, "detail", "issue.issueVm"),
+                ...(vm.phase === undefined
+                  ? {}
+                  : {
+                      phase: oneOf(
+                        string(vm, "phase", "issue.issueVm"),
+                        ISSUE_VM_PHASES,
+                        "issue.issueVm.phase",
+                      ),
+                      since: dateString(vm, "since", "issue.issueVm"),
+                      detail: nullableText(vm, "detail", "issue.issueVm"),
+                    }),
               },
             }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>

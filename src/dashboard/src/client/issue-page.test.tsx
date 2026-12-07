@@ -7,9 +7,15 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseIssueDetailResponse, statusIntegrity, type IssueDetailResponse } from "../contract";
+import {
+  parseIssueDetailResponse,
+  statusIntegrity,
+  type IssueDetailResponse,
+  type StatusIssueVm,
+} from "../contract";
 import { plainTask, render, timelineGroups } from "./render";
 import { themedMarkup } from "./theme";
 
@@ -131,17 +137,12 @@ describe("issue page", () => {
     expect(html.match(/<article /g)).toHaveLength(1);
   });
 
-  test("the Runner property shows the issue VM's provider and state", () => {
+  function runnerProperty(issueVm: StatusIssueVm) {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
     const parsed = parseIssueDetailResponse({
       ...data.issue,
-      issueVm: {
-        provider: "exe-dev",
-        state: "awake",
-        phase: "ready",
-        since: "2026-01-01T00:00:00Z",
-        detail: null,
-      },
+      generatedAt: "2026-12-07T01:00:00Z",
+      issueVm,
     });
     if (!parsed.ok) throw new Error(parsed.error);
     const html = render({
@@ -151,9 +152,58 @@ describe("issue page", () => {
       engineUrl: null,
       issue: parsed.response,
     }).content;
-    expect(html.slice(html.indexOf('<aside class="issue-rail '))).toContain(
-      "Issue VM (exe.dev) · Running",
+    const root = new Window().document.createElement("main");
+    root.innerHTML = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
+    const runner = [...root.querySelectorAll(".issue-rail dt")].find(
+      (term) => term.textContent === "Runner",
     );
+    return runner!.nextElementSibling!;
+  }
+
+  test.each([
+    ["waiting", "Waiting", "queued"],
+    ["requested", "Requested", "running"],
+    ["creating", "Creating", "running"],
+    ["installing", "Installing runner", "running"],
+    ["connecting", "Connecting", "running"],
+    ["ready", "Ready", "running"],
+    ["waking", "Waking", "running"],
+    ["sleeping", "Going to sleep", "running"],
+    ["asleep", "Asleep", "stopped"],
+    ["failed", "Failed", "human"],
+    ["removing", "Removing", "verifying"],
+  ] as const)("the Runner property shows the %s phase, tone and age", (phase, label, tone) => {
+    const runner = runnerProperty({
+      provider: phase === "waiting" ? "unknown" : "exe-dev",
+      state: "creating",
+      phase,
+      since: "2026-12-07T00:58:40Z",
+      detail: null,
+    });
+    const name = phase === "waiting" ? "Issue VM" : "Issue VM (exe.dev)";
+    expect(runner.textContent?.trim()).toBe(`${name} · ${label} · 1m 20s`);
+    expect(runner.querySelector(`.ds-glyph-${tone}`)).not.toBeNull();
+    expect(runner.querySelector("p")).toBeNull();
+  });
+
+  test.each([
+    ["waiting", "Waiting for a free slot on a VM host"],
+    ["failed", "Installation failed: <script>alert(1)</script>"],
+  ] as const)("the Runner property shows %s detail on a second line as text", (phase, detail) => {
+    const runner = runnerProperty({
+      provider: "host",
+      state: "creating",
+      phase,
+      since: "2026-12-07T00:58:40Z",
+      detail,
+    });
+    expect(runner.querySelector("p.muted")?.textContent).toBe(detail);
+    expect(runner.querySelector("script")).toBeNull();
+  });
+
+  test("the Runner property keeps the state-only display for an older response", () => {
+    const runner = runnerProperty({ provider: "exe-dev", state: "awake" });
+    expect(runner.innerHTML).toBe("Issue VM (exe.dev) · Running");
   });
 
   test("History lists the events that matter and folds every event behind one disclosure", () => {

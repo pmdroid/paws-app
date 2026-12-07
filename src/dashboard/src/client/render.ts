@@ -57,7 +57,7 @@ import {
 } from "./format";
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
-import { issueVmLabel, issueVmProviderLabel } from "./issue-vms";
+import { issueVmProperty } from "./issue-vms";
 import {
   attemptsOf,
   checkFailed,
@@ -593,11 +593,9 @@ function issueProperties(
       ],
       [
         "Runner",
-        esc(
-          snapshot.issueVm
-            ? `Issue VM (${issueVmProviderLabel(snapshot.issueVm.provider)}) · ${issueVmLabel(snapshot.issueVm.state)}`
-            : (run?.runner ?? "Not placed yet"),
-        ),
+        snapshot.issueVm
+          ? issueVmProperty(snapshot.issueVm, snapshot.generatedAt)
+          : esc(run?.runner ?? "Not placed yet"),
       ],
       ...(run ? [["Started", esc(ago(run.startedAt, snapshot.generatedAt))] as const] : []),
       ...(time
