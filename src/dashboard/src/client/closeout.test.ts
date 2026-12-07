@@ -381,14 +381,14 @@ describe("live Closeout details", () => {
     lastAction: "Bash",
   };
 
-  function show(overrides: Partial<StatusCheck> = {}) {
+  function show(overrides: Partial<StatusCheck> = {}, view = openedView()) {
     const row = {
       ...verdict("ENG-101"),
       attempts: undefined,
       checks: [{ ...check, ...overrides }],
     };
     const { document } = new Window();
-    document.body.innerHTML = renderCloseoutChecks(row, openedView(), null, snapshot, snapshot);
+    document.body.innerHTML = renderCloseoutChecks(row, view, null, snapshot, snapshot);
     return document.body as unknown as HTMLElement;
   }
 
@@ -403,6 +403,48 @@ describe("live Closeout details", () => {
     expect(show({ lastActivityAt: ago(660) }).querySelector(".closeout-quiet")?.textContent).toBe(
       "quiet for 11 min",
     );
+  });
+
+  test("a running test shows the file count, output age and last eight lines", () => {
+    const lines = Array.from({ length: 10 }, (_, index) => `Test file ${index + 1}`);
+    const liveTail = `${lines.join("\n")}\n`;
+    const fields = { liveTail, liveAt: snapshot - 3000, selectedFileCount: 716 };
+    const body = show(fields);
+    expect(body.querySelector(".closeout-live-check .issue-meta")?.textContent).toContain(
+      "716 files · updated 3 s ago",
+    );
+    expect(body.querySelector(".check-terminal pre.out")?.textContent).toBe(
+      `${lines.slice(-8).join("\n")}\n`,
+    );
+    const toggle = body.querySelector('[data-action="toggle-live-tail"]');
+    expect(toggle?.textContent).toBe("Show more");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    tickCloseoutTimes(body, snapshot + 1000);
+    expect(body.textContent).toContain("updated 4 s ago");
+
+    const expanded = show(fields, {
+      ...openedView(),
+      expandedTail: { [checkKey("ENG-101", 1, "test")]: true },
+    });
+    expect(expanded.querySelector(".check-terminal pre.out")?.textContent).toBe(liveTail);
+    expect(expanded.querySelector('[aria-expanded="true"]')?.textContent).toBe("Show less");
+  });
+
+  test("a running test without a tail shows only its existing activity line", () => {
+    const body = show({ liveAt: snapshot - 3000, selectedFileCount: 716 });
+    expect(body.querySelector(".closeout-live-check .issue-meta")?.textContent).toBe(
+      "runner-east · 2m · active 40 s ago",
+    );
+    expect(body.querySelector(".check-terminal")).toBeNull();
+    expect(body.querySelector('[data-action="toggle-live-tail"]')).toBeNull();
+  });
+
+  test("a live tail renders script markup as text", () => {
+    const liveTail = '<script>alert("test")</script>';
+    const body = show({ liveTail });
+    expect(body.querySelector(".check-terminal pre.out")?.textContent).toBe(liveTail);
+    expect(body.querySelector("script")).toBeNull();
+    expect(body.querySelector('[data-action="toggle-live-tail"]')).toBeNull();
   });
 
   test("only a live review shows its last tool", () => {
