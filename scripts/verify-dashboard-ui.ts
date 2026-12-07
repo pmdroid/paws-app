@@ -1487,30 +1487,11 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
     );
-    let vmSizes: Record<string, unknown> = { "exe-dev": {}, boat: {}, instabox: {} };
+    let offProviders: string[] = [];
     await admin.route("**/api/settings/vm-sizes", async (route) => {
-      const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
-      if (body?.sizes?.["exe-dev"]?.cpu < 1) {
-        await route.fulfill({ status: 400, json: { error: "cpu must be a positive integer" } });
-        return;
-      }
-      if (body) vmSizes = { ...vmSizes, ...body.sizes };
-      const size = (key: string) => vmSizes[key];
-      const pairs = [
-        [2, 4],
-        [4, 8],
-        [8, 16],
-      ];
-      await route.fulfill({
-        json: {
-          offProviders: [],
-          providers: {
-            "exe-dev": { size: size("exe-dev") },
-            boat: { size: size("boat"), allowed: pairs },
-            instabox: { size: size("instabox"), allowed: pairs.slice(0, 2) },
-          },
-        },
-      });
+      if (route.request().method() === "PUT")
+        offProviders = route.request().postDataJSON().offProviders;
+      await route.fulfill({ json: { provider: "boat", offProviders } });
     });
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
@@ -1585,28 +1566,17 @@ async function verifyDashboard() {
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
-    for (const key of ["boat", "instabox", "exe-dev"])
-      await admin.locator(`#vm-size-edit-${key} > summary`).click();
-    await admin.locator("#vm-size-boat").selectOption("4/8");
-    await admin.getByRole("button", { name: "Save boat size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("boat size saved.");
-    await admin.locator("#vm-size-instabox").selectOption("2/4");
-    await admin.getByRole("button", { name: "Save InstaBox size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("InstaBox size saved.");
-    await admin.locator("#vm-size-cpu").fill("6");
-    await admin.locator("#vm-size-memoryGb").fill("12");
-    await admin.getByRole("button", { name: "Save exe.dev size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("exe.dev size saved.");
-    expect(vmSizes).toEqual({
-      "exe-dev": { cpu: 6, memoryGb: 12 },
-      boat: { cpu: 4, memoryGb: 8 },
-      instabox: { cpu: 2, memoryGb: 4 },
-    });
-    await expect(admin.locator("#vm-size-boat")).toHaveValue("4/8");
+    const providers = admin.locator("#vm-sizes");
+    await expect(providers.locator("[data-vm-size], select")).toHaveCount(0);
+    await expect(providers).not.toContainText("This size applies");
+    const boat = providers.getByRole("switch", { name: "Make new VMs on boat" });
+    await boat.uncheck();
+    await expect(providers).toContainText("boat is off for new VMs.");
+    expect(offProviders).toEqual(["boat"]);
+    await boat.check();
+    await expect(providers).toContainText("boat is on for new VMs.");
+    expect(offProviders).toEqual([]);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
-    await admin.locator("#vm-size-cpu").fill("-1");
-    await admin.getByRole("button", { name: "Save exe.dev size", exact: true }).click();
-    await expect(admin.getByRole("alert")).toHaveText("cpu must be a positive integer");
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
     await expect(admin.locator("#vm-sizes")).toBeInViewport();
