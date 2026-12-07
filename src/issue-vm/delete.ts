@@ -16,7 +16,7 @@ import { revokeIssueVmRunnerSteps } from "./records";
 
 const ISSUE_VM_DELETE_MS = 5 * 60_000;
 export const ISSUE_VM_DELETE_RETRY_MS = 60_000;
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const MAX_FAILURE = 500;
 
 type IssueVmDeleter = { claim(): Promise<string[]>; sweep(): Promise<void> };
@@ -76,8 +76,10 @@ export function createIssueVmDeleter(
       const at = now();
       const claimed = await store.transaction(function* (q) {
         const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
-        const days = issueVmSettings(configFromSections(sections).issueVm).deleteAfterDays;
-        const found = yield* issueVmsToDeleteSteps(q, { asleepBefore: at - days * DAY });
+        const { deleteAfterHours } = issueVmSettings(configFromSections(sections).issueVm);
+        const found = yield* issueVmsToDeleteSteps(q, {
+          asleepBefore: at - deleteAfterHours * HOUR,
+        });
         const moved: IssueVm[] = [];
         for (const vm of found) {
           if (options.drivers[vm.provider] === undefined) continue;

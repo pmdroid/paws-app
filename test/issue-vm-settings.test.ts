@@ -43,29 +43,38 @@ function put(body: unknown): Request {
   });
 }
 
-test("an admin reads the defaults and saves new limits", async () => {
+test("an admin reads the defaults and replaces a legacy retention setting", async () => {
   const { db, configPath, options, audits } = await instance();
   const read = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
-  expect(await read!.json()).toEqual({ perMember: 2, workspaceMax: 10, deleteAfterDays: 7 });
+  expect(await read!.json()).toEqual({ perMember: 2, workspaceMax: 10, deleteAfterHours: 1 });
+
+  await seedSettings(
+    db,
+    '[vm_sizes.exe-dev]\nimage = "ubuntu:24.04"\n[issue_vm]\nper_member = 2\nworkspace_max = 10\ndelete_after_days = 7\n',
+  );
+  const legacy = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
+  expect(legacy!.status).toBe(200);
+  expect(await legacy!.json()).toEqual({ perMember: 2, workspaceMax: 10, deleteAfterHours: 1 });
 
   const saved = await handleIssueVmSettingsRequest(
-    put({ perMember: 0, workspaceMax: 500, deleteAfterDays: 60 }),
+    put({ perMember: 0, workspaceMax: 500, deleteAfterHours: 1440 }),
     options("admin"),
   );
   expect(saved!.status).toBe(200);
-  expect(await saved!.json()).toEqual({ perMember: 0, workspaceMax: 500, deleteAfterDays: 60 });
+  expect(await saved!.json()).toEqual({ perMember: 0, workspaceMax: 500, deleteAfterHours: 1440 });
   const stored = await savedSettingsText(db);
   expect(stored).toContain(
-    "[issue_vm]\nper_member = 0\nworkspace_max = 500\ndelete_after_days = 60",
+    "[issue_vm]\nper_member = 0\nworkspace_max = 500\ndelete_after_hours = 1440",
   );
+  expect(stored).not.toContain("delete_after_days");
   expect(stored).toContain('image = "ubuntu:24.04"');
   expect(loadSettings(configPath).issueVm).toEqual({
     perMember: 0,
     workspaceMax: 500,
-    deleteAfterDays: 60,
+    deleteAfterHours: 1440,
   });
   expect(audits).toEqual([
-    "settings.issue_vm: Set issue VM limits: 0 per member, 500 in the workspace, deleted after 60 days asleep",
+    "settings.issue_vm: Set issue VM limits: 0 per member, 500 in the workspace, deleted after 1440 hours asleep",
   ]);
 });
 
@@ -83,8 +92,15 @@ test("values outside the ranges are refused", async () => {
   for (const [body, message] of [
     [{ perMember: 51 }, "issue_vm.per_member must be a whole number from 0 to 50"],
     [{ workspaceMax: 0 }, "issue_vm.workspace_max must be a whole number from 1 to 500"],
-    [{ deleteAfterDays: 61 }, "issue_vm.delete_after_days must be a whole number from 1 to 60"],
-    [{ deleteAfterDays: 1.5 }, "issue_vm.delete_after_days must be a whole number from 1 to 60"],
+    [{ deleteAfterHours: 0 }, "issue_vm.delete_after_hours must be a whole number from 1 to 1440"],
+    [
+      { deleteAfterHours: 1441 },
+      "issue_vm.delete_after_hours must be a whole number from 1 to 1440",
+    ],
+    [
+      { deleteAfterHours: 1.5 },
+      "issue_vm.delete_after_hours must be a whole number from 1 to 1440",
+    ],
     [{ perMember: "2" }, "issue_vm.per_member must be a whole number from 0 to 50"],
     [{ ceiling: 3 }, "issue_vm has an unknown field: ceiling"],
   ] as const) {

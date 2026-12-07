@@ -24,7 +24,8 @@ import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
-const DAY = 86_400_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
@@ -135,7 +136,7 @@ test("a cancelled item's VM is deleted", async () => {
   expect((await vms(w.db))[0]).toMatchObject({ id: vm.id, state: "deleted" });
 });
 
-test("seven days asleep deletes the VM, and the resumed item gets a new one", async () => {
+test("a VM is deleted after an hour asleep by default, and the resumed item gets a new one", async () => {
   const w = await world();
   const vm = await awakeVm(w);
   await setState(w.db, "awaiting_input");
@@ -143,11 +144,11 @@ test("seven days asleep deletes the VM, and the resumed item gets a new one", as
   expect((await vms(w.db))[0]).toMatchObject({ state: "asleep" });
   const sleptAt = (await vms(w.db))[0]!.stateAt;
 
-  w.clock.t = sleptAt + 7 * DAY - 1;
+  w.clock.t = sleptAt + 59 * MINUTE;
   await w.sweep();
   expect((await vms(w.db))[0]).toMatchObject({ state: "asleep" });
 
-  w.clock.t = sleptAt + 7 * DAY;
+  w.clock.t = sleptAt + 61 * MINUTE;
   await w.sweep();
   expect((await vms(w.db))[0]).toMatchObject({ id: vm.id, state: "deleted" });
   expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`, `delete:${vm.id}`]);
@@ -161,16 +162,20 @@ test("seven days asleep deletes the VM, and the resumed item gets a new one", as
   expect(fresh).toMatchObject({ itemId: "PAS-1", state: "creating", hostRunnerId: "host" });
 });
 
-test("delete_after_days in the saved settings sets how long a VM may sleep", async () => {
+test("delete_after_hours in the saved settings sets how long a VM may sleep", async () => {
   const w = await world();
-  await seedSettings(w.db, "[issue_vm]\ndelete_after_days = 2\n");
+  await seedSettings(w.db, "[issue_vm]\ndelete_after_hours = 24\n");
   await awakeVm(w);
   await setState(w.db, "queued");
   await w.sweep();
   await setState(w.db, "awaiting_input");
   await w.sweep();
   const sleptAt = (await vms(w.db))[0]!.stateAt;
-  w.clock.t = sleptAt + 2 * DAY;
+  w.clock.t = sleptAt + 23 * HOUR;
+  await w.sweep();
+  expect((await vms(w.db))[0]).toMatchObject({ state: "asleep" });
+
+  w.clock.t = sleptAt + 25 * HOUR;
   await w.sweep();
   expect((await vms(w.db))[0]).toMatchObject({ state: "deleted" });
 });
