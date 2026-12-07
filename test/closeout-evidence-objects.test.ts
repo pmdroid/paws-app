@@ -103,9 +103,10 @@ async function setup() {
 test("Closeout records written by instance A are shown by instance B's dashboard", async () => {
   const { db, s3, homeB, storageA, storageB } = await setup();
   expect(await publishCloseoutEvidence(db, storageA, ITEM)).toBe(2);
-  expect([...s3.objects.keys()].every((key) => key.startsWith(`closeout-evidence/${ITEM}/`))).toBe(
-    true,
-  );
+  expect(s3.writes.map((key) => key.split("/").slice(0, -2).join("/")).sort()).toEqual([
+    `paws/closeout-evidence/${ITEM}/${RECORD}`,
+    `paws/closeout-evidence/${ITEM}/${LOG}`,
+  ]);
   expect(await publishCloseoutEvidence(db, storageA, ITEM)).toBe(0);
 
   expect(await itemReviews(db, ITEM, homeB, {})).toEqual([]);

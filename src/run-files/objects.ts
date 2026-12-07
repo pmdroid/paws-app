@@ -14,7 +14,12 @@ import {
 } from "node:fs";
 import { isAbsolute } from "node:path";
 import { openRunFileChunk, sealRunFileChunk } from "./key";
-import { RUN_FILE_KINDS, RUN_FILE_OBJECT_MAX_BYTES, type RunFileKind } from "./kinds";
+import {
+  RUN_FILE_KINDS,
+  RUN_FILE_OBJECT_MAX_BYTES,
+  S3_OBJECT_PREFIXES,
+  type RunFileKind,
+} from "./kinds";
 
 export interface RunFileObjects {
   write(key: string, bytes: Uint8Array): Promise<void>;
@@ -150,7 +155,23 @@ export function createS3RunnerFileObjects(options: {
   client: S3Client;
   bucket: string;
 }): RunFileObjects {
-  return s3Objects({ noun: "runner file", Noun: "Runner file" }, options);
+  const objects = s3Objects({ noun: "runner file", Noun: "Runner file" }, options);
+  const prefixed = (key: string) => `${S3_OBJECT_PREFIXES.runnerFiles}/${key}`;
+  return {
+    write: (key, bytes) => objects.write(prefixed(key), bytes),
+    async read(key) {
+      try {
+        return await objects.read(prefixed(key));
+      } catch (error) {
+        if (!missingRunFileObject(error)) throw error;
+        return objects.read(key);
+      }
+    },
+    async delete(key) {
+      await objects.delete(prefixed(key));
+      await objects.delete(key);
+    },
+  };
 }
 
 function s3Objects(

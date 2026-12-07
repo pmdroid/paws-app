@@ -2,6 +2,7 @@ export {
   RUN_FILE_CHUNK_BYTES,
   RUN_FILE_OBJECT_MAX_BYTES,
   RUN_FILE_KINDS,
+  S3_OBJECT_PREFIXES,
   type RunFileKind,
 } from "./kinds";
 export { loadRunFileKey, runFileKeyId } from "./key";

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { journalCaught } from "../journal";
-import { missingRunFileObject, type RunFileObjects } from "../run-files";
+import { missingRunFileObject, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 import { withTarModes } from "../runner-protocol";
 
 export type SkillFile = Uint8Array & { executable?: true };
@@ -173,7 +173,11 @@ export async function writeSkillBundle(
 }
 
 export function skillBundleKey(workspaceId: string, skill: BundleId) {
-  return `skills/${workspaceId}/${skill.name}/${skill.version}/${SKILL_BUNDLE_FILE}`;
+  return `${S3_OBJECT_PREFIXES.skills}/${skillBundleObjectPath(workspaceId, skill)}`;
+}
+
+function skillBundleObjectPath(workspaceId: string, skill: BundleId) {
+  return `${workspaceId}/${skill.name}/${skill.version}/${SKILL_BUNDLE_FILE}`;
 }
 
 export function skillBundlePath(root: string, skill: BundleId) {
@@ -201,11 +205,17 @@ export async function readStoredBundle(
   workspaceId: string,
   skill: BundleId & { sha256: string },
 ) {
-  const key = skillBundleKey(workspaceId, skill);
-  const bytes = await objects.read(key).catch((error: unknown) => {
-    if (missingRunFileObject(error)) return null;
-    throw error;
-  });
+  const read = (key: string) =>
+    objects.read(key).catch((error: unknown) => {
+      if (missingRunFileObject(error)) return null;
+      throw error;
+    });
+  let key = skillBundleKey(workspaceId, skill);
+  let bytes = await read(key);
+  if (bytes === null) {
+    key = `skills/${skillBundleObjectPath(workspaceId, skill)}`;
+    bytes = await read(key);
+  }
   if (!bytes || digest(bytes) === skill.sha256) return bytes;
   journalCaught(`Skill bundle checksum mismatch: ${key}`, "skills.readStoredBundle");
   return null;

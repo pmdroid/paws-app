@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandRecord } from "../src/closeout-spec";
 import { createEvidenceStore } from "../src/closeout-spec/evidence";
+import { getCloseoutEvidenceObjectSteps } from "../src/db";
 import { closeoutRecordObjects } from "../src/evidence";
 import {
   createFakeRunFileObjects,
@@ -71,11 +72,17 @@ function writeLocal(root: string, attempt: number, itemId = "quality/test") {
 
 describe.each(backends)("closeout evidence records in the %s object store", (_name, backend) => {
   test("a record written through the store is read back from the object store only", async () => {
-    const { root, objects, store } = await setup(backend);
+    const { db, root, objects, store } = await setup(backend);
     expect(objects).not.toBeNull();
     await store.add(record(1));
     expect(existsSync(join(root, "evidence"))).toBe(false);
-    expect(await objects!.list()).toEqual([`evidence/${HEX}/${HEAD}/quality/test/1.json`]);
+    const path = `evidence/${HEX}/${HEAD}/quality/test/1.json`;
+    expect(await objects!.list()).toEqual([path]);
+    expect(await db.run((q) => getCloseoutEvidenceObjectSteps(q, "item-acme", path))).toMatchObject(
+      {
+        prefix: `paws/closeout-evidence/item-acme/${path}`,
+      },
+    );
     expect(await store.load()).toEqual({ records: [record(1)] });
     expect(
       await store.nextAttempt({ policyDigest: DIGEST, head: HEAD, itemId: "quality/test" }),

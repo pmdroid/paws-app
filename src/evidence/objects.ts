@@ -10,7 +10,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { RUN_FILE_CHUNK_BYTES, type RunFileObjects } from "../run-files";
+import { RUN_FILE_CHUNK_BYTES, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 
 export type EvidenceObjects = () => RunFileObjects | null;
 
@@ -19,9 +19,10 @@ export type EvidenceStorage = { root: string; objects?: EvidenceObjects | undefi
 type Location = { itemId: string; headCommit: string; checkId: string };
 
 export function evidenceObjectPrefix(location: Location, id: string): string {
-  return ["evidence", location.itemId, location.headCommit.toLowerCase(), location.checkId, id]
+  const path = [location.itemId, location.headCommit.toLowerCase(), location.checkId, id]
     .map(encodeURIComponent)
     .join("/");
+  return `${S3_OBJECT_PREFIXES.evidence}/${path}`;
 }
 
 export async function writeEvidenceChunks(

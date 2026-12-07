@@ -333,7 +333,8 @@ test("durable skills recover an empty cache and refuse corrupt or cross-workspac
   };
   const skill = await addSkill(registry, { kind: "npm", package: "fake" });
   const url = `/v1/skills/${skill.name}/${skill.version}`;
-  const key = `skills/${runner.workspaceId}/${skill.name}/${skill.version}/skill.tar.gz`;
+  const legacyKey = `skills/${runner.workspaceId}/${skill.name}/${skill.version}/skill.tar.gz`;
+  const key = `paws/${legacyKey}`;
   const path = join(runner.skillsRoot, skill.name, skill.version, "skill.tar.gz");
   const original = await Bun.file(path).bytes();
   expect(objects.writes).toEqual([key]);
@@ -343,6 +344,14 @@ test("durable skills recover an empty cache and refuse corrupt or cross-workspac
   expect(response.status).toBe(200);
   expect(await response.bytes()).toEqual(original);
   expect(await Bun.file(path).bytes()).toEqual(original);
+
+  rmSync(path);
+  objects.objects.set(legacyKey, original);
+  objects.objects.delete(key);
+  const legacyResponse = (await runner.fetch(url))!;
+  expect(legacyResponse.status).toBe(200);
+  expect(await legacyResponse.bytes()).toEqual(original);
+  expect(objects.writes).toEqual([key]);
 
   rmSync(path);
   await objects.write(key, new Uint8Array([0]));
