@@ -12778,8 +12778,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         limits: timeLimits(),
         now,
       });
-      if (record) yield* record(q);
-      const restartTurn = pull ? restartWithFeedback : restartSteps;
+      const added = record && (yield* record(q));
+      const restartTurn = added ? restartWithFeedback : restartSteps;
       const restartedJob = yield* restartTurn(q, (yield* getWorkItemSteps(q, target.id))!, {
         reason: rebase ? "conflict" : "follow_up",
         body: handoff,
