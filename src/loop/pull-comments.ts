@@ -176,7 +176,8 @@ export async function prepareCommentDelivery(
   if (login !== undefined && login === filter.appLogin(name)?.toLowerCase()) return null;
   const { bots, markers } = await filter.ignoredComments(name);
   if (login !== undefined && bots.includes(login)) return null;
-  if (markers.some((marker) => marker !== "" && text.includes(marker))) return null;
+  const isBot = login?.endsWith("[bot]") || viaApp !== undefined;
+  if (isBot && markers.some((marker) => marker !== "" && text.includes(marker))) return null;
   const wait = filter.commentWait?.();
   if (event === "issue_comment") {
     const pullNumber = issue.number;
