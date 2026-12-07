@@ -53,6 +53,15 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
   );
 }
 
+export function parseMemberVmSettings(value: unknown): VmSizes {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("vm_sizes must be an object");
+  const { offProviders } = value as Record<string, unknown>;
+  const settings: VmSizes = {};
+  if (offProviders != null) assignMemberVmKey(settings, "off_providers", offProviders);
+  return settings;
+}
+
 export function memberVmSection(
   settings: VmSizes | undefined,
 ): Record<string, unknown> | undefined {

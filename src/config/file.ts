@@ -291,12 +291,21 @@ export function writeMemberVmProviderOff(
   provider: MemberVmProviderName,
   off: boolean,
 ): Promise<void> {
+  return updateMemberVmProvidersOff(path, (saved) => {
+    const others = saved.filter((name) => name !== provider);
+    return off ? [...others, provider] : others;
+  });
+}
+
+export function updateMemberVmProvidersOff(
+  path: string,
+  change: (saved: MemberVmProviderName[]) => MemberVmProviderName[],
+): Promise<void> {
   return saveSettingsSections(path, (stored) => {
-    const settings = configFromSections(stored).vmSizes;
-    const others = (settings?.offProviders ?? []).filter((name) => name !== provider);
+    const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
     const section = { ...(stored["vm_sizes"] as Record<string, unknown> | undefined) };
     delete section["off_providers"];
-    const flags = memberVmSection({ offProviders: off ? [...others, provider] : others });
+    const flags = memberVmSection({ offProviders: change(saved) });
     const next = { ...section, ...flags };
     return { vm_sizes: Object.keys(next).length ? next : undefined };
   });

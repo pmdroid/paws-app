@@ -1,7 +1,12 @@
-import { loadSettings, type VmSizes } from "../config";
+import {
+  loadSettings,
+  parseMemberVmSettings,
+  updateMemberVmProvidersOff,
+  type VmSizes,
+} from "../config";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest, sameToken } from "./handler";
+import { json, localRequest, readJson, sameToken } from "./handler";
 
 export const MEMBER_VM_SETTINGS_PATH = "/api/settings/vm-sizes";
 
@@ -38,5 +43,18 @@ export async function handleMemberVmSettingsRequest(
     return json({ error: "Only workspace admins can update member VM settings." }, 403);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
+  let body: VmSizes;
+  try {
+    body = parseMemberVmSettings(await readJson(request));
+  } catch (error) {
+    journalCaught(error, "member-vm.handleMemberVmSettingsRequest.parse", null);
+    return json(
+      { error: error instanceof Error ? error.message : "Invalid member VM settings" },
+      400,
+    );
+  }
+  const { offProviders } = body;
+  if (offProviders !== undefined)
+    await updateMemberVmProvidersOff(options.home, () => offProviders);
   return listing();
 }

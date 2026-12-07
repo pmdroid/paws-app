@@ -69,3 +69,14 @@ test("PUT still requires an admin and a CSRF token", async () => {
   const request = new Request(url, { method: "PUT" });
   expect((await handleMemberVmSettingsRequest(request, options("admin")))!.status).toBe(403);
 });
+
+test("the compatibility PUT still turns providers off and on", async () => {
+  const { db, save } = await instance();
+  const before = await savedSettingsText(db);
+  expect((await save({ offProviders: ["instabox", "boat"] })).body).toEqual({
+    provider: "boat",
+    offProviders: ["instabox", "boat"],
+  });
+  expect((await save({ offProviders: ["instabox"] })).status).toBe(200);
+  expect(await savedSettingsText(db)).toBe(before);
+});
