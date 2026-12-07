@@ -14,7 +14,6 @@ export {
   saveSettingsSections,
   configFromSections,
   writeFindingsGroupingTime,
-  updateVmSizes,
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
@@ -37,15 +36,11 @@ export {
   writeGitHubAccess,
 } from "./github-access";
 export {
-  BOAT_SIZES,
   checkMemberVmSize,
-  checkVmSizeIn,
   isMemberVmPool,
   MEMBER_VM_PROVIDERS,
   memberVmProvider,
-  parseMemberVmSettings,
   memberVmSection,
-  vmSizeFor,
 } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";

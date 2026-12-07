@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { loadSettings, memberVmProvider, useSettingsStore } from "../src/config";
 import { FakeClock } from "../src/core";
 import {
   consumeWorkspaceBootstrap,
@@ -15,6 +16,7 @@ import {
   type Db,
 } from "../src/db";
 import {
+  createMemberVmProvisioning,
   findMemberVm,
   MEMBER_VM_POLL_MS,
   memberVmView,
@@ -27,6 +29,7 @@ import {
 import {
   BootstrapError,
   createExeDev,
+  createFakeBoat,
   createFakeBootstrap,
   createFakeExeDev,
   type ExeDev,
@@ -47,6 +50,7 @@ import {
 } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { sectionSettings, seedSettings } from "./saved-settings";
 import { waitFor } from "./wait-for";
 
 const EXE_DEV_TOKEN = "fake_exe_dev_token_for_tests_ABCDEFGHIJKLMNOP";
@@ -142,7 +146,7 @@ async function fixture(
     });
     return loop;
   };
-  return { db, clock, workspace, member, admin, control, exeDev, bootstrap, person, jobs };
+  return { root, db, clock, workspace, member, admin, control, exeDev, bootstrap, person, jobs };
 }
 
 async function drive(f: Fixture, loop: JobLoop, until: (row: MemberVm) => boolean, limit = 2_000) {
@@ -310,23 +314,40 @@ describe("member VM", () => {
     expect(view.provider).toBe("boat");
   });
 
-  test("a row on boat creates, installs and turns ready through the provider named boat", async () => {
+  test("Create VM uses the boat default with a legacy boat size in Settings", async () => {
     const f = await fixture();
-    await startMemberVm(f.db, { ...f.member, provider: "boat", now: f.clock.now() });
+    await seedSettings(
+      f.db,
+      '[vm_sizes]\nprovider = "boat"\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n',
+    );
+    const settings = await useSettingsStore(f.root, sectionSettings(f.db));
+    const provider = memberVmProvider(loadSettings(f.root).vmSizes);
+    settings.release();
+    await startMemberVm(f.db, { ...f.member, provider, now: f.clock.now() });
+    const boat = createFakeBoat();
     const loop = new JobLoop(f.db, f.clock, { leaseMs: LEASE_MS });
     registerMemberVmJob(loop, {
-      provision: (id) => ({
-        provider: id === "boat" ? { ...f.exeDev, id: "boat" } : f.exeDev,
+      provision: createMemberVmProvisioning({
+        readToken: () => null,
+        publicUrl: "https://paws.example.invalid",
+        installer: () => null,
+        latestRelease: async () => null,
+        exeDev: f.exeDev,
+        providers: [boat],
         bootstrap: f.bootstrap,
-        size: { cpu: 4, memoryGb: 8 },
-        mintEnrollment: (ref, request) =>
-          f.control.createEnrollment({ ...f.member, userId: ref.userId }, request),
+        runnerControl: async () => ({
+          port: 8788,
+          serverVersion: null,
+          mintEnrollment: (ref, request) =>
+            f.control.createEnrollment({ ...f.member, userId: ref.userId }, request),
+        }),
       }),
       now: () => f.clock.now(),
     });
     const health = await drive(f, loop, (row) => row.step === "health" || row.failure !== null);
     expect(health.failure).toBeNull();
     expect(health.provider).toBe("boat");
+    expect(boat.sandboxes.get(health.vmName)?.size).toBeNull();
     expect(f.bootstrap.calls.map((call) => call.step)).toContain("startInstall");
     await heartbeat(f.db, health.runnerId!, f.clock.now());
     const ready = await drive(f, loop, settled);

@@ -12,13 +12,8 @@ import {
   ProvisioningError,
   type FakeBoatOptions,
 } from "../src/provisioning";
-import { parseConfigToml, vmSizeFor } from "../src/config";
 
-const SIZE = vmSizeFor(
-  parseConfigToml("[vm_sizes.exe-dev]\ncpu = 32\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n")
-    .vmSizes,
-  "boat",
-);
+const SIZE = { cpu: 8, memoryGb: 16 };
 
 function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitMs?: number) {
   let now = 1_000_000;

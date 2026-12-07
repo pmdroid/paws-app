@@ -115,7 +115,6 @@ import {
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
-  vmSizeFor,
   readVmProviderToken,
   resolveTimeLimits,
   loadRunnerControl,
@@ -127,7 +126,6 @@ import {
   SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
   type EnvSource,
-  type MemberVmProviderName,
   type PawsEnv,
   type PawsPaths,
   type RuntimeConfig,
@@ -1552,10 +1550,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       };
     },
   });
-  const memberVmProvisioning = async (provider: MemberVmProviderName) => ({
-    ...(await provisionMemberVm(provider)),
-    size: vmSizeFor(memberVmSettings(), provider),
-  });
   // A delegated parent runs each sub-issue in its own Linear session.
   const parents =
     workspace && linear?.tracker && linear.issueLifecycle
@@ -1613,7 +1607,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const memberVmHttp = createMemberVmHttp({
     store,
     available: createVmAvailable,
-    size: () => vmSizeFor(memberVmSettings(), memberVmProviderSetting()),
     provider: memberVmProviderSetting,
     usable: (provider) =>
       usableVmProvider(provider, {
@@ -2007,10 +2000,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }
           : {}),
         home: paths.home,
-        instaBoxSizes: async () =>
-          readVmProviderToken(paths.home, "instabox") === null
-            ? null
-            : (await memberVmInstaBox.listSizes()).map((spec) => [spec.vcpus, spec.memMiB / 1024]),
         repos: repositories.map((value) => `${value.owner}/${value.repo}`),
         readRepositoryConfig,
         readRepositoryVm,
@@ -2194,7 +2183,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ?.register(created.jobs)
         .catch((error: unknown) => journalCaught(error, "index.startPaws.parents", null));
       registerMemberVmJob(created.jobs, {
-        provision: memberVmProvisioning,
+        provision: provisionMemberVm,
         secrets: () => [...vmProviderKeys(), tailscaleAuthKey()],
         ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
       });

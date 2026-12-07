@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { loadSettings, useSettingsStore } from "../src/config";
 import { failMemberVmStep, insertMemberVm } from "../src/db";
-import { sectionSettings } from "./saved-settings";
+import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "../src/provisioning";
 import {
   handleRunnerVmKeysSettingsRequest,
@@ -21,10 +21,11 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function instance() {
+async function instance(saved = "") {
   const { db, close } = await tempStore();
   const home = tempHome();
   const configPath = home;
+  if (saved) await seedSettings(db, saved);
   const settings = await useSettingsStore(configPath, sectionSettings(db));
   cleanups.push(close, () => {
     settings.release();
@@ -73,7 +74,8 @@ const send = (method: string, path: string, body: unknown, withCsrf = true) =>
   });
 
 test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
-  const { configPath, audits, providers } = await instance();
+  const legacy = "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n";
+  const { db, configPath, audits, providers } = await instance(legacy);
   const empty = { set: false, off: false, check: null };
   expect(await (await providers(new Request(`${base}/vm-providers`))).json()).toEqual({
     "exe-dev": empty,
@@ -98,6 +100,7 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
   expect(tailscale.status).toBe(400);
   await providers(send("PUT", "/vm-providers", { provider: "boat", off: false }));
   expect(loadSettings(configPath).vmSizes?.offProviders).toBeUndefined();
+  expect(await savedSettingsText(db)).toBe(legacy);
   expect(audits).toEqual(["Turned boat off", "Turned boat on"]);
 });
 

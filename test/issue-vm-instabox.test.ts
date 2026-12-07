@@ -23,15 +23,10 @@ import {
   createFakeBootstrap,
   createFakeInstaBox,
   type FakeInstaBoxOptions,
+  type ExeDevVmSize,
 } from "../src/provisioning";
-import { parseConfigToml, vmSizeFor } from "../src/config";
 
-const SIZE = vmSizeFor(
-  parseConfigToml(
-    "[vm_sizes.boat]\ncpu = 16\nmemory_gb = 32\n\n[vm_sizes.instabox]\ncpu = 4\nmemory_gb = 8\n",
-  ).vmSizes,
-  "instabox",
-);
+const SIZE = { cpu: 4, memoryGb: 8 };
 const SNAPSHOT = "snap_paws-issue-vm";
 
 function setup(boxOptions: FakeInstaBoxOptions = {}, startsPerMinute = 10) {
@@ -56,7 +51,7 @@ function setup(boxOptions: FakeInstaBoxOptions = {}, startsPerMinute = 10) {
     },
     clock,
   });
-  const create = (name: string, size = SIZE, snapshot: string | null = SNAPSHOT) =>
+  const create = (name: string, size: ExeDevVmSize = SIZE, snapshot: string | null = SNAPSHOT) =>
     vms.create({
       name,
       key: `key-${name}`,
@@ -188,7 +183,7 @@ describe("InstaBox issue VMs", () => {
       "larger than any available issue VM",
     );
     expect(instaBox.machines.size).toBe(1);
-    await create("pas-3-vm", vmSizeFor(undefined, "instabox"));
+    await create("pas-3-vm", {});
     expect(instaBox.machines.get("pas-3-vm")?.size).toEqual({});
   });
 });
