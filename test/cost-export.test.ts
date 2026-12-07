@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
 import { handleCostExportRequest, registerCostExport } from "../src/cost-export";
-import { listJobs, pgSchema, type JobContext, type JobHandler } from "../src/db";
+import { openSecretAt, saveSecret, useDatabaseSecrets } from "../src/credentials";
+import { setJournalSink } from "../src/journal";
+import { loadRunnerTranscriptS3 } from "../src/runner-transcript-config";
+import { listJobs, readSecretSteps, pgSchema, type JobContext, type JobHandler } from "../src/db";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
@@ -12,23 +16,53 @@ const base = "/api/settings/cost-export";
 const from = "2026-12-01";
 const to = "2026-12-03";
 const time = Date.parse(from);
-const secret = "fake-export-secret";
+const secret = "fake-shared-key-secret";
 
 test("admin export writes typed daily Parquet and records redacted failures", async () => {
   const home = await mkdtemp(join(tmpdir(), "cost-export-test-"));
   const { db, close } = await tempStore();
   const files = new Map<string, ArrayBuffer>();
   let fail = false;
-  const objects = () => ({
-    async write(key: string, data: string | Bun.BunFile) {
-      if (fail) throw new Error(`S3 bucket denied access for ${secret}`);
-      files.set(key, await new Blob([data]).arrayBuffer());
-    },
-    async delete(key: string) {
-      files.delete(key);
+  const fakeS3 = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const key = decodeURIComponent(new URL(request.url).pathname);
+      const auth = request.headers.get("authorization");
+      if (
+        !key.startsWith("/shared-bucket/paws/costs/") ||
+        !auth?.includes("Credential=fake-shared-key/") ||
+        !auth.includes("/test-region/s3/aws4_request") ||
+        request.headers.get("x-amz-security-token") !== "fake-shared-token"
+      )
+        return new Response(null, { status: 400 });
+      if (fail)
+        return new Response(
+          `<Error><Code>AccessDenied</Code><Message>S3 bucket denied access for ${secret}</Message></Error>`,
+          { status: 403 },
+        );
+      if (request.method === "DELETE") files.delete(key);
+      else if (request.method === "PUT") files.set(key, await request.arrayBuffer());
+      else return new Response(null, { status: 405 });
+      return new Response(null, { status: 200 });
     },
   });
-  const request = (suffix: string, method = "GET", body?: unknown) =>
+  const env = {
+    PAWS_S3_BUCKET: "shared-bucket",
+    PAWS_S3_ENDPOINT: fakeS3.url.origin,
+    PAWS_S3_REGION: "test-region",
+    PAWS_S3_ACCESS_KEY_ID: "fake-shared-key",
+    PAWS_S3_SECRET_ACCESS_KEY: secret,
+    PAWS_S3_SESSION_TOKEN: "fake-shared-token",
+  };
+  const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const);
+  Object.assign(process.env, env);
+  const secretsDir = join(home, "secrets");
+  const secretName = `cost-export-${createHash("sha256").update("workspace").digest("hex")}.json`;
+  const secretPath = join(secretsDir, secretName);
+  const secrets = await useDatabaseSecrets(db, secretsDir);
+  const storage = loadRunnerTranscriptS3(home);
+  const request = (suffix: string, method = "GET", body?: unknown, target = storage) =>
     handleCostExportRequest(
       new Request(`http://localhost${base}${suffix}`, {
         method,
@@ -40,10 +74,10 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       undefined,
       "test",
       undefined,
-      objects,
+      target,
     );
   const parquet = (table: string, day = from) =>
-    files.get(`paws/costs/${table}/dt=${day}/part-0.parquet`)!;
+    files.get(`/shared-bucket/paws/costs/workspace/${table}/dt=${day}/part-0.parquet`)!;
   try {
     await withoutForeignKeys(db);
     const { workspace, agentUsage, runner, infraCostDay, infraCost } = pgSchema;
@@ -79,16 +113,35 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       seconds: 20n,
     };
     await db.orm.insert(infraCost).values([cost, { ...cost, itemId: "PAS-1" }]);
-    const saved = await request("", "PUT", {
+    const legacy = {
       bucket: "export-bucket",
+      endpoint: "https://legacy.example.invalid",
+      region: "legacy-region",
+      prefix: "old-prefix",
       accessKeyId: "fake-export-key",
-      secretAccessKey: secret,
-      enabled: true,
+      secretAccessKey: "fake-export-secret",
+      enabled: false,
+    };
+    await saveSecret(secretPath, JSON.stringify(legacy));
+    expect(await (await request("")).json()).toEqual({ enabled: false });
+    const refused = await request("", "PUT", { enabled: true }, null);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
     });
+    let daily: JobHandler = () => {};
+    let clock = time;
+    const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
+    const lines: string[] = [];
+    const restoreJournal = setJournalSink((line) => lines.push(line));
+    await registerCostExport(db, loop, home, storage, () => clock++).finally(restoreJournal);
+    expect(lines.filter((line) => line.includes("export-bucket"))).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain(legacy.secretAccessKey);
+    const saved = await request("", "PUT", { ...legacy, enabled: true });
     expect(saved.status).toBe(200);
-    const settings = await (await request("")).json();
-    expect(settings).toMatchObject({ prefix: "paws/costs", hasSecretAccessKey: true });
-    expect(settings).not.toHaveProperty("secretAccessKey");
+    expect(await saved.json()).toEqual({ enabled: true });
+    const row = await db.run((q) => readSecretSteps(q, secretName));
+    expect(JSON.parse(openSecretAt(secretPath, row!.value!))).toEqual({ enabled: true });
     expect((await request("/check", "POST")).status).toBe(200);
     expect(files.size).toBe(0);
     expect((await request("/run", "POST", { from, to: "2027-03-03" })).status).toBe(400);
@@ -116,10 +169,6 @@ test("admin export writes typed daily Parquet and records redacted failures", as
       expect(parquetMetadata(empty).schema).toEqual(metadata.schema);
       expect(await parquetReadObjects({ file: empty })).toEqual([]);
     }
-    let daily: JobHandler = () => {};
-    let clock = time;
-    const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-    await registerCostExport(db, loop, home, () => clock++, objects);
     const [job] = await listJobs(db);
     expect(job?.runAt).toBe(time + 3_600_000);
     fail = true;
@@ -141,6 +190,12 @@ test("admin export writes typed daily Parquet and records redacted failures", as
     });
     expect(JSON.stringify(await (await request("/runs")).json())).not.toContain(secret);
   } finally {
+    await fakeS3.stop(true);
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await secrets.close();
     await close();
     await rm(home, { recursive: true, force: true });
   }
