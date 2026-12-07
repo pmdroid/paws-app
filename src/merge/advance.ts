@@ -125,6 +125,7 @@ export type MergeResultPolicyError = { error: string; reference: string };
 export type PolicyRead = PolicyDigests | MainPolicyUnreadable | null;
 
 export type MergeCapabilities = OrderCapabilities & {
+  syncPullComments?(item: WorkItemRecord, published: MergePublication): Promise<boolean>;
   sleep?(ms: number): Promise<void>;
   runnerRebase?(
     item: WorkItemRecord,
@@ -431,6 +432,9 @@ export async function advanceMerge(
       const squashed = await squashPull(
         {
           ...lane,
+          ...(caps.syncPullComments
+            ? { beforeSquash: () => caps.syncPullComments!(item, published) }
+            : {}),
           beforeMergeCall: (expectedHead) =>
             beginMergeCall(store, item.id, expectedHead, caps.now()),
         },

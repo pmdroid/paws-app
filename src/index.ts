@@ -2328,6 +2328,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         tracker,
         linearTaskModes: true,
         appLogin: (repository) => commentFilter.appLogin(repository),
+        commentFilter,
         remoteExecution,
         readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
         readDescriptionConfig: readRepositoryConfig,

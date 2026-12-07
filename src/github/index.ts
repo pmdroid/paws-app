@@ -114,6 +114,7 @@ export {
 } from "./review-replies";
 export type { ReviewThread, ReviewThreadComment } from "./review-threads";
 export { listMergedPullsSince, readMergedPull, readPullComments } from "./pull-comments";
+export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull, PullComment } from "./pull-comments";
 export type {
   FetchUpstreamMainInput,

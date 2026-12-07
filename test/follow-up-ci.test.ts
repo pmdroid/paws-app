@@ -228,7 +228,7 @@ for (const ci of ["green", "pending"] as const)
     try {
       await f.orchestrator.onLinearEvent(linearEvent("reply-1", "Rename the helper"));
       expect(await f.resumes()).toHaveLength(1);
-      expect(await f.handoff()).toBe("Rename the helper");
+      expect(await f.handoff()).toStartWith("Rename the helper\n\nRead comments on acme/one#7");
     } finally {
       await f.close();
     }

@@ -58,6 +58,7 @@ export type SerialMergeInput = {
   onCredential?: (purpose: "push" | "merge", token: string) => void;
   /** Runs after preparation, immediately before the squash PUT can reach GitHub. */
   beforeMergeCall?: (head: string) => Promise<void>;
+  beforeSquash?: () => Promise<boolean>;
   commitTitle?: string;
   commitMessage?: string;
   commitEnv?: Record<string, string>;
@@ -461,6 +462,8 @@ export async function squashPull(
   });
   if (pull?.merges === "conflict" && pull.head === expectedHead)
     return conflict("GitHub reports the pull request conflicts");
+  if (input.beforeSquash && ((await input.beforeSquash()) || (await input.isCancelled?.())))
+    return cancelled(branch);
   let attempt = await squash(input, token, expectedHead, summary, ready);
   for (let retry = 0; baseModified(attempt); retry++) {
     if (retry === BASE_MODIFIED_RETRIES) return conflict("GitHub kept refusing: main moved");
