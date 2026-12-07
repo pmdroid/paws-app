@@ -77,7 +77,8 @@ export function* pricedRunnersSteps(q: Q, from: number, to: number) {
       .select({
         runnerId: runnerPrice.runnerId,
         monthlyMicros: runnerPrice.monthlyMicros,
-        capacity: runnerCapacity.capacity,
+        capacity: sql<number | null>`CASE WHEN ${runner.isolation} = 'issue_vm' THEN 1
+          ELSE ${runnerCapacity.capacity} END`,
       })
       .from(runnerPrice)
       .innerJoin(runner, eq(runner.id, runnerPrice.runnerId))

@@ -842,6 +842,15 @@ describe("runner details", () => {
       expect(html).not.toContain("data-runner-concurrency");
     });
 
+    test("issue VMs show one fixed slot even before reporting capacity", () => {
+      for (const concurrency of [null, tuned.concurrency]) {
+        const html = runnerDetailMarkup({ ...tuned, isolation: "issue_vm", concurrency }, view);
+        expect(html).toContain("<h3>Slots</h3><div>1 slot · issue VM</div>");
+        expect(html).not.toContain("data-runner-concurrency");
+        expect(html).not.toContain("Runner limit");
+      }
+    });
+
     test("a runner without a reported ceiling keeps its config value", () => {
       const html = runnerDetailMarkup(
         { ...tuned, concurrency: { desired: null, applied: 2, ceiling: null } },

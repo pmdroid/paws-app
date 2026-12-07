@@ -24,6 +24,7 @@ export type Runner = {
   /** The owner's display name; older Paws releases do not send it. */
   ownerName?: string | null;
   status: RunnerStatus;
+  isolation?: string;
   hostWarnings?: readonly string[];
   hasRunWork?: boolean;
   metrics: {
@@ -1132,8 +1133,10 @@ export function runnerConcurrencyMarkup(
   runner: Runner,
   state: { manages: boolean; busy: boolean; draft?: string },
 ): string {
+  if (runner.status === "revoked") return "";
+  if (runner.isolation === "issue_vm") return "1 slot · issue VM";
   const concurrency = runner.concurrency;
-  if (!concurrency || runner.status === "revoked") return "";
+  if (!concurrency) return "";
   const { desired, applied, ceiling } = concurrency;
   const value = Math.min(desired ?? applied, ceiling ?? 16);
   const id = esc(runner.id);

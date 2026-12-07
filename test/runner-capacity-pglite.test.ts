@@ -3,17 +3,20 @@ import { eq } from "drizzle-orm";
 import {
   accountSlotsInUseSteps,
   activeRunnerIdsSteps,
+  listRunnerOverview,
   pinnedSlotsReservedSteps,
   recordRunnerCapacitySteps,
   releasePinnedSlotSteps,
   runnerCancelPendingSteps,
   runnerConversationLaneSteps,
+  runnerFleetOccupancySteps,
   RunnerConcurrencyError,
   runnerHasCapacitySteps,
   runnerHelperAvailabilitySteps,
   runnerOccupancySteps,
   runnerSlotFreeSteps,
   runnerSlotsHeldBetweenCommandsSteps,
+  runnerTaskSlots,
   runTeardownOwnerSteps,
   savePinnedSlotsSteps,
   setRunnerConcurrencySteps,
@@ -254,9 +257,11 @@ describeSharedPglite((store) => {
 
   test("recording capacity upserts and answers with the concurrency to apply", async () => {
     const db = store();
+    await seedRunner(db, "box");
     const record = (capacity: number, ceiling?: number, conversations?: number) =>
       db.run((q) => recordRunnerCapacitySteps(q, "box", capacity, ceiling, conversations));
     expect(await record(2)).toBeUndefined();
+    expect(await record(4, 16, 2)).toBe(16);
     expect(await record(2, 8, 1)).toBe(8);
     await seed(db, (q) =>
       q.orm
@@ -279,6 +284,46 @@ describeSharedPglite((store) => {
     await expect(record(0)).rejects.toThrow("Invalid runner capacity");
     await expect(record(4, 3)).rejects.toThrow("Invalid runner capacity ceiling");
     await expect(record(1, 3, 17)).rejects.toThrow("Invalid runner conversation capacity");
+  });
+
+  test("issue VMs have one agent-turn slot before and after a capacity report", async () => {
+    const db = store();
+    await seedRunner(db, "box", { isolation: "issue_vm", lastSeenAt: NOW });
+    expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 0 });
+    await seedCapacity(db, "box", { capacity: 4, ceiling: 16, desired: 3, conversation: 2 });
+    await seedWork(db, "first", "box");
+    const available = () => db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "second"));
+    expect(await available()).toBe(false);
+    const fleet = await db.run((q) => runnerFleetOccupancySteps(q, ["box"], NOW));
+    expect(fleet.get("box")).toMatchObject({ capacity: 1, occupied: 1 });
+    expect(await runnerTaskSlots(db, NOW, NOW - 1)).toMatchObject([
+      { id: "box", capacity: 1, used: 1 },
+    ]);
+    expect(await listRunnerOverview(db, "acme", NOW)).toMatchObject([
+      { id: "box", isolation: "issue_vm", slots: { used: 1, total: 1 } },
+    ]);
+    const record = (ceiling?: number) =>
+      db.run((q) => recordRunnerCapacitySteps(q, "box", 4, ceiling, 2));
+    expect(await record(16)).toBe(1);
+    expect(await record()).toBe(1);
+    expect(await record(16)).toBe(1);
+    expect(await available()).toBe(false);
+    const set = db.transaction((q) =>
+      setRunnerConcurrencySteps(q, {
+        runnerId: "box",
+        workspaceId: "acme",
+        userId: "admin",
+        concurrency: 4,
+        now: NOW,
+      }),
+    );
+    await expect(set).rejects.toBeInstanceOf(RunnerConcurrencyError);
+    await expect(set).rejects.toThrow("An issue VM runs one item at a time.");
+    const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runnerCapacity)));
+    expect(rows).toEqual([
+      { runnerId: "box", capacity: 4, ceiling: 16, desired: 1, conversation: 2 },
+    ]);
+    expect(await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)))).toEqual([]);
   });
 
   test("setting concurrency checks the runner and ceiling, then audits", async () => {
