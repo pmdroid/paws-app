@@ -54,7 +54,7 @@ beforeEach(() => {
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   calls = [];
-  limits = { perMember: 2, workspaceMax: 10, deleteAfterDays: 7 };
+  limits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
   grant = null;
   spend = {
     month: "2026-11",
@@ -201,9 +201,9 @@ test("an admin saves each limit and sees an out-of-range value refused", async (
   expect(root.textContent).toContain("1 to 500");
   type(root, "#issue-vm-perMember", "3");
   type(root, "#issue-vm-workspaceMax", "20");
-  type(root, "#issue-vm-deleteAfterDays", "14");
+  type(root, "#issue-vm-deleteAfterHours", "14");
   await submit(root, "[data-limits]");
-  expect(limits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+  expect(limits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
   expect(root.textContent).toContain("Limits saved.");
   type(root, "#issue-vm-workspaceMax", "900");
   await submit(root, "[data-limits]");
@@ -562,7 +562,7 @@ test("an admin sees limits, spend and grants as values before any editor opens",
   const root = await mount();
   expect(root.querySelectorAll("details[open]").length).toBe(0);
   expect(root.querySelector(".kv")?.textContent).toBe(
-    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 7 days",
+    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 1 hour",
   );
   expect(root.textContent).toContain("No grants. Every member has the default limit.");
   expect(root.querySelector("#issue-vm-members summary")?.textContent).toBe(

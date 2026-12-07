@@ -4,7 +4,7 @@ import { esc } from "./format";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
-type Limits = { perMember: number; workspaceMax: number; deleteAfterDays: number };
+type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
 type Grant = { id: string; memberUserId: string; limit: number; endsAt: number };
 type Member = {
   userId: string;
@@ -39,7 +39,7 @@ type Spend = {
 const LIMITS: [keyof Limits, string, number, number][] = [
   ["perMember", "Issues each member may run at once", 0, 50],
   ["workspaceMax", "Issues the whole workspace may run at once", 1, 500],
-  ["deleteAfterDays", "Delete a sleeping VM after (days)", 1, 60],
+  ["deleteAfterHours", "Delete a sleeping VM after (hours)", 1, 1440],
 ];
 const SIZE: [string, string, number, number][] = [
   ["vmVcpus", "vCPUs per VM", 1, 32],
@@ -154,7 +154,7 @@ export function createIssueVmSettings() {
       `${values([
         ["Each member", perMember],
         ["Whole workspace", `${limits.workspaceMax} at once`],
-        ["Sleeping VMs", `Deleted after ${plural(limits.deleteAfterDays, "day")}`],
+        ["Sleeping VMs", `Deleted after ${plural(limits.deleteAfterHours, "hour")}`],
       ])}${editor("issue-vm-limits-edit", "Edit limits", form)}${note("limits")}`,
     );
   };

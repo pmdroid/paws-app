@@ -1496,7 +1496,7 @@ async function verifyDashboard() {
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
     const vmRunner = "01JRRNNER0000000000000000A";
-    let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterDays: 7 };
+    let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
     let vmGrant: Record<string, unknown> | null = null;
     let vmHost = {
       runnerId: vmRunner,
@@ -1539,20 +1539,25 @@ async function verifyDashboard() {
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
+    await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
     await admin.locator("#issue-vm-limits-edit > summary").click();
+    await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
+      "max",
+      "1440",
+    );
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
-      ["deleteAfterDays", "14"],
+      ["deleteAfterHours", "14"],
     ])
       await admin.locator(`#issue-vm-${key}`).fill(value);
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Limits saved.");
-    expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+    expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
     await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin

@@ -3,7 +3,7 @@ import { saveSettingsSection } from "./file";
 export type IssueVmSettings = {
   perMember: number;
   workspaceMax: number;
-  deleteAfterDays: number;
+  deleteAfterHours: number;
 };
 
 export type StoredIssueVmSettings = Partial<IssueVmSettings>;
@@ -11,7 +11,7 @@ export type StoredIssueVmSettings = Partial<IssueVmSettings>;
 const ISSUE_VM_KEYS = {
   per_member: { field: "perMember", min: 0, max: 50, fallback: 2 },
   workspace_max: { field: "workspaceMax", min: 1, max: 500, fallback: 10 },
-  delete_after_days: { field: "deleteAfterDays", min: 1, max: 60, fallback: 7 },
+  delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
 } as const;
 
 type IssueVmKey = keyof typeof ISSUE_VM_KEYS;
@@ -34,6 +34,7 @@ export function assignIssueVmKey(
   key: string,
   value: string | number | boolean | string[],
 ): void {
+  if (key === "delete_after_days") return;
   if (!isIssueVmKey(key))
     throw new Error(`Saved settings have an unknown key: issue_vm.${key} (use ${KEYS.join(", ")})`);
   try {
