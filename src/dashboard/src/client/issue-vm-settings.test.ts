@@ -32,7 +32,6 @@ let host: Record<string, unknown>;
 let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
-let sizes: Record<string, Record<string, unknown>>;
 let offProviders: string[];
 let instaBoxKey: boolean;
 let providerKeySet: boolean;
@@ -76,7 +75,6 @@ beforeEach(() => {
   failing = new Set();
   others = [];
   failingDeletes = [];
-  sizes = { "exe-dev": {}, boat: {}, instabox: {} };
   offProviders = [];
   instaBoxKey = true;
   providerKeySet = true;
@@ -115,7 +113,7 @@ beforeEach(() => {
       return Response.json({
         "exe-dev": { set: providerKeySet },
         boat: { set: providerKeySet },
-        instabox: { set: false },
+        instabox: { set: providerKeySet && instaBoxKey },
       });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
@@ -147,30 +145,8 @@ beforeEach(() => {
       return Response.json({});
     }
     if (path === "/api/settings/vm-sizes") {
-      if (body?.sizes?.["exe-dev"]?.cpu < 1)
-        return Response.json({ error: "cpu must be a positive integer" }, { status: 400 });
-      if (body?.sizes) sizes = { ...sizes, ...body.sizes };
-      if (body?.offProviders) offProviders = body.offProviders;
-      const pairs = [
-        [2, 4],
-        [4, 8],
-      ];
-      const instabox = instaBoxKey
-        ? {
-            allowed: [
-              [1, 2],
-              [2, 4],
-            ],
-          }
-        : { note: "Save an InstaBox key to list sizes" };
-      return Response.json({
-        offProviders,
-        providers: {
-          "exe-dev": { size: sizes["exe-dev"] },
-          boat: { size: sizes.boat, allowed: pairs },
-          instabox: { size: sizes.instabox, ...instabox },
-        },
-      });
+      if (method === "PUT") offProviders = body.offProviders;
+      return Response.json({ provider: "boat", offProviders });
     }
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
@@ -534,61 +510,43 @@ test("a blank limit is refused before it can reset the saved value", async () =>
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-function choose(root: HTMLElement, selector: string, value: string) {
-  root.querySelector<HTMLSelectElement>(selector)!.value = value;
-}
-
-test("an admin saves a boat size, an InstaBox size and exe.dev CPU and memory", async () => {
+test("the cloud provider rows have switches and no size editors", async () => {
   const root = await mount();
-  choose(root, "#vm-size-boat", "4/8");
-  await submit(root, '[data-vm-size="boat"]');
-  expect(root.textContent).toContain("boat size saved.");
-  choose(root, "#vm-size-instabox", "2/4");
-  await submit(root, '[data-vm-size="instabox"]');
-  type(root, "#vm-size-cpu", "6");
-  type(root, "#vm-size-memoryGb", "12");
-  await submit(root, '[data-vm-size="exe-dev"]');
-  expect(sizes).toEqual({
-    "exe-dev": { cpu: 6, memoryGb: 12 },
-    boat: { cpu: 4, memoryGb: 8 },
-    instabox: { cpu: 2, memoryGb: 4 },
-  });
-  expect(root.querySelector<HTMLSelectElement>("#vm-size-boat")!.value).toBe("4/8");
-  expect(root.querySelector<HTMLInputElement>("#vm-size-cpu")!.value).toBe("6");
-  type(root, "#vm-size-cpu", "-1");
-  await submit(root, '[data-vm-size="exe-dev"]');
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe("cpu must be a positive integer");
+  const providers = root.querySelector("#vm-sizes")!;
+  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(3);
+  expect(
+    providers.querySelector("select, input:not([data-vm-on], [name=boat], [name=instabox])"),
+  ).toBeNull();
+  expect(providers.querySelector("[data-vm-size]")).toBeNull();
+  expect(providers.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
 });
 
-test("an admin turns a provider off, and InstaBox without a key shows the route's message", async () => {
+test("an admin turns a provider off and sees a note when a provider key is missing", async () => {
   instaBoxKey = false;
   const root = await mount();
   expect(root.querySelector('[data-vm-note="instabox"]')?.textContent).toBe(
-    "Save an InstaBox key to list sizes",
+    "Save the InstaBox key in Runner VMs.",
   );
   const toggle = root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!;
   toggle.checked = false;
   toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await settle();
-  expect(offProviders).toEqual(["boat"]);
+  expect(calls.at(-1)?.body).toEqual({ offProviders: ["boat"] });
   expect(root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!.checked).toBe(false);
   expect(root.textContent).toContain("boat is off for new VMs.");
 });
 
-test("a member sees each provider's VM size without a form", async () => {
-  sizes = { "exe-dev": { cpu: 6, memoryGb: 12, pool: "main" }, boat: {}, instabox: {} };
+test("a member sees only whether each cloud provider is on or off", async () => {
   offProviders = ["instabox"];
   const root = await mount(false);
-  expect(
-    [...root.querySelectorAll("[data-vm-row]")].map((row) => row.firstChild?.textContent),
-  ).toEqual([
-    "exe.dev: 6 vCPUs · 12 GB · Default pool main, on",
-    "boat: Provider default, on",
-    "InstaBox: Provider default, off",
+  const providers = root.querySelector("#vm-sizes")!;
+  expect([...providers.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
+    "exe.dev: on",
+    "boat: on",
+    "InstaBox: off",
   ]);
-  expect(root.querySelector('[data-vm-row="exe-dev"] p')?.textContent).toBe(
-    "This size applies to Create VM runners and exe.dev issue VMs.",
-  );
+  expect(providers.querySelector("input, select, button")).toBeNull();
+  expect(providers.textContent).not.toContain("This size applies");
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
@@ -616,7 +574,6 @@ test("an admin sees limits, spend and grants as values before any editor opens",
   expect(loose).toEqual([]);
   expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.closest("details")).toBeNull();
   expect(root.querySelector("#vm-sizes")?.closest("details")).toBeNull();
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("Provider default");
 });
 
 test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
@@ -630,9 +587,7 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
     "monthly limit is reached",
   );
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe(
-    "Provider default · snapshot paws-base",
-  );
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("snapshot paws-base");
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();
