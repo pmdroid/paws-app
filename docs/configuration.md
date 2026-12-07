@@ -5,6 +5,12 @@ Paws has two kinds of configuration:
 - [Environment variables](#environment-variables), read once at startup, usually from `PAWS_HOME/https.env`. Change one and restart Paws.
 - [Settings](#settings), saved in the database and changed on the Settings pages of the dashboard by a workspace admin. Every Paws process that shares the database reads a save on its next use.
 
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
+
+```yaml
+version: 1
+```
+
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
 ## Environment variables

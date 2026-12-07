@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { accessSync, constants, statSync } from "node:fs";
 import { resolve } from "node:path";
+import type { GitReader } from "../closeout-spec";
 import { checkSecrets, isOwnedSecretName, secretFilesOnDisk, storedSecrets } from "../credentials";
 import {
   LINEAR_WORKSPACE_REQUIRED,
@@ -56,6 +57,7 @@ const FIX = {
   workspace: LINEAR_WORKSPACE_REQUIRED,
   adapter: "Run bun install in the paws checkout.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
+  pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
   repo: "Connect GitHub and choose repositories in workspace settings.",
   webhook:
     "Set LINEAR_WEBHOOK_SECRET to the Linear webhook signing secret, or enter it through the setup link.",
@@ -111,6 +113,12 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   checks.push(
     ...agentChecks(facts, context),
     closeoutCheck(facts),
+    check(
+      "paws-config",
+      facts.pawsConfig.ok,
+      facts.pawsConfig.detail,
+      facts.pawsConfig.ok ? undefined : FIX.pawsConfig,
+    ),
     check(
       "repository",
       repoOk,
@@ -183,13 +191,13 @@ export function formatDoctor(checks: readonly DoctorCheck[]): string {
   return lines.join("\n");
 }
 
-export async function realProbe(env: EnvSource, store: Db): Promise<DoctorProbe> {
+export async function realProbe(env: EnvSource, store: Db, git?: GitReader): Promise<DoctorProbe> {
   const secretsDir = pawsPaths(loadEnv(env).home).secretsDir;
   const stored = storedSecrets()?.map((row) => resolve(secretsDir, row.name)) ?? null;
   const secrets = { ...checkSecrets(secretsDir), stored, files: secretFilesOnDisk(secretsDir) };
   let facts: ProbeFacts;
   try {
-    facts = { ...(await realProbeFacts(env, store)), secrets };
+    facts = { ...(await realProbeFacts(env, store, git)), secrets };
   } catch (error) {
     if (secrets.failed.length === 0) throw error;
     throw new Error(formatDoctor([secretsCheck(secrets)]), { cause: error });

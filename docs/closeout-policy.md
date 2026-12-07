@@ -99,7 +99,13 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 ## Configure a repository in `.agents/paws.yaml`
 
-The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements, Rulecheck mode and retry limits. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
+
+```yaml
+version: 1
+```
+
+You can add settings for agent profiles, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1

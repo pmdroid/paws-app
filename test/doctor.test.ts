@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createFakeGitReader } from "../src/closeout-spec";
 import { emptyConfigFile, loadDeploymentDefaults, useSettingsStore } from "../src/config";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import {
@@ -68,6 +69,7 @@ const NAMES = [
   "claude-acp",
   "codex-acp",
   "closeout",
+  "paws-config",
   "repository",
 ];
 
@@ -388,14 +390,15 @@ test("doctor shows whether GitHub webhook deliveries arrive", () => {
   expect(doctorChecks(probe(true)).map((item) => item.name)).not.toContain("github-webhook");
 });
 
-test("doctor passes Closeout without a checkout and reads the policy from origin/main", async () => {
+test("doctor checks Paws config on origin/main and leaves the Closeout prerequisite intact", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-policy-"));
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
   try {
     await seedWorkspace(db);
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
-    const ready = await realProbe(env, db);
+    const git = createFakeGitReader();
+    const ready = await realProbe(env, db, git);
     expect(ready.facts.linearWebhook).toEqual({
       reason: "missed",
       lastVerifiedMs: 1000,
@@ -407,6 +410,39 @@ test("doctor passes Closeout without a checkout and reads the policy from origin
       ok: true,
       detail: "policy loads from each repository's origin/main on the runner",
       fix: null,
+    });
+    const fix = "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)";
+    const pawsConfig = (result: DoctorProbe) =>
+      doctorChecks(result).find((item) => item.name === "paws-config");
+    const path = ".agents/paws.yaml";
+    expect(pawsConfig(ready)).toEqual({
+      name: "paws-config",
+      ok: false,
+      detail:
+        "acme/api: `.agents/paws.yaml` is missing on origin/main\nacme/widgets: `.agents/paws.yaml` is missing on origin/main",
+      fix,
+    });
+
+    git.put(path, "version: 2");
+    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("`.agents/paws.yaml` is invalid: /version"),
+      fix,
+    });
+
+    git.put(path, "version: 1");
+    git.readError = "blob unavailable";
+    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("`.agents/paws.yaml` could not be read"),
+      fix,
+    });
+
+    git.readError = undefined;
+    expect(pawsConfig(await realProbe(env, db, git))).toEqual({
+      name: "paws-config",
+      ok: true,
+      detail: ".agents/paws.yaml loads from each repository's origin/main",
     });
   } finally {
     settings.release();
@@ -626,6 +662,7 @@ function greenFacts(): ProbeFacts {
     claudeAdapter: { ok: true, detail: "claude-agent-acp 0.88.0" },
     codexAdapter: { ok: true, detail: "codex-acp 2.1.1" },
     closeout: { ok: true, detail: "policy loads on origin/main", fix: null },
+    pawsConfig: { ok: true, detail: "config loads on origin/main" },
     linear: {
       attempted: true,
       reachable: true,
@@ -661,6 +698,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
       detail: "policy on origin/main is malformed",
       fix: ".agents/closeout.yaml: invalid YAML",
     },
+    pawsConfig: { ok: false, detail: "no repository is chosen" },
     linear: {
       attempted: false,
       reachable: false,

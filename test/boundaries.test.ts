@@ -299,6 +299,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "install",
     "auth",
     "closeout-spec",
+    "repository-config",
     "slack",
   ],
   install: ["journal", "acp", "config"],
