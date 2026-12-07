@@ -1,7 +1,8 @@
 import { journalCaught } from "../journal";
 import { readSecretFile } from "../credentials";
 import { existsSync } from "node:fs";
-import { resolveAdapter } from "../acp";
+import { mirrorPath, resolveAdapter } from "../acp";
+import type { GitReader } from "../closeout-spec";
 import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
@@ -30,6 +31,7 @@ import {
 import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
 import { createLinearClient, readStoredToken } from "../linear";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
+import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
 import { slackConnectionsSteps, type SlackCapabilities } from "../slack";
 
@@ -98,6 +100,7 @@ export type ProbeFacts = {
     /** One next step when the policy did not load. */
     fix: string | null;
   };
+  pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
   linear: {
@@ -110,7 +113,11 @@ export type ProbeFacts = {
   };
 };
 
-export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFacts> {
+export async function realProbeFacts(
+  env: EnvSource,
+  store: Db,
+  git?: GitReader,
+): Promise<ProbeFacts> {
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
   const repo = splitRepo(repos[0] ?? null);
@@ -119,9 +126,10 @@ export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFa
     agentProfiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
   );
   const unused = { ok: true, detail: "not required by configured agent profiles" };
-  const [linear, githubDoctor] = await Promise.all([
+  const [linear, githubDoctor, pawsConfig] = await Promise.all([
     linearFact(runtime, store),
     githubDoctorFact(runtime, repo, env),
+    pawsConfigFact(runtime.env.home, repos, git),
   ]);
   return {
     configError: runtime.configError,
@@ -144,6 +152,7 @@ export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFa
     claudeAdapter: agents.has("claude") ? adapterFact("implementer") : unused,
     codexAdapter: agents.has("codex") ? adapterFact("reviewer") : unused,
     closeout: CLOSEOUT_POLICY_FACT,
+    pawsConfig,
     linear,
     linearClient: await readPawsDb(store, async (db) => {
       const { client, webhook, error } = await resolveLinearClient(
@@ -226,6 +235,33 @@ const CLOSEOUT_POLICY_FACT: ProbeFacts["closeout"] = {
   detail: "policy loads from each repository's origin/main on the runner",
   fix: null,
 };
+
+async function pawsConfigFact(
+  home: string,
+  repos: string[],
+  git?: GitReader,
+): Promise<ProbeFacts["pawsConfig"]> {
+  if (repos.length === 0) return { ok: false, detail: "no repository is chosen" };
+  const results = await Promise.all(
+    repos.map(async (name) => {
+      const repo = splitRepo(name);
+      if (!repo) return `${name}: repository must be owner/name`;
+      try {
+        const path = mirrorPath(home, repo.owner, repo.repo);
+        const { error } = await readRepositoryConfig(path, { git });
+        return error === undefined ? null : `${name}: ${error}`;
+      } catch (error) {
+        journalCaught(error, "probe.pawsConfigFact.read", null);
+        const detail = error instanceof Error ? error.message : String(error);
+        return `${name}: ${detail}`;
+      }
+    }),
+  );
+  const failures = results.filter((result) => result !== null);
+  return failures.length > 0
+    ? { ok: false, detail: failures.join("\n") }
+    : { ok: true, detail: `${REPOSITORY_CONFIG_PATH} loads from each repository's origin/main` };
+}
 
 /** Workspace repository choices from the Paws database, then `PAWS_GITHUB_REPOS`. */
 async function chosenRepositories(runtime: RuntimeConfig, store: Db | null): Promise<string[]> {

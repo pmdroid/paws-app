@@ -1816,7 +1816,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       issueVmProviders,
       doctor: () =>
-        realProbe(envSource, store).then(
+        realProbe(envSource, store, githubGitReader).then(
           async (probe) =>
             doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
           (error: unknown) => [

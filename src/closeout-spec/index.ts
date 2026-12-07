@@ -218,4 +218,4 @@ export { RULECHECK_REUSED, rulecheckPasses, type RulecheckResult } from "./run/r
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";
-export { createFakeGitReader } from "./policy/git";
+export { createFakeGitReader, type GitReader } from "./policy/git";

@@ -1,5 +1,5 @@
 import { setImmediate, setTimeout } from "node:timers/promises";
-import { trustedMainFile, upstreamMainFile } from "../closeout-spec";
+import { trustedMainFile, upstreamMainFile, type GitReader } from "../closeout-spec";
 import {
   invalidRepositoryConfig,
   parseRepositoryConfig,
@@ -10,8 +10,20 @@ import {
 
 export type RepositoryConfigReader = (repo: string) => Promise<RepositoryConfig>;
 
-export const readRepositoryConfig: RepositoryConfigReader = async (repo) =>
-  repositoryConfigFrom(await upstreamMainFile(repo, REPOSITORY_CONFIG_PATH));
+export async function readRepositoryConfig(
+  repo: string,
+  requiredOriginMain?: { git?: GitReader },
+): Promise<RepositoryConfig> {
+  if (!requiredOriginMain)
+    return repositoryConfigFrom(await upstreamMainFile(repo, REPOSITORY_CONFIG_PATH));
+  const file = await trustedMainFile(repo, REPOSITORY_CONFIG_PATH, requiredOriginMain.git);
+  if (file.ok && file.bytes === null)
+    return {
+      vm: { packages: [] },
+      error: `\`${REPOSITORY_CONFIG_PATH}\` is missing on origin/main`,
+    };
+  return repositoryConfigFrom(file);
+}
 
 const reads = new Map<
   Parameters<typeof trustedMainFile>[2],
