@@ -498,6 +498,8 @@ import {
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
   ownerHasSignedInAgentAccountSteps,
+  hasLiveIssueVm,
+  latestItemIssueVmSteps,
   workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
@@ -3853,7 +3855,8 @@ export class Orchestrator {
     const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
     if (need.reason === "no-agent-account") {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
-      return `You haven't signed in a ${runnerAgentName(need.agent)} account in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+      const role = need.forReviews ? " for reviews" : "";
+      return `You haven't signed in a ${runnerAgentName(need.agent)} account${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
@@ -4129,12 +4132,6 @@ export class Orchestrator {
           return;
         }
       }
-      const { issueVm } = this.options;
-      const placeIssueVm =
-        issueVm && !readString(payload, "admissionRunnerId")
-          ? () => this.store.transaction((q) => issueVm(q, itemId, this.now()))
-          : undefined;
-      const prepareVm = await placeIssueVm?.();
       const issueVmWait = "Wait for the repository's issue VM.";
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
@@ -4169,11 +4166,18 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
+      const { issueVm } = this.options;
+      const placeIssueVm =
+        issueVm && !readString(payload, "admissionRunnerId")
+          ? (current: WorkItemRecord) => this.prepareIssueVm(current, issueVm)
+          : undefined;
+      const prepared = await placeIssueVm?.(item);
+      if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
         item = await this.beginQueuedItem(item);
         if (!item) return;
       }
-      if (prepareVm && !("runnerId" in prepareVm)) {
+      if (prepared && !("runnerId" in prepared)) {
         await this.requeueForModel(item, job, issueVmWait);
         return;
       }
@@ -4206,11 +4210,45 @@ export class Orchestrator {
         )
           throw error;
         await this.assertJobCurrent(itemId);
-        if (!(await placeIssueVm())) throw error;
+        const fallback = await placeIssueVm(item);
+        if (fallback === false) return;
+        if (!fallback) throw error;
         await this.settleItemAwake(itemId);
         if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
       }
     }
+  }
+
+  private async prepareIssueVm(
+    item: WorkItemRecord,
+    issueVm: NonNullable<OrchestratorOptions["issueVm"]>,
+  ) {
+    const config = loadSettings(this.options.pawsRoot);
+    if (
+      (this.options.readRepositoryConfig &&
+        this.repositoryAdmissions.get(item.id)?.version !== item.version) ||
+      (this.hasAdmissionPresets(config) &&
+        !(await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item))))
+    )
+      await this.readRepositoryAdmission(item);
+    const now = this.now();
+    const prepared = await this.store.transaction(
+      function* (this: Orchestrator, q: Q) {
+        if (!hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) {
+          const profiles = yield* this.admissionProfilesSteps(q, item, config);
+          if (!profiles) return null;
+          const missing = yield* this.missingAgentAccountSteps(q, item.id, profiles);
+          if (missing) return (yield* issueVm(q, item.id, now, { create: false })) && missing;
+        }
+        return yield* issueVm(q, item.id, now);
+      }.bind(this),
+    );
+    if (prepared && "reason" in prepared) {
+      await this.settleItemAwake(item.id);
+      await this.noteRunnerSetup([item.id], config, new Map([[item.id, prepared]]));
+      return false;
+    }
+    return prepared;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
@@ -4426,7 +4464,7 @@ export class Orchestrator {
         taskKey,
         sessionId: sessionKey,
         profile: this.repositoryAdmissions.has(item.id)
-          ? await this.store.run((q) => this.admissionProfileSteps(q, item, config))
+          ? (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
           : undefined,
         helper: await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
         onLaneWait: this.helperLaneWait(item.id),
@@ -10565,14 +10603,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async dispatch(): Promise<void> {
-    const { ownerHasRunner, itemRunners } = this.options;
+    const { ownerHasRunner, itemRunners, issueVm } = this.options;
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;
     try {
       await this.reconcileWaitingProfiles();
       const loaded = loadSettings(this.options.pawsRoot);
       merge = readMergeSettings(loaded);
-      if (ownerHasRunner || this.options.itemRunners) config = loaded;
+      if (ownerHasRunner || itemRunners || issueVm) config = loaded;
     } catch (caughtError15) {
       journalCaught(
         caughtError15,
@@ -10586,6 +10624,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
     const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
+    const missingAccounts = new Map<string, MissingAgentAccount>();
     await dispatch(this.store, {
       ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
@@ -10605,10 +10644,26 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             conflictProne: { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays },
           }
         : {}),
-      ...(this.options.issueVm
+      ...(issueVm && config
         ? {
-            issueVm: (q: Q, itemId: string, opts?: { create?: boolean }) =>
-              this.options.issueVm!(q, itemId, this.now(), opts),
+            issueVm: function* (
+              this: Orchestrator,
+              q: Q,
+              itemId: string,
+              opts?: { create?: boolean },
+            ) {
+              const item = yield* getWorkItemSteps(q, itemId);
+              if (!item) return null;
+              const now = this.now();
+              if (
+                (this.repositoryAdmission(q, item) === undefined ||
+                  (this.hasAdmissionPresets(config) &&
+                    !(yield* this.keptAdmissionLabelsSteps(q, item)))) &&
+                !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
+              )
+                return yield* issueVm(q, itemId, now, { create: false });
+              return yield* issueVm(q, itemId, now, opts);
+            }.bind(this),
           }
         : {}),
       onWaiting: (itemIds) => this.noteQueued(itemIds),
@@ -10623,15 +10678,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             waitingFor: queueWaitingFor,
           }
         : {}),
-      ...(ownerHasRunner && config
+      ...((ownerHasRunner || issueVm) && config
         ? {
-            ownerHasRunner: (q: Q, itemId: string) =>
-              this.ownerHasRunnerSteps(q, itemId, ownerHasRunner, config),
+            ownerHasRunner: function* (this: Orchestrator, q: Q, itemId: string) {
+              const readiness = yield* this.ownerHasRunnerSteps(q, itemId, config);
+              if (readiness && typeof readiness === "object") {
+                missingAccounts.set(itemId, readiness);
+                return readiness.reason;
+              }
+              missingAccounts.delete(itemId);
+              return readiness;
+            }.bind(this),
             onRunnerSetup: async (itemIds: readonly string[]) => {
               const ready: string[] = [];
               for (const id of itemIds)
                 if (!(await this.awaitsAdmissionLabels(id, config))) ready.push(id);
-              await this.noteRunnerSetup(ready, (item) => this.implementerAgent(item, config));
+              await this.noteRunnerSetup(ready, config, missingAccounts);
             },
             ...(this.options.onRunnerHostRefusals
               ? { onRunnerHostRefusals: this.options.onRunnerHostRefusals }
@@ -10708,58 +10770,49 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async implementerAgent(item: WorkItemRecord, config: ReturnType<typeof loadSettings>) {
     return (
-      (await this.store.run((q) => this.admissionProfileSteps(q, item, config)))?.agent ??
-      resolveAgentProfiles(config).implementer.agent
+      (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
+        .agent ?? resolveAgentProfiles(config).implementer.agent
     );
   }
 
-  private *admissionProfileSteps(
+  private *admissionProfilesSteps(
     q: Q,
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
-  ): Steps<AgentProfile | undefined> {
+  ): Steps<AgentProfiles | undefined> {
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
-    if (recoveryAgent && isImplementer(recoveryAgent)) return { agent: recoveryAgent, model: null };
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
     const allowed = config.agentSettings?.allowed;
-    if (
-      saved?.sources?.implementer === "override" ||
-      (saved?.sources?.implementer === "repository" &&
-        workspaceProfileAllowed(saved.profiles.implementer, allowed))
-    )
-      return saved.profiles.implementer;
     const entry =
       item.state === "queued"
         ? this.repositoryAdmission(q, item)
         : this.repositoryAdmissions.get(item.id);
-    if (
-      entry === undefined &&
-      item.state === "queued" &&
-      this.options.readRepositoryConfig &&
-      this.options.itemRunners
-    )
-      return undefined;
+    if (item.state === "queued" && entry === undefined) return undefined;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
-    if (entry?.file?.agents || allowed)
-      return (yield* this.selectRunProfileSteps(
-        q,
-        item.id,
-        config,
-        labels,
-        entry?.file,
-        undefined,
-        entry?.repository ?? undefined,
-      )).profiles.implementer;
-    const requested = resolveAgentProfiles(config, labels).implementer;
-    const catalogs =
-      requested.model && this.options.modelCatalogs
-        ? yield* this.options.modelCatalogs(q, item.id)
-        : null;
-    return resolveProfileModel(requested, catalogs ?? [], "implementer", saved);
+    const { profiles } = yield* this.selectRunProfileSteps(
+      q,
+      item.id,
+      config,
+      labels,
+      entry?.file,
+      saved ?? undefined,
+      entry?.repository ?? undefined,
+    );
+    for (const role of ["implementer", "reviewer"] as const) {
+      if (
+        saved?.sources?.[role] === "override" ||
+        (saved?.sources?.[role] === "repository" &&
+          workspaceProfileAllowed(saved.profiles[role], allowed))
+      )
+        profiles[role] = saved.profiles[role];
+    }
+    if (recoveryAgent && isImplementer(recoveryAgent))
+      profiles.implementer = { agent: recoveryAgent, model: null };
+    return profiles;
   }
 
   private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -10775,7 +10828,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
-    const profile = yield* this.admissionProfileSteps(q, item, config);
+    const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
     return profile
       ? yield* itemRunners(
           q,
@@ -10790,13 +10843,43 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *ownerHasRunnerSteps(
     q: Q,
     itemId: string,
-    ownerHasRunner: NonNullable<OrchestratorOptions["ownerHasRunner"]>,
     config: ReturnType<typeof loadSettings>,
-  ): Steps<boolean | "no-agent-account" | null> {
+  ): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return null;
-    const profile = yield* this.admissionProfileSteps(q, item, config);
-    return profile ? yield* ownerHasRunner(q, itemId, profile.agent, this.now()) : null;
+    if (this.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))
+      return true;
+    const profiles = yield* this.admissionProfilesSteps(q, item, config);
+    if (!profiles) return null;
+    if (this.options.issueVm) {
+      const missing = yield* this.missingAgentAccountSteps(q, itemId, profiles);
+      if (missing) return missing;
+    }
+    const readiness = this.options.ownerHasRunner?.(
+      q,
+      itemId,
+      profiles.implementer.agent,
+      this.now(),
+    );
+    return readiness ? yield* readiness : null;
+  }
+
+  private *missingAgentAccountSteps(
+    q: Q,
+    itemId: string,
+    profiles: AgentProfiles,
+  ): Steps<MissingAgentAccount | null> {
+    const owner = yield* itemOwnerScopeSteps(q, itemId);
+    if (!owner) return null;
+    const { implementer, reviewer } = profiles;
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, implementer.agent)))
+      return { reason: "no-agent-account", agent: implementer.agent };
+    if (
+      reviewer.agent !== implementer.agent &&
+      !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))
+    )
+      return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
+    return null;
   }
 
   /** The labels read for this queue entry, or else the ones the last run used. */
@@ -10816,6 +10899,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
   }
 
+  private hasAdmissionPresets(config: ReturnType<typeof loadSettings>): boolean {
+    return Boolean(
+      this.tracker?.issueRepositoryHints &&
+      Object.keys(readAgentSettings(config).presets ?? {}).length,
+    );
+  }
+
   /**
    * Admission is synchronous and picks the agent before a run exists. An item about to be held
    * for a runner may carry a label that names an agent its owner can use, so its labels are read
@@ -10831,8 +10921,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (this.admissionLabelReads.has(itemId)) return true;
     if (
       !item ||
-      !this.tracker?.issueRepositoryHints ||
-      Object.keys(readAgentSettings(config).presets ?? {}).length === 0 ||
+      !this.hasAdmissionPresets(config) ||
       (await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item)))
     )
       return false;
@@ -10870,15 +10959,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
    */
   private async noteRunnerSetup(
     itemIds: readonly string[],
-    agentFor: (item: WorkItemRecord) => Promise<string>,
+    config: ReturnType<typeof loadSettings>,
+    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
   ): Promise<void> {
     const now = this.now();
     for (const id of itemIds) {
       const item = await this.store.run((q) => getWorkItemSteps(q, id));
-      if (!item || item.state !== "queued" || item.cancelRequested) continue;
+      if (!item || item.cancelRequested) continue;
+      const missing = missingAccounts.get(id);
+      if (missing && item.state === "running") {
+        await this.holdForRunnerSetup(item, missing);
+        continue;
+      }
+      if (item.state !== "queued") continue;
       await clearQueueWait(this.store, item.id);
       const need =
-        (await this.options.runnerSetupNeed?.(item.id, await agentFor(item), now)) ?? null;
+        missing ??
+        (await this.options.runnerSetupNeed?.(
+          item.id,
+          await this.implementerAgent(item, config),
+          now,
+        ));
       if (need) {
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
@@ -15622,6 +15723,7 @@ function brokenRuleOf(report: string | undefined): string | undefined {
 
 /** The issue labels kept with the task's merge settings when it started. */
 type ProfileRole = "implementer" | "reviewer";
+type MissingAgentAccount = Extract<RunnerSetupNeed, { reason: "no-agent-account" }>;
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 /** What a run saved about its agents, in `run_profile`. */

@@ -174,6 +174,14 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string) {
   return (row ?? null) as IssueVm | null;
 }
 
+export function hasLiveIssueVm(latest: IssueVm | null): boolean {
+  return (
+    latest !== null &&
+    latest.state !== "deleted" &&
+    !(latest.state === "failed" && latest.deletedAt !== null)
+  );
+}
+
 export type IssueVmMove = Partial<Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure">>;
 
 export function* moveIssueVmSteps(
