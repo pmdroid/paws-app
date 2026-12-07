@@ -26,6 +26,7 @@ export default {
   covers: [
     "src/issue-vm/{exe-dev,cloud,resources,spend,dispatch,delete,phase}.ts",
     "src/db/issue-vms.ts",
+    "src/provisioning/names.ts",
   ],
   summary:
     "An exe.dev issue VM sleeps after merge, wakes for another issue, and expires when idle.",
@@ -101,10 +102,10 @@ export default {
     await sweep();
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
-      "exe.dev provisions and enrolls at the repository size without any saved price",
+      "exe.dev provisions and enrolls at the repository size with default placement and no saved price",
       row.provider === "exe-dev" &&
         (await vm())?.state === "awake" &&
-        created?.command === `new --name=${name} --cpu=4 --disk=25GB --memory=8GB --standalone`,
+        created?.command === `new --name=${name} --cpu=4 --disk=25GB --memory=8GB`,
       { created, vm: await vm() },
     );
     proof.expect(

@@ -55,7 +55,7 @@ export function createExeDevIssueVms({
 
   return {
     async create(input) {
-      const created = await exeDev.createVm(input.name, { ...input.size, standalone: true });
+      const created = await exeDev.createVm(input.name, input.size);
       await remember(input.name, created.id);
       if (input.packages?.length) await installPackages(input.name, input.packages);
       const deadline = clock.now() + 900_000;
