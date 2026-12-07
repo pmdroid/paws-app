@@ -147,6 +147,7 @@ export type CloseoutSessionOptions = {
    * parent's `PATH`. The runner passes its own `PATH` minus the folder that holds its Bun.
    */
   basePath?: string;
+  rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
   rulesFirst?: boolean;
@@ -429,7 +430,7 @@ export function createCloseoutSession(
       repo: workspace,
       base,
       head,
-      env,
+      env: withRulecheckFallback(env, options.rulecheckFallbackPath),
       mode: builtinMode,
       signal: options.signal,
     });
@@ -1027,7 +1028,7 @@ async function runRulecheckCheck(
     repo: workspace,
     base,
     head,
-    env,
+    env: withRulecheckFallback(env, options.rulecheckFallbackPath),
     mode,
     signal: options.signal,
   });
@@ -1799,6 +1800,14 @@ type CheckPath = {
   env?: Record<string, string>;
   liveOutput?: ReturnType<typeof trackCommandOutput>;
 };
+
+function withRulecheckFallback(
+  env: Record<string, string>,
+  fallback: string | undefined,
+): Record<string, string> {
+  if (!fallback) return env;
+  return { ...env, PATH: [env.PATH, fallback].filter(Boolean).join(delimiter) };
+}
 
 function commandEnv({ runtimeBinPaths = [], basePath, bail, env: extra }: CheckPath = {}): Record<
   string,

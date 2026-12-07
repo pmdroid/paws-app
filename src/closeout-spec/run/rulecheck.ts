@@ -64,7 +64,8 @@ export async function localRulecheckDigest(
   return rulecheckTreeDigest(blobs);
 }
 
-const RULECHECK_MISSING = "Rulecheck isn't installed; pin it in mise.toml";
+const RULECHECK_MISSING =
+  "Rulecheck isn't installed on this runner; update the runner or pin it in mise.toml";
 const TIMEOUT_SECONDS = 600;
 const STDERR_TAIL_CHARS = 2_000;
 const FINDINGS_KEPT = 20;
