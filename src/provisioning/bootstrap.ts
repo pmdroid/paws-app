@@ -34,6 +34,7 @@ export type BootstrapStep =
   | "token"
   | "enroll"
   | "reset"
+  | "issue-vm-marker"
   | "account-homes-tmpfs"
   | "start";
 
@@ -155,6 +156,7 @@ export const BOOTSTRAP_UNIT = "paws-bootstrap-install.service";
 export const BOOTSTRAP_TOKEN_FILE = `${BOOTSTRAP_STAGE_DIR}/enrollment-token`;
 export const BOOTSTRAP_TOKEN_KEY = `${BOOTSTRAP_STAGE_DIR}/token-key.pem`;
 export const RUNNER_CONFIG_PATH = "/etc/paws-runner/config.json";
+const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
 export const BOOTSTRAP_TAILNET_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
 export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/tailscale-authkey`;
@@ -473,6 +475,13 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
     async startRunner(vm, mode) {
       checkVm("start", vm);
       if (mode === "issue-vm") {
+        const marker = await exec(
+          "issue-vm-marker",
+          vm,
+          `sudo install -D -o root -g root -m 0644 /dev/null ${ISSUE_VM_MARKER} && sudo test -f ${ISSUE_VM_MARKER}`,
+        );
+        if (marker.exitCode !== 0)
+          throw failure("issue-vm-marker", vm, `could not create ${ISSUE_VM_MARKER}`, marker);
         const step = "account-homes-tmpfs";
         const mounted = await exec(step, vm, ACCOUNT_HOMES_TMPFS_COMMAND);
         if (mounted.exitCode !== 0)

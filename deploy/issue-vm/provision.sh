@@ -39,6 +39,8 @@ trap 'rm -rf "$workdir"' EXIT
 deb="$workdir/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb"
 fetch "$deb" "https://github.com/pmdroid/paws-app/releases/download/v$PAWS_RUNNER_VERSION/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb" "$runner_sha256"
 chmod 0644 "$deb"
+install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/issue-vm
+[ -f /etc/paws-runner/issue-vm ] || die "The issue VM marker is missing"
 PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install "$deb"
 
 homes=/var/lib/paws-agent/.paws-accounts
