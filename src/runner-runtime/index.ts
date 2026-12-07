@@ -630,12 +630,18 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
-  function workerFile(id: string, name: "result.json" | "agent-state.txt" | "events.jsonl") {
+  function workerFile(
+    id: string,
+    name: "result.json" | "agent-state.txt" | "events.jsonl" | "closeout-output.json",
+  ) {
     try {
       return readRunnerResultFile(options.results, id, name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
     }
+  }
+  function ingestWorkerJournal(id: string, bytes: Buffer) {
+    return journal.ingest(id, bytes, () => workerFile(id, "closeout-output.json"));
   }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
@@ -883,7 +889,7 @@ export async function openRunnerRuntime(options: {
     let candidateSha: string | undefined;
     if (failureReason === "worker_stalled" && command.type === "run") {
       const raw = workerFile(execution.id, "events.jsonl");
-      if (raw) await journal.ingest(execution.id, raw);
+      if (raw) await ingestWorkerJournal(execution.id, raw);
       const checkpoint = journal
         .pending(execution.id)
         .findLast(
@@ -1161,7 +1167,7 @@ export async function openRunnerRuntime(options: {
           journalCaught(caughtError2, "runner-runtime.fail.readRunnerResultFile", command.itemId);
         }
 
-        await journal.ingest(execution.id, raw);
+        await ingestWorkerJournal(execution.id, raw);
         let { offset, consumed } = journal.transcriptCursor(execution.id);
         while (offset < consumed) {
           const bytes = raw.subarray(
@@ -1772,7 +1778,7 @@ export async function openRunnerRuntime(options: {
       }
       throw error;
     }
-    await journal.ingest(entry.execution.id, raw);
+    await ingestWorkerJournal(entry.execution.id, raw);
     let { offset, consumed } = journal.transcriptCursor(entry.execution.id);
     if (offset > consumed || (final && consumed !== raw.length))
       throw new Error("Runner transcript is incomplete");

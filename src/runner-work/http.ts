@@ -3,6 +3,7 @@ import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
   RunnerHostStatusSchema,
@@ -24,6 +25,8 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
+// JSON can encode one output byte as a six-byte escape.
+const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
@@ -173,7 +176,7 @@ export function createRunnerWorkHttp(
         const authorization = request.headers.get("authorization");
         if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))
           return jsonResponse({ error: "A run grant is required." }, 403);
-        const input = event.parse(await readBoundedJson(request, 1_048_576));
+        const input = event.parse(await readBoundedJson(request, EVENT_BODY_LIMIT));
         return jsonResponse(
           await work.event({ ...input, runnerId, token: authorization.slice(7) }),
         );

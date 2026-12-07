@@ -93,6 +93,7 @@ export function parseRecallRequest(
 }
 
 const closeoutText = z.string().max(256);
+export const CLOSEOUT_LIVE_OUTPUT_MAX_BYTES = 1024 * 1024;
 const closeoutHead = z.string().regex(/^([a-f0-9]{40}|)$/);
 const closeoutAttempt = {
   head: closeoutHead,
@@ -152,7 +153,7 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("output"),
     ...closeoutAttempt,
-    tail: z.string().max(4_000),
+    tail: z.string().refine((tail) => Buffer.byteLength(tail) <= CLOSEOUT_LIVE_OUTPUT_MAX_BYTES),
     bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     elapsedMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   }),

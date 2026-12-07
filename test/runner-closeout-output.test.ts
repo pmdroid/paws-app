@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
 import { ulid } from "../src/core";
-import { RunnerEventSchema } from "../src/runner-protocol";
+import { openExecutionJournal } from "../src/runner-journal";
+import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES, RunnerEventSchema } from "../src/runner-protocol";
 import { executeRunnerCommand } from "../src/runner-worker";
 
 class CheckProcess extends EventEmitter {
@@ -66,13 +67,19 @@ test("the checks command journals growing output at 15-second intervals", async 
     now = seconds * 1_000;
     for (const callback of callbacks.values()) callback();
   };
-  const progress = () =>
-    readFileSync(join(outputDirectory, "events.jsonl"), "utf8")
-      .trimEnd()
-      .split("\n")
-      .map((line) => RunnerEventSchema.parse(JSON.parse(line)))
-      .flatMap((event) => (event.type === "closeout" ? [event.progress] : []));
-  const output = () => progress().filter((event) => event.type === "output");
+  const journal = openExecutionJournal(root);
+  let executionId: string;
+  const progress = async () => {
+    const records = readFileSync(join(outputDirectory, "events.jsonl"));
+    expect(records.length).toBeLessThan(262_144);
+    await journal.ingest(executionId, records, () =>
+      readFileSync(join(outputDirectory, "closeout-output.json")),
+    );
+    return journal
+      .pending(executionId)
+      .flatMap(({ event }) => (event.type === "closeout" ? [event.progress] : []));
+  };
+  const output = async () => (await progress()).filter((event) => event.type === "output");
   const stop = new AbortController();
   let run: ReturnType<typeof executeRunnerCommand> | undefined;
   try {
@@ -103,7 +110,7 @@ test("the checks command journals growing output at 15-second intervals", async 
     const head = (await invoke(["rev-parse", "HEAD"])).trim();
     await invoke(["bundle", "create", repositoryBundle, "--all"]);
     const issuedAt = Date.now();
-    run = executeRunnerCommand({
+    const input = {
       job: {
         executionId: ulid(),
         command: {
@@ -133,7 +140,9 @@ test("the checks command journals growing output at 15-second intervals", async 
       home: join(root, "home"),
       resultsGid: process.getgid!(),
       signal: stop.signal,
-    });
+    } satisfies Parameters<typeof executeRunnerCommand>[0];
+    executionId = journal.admit(input.job.command, issuedAt)!.id;
+    run = executeRunnerCommand(input);
     const first = await Promise.race([
       loud.promise,
       run.then(() => {
@@ -147,14 +156,14 @@ test("the checks command journals growing output at 15-second intervals", async 
     first.stderr.emit("data", Buffer.from("ghp_"));
     first.stderr.emit("data", Buffer.from(tokenBody + "\n"));
     tick(14);
-    expect(output()).toHaveLength(0);
+    expect(await output()).toHaveLength(0);
     tick(15);
     const firstBytes = Buffer.byteLength(stdout) + 4 + tokenBody.length + 1;
-    expect(output()).toMatchObject([
+    expect(await output()).toMatchObject([
       {
         head,
         id: "fake-loud",
-        tail: lines.slice(-19).join("") + "[redacted]\n",
+        tail: stdout + "[redacted]\n",
         bytes: firstBytes,
         elapsedMs: 15_000,
       },
@@ -162,17 +171,24 @@ test("the checks command journals growing output at 15-second intervals", async 
     expect(
       RunnerEventSchema.safeParse({
         type: "closeout",
-        progress: { ...output()[0], type: "unknown" },
+        progress: { ...(await output())[0], type: "unknown" },
       }).success,
     ).toBe(false);
-    const longLine = "é".repeat(5_000) + "\n";
+    const longLine = "é".repeat(CLOSEOUT_LIVE_OUTPUT_MAX_BYTES / 2);
     first.stdout.emit("data", Buffer.from(longLine));
     tick(29);
-    expect(output()).toHaveLength(1);
+    expect(await output()).toHaveLength(1);
     tick(30);
-    expect(output().at(-1)).toMatchObject({
-      tail: longLine.slice(-4_000),
-      bytes: firstBytes + Buffer.byteLength(longLine),
+    const latest = (await output()).at(-1);
+    expect(latest?.tail === longLine).toBe(true);
+    expect(
+      RunnerEventSchema.safeParse({
+        type: "closeout",
+        progress: { ...latest, tail: longLine + "x" },
+      }).success,
+    ).toBe(false);
+    expect(latest).toMatchObject({
+      bytes: firstBytes + CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
       elapsedMs: 30_000,
     });
     tick(40);
@@ -186,9 +202,7 @@ test("the checks command journals growing output at 15-second intervals", async 
     expect(callbacks.size).toBe(0);
     tick(85);
     expect(
-      progress()
-        .filter(({ type }) => type !== "report")
-        .map(({ type }) => type),
+      (await progress()).filter(({ type }) => type !== "report").map(({ type }) => type),
     ).toEqual(["started", "output", "output", "finished", "started", "finished"]);
   } finally {
     stop.abort();
@@ -199,6 +213,7 @@ test("the checks command journals growing output at 15-second intervals", async 
     interval.mockRestore();
     clock.mockRestore();
     spawn.mockRestore();
+    journal.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -380,6 +380,12 @@ export async function checkRunnerCompatibility(options: {
           event.progress.type === "output"
         ),
     );
+    for (const event of events) {
+      if (event.type !== "closeout" || event.progress.type !== "output") continue;
+      const bytes = runner.protocol.CLOSEOUT_LIVE_OUTPUT_MAX_BYTES ?? 4_000;
+      event.progress.tail = "\x01".repeat(bytes);
+      event.progress.bytes = bytes;
+    }
     const eventTypes = eventSchema.def.options.flatMap(
       (option) => option.def.shape.type!.def.values as string[],
     );
