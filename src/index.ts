@@ -307,6 +307,7 @@ import {
   acceptGitHubDelivery,
   type PullCommentFilter,
   attachOrchestrator,
+  reportIssueVmPhaseSteps,
   createLinearArtifactReader,
   repositoryAtPath,
   repositoryAnswer,
@@ -1499,6 +1500,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instaBox: memberVmInstaBox,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
+    onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmProviders = () =>
     options?.issueVmDrivers
@@ -2168,7 +2170,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: VM_PROVIDER_CHECK_EVERY_MS,
         now: Date.now(),
       });
-      const issueVmSweep = createIssueVmSweep(store, { drivers: issueVmDrivers });
+      const issueVmSweep = createIssueVmSweep(store, {
+        drivers: issueVmDrivers,
+        onPhase: reportIssueVmPhaseSteps,
+      });
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       await enqueueJobOnce(store, {
         queue: ISSUE_VM_SWEEP_JOB,

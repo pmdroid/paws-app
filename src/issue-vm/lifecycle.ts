@@ -18,6 +18,7 @@ import {
   type IssueVmProvider,
   type IssueVmSpec,
   type Q,
+  type Steps,
 } from "../db";
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
@@ -104,9 +105,12 @@ export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string }) {
   return true;
 }
 
+export type IssueVmPhaseObserver = (q: Q, itemId: string, now: number) => Steps<void>;
+
 export type IssueVmLifecycleOptions = {
   drivers: Partial<Record<IssueVmProvider, IssueVmDriver>>;
   now?: () => number;
+  onPhase?: IssueVmPhaseObserver;
   deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
 };
 
@@ -194,6 +198,7 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
+      if (set.state === "failed" && options.onPhase) yield* options.onPhase(q, vm.itemId, at);
       if (oversize) {
         const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
         if (binding) {
@@ -231,10 +236,12 @@ export function createIssueVmLifecycle(
       const current = yield* lockIssueVmSteps(q, vm.id);
       if (current === null || current.generation !== vm.generation) return "stale" as const;
       if (at > vm.deadlineAt!) return "late" as const;
+      if (op === "create" && options.onPhase) yield* options.onPhase(q, vm.itemId, at);
       const set = { state: SETTLED[op], operation: null, deadlineAt: null, failure: null };
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
+      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
       if (op === "create" && vm.provider === "instabox") {
         const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
         if (binding)

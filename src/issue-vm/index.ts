@@ -78,3 +78,4 @@ export {
 export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";
 export { ISSUE_VM_CATALOG, issueVmHourlyUsd } from "./resources";
+export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";

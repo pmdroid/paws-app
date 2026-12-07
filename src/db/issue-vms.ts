@@ -18,7 +18,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
-import { type Q } from "./db";
+import { type Q, type Steps } from "./db";
 
 export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
@@ -161,7 +161,12 @@ export function* lockIssueVmSteps(q: Q, id: string) {
   return (row ?? null) as IssueVm | null;
 }
 
-export function* latestItemIssueVmSteps(q: Q, itemId: string) {
+export type IssueVmPhaseRow = IssueVm & {
+  providerVmId: string | null;
+  tokenMintedAt: number | null;
+};
+
+export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhaseRow | null> {
   const { issueVm: v } = q.t;
   const row = yield* q.one(
     q.orm
@@ -171,7 +176,7 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string) {
       .orderBy(desc(v.createdAt), desc(v.id))
       .limit(1),
   );
-  return (row ?? null) as IssueVm | null;
+  return (row ?? null) as IssueVmPhaseRow | null;
 }
 
 export function hasLiveIssueVm(latest: IssueVm | null): boolean {

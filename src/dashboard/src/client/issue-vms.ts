@@ -27,7 +27,7 @@ export function issueVmProviderLabel(provider: string): string {
   return Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider]! : provider;
 }
 
-export type IssueVmRow = StatusIssueVm & {
+export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state"> & {
   stateSince: number;
   failure: string | null;
   identifier: string;

@@ -1,3 +1,4 @@
+import { itemIssueVmStatusSteps } from "../../../issue-vm";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 /**
@@ -75,7 +76,6 @@ import {
   quotaCheckedAtSteps,
   describeLinearWebhookWarning,
   getCandidateRiskSteps,
-  latestItemIssueVmSteps,
   getCloseoutRecoverySteps,
   getConfirmedRemoteMergeSteps,
   latestCandidatePathsSteps,
@@ -641,7 +641,9 @@ async function readItemDetail(
   const env = options.env ?? process.env;
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
-  const vm = await store.run((q) => latestItemIssueVmSteps(q, current.record.id));
+  const { vm, phase } = await store.run((q) =>
+    itemIssueVmStatusSteps(q, current.record.id, (options.now?.() ?? new Date()).getTime()),
+  );
   const items = scope.items.map((item, index) => ({
     ...item,
     pr: withPullFacts(item.pr, pulls.get(records[index]!.id)),
@@ -655,9 +657,16 @@ async function readItemDetail(
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
-    ...(vm === null || vm.state === "deleted"
+    ...(phase === null
       ? {}
-      : { issueVm: { provider: vm.provider, state: vm.state } }),
+      : {
+          issueVm: {
+            ...phase,
+            provider: phase.provider ?? "unknown",
+            state: vm === null || vm.state === "deleted" ? ("unknown" as const) : vm.state,
+            since: new Date(phase.since).toISOString(),
+          },
+        }),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],

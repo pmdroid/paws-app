@@ -21,7 +21,7 @@ import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
 import { createExeDevIssueVms } from "./exe-dev";
 import { createProviderIssueVmDriver } from "./driver";
 import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
-import type { IssueVmDriver } from "./lifecycle";
+import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { createStartQueue } from "./start-queue";
 
@@ -37,6 +37,7 @@ export type CloudIssueVmDriverOptions = {
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
+  onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
 };
 
@@ -72,7 +73,14 @@ export function createCloudIssueVmDrivers(
   async function remember(name: string, providerVmId: string) {
     const id = NAME.exec(name)?.[1];
     if (id === undefined) throw new Error(`${name} is not an issue VM name`);
-    await store.run((q) => setIssueVmProviderIdSteps(q, { id: id.toUpperCase(), providerVmId }));
+    await store.transaction(function* (q) {
+      const vmId = id.toUpperCase();
+      yield* setIssueVmProviderIdSteps(q, { id: vmId, providerVmId });
+      if (options.onPhase) {
+        const vm = yield* issueVmByIdSteps(q, vmId);
+        if (vm) yield* options.onPhase(q, vm.itemId, now());
+      }
+    });
   }
 
   async function snapshot(provider: PricedIssueVmProvider, id: string) {
@@ -104,6 +112,7 @@ export function createCloudIssueVmDrivers(
         issueVmId: id,
       });
       yield* markIssueVmTokenMintedSteps(q, { id, now: at });
+      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
     });
     return token;
   }
