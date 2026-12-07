@@ -23,8 +23,12 @@ import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/issue-vm/{exe-dev,cloud,resources,spend}.ts"],
-  summary: "A priced exe.dev issue VM is provisioned, paused, resumed, billed and deleted.",
+  covers: [
+    "src/issue-vm/{exe-dev,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/db/issue-vms.ts",
+  ],
+  summary:
+    "An exe.dev issue VM sleeps after merge, wakes for another issue, and expires when idle.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -107,29 +111,50 @@ export default {
       "the created VM's exe.dev id is stored for presence checks",
       (await db.run((q) => issueVmProviderIdSteps(q, row.id))) === name,
     );
-    for (const [itemState, vmState, operation] of [
-      ["awaiting_input", "asleep", "pauseVm"],
-      ["running", "awake", "resumeVm"],
-      ["cancelled", "deleted", "deleteVm"],
-    ]) {
-      now += 3_600_000;
+    const hour = 3_600_000;
+    const setState = async (itemId: string, state: string) => {
       await db.run((q) =>
-        q.exec(
-          q.orm.update(q.t.workItem).set({ state: itemState }).where(eq(q.t.workItem.id, "first")),
-        ),
+        q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId))),
       );
-      await sweep();
-      proof.expect(
-        `${operation} moves the VM to ${vmState}`,
-        (await vm())?.state === vmState &&
-          exeDev.calls.some((call) => call.operation === operation),
-      );
-    }
+    };
+    now += hour;
+    await setState("first", "merged");
+    await sweep();
+    proof.expect("merge puts the VM to sleep", (await vm())?.state === "asleep");
+    now += 60_000;
+    await queue("second");
+    await place();
+    const reused = await vm("second");
+    proof.expect(
+      "the next item takes ownership and resets the idle timer",
+      reused?.id === row.id &&
+        reused.stateAt === now &&
+        reused.want === "awake" &&
+        (await vm()) === null,
+      reused,
+    );
+    await sweep();
+    proof.expect(
+      "the existing VM wakes without provisioning another",
+      (await vm("second"))?.state === "awake" &&
+        exeDev.calls.some((call) => call.operation === "resumeVm") &&
+        exeDev.calls.filter((call) => call.operation === "createVm").length === 1,
+    );
+    now += hour;
+    await setState("second", "cancelled");
+    await sweep();
+    now += hour;
+    await sweep();
+    proof.expect(
+      "the reassigned VM is deleted after an hour asleep",
+      (await vm("second"))?.state === "deleted" &&
+        exeDev.calls.some((call) => call.operation === "deleteVm"),
+    );
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
-    await queue("second");
+    await queue("third");
     await place();
-    proof.expect("exe.dev is preferred over Boat", (await vm("second"))?.provider === "exe-dev");
+    proof.expect("exe.dev is preferred over Boat", (await vm("third"))?.provider === "exe-dev");
   },
 } satisfies Proof;
