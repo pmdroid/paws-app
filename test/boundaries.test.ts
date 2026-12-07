@@ -164,7 +164,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   merge: ["journal", "core", "db", "github", "questions", "closeout-spec"],
   questions: ["core", "db", "workspace"],
   decisions: ["db", "scheduler"],
-  dashboard: ["assets", "db", "core", "dashboard-links"],
+  dashboard: ["assets", "db", "core", "dashboard-links", "issue-vm"],
   evidence: ["journal", "db", "run-files", "core"],
   "finding-issues": [
     "journal",
@@ -257,6 +257,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "agent-updates": ["agent-catalog", "core", "db", "settings"],
   host: ["journal", "core", "db", "host-operation"],
   loop: [
+    "issue-vm",
     "runner-placement",
     "repository-config",
     "runner-models",
@@ -522,6 +523,8 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "infra-costs": ["db", "issue-vm", "settings", "workspace"],
   "cost-export": ["core", "credentials", "db", "settings", "workspace"],
   "issue-vm": [
+    "runner-placement",
+    "runner-protocol",
     "config",
     "db",
     "intake",

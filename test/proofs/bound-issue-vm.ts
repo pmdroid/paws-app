@@ -14,7 +14,11 @@ import {
   getWorkItem,
   listItemHolds,
   listJobs,
+  latestItemIssueVmSteps,
   listWorkItemEventRows,
+  markIssueVmTokenMintedSteps,
+  moveIssueVmSteps,
+  setIssueVmProviderIdSteps,
   saveSchedulerAdmission,
   setAgentAccountEnabled,
   setIssueVmRunnerSteps,
@@ -22,10 +26,12 @@ import {
 import {
   createFakeIssueVmDriver,
   createIssueVmSweep,
+  issueVmPhaseSteps,
   issueVmPlacementSteps,
   type IssueVmDrivers,
 } from "../../src/issue-vm";
-import { attachOrchestrator } from "../../src/loop";
+import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
+import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import {
@@ -44,8 +50,15 @@ import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/loop/orchestrator.ts", "src/runner-backend/index.ts"],
-  summary: "A repository-bound item without a paired runner requests an issue VM.",
+  covers: [
+    "src/loop/orchestrator.ts",
+    "src/loop/issue-vm-progress.ts",
+    "src/issue-vm/*.ts",
+    "src/runner-backend/index.ts",
+    "src/dashboard/src/live/provider.ts",
+  ],
+  summary:
+    "A repository-bound item requests an issue VM and reports its phases in Linear and the status API.",
   agent: () => [],
   async run(proof) {
     const store = proof.store;
@@ -95,8 +108,37 @@ export default {
     const otherJobs = new JobLoop(store, clock);
     const outbox = new OutboxDispatcher(store, clock);
     const driver = createFakeIssueVmDriver();
-    const issueVmDrivers = { "exe-dev": driver } satisfies IssueVmDrivers;
+    let observeCreate: ((id: string) => Promise<void>) | undefined;
+    const issueVmDrivers = {
+      "exe-dev": {
+        ...driver,
+        async create(id, call) {
+          await observeCreate?.(id);
+          await driver.create(id, call);
+        },
+      },
+    } satisfies IssueVmDrivers;
     const journal: string[] = [];
+    const sweep = createIssueVmSweep(store, {
+      drivers: issueVmDrivers,
+      now,
+      onPhase: reportIssueVmPhaseSteps,
+    });
+    const provider = createLiveStatusProvider(store, { now: () => new Date(now()), env: {} });
+    const vmStatus = async (id: string) => {
+      const result = parseIssueDetailResponse(await provider.issue(id));
+      if (!result.ok) throw new Error(result.error);
+      return result.response.issueVm;
+    };
+    const thoughts = (id: string) =>
+      proof.linear.progress
+        .filter(
+          ({ sessionId, kind, body }) =>
+            sessionId === `session-${id}` &&
+            kind === "thought" &&
+            /issue VM|Paws runner on/.test(body),
+        )
+        .map(({ body }) => body);
     const attach = (jobLoop: JobLoop) =>
       attachOrchestrator({
         store,
@@ -309,10 +351,130 @@ export default {
         hold,
       );
 
+      const waiting = await vmStatus("over-limit");
+      proof.expect(
+        "The status API exposes the admission wait before a VM exists",
+        waiting?.phase === "waiting" &&
+          waiting.detail === hold?.blockers[0] &&
+          waiting.since === new Date(now()).toISOString(),
+        waiting,
+      );
       const vmRunner = await pair("issue-vm-runner", 1, [repository]);
-      await store.run((q) => setIssueVmRunnerSteps(q, { id: bound!.id, runnerId: vmRunner }));
-      await createIssueVmSweep(store, { drivers: issueVmDrivers, now })();
+      const failedId = (await vms("recovering"))[0]!.id;
+      await store.run((q) =>
+        moveIssueVmSteps(q, {
+          id: failedId,
+          generation: 0,
+          now: now(),
+          set: { state: "failed", failure: "The runner install failed." },
+        }),
+      );
+      const observeTwice = async () => {
+        await orchestrator.reconcileExecution();
+        await orchestrator.reconcileExecution();
+      };
+      observeCreate = async (id) => {
+        if (id !== bound!.id) return;
+        await store.run((q) =>
+          setIssueVmProviderIdSteps(q, { id: bound!.id, providerVmId: "provider-vm" }),
+        );
+        await observeTwice();
+        clock.advance(1);
+        await store.run((q) => markIssueVmTokenMintedSteps(q, { id: bound!.id, now: now() }));
+        await observeTwice();
+        const installing = await vmStatus("bound");
+        proof.expect(
+          "The status contract preserves the installing phase and its token timestamp",
+          installing?.phase === "installing" &&
+            installing.state === "creating" &&
+            installing.since === new Date(now()).toISOString(),
+          installing,
+        );
+        await store.run((q) => setIssueVmRunnerSteps(q, { id: bound!.id, runnerId: vmRunner }));
+        await observeTwice();
+      };
+      await sweep();
+      await sweep();
       const [awake] = await vms("bound");
+      await outbox.idle();
+      while ((await outbox.tick()).length) await outbox.idle();
+      const refused = thoughts("over-limit");
+      proof.expect(
+        "Linear reports the admission wait once",
+        Bun.deepEquals(refused, [waiting?.detail]),
+        refused,
+      );
+      const emitted = thoughts("bound");
+      proof.expect(
+        "Five VM phases reach the Linear session in order, once each",
+        Bun.deepEquals(emitted, [
+          "Requested an issue VM on exe-dev.",
+          "exe-dev is creating the issue VM.",
+          "Installing the Paws runner on the issue VM.",
+          "Waiting for the issue VM's runner to connect.",
+          "The issue VM is ready; starting the agent.",
+        ]),
+        emitted,
+      );
+      const failures = thoughts("recovering").filter((line) =>
+        line.startsWith("The issue VM failed"),
+      );
+      proof.expect(
+        "Linear reports the stored failure once before replacement",
+        Bun.deepEquals(failures, [
+          "The issue VM failed: The runner install failed. Paws replaces it.",
+        ]),
+        failures,
+      );
+      const failed = await vmStatus("recovering");
+      proof.expect(
+        "The status API preserves the VM failure detail",
+        failed?.phase === "failed" && failed.detail === "The runner install failed.",
+        failed,
+      );
+      const shape = (await store.run((q) => latestItemIssueVmSteps(q, "bound")))!;
+      const phases = await store.run(function* (q) {
+        const derive = (change: Partial<typeof shape>, at = now()) =>
+          issueVmPhaseSteps(q, { ...shape, ...change }, at);
+        return [
+          (yield* derive({
+            state: "creating",
+            runnerId: null,
+            tokenMintedAt: null,
+            providerVmId: null,
+          }))?.phase,
+          (yield* derive({ state: "creating", runnerId: null, tokenMintedAt: null }))?.phase,
+          (yield* derive({ state: "creating", runnerId: null }))?.phase,
+          (yield* derive({}, now() + 60_000))?.phase,
+          (yield* derive({}))?.phase,
+          (yield* derive({ operation: "wake", state: "asleep" }))?.phase,
+          (yield* derive({ operation: "sleep" }))?.phase,
+          (yield* derive({ state: "asleep" }))?.phase,
+          (yield* derive({ state: "failed" }))?.phase,
+          (yield* derive({ state: "deleting" }))?.phase,
+          (yield* issueVmPhaseSteps(q, null, now(), {
+            line: "Reading the repository VM requirements",
+            since: now(),
+          }))?.phase,
+        ];
+      });
+      proof.expect(
+        "The phase reader classifies each VM shape, including an offline runner",
+        Bun.deepEquals(phases, [
+          "requested",
+          "creating",
+          "installing",
+          "connecting",
+          "ready",
+          "waking",
+          "sleeping",
+          "asleep",
+          "failed",
+          "removing",
+          "waiting",
+        ]),
+        phases,
+      );
       await setAgentAccountEnabled(store, {
         workspaceId: workspace.id,
         accountId: reviewer.id,

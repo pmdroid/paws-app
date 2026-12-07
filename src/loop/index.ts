@@ -145,3 +145,4 @@ export {
 export { repositoryAtPath } from "./repository-location";
 export { recordMissingProjectTeams } from "./project-teams";
 export { backfillRunProfiles } from "./run-profile-backfill";
+export { reportIssueVmPhaseSteps } from "./issue-vm-progress";

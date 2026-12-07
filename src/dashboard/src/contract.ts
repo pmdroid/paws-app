@@ -849,9 +849,26 @@ type StatusCiRun = ReturnType<typeof readCiRun>;
 
 const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
 
+const ISSUE_VM_PHASES = [
+  "waiting",
+  "requested",
+  "creating",
+  "installing",
+  "connecting",
+  "ready",
+  "waking",
+  "sleeping",
+  "asleep",
+  "failed",
+  "removing",
+] as const;
+
 export type StatusIssueVm = {
   provider: string;
   state: (typeof ISSUE_VM_STATES)[number];
+  phase: (typeof ISSUE_VM_PHASES)[number];
+  since: string;
+  detail: string | null;
 };
 
 export interface StatusAgentCheck {
@@ -1044,6 +1061,13 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                   ISSUE_VM_STATES,
                   "issue.issueVm.state",
                 ),
+                phase: oneOf(
+                  string(vm, "phase", "issue.issueVm"),
+                  ISSUE_VM_PHASES,
+                  "issue.issueVm.phase",
+                ),
+                since: dateString(vm, "since", "issue.issueVm"),
+                detail: nullableText(vm, "detail", "issue.issueVm"),
               },
             }),
         earlierSessions: array(body, "earlierSessions", path).map((entry, index) =>

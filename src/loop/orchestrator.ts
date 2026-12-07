@@ -1,3 +1,4 @@
+import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
@@ -4267,7 +4268,7 @@ export class Orchestrator {
           const missing = yield* this.missingAgentAccountSteps(q, item.id, profiles);
           if (missing) return (yield* issueVm(q, item.id, now, { create: false })) && missing;
         }
-        return yield* issueVm(q, item.id, now);
+        return yield* this.placeAndReportIssueVmSteps(q, item.id);
       }.bind(this),
     );
     if (prepared && "reason" in prepared) {
@@ -4276,6 +4277,18 @@ export class Orchestrator {
       return false;
     }
     return prepared;
+  }
+
+  private *placeAndReportIssueVmSteps(
+    q: Q,
+    itemId: string,
+    options?: { create?: boolean },
+  ): Steps<IssueVmPlacement | null> {
+    const now = this.now();
+    const placement = yield* this.options.issueVm!(q, itemId, now, options);
+    if (placement && options?.create !== false)
+      yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
+    return placement;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
@@ -10688,7 +10701,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
               )
                 return yield* issueVm(q, itemId, now, { create: false });
-              return yield* issueVm(q, itemId, now, opts);
+              return yield* this.placeAndReportIssueVmSteps(q, itemId, opts);
             }.bind(this),
           }
         : {}),

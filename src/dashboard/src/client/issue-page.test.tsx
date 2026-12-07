@@ -135,7 +135,13 @@ describe("issue page", () => {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
     const parsed = parseIssueDetailResponse({
       ...data.issue,
-      issueVm: { provider: "exe-dev", state: "awake" },
+      issueVm: {
+        provider: "exe-dev",
+        state: "awake",
+        phase: "ready",
+        since: "2026-01-01T00:00:00Z",
+        detail: null,
+      },
     });
     if (!parsed.ok) throw new Error(parsed.error);
     const html = render({

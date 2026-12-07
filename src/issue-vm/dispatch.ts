@@ -1,3 +1,4 @@
+import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
   deleteIssueVmOversizeSteps,
   errorText,
@@ -7,6 +8,7 @@ import {
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
   runnerStandingSteps,
+  undeletedFailedIssueVmsSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
@@ -35,6 +37,7 @@ import {
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
   type IssueVmDriver,
+  type IssueVmPhaseObserver,
 } from "./lifecycle";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
@@ -47,7 +50,6 @@ export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 const AWAKE_ITEM_STATES = ["running", "verifying", "recovering"];
 const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
-const RUNNER_ONLINE_MS = 60_000;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
@@ -265,8 +267,9 @@ export function* issueVmPlacementSteps(
   return { runnerId: vm.runnerId };
 }
 
-export function* followIssueVmItemsSteps(q: Q, now: number) {
+function* followIssueVmItemsSteps(q: Q, now: number, onPhase?: IssueVmPhaseObserver) {
   for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
+    if (onPhase) yield* onPhase(q, vm.itemId, now);
     if (!KEEP_ITEM_STATES.includes(itemState)) {
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
@@ -302,7 +305,7 @@ export function createIssueVmDrivers(
 
 export function createIssueVmSweep(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number },
+  options: { drivers: IssueVmDrivers; now?: () => number; onPhase?: IssueVmPhaseObserver },
 ) {
   const now = options.now ?? Date.now;
   const lifecycle = createIssueVmLifecycle(store, options);
@@ -310,8 +313,13 @@ export function createIssueVmSweep(
   const deleter = createIssueVmDeleter(store, options);
   return async () => {
     await deleter.claim();
-    await store.transaction((q) => followIssueVmItemsSteps(q, now()));
+    await store.transaction((q) => followIssueVmItemsSteps(q, now(), options.onPhase));
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
+    const { onPhase } = options;
+    if (onPhase) {
+      const failed = await store.run(undeletedFailedIssueVmsSteps);
+      for (const vm of failed) await store.transaction((q) => onPhase(q, vm.itemId, now()));
+    }
     await replacer.sweep().catch((error: unknown) => {
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);
     });
