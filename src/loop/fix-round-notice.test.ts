@@ -303,7 +303,7 @@ test("comments Paws ignores get no 👀 and no Linear thought", async () => {
   await inlineComment(db, clock.now(), { id: 1, author: "someone", body: "Mine.", app: 42 });
   await inlineComment(db, clock.now(), { id: 2, author: "paws-test[bot]", body: "Mine." });
   await inlineComment(db, clock.now(), { id: 3, author: "linter[bot]", body: "Lint." });
-  await inlineComment(db, clock.now(), { id: 4, author: "pascal", body: "<!-- status --> ok" });
+  await inlineComment(db, clock.now(), { id: 4, author: "ci[bot]", body: "<!-- status --> ok" });
   await drain();
 
   expect(await pendingPullComments(db, "eng-1")).toEqual([]);

@@ -426,6 +426,16 @@ describe("pull request comments restart the item", () => {
     expect((await handoff(db))?.handoff).toContain("Please also fix the README.");
   });
 
+  test("a person's quote-reply with an ignored marker restarts with their feedback", async () => {
+    const { db, caps, conversation } = await setup();
+    const body =
+      "> <!-- deploy-security-proof -->\n> Result: **PASS**\n\nPlease confirm the scope.";
+    await conversation({ id: 11, author: "pascal", body });
+    expect(await handlePullComments(db, "eng-1", caps)).toBe("restarted");
+    expect(await resumeJobs(db)).toHaveLength(1);
+    expect((await handoff(db))?.handoff).toContain("Please confirm the scope.");
+  });
+
   test("a comment fix on an accepted head is one candidate review escape, even redelivered", async () => {
     const { db, caps, conversation, inline } = await setup();
     await markCloseoutAccepted(db, "eng-1", "h");
@@ -504,6 +514,18 @@ describe("comments that do not restart", () => {
     ]);
     expect(await handlePullComments(db, "eng-1", caps)).toBe("restarted");
     expect((await handoff(db))?.handoff).toContain("the staging token is readable");
+  });
+
+  test("a marked comment posted via another GitHub App queues no feedback", async () => {
+    const { db, conversation } = await setup();
+    await conversation({
+      id: 11,
+      author: "status-service",
+      body: "<!-- deploy-security-proof -->\nResult: **PASS**",
+      app: 55,
+    });
+    expect(await pullCommentOutcome(db, "conversation", 11)).toBeUndefined();
+    expect(await commentJobs(db)).toHaveLength(0);
   });
 
   test("an inline comment from a review bot without a marker still restarts", async () => {
