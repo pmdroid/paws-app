@@ -183,6 +183,54 @@ export async function enqueueEvidenceCard(
   });
 }
 
+function* enqueueEvidenceUploadSteps(
+  q: Q,
+  sessionId: string,
+  generation: number,
+  evidenceId: string,
+  now: number,
+) {
+  yield* enqueueOutboxOnceSteps(q, {
+    target: "linear",
+    op: "linear.evidence",
+    delivery: "ordered",
+    priority: 0,
+    orderingKey: sessionId,
+    idempotencyKey: `evidence:${sessionId}:${generation}:${evidenceId}`,
+    generation,
+    now,
+    payload: { evidenceId },
+  });
+}
+
+export const PULL_REQUEST_PROOF_LIMIT = 4;
+
+export function inlineEvidenceImage(row: StoredEvidence): boolean {
+  return row.mediaType.startsWith("image/") && row.sizeBytes <= EVIDENCE_INLINE_LIMITS.image;
+}
+
+export function* pullRequestEvidenceIdsSteps(
+  q: Q,
+  input: { itemId: string; head: string; sessionId: string; uploads: boolean; now: number },
+): Steps<string[]> {
+  const rejected = yield* rejectedEvidenceIdsSteps(q, input.itemId);
+  const rows = latestEvidence(
+    (yield* listEvidenceSteps(q, input.itemId)).filter((row) => row.headCommit === input.head),
+  ).filter((row) => !rejected.has(row.id));
+  if (input.uploads) {
+    const generation = yield* linearSessionGenerationSteps(q, input.sessionId);
+    for (const row of rows.filter(inlineEvidenceImage).slice(0, PULL_REQUEST_PROOF_LIMIT)) {
+      if (!row.assetUrl)
+        yield* enqueueEvidenceUploadSteps(q, input.sessionId, generation, row.id, input.now);
+    }
+  }
+  return rows.map((row) => row.id);
+}
+
+export function evidenceFileUrl(publicUrl: string, id: string): string {
+  return `${publicUrl.replace(/\/+$/, "")}/evidence/${encodeURIComponent(id)}`;
+}
+
 /**
  * Keeps a video or screenshot published with a Closeout check id in the evidence store. Nothing
  * is posted per file: Closeout posts one thought per check, and one card after the PR response.
@@ -249,23 +297,13 @@ export async function createEvidenceArtifactPublisher(options: {
             headCommit: evidence.headCommit,
             source: artifact.bytes,
           }));
-        const url = `${options.publicUrl.replace(/\/+$/, "")}/evidence/${encodeURIComponent(stored.id)}`;
+        const url = evidenceFileUrl(options.publicUrl, stored.id);
         const row = await store.run((q) => getEvidenceSteps(q, stored.id));
         const kind = row?.mediaType.startsWith("video/") ? "video" : "image";
         const inline = row !== null && row.sizeBytes <= EVIDENCE_INLINE_LIMITS[kind];
         if (inline && options.uploads && ((await options.reviewed?.(evidence.checkId)) ?? false))
           await store.transaction((q) =>
-            enqueueOutboxOnceSteps(q, {
-              target: "linear",
-              op: "linear.evidence",
-              delivery: "ordered",
-              priority: 0,
-              orderingKey: options.sessionId,
-              idempotencyKey: `evidence:${options.sessionId}:${generation}:${stored.id}`,
-              generation,
-              now: now(),
-              payload: { evidenceId: stored.id, checkId: evidence.checkId, link: url },
-            }),
+            enqueueEvidenceUploadSteps(q, options.sessionId, generation, stored.id, now()),
           );
         return { url, displayName: artifact.displayName };
       })().finally(() => inflight.delete(key));

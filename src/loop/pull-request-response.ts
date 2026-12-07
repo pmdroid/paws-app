@@ -79,3 +79,7 @@ export async function pullRequestReadyResponse(input: {
     .filter(Boolean)
     .join("\n\n");
 }
+
+export function proofParagraph(response: string, files: readonly string[]): string {
+  return [response, "**Proof**", ...files].join("\n\n");
+}
