@@ -470,6 +470,12 @@ export function questionEffects(
     }
     yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
+    if (question.reason === UNCHANGING_ERROR_REASON && item?.state === "queued") {
+      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
+        ready: false,
+      });
+      return;
+    }
     if (item?.state !== "awaiting_input") return;
     yield* failWorkItemSteps(
       q,

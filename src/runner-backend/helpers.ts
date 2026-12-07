@@ -47,12 +47,10 @@ const HELD_JOURNAL_INTERVAL_MS = 5 * 60_000;
 export const HELPER_LANE_BUSY =
   "Queued: the runner's helper lane is busy. Paws retries when it frees.";
 
-/** Each runner's reasons, by runner name, so a failure says why every runner refused. */
-function noRunnerMessage(agent: string, reasons: ReadonlyMap<string, ReadonlySet<string>>): string {
-  const named = reasons.size
-    ? `: ${[...reasons].map(([runner, why]) => `${runner}: ${[...why].join(", ")}`).join("; ")}.`
-    : ".";
-  return `No paired runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
+export function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
+  const named = details.length ? `: ${details.join("; ")}.` : ".";
+  const message = `No paired runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
+  return new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
 }
 
 export function commandRejected(kind: string, error: ZodError): RunnerCommandRejectedError {
@@ -293,8 +291,10 @@ export function createRemoteSessionAgentRunner(options: {
               const name = (await store.run((q) => getRunnerSteps(q, runnerId)))?.name ?? runnerId;
               named.set(name, new Set([...(named.get(name) ?? []), ...why]));
             }
-            const message = noRunnerMessage(profile.agent, named);
-            throw new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
+            throw noRunnerError(
+              profile.agent,
+              [...named].map(([runner, why]) => `${runner}: ${[...why].join(", ")}`),
+            );
           }
           await delay(options.pollIntervalMs ?? 250, undefined, { signal: input.signal });
         }
