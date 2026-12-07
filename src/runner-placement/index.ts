@@ -30,6 +30,7 @@ export type EligibleRunnerReason =
   | "paused"
   | "revoked"
   | "agent-not-signed-in"
+  | "sign-ins-on-disk"
   | "auth-expired"
   | "owner-not-in-team"
   | "owner-inactive";

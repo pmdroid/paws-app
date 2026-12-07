@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -497,6 +498,62 @@ test("startRunner enables and starts the runner service", async () => {
   failing.scriptExec(VM, START_RUNNER, { exitCode: 1, stderr: "Unit not found\n" });
   const error = await bootstrapError(createExeDevBootstrap(options(failing)).startRunner(VM));
   expect(error.step).toBe("start");
+});
+
+test("issue VM startup mounts account homes once and refuses a non-tmpfs mount", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-account-tmpfs-"));
+  try {
+    const homes = join(dir, "accounts");
+    const fstab = join(dir, "fstab");
+    writeFileSync(fstab, "");
+    const exe = setup();
+    const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
+    let tmpfs = true;
+    exe.scriptExec(VM, setupMount, (command) => {
+      const body = command.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
+      const mocks = [
+        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-agent" ] && echo 456; fi; }',
+        "mountpoint() { test -f mounted; }",
+        'mount() { [ -d "$2" ] && echo mounted >> mounted; }',
+        `findmnt() { [ "$*" = "-rn --mountpoint $homes --types tmpfs" ] && ${tmpfs} && test -f mounted; }`,
+        "stat() { echo 123:456:770; }",
+      ].join("\n");
+      const result = Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          mocks +
+            "\n" +
+            body
+              .replace("/var/lib/paws-agent/.paws-accounts", q(homes))
+              .replaceAll("/etc/fstab", q(fstab)),
+        ],
+        { cwd: dir },
+      );
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    });
+    const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
+    exe.scriptExec(VM, START_RUNNER, () => {
+      expect(readFileSync(fstab, "utf8")).toBe(entry);
+      expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
+      return {};
+    });
+    const bootstrap = createExeDevBootstrap(options(exe));
+    await bootstrap.startRunner(VM, "issue-vm");
+    await bootstrap.startRunner(VM, "issue-vm");
+    tmpfs = false;
+    const error = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
+    expect(error.step).toBe("account-homes-tmpfs");
+    expect(commands(exe)).toEqual([
+      expect.stringMatching(setupMount),
+      START_RUNNER,
+      expect.stringMatching(setupMount),
+      START_RUNNER,
+      expect.stringMatching(setupMount),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("resetIdentity stops the runner and removes its identity and command store", async () => {

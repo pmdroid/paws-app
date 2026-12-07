@@ -72,7 +72,7 @@ export function createExeDevIssueVms({
       await bootstrap.stageToken(input.name, await input.mintToken());
       await bootstrap.joinTailnet(input.name);
       const runner = await bootstrap.enroll(input.name);
-      await bootstrap.startRunner(input.name);
+      await bootstrap.startRunner(input.name, "issue-vm");
       return runner;
     },
     async sleep(name) {

@@ -41,6 +41,15 @@ fetch "$deb" "https://github.com/pmdroid/paws-app/releases/download/v$PAWS_RUNNE
 chmod 0644 "$deb"
 PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install "$deb"
 
+homes=/var/lib/paws-agent/.paws-accounts
+uid=$(id -u paws-runner)
+gid=$(id -g paws-agent)
+mkdir -p "$homes"
+entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=$uid,gid=$gid 0 0"
+if ! grep -Fxq -- "$entry" /etc/fstab; then
+  printf '%s\n' "$entry" >> /etc/fstab
+fi
+
 fetch "$workdir/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch" "$kind_sha256"
 install -m 0755 "$workdir/kind" /usr/local/bin/kind
 
