@@ -926,7 +926,10 @@ export async function readAlerts(
       id: `closeout_policy_missing:${repository}`,
       severity: "critical",
       title: `${repository} has no usable ${path === ".agents/closeout.yaml" ? "Closeout policy" : path} on main`,
-      detail: `${error}. ${waiting} items wait and start once main has a valid ${path}.`,
+      detail:
+        path === ".agents/closeout.yaml"
+          ? `${error}. ${waiting} items wait and start once main has a valid ${path}.`
+          : `${error}. Queued items start once main has a valid ${path}.`,
       since,
     })),
     ...questionAlerts(questions),
