@@ -412,8 +412,8 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
       fix: null,
     });
     const fix = "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)";
-    const pawsConfig = (probe: DoctorProbe) =>
-      doctorChecks(probe).find((item) => item.name === "paws-config");
+    const pawsConfig = (result: DoctorProbe) =>
+      doctorChecks(result).find((item) => item.name === "paws-config");
     const path = ".agents/paws.yaml";
     expect(pawsConfig(ready)).toEqual({
       name: "paws-config",
