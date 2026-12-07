@@ -1234,6 +1234,7 @@ describe("member VM", () => {
     step: "install",
     failure: null,
     runnerId: null,
+    size: null,
     steps: [
       { step: "create", state: "done", elapsedMs: 12_000 },
       { step: "install", state: "running", elapsedMs: 95_000 },
