@@ -379,6 +379,7 @@ import {
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
   itemRunnerVerdictsSteps,
+  ownRunnerFreeSteps,
   createRunnerHostRefusals,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
@@ -2380,6 +2381,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   signInChecks,
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
+              ownRunnerFree: (
+                q: Q,
+                itemId: string,
+                profile: { agent: string; model?: string | null },
+                now: number,
+              ) => ownRunnerFreeSteps(q, store, { itemId, ...profile, now }, signInChecks),
               issueVm: function* (q: Q, itemId: string, now: number, opts?: { create?: boolean }) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;

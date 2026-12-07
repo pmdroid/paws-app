@@ -1104,6 +1104,12 @@ export type OrchestratorOptions = {
    * and its thought. Null when a runner is usable or only offline. SQLite only.
    */
   runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
+  ownRunnerFree?: (
+    q: Q,
+    itemId: string,
+    profile: { agent: string; model?: string | null },
+    now: number,
+  ) => Steps<boolean>;
   repositoryRefusals?: (
     itemId: string,
     now: number,
@@ -4154,7 +4160,8 @@ export class Orchestrator {
     const { issueVm } = this.options;
     const placeIssueVm =
       issueVm && !readString(payload, "admissionRunnerId")
-        ? (current: WorkItemRecord) => this.prepareIssueVm(current, issueVm)
+        ? (current: WorkItemRecord, ownFirst = false) =>
+            this.prepareIssueVm(current, issueVm, ownFirst)
         : undefined;
     try {
       const handoff = readString(payload, "handoff") ?? undefined;
@@ -4213,7 +4220,7 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      const prepared = await placeIssueVm?.(item);
+      const prepared = await placeIssueVm?.(item, true);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
         item = await this.beginQueuedItem(item);
@@ -4271,6 +4278,7 @@ export class Orchestrator {
   private async prepareIssueVm(
     item: WorkItemRecord,
     issueVm: NonNullable<OrchestratorOptions["issueVm"]>,
+    ownFirst = false,
   ) {
     const config = loadSettings(this.options.pawsRoot);
     if (
@@ -4281,6 +4289,7 @@ export class Orchestrator {
     )
       await this.readRepositoryAdmission(item);
     const now = this.now();
+    if (ownFirst && (await this.ownRunnerFree(item, config, now))) return null;
     const prepared = await this.store.transaction(
       function* (this: Orchestrator, q: Q) {
         if (!hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) {
@@ -4298,6 +4307,33 @@ export class Orchestrator {
       return false;
     }
     return prepared;
+  }
+
+  private async ownRunnerFree(
+    item: WorkItemRecord,
+    config: ReturnType<typeof loadSettings>,
+    now: number,
+  ): Promise<boolean> {
+    const { ownRunnerFree } = this.options;
+    if (!ownRunnerFree) return false;
+    return this.store
+      .run(
+        function* (this: Orchestrator, q: Q) {
+          if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) return false;
+          const profiles = yield* this.admissionProfilesSteps(q, item, config);
+          return profiles ? yield* ownRunnerFree(q, item.id, profiles.implementer, now) : false;
+        }.bind(this),
+      )
+      .catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.ownRunnerFree",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        return false;
+      });
   }
 
   private *placeAndReportIssueVmSteps(

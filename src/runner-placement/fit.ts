@@ -455,3 +455,29 @@ export function* itemRunnerVerdictsSteps(
       : {}),
   };
 }
+
+export function* ownRunnerFreeSteps(
+  q: Q,
+  store: Db,
+  input: ItemRunnerProfile,
+  checks: SignInChecks = {},
+): Steps<boolean> {
+  const scope = yield* itemOwnerScopeSteps(q, input.itemId);
+  if (!scope?.ownerUserId) return false;
+  const personal = new Set(
+    (yield* eligibleRunnersSteps(q, {
+      ...scope,
+      agent: input.agent,
+      purpose: "work",
+      now: input.now,
+    }))
+      .filter((runner) => runner.ownerId === scope.ownerUserId && runner.isolation !== "issue_vm")
+      .map((runner) => runner.id),
+  );
+  if (personal.size === 0) return false;
+  const verdicts = yield* itemRunnerVerdictsSteps(q, store, input, checks);
+  const own = (verdicts?.runners ?? [])
+    .filter((verdict) => verdict.rejection === null && personal.has(verdict.id))
+    .map((verdict) => verdict.id);
+  return own.length > 0 && (yield* runnerSlotFreeSteps(q, own, input.now));
+}
