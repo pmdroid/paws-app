@@ -1736,12 +1736,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               if (yield* runnerHasCapacitySteps(q, host.id, now)) return true;
             return false;
           }),
-        agentForItem: (itemId) => async (input) => {
+        agentForItem: (itemId, onDispatch) => async (input) => {
           input.signal?.throwIfAborted();
           await ready;
           const backend = await remote;
           input.signal?.throwIfAborted();
-          return backend.agents.forItem(itemId)(input);
+          return backend.agents.forItem(itemId, onDispatch)(input);
         },
         agentForSession: (sessionId, purpose, onLaneWait, itemId) => async (input) => {
           input.signal?.throwIfAborted();

@@ -232,13 +232,15 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
       await options.remember(input.name, id);
       await wake(input.name);
       await exec(input.name, INSTABOX_PREPARE_COMMAND, "Preparing the machine for the runner");
-      if (input.packages?.length)
+      if (input.packages?.length) {
+        await input.recordPackages?.();
         await exec(
           input.name,
           issueVmAptCommand(input.packages),
           "Installing issue VM packages",
           300_000,
         );
+      }
       await install(input.name, await input.mintToken());
       await exec(input.name, `sudo ${INSTABOX_BOOT_HOOK}`, "The boot step");
       await bootstrap.stageToken(input.name, await input.mintToken());

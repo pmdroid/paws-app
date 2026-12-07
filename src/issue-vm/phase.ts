@@ -15,6 +15,7 @@ const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
+  "packages",
   "installing",
   "connecting",
   "ready",
@@ -105,6 +106,7 @@ export function* issueVmPhaseSteps(
   }
   if (vm.tokenMintedAt !== null) return phase("installing", vm.tokenMintedAt);
   if (vm.state === "awake") return phase("connecting");
+  if (vm.packagesAt !== null) return phase("packages", vm.packagesAt);
   return vm.state === "creating" && vm.providerVmId === null
     ? phase("requested", vm.createdAt)
     : phase("creating");

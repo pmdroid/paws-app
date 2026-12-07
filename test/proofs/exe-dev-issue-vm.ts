@@ -1,13 +1,20 @@
 import { eq } from "drizzle-orm";
 import { boatTokenPath, exeDevTokenPath } from "../../src/config";
+import { FakeClock } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
-import { issueVmProviderIdSteps, latestItemIssueVmSteps, type Q } from "../../src/db";
+import {
+  issueVmProviderIdSteps,
+  latestItemIssueVmSteps,
+  noteRunnerSeenSteps,
+  type Q,
+} from "../../src/db";
 import {
   createIssueVmDrivers,
   createIssueVmSweep,
   enabledIssueVmProviders,
   issueVmHourlyUsd,
   issueVmName,
+  itemIssueVmStatusSteps,
   issueVmPlacementSteps,
   issueVmSpendSteps,
 } from "../../src/issue-vm";
@@ -17,42 +24,58 @@ import {
   createFakeExeDev,
   createFakeInstaBox,
 } from "../../src/provisioning";
+import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
 import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
+const clock = new FakeClock(NOW);
+
 export default {
   covers: [
-    "src/issue-vm/{exe-dev,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/issue-vm/{exe-dev,instabox,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
     "src/provisioning/bootstrap.ts",
   ],
   summary:
     "An exe.dev issue VM sleeps after merge, wakes for another issue, and expires when idle.",
+  clock,
   agent: () => [],
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
     await seedSettings(
       db,
-      '[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
+      '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
     );
     const home = process.env.PAWS_HOME!;
     writeSecretFile(exeDevTokenPath(home), "fake-token");
     const exeDev = createFakeExeDev();
     const bootstrap = createFakeBootstrap({
-      enroll: async (name) => ({
-        runnerId: await pair(name, 1, [REPOSITORY]),
-        workspaceId: workspace.id,
-      }),
+      async enroll(name) {
+        const runnerId = await pair(name, 1, [REPOSITORY]);
+        await db.run((q) => noteRunnerSeenSteps(q, runnerId, now));
+        return { runnerId, workspaceId: workspace.id };
+      },
     });
     const starts: Array<string | undefined> = [];
     let now = NOW;
+    const phases = new Map<string, string[]>();
+    const onPhase = function* (q: Q, itemId: string, at: number) {
+      const { phase } = yield* itemIssueVmStatusSteps(q, itemId, at);
+      const seen = phases.get(itemId) ?? [];
+      if (phase && seen.at(-1) !== phase.phase) seen.push(phase.phase);
+      phases.set(itemId, seen);
+      yield* reportIssueVmPhaseSteps(q, itemId, at);
+    };
     const drivers = createIssueVmDrivers(db, undefined, {
       exeDev,
+      now: () => now,
+      onPhase,
       boat: createFakeBoat(),
       instaBox: createFakeInstaBox(),
       bootstrap: async () => ({
@@ -65,9 +88,9 @@ export default {
       readToken: () => "fake-token",
       clock: { now: () => now, sleep: async () => {} },
     });
-    const sweep = createIssueVmSweep(db, { drivers, now: () => now });
+    const sweep = createIssueVmSweep(db, { drivers, now: () => now, onPhase });
     const placement =
-      (off = false, cpus = 4, disk_gb?: number) =>
+      (off = false, cpus = 4, disk_gb?: number, packages = ["binutils"]) =>
       (q: Q, itemId = "first") =>
         issueVmPlacementSteps(q, {
           workspaceId: workspace.id,
@@ -81,14 +104,14 @@ export default {
           ),
           repository: {
             name: REPOSITORY,
-            read: () => ({ resources: { cpus, disk_gb }, packages: ["binutils"] }),
+            read: () => ({ resources: { cpus, disk_gb }, packages }),
           },
         });
-    const place = (diskGb?: number) =>
+    const place = (diskGb?: number, packages?: string[]) =>
       dispatch(db, {
         now,
         admission: workspaceAdmission(db),
-        issueVm: placement(false, 4, diskGb),
+        issueVm: placement(false, 4, diskGb, packages),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
     await queue("first");
@@ -109,6 +132,12 @@ export default {
       { stdout: "exited 0\n" },
     ]);
     await sweep();
+    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "ready"];
+    proof.expect(
+      "exe.dev reports each provisioning phase",
+      Bun.deepEquals(phases.get("first"), provisioned),
+      phases.get("first"),
+    );
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
       "exe.dev provisions and enrolls at the repository size with default placement and no saved price",
@@ -165,13 +194,9 @@ export default {
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
     await queue("third");
-    await place(40);
+    await place(40, []);
     const third = await vm("third");
     const thirdName = third && issueVmName(third.id, "exe-dev");
-    if (thirdName) {
-      exeDev.scriptExec(thirdName, /install -y -- binutils/, {});
-      exeDev.scriptExec(thirdName, /^if \[ -s \/tmp\/paws-iv-packages/, { stdout: "exited 0\n" });
-    }
     await sweep();
     const larger = await vm("third");
     const createLarger = exeDev.calls.findLast((call) => call.operation === "createVm");
@@ -185,5 +210,61 @@ export default {
         issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
       { larger, createLarger },
     );
+    proof.expect(
+      "exe.dev skips the packages phase when there are no packages",
+      Bun.deepEquals(
+        phases.get("third"),
+        provisioned.filter((phase) => phase !== "packages"),
+      ),
+      phases.get("third"),
+    );
+    await setState("third", "cancelled");
+    await sweep();
+    for (const packages of [[], ["binutils"]]) {
+      const itemId = packages.length ? "instabox-packages" : "instabox-plain";
+      await queue(itemId);
+      await db.transaction((q) =>
+        issueVmPlacementSteps(q, {
+          workspaceId: workspace.id,
+          memberUserId: userId,
+          itemId,
+          now,
+          providers: ["instabox"],
+          repository: { name: REPOSITORY, read: () => ({ packages }) },
+        }),
+      );
+      await sweep();
+      const seen = phases.get(itemId);
+      const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
+      proof.expect(
+        `InstaBox reports the provisioning phases for ${itemId}`,
+        Bun.deepEquals(seen, expected),
+        seen,
+      );
+      await setState(itemId, "cancelled");
+      await sweep();
+    }
+    for (let index = 0; index < provisioned.length; index += 1) {
+      clock.advance(31_000);
+      await proof.flushLinear();
+    }
+    for (const [itemId, count] of [
+      ["first", 1],
+      ["third", 0],
+      ["instabox-packages", 1],
+      ["instabox-plain", 0],
+    ] as const) {
+      const lines = proof.linear.progress.filter(
+        ({ sessionId, kind, body }) =>
+          sessionId === `session-${itemId}` &&
+          kind === "thought" &&
+          body === "Installing the repository's packages on the issue VM.",
+      );
+      proof.expect(
+        `Linear posts the package phase ${count} time(s) for ${itemId}`,
+        lines.length === count,
+        lines,
+      );
+    }
   },
 } satisfies Proof;

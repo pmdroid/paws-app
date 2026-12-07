@@ -125,6 +125,8 @@ export function createCloudIssueVmDrivers(
     getVm,
     snapshot: (id: string) => snapshot(provider, id),
     mintToken,
+    now,
+    onPhase: options.onPhase,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({

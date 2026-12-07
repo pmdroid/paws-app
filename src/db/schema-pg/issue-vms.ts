@@ -52,6 +52,7 @@ export const issueVm = pgTable(
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
     sleepRefusal: text("sleep_refusal"),
     sleepRefusedAt: bigint("sleep_refused_at", { mode: "number" }),
+    packagesAt: bigint("packages_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
     spec: jsonb().$type<IssueVmSpec>(),
     provisionedSize: jsonb("provisioned_size").$type<

@@ -167,6 +167,7 @@ export function* lockIssueVmSteps(q: Q, id: string) {
 
 export type IssueVmPhaseRow = IssueVm & {
   providerVmId: string | null;
+  packagesAt: number | null;
   tokenMintedAt: number | null;
 };
 
@@ -687,6 +688,21 @@ export function* setIssueVmProvisionedSizeSteps(
       .set({ provisionedSize: size })
       .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create"))),
   );
+}
+
+export function* markIssueVmPackagesSteps(
+  q: Q,
+  { id, generation, now }: { id: string; generation: number; now: number },
+) {
+  const { issueVm: v } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .update(v)
+      .set({ packagesAt: now })
+      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create")))
+      .returning({ itemId: v.itemId }),
+  );
+  return row?.itemId;
 }
 
 export function* setIssueVmProviderIdSteps(q: Q, input: { id: string; providerVmId: string }) {
