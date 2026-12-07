@@ -183,6 +183,7 @@ import {
   StaleQuestionOwner,
   assertQuestionOwner,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   SavedWorkRewritten,
@@ -201,10 +202,6 @@ import {
   type PlacementRefusal,
   type RunnerPlacement,
 } from "../runner-placement";
-
-class RunnerUnavailableError extends Error {
-  override readonly name = "RunnerUnavailableError";
-}
 
 /** The runner did not finish preparing the agent in time. It is temporary, so the item retries. */
 export class RemotePreparationTimeout extends Error {

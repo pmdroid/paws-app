@@ -375,6 +375,7 @@ import {
   StaleQuestionOwner,
   ReviewerModelConflict,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   SavedWorkRewritten,
   type RunnerRepositoryRefusal,
@@ -4129,13 +4130,12 @@ export class Orchestrator {
         }
       }
       const { issueVm } = this.options;
-      const at = this.now();
-      const prepareVm = await this.store.transaction(function* (q) {
-        // The scheduler placed it on a runner: no issue VM for this start.
-        if (readString(payload, "admissionRunnerId")) return null;
-        if (!issueVm || (yield* getWorkItemRepositorySteps(q, itemId))) return null;
-        return yield* issueVm(q, itemId, at);
-      });
+      const placeIssueVm =
+        issueVm && !readString(payload, "admissionRunnerId")
+          ? () => this.store.transaction((q) => issueVm(q, itemId, this.now()))
+          : undefined;
+      const prepareVm = await placeIssueVm?.();
+      const issueVmWait = "Wait for the repository's issue VM.";
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
         const github = repository && this.githubForRepository(repository);
@@ -4174,7 +4174,7 @@ export class Orchestrator {
         if (!item) return;
       }
       if (prepareVm && !("runnerId" in prepareVm)) {
-        await this.requeueForModel(item, job, "Wait for the repository's issue VM.");
+        await this.requeueForModel(item, job, issueVmWait);
         return;
       }
       const now = this.now();
@@ -4193,7 +4193,23 @@ export class Orchestrator {
         );
         return undefined;
       });
-      await this.runItem(item, handoff, freshRun(item));
+      try {
+        await this.runItem(item, handoff, freshRun(item));
+      } catch (error) {
+        if (
+          !(
+            error instanceof RunnerUnavailableError ||
+            (error instanceof Error && error.cause instanceof RunnerUnavailableError)
+          ) ||
+          job.queue !== JOB_KIND.resume ||
+          !placeIssueVm
+        )
+          throw error;
+        await this.assertJobCurrent(itemId);
+        if (!(await placeIssueVm())) throw error;
+        await this.settleItemAwake(itemId);
+        if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
+      }
     }
   }
 

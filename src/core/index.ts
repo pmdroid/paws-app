@@ -156,6 +156,7 @@ export {
   type RunnerAccountLimit,
   ReviewerModelConflict,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   type RunnerRepositoryRefusal,
   type RunnerSetupNeed,

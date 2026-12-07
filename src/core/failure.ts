@@ -156,6 +156,10 @@ export type RunnerAccountLimit = {
   catalog: boolean;
 };
 
+export class RunnerUnavailableError extends Error {
+  override readonly name = "RunnerUnavailableError";
+}
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(
