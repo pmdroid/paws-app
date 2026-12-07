@@ -240,7 +240,7 @@ function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
     : "";
   const label = reported || (vm?.step === "ready" ? "Size not reported yet" : "");
   return label
-    ? `<p class="text-xs text-muted-foreground" data-member-vm-size>${esc(label)}</p>`
+    ? `<div class="text-xs text-muted-foreground" data-member-vm-size>${esc(label)}</div>`
     : "";
 }
 

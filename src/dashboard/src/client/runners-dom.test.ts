@@ -538,7 +538,7 @@ test("a runner that is not a member VM has no Delete VM", async () => {
   expect(root.querySelector("[data-vm-delete]")).toBeNull();
 });
 
-test("the Runners page leaves member VM size to Settings, for admins too", async () => {
+test("the Runners page leaves member VM size settings to Workspace, for admins too", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
