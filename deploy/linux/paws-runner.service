@@ -13,6 +13,9 @@ SupplementaryGroups=paws-agent paws-results
 Environment=HOME=/var/lib/paws-runner
 StateDirectory=paws-runner
 StateDirectoryMode=0700
+RuntimeDirectory=paws-runner/credentials
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
 WorkingDirectory=/var/lib/paws-runner
 ExecStart=/opt/paws-runner/bin/paws-runner runner daemon --config /etc/paws-runner/config.json
 SuccessExitStatus=130

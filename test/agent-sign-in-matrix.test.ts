@@ -14,6 +14,7 @@ import {
 } from "../src/db";
 import {
   openRunnerAccountHome,
+  onTmpfs,
   returnRunnerAgentCredentials,
   runnerAgentCredentials,
   runnerSignInsLeft,
@@ -456,6 +457,22 @@ describePglite((connect) => {
         if (mode === "central") expect(returned.join(), cell).not.toContain(REFRESH);
         store.remove(account, agent);
         expect(runnerSignInsLeft(agentHome), cell).toEqual([]);
+        if (row === 0 && existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
+          const vmHome = mkdtempSync("/dev/shm/paws-sign-in-matrix-");
+          dirs.push(vmHome);
+          chmodSync(vmHome, 0o770);
+          const vmStore = runnerAgentCredentials(vmHome, undefined, true);
+          if (agent === "opencode")
+            expect(() => vmStore.write(account, agent, delivered)).toThrow(
+              "OpenCode sign-ins are refused on an issue VM",
+            );
+          else {
+            vmStore.write(account, agent, delivered);
+            const bindingHome = openRunnerAccountHome(vmHome, account, agent);
+            for (const file of delivered)
+              expect(existsSync(join(bindingHome, file.path)), cell).toBe(true);
+          }
+        }
       }
   }, 60_000);
 });

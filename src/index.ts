@@ -856,8 +856,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return stored?.blob?.includes(".paws/api-key.json") ?? false;
     },
     refreshableSteps: function* (q: Q, accountId: string) {
-      if ((yield* readAgentAuthSteps(q, accountId)) !== null) return false;
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
+      if (stored?.agent !== "claude" && (yield* readAgentAuthSteps(q, accountId)) !== null)
+        return false;
       return credentialRefreshable(stored?.blob);
     },
   };

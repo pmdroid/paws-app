@@ -187,7 +187,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       await bootstrap.stageToken(input.name, await input.mintToken());
       await bootstrap.joinTailnet(input.name);
       const enrolled = await bootstrap.enroll(input.name);
-      await bootstrap.startRunner(input.name);
+      await bootstrap.startRunner(input.name, "issue-vm");
       return { name: input.name, id: created.id, ...enrolled };
     },
 

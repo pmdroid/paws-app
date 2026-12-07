@@ -24,7 +24,7 @@ async function releaseTests(name: string, skips = false) {
 }
 
 test("the installer ships the agent unit, its polkit rule and its environment directory", async () => {
-  expect(await releaseTests("AgentUnit")).toMatch(/Ran 3 tests[\s\S]*\nOK\n?$/);
+  expect(await releaseTests("AgentUnit")).toMatch(/Ran 4 tests[\s\S]*\nOK\n?$/);
 });
 
 test("the agent execution service has private temporary directories", () => {

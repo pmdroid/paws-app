@@ -2286,6 +2286,13 @@ class AgentUnit(unittest.TestCase):
         self.assertNotIn("StateDirectoryMode", unit)
         self.assertIn("-/run/paws-runner/agent", self.unit("paws-runner.service")["ReadWritePaths"])
 
+    def test_runner_creates_a_private_credential_store_on_every_start(self):
+        unit = self.unit("paws-runner.service")
+        self.assertEqual(unit["User"], ["paws-runner"])
+        self.assertEqual(unit["RuntimeDirectory"], ["paws-runner/credentials"])
+        self.assertEqual(unit["RuntimeDirectoryMode"], ["0700"])
+        self.assertEqual(unit["RuntimeDirectoryPreserve"], ["no"])
+
 
 class AgentUserDefault(unittest.TestCase):
     def setUp(self):

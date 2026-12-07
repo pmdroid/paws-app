@@ -1,22 +1,30 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
   createAgentAccountSteps,
+  putWorkspaceUser,
   writeAgentAuthSteps,
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
+  recordRunnerAccountCapabilitySteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
+import { onTmpfs, runnerAgentCredentials, runnerAccountHome } from "../src/runner-execution";
+import { createRunnerHealth } from "../src/runner-health";
+import { createRunnerModels } from "../src/runner-models";
+import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
   agentCredentialContext,
   openForRunner,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
+  RunnerCommandSchema,
+  RunnerAgentCredentialFilesSchema,
   signRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
@@ -40,6 +48,12 @@ describePglite((connect) => {
     open.push(handle);
     const { db } = handle;
     await withoutForeignKeys(db);
+    await putWorkspaceUser(db, {
+      id: "owner",
+      linearUserId: "owner",
+      name: "Owner",
+      email: "owner@example.invalid",
+    });
     const root = mkdtempSync(join(tmpdir(), "paws-credential-handoff-"));
     dirs.push(root);
     const authority = await initializeRunnerAuthority(join(root, "issuer"));
@@ -65,7 +79,7 @@ describePglite((connect) => {
       }),
     );
     for (const runnerId of ["old", "new"]) {
-      await seedRunner(db, runnerId);
+      await seedRunner(db, runnerId, { lastSeenAt: NOW });
       await seed(db, (q) =>
         q.orm.insert(q.t.runnerCertificate).values({
           fingerprint: `${runnerId}-${issued.fingerprint}`,
@@ -240,12 +254,12 @@ describePglite((connect) => {
     );
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
     await db.transaction((q) =>
-      writeAgentAuthSteps(q, claude.id, JSON.stringify({ state: "signed-in" })),
+      writeAgentAuthSteps(q, fresh, JSON.stringify({ state: "signed-in" })),
     );
     await db.transaction((q) =>
       writeAgentCredentialSteps(q, secretsDir, {
         accountId: claude.id,
-        runnerId: null,
+        runnerId: "old",
         version: 2,
         blob: JSON.stringify([{ path: ".claude/.credentials.json", data: "e30=" }]),
         now: NOW,
@@ -264,7 +278,7 @@ describePglite((connect) => {
     });
     const poll = () =>
       polling.attachCredentials("new", [
-        envelope("new", "login_check", "unsealable", "claude", claude.id),
+        envelope("new", "login_check", "unsealable", "codex", fresh),
         envelope("new", "login_check", "central"),
       ]);
     try {
@@ -277,9 +291,81 @@ describePglite((connect) => {
     } finally {
       restore();
     }
-    const unsealableLines = lines.filter((line) => line.includes(claude.id));
+    const unsealableLines = lines.filter((line) => line.includes(fresh));
     expect(unsealableLines).toHaveLength(2);
-    expect(unsealableLines[0]).toContain("Unsupported central credential");
+    expect(unsealableLines[0]).toContain("without the sign-in");
+    if (existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
+      const home = mkdtempSync("/dev/shm/paws-claude-probe-");
+      dirs.push(home);
+      const { id: bindingId } = await db.transaction((q) =>
+        bindAgentAccountSteps(q, {
+          userId: "owner",
+          workspaceId: "acme",
+          accountId: claude.id,
+          runnerId: "new",
+          now: NOW,
+        }),
+      );
+      const claudeBinding = { accountId: claude.id, bindingId };
+      const fit = () =>
+        db.run((q) =>
+          resolveRunnerAccountSteps(q, { id: "new" }, "acme", {
+            agent: "claude",
+            model: "sonnet",
+            at: NOW,
+            purpose: "work",
+          }),
+        );
+      await db.transaction((q) =>
+        recordRunnerAccountCapabilitySteps(
+          q,
+          "new",
+          { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: [] },
+          NOW,
+        ),
+      );
+      const models = createRunnerModels({ store: db, work, now: () => NOW });
+      await models.refresh();
+      const [probe] = await work.commands("new");
+      const command = RunnerCommandSchema.parse(
+        JSON.parse(Buffer.from(probe!.payload, "base64url").toString("utf8")),
+      );
+      expect(command).toMatchObject({ type: "probe", account: claudeBinding });
+      await db.transaction((q) =>
+        writeAgentAuthSteps(q, claude.id, JSON.stringify({ state: "signed-in" })),
+      );
+      const [redelivery] = await work.commands("new");
+      const claudeBlob = openForRunner(
+        readFileSync(key.keyPath, "utf8"),
+        redelivery!.credential!.sealed!,
+        agentCredentialContext(command.id, claude.id, redelivery!.credential!.version),
+      );
+      runnerAgentCredentials(home, undefined, true).write(
+        claudeBinding,
+        "claude",
+        RunnerAgentCredentialFilesSchema.parse(JSON.parse(claudeBlob)),
+      );
+      expect(
+        readFileSync(
+          join(runnerAccountHome(home, claudeBinding), ".claude/.credentials.json"),
+          "utf8",
+        ),
+      ).toBe("{}");
+      await createRunnerHealth({ store: db, work, now: () => NOW }).submit("new", {
+        executionId: "01J0000000000000000000EXE1",
+        commandId: command.id,
+        account: claudeBinding,
+        role: "implementer",
+        stopReason: "end_turn",
+        timedOut: false,
+        cancelled: false,
+        authRequired: false,
+        agentExited: true,
+        models: [{ id: "sonnet", name: "Sonnet" }],
+      });
+      await models.refresh();
+      expect(await fit()).toMatchObject({ account: claudeBinding });
+    }
     const binding = await db.transaction((q) =>
       bindAgentAccountSteps(q, {
         userId: "owner",

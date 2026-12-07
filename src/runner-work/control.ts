@@ -760,7 +760,10 @@ export function createRunnerWork(options: {
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
-          const central = named && (yield* readAgentAuthSteps(q, named.account.accountId));
+          const central =
+            named &&
+            named.agent !== "claude" &&
+            (yield* readAgentAuthSteps(q, named.account.accountId));
           if (central && !pem) throw new RunnerWorkFencedError();
           if (!named || !pem || stored?.agent !== named.agent || stored.blob === null) {
             sent.push(envelope);
@@ -797,10 +800,11 @@ export function createRunnerWork(options: {
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable");
       return store.run(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
-        yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
+        const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
         if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
           throw new RunnerWorkFencedError();
-        if (!(yield* readAgentAuthSteps(q, accountId))) throw new RunnerWorkFencedError();
+        if (account.agent === "claude" || !(yield* readAgentAuthSteps(q, accountId)))
+          throw new RunnerWorkFencedError();
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
@@ -823,8 +827,9 @@ export function createRunnerWork(options: {
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable.");
       return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
-        yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
-        if (yield* readAgentAuthSteps(q, input.accountId)) throw new RunnerWorkFencedError();
+        const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
+        if (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
+          throw new RunnerWorkFencedError();
         const blob = JSON.stringify(input.files);
         const result = yield* writeAgentCredentialSteps(q, secretsDir, {
           accountId: input.accountId,

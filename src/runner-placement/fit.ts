@@ -159,17 +159,6 @@ export function* resolveRunnerAccountSteps(
       binding.runnerId === runner.id && binding.agent === input.agent && binding.removedAt === null,
   );
   if (!bindings.length) return { reason: "agent not signed in", code: "not_signed_in" };
-  if (
-    input.role !== "reviewer" &&
-    input.catalog !== false &&
-    input.model &&
-    !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model, !!routed))
-  )
-    return {
-      reason: modelUnofferedReason(input.agent, input.model),
-      code: "model",
-      refusals: [],
-    };
   const refusals: AccountRefusal[] = [];
   for (const binding of bindings) {
     if (
@@ -201,7 +190,11 @@ export function* resolveRunnerAccountSteps(
       reported: input.homeReported,
     });
     if (homeless) {
-      refusals.push({ reason: homeless, code: "account-home" });
+      refusals.push(
+        !input.homeReported && homeless === "The runner has not reported this account binding"
+          ? { reason: "agent not signed in", code: "not_signed_in" }
+          : { reason: homeless, code: "account-home" },
+      );
       continue;
     }
     const readiness = yield* bindingReadinessSteps(q, {
@@ -213,11 +206,19 @@ export function* resolveRunnerAccountSteps(
       exceptCommandId: input.exceptCommandId,
       refreshable: refreshableSteps ? yield* refreshableSteps(q, binding.accountId) : true,
     });
-    if (readiness.ready)
+    if (readiness.ready) {
+      if (
+        input.role !== "reviewer" &&
+        input.catalog !== false &&
+        input.model &&
+        !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model, !!routed))
+      )
+        return { reason: modelUnofferedReason(input.agent, input.model), code: "model" };
       return {
         account: { accountId: binding.accountId, bindingId: binding.id, named: true },
         low: readiness.low,
       };
+    }
     refusals.push({
       reason:
         readiness.reason === "busy"
