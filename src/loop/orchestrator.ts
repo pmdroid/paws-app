@@ -4224,15 +4224,30 @@ export class Orchestrator {
   private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
     if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
     const repository = await this.repositoryForItem(item);
-    return repository === null || this.repositoryConfigReady(item, repository);
+    if (!repository) return true;
+    const admission = this.repositoryAdmissions.get(item.id);
+    const file =
+      admission?.file &&
+      admission.repository &&
+      sameRepository(admission.repository, repository) &&
+      admission.expires > this.now()
+        ? admission.file
+        : await this.readRepositoryFile(item.id, repository);
+    if (!(await this.repositoryConfigReady(item, repository, file))) return false;
+    this.repositoryAdmissions.set(item.id, {
+      version: item.version,
+      repository,
+      file,
+      expires: this.now() + 60_000,
+    });
+    return true;
   }
 
   private async repositoryConfigReady(
     item: WorkItemRecord,
     repository: RepositoryBinding,
-    admitted?: RepositoryConfig,
+    file: RepositoryConfig,
   ): Promise<boolean> {
-    const file = admitted ?? (await this.readRepositoryFile(item.id, repository));
     if (!file.missing && !file.error) return true;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
