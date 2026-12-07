@@ -1045,7 +1045,10 @@ export type OrchestratorOptions = {
       onLaneWait?: (waiting: boolean) => Promise<void>,
       itemId?: string,
     ): typeof runAgent;
-    agentForItem(itemId: string): (options: RunAgentOptions) => Promise<RunAgentResult>;
+    agentForItem(
+      itemId: string,
+      onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,
+    ): (options: RunAgentOptions) => Promise<RunAgentResult>;
     /**
      * Whether the runners the item ran on report all of its commands gone since `since`, so a
      * conversation blocked on their cleanup can continue. SQLite only.
@@ -12117,13 +12120,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(kind === "thought" && key.startsWith("pull-request-opened:"))
     )
       return;
+    const { deduplicateThought, ...activity } = details;
     return yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: key,
       delivery,
-      payload: { ...details, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
+      deduplicateThought,
+      payload: { ...activity, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
       now: this.now(),
     });
   }
@@ -12257,7 +12262,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private remoteAgentForItem(itemId: string) {
-    const runner = this.options.remoteExecution?.agentForItem(itemId);
+    const postPreparing = (q: Q, runId: string, runnerName: string) =>
+      this.postPreparingSteps(q, itemId, runId, runnerName);
+    const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);
@@ -12293,6 +12300,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.assertJobCurrent(itemId);
       return result;
     };
+  }
+
+  private *postPreparingSteps(
+    q: Q,
+    itemId: string,
+    runId: string,
+    runnerName: string,
+  ): Steps<void> {
+    const item = yield* getWorkItemSteps(q, itemId);
+    if (item?.currentRunId !== runId) return;
+    yield* this.postSteps(
+      q,
+      item,
+      "thought",
+      `Preparing the checkout and runtimes on ${runnerName}.`,
+      `preparing:${itemId}:${runId}`,
+      { deduplicateThought: false },
+      "ordered",
+    );
   }
 
   private async mergeTurnTaken(itemId: string): Promise<boolean> {
@@ -15696,6 +15722,7 @@ type LiveOperation = {
 };
 
 type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
+  deduplicateThought?: boolean;
   proof?: readonly string[];
 };
 

@@ -821,7 +821,7 @@ export function createRemoteAgentRunner(options: {
     cancelItem,
     handOverItem,
     runInProgress: (runId: string) => readers.has(runId),
-    forItem(itemId: string) {
+    forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
       const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
@@ -2043,6 +2043,12 @@ export function createRemoteAgentRunner(options: {
                         });
                     },
                   );
+                  if (onDispatch && input.role === "implementer" && !isChecks)
+                    yield* onDispatch(
+                      q,
+                      selected.runId,
+                      (yield* runnerNameSteps(q, selected.id)) ?? selected.id,
+                    );
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)

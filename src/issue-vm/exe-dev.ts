@@ -57,7 +57,10 @@ export function createExeDevIssueVms({
     async create(input) {
       const created = await exeDev.createVm(input.name, input.size);
       await remember(input.name, created.id);
-      if (input.packages?.length) await installPackages(input.name, input.packages);
+      if (input.packages?.length) {
+        await input.recordPackages?.();
+        await installPackages(input.name, input.packages);
+      }
       const deadline = clock.now() + 900_000;
       let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
         input.name,

@@ -23,6 +23,7 @@ const PHASES = {
   waiting: ["queued", "Waiting"],
   requested: [STATES.creating[0], "Requested"],
   creating: STATES.creating,
+  packages: [STATES.creating[0], "Installing packages"],
   installing: [STATES.creating[0], "Installing runner"],
   connecting: [STATES.creating[0], "Connecting"],
   ready: [STATES.awake[0], "Ready"],

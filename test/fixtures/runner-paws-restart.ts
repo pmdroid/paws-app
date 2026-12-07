@@ -177,7 +177,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
       client: githubClient(origin, github),
     }),
     remoteExecution: {
-      agentForItem: (id) => backend.forItem(id),
+      agentForItem: backend.forItem,
       agentForSession() {
         throw new Error("Unexpected routing helper");
       },
@@ -643,6 +643,17 @@ try {
     );
     const old = [...commands.values()].find((c) => c.type === "run")!;
     assert(old.type === "run");
+    const preparingKey = `preparing:${code}:${old.runId}`;
+    const preparingRows = async () =>
+      (await listOutbox(paws.store)).filter((row) => row.idempotencyKey === preparingKey);
+    await waitFor(
+      () =>
+        tracker.progress.some(
+          ({ kind, body }) =>
+            kind === "thought" && body === "Preparing the checkout and runtimes on fixture.",
+        ),
+      { what: "Linear preparation thought before the agent reports activity" },
+    );
     const oldExecution = executions.get(old.id);
     const branch = (await getWorkItem(paws.store, code))?.branchName;
     assert(
@@ -705,6 +716,8 @@ try {
     assert.equal((await getWorkItem(paws.store, code))?.branchName, branch);
     assert(!accepted.some((r) => r.commandId === old.id));
     assert(replacement.generation > old.generation);
+    assert.equal(replacement.runId, old.runId);
+    assert.equal((await preparingRows()).length, 1);
     assert.notEqual((await getWorkItem(paws.store, code))?.state, "failed");
     if (oldExecution) assert(stops > 0, "old worker must be stopped before replacement");
     finish(replacement);

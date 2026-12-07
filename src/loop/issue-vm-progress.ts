@@ -20,6 +20,8 @@ function thought({ phase, provider, detail }: IssueVmPhase): string | null {
       return `Requested an issue VM on ${provider}.`;
     case "creating":
       return `${provider} is creating the issue VM.`;
+    case "packages":
+      return "Installing the repository's packages on the issue VM.";
     case "installing":
       return "Installing the Paws runner on the issue VM.";
     case "connecting":

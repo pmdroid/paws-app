@@ -1,5 +1,6 @@
 import {
   issueVmByIdSteps,
+  markIssueVmPackagesSteps,
   setIssueVmProvisionedSizeSteps,
   setIssueVmRunnerSteps,
   type Db,
@@ -13,7 +14,7 @@ import {
   type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
-import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
+import type { IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
 
 import {
   DEFAULT_ISSUE_VM,
@@ -32,6 +33,7 @@ export type ProviderIssueVmCreate = {
   size: ExeDevVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
+  recordPackages?: () => Promise<void>;
   recordSize?: (size: NonNullable<IssueVm["provisionedSize"]>) => Promise<void>;
 };
 
@@ -44,6 +46,8 @@ export type ProviderIssueVms = {
 
 export type IssueVmDriverOptions = {
   store: Db;
+  now?: () => number;
+  onPhase?: IssueVmPhaseObserver;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
   mintToken: (id: string) => Promise<string>;
@@ -105,6 +109,18 @@ export function createProviderIssueVmDriver(
           ...(diskGb === null ? {} : { diskGb: Math.ceil(diskGb) }),
         },
         recordSize,
+        recordPackages: async () => {
+          call.signal.throwIfAborted();
+          const now = (options.now ?? Date.now)();
+          await options.store.transaction(function* (q) {
+            const itemId = yield* markIssueVmPackagesSteps(q, {
+              id,
+              generation: call.generation,
+              now,
+            });
+            if (itemId && options.onPhase) yield* options.onPhase(q, itemId, now);
+          });
+        },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         mintToken: () => options.mintToken(id),
       });

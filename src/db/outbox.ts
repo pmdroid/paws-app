@@ -70,6 +70,7 @@ const PROGRESS_SQL = (row: string) =>
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop" | "status";
 
 export type NewOutbox = {
+  deduplicateThought?: boolean;
   delivery?: OutboxDelivery;
   generation?: number;
   target: OutboxTarget;
@@ -1112,6 +1113,7 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     generation !== fence.generation || (fence.stopped && delivery !== "stop") || Boolean(terminal);
   const repeated =
     blocked ||
+    row.deduplicateThought === false ||
     (yield* q.one(
       q.orm
         .select({ one: sql`1` })
