@@ -174,14 +174,13 @@ export default {
     }
     await sweep();
     const larger = await vm("third");
-    const createLarger = exeDev.calls.find(
-      (call) => call.operation === "createVm" && call.vm === thirdName,
-    );
+    const createLarger = exeDev.calls.findLast((call) => call.operation === "createVm");
     proof.expect(
       "exe.dev remains preferred over Boat with a 40 GB request and records the provisioned size and price",
       larger?.provider === "exe-dev" &&
         larger.state === "awake" &&
         Bun.deepEquals(larger.provisionedSize, { vcpus: 4, memoryGb: 8, diskGb: 40 }) &&
+        createLarger?.vm === thirdName &&
         createLarger?.command?.includes("--disk=40GB") === true &&
         issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
       { larger, createLarger },
