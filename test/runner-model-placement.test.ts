@@ -58,7 +58,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
   });
   expect(offered.map((runner) => runner.id)).toEqual([current]);
   expect(rejected).toContain(`${lagging}: claude does not offer ${MODEL}`);
-  expect(rejected).toContain(`${empty}: claude does not offer ${MODEL}`);
+  expect(rejected).toContain(`${empty}: claude models are not probed yet on this runner`);
   const wide = await createRunnerPlacement({ store: db, now: () => NOW }).candidates({
     ...request,
     profile: { agent: "claude", model: `${MODEL}[1m]` },
