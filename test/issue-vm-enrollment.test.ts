@@ -158,7 +158,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
   );
   expect(waitingOffline).toEqual({ wait: "Waiting for its issue VM runner to come online" });
 
-  // Once the VM runner heartbeats and reports memory-only account protocol, placement selects it.
+  const liveBindings = [{ bindingId: bindings[0]!.id, agent: "claude" as const }];
   await db.transaction(function* (q) {
     yield* noteRunnerSeenSteps(q, runnerId, NOW + 4);
     yield* recordRunnerHostStatusSteps(
@@ -171,7 +171,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     yield* recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
-      { protocol: RUNNER_ACCOUNT_PROTOCOL, bindings: [] },
+      { protocol: RUNNER_ACCOUNT_PROTOCOL, bindings: liveBindings },
       NOW + 4,
     );
   });
@@ -217,7 +217,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
-      { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: [] },
+      { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: liveBindings },
       NOW + 6,
     ),
   );

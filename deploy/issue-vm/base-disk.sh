@@ -164,6 +164,7 @@ inspect() {
   [ -z "$(ls -A "$root/var/lib/cloud/instances" 2>/dev/null)" ] || fail "cloud-init instances are left"
   [ ! -e "$root/etc/netplan/50-cloud-init.yaml" ] || fail "the build's network config is left"
   [ ! -e "$root/etc/paws-runner/config.json" ] || fail "a runner enrollment is left"
+  [ -f "$root/etc/paws-runner/issue-vm" ] || fail "the issue VM marker is missing"
   [ -z "$(ls -A "$root/var/lib/paws-runner" 2>/dev/null)" ] || fail "runner state is left in /var/lib/paws-runner"
   [ -z "$(find "$root/root" "$root/home" -name authorized_keys 2>/dev/null)" ] || fail "an authorized_keys file is left"
   [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-agent-docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"

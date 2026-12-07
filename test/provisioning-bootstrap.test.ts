@@ -500,14 +500,29 @@ test("startRunner enables and starts the runner service", async () => {
   expect(error.step).toBe("start");
 });
 
-test("issue VM startup mounts account homes once and refuses a non-tmpfs mount", async () => {
+test("issue VM startup writes the marker and mounts account homes before the service starts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "paws-account-tmpfs-"));
   try {
     const homes = join(dir, "accounts");
     const fstab = join(dir, "fstab");
+    const markerPath = "/etc/paws-runner/issue-vm";
+    const marker = join(dir, "paws-runner", "issue-vm");
     writeFileSync(fstab, "");
     const exe = setup();
     const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
+    const setupMarker = `sudo install -D -o root -g root -m 0644 /dev/null ${markerPath} && sudo test -f ${markerPath}`;
+    let writeMarker = true;
+    exe.scriptExec(VM, setupMarker, (command) => {
+      const result = Bun.spawnSync([
+        "sh",
+        "-c",
+        command
+          .replace("sudo install -D -o root -g root", writeMarker ? "install -D" : "true")
+          .replace("sudo test", "test")
+          .replaceAll(markerPath, q(marker)),
+      ]);
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    });
     let tmpfs = true;
     exe.scriptExec(VM, setupMount, (command) => {
       const body = command.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
@@ -534,6 +549,7 @@ test("issue VM startup mounts account homes once and refuses a non-tmpfs mount",
     });
     const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
+      expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};
@@ -544,12 +560,21 @@ test("issue VM startup mounts account homes once and refuses a non-tmpfs mount",
     tmpfs = false;
     const error = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
     expect(error.step).toBe("account-homes-tmpfs");
+    rmSync(marker);
+    writeMarker = false;
+    const missingMarker = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
+    expect(missingMarker.step).toBe("issue-vm-marker");
+    expect(missingMarker.message).toContain(markerPath);
     expect(commands(exe)).toEqual([
+      setupMarker,
       expect.stringMatching(setupMount),
       START_RUNNER,
+      setupMarker,
       expect.stringMatching(setupMount),
       START_RUNNER,
+      setupMarker,
       expect.stringMatching(setupMount),
+      setupMarker,
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
