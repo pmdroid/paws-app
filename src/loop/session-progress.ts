@@ -3,6 +3,7 @@ import type { TaskMode } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   activeCloseoutChecksSteps,
+  closeoutSelectedFileCount,
   enqueueOutboxOnceSteps,
   getWorkItemSteps,
   listAgentCloseoutSteps,
@@ -11,6 +12,7 @@ import {
   sessionFenceGenerationSteps,
   sessionLinkQueuedSteps,
   type Db,
+  type CloseoutTestSelection,
   type Q,
   type Steps,
 } from "../db";
@@ -36,8 +38,7 @@ type RunningCloseout = {
   id: string;
   attempt: number;
   startedAt: number;
-  passed: number;
-  total: number;
+  selectedFileCount?: number;
 };
 
 export function* runningCloseoutSteps(q: Q, itemId: string): Steps<RunningCloseout | null> {
@@ -47,41 +48,33 @@ export function* runningCloseoutSteps(q: Q, itemId: string): Steps<RunningCloseo
     const running = checks.find((check) => check.state === "running");
     if (running?.startedAt != null)
       return {
-        ...running,
+        id: running.id,
+        attempt: running.attempt,
         startedAt: running.startedAt,
-        passed: checks.filter((check) => check.state === "passed").length,
-        total: checks.length,
+        selectedFileCount:
+          running.id === "test"
+            ? closeoutSelectedFileCount(running.testSelection as CloseoutTestSelection | null)
+            : undefined,
       };
   }
   if (item?.state !== "running" || !item.currentRunId) return null;
   const events = yield* listAgentCloseoutSteps(q, [item.currentRunId]);
   const head = events.at(-1)?.progress.head;
-  const checks = new Map<string, string>();
-  const active = new Map<string, { id: string; attempt: number; startedAt: number }>();
+  const active = new Map<string, RunningCloseout>();
   for (const { at, progress } of events) {
-    if (progress.head !== head) continue;
-    if (progress.type === "report") {
-      for (const check of progress.checks) checks.set(check.id, check.status);
-    } else if (progress.type === "started") {
-      checks.set(progress.id, "running");
+    if (progress.head !== head || progress.type === "report") continue;
+    if (progress.type === "started") {
       active.set(progress.id, { id: progress.id, attempt: progress.attempt, startedAt: at });
-    } else {
-      checks.set(progress.id, progress.state);
-      if (active.get(progress.id)?.attempt === progress.attempt) active.delete(progress.id);
-    }
+    } else if (active.get(progress.id)?.attempt === progress.attempt) active.delete(progress.id);
   }
-  const running = active.values().next().value;
-  return running
-    ? {
-        ...running,
-        passed: [...checks.values()].filter((state) => state === "passed").length,
-        total: checks.size,
-      }
-    : null;
+  return active.values().next().value ?? null;
 }
 
 export function closeoutKeepaliveLine(check: RunningCloseout, now: number): string {
-  return `${check.id} still running, ${Math.floor((now - check.startedAt) / 60_000)} min (attempt ${check.attempt}). ${check.passed} of ${check.total} checks passed.`;
+  const count = check.selectedFileCount;
+  const files = count === undefined ? "" : ` (${count} ${count === 1 ? "file" : "files"})`;
+  const minutes = Math.max(0, Math.floor((now - check.startedAt) / 60_000));
+  return `Closeout is running \`${check.id}\`${files}, ${minutes} min so far.`;
 }
 
 const PHASE_LINES: Record<Phase, string> = {
@@ -401,6 +394,8 @@ export function* linearSessionProgressSteps(
      * line it posted, else the phase name.
      */
     *keepalive(q: Q, lastLine: string | null): Steps<string> {
+      const running = itemId ? yield* runningCloseoutSteps(q, itemId) : null;
+      if (running) return closeoutKeepaliveLine(running, now());
       const latest = (yield* latestPlan(q))?.payload as typeof saved;
       const current = latest?.phase ?? phase;
       const agentSteps = latest?.agentSteps ?? steps;

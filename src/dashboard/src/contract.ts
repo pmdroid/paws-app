@@ -519,6 +519,9 @@ export interface StatusCheck {
   approval?: StatusRuleApproval;
   failedTests?: StatusFailedTests | null;
   testSelection?: StatusTestSelection | null;
+  selectedFileCount?: number | null;
+  liveTail?: string | null;
+  liveAt?: number | null;
 }
 
 export interface StatusFailedTests {
@@ -2539,6 +2542,11 @@ function readCheck(input: unknown, path: string): StatusCheck {
     evidencePath: optionalText(body, "evidencePath"),
     active: optionalBoolean(body, "active"),
     tokens: optionalCount(body, "tokens", path),
+    ...(body.liveTail === undefined ? {} : { liveTail: optionalText(body, "liveTail") }),
+    ...(body.liveAt === undefined ? {} : { liveAt: optionalCount(body, "liveAt", path) }),
+    ...(body.selectedFileCount === undefined
+      ? {}
+      : { selectedFileCount: optionalCount(body, "selectedFileCount", path) }),
     ...(body.probeSha256 === undefined ? {} : { probeSha256: optionalText(body, "probeSha256") }),
     ...(body.approval === undefined
       ? {}

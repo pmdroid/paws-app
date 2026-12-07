@@ -9,6 +9,7 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, type Clock } from "../src/core";
+import { createLiveStatusProvider, parseIssueDetailResponse } from "../src/dashboard";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -199,6 +200,14 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
   let checksCommands = 0;
   let ended = 0;
   const midRun: Array<Record<string, string>> = [];
+  const provider = createLiveStatusProvider(db);
+  const readTest = async () => {
+    const detail = parseIssueDetailResponse(await provider.issue("ENG-8"));
+    expect(detail.ok).toBe(true);
+    return detail.ok
+      ? detail.response.verdicts[0]?.checks.find((check) => check.id === "test")
+      : undefined;
+  };
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const runner = cloneRunnerPg(
     repository,
@@ -248,13 +257,46 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
         onProgress: (event) => {
           reported = reported.then(async () => {
             await options.closeoutProgress?.record(event);
-            if (event.type === "started" && event.id === "test") {
+            if (event.type === "report" || event.id !== "test") return;
+            const output = async (tail: string) =>
+              options.closeoutProgress?.record({
+                ...event,
+                type: "output",
+                tail,
+                bytes: Buffer.byteLength(tail),
+                elapsedMs: 1,
+              });
+            if (event.type === "started") {
+              await output("first line");
+              const first = await readTest();
+              expect(first).toMatchObject({ state: "running", liveTail: "first line" });
+              elapsed++;
+              const tail = "  <result>\nsecond line\n";
+              await output(tail);
+              const latest = await readTest();
+              expect(latest?.liveTail).toBe(tail);
+              expect(latest?.liveAt).toBeGreaterThan(first!.liveAt!);
+              const detail = await provider.issue("ENG-8");
+              expect(
+                detail?.verdicts[0]?.checks.find((check) => check.id === "install"),
+              ).not.toHaveProperty("liveTail");
               const steps = (await listCloseoutProgress(db)).at(-1)?.steps ?? [];
               midRun.push(Object.fromEntries(steps.map((step) => [step.id, step.state])));
               elapsed += 20 * 60_000;
               await orchestrator.recoverStalledCloseout();
               expect(ended).toBe(1);
               expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+            }
+            if (event.type === "finished") {
+              const before = (await listCloseoutProgress(db)).at(-1);
+              expect(before?.steps.find((step) => step.id === "test")).toMatchObject({
+                state: "passed",
+                liveTail: null,
+                liveAt: null,
+              });
+              expect(await readTest()).not.toHaveProperty("liveTail");
+              await output("late output");
+              expect((await listCloseoutProgress(db)).at(-1)).toEqual(before!);
             }
           });
         },

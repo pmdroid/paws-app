@@ -54,6 +54,8 @@ export const closeoutStep = pgTable(
     timeoutReason: text("timeout_reason"),
     stdout: text().default("").notNull(),
     stderr: text().default("").notNull(),
+    liveTail: text("live_tail"),
+    liveAt: bigint("live_at", { mode: "number" }),
     truncated: integer().default(0).notNull(),
     outputKey: text("output_key"),
     outputBytes: bigint("output_bytes", { mode: "number" }),
