@@ -83,13 +83,14 @@ exit ${exit}
     chmodSync(join(dir, "rulecheck"), 0o755);
     return dir;
   };
-  const report = async (options: { mise?: string[]; system?: string }) => {
+  const report = async (options: { mise?: string[]; system?: string; bundled?: string }) => {
     const gitDir = dirname(Bun.which("git")!);
     const session = createCloseoutSession(repo, {
       policy: async () => workspacePolicyFiles(repo),
       builtinRulecheck: true,
       runtimeBinPaths: options.mise,
       basePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
+      ...(options.bundled ? { rulecheckFallbackPath: options.bundled } : {}),
     });
     return JSON.parse(await session.runRemaining("shadow"));
   };
@@ -351,11 +352,21 @@ test("the checkout's mise bin path comes before the system PATH", async () => {
   expect((await report({ system, mise: [mise] })).rulecheck.version).toBe("0.2.1");
 });
 
+test("the runner's bundled Rulecheck runs when the checkout pins none", async () => {
+  const { bin, report } = setup("base-rule");
+  const bundled = bin("bundled", "0.2.2");
+  expect((await report({ bundled })).rulecheck.version).toBe("0.2.2");
+  const mise = bin("mise", "0.2.1");
+  expect((await report({ bundled, mise: [mise] })).rulecheck.version).toBe("0.2.1");
+});
+
 test("no Rulecheck anywhere says it isn't installed", async () => {
   const { report } = setup("base-rule");
   const result = await report({});
   expect(result.rulecheck.outcome).toBe("unjudged");
-  expect(result.rulecheck.reason).toBe("Rulecheck isn't installed; pin it in mise.toml");
+  expect(result.rulecheck.reason).toBe(
+    "Rulecheck isn't installed on this runner; update the runner or pin it in mise.toml",
+  );
   expect(result.rulecheck.version).toBeNull();
 });
 

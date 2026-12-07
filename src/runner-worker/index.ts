@@ -141,6 +141,7 @@ import { openGitHubReadConfig, type GitHubReadConfig, type GitHubReadSource } fr
 import {
   installRuntimes,
   prependRuntimePath,
+  RUNNER_BIN_DIR,
   runnerMiseDirectories,
   withAgentBin,
   withoutRunnerBin,
@@ -1710,6 +1711,7 @@ export async function executeRunnerCommand(
         focus: command.closeoutFocus,
         pullRequest: async () => command.pullRequestDraft,
         basePath: withAgentBin("/usr/local/bin:/usr/bin:/bin"),
+        rulecheckFallbackPath: RUNNER_BIN_DIR,
         runtimeBinPaths: installed.binPaths,
         onProgress: recordCloseout,
       });

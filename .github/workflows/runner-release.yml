@@ -176,7 +176,7 @@ jobs:
           mkdir "$RUNNER_TEMP/rpm-extracted"
           rpm2cpio "$runner_package" | (cd "$RUNNER_TEMP/rpm-extracted" && cpio -id --quiet)
           payload="$RUNNER_TEMP/rpm-extracted/usr/lib/paws-runner-package"
-          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service bin/rulecheck bin/rulecheck-evaluator
       - name: Verify Debian package
         env:
           DEBIAN_ARCHITECTURE: ${{ matrix.architecture }}
@@ -189,7 +189,7 @@ jobs:
           dpkg-deb --extract "$package" "$RUNNER_TEMP/debian-extracted"
           payload="$RUNNER_TEMP/debian-extracted/usr/lib/paws-runner-package"
           python3 -I -B "$payload/release.py" verify --artifact "$payload/artifact.tar" --manifest "$payload/manifest.json"
-          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service bin/rulecheck bin/rulecheck-evaluator
           cd dist
           sha256sum --check *.sha256
       - name: Attest runner package

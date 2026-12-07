@@ -31,6 +31,14 @@ GH_SHA256 = {
 }
 GH_LIMIT = 134_217_728
 GH_BINARY_LIMIT = 268_435_456
+RULECHECK_VERSION = "0.2.2"
+RULECHECK_TARGET = {"linux-x64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu"}
+RULECHECK_SHA256 = {
+    "x86_64-unknown-linux-gnu": "2eefcc94edeb8be1f6a909a5e10130139ca0569beec7b23263253943660faad3",
+    "aarch64-unknown-linux-gnu": "0a2d32029d944be36498e41c73b8e19ebadf1163d830b23fc18b83a466786d88",
+}
+RULECHECK_LIMIT = 67_108_864
+RULECHECK_BINARIES = ("rulecheck", "rulecheck-evaluator")
 # contrib/dockerd-rootless.sh from moby tag docker-v29.1.3 (git blob a5d13d02e3686c07e4dff208d44dacaf45d35c7d),
 # vendored as deploy/linux/dockerd-rootless.sh. The package ships it; nothing fetches it at install time.
 DOCKERD_ROOTLESS_SHA256 = "8eb00d61b5e78ffc0dcd628f056389b5859cc61d6fe3ce17b4a3a4b08143c8a5"
@@ -106,6 +114,8 @@ REQUIRED = {
     "bin/mise",
     "bin/paws-runner",
     "agent-bin/gh",
+    "bin/rulecheck",
+    "bin/rulecheck-evaluator",
     "app/package.json",
     "app/bun.lock",
     "app/src/index.ts",
@@ -113,7 +123,7 @@ REQUIRED = {
     "app/src/acp/ask-team-mcp.ts",
     "app/src/process/process-anchor.ts",
 } | {f"deploy/linux/{name}" for name in ASSETS}
-BINARIES = ("bin/bun", "bin/mise", "bin/paws-runner", "agent-bin/gh")
+BINARIES = ("bin/bun", "bin/mise", "bin/paws-runner", "agent-bin/gh", "bin/rulecheck", "bin/rulecheck-evaluator")
 # bin/paws-runner runs the runner entry on the bundled Bun, so the release carries Bun once.
 # Bun would otherwise read .env and bunfig.toml (which can preload code) from the working directory.
 RUNNER_LAUNCHER = b"#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/current/src/runner-cli/main.ts \"$@\"\n"
@@ -194,6 +204,54 @@ def download_gh(platform_name, opener=urllib.request.urlopen):
     if len(content) > GH_LIMIT:
         raise ValueError("gh download exceeds size limit")
     return extract_gh(verify_gh(content, platform_name), platform_name)
+
+
+def rulecheck_target(platform_name):
+    if platform_name not in RULECHECK_TARGET:
+        raise ValueError("Unsupported Rulecheck platform")
+    return RULECHECK_TARGET[platform_name]
+
+
+def rulecheck_url(platform_name):
+    target = rulecheck_target(platform_name)
+    return f"https://github.com/pmdroid/rulecheck/releases/download/rust-v{RULECHECK_VERSION}/rulecheck-{RULECHECK_VERSION}-{target}.tar.gz"
+
+
+def verify_rulecheck(content, platform_name):
+    target = rulecheck_target(platform_name)
+    if hashlib.sha256(content).hexdigest() != RULECHECK_SHA256[target]:
+        raise ValueError(f"Rulecheck {RULECHECK_VERSION} {target} checksum mismatch")
+    return content
+
+
+def extract_rulecheck(content, platform_name):
+    folder = f"rulecheck-{RULECHECK_VERSION}-{rulecheck_target(platform_name)}/bin"
+    binaries = {}
+    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
+        for name in RULECHECK_BINARIES:
+            try:
+                member = archive.getmember(f"{folder}/{name}")
+            except KeyError as error:
+                raise ValueError(f"Rulecheck archive has no bin/{name}") from error
+            if not member.isreg() or member.size > RULECHECK_LIMIT:
+                raise ValueError(f"Rulecheck archive has no regular bin/{name}")
+            binaries[name] = archive.extractfile(member).read()
+    return binaries
+
+
+def download_rulecheck(platform_name, opener=urllib.request.urlopen):
+    with opener(rulecheck_url(platform_name), timeout=300) as response:
+        content = response.read(RULECHECK_LIMIT + 1)
+    if len(content) > RULECHECK_LIMIT:
+        raise ValueError("Rulecheck download exceeds size limit")
+    return extract_rulecheck(verify_rulecheck(content, platform_name), platform_name)
+
+
+def check_rulecheck_pin(mise_toml):
+    pinned = re.search(r'^"github:pmdroid/rulecheck"\s*=\s*"rust-v([0-9.]+)"', mise_toml, re.MULTILINE)
+    if pinned is None or pinned.group(1) != RULECHECK_VERSION:
+        found = pinned.group(1) if pinned else None
+        raise ValueError(f"deploy/linux/release.py bundles Rulecheck {RULECHECK_VERSION} but mise.toml pins {found}")
 
 
 def read_regular(path, limit):

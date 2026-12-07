@@ -189,6 +189,94 @@ print(json.dumps({"version": release.GH_VERSION, "digests": pinned, "required": 
   });
 });
 
+test("the runner package pins Rulecheck for both architectures, refuses a wrong checksum and checks the mise pin", async () => {
+  const release = new URL("../deploy/linux/release.py", import.meta.url).pathname;
+  const script = `
+import hashlib, importlib.util, io, json, sys, tarfile
+spec = importlib.util.spec_from_file_location("release", sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+class Response(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+def tarball(target):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+        for name in ("rulecheck", "rulecheck-evaluator", "README.md"):
+            content = name.encode()
+            member = tarfile.TarInfo(f"rulecheck-{release.RULECHECK_VERSION}-{target}/{'bin/' if name != 'README.md' else ''}{name}")
+            member.size = len(content)
+            member.mode = 0o755
+            archive.addfile(member, io.BytesIO(content))
+    return stream.getvalue()
+pinned = dict(release.RULECHECK_SHA256)
+requested = []
+results = {}
+for platform_name, target in release.RULECHECK_TARGET.items():
+    content = tarball(target)
+    def opener(url, timeout):
+        requested.append(url)
+        return Response(content)
+    try:
+        release.download_rulecheck(platform_name, opener)
+        results[platform_name] = {"wrong": None}
+    except ValueError as error:
+        results[platform_name] = {"wrong": str(error)}
+    release.RULECHECK_SHA256[target] = hashlib.sha256(content).hexdigest()
+    results[platform_name]["right"] = {name: value.decode() for name, value in release.download_rulecheck(platform_name, opener).items()}
+    release.RULECHECK_SHA256[target] = pinned[target]
+pins = {}
+for text in (open(sys.argv[2]).read(), '"github:pmdroid/rulecheck" = "rust-v0.0.1"', ""):
+    try:
+        release.check_rulecheck_pin(text)
+        pins[len(pins)] = None
+    except ValueError as error:
+        pins[len(pins)] = str(error)
+print(json.dumps({"version": release.RULECHECK_VERSION, "digests": pinned, "required": sorted(name for name in release.REQUIRED if "rulecheck" in name), "binaries": sorted(name for name in release.BINARIES if "rulecheck" in name), "requested": requested, "results": results, "pins": pins}))
+`;
+  const mise = new URL("../mise.toml", import.meta.url).pathname;
+  const child = Bun.spawn(["python3", "-I", "-B", "-c", script, release, mise], {
+    env: { PATH: "/usr/bin:/bin", LANG: "C" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(stderr).toBe("");
+  expect(code).toBe(0);
+  const result = JSON.parse(stdout);
+  for (const digest of Object.values(result.digests)) expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  expect(result.required).toEqual(["bin/rulecheck", "bin/rulecheck-evaluator"]);
+  expect(result.binaries).toEqual(["bin/rulecheck", "bin/rulecheck-evaluator"]);
+  const url = (target: string) =>
+    `https://github.com/pmdroid/rulecheck/releases/download/rust-v${result.version}/rulecheck-${result.version}-${target}.tar.gz`;
+  expect(result.requested).toEqual([
+    url("x86_64-unknown-linux-gnu"),
+    url("x86_64-unknown-linux-gnu"),
+    url("aarch64-unknown-linux-gnu"),
+    url("aarch64-unknown-linux-gnu"),
+  ]);
+  const binaries = { rulecheck: "rulecheck", "rulecheck-evaluator": "rulecheck-evaluator" };
+  expect(result.results).toEqual({
+    "linux-x64": {
+      wrong: `Rulecheck ${result.version} x86_64-unknown-linux-gnu checksum mismatch`,
+      right: binaries,
+    },
+    "linux-arm64": {
+      wrong: `Rulecheck ${result.version} aarch64-unknown-linux-gnu checksum mismatch`,
+      right: binaries,
+    },
+  });
+  expect(result.pins).toEqual({
+    0: null,
+    1: `deploy/linux/release.py bundles Rulecheck ${result.version} but mise.toml pins 0.0.1`,
+    2: `deploy/linux/release.py bundles Rulecheck ${result.version} but mise.toml pins None`,
+  });
+});
+
 test("a packed runner artifact has no coding agent, musl package, devDependency or dashboard, and keeps every required file", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-pack-"));
   const deploy = new URL("../deploy/linux/", import.meta.url).pathname;
@@ -209,6 +297,7 @@ def write(path, content=b"synthetic"):
 for name in release.REQUIRED:
     write(source / name.removeprefix("app/"))
 write(source / "deploy/linux/agents.json", open(sys.argv[1] + "agents.json", "rb").read())
+write(source / "mise.toml", open(sys.argv[1] + "../../mise.toml", "rb").read())
 root_manifest = json.load(open(sys.argv[3]))
 development = root_manifest["devDependencies"]
 agents = {package: root_manifest["dependencies"][package] for package in release.AGENT_PACKAGES.values()}
@@ -234,7 +323,7 @@ downloads = []
 def install(bun, checkout, workspace):
     installs.append(str(checkout))
     return modules
-with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\\n")), mock.patch.object(packager, "install_production", side_effect=install), mock.patch.object(release, "download_mise", return_value=b"\\x7fELFmise"), mock.patch.object(release, "download_gh", side_effect=lambda name: downloads.append(name) or b"\\x7fELFgh"):
+with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\\n")), mock.patch.object(packager, "install_production", side_effect=install), mock.patch.object(release, "download_mise", return_value=b"\\x7fELFmise"), mock.patch.object(release, "download_gh", side_effect=lambda name: downloads.append(name) or b"\\x7fELFgh"), mock.patch.object(release, "download_rulecheck", return_value={"rulecheck": b"\\x7fELFrc", "rulecheck-evaluator": b"\\x7fELFev"}):
     packager.pack(argparse.Namespace(source=source, bun=root / "bun", version="1.2.3", platform={"x86_64": "linux-x64", "aarch64": "linux-arm64"}[platform.machine()], output=root / "package", mise=None, gh=None))
 archive = tarfile.open(root / "package" / "artifact.tar")
 members = sorted(archive.getnames())
@@ -275,6 +364,8 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     expect(result.members.filter((name) => name.startsWith("agent-bin/"))).toEqual([
       "agent-bin/gh",
     ]);
+    expect(result.members).toContain("bin/rulecheck");
+    expect(result.members).toContain("bin/rulecheck-evaluator");
     expect(result.gh).toEqual({
       mode: 0o755,
       uid: 0,
