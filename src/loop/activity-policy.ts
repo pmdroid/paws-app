@@ -28,9 +28,9 @@ export const AFTER_PULL_REQUEST_RESPONSE =
  * of the turn it starts) answers them, so it passes too.
  */
 export const AFTER_PULL_REQUEST_THOUGHT =
-  /^(pull-request-opened:|risk-approval:|pull-feedback:|linear-feedback-seen:|merge-conflict:|turn:ack:|fresh-budget:)/;
+  /^(pull-request-opened:|risk-approval:|link-ask-reply:|pull-feedback:|linear-feedback-seen:|merge-conflict:|turn:ack:|fresh-budget:)/;
 
-const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:)|:wait:|:keep:/;
+const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:|link-ask-reply:)|:wait:|:keep:/;
 export const CLOSEOUT_KEEPALIVE_PREFIX = "closeout-keepalive:";
 
 export function activityDetail(kind: string, idempotencyKey: string): LinearSessionDetail {

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createCloseoutGate } from "../../src/closeout";
-import { getLinkAsk, listCloseoutBypassChecks } from "../../src/db";
+import { getLinkAsk, listCloseoutBypassChecks, syncWorkspaceMember } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import { seed } from "../pglite-fixtures";
 import { ACME, ACME_B, type Proof } from "./harness";
@@ -107,14 +107,54 @@ items:
           checks[0].approvedAt === null,
         { fixTurns, link, checks },
       );
-      const answer = await proof.decideLinkAsk({
-        questionId: question.id,
-        decision,
-        actor: ACTOR,
-        answeredBy: "acme-user",
-        note: null,
-        ...(decision === "approve" ? { bypasses: [{ checkId: CHECK, reason: ANSWER }] } : {}),
-      });
+      let answer: "answered" | "forbidden" | "rejected" | undefined;
+      if (decision === "approve") {
+        await syncWorkspaceMember(proof.store, {
+          workspaceId: ACTOR.workspaceId,
+          userId: ACTOR.userId,
+          active: true,
+          role: "member",
+          teamIds: ["team"],
+          now: Date.now(),
+        });
+        if (!link) throw new Error("Missing link ask");
+        const option = `Bypass ${CHECK} on ${link.headCommit.slice(0, 7)}`;
+        const noteElicitations = () =>
+          proof.linear.questions.filter((q) => q.body.startsWith("Write why"));
+        await proof.answerInLinear(option, issue);
+        await proof.flushLinear();
+        proof.expect("Selecting a bypass asks for one reason", noteElicitations().length === 1);
+        await proof.answerInLinear("cancel", issue);
+        await proof.flushLinear();
+        proof.expect(
+          "Cancel puts the same options back in Linear",
+          proof.linear.questions.filter((q) => q.options?.includes(option)).length === 2,
+        );
+        await proof.answerInLinear(option, issue);
+        await proof.restart();
+        await proof.answerInLinear("My reason", issue, "other-person");
+        proof.expect(
+          "A different author's reason leaves the pending bypass open",
+          (await getLinkAsk(proof.store, question.id))?.pendingLinearChoice?.author === "acme-user",
+        );
+        await proof.answerInLinear(ANSWER, issue);
+        const [check] = await listCloseoutBypassChecks(proof.store, question.id);
+        const decided = await getLinkAsk(proof.store, question.id);
+        answer = decided?.decision === "approve" ? "answered" : undefined;
+        proof.expect(
+          "The selected check stores the original author's reason",
+          check?.approvedBy === "acme-user" && check.reason === ANSWER,
+          check,
+        );
+      } else {
+        answer = await proof.decideLinkAsk({
+          questionId: question.id,
+          decision,
+          actor: ACTOR,
+          answeredBy: "acme-user",
+          note: null,
+        });
+      }
       const state = decision === "approve" ? "merged" : "failed";
       const event = decision === "approve" ? "reverify_requested" : "answer_stopped";
       const ended = await proof.waitFor(

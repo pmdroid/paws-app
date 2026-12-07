@@ -528,7 +528,7 @@ export type ProofContext = {
   heldWork(): Promise<{ activeRuns: number; reservations: number; runningJobs: number }>;
   ageCandidate(): Promise<boolean>;
   delegate(issue?: ProofIssue): Promise<void>;
-  answerInLinear(answer: string, issue?: ProofIssue): Promise<void>;
+  answerInLinear(answer: string, issue?: ProofIssue, actorId?: string): Promise<void>;
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
@@ -912,13 +912,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         issue,
       );
     },
-    async answerInLinear(answer, issue = ACME) {
+    async answerInLinear(answer, issue = ACME, actorId = "acme-user") {
       act(`Answer the question in the ${issue.identifier} agent session: ${answer}`);
       await event(
         "prompted",
         {
           activityId: `proof-answer-${actions.length}`,
-          actorId: "acme-user",
+          actorId,
           body: answer,
         },
         issue,

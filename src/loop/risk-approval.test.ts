@@ -325,7 +325,7 @@ async function resumes(db: Db) {
     .map((job) => job.payload as { handoff: string; reason: string });
 }
 
-test("a high-risk head is asked with a link: Markdown, no options, the link on the session", async () => {
+test("a high-risk head is asked with a link: Markdown, options, the link on the session", async () => {
   const { db, itemId, question } = await asked();
   expect(await approval(db, heads.s)).toBe("missing");
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
@@ -340,13 +340,13 @@ test("a high-risk head is asked with a link: Markdown, no options, the link on t
   const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
   expect(elicitations).toHaveLength(1);
   const payload = elicitations[0]!.payload as { options: unknown[]; body: string };
-  expect(payload.options).toEqual([]);
+  expect(payload.options).toEqual([`Approve ${heads.s.slice(0, 7)}`, "Request changes", "Stop"]);
   expect(payload.body).toContain(`High-risk changes in ${heads.s.slice(0, 7)} need your approval.`);
   expect(payload.body).toContain("High-risk paths changed: `session.ts`.");
   expect(payload.body).toContain(
     "Decide in Paws: https://paws.example/dashboard/issues/ENG-106#risk",
   );
-  expect(payload.body).toContain("A reply here cannot approve the risk.");
+  expect(payload.body).toContain("Choose an option above, or reply to send the agent guidance.");
   expect((await listJobs(db)).find((job) => job.queue === JOB_KIND.linkAskReminder)?.runAt).toBe(
     NOW + LINK_ASK_REMINDER_MS,
   );
@@ -1354,6 +1354,7 @@ test("an unreadable risk row cannot prevent the sole pull-request response", asy
     publicUrl: PUBLIC_URL,
     readSettings: () => ({ autoApproveHighRisk: true, repositories: {} }),
   });
+  let renamed = false;
   try {
     await display.remember(f.itemId, heads.s, {
       ...display.inputs(),
@@ -1361,6 +1362,7 @@ test("an unreadable risk row cannot prevent the sole pull-request response", asy
       policyPaths: [],
     });
     await exec(f.db, sql`ALTER TABLE candidate_risk RENAME COLUMN paths TO unreadable_paths`);
+    renamed = true;
     const body = await pullRequestReadyResponse({
       itemId: f.itemId,
       head: heads.s,
@@ -1387,6 +1389,7 @@ test("an unreadable risk row cannot prevent the sole pull-request response", asy
     ).toContain("Manual approval required");
   } finally {
     display.close();
+    if (renamed) await exec(f.db, sql`ALTER TABLE candidate_risk RENAME unreadable_paths TO paths`);
     await f.close();
   }
 });

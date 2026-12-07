@@ -111,6 +111,7 @@ export async function askCloseoutHelp(
           runId: item.currentRunId,
           kind: rules.length > 0 ? "rule" : "bypass",
           head: help.head,
+          failedChecks: help.failedChecks,
           detail: unfinished
             ? `${unfinished}\n\nApprove a bypass for this commit with a reason, send the agent guidance, or stop.`
             : rules.length > 0

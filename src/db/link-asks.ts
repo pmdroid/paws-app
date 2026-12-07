@@ -91,11 +91,19 @@ export type LinkAsk = {
   closedAt: number | null;
   /** Set on the `rounds` kind only. */
   rounds: LinkAskRounds | null;
+  pendingLinearChoice: typeof linkAskTable.$inferSelect.pendingLinearChoice;
 };
 
 type LinkAskInput = Omit<
   LinkAsk,
-  "decision" | "note" | "decidedBy" | "decidedAt" | "closedReason" | "closedAt" | "rounds"
+  | "decision"
+  | "note"
+  | "decidedBy"
+  | "decidedAt"
+  | "closedReason"
+  | "closedAt"
+  | "rounds"
+  | "pendingLinearChoice"
 > & { rounds?: LinkAskRounds };
 
 export function* insertLinkAskSteps(q: Q, input: LinkAskInput) {
@@ -189,6 +197,7 @@ export function* recordLinkAskDecisionSteps(q: Q, questionId: string, input: Lin
     q.orm
       .update(linkAsk)
       .set({
+        pendingLinearChoice: null,
         decision: input.decision,
         note: input.note,
         decidedBy: input.decidedBy,
@@ -197,6 +206,30 @@ export function* recordLinkAskDecisionSteps(q: Q, questionId: string, input: Lin
         closedAt: input.now,
       })
       .where(and(eq(linkAsk.questionId, questionId), isNull(linkAsk.closedAt)))
+      .returning({ questionId: linkAsk.questionId }),
+  );
+  return rows.length > 0;
+}
+
+export function* setPendingLinearChoiceSteps(
+  q: Q,
+  questionId: string,
+  previous: LinkAsk["pendingLinearChoice"],
+  choice: LinkAsk["pendingLinearChoice"],
+) {
+  const { linkAsk } = q.t;
+  const pending = linkAsk.pendingLinearChoice;
+  const rows = yield* q.all(
+    q.orm
+      .update(linkAsk)
+      .set({ pendingLinearChoice: choice })
+      .where(
+        and(
+          eq(linkAsk.questionId, questionId),
+          isNull(linkAsk.closedAt),
+          previous === null ? isNull(pending) : eq(pending, previous),
+        ),
+      )
       .returning({ questionId: linkAsk.questionId }),
   );
   return rows.length > 0;
@@ -224,6 +257,7 @@ export function* closeLinkAskSteps(q: Q, questionId: string, input: LinkAskClose
     q.orm
       .update(linkAsk)
       .set({
+        pendingLinearChoice: null,
         closedReason: input.reason,
         closedAt: input.now,
         note: sql`COALESCE(${input.note ?? null}, ${linkAsk.note})`,
@@ -265,6 +299,7 @@ function mapLinkAsk(row: LinkAskRow): LinkAsk {
     decidedAt: row.decidedAt,
     closedReason: row.closedReason as LinkAskClosed | null,
     closedAt: row.closedAt,
+    pendingLinearChoice: row.pendingLinearChoice,
     rounds: row.rounds === null ? null : (JSON.parse(row.rounds) as LinkAskRounds),
   };
 }

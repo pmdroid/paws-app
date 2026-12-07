@@ -59,6 +59,7 @@ describePglite((open) => {
       ...ask("q2", 5),
       decision: null,
       note: null,
+      pendingLinearChoice: null,
       decidedBy: null,
       decidedAt: null,
       closedReason: null,

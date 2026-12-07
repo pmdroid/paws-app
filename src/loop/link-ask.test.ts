@@ -9,9 +9,17 @@ import {
   insertQueuedItem,
   listJobs,
   listOutbox,
+  recordLinearInstallation,
+  syncWorkspaceMember,
   type Db,
 } from "../db";
-import { findOpenQuestion, getQuestion, LINK_ASK_REMINDER_MS } from "../questions";
+import {
+  findOpenQuestion,
+  getQuestion,
+  LINK_ASK_REMINDER_MS,
+  type StoredQuestion,
+} from "../questions";
+import { answerLinearLinkAsk } from "./linear-link-ask";
 import { saveSchedulingContextSteps } from "../scheduler";
 import {
   askWithLinkSteps,
@@ -48,7 +56,7 @@ function audit(db: Db) {
 
 async function asked(
   publicUrl: string | null = "https://paws.example/",
-  kind: "bypass" | "risk" = "bypass",
+  kind: "bypass" | "risk" | "question" = "bypass",
 ) {
   const { db, close } = await tempStore();
   open.push(close);
@@ -95,7 +103,7 @@ async function asked(
 
 const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
 
-test("a link ask opens one elicitation without options and puts the link on the session", async () => {
+test("a link ask opens one elicitation with options and puts the link on the session", async () => {
   const { db, itemId, question, linkAsk } = await asked();
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
   expect(linkAsk).toMatchObject({
@@ -110,11 +118,11 @@ test("a link ask opens one elicitation without options and puts the link on the 
     id: question.id,
     sessionId: "ses_1",
     questionId: question.id,
-    options: [],
+    options: ["Send back to the agent", "Stop"],
     body: [
       "**Closeout needs your decision on 7f65200.**\nindependent-review failed (P1, docs/smoke-test.md). 7 other checks passed.",
       "Decide in Paws: https://paws.example/dashboard/issues/PAS-633#closeout",
-      "Reply here to send the agent guidance instead. A reply here cannot bypass a check.",
+      "Choose an option above, or reply to send the agent guidance.",
     ].join("\n\n"),
   });
   const links = (await listOutbox(db)).filter((row) => row.op === "linear.session.links");
@@ -248,7 +256,9 @@ test("the reminder fires once after 24 hours", async () => {
     row.idempotencyKey.startsWith("link-ask-reminder:"),
   );
   expect(reminders).toHaveLength(1);
-  expect((reminders[0]!.payload as { body: string; options: unknown[] }).options).toEqual([]);
+  expect((reminders[0]!.payload as { body: string; options: unknown[] }).options).toEqual(
+    question.options,
+  );
   expect((reminders[0]!.payload as { body: string }).body).toContain(
     "Decide in Paws: https://paws.example/dashboard/issues/PAS-633#closeout",
   );
@@ -288,4 +298,90 @@ test("a new head closes the open ask", async () => {
       now: NOW + 200,
     }),
   ).toBe("rejected");
+});
+
+async function linearReplies(db: Db) {
+  await recordLinearInstallation(db, {
+    sessionId: "ses_1",
+    organizationId: "org",
+    oauthClientId: "client",
+    appUserId: "app",
+    teamId: "team",
+    observedAtMs: NOW,
+  });
+  await syncWorkspaceMember(db, {
+    workspaceId: "ws",
+    userId: "user-lead",
+    role: "member",
+    active: true,
+    teamIds: ["team"],
+    now: NOW,
+  });
+  return (body: string, waiting: StoredQuestion | null, author = "lead") =>
+    answerLinearLinkAsk(
+      db,
+      {
+        dedupeKey: body,
+        deliveryId: null,
+        source: "webhook",
+        action: "prompted",
+        sessionId: "ses_1",
+        issueId: "PAS-633",
+        activityId: null,
+        actorId: author,
+        body,
+        signal: null,
+        updatedAtMs: NOW + 100,
+        payload: "{}",
+      },
+      waiting,
+      NOW + 100,
+      (input) => decideLinkAsk(db, { ...input, now: NOW + 100 }),
+    );
+}
+
+test("an old approval is refused and an old generic option remains guidance", async () => {
+  const { db, itemId, question: old } = await asked(undefined, "risk");
+  const head = "1234567abcdef";
+  expect(await closeLinkAsksOnHead(db, itemId, head, NOW + 1)).toBe(1);
+  const item = (await getWorkItem(db, itemId))!;
+  const { question } = await db.transaction((q) =>
+    askWithLinkSteps(q, {
+      item,
+      runId: item.currentRunId,
+      kind: "rule",
+      head,
+      detail: "",
+      publicUrl: "https://paws.example/",
+      now: NOW + 2,
+    }),
+  );
+  const reply = await linearReplies(db);
+  expect(await reply("Approve 7f65200", question)).toBe(true);
+  expect(await getLinkAsk(db, old.id)).toMatchObject({
+    closedReason: "head_moved",
+    decision: null,
+  });
+  expect(await getLinkAsk(db, question.id)).toMatchObject({ closedAt: null, decision: null });
+  expect(
+    (await listOutbox(db)).some(
+      (row) => (row.payload as { body?: string }).body === "This decision is no longer waiting.",
+    ),
+  ).toBe(true);
+  expect(await reply("Request changes", question)).toBe(false);
+  expect(await reply("Review the tests again.", null)).toBe(false);
+});
+
+test("plain text answers a Linear link question for an allowed member", async () => {
+  const { db, question } = await asked(undefined, "question");
+  const reply = await linearReplies(db);
+  expect(await reply("Use commas.", question, "other-person")).toBe(false);
+  expect(await getLinkAsk(db, question.id)).toMatchObject({ closedAt: null });
+  expect(await reply("Use tabs.", question)).toBe(true);
+  expect(await getLinkAsk(db, question.id)).toMatchObject({
+    decision: "answer",
+    note: "Use tabs.",
+    decidedBy: "lead",
+  });
+  expect((await getQuestion(db, question.id))?.status).toBe("answered");
 });
