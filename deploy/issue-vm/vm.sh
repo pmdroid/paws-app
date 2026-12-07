@@ -104,6 +104,12 @@ write_files:
     append: true
     content: |
 $hosts
+  - path: /etc/systemd/system/paws-runner.service.d/credentials.conf
+    content: |
+      [Service]
+      RuntimeDirectory=paws-runner/credentials
+      RuntimeDirectoryMode=0700
+      RuntimeDirectoryPreserve=no
 runcmd:
   - [sh, -c, "$install; code=1; for try in \$(seq 40); do /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${id,,} --token-file /var/lib/paws-bootstrap/enrollment-token && code=0 && break; sleep 15; done; rm -f /var/lib/paws-bootstrap/enrollment-token; [ \$code -eq 0 ] && systemctl enable --now paws-runner.service"]
 EOF

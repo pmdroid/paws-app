@@ -248,6 +248,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       attachCredentialStore(db, options.credentialStore, `${dbPath}.scrubbing`);
     } catch (error) {
       db.close();
+      const failure = error as NodeJS.ErrnoException;
+      if (failure.code === "ENOENT" && failure.path === options.credentialStore)
+        throw new Error("Runner credential store must be a private tmpfs folder.", {
+          cause: error,
+        });
       throw error;
     }
   createCommandStore(db, options.credentialStore ? "credentials" : "main");

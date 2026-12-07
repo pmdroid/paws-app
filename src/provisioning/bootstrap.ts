@@ -36,6 +36,7 @@ export type BootstrapStep =
   | "reset"
   | "issue-vm-marker"
   | "account-homes-tmpfs"
+  | "credential-store"
   | "start";
 
 export class BootstrapError extends Error {
@@ -486,6 +487,14 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
         const mounted = await exec(step, vm, ACCOUNT_HOMES_TMPFS_COMMAND);
         if (mounted.exitCode !== 0)
           throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
+        const credentials = await exec("credential-store", vm, CREDENTIAL_STORE_COMMAND);
+        if (credentials.exitCode !== 0)
+          throw failure(
+            "credential-store",
+            vm,
+            "could not prepare the runner credential store",
+            credentials,
+          );
       }
       const result = await detached(
         "start",
@@ -747,6 +756,11 @@ const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
   ].join("\n"),
 )}`;
 const START_RUNNER_COMMAND = `sudo systemctl enable --now ${RUNNER_SERVICE}`;
+const CREDENTIAL_STORE_COMMAND = [
+  "sudo install -d -m 0700 -o paws-runner -g paws-runner /run/paws-runner/credentials",
+  `sudo install -d -m 0755 /etc/systemd/system/${RUNNER_SERVICE}.d`,
+  `printf '%s\\n' '[Service]' 'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no' | sudo tee /etc/systemd/system/${RUNNER_SERVICE}.d/credentials.conf >/dev/null`,
+].join(" && ");
 
 const RESET_IDENTITY_COMMAND = [
   `sudo systemctl stop ${RUNNER_SERVICE}`,

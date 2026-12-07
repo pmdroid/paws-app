@@ -104,6 +104,7 @@ import {
   shareRunnerWorkRoot,
   createRunnerResultDirectory,
   openRunnerAccountHome,
+  runnerAccountHome,
   returnRunnerAgentCredentials,
   runnerAccountCache,
   onTmpfs,
@@ -1207,6 +1208,12 @@ export async function executeRunnerCommand(
     throw new Error("Invalid runner worker configuration");
   const binding = runnerCommandAccount(command);
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
+  if (
+    binding &&
+    (command.type === "probe" || command.type === "login_check") &&
+    !existsSync(runnerAccountHome(options.home, binding.account))
+  )
+    return refuseSignIn(options, job.executionId, command);
   const home = binding
     ? openRunnerAccountHome(options.home, binding.account, binding.agent, {
         ...(options.owners ? { owners: options.owners } : {}),

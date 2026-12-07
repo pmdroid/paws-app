@@ -27,6 +27,7 @@ export default {
     "src/issue-vm/{exe-dev,cloud,resources,spend,dispatch,delete,phase}.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
+    "src/provisioning/bootstrap.ts",
   ],
   summary:
     "An exe.dev issue VM sleeps after merge, wakes for another issue, and expires when idle.",
@@ -47,12 +48,19 @@ export default {
         workspaceId: workspace.id,
       }),
     });
+    const starts: Array<string | undefined> = [];
     let now = NOW;
     const drivers = createIssueVmDrivers(db, undefined, {
       exeDev,
       boat: createFakeBoat(),
       instaBox: createFakeInstaBox(),
-      bootstrap: async () => bootstrap,
+      bootstrap: async () => ({
+        ...bootstrap,
+        startRunner(vm, mode) {
+          starts.push(mode);
+          return bootstrap.startRunner(vm);
+        },
+      }),
       readToken: () => "fake-token",
       clock: { now: () => now, sleep: async () => {} },
     });
@@ -136,10 +144,11 @@ export default {
     );
     await sweep();
     proof.expect(
-      "the existing VM wakes without provisioning another",
+      "the existing VM wakes without repeating issue VM bootstrap",
       (await vm("second"))?.state === "awake" &&
         exeDev.calls.some((call) => call.operation === "resumeVm") &&
-        exeDev.calls.filter((call) => call.operation === "createVm").length === 1,
+        exeDev.calls.filter((call) => call.operation === "createVm").length === 1 &&
+        Bun.deepEquals(starts, ["issue-vm"]),
     );
     now += hour;
     await setState("second", "cancelled");

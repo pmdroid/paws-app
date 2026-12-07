@@ -14,7 +14,12 @@ import {
   runnerFailureLine,
   journalRunnerFailure,
 } from "../src/runner-cli";
-import { RunnerRequestError, RunnerTransportError, transportFailure } from "../src/runner-daemon";
+import {
+  openRunnerDaemon,
+  RunnerRequestError,
+  RunnerTransportError,
+  transportFailure,
+} from "../src/runner-daemon";
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
@@ -245,6 +250,24 @@ test("runner journal applies the file-token redactor before its only write", () 
   expect(lines[0]).toContain("operation=runner-cli.runRunnerCli");
   expect(lines[0]).toContain(RUNNER_FAILURE);
   expect(lines[0]).not.toContain(token);
+});
+
+test("the runner CLI journal names the missing private credential store", () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-runner-cause-"));
+  roots.push(root);
+  const lines: string[] = [];
+  try {
+    openRunnerDaemon({
+      root,
+      controlPlaneUrl: CONTROL.origin,
+      runnerApiUrl: RUNNER_API.origin,
+      credentialStore: join(root, "missing"),
+    }).close();
+  } catch (error) {
+    journalRunnerFailure(error, [], (line) => lines.push(line));
+  }
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("Cause: Runner credential store must be a private tmpfs folder.");
 });
 
 test("a refused request names the request, its status and Paws' reason", () => {

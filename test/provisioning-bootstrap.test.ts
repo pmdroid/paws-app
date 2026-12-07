@@ -500,7 +500,7 @@ test("startRunner enables and starts the runner service", async () => {
   expect(error.step).toBe("start");
 });
 
-test("issue VM startup writes the marker and mounts account homes before the service starts", async () => {
+test("issue VM startup prepares private sign-in storage before enabling the service", async () => {
   const dir = mkdtempSync(join(tmpdir(), "paws-account-tmpfs-"));
   try {
     const homes = join(dir, "accounts");
@@ -547,6 +547,15 @@ test("issue VM startup writes the marker and mounts account homes before the ser
       );
       return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
+    const setupStore =
+      /^sudo install -d -m 0700 -o paws-runner -g paws-runner \/run\/paws-runner\/credentials && /;
+    exe.scriptExec(VM, setupStore, (command) => {
+      expect(command).toContain(
+        "'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no'",
+      );
+      expect(command).toContain("/paws-runner.service.d/credentials.conf");
+      return {};
+    });
     const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
@@ -568,9 +577,11 @@ test("issue VM startup writes the marker and mounts account homes before the ser
     expect(commands(exe)).toEqual([
       setupMarker,
       expect.stringMatching(setupMount),
+      expect.stringMatching(setupStore),
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
+      expect.stringMatching(setupStore),
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),

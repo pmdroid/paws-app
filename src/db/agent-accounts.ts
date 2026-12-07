@@ -1,4 +1,7 @@
-import { agentCredentialSecretJoin } from "./agent-account-credentials";
+import {
+  agentCredentialCiphertextSteps,
+  agentCredentialSecretJoin,
+} from "./agent-account-credentials";
 import { readAgentAuthSteps } from "./agent-auth";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
@@ -716,12 +719,14 @@ export async function recordRunnerAccountCapability(
   await store.run((q) => recordRunnerAccountCapabilitySteps(q, runnerId, capability, at));
 }
 
-function* bindingHasControlPlaneAuthSteps(q: Q, bindingId: string) {
+function* bindingHasControlPlaneAuthSteps(q: Q, bindingId: string, issueVm: boolean) {
   const { agentAccountBinding: b } = q.t;
   const row = yield* q.one(
     q.orm.select({ accountId: b.accountId }).from(b).where(eq(b.id, bindingId)),
   );
   if (!row) return false;
+  if (issueVm)
+    return Boolean((yield* agentCredentialCiphertextSteps(q, row.accountId))?.ciphertext);
   if ((yield* readAgentAuthSteps(q, row.accountId)) !== null) return true;
   const { agentAccountCredential: c } = q.t;
   const stored = yield* q.one(
@@ -754,20 +759,25 @@ export function* runnerAccountUnsupportedSteps(
   agent: RunnerCodingAgent,
   options: { reported?: boolean } = {},
 ) {
-  const { runnerAccountCapability: c } = q.t;
+  const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ protocol: c.protocol, bindings: jsonText(c.bindings) })
+      .select({ protocol: c.protocol, bindings: jsonText(c.bindings), isolation: r.isolation })
       .from(c)
+      .innerJoin(r, eq(r.id, c.runnerId))
       .where(eq(c.runnerId, runnerId)),
   );
   if (!row || row.protocol < RUNNER_ACCOUNT_PROTOCOL)
     return "The runner has not reported agent account support";
-  if (yield* runnerSignInsOnDiskSteps(q, runnerId))
+  const issueVm = row.isolation === "issue_vm";
+  if (issueVm && row.protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL)
     return "The issue VM runner can't keep agent sign-ins in memory only";
+  if (issueVm && agent === "opencode")
+    return "OpenCode sign-ins are refused on an issue VM: OpenCode keeps its token in opencode.db";
   const agentUnsupported = runnerAccountAgentUnsupported(agent);
   if (agentUnsupported) return agentUnsupported;
-  if (!options.reported && (yield* bindingHasControlPlaneAuthSteps(q, bindingId))) return null;
+  if (!options.reported && (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)))
+    return null;
   const capability = RunnerAccountCapabilitySchema.safeParse({
     protocol: row.protocol,
     bindings: JSON.parse(row.bindings),
