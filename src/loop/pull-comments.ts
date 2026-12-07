@@ -168,22 +168,21 @@ async function commentRules(name: string, filter: PullCommentFilter) {
   };
 }
 
-export async function syncPullComments(
-  store: Db,
+export async function preparePullCommentSync(
   item: WorkItemRecord,
   input: Parameters<typeof readRecentPullFeedback>[0],
   filter: PullCommentFilter,
   now: () => number,
-): Promise<boolean> {
+): Promise<((q: Q) => Steps<boolean>) | null> {
   const batches = await readRecentPullFeedback(input).catch((error: unknown) => {
     journalCaught(error, "pull-comments.syncPullComments", item.id);
     return [];
   });
-  if (batches.every(({ entries }) => entries.length === 0)) return false;
+  if (batches.every(({ entries }) => entries.length === 0)) return null;
   const accept = await commentRules(`${input.owner}/${input.repo}`, filter);
   const wait = filter.commentWait?.();
   const receivedAt = now();
-  const recorded = await store.transaction(function* (q) {
+  return function* (q) {
     const current = yield* getWorkItemSteps(q, item.id);
     if (!current || ["merged", "completed", "cancelled"].includes(current.state)) return false;
     const pull = yield* getItemPullRequestSteps(q, item.id);
@@ -202,9 +201,7 @@ export async function syncPullComments(
       }
     }
     return added;
-  });
-  if (recorded) emitJobReady(store);
-  return recorded;
+  };
 }
 
 /**

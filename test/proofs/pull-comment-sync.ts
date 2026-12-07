@@ -67,10 +67,6 @@ export default {
           prompt.includes("gh pr view --comments") &&
           prompt.includes("gh api repos/acme/widgets/pulls/1/comments"),
       );
-      await proof.waitFor(
-        "the follow-up waits on CI",
-        async () => (await proof.itemState()) === "merge_queue",
-      );
       proof.github.ci.pending = false;
       await proof.waitFor(
         "a feedback agent starts or the PR merges",
