@@ -10,6 +10,7 @@ import { repositoryAtPath, itemPathId } from "../src/loop";
 import { githubBlobCache, bindWorkItemRepository, getWorkItem, insertQueuedItem } from "../src/db";
 import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
+  decision,
   reviewRequirements,
   createGitReader,
   mergeResultPolicyError,
@@ -111,6 +112,15 @@ function fixture(extra: Record<string, string> = {}) {
           status: 200,
           body: { merge_base_commit: { sha: base }, files: files.slice(0, 300) },
         };
+      }
+      const commit = /^\/commits\/([0-9a-f]{40})$/.exec(route);
+      if (commit) {
+        try {
+          git(work, "cat-file", "-e", `${commit[1]!}^{commit}`);
+          return { status: 200, body: { sha: commit[1] } };
+        } catch {
+          return { status: 422, body: { message: "No commit found" } };
+        }
       }
       const blob = /^\/git\/blobs\/([0-9a-f]+)$/.exec(route);
       if (blob)
@@ -451,5 +461,33 @@ test("production reader locates inspection checkouts by their stored item bindin
     expect(await repositoryAtPath(store.db, home, join(home, "outside", "app.git"))).toBeNull();
   } finally {
     await store.close();
+  }
+});
+
+test("the GitHub reader resolves commits that exist and no others", async () => {
+  const { head, client } = fixture();
+  const git = apiReader(client);
+  expect(await git.resolveCommit(MIRROR, head)).toBe(head);
+  expect(await git.resolveCommit(MIRROR, "f".repeat(40))).toBeNull();
+  expect(await git.resolveCommit(MIRROR, "main")).toBeNull();
+  expect(await git.resolveCommit("/elsewhere.git", head)).toBeNull();
+});
+
+test("with no local mirror, a decision keeps the commits Paws asked about", async () => {
+  const { head, client, home } = fixture();
+  useGitReader(apiReader(client));
+  try {
+    const judged = await decision({
+      repo: MIRROR,
+      base: head,
+      head,
+      gate: "beforePR",
+      evidenceDir: join(home, "evidence"),
+    });
+    expect(judged.base).toBe(head);
+    expect(judged.head).toBe(head);
+    expect(judged.message ?? "").not.toContain("does not resolve to a commit");
+  } finally {
+    useGitReader(null);
   }
 });

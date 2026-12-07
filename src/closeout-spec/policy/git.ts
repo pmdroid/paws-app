@@ -30,6 +30,7 @@ export type GitReader = {
   readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | GitFailure>;
   fill?(repo: string): Promise<boolean>;
   mainCommit?(repo: string): string | undefined;
+  resolveCommit?(repo: string, rev: string): Promise<string | null>;
   changedPaths?(
     repo: string,
     base: string,
