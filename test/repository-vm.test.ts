@@ -267,11 +267,15 @@ describe("readRepositoryConfig", () => {
     expect(await readRepositoryConfig(repo)).toEqual(parseRepositoryConfig(fixture("valid.yaml")));
   });
 
-  test("a missing file means the defaults", async () => {
+  test("a missing file is marked with its main-branch error", async () => {
     const repo = repository();
     git(repo, "commit", "-q", "--allow-empty", "-m", "main");
     git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
-    expect(await readRepositoryConfig(repo)).toEqual({ vm: { packages: [] } });
+    expect(await readRepositoryConfig(repo)).toEqual({
+      vm: { packages: [] },
+      missing: true,
+      error: "`.agents/paws.yaml` is missing on main",
+    });
   });
 
   test("the previous VM file path is ignored", async () => {
@@ -280,7 +284,11 @@ describe("readRepositoryConfig", () => {
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "main");
     git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
-    expect(await readRepositoryConfig(repo)).toEqual({ vm: { packages: [] } });
+    expect(await readRepositoryConfig(repo)).toEqual({
+      vm: { packages: [] },
+      missing: true,
+      error: "`.agents/paws.yaml` is missing on main",
+    });
   });
 
   test("reads a controller mirror's file from origin's current main", async () => {

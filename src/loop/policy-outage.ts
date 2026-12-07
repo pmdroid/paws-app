@@ -13,6 +13,7 @@ import {
 } from "../db";
 import type { DecisionDocument } from "../closeout-spec";
 import { journal } from "../journal";
+import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
 
@@ -35,19 +36,29 @@ export async function holdForPolicyOutage(
 ): Promise<string> {
   const item = input.item;
   const outage = await store.transaction(function* (q) {
-    const before = yield* getPolicyOutageSteps(q, input.repository);
+    const before = yield* getPolicyOutageSteps(q, input.repository, true);
     const recorded = yield* recordPolicyOutageSteps(q, {
       repository: input.repository,
       error: input.unreadable.message,
       policyPath: input.unreadable.path,
+      ...(input.unreadable.path === REPOSITORY_CONFIG_PATH ? { path: REPOSITORY_CONFIG_PATH } : {}),
       main: input.unreadable.main,
       changedBy: input.unreadable.commit,
       now: input.now,
     });
+    if (recorded.path === REPOSITORY_CONFIG_PATH && input.unreadable.path !== recorded.path)
+      return { ...recorded, error: input.unreadable.message, questionId: null };
+    if (
+      input.unreadable.path === REPOSITORY_CONFIG_PATH &&
+      recorded.path !== REPOSITORY_CONFIG_PATH
+    )
+      return recorded;
     if (before?.questionId && recorded.questionId === null)
       yield* cancelQuestionSteps(q, before.questionId, input.now);
     if (before === null)
-      journal(`closeout policy on main of ${input.repository} does not load: ${recorded.error}`);
+      journal(
+        `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${recorded.error}`,
+      );
     if (!item || !(yield* askableSteps(q, recorded))) return recorded;
     yield* askAboutPolicySteps(q, recorded, item, input.now);
     return (yield* getPolicyOutageSteps(q, input.repository))!;
@@ -64,14 +75,19 @@ export async function policyLoads(
   store: Db,
   repository: string,
   now: number,
+  path?: string,
 ): Promise<PolicyOutage | null> {
   const ended = await store.transaction(function* (q) {
-    const outage = yield* endPolicyOutageSteps(q, repository);
+    const outage = yield* endPolicyOutageSteps(q, repository, path);
     if (outage?.questionId) yield* cancelQuestionSteps(q, outage.questionId, now);
     return outage;
   });
-  if (ended) journal(`closeout policy on main of ${repository} loads again`);
+  if (ended) journal(`${policyOutageLabel(ended.path)} on main of ${repository} loads again`);
   return ended;
+}
+
+function policyOutageLabel(path: string): string {
+  return path === REPOSITORY_CONFIG_PATH ? path : "closeout policy";
 }
 
 export function policyOutageWait(outage: PolicyOutage, link: string | null = null): string {
@@ -80,6 +96,8 @@ export function policyOutageWait(outage: PolicyOutage, link: string | null = nul
 }
 
 export function policyOutageQuestion(outage: PolicyOutage): string {
+  if (outage.path === REPOSITORY_CONFIG_PATH)
+    return `${outage.repository} has no usable \`${outage.path}\` on main (${outage.error}); Paws starts it once main has one. Please fix \`${outage.path}\` on main. This question settles by itself once the file loads again.`;
   const changed = outage.changedBy
     ? `Commit ${outage.changedBy} last changed it on main.`
     : "Paws could not tell which commit last changed it on main.";
@@ -110,7 +128,8 @@ export async function policyOutageNote(
   publicUrl: string | null,
   unreadable: MainPolicyError | null = null,
 ): Promise<string> {
-  const outage = await store.run((q) => getPolicyOutageSteps(q, repository));
+  const current = await store.run((q) => getPolicyOutageSteps(q, repository));
+  const outage = current?.path === REPOSITORY_CONFIG_PATH ? null : current;
   const changedBy = unreadable?.commit ?? outage?.changedBy ?? null;
   const changed = changedBy
     ? ` Commit ${changedBy} last changed \`${unreadable?.path ?? outage?.policyPath}\`.`
@@ -123,6 +142,7 @@ export async function policyOutageNote(
 
 function* askableSteps(q: Q, outage: PolicyOutage): Steps<boolean> {
   if (outage.questionId === null) return true;
+  if (outage.path === REPOSITORY_CONFIG_PATH) return false;
   return (yield* getQuestionSteps(q, outage.questionId))?.status === "cancelled";
 }
 
@@ -134,6 +154,7 @@ function* askAboutPolicySteps(
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
   if (!current?.sessionKey || current.cancelRequested) return;
+  if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
   const asked = yield* askSteps(
     q,
     {

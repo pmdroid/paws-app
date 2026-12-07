@@ -56,6 +56,7 @@ export type RepositoryConfig = {
   limits?: RepositoryLimits;
   merge?: RepositoryMerge;
   mainCommit?: string;
+  missing?: true;
   error?: string;
 };
 

@@ -113,6 +113,7 @@ export type SchedulerOptions = {
   ) => Steps<IssueVmPlacement | null>;
   admission?: ItemAdmission;
   defaultRepository?: RepositoryBinding | null;
+  admissionRepository?: (itemId: string, version: number) => RepositoryBinding | undefined;
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
   sessionFor?: (q: Q, itemId: string) => Steps<string | null>;
   onWaiting?: (itemIds: readonly string[]) => unknown;
@@ -679,13 +680,19 @@ async function admit(
     // `runner_setup.check` job ends it, after a runner write, never this tick.
     for (const item of items)
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
-        const outage = outages.get(`${item.owner}/${item.repo}`.toLowerCase());
-        if (outage)
+        const provisional =
+          item.owner === null ? options.admissionRepository?.(item.id, item.version) : undefined;
+        const outage = outages.get(
+          `${item.owner ?? provisional?.owner}/${item.repo ?? provisional?.repo}`.toLowerCase(),
+        );
+        if (outage) {
+          const label =
+            outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
           policyHolds.set(
             item.id,
-            `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable Closeout policy on main (${outage.error}); Paws starts it once main has one`,
+            `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
           );
-        else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {

@@ -6,6 +6,7 @@ export type PolicyOutage = {
   startedAt: number;
   error: string;
   policyPath: string;
+  path: string;
   main: string;
   changedBy: string | null;
   questionId: string | null;
@@ -19,6 +20,7 @@ function columns(q: Q) {
     startedAt: outage.startedAt,
     error: outage.error,
     policyPath: outage.policyPath,
+    path: outage.path,
     main: outage.mainSha,
     changedBy: outage.changedBySha,
     questionId: outage.questionId,
@@ -26,13 +28,14 @@ function columns(q: Q) {
   };
 }
 
-export function* getPolicyOutageSteps(q: Q, repository: string): Steps<PolicyOutage | null> {
+export function* getPolicyOutageSteps(
+  q: Q,
+  repository: string,
+  lock = false,
+): Steps<PolicyOutage | null> {
   const outage = q.t.closeoutPolicyOutage;
-  return (
-    (yield* q.one(
-      q.orm.select(columns(q)).from(outage).where(eq(outage.repository, repository)),
-    )) ?? null
-  );
+  const query = q.orm.select(columns(q)).from(outage).where(eq(outage.repository, repository));
+  return (yield* q.one(lock ? query.for("update") : query)) ?? null;
 }
 
 export function* listPolicyOutagesSteps(q: Q): Steps<PolicyOutage[]> {
@@ -49,6 +52,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
         repository: outage.repository,
         since: outage.startedAt,
         error: outage.error,
+        path: outage.path,
         waiting: count(item.id),
       })
       .from(outage)
@@ -60,7 +64,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
         item,
         and(eq(item.id, repo.itemId), eq(item.state, "queued"), eq(item.cancelRequested, 0)),
       )
-      .groupBy(outage.repository, outage.startedAt, outage.error),
+      .groupBy(outage.repository, outage.startedAt, outage.error, outage.path),
   );
 }
 
@@ -83,6 +87,7 @@ type PolicyOutageInput = {
   repository: string;
   error: string;
   policyPath: string;
+  path?: string;
   main: string;
   changedBy: string | null;
   now: number;
@@ -90,30 +95,29 @@ type PolicyOutageInput = {
 
 export function* recordPolicyOutageSteps(q: Q, input: PolicyOutageInput): Steps<PolicyOutage> {
   const outage = q.t.closeoutPolicyOutage;
-  const current = yield* getPolicyOutageSteps(q, input.repository);
-  if (current && current.error === input.error && current.changedBy === input.changedBy) {
-    yield* q.exec(
-      q.orm
-        .update(outage)
-        .set({ mainSha: input.main })
-        .where(eq(outage.repository, input.repository)),
-    );
-  } else {
-    const row = {
-      repository: input.repository,
-      startedAt: input.now,
-      error: input.error,
-      policyPath: input.policyPath,
-      mainSha: input.main,
-      changedBySha: input.changedBy,
-      questionId: null,
-      questionItemId: null,
-    };
-    yield* q.exec(
-      q.orm.insert(outage).values(row).onConflictDoUpdate({ target: outage.repository, set: row }),
-    );
+  const path = input.path ?? ".agents/closeout.yaml";
+  const current = yield* getPolicyOutageSteps(q, input.repository, true);
+  const row = {
+    repository: input.repository,
+    startedAt: input.now,
+    error: input.error,
+    policyPath: input.policyPath,
+    path,
+    mainSha: input.main,
+    changedBySha: input.changedBy,
+    questionId: null,
+    questionItemId: null,
+  };
+  if (!current) {
+    yield* q.exec(q.orm.insert(outage).values(row).onConflictDoNothing());
+  } else if (current.path === path && path === ".agents/closeout.yaml") {
+    const changes =
+      current.error === input.error && current.changedBy === input.changedBy
+        ? { mainSha: input.main }
+        : row;
+    yield* q.exec(q.orm.update(outage).set(changes).where(eq(outage.repository, input.repository)));
   }
-  return (yield* getPolicyOutageSteps(q, input.repository))!;
+  return (yield* getPolicyOutageSteps(q, input.repository, true))!;
 }
 
 export function* setPolicyOutageQuestionSteps(
@@ -130,9 +134,18 @@ export function* setPolicyOutageQuestionSteps(
   );
 }
 
-export function* endPolicyOutageSteps(q: Q, repository: string): Steps<PolicyOutage | null> {
+export function* endPolicyOutageSteps(
+  q: Q,
+  repository: string,
+  path = ".agents/closeout.yaml",
+): Steps<PolicyOutage | null> {
   const outage = q.t.closeoutPolicyOutage;
-  const current = yield* getPolicyOutageSteps(q, repository);
-  if (current) yield* q.exec(q.orm.delete(outage).where(eq(outage.repository, repository)));
-  return current;
+  return (
+    (yield* q.one(
+      q.orm
+        .delete(outage)
+        .where(and(eq(outage.repository, repository), eq(outage.path, path)))
+        .returning(columns(q)),
+    )) ?? null
+  );
 }

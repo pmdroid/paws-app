@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
+import { systemClock } from "../core";
 import {
+  JobLoop,
+  OutboxDispatcher,
   beginImplementRun,
+  bindWorkItemRepository,
   enterMergeQueue,
   getPolicyOutage,
   getWorkItem,
   insertQueuedItem,
+  syncSteps,
   type Db,
 } from "../db";
+import { createFakeTracker } from "../linear";
 import { getQuestion } from "../questions";
+import { createFakeRepositoryConfigReader } from "../repository-config";
+import { attachOrchestrator } from "./orchestrator";
 import {
   holdForPolicyOutage,
   policyLoadFailed,
@@ -17,6 +25,7 @@ import {
   type MainPolicyError,
 } from "./policy-outage";
 import { tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 
 const REPOSITORY = "acme/monorepo";
 const BROKEN: MainPolicyError = {
@@ -133,4 +142,52 @@ describe("an unreadable Closeout policy on main", () => {
       } as never),
     ).toBe(false);
   });
+});
+
+test("an invalid repository config holds a new start while an existing run stays active", async () => {
+  const { db, close } = await tempStore();
+  open.push(close);
+  const now = Date.now();
+  const repository = {
+    owner: "acme",
+    repo: "monorepo",
+    remoteUrl: "https://github.com/acme/monorepo",
+  };
+  const path = ".agents/paws.yaml";
+  const fake = createFakeRepositoryConfigReader({ [REPOSITORY]: "version: [" });
+  const lines: string[] = [];
+  const orchestrator = attachOrchestrator({
+    store: db,
+    jobs: new JobLoop(db, systemClock),
+    outbox: new OutboxDispatcher(db, systemClock),
+    tracker: createFakeTracker([]),
+    pawsRoot: "/tmp/paws-policy-outage-test",
+    repositories: [repository],
+    readRepositoryConfig: () => fake.read(REPOSITORY),
+    itemRunners: () => syncSteps(() => null),
+    journal: (line) => lines.push(line),
+  });
+  open.unshift(() => orchestrator.shutdown());
+  await insertQueuedItem(db, { id: "running", sessionKey: "ses-running", now });
+  await bindWorkItemRepository(db, "running", repository);
+  await beginImplementRun(db, "running", now);
+  const running = await getWorkItem(db, "running");
+  await insertQueuedItem(db, { id: "queued", sessionKey: "ses-queued", now });
+
+  const error = (await fake.read(REPOSITORY)).error!;
+  await orchestrator.reconcileExecution();
+  await waitFor(() =>
+    lines.some((line) => line.includes(`has no usable \`${path}\` on main (${error})`)),
+  );
+  const outage = await getPolicyOutage(db, REPOSITORY);
+  expect(error).toContain("invalid YAML");
+  expect(outage).toMatchObject({ path, error, questionItemId: "queued" });
+  expect(await getWorkItem(db, "queued")).toMatchObject({ state: "queued", currentRunId: null });
+  expect(running?.state).toBe("running");
+  expect(await getWorkItem(db, "running")).toEqual(running);
+
+  expect(await policyLoads(db, REPOSITORY, now)).toBeNull();
+  await hold(db, "running");
+  expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
+  expect(await questions(db)).toHaveLength(1);
 });

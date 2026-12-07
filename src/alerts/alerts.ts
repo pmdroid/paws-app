@@ -922,11 +922,14 @@ export async function readAlerts(
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...setup,
-    ...outages.map(({ repository, since, error, waiting }): Alert => ({
+    ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
       id: `closeout_policy_missing:${repository}`,
       severity: "critical",
-      title: `${repository} has no usable Closeout policy on main`,
-      detail: `${error}. ${waiting} items wait and start once main has a valid .agents/closeout.yaml.`,
+      title: `${repository} has no usable ${path === ".agents/closeout.yaml" ? "Closeout policy" : path} on main`,
+      detail:
+        path === ".agents/closeout.yaml"
+          ? `${error}. ${waiting} items wait and start once main has a valid ${path}.`
+          : `${error}. Queued items start once main has a valid ${path}.`,
       since,
     })),
     ...questionAlerts(questions),
