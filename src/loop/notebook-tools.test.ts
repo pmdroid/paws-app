@@ -218,7 +218,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     old_text: items["old_text"]!.description,
   }).toEqual({ ...NOTEBOOK_PARAMETER_DESCRIPTIONS });
   expect(NOTEBOOK_TOOL_DESCRIPTION).toContain(
-    "If the notebook is full and your note is worth keeping, remove at least one entry in the same call: one that is out of date, duplicated, or obvious from the code or AGENTS.md. You may remove entries other agents wrote. Don't shorten entries only to make room. If nothing should go, skip the add.",
+    "Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.notebook).toBe(
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit. `project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
