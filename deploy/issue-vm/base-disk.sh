@@ -307,8 +307,8 @@ ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null
 [ ! -e /etc/paws-runner/config.json ]
 [ -z "$(sudo ls -A /var/lib/paws-runner)" ]
 homes=/var/lib/paws-agent/.paws-accounts
-findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null
-[ "$(stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-agent):770" ]
+sudo findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null
+[ "$(sudo stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-agent):770" ]
 docker run --rm busybox true
 sudo runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null
 kind create cluster --name paws-check --wait 180s
