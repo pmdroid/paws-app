@@ -631,6 +631,7 @@ export const closeoutPolicyOutage = pgTable("closeout_policy_outage", {
   startedAt: bigint("started_at", { mode: "number" }).notNull(),
   error: text().notNull(),
   policyPath: text("policy_path").notNull(),
+  path: text().notNull().default(".agents/closeout.yaml"),
   mainSha: text("main_sha").notNull(),
   changedBySha: text("changed_by_sha"),
   questionId: text("question_id"),

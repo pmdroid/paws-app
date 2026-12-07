@@ -554,6 +554,7 @@ export type Proof = {
   noCommitsAhead?: boolean;
   /** `.agents/closeout.yaml` for this scenario, instead of the default. */
   policy?: string | null;
+  repositoryConfig?: null;
   /** Appended to the scenario's saved settings. */
   config?: string;
   env?: EnvSource;
@@ -621,6 +622,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   mkdirSync(join(seed, ".agents"), { recursive: true });
   if (proof.policy !== null)
     writeFileSync(join(seed, ".agents/closeout.yaml"), proof.policy ?? defaultPolicy);
+  if (proof.repositoryConfig !== null)
+    writeFileSync(join(seed, ".agents/paws.yaml"), "version: 1\n");
   for (const [file, content] of Object.entries(proof.files ?? {})) {
     mkdirSync(join(seed, file, ".."), { recursive: true });
     writeFileSync(join(seed, file), content);

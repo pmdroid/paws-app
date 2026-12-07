@@ -80,7 +80,12 @@ function repositoryConfigFrom(
       vm: { packages: [] },
       error: `\`${REPOSITORY_CONFIG_PATH}\` could not be read: ${read.message}`,
     };
-  if (read.bytes === null) return { vm: { packages: [] } };
+  if (read.bytes === null)
+    return {
+      vm: { packages: [] },
+      missing: true,
+      error: `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`,
+    };
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(read.bytes);

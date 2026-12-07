@@ -1,0 +1,1 @@
+ALTER TABLE "closeout_policy_outage" ADD COLUMN "path" text DEFAULT '.agents/closeout.yaml' NOT NULL;

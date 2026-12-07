@@ -33,6 +33,7 @@ describePglite((connect) => {
         startedAt: 100,
         error: "unreadable",
         policyPath: ".paws/closeout.toml",
+        path: ".agents/closeout.yaml",
         main: "m1",
         changedBy: "c1",
         questionId: null,

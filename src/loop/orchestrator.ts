@@ -237,6 +237,7 @@ import {
 } from "../config";
 import {
   readMirrorRepositoryConfig,
+  REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
   resolveRepositorySettings,
   type RepositoryConfig,
@@ -4115,15 +4116,14 @@ export class Orchestrator {
           return;
         const mode = await this.store.run((q) => getTaskModeSteps(q, loaded.id));
         if (isResponseTaskMode(mode)) {
+          if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
+            if (!(await this.selectRepository(item, "read"))) return;
+            if (!(await this.queuedRepositoryConfigReady(item))) return;
+          }
           if (!this.options.remoteExecution?.dispatchOnAssignment) {
             item = await this.beginQueuedItem(item);
             if (!item) return;
           }
-          if (
-            (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) &&
-            !(await this.selectRepository(item, "read"))
-          )
-            return;
           await this.runResponse(item, mode, handoff, freshRun(item));
           return;
         }
@@ -4168,6 +4168,7 @@ export class Orchestrator {
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
         return;
       }
+      if (!(await this.queuedRepositoryConfigReady(item))) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
         item = await this.beginQueuedItem(item);
         if (!item) return;
@@ -4215,6 +4216,36 @@ export class Orchestrator {
     await holdForPolicyOutage(this.store, {
       repository: `${repository.owner}/${repository.repo}`,
       unreadable: policy,
+      now: this.now(),
+    });
+    return false;
+  }
+
+  private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
+    if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
+    const repository = await this.repositoryForItem(item);
+    return repository === null || this.repositoryConfigReady(item, repository);
+  }
+
+  private async repositoryConfigReady(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    admitted?: RepositoryConfig,
+  ): Promise<boolean> {
+    const file = admitted ?? (await this.readRepositoryFile(item.id, repository));
+    if (!file.missing && !file.error) return true;
+    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+    if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
+      return false;
+    await holdForPolicyOutage(this.store, {
+      item: current,
+      repository: `${repository.owner}/${repository.repo}`,
+      unreadable: {
+        path: REPOSITORY_CONFIG_PATH,
+        message: file.error ?? `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`,
+        main: file.mainCommit ?? "",
+        commit: null,
+      },
       now: this.now(),
     });
     return false;
@@ -10361,8 +10392,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async checkPolicyBlocks(): Promise<void> {
-    for (const { repository, questionId } of await this.store.run(listPolicyOutagesSteps)) {
+    for (const { repository, questionId, path } of await this.store.run(listPolicyOutagesSteps)) {
       try {
+        if (path === REPOSITORY_CONFIG_PATH) {
+          const [owner, repo] = repository.split("/") as [string, string];
+          const file = await this.readRepositoryFile(null, { owner, repo });
+          if (!file.missing && !file.error) {
+            for (const [id, entry] of this.repositoryAdmissions) {
+              const binding = entry.repository;
+              if (binding && `${binding.owner}/${binding.repo}` === repository)
+                this.repositoryAdmissions.delete(id);
+            }
+            await policyLoads(this.store, repository, this.now(), path);
+          }
+          continue;
+        }
         const binding = await this.store.run((q) => policyOutageBindingSteps(q, repository));
         if (!binding) continue;
         const policy = await this.readRepositoryMainPolicy(binding);
@@ -10518,6 +10562,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
       sessionFor: (q, itemId) => this.itemSessionSteps(q, itemId),
+      admissionRepository: (itemId, version) => {
+        const entry = this.repositoryAdmissions.get(itemId);
+        return entry?.version === version ? (entry.repository ?? undefined) : undefined;
+      },
       ...(await this.options.scheduling?.()),
       ...(merge
         ? {
@@ -10611,6 +10659,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return null;
     });
     const file = repository ? await this.readRepositoryFile(item.id, repository) : undefined;
+    if (repository && file) await this.repositoryConfigReady(item, repository, file);
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const labels = await this.readProfileLabels(
       item,
