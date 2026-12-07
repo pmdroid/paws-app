@@ -41,12 +41,13 @@ function* billingSteps(q: Q, turn: AgentTurnUsage) {
   const { agentAccount: a } = q.t;
   const account = yield* q.one(
     q.orm
-      .select({ auth: a.auth })
+      .select({ auth: a.auth, extraUsage: a.extraUsage })
       .from(a)
       .where(and(eq(a.id, turn.accountId), eq(a.workspaceId, turn.workspaceId))),
   );
   if (!account?.auth) return null;
   if (account.auth === "api_key") return "pay_per_use" as const;
+  if (account.extraUsage !== 1) return "included" as const;
   let limits = turn.agentLimits;
   if (!limits?.length) {
     const stored = yield* providerUsageSteps(q, turn.accountId);

@@ -104,7 +104,7 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
-  test("turn billing uses account auth and prefers result limits over a stored reading", async () => {
+  test("turn billing uses account auth, extra usage, and the applicable limit reading", async () => {
     const { db, submit } = await fixture(connect);
     const account = { id: "account", workspaceId: "workspace", agent: "claude" };
     await seed(db, (q) =>
@@ -112,30 +112,36 @@ describePglite((connect) => {
         .insert(q.t.agentAccount)
         .values({ ...account, label: "Billing", createdAt: 0, updatedAt: 0 }),
     );
-    const setAuth = (auth: "api_key" | "subscription") =>
+    const setBilling = (auth: "api_key" | "subscription", extraUsage: number) =>
       seed(db, (q) =>
-        q.orm.update(q.t.agentAccount).set({ auth }).where(eq(q.t.agentAccount.id, account.id)),
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth, extraUsage })
+          .where(eq(q.t.agentAccount.id, account.id)),
       );
     const spent = { window: "weekly", usedPercent: 100, resetsAt: null };
     const available = { window: "5-hour", usedPercent: 99, resetsAt: null };
     const saveLimits = (limits: NonNullable<RunnerResult["agentLimits"]>, observedAt: number) =>
       db.transaction((q) => saveProviderUsageSteps(q, account, limits, observedAt));
     await submit(runCommand(1), { agentLimits: [spent] });
-    await setAuth("api_key");
+    await setBilling("api_key", 1);
     await submit(runCommand(2), { agentLimits: [spent] });
-    await setAuth("subscription");
+    await setBilling("subscription", 0);
+    await submit(runCommand(3), { agentLimits: [spent] });
+    await setBilling("subscription", 1);
     await saveLimits([available], 900);
-    await submit(runCommand(3), { agentLimits: [available, spent] });
-    await submit(runCommand(4));
+    await submit(runCommand(4), { agentLimits: [available, spent] });
+    await submit(runCommand(5));
     await saveLimits([spent], 901);
-    await submit(runCommand(5), { agentLimits: [available] });
-    await submit(runCommand(6));
-    await saveLimits([spent], 1_001);
+    await submit(runCommand(6), { agentLimits: [available] });
     await submit(runCommand(7));
+    await saveLimits([spent], 1_001);
+    await submit(runCommand(8));
 
     expect((await usageRows(db)).map((row) => row.billing)).toEqual([
       null,
       "pay_per_use",
+      "included",
       "extra_usage",
       "included",
       "included",
