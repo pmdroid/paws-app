@@ -1769,6 +1769,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     await runner?.stop();
   }
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
+  const issueVmSweep = createIssueVmSweep(store, {
+    drivers: issueVmDrivers,
+    onPhase: reportIssueVmPhaseSteps,
+  });
+  const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
   const abortStage = {
     name: "abort",
     stop: () => {
@@ -1796,7 +1801,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   const startFailed = async (error: unknown, started: StopGroups[number]): Promise<never> => {
-    await stopStarted([[abortStage], started]).catch((stopError: unknown) => {
+    await stopStarted([[abortStage, issueVmStage], started]).catch((stopError: unknown) => {
       journalCaught(stopError, "index.startPaws.startFailed", null);
     });
     throw error;
@@ -2191,10 +2196,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         jobKey: VM_PROVIDER_CHECK_JOB,
         recurringEveryMs: VM_PROVIDER_CHECK_EVERY_MS,
         now: Date.now(),
-      });
-      const issueVmSweep = createIssueVmSweep(store, {
-        drivers: issueVmDrivers,
-        onPhase: reportIssueVmPhaseSteps,
       });
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       await enqueueJobOnce(store, {
@@ -3136,7 +3137,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     stop() {
       stopping ??= stopStarted(
         [
-          [abortStage, { name: "host", stop: () => host.stop() }],
+          [abortStage, issueVmStage, { name: "host", stop: () => host.stop() }],
           startedLinear,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
         ],

@@ -352,10 +352,14 @@ export function createIssueVmSweep(
   const lifecycle = createIssueVmLifecycle(store, options);
   const replacer = createIssueVmReplacer(store, options);
   const deleter = createIssueVmDeleter(store, options);
-  return async () => {
+  let stopping: Promise<void> | undefined;
+  const sweep = async () => {
+    if (stopping) return;
     await deleter.claim();
     await store.transaction((q) => followIssueVmItemsSteps(q, now(), options.onPhase));
+    if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
+    if (stopping) return;
     const { onPhase } = options;
     if (onPhase) {
       const failed = await store.run(undeletedFailedIssueVmsSteps);
@@ -365,4 +369,5 @@ export function createIssueVmSweep(
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);
     });
   };
+  return Object.assign(sweep, { stop: () => (stopping ??= lifecycle.stop()) });
 }
