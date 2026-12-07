@@ -136,10 +136,8 @@ test("the checks command journals growing output at 15-second intervals", async 
     });
     const first = await Promise.race([
       loud.promise,
-      run.then(({ run: result }) => {
-        throw new Error(
-          `Checks finished before spawning: ${result.errorMessage ?? result.closeoutReport}`,
-        );
+      run.then(() => {
+        throw new Error("Checks finished before spawning");
       }),
     ]);
     const lines = Array.from({ length: 25 }, (_, i) => `line ${i}\n`);
@@ -161,6 +159,12 @@ test("the checks command journals growing output at 15-second intervals", async 
         elapsedMs: 15_000,
       },
     ]);
+    expect(
+      RunnerEventSchema.safeParse({
+        type: "closeout",
+        progress: { ...output()[0], type: "unknown" },
+      }).success,
+    ).toBe(false);
     const longLine = "é".repeat(5_000) + "\n";
     first.stdout.emit("data", Buffer.from(longLine));
     tick(29);
@@ -177,7 +181,6 @@ test("the checks command journals growing output at 15-second intervals", async 
     const second = await quiet.promise;
     expect(callbacks.size).toBe(1);
     tick(55);
-    tick(70);
     second.emit("close", 0);
     expect((await run).run.stopReason).toBe("end_turn");
     expect(callbacks.size).toBe(0);
