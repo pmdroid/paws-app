@@ -6,6 +6,7 @@ import {
   createIssueVmDrivers,
   createIssueVmSweep,
   enabledIssueVmProviders,
+  issueVmHourlyUsd,
   issueVmName,
   issueVmPlacementSteps,
   issueVmSpendSteps,
@@ -66,7 +67,7 @@ export default {
     });
     const sweep = createIssueVmSweep(db, { drivers, now: () => now });
     const placement =
-      (off = false, cpus = 4) =>
+      (off = false, cpus = 4, disk_gb?: number) =>
       (q: Q, itemId = "first") =>
         issueVmPlacementSteps(q, {
           workspaceId: workspace.id,
@@ -80,14 +81,14 @@ export default {
           ),
           repository: {
             name: REPOSITORY,
-            read: () => ({ resources: { cpus }, packages: ["binutils"] }),
+            read: () => ({ resources: { cpus, disk_gb }, packages: ["binutils"] }),
           },
         });
-    const place = () =>
+    const place = (diskGb?: number) =>
       dispatch(db, {
         now,
         admission: workspaceAdmission(db),
-        issueVm: placement(),
+        issueVm: placement(false, 4, diskGb),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
     await queue("first");
@@ -164,7 +165,25 @@ export default {
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
     await queue("third");
-    await place();
-    proof.expect("exe.dev is preferred over Boat", (await vm("third"))?.provider === "exe-dev");
+    await place(40);
+    const third = await vm("third");
+    const thirdName = third && issueVmName(third.id, "exe-dev");
+    if (thirdName) {
+      exeDev.scriptExec(thirdName, /install -y -- binutils/, {});
+      exeDev.scriptExec(thirdName, /^if \[ -s \/tmp\/paws-iv-packages/, { stdout: "exited 0\n" });
+    }
+    await sweep();
+    const larger = await vm("third");
+    const createLarger = exeDev.calls.findLast((call) => call.operation === "createVm");
+    proof.expect(
+      "exe.dev remains preferred over Boat with a 40 GB request and records the provisioned size and price",
+      larger?.provider === "exe-dev" &&
+        larger.state === "awake" &&
+        Bun.deepEquals(larger.provisionedSize, { vcpus: 4, memoryGb: 8, diskGb: 40 }) &&
+        createLarger?.vm === thirdName &&
+        createLarger?.command?.includes("--disk=40GB") === true &&
+        issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
+      { larger, createLarger },
+    );
   },
 } satisfies Proof;

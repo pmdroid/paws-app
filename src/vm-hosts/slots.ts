@@ -52,7 +52,7 @@ export function hostIssueVmSize(
   return {
     vcpus,
     memoryGb,
-    diskGb: Math.max(host.vmDiskGb, Math.ceil(spec.diskGb ?? 0)),
+    diskGb: spec.diskGb === null ? host.vmDiskGb : Math.max(10, Math.ceil(spec.diskGb)),
   };
 }
 

@@ -15,7 +15,15 @@ import {
 } from "../provisioning";
 import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
 
-import { DEFAULT_ISSUE_VM, ISSUE_VM_CATALOG, requireIssueVmSize } from "./resources";
+import {
+  DEFAULT_ISSUE_VM,
+  EXE_DEV_ISSUE_VM_LIMITS,
+  exeDevIssueVmSize,
+  ISSUE_VM_CATALOG,
+  IssueVmTooLargeError,
+  largestIssueVmSize,
+  requireIssueVmSize,
+} from "./resources";
 
 export type ProviderIssueVmCreate = {
   name: string;
@@ -73,7 +81,13 @@ export function createProviderIssueVmDriver(
         );
       };
       const selected =
-        provider === "instabox" ? null : requireIssueVmSize(ISSUE_VM_CATALOG.sizes[provider], spec);
+        provider === "exe-dev"
+          ? exeDevIssueVmSize(spec)
+          : provider === "boat"
+            ? requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec)
+            : null;
+      if (selected === undefined)
+        throw new IssueVmTooLargeError(spec, largestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS));
       if (selected)
         await recordSize({
           vcpus: selected.vcpus,

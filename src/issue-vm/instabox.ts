@@ -218,7 +218,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
       if (refusal !== null) throw refusal;
       let size = input.size;
       if (size.cpu !== undefined || size.memoryGb !== undefined) {
-        const selected = requireIssueVmSize(instaBoxIssueVmSizes(plan.sizes), {
+        const selected = requireIssueVmSize(instaBoxIssueVmSizes(plan.sizes, size.diskGb ?? null), {
           vcpus: size.cpu ?? 0,
           memoryGb: size.memoryGb ?? 0,
           diskGb: size.diskGb ?? null,
@@ -226,7 +226,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
         });
         const { vcpus, memoryGb, diskGb } = selected;
         await input.recordSize?.({ vcpus, memoryGb, diskGb });
-        size = { cpu: vcpus, memoryGb };
+        size = { cpu: vcpus, memoryGb, ...(size.diskGb === undefined ? {} : { diskGb }) };
       }
       const id = await createMachine({ ...input, size });
       await options.remember(input.name, id);
