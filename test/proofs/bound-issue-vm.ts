@@ -1,17 +1,22 @@
 import { generateKeyPairSync } from "node:crypto";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { createAccountManagement } from "../../src/account-management";
 import { FakeClock, JOB_KIND } from "../../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
   applyWorkItemEvent,
   cancelPendingItemJobsSteps,
+  createAgentAccount,
   enqueueJob,
+  getRunnerSetupHold,
   getWorkItem,
   listItemHolds,
   listJobs,
   listWorkItemEventRows,
   saveSchedulerAdmission,
+  setAgentAccountEnabled,
   setIssueVmRunnerSteps,
 } from "../../src/db";
 import {
@@ -23,12 +28,16 @@ import {
 import { attachOrchestrator } from "../../src/loop";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
-import { createRunnerPlacement, itemOwnerScopeSteps } from "../../src/runner-placement";
+import {
+  createRunnerPlacement,
+  itemOwnerHasEligibleRunnerSteps,
+  itemOwnerScopeSteps,
+} from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerWork } from "../../src/runner-work";
 import { repoLayout } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
-import { seed } from "../pglite-fixtures";
+import { seed, seedCredential } from "../pglite-fixtures";
 import { seedSettings } from "../saved-settings";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
@@ -41,7 +50,7 @@ export default {
   async run(proof) {
     const store = proof.store;
     const repository = "acme/widgets";
-    const { queue, pair, userId } = await workspaceWithRunners(store, repository);
+    const { queue, pair, userId, workspace } = await workspaceWithRunners(store, repository);
     const layout = await repoLayout("bound-issue-vm-");
     const clock = new FakeClock(NOW);
     const now = () => clock.now();
@@ -105,7 +114,10 @@ export default {
             throw new Error("No helper expected");
           },
         },
-        issueVm: function* (q, itemId, at) {
+        ownerHasRunner: (q, itemId, agent, at) =>
+          itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
+        eligibleRunner: async () => null,
+        issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
           if (!scope) throw new Error("No item owner");
           return yield* issueVmPlacementSteps(q, {
@@ -113,6 +125,7 @@ export default {
             memberUserId: scope.ownerUserId,
             itemId,
             now: at,
+            create: options?.create,
             providers: providerEnabled
               ? (Object.keys(issueVmDrivers) as (keyof IssueVmDrivers)[])
               : [],
@@ -171,6 +184,74 @@ export default {
           line.includes("No available paired runner can access this Linear task repository"),
       );
     try {
+      const account = (agent: "claude" | "codex") =>
+        createAgentAccount(store, {
+          workspaceId: workspace.id,
+          ownerUserId: userId,
+          agent,
+          label: agent,
+          now: now(),
+        });
+      await bind("missing-implementer");
+      await recover("missing-implementer");
+      await jobs.tick([JOB_KIND.resume]);
+      const implementerHold = await getRunnerSetupHold(store, "missing-implementer");
+      proof.expect(
+        "A bound resume with neither account holds for the implementer without requesting a VM",
+        implementerHold?.reason === "no-agent-account" &&
+          implementerHold.agent === "claude" &&
+          (await vms("missing-implementer")).length === 0,
+        implementerHold,
+      );
+      await applyWorkItemEvent(store, "missing-implementer", "cancel");
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "missing-implementer", now()),
+      );
+      const implementer = await account("claude");
+      await seedCredential(store, implementer.id, "claude", now());
+      await bind("missing-reviewer");
+      await orchestrator.reconcileExecution();
+      await orchestrator.reconcileExecution();
+      await outbox.tick();
+      await outbox.idle();
+      const reviewerHold = await getRunnerSetupHold(store, "missing-reviewer");
+      const reviewLines = () =>
+        proof.linear.progress.filter(({ body }) =>
+          body.includes("signed in a Codex account for reviews"),
+        );
+      proof.expect(
+        "Scheduler admission holds for the reviewer, creates no VM and posts one Linear thought",
+        reviewerHold?.reason === "no-agent-account" &&
+          reviewerHold.agent === "codex" &&
+          (await vms("missing-reviewer")).length === 0 &&
+          reviewLines().length === 1,
+        { reviewerHold, lines: reviewLines() },
+      );
+      await jobs.tick([JOB_KIND.runnerSetupCheck]);
+      const reviewer = await account("codex");
+      const api = createAccountManagement({
+        store,
+        secretsDir: join(layout.pawsRoot, "secrets"),
+        now,
+        checkApiKey: async () => true,
+      });
+      const response = await api(
+        new Request(`http://127.0.0.1/api/runners/agent-accounts/${reviewer.id}/api-key`, {
+          method: "PUT",
+          body: JSON.stringify({ key: "fake-codex-key" }),
+        }),
+        { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: now(), teamIds: [] },
+      );
+      if (!response?.ok) throw new Error(`Saving the fake credential failed (${response?.status})`);
+      await jobs.tick([JOB_KIND.runnerSetupCheck]);
+      proof.expect(
+        "The reviewer sign-in releases the hold and scheduler admission requests the VM",
+        (await getRunnerSetupHold(store, "missing-reviewer")) === null &&
+          (await vms("missing-reviewer")).length === 1 &&
+          reviewLines().length === 1,
+      );
+      await applyWorkItemEvent(store, "missing-reviewer", "cancel");
+      await seedSettings(store, "[issue_vm]\nper_member = 3\n");
       await start("bound");
       await Promise.all([jobs.tick([JOB_KIND.start]), otherJobs.tick([JOB_KIND.start])]);
       const [bound] = await vms("bound");
@@ -198,7 +279,7 @@ export default {
         "Disabling providers preserves the no-runner error with no VM",
         (await vms("disabled")).length === 0 && noRunner("disabled"),
       );
-      await seedSettings(store, "[issue_vm]\nper_member = 3\n");
+      await seedSettings(store, "[issue_vm]\nper_member = 4\n");
       await bind("late-provider");
       await recover("late-provider");
       enableOnPlacementFailure = true;
@@ -232,13 +313,19 @@ export default {
       await store.run((q) => setIssueVmRunnerSteps(q, { id: bound!.id, runnerId: vmRunner }));
       await createIssueVmSweep(store, { drivers: issueVmDrivers, now })();
       const [awake] = await vms("bound");
+      await setAgentAccountEnabled(store, {
+        workspaceId: workspace.id,
+        accountId: reviewer.id,
+        enabled: false,
+        now: now(),
+      });
       await store.transaction((q) =>
         cancelPendingItemJobsSteps(q, JOB_KIND.resume, "bound", now()),
       );
       await recover("bound");
       await jobs.tick([JOB_KIND.resume]);
       proof.expect(
-        "An awake issue VM is reused for remote preparation",
+        "An awake issue VM is reused even when the reviewer account is disabled",
         awake?.state === "awake" &&
           (await vms("bound")).length === 1 &&
           Bun.deepEquals(runnerProbes, [vmRunner]),

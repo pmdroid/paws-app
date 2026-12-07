@@ -15,7 +15,8 @@ export default {
   summary: "A Codex delegation starts after its owner saves a credential.",
   env: {
     PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
-    PAWS_DEFAULT_REVIEWER_AGENT: "claude",
+    PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_MODEL: "gpt-5.4",
   },
   publicUrl: origin,
   delegatePayload: { organizationId: "org", agentSession: { creatorId: "owner" } },

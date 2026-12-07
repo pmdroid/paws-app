@@ -255,7 +255,7 @@ export class SavedWorkRewritten extends Error {
  */
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
-  | { reason: "no-agent-account"; agent: string }
+  | { reason: "no-agent-account"; agent: string; forReviews?: boolean }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 
 /**

@@ -21,6 +21,7 @@ import {
   dropSchedulerAdmissionSteps,
   hotFilesSteps,
   itemLinearIdentifierSteps,
+  hasLiveIssueVm,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
   listBlocksOfSteps,
@@ -94,14 +95,6 @@ type Admission = {
   repositoryKey: string;
   sessionId: string | null;
 };
-function hasLiveIssueVm(latest: { state: string; deletedAt: number | null } | null): boolean {
-  return (
-    latest !== null &&
-    latest.state !== "deleted" &&
-    !(latest.state === "failed" && latest.deletedAt !== null)
-  );
-}
-
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
   accountChecks?: Parameters<typeof accountLimitClearedSteps>[3];
