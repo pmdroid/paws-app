@@ -1185,12 +1185,16 @@ function finish(
 ): Evaluation {
   const exitCode = exitOf(decision.decision);
   if (decision.base !== requestedBase || decision.head !== requestedHead) {
-    return failure(
-      "blocked",
-      exitCode,
-      "decision commit ids do not match the candidate",
-      requestedHead,
-    );
+    const reason = decision.message ? ` (${scrub(decision.message)})` : "";
+    return {
+      ...failure(
+        "blocked",
+        exitCode,
+        `decision commit ids do not match the candidate: decision base ${decision.base || "none"} head ${decision.head || "none"}, asked base ${requestedBase} head ${requestedHead}${reason}`,
+        requestedHead,
+      ),
+      decision,
+    };
   }
   if (decision.items.some((item) => item.state === "exhausted")) {
     return { outcome: "exhausted", exitCode, decision, reviewFindings, head: requestedHead };

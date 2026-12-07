@@ -1391,7 +1391,7 @@ async function policyLoadError(
 ): Promise<string> {
   if (loaded.source !== "repo" || loaded.message.startsWith("origin/main is unavailable"))
     return loaded.message;
-  const head = await resolveCommit(input.repo, input.head, scrubCommandEnv(input.env));
+  const head = await resolveRev(input.repo, input.head, scrubCommandEnv(input.env));
   if (head === null) return loaded.message;
   const reader = { repo: input.repo, git: gitReader };
   const candidate = await filled(reader, () => loadCommitPolicy(reader, head));
@@ -1487,6 +1487,16 @@ function needsPaths(policy: ResolvedPolicy, gate: Gate): boolean {
   );
 }
 
+async function resolveRev(
+  repo: string,
+  rev: string,
+  env: Record<string, string>,
+): Promise<string | null> {
+  return (
+    (await resolveCommit(repo, rev, env)) ?? (await gitReader.resolveCommit?.(repo, rev)) ?? null
+  );
+}
+
 async function resolvePair(
   repo: string,
   baseRev: string,
@@ -1496,8 +1506,8 @@ async function resolvePair(
   | { ok: true; base: string; head: string }
   | { ok: false; base: string; head: string; message: string }
 > {
-  const base = await resolveCommit(repo, baseRev, env);
-  const head = await resolveCommit(repo, headRev, env);
+  const base = await resolveRev(repo, baseRev, env);
+  const head = await resolveRev(repo, headRev, env);
   if (base === null || head === null) {
     return {
       ok: false,

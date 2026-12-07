@@ -44,6 +44,7 @@ export type GitHubGitReader = {
     main: string,
     head: string,
   ): Promise<{ ok: true; commit: string; both: string[] } | Failure>;
+  resolveCommit(repo: string, rev: string): Promise<string | null>;
 };
 
 const NOT_LOADED = "not read from GitHub yet";
@@ -152,6 +153,19 @@ export function createGitHubGitReader(options: {
       }
     },
     mainCommit: (repo) => mains.get(repo),
+    async resolveCommit(repo, rev) {
+      if (!/^[0-9a-f]{40}$/i.test(rev)) return null;
+      const target = await options.locate(repo);
+      if (!target) return null;
+      try {
+        const body = await get(target, `/commits/${rev}`);
+        const sha = typeof body.sha === "string" ? body.sha.toLowerCase() : null;
+        return sha === rev.toLowerCase() ? sha : null;
+      } catch (caught) {
+        journalCaught(caught, "github.gitReader.resolveCommit", null);
+        return null;
+      }
+    },
     async changedPaths(repo, base, head) {
       const target = await options.locate(repo);
       if (!target) return null;
