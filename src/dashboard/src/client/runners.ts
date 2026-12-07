@@ -174,6 +174,7 @@ export type MemberVm = {
   step: "create" | "install" | "enroll" | "health" | "ready";
   failure: string | null;
   runnerId: string | null;
+  size: { vcpus: number | null; memoryGb: number | null; diskGb: number | null } | null;
   steps: {
     step: "create" | "install" | "enroll" | "health";
     state: StepState;
@@ -224,6 +225,23 @@ export function memberVmSizeMarkup(size: MemberVmSize | undefined): string {
       ? esc("the exe.dev team's default placement")
       : `exe.dev pool <b class="mono">${esc(pool)}</b>`;
   return `<p class="muted" id="vm-create-size">Create VM uses ${esc(text)}, in ${placed}. Admins change the defaults in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}#vm-sizes">Workspace › Issue VMs</a>.</p>`;
+}
+
+function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
+  const size = vm?.size;
+  const reported = size
+    ? [
+        size.vcpus === null ? "" : `${size.vcpus} vCPU`,
+        size.memoryGb === null ? "" : `${size.memoryGb} GB`,
+        size.diskGb === null ? "" : `${size.diskGb} GB disk`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const label = reported || (vm?.step === "ready" ? "Size not reported yet" : "");
+  return label
+    ? `<div class="text-xs text-muted-foreground" data-member-vm-size>${esc(label)}</div>`
+    : "";
 }
 
 function poolLabel(pool: ExeDevPool): string {
@@ -341,7 +359,7 @@ export function memberVmDeleteMarkup(vm: MemberVm, view: { busy: boolean; title:
     : deleting.failure !== null
       ? '<span class="tag bad">Delete failed</span>'
       : '<span class="tag running">Deleting</span>';
-  return `<section class="runner-section" data-member-vm-delete="${esc(deleting.step)}" aria-labelledby="vm-delete-progress-${id}"><div class="between"><h2 id="vm-delete-progress-${id}" tabindex="-1" data-focus="vm-delete-progress:${id}">${esc(view.title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${status}<ul class="runner-skill-list" role="list" aria-label="VM delete steps">${rows}</ul>${actions}</section>`;
+  return `<section class="runner-section" data-member-vm-delete="${esc(deleting.step)}" aria-labelledby="vm-delete-progress-${id}"><div class="between"><h2 id="vm-delete-progress-${id}" tabindex="-1" data-focus="vm-delete-progress:${id}">${esc(view.title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<ul class="runner-skill-list" role="list" aria-label="VM delete steps">${rows}</ul>${actions}</section>`;
 }
 
 export function runnerVmMarkup(
@@ -353,7 +371,7 @@ export function runnerVmMarkup(
   const move = view.pools
     ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
     : "";
-  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">exe.dev VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div><p class="muted">Created with Create VM. Deleting it destroys the VM on exe.dev and removes this runner from Paws.${pool}</p>${move}</section>`;
+  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">exe.dev VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Created with Create VM. Deleting it destroys the VM on exe.dev and removes this runner from Paws.${pool}</p>${move}</section>`;
 }
 
 export function memberVmMarkup(
@@ -396,7 +414,7 @@ export function memberVmMarkup(
       ? '<span class="tag running">Setting up</span>'
       : '<span class="tag bad">Failed</span>';
   const title = owner.charAt(0).toUpperCase() + owner.slice(1);
-  return `<section class="runner-section" data-member-vm="${esc(vm.step)}" aria-labelledby="member-vm-heading-${id}"><div class="between"><h2 id="member-vm-heading-${id}" tabindex="-1" data-focus="vm-heading:${id}">${esc(title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${status}<ul class="runner-skill-list" role="list" aria-label="VM setup steps">${rows}</ul><div class="settings-actions">${retry}${deleteButton(vm, view.busy)}</div></section>`;
+  return `<section class="runner-section" data-member-vm="${esc(vm.step)}" aria-labelledby="member-vm-heading-${id}"><div class="between"><h2 id="member-vm-heading-${id}" tabindex="-1" data-focus="vm-heading:${id}">${esc(title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<ul class="runner-skill-list" role="list" aria-label="VM setup steps">${rows}</ul><div class="settings-actions">${retry}${deleteButton(vm, view.busy)}</div></section>`;
 }
 
 const AGENT_LABELS: Record<string, string> = {
@@ -653,6 +671,7 @@ type RunnerListView = {
   latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
   accounts?: AccountSummary[];
+  memberVms?: ReadonlyMap<string, MemberVm>;
 };
 type RowTag = [tone: string, text: string];
 
@@ -769,7 +788,7 @@ export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
       : `<a class="flex flex-wrap gap-1.5" href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">${tagsMarkup(agents) || '<span class="muted">No agents reported</span>'}</a>`;
   const cell = (body: string) =>
     `<td><div class="flex min-w-36 flex-wrap items-center gap-1.5 [overflow-wrap:normal]">${body}</div></td>`;
-  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${pinnedMarkup(runner)}${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view)}</td></tr>`;
+  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${reportedVmSizeMarkup(view.memberVms?.get(runner.id))}${pinnedMarkup(runner)}${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view)}</td></tr>`;
 }
 
 /** Online, slots in use and runners that need attention, from the loaded list alone. */
@@ -1963,9 +1982,10 @@ export function createRunners() {
     const empty = addsHosts()
       ? `<section class="flex min-w-0 flex-col items-start gap-3 rounded-base border border-dashed border-border p-6" aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">A runner is a Linux machine that runs the coding agents. Paws starts no work until one is enrolled and an agent is signed in on it.</p><ol class="m-0 list-decimal pl-5 text-sm [&>li]:py-0.5"><li>Select <b>Add a runner</b> and copy the command.</li><li>Run it on the Linux machine. The runner appears here within a minute.</li><li>Open it and sign in to a coding agent, such as Claude or Codex.</li></ol><div class="settings-actions">${add}</div></section>`
       : "";
+    const vms = deletableVms();
     const vmSection =
       session !== null
-        ? deletableVms()
+        ? vms
             .map((vm) =>
               memberVmMarkup(vm, {
                 busy,
@@ -1975,7 +1995,18 @@ export function createRunners() {
             )
             .join("")
         : "";
-    const rows = { now, serverVersion, latestRunnerVersion, minimumRunnerVersion, accounts };
+    const memberVms = new Map<string, MemberVm>();
+    for (const vm of vms) {
+      if (vm.runnerId !== null) memberVms.set(vm.runnerId, vm);
+    }
+    const rows = {
+      now,
+      serverVersion,
+      latestRunnerVersion,
+      minimumRunnerVersion,
+      accounts,
+      memberVms,
+    };
     const hostIds = new Set(vmHosts.map((host) => host.id));
     const own = runners.filter(
       (runner) => runner.ownerUserId === session?.userId && !hostIds.has(runner.id),

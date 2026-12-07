@@ -333,6 +333,7 @@ const memberVm = (id: string, step: MemberVm["step"], patch: Partial<MemberVm> =
   step,
   failure: null,
   runnerId: null,
+  size: null,
   steps: [
     { step: "create", state: step === "create" ? "running" : "done", elapsedMs: 1000 },
     { step: "install", state: "pending", elapsedMs: null },
@@ -375,11 +376,32 @@ const posted = (path: string) =>
     .filter((request) => request.url === path)
     .map((request) => JSON.parse(String(request.init!.body)));
 
+test.each([
+  [{ vcpus: 4, memoryGb: 8, diskGb: 50 }, "4 vCPU · 8 GB · 50 GB disk"],
+  [{ vcpus: 4, memoryGb: 8, diskGb: null }, "4 vCPU · 8 GB"],
+  [{ vcpus: null, memoryGb: 8, diskGb: null }, "8 GB"],
+  [null, "Size not reported yet"],
+] as const)("shows a ready member VM's reported size (%j)", async (size, label) => {
+  const root = await mountWithVms([memberVm("ready", "ready", { runnerId: RUNNER, size })], null);
+  expect(root.querySelector("[data-runner-row] [data-member-vm-size]")?.textContent).toBe(label);
+});
+
+test("shows the reported size in a member VM runner's details", async () => {
+  const vm = memberVm("ready", "ready", {
+    runnerId: RUNNER,
+    size: { vcpus: 4, memoryGb: 8, diskGb: 50 },
+  });
+  const root = await mountWithVms([vm], RUNNER);
+  expect(root.querySelector("[data-member-vm-size]")?.textContent).toBe(
+    "4 vCPU · 8 GB · 50 GB disk",
+  );
+});
+
 test("only VMs that are not Ready get a card, and Retry posts the card's id", async () => {
   const root = await mountWithVms(
     [
       memberVm("ready", "ready", { runnerId: RUNNER }),
-      memberVm("setup", "create"),
+      memberVm("setup", "create", { size: null }),
       memberVm("broken", "install", { failure: "install failed" }),
     ],
     null,
@@ -389,6 +411,7 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
     expect.stringContaining("broken-paws"),
   ]);
   expect(root.textContent).not.toContain("ready-paws");
+  expect(root.querySelector('[data-member-vm="create"] [data-member-vm-size]')).toBeNull();
   expect(root.querySelectorAll("[data-vm-retry]")).toHaveLength(1);
   root.querySelector<HTMLElement>('[data-vm-retry="broken"]')!.click();
   await settle();
@@ -515,7 +538,7 @@ test("a runner that is not a member VM has no Delete VM", async () => {
   expect(root.querySelector("[data-vm-delete]")).toBeNull();
 });
 
-test("the Runners page leaves member VM size to Settings, for admins too", async () => {
+test("the Runners page leaves member VM size settings to Workspace, for admins too", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
