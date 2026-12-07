@@ -1830,6 +1830,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       telemetry,
       deployLag,
       costs: createCostsHandler(store),
+      costExportStorage: s3,
       issueVmProviders,
       doctor: () =>
         realProbe(envSource, store, githubGitReader).then(
@@ -2995,7 +2996,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
-      await registerCostExport(store, created.jobs, paths.home);
+      await registerCostExport(store, created.jobs, paths.home, s3);
       if (agentCatalog) {
         const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
         created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>

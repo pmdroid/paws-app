@@ -1,4 +1,9 @@
-import { COST_EXPORT_RUN_PATH, costExportPath, handleCostExportRequest } from "../cost-export";
+import {
+  COST_EXPORT_RUN_PATH,
+  costExportPath,
+  handleCostExportRequest,
+  type CostExportStorage,
+} from "../cost-export";
 import {
   handleModelPricesRequest,
   handleRunnerPricesRequest,
@@ -222,6 +227,7 @@ export type ServerOptions = {
   doctor?: () => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
+  costExportStorage?: CostExportStorage | null;
   retros?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -439,6 +445,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
+          costExportStorage: options.costExportStorage,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.storageCleanup ? { storageCleanup: options.storageCleanup } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -514,6 +521,7 @@ type Secrets = {
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
+  costExportStorage?: ServerOptions["costExportStorage"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   blockerChecks?: ServerOptions["blockerChecks"];
@@ -1000,6 +1008,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       principal,
       csrfToken,
       workspace?.origin,
+      secrets.costExportStorage,
     );
   if (path === MODEL_PRICES_PATH && secrets.store)
     return handleModelPricesRequest(

@@ -101,7 +101,7 @@ const withEnvironment = (config: Record<string, unknown>) => ({
 });
 
 /** The transcript S3 bucket from `PAWS_S3_*` or the stored configuration, or null when transcripts are stored locally. */
-export function loadRunnerTranscriptS3(home: string): { client: S3Client; bucket: string } | null {
+export function loadRunnerTranscriptS3(home: string) {
   try {
     return s3From(currentText(home));
   } catch {
@@ -142,7 +142,14 @@ function s3From(plain: string | null) {
     "X-Amz-Security-Token",
   );
   if (token !== (config.sessionToken ?? null)) throw new Error();
-  return { client, bucket: config.bucket };
+  const redact = (message: string) => {
+    for (const key of CREDENTIALS) {
+      const value = config[key];
+      if (value) message = message.replaceAll(value, "[redacted]");
+    }
+    return message;
+  };
+  return { client, bucket: config.bucket, redact };
 }
 
 export class RunnerStorageSettingsError extends Error {}
