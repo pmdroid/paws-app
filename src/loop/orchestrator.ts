@@ -3316,6 +3316,7 @@ export class Orchestrator {
         return;
       }
       if (item.state === "queued") {
+        if (await this.askAboutUnchangingError(item, error)) return;
         const now = this.now();
         if (item.currentRunId)
           await this.store.transaction(function* (q) {
@@ -3384,8 +3385,7 @@ export class Orchestrator {
         );
         return;
       }
-      const unchanging = unchangingErrorQuestion(error, item.linearIdentifier);
-      if (unchanging && (await this.askUnchangingError(item, unchanging))) {
+      if (await this.askAboutUnchangingError(item, error)) {
         journalCaught(
           error,
           "orchestrator.executeRetried.executeQueued",
@@ -3735,6 +3735,19 @@ export class Orchestrator {
     return item !== null && this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON);
   }
 
+  private async askAboutUnchangingError(item: WorkItemRecord, error: unknown): Promise<boolean> {
+    if (!unchangingErrorQuestion(error, item.linearIdentifier)) return false;
+    const owner = await this.store.run(function* (q) {
+      const scope = yield* itemOwnerScopeSteps(q, item.id);
+      if (scope)
+        return (yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId))?.name;
+    });
+    return this.askUnchangingError(
+      item,
+      unchangingErrorQuestion(error, item.linearIdentifier, owner)!,
+    );
+  }
+
   private async askUnchangingError(
     item: WorkItemRecord,
     fault: string | NonNullable<ReturnType<typeof recoveryBudgetIn>>,
@@ -3754,7 +3767,7 @@ export class Orchestrator {
         !current ||
         !sessionId ||
         current.cancelRequested ||
-        (!["running", "verifying", "recovering"].includes(current.state) &&
+        (!["queued", "running", "verifying", "recovering"].includes(current.state) &&
           !(typeof fault !== "string" && current.state === "merge_queue"))
       )
         return false;
@@ -4245,7 +4258,11 @@ export class Orchestrator {
         fallback = await placeIssueVm(item);
       }
       if (fallback === false) return;
-      if (!fallback) throw error;
+      if (
+        !fallback ||
+        ("runnerId" in fallback && unchangingErrorQuestion(error, item.linearIdentifier))
+      )
+        throw error;
       await this.settleItemAwake(itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
@@ -5104,7 +5121,8 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
-        if (isGitHubWorkspaceFault(error)) throw error;
+        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.linearIdentifier))
+          throw error;
         if (
           repositoryRefusedIn(error) ||
           usageResetAt(error) !== null ||
@@ -5492,8 +5510,7 @@ export class Orchestrator {
           capacityWaiting = capacityWaitIn(error) !== null;
           throw error;
         } else {
-          const unchanging = unchangingErrorQuestion(error, current.linearIdentifier);
-          if (!unchanging || !(await this.askUnchangingError(current, unchanging)))
+          if (!(await this.askAboutUnchangingError(current, error)))
             await this.fail(current, "run_error", message, error);
         }
       }

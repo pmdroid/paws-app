@@ -298,7 +298,7 @@ test("a run holding its slot between commands resumes there even while others ar
   expect((await f.probe(f.goldbox)).type).toBe("probe");
 });
 
-test("an item with an issue VM waits for that VM's runner instead of placing on another runner", async () => {
+test("an item with a missing issue VM binding reports sign-in and refuses another runner", async () => {
   const f = await fixture();
   await withoutForeignKeys(f.db);
   await seed(f.db, (q) =>
@@ -319,7 +319,7 @@ test("an item with an issue VM waits for that VM's runner instead of placing on 
   );
   const warn = spyOn(console, "warn").mockImplementation(() => undefined);
   try {
-    await expect(f.item()).rejects.toBeInstanceOf(RunnerCapacityWait);
+    await expect(f.item()).rejects.toThrow("goldbox: agent not signed in");
     expect(warn.mock.calls[0]![1]).toMatchObject({
       rejected: expect.arrayContaining(["agentbox: the item runs only in its own issue VM"]),
     });

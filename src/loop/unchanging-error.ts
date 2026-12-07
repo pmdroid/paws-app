@@ -1,4 +1,5 @@
 import { UserFacingError } from "../core";
+import { runnerAgentName } from "../db";
 
 export const UNCHANGING_ERROR_REASON = "unchanging_error";
 export const UNCHANGING_ERROR_RETRY = "Retry";
@@ -9,10 +10,14 @@ const SIGNED_OUT = /^(agent not signed in|agent account sign-in needs repair)$/;
 const ACCESS_DENIED =
   /authentication failed|repository not found|\baccess denied\b|permission to \S+ denied|could not read username|returned error: 40[134]\b/i;
 
-export function unchangingErrorQuestion(error: unknown, identifier: string): string | null {
+export function unchangingErrorQuestion(
+  error: unknown,
+  identifier: string,
+  owner = "the issue owner",
+): string | null {
   for (let current = error, depth = 0; depth < 4; depth += 1) {
     if (typeof current !== "object" || current === null) return null;
-    const found = signedOut(current) ?? accessDenied(current);
+    const found = signedOut(current, owner) ?? accessDenied(current);
     if (found)
       return `${identifier} can't continue: ${found} Waiting won't change this. Fix it and choose Retry, or stop.`;
     current = (current as { cause?: unknown }).cause;
@@ -20,13 +25,13 @@ export function unchangingErrorQuestion(error: unknown, identifier: string): str
   return null;
 }
 
-function signedOut(error: object): string | null {
+function signedOut(error: object, owner: string): string | null {
   if (!(error instanceof UserFacingError)) return null;
   const match = NO_RUNNER.exec(error.message);
   if (!match) return null;
   const reasons = match[2]!.split(/[;,] /).map((part) => part.split(": ").at(-1)!.trim());
   if (!reasons.every((reason) => SIGNED_OUT.test(reason))) return null;
-  return `no runner has a signed-in ${match[1]} account (${match[2]}). Sign the agent account in again in Settings › Agent accounts.`;
+  return `no runner has a signed-in ${match[1]} account (${match[2]}). Sign in a ${runnerAgentName(match[1]!)} account for ${owner} in Settings › Agent accounts.`;
 }
 
 function accessDenied(error: object): string | null {

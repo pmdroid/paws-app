@@ -524,6 +524,18 @@ export function* bindAgentAccountSteps(
   return (yield* bindingRowSteps(q, id))!;
 }
 
+function* lockOwnerAccountBindingsSteps(
+  q: Q,
+  owner: { workspaceId: string; ownerUserId: string | null },
+) {
+  const key = `agent-account-bindings:${owner.workspaceId}:${owner.ownerUserId}`;
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
   const { agentAccount: a, runner: r } = q.t;
   const owned = yield* q.one(
@@ -533,6 +545,7 @@ export function* bindToOwnerRunnersSteps(q: Q, accountId: string, now: number) {
       .where(and(eq(a.id, accountId), isNull(a.removedAt))),
   );
   if (!owned || owned.ownerUserId === null) return;
+  yield* lockOwnerAccountBindingsSteps(q, owned);
   const runners = yield* q.all(
     q.orm
       .select({ id: r.id })
@@ -601,6 +614,7 @@ export function* bindSignedInAccountsToRunnerSteps(q: Q, runnerId: string, now: 
       ),
   );
   if (!owner || owner.ownerUserId === null) return;
+  yield* lockOwnerAccountBindingsSteps(q, owner);
   const accounts = yield* q.all(
     signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId).orderBy(asc(a.id)),
   );

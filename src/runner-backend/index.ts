@@ -66,6 +66,7 @@ import {
   runnerLaneHelperWaitingSteps,
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
+  latestItemIssueVmSteps,
   saveCheckpoint,
   saveCheckpointSteps,
   runnerLeaseCutoff,
@@ -133,7 +134,7 @@ import { createRemoteCancellation } from "./cancel";
 import { createRemoteHandover } from "./handover";
 import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
-import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
+import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
 import {
   createRemoteCheckpoint,
@@ -410,6 +411,16 @@ export function createRemoteAgentRunner(options: {
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
     const busy = busyRunners(rejected);
+    const agent = placement.profile?.agent;
+    if (agent && !offered.length && rejected.some(({ code }) => code === "not_signed_in")) {
+      const vm = await store.run((q) => latestItemIssueVmSteps(q, itemId));
+      if (
+        vm?.runnerId &&
+        vm.state === "awake" &&
+        rejected.some(({ runnerId, code }) => runnerId === vm.runnerId && code === "not_signed_in")
+      )
+        throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
+    }
     if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
       throw new RunnerCapacityWait([], undefined, details);
     const refused =
@@ -421,7 +432,6 @@ export function createRemoteAgentRunner(options: {
       const need = await options.placement.setupNeed(placement);
       if (need) throw new RunnerSetupRequired(need);
     }
-    const agent = placement.profile?.agent;
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
     const resetsAt = agent
       ? (accountCheck ??

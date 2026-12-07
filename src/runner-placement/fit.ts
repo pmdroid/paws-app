@@ -49,7 +49,7 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index
 
 export type AccountRefusal = {
   reason: string;
-  code?: BindingUnavailableReason | "account-home" | "model" | "runner-version";
+  code?: BindingUnavailableReason | "account-home" | "model" | "runner-version" | "not_signed_in";
   until?: number;
   account?: string;
   resetsAt?: number | null;
@@ -62,6 +62,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
 > = { busy: "account_concurrency_limit", exhausted: "quota_cooldown", model: "model_not_offered" };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
+  if (refusal.code === "not_signed_in") return refusal.code;
   return (refusal.code && ACCOUNT_REFUSAL_CODES[refusal.code]) ?? "other";
 }
 type SignInRunner = Pick<EligibleRunner, "id">;
@@ -154,10 +155,11 @@ export function* resolveRunnerAccountSteps(
   const { requiresOAuthSteps, refreshableSteps, apiKeySteps } = checks;
   const routed = apiKeySteps && openRouterModel(input.agent, input.model) ? apiKeySteps : null;
   const bindings = (yield* listAgentBindingsSteps(q, workspaceId)).filter(
-    (binding) => binding.runnerId === runner.id && binding.agent === input.agent,
+    (binding) =>
+      binding.runnerId === runner.id && binding.agent === input.agent && binding.removedAt === null,
   );
+  if (!bindings.length) return { reason: "agent not signed in", code: "not_signed_in" };
   if (
-    bindings.length &&
     input.role !== "reviewer" &&
     input.catalog !== false &&
     input.model &&

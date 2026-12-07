@@ -9,6 +9,15 @@ import {
   applyWorkItemEvent,
   cancelPendingItemJobsSteps,
   createAgentAccount,
+  createRunnerEnrollmentSteps,
+  enrollRunnerSteps,
+  removeAgentBinding,
+  listAgentBindingsSteps,
+  noteRunnerSeenSteps,
+  putWorkspaceUser,
+  recordRunnerRepositoriesSteps,
+  syncWorkspaceMember,
+  setItemOwnerSteps,
   enqueueJob,
   ensureLinearSession,
   getRunnerSetupHold,
@@ -23,7 +32,6 @@ import {
   setIssueVmProviderIdSteps,
   saveSchedulerAdmission,
   setAgentAccountEnabled,
-  setIssueVmRunnerSteps,
 } from "../../src/db";
 import {
   createFakeIssueVmDriver,
@@ -44,13 +52,15 @@ import {
 } from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerWork } from "../../src/runner-work";
+import { findOpenQuestion } from "../../src/questions";
 import { repoLayout } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
-import { seed, seedCredential } from "../pglite-fixtures";
+import { currentRunnerHost, reportFixtureBindings, seed, seedCredential } from "../pglite-fixtures";
 import { seedSettings } from "../saved-settings";
-import { runnerFixtureInstance } from "../runner-instance-fixture";
+import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
 import { seedRun, seedWork } from "../runner-rows";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
+import { workspaceId } from "../../src/workspace";
 import { waitFor } from "../wait-for";
 import { ACME, type Proof } from "./harness";
 
@@ -90,6 +100,8 @@ export default {
     };
     let providerEnabled = true;
     let enableOnPlacementFailure = false;
+    const instanceId = await runnerFixtureInstance(store, now());
+    let dispatchOnAssignment = false;
     const remote = createRemoteAgentRunner({
       store,
       work,
@@ -105,7 +117,7 @@ export default {
           return candidates;
         },
       },
-      instanceId: await runnerFixtureInstance(store, now()),
+      instanceId,
       fetchCandidate: async () => {
         throw new Error("No candidate expected");
       },
@@ -165,6 +177,9 @@ export default {
         journal: (line) => journal.push(line),
         linearTaskModes: true,
         remoteExecution: {
+          get dispatchOnAssignment() {
+            return dispatchOnAssignment;
+          },
           agentForItem: remote.forItem,
           agentForSession: sessions.forSession,
         },
@@ -215,8 +230,14 @@ export default {
             .where(eq(q.t.workItem.id, itemId)),
       );
     };
-    const start = async (itemId: string, runnerId?: string, classify = false) => {
+    const start = async (
+      itemId: string,
+      runnerId?: string,
+      classify = false,
+      ownerUserId = userId,
+    ) => {
       await bind(itemId);
+      if (ownerUserId !== userId) await store.run((q) => setItemOwnerSteps(q, itemId, ownerUserId));
       if (classify) await classifyOnStart(itemId);
       const jobId = await enqueueJob(store, {
         queue: JOB_KIND.start,
@@ -250,12 +271,12 @@ export default {
         );
       });
     try {
-      const account = (agent: "claude" | "codex") =>
+      const account = (agent: "claude" | "codex", ownerUserId = userId) =>
         createAgentAccount(store, {
           workspaceId: workspace.id,
-          ownerUserId: userId,
+          ownerUserId,
           agent,
-          label: agent,
+          label: ownerUserId === userId ? agent : `member-${agent}`,
           now: now(),
         });
       await bind("missing-implementer");
@@ -301,14 +322,24 @@ export default {
         now,
         checkApiKey: async () => true,
       });
-      const response = await api(
-        new Request(`http://127.0.0.1/api/runners/agent-accounts/${reviewer.id}/api-key`, {
-          method: "PUT",
-          body: JSON.stringify({ key: "fake-codex-key" }),
-        }),
-        { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: now(), teamIds: [] },
-      );
-      if (!response?.ok) throw new Error(`Saving the fake credential failed (${response?.status})`);
+      const signIn = async (id: string, owner: string, role: "admin" | "member") => {
+        const principal = {
+          workspaceId: workspace.id,
+          userId: owner,
+          role,
+          authenticatedAt: now(),
+          teamIds: [],
+        };
+        const response = await api(
+          new Request(`http://127.0.0.1/api/runners/agent-accounts/${id}/api-key`, {
+            method: "PUT",
+            body: JSON.stringify({ key: "fake-api-key" }),
+          }),
+          principal,
+        );
+        if (!response?.ok) throw new Error(`Saving fake sign-in failed (${response?.status})`);
+      };
+      await signIn(reviewer.id, userId, "admin");
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       proof.expect(
         "The reviewer sign-in releases the hold and scheduler admission requests the VM",
@@ -318,13 +349,34 @@ export default {
       );
       await applyWorkItemEvent(store, "missing-reviewer", "cancel");
       await seedSettings(store, "[issue_vm]\nper_member = 3\n");
-      await start("bound");
+      const member = await putWorkspaceUser(store, {
+        id: workspaceId(now()),
+        linearUserId: "member",
+        name: "Member",
+        email: "member@example.invalid",
+      });
+      await syncWorkspaceMember(store, {
+        workspaceId: workspace.id,
+        userId: member,
+        role: "member",
+        active: true,
+        teamIds: ["team"],
+        now: now(),
+      });
+      const memberAccounts = await Promise.all(
+        (["claude", "codex"] as const).map(async (agent) => {
+          const created = await account(agent, member);
+          await seedCredential(store, created.id, agent, now());
+          return created.id;
+        }),
+      );
+      await start("bound", undefined, false, member);
       await Promise.all([jobs.tick([JOB_KIND.start]), otherJobs.tick([JOB_KIND.start])]);
       const [bound] = await vms("bound");
       proof.expect(
         "Concurrent starts request one VM for the owner and queue the existing wait",
         (await vms("bound")).length === 1 &&
-          bound?.memberUserId === userId &&
+          bound?.memberUserId === member &&
           (await wait("bound")),
       );
       await bind("recovering");
@@ -418,7 +470,7 @@ export default {
           waiting.since === new Date(now()).toISOString(),
         waiting,
       );
-      const vmRunner = await pair("issue-vm-runner", 1, [repository]);
+      const vmRunner = workspaceId(now());
       const failedId = (await vms("recovering"))[0]!.id;
       await store.run((q) =>
         moveIssueVmSteps(q, {
@@ -449,12 +501,53 @@ export default {
             installing.since === new Date(now()).toISOString(),
           installing,
         );
-        await store.run((q) => setIssueVmRunnerSteps(q, { id: bound!.id, runnerId: vmRunner }));
+        await store.transaction(function* (q) {
+          const name = `paws-iv-${id.toLowerCase()}`;
+          const enrollment = { tokenHash: "fake-vm-enrollment-hash", name, now: now() };
+          yield* createRunnerEnrollmentSteps(q, {
+            ...enrollment,
+            id: workspaceId(now()),
+            workspaceId: workspace.id,
+            userId: bound!.memberUserId,
+            expiresAt: now() + 60_000,
+            issueVmId: id,
+          });
+          yield* enrollRunnerSteps(q, {
+            ...enrollment,
+            runnerId: vmRunner,
+            certificate: {
+              fingerprint: "fake-vm-fingerprint",
+              serial: "1",
+              pem: "pem",
+              notBefore: now(),
+              notAfter: now() + 60_000,
+            },
+          });
+          yield* noteRunnerSeenSteps(q, vmRunner, now());
+          yield* q.exec(currentRunnerHost(q, vmRunner, now()));
+          yield* recordRunnerRepositoriesSteps(q, vmRunner, [repository], now());
+        });
+        await reportFixtureBindings(store, workspace.id, vmRunner, now());
         await observeTwice();
       };
       await sweep();
       await sweep();
-      const [awake] = await vms("bound");
+      const firstPlacement = await placement.candidates({
+        itemId: "bound",
+        profile: { agent: "claude" },
+        role: "implementer",
+        purpose: "work",
+      });
+      const bindings = (await store.run((q) => listAgentBindingsSteps(q, workspace.id))).filter(
+        (row) => row.runnerId === vmRunner,
+      );
+      proof.expect(
+        "Enrollment binds only the member's centrally stored accounts and first placement uses their Claude account",
+        Bun.deepEquals(bindings.map((row) => row.accountId).sort(), [...memberAccounts].sort()) &&
+          firstPlacement[0]?.id === vmRunner &&
+          firstPlacement[0].account?.accountId === memberAccounts[0],
+        { bindings, firstPlacement },
+      );
       await outbox.idle();
       while ((await outbox.tick()).length) await outbox.idle();
       const refused = thoughts("over-limit");
@@ -536,7 +629,7 @@ export default {
       );
       await setAgentAccountEnabled(store, {
         workspaceId: workspace.id,
-        accountId: reviewer.id,
+        accountId: memberAccounts[1]!,
         enabled: false,
         now: now(),
       });
@@ -544,7 +637,54 @@ export default {
         cancelPendingItemJobsSteps(q, JOB_KIND.resume, "bound", now()),
       );
       await classifyOnStart("bound");
-      await recover("bound");
+      await removeAgentBinding(store, {
+        workspaceId: workspace.id,
+        bindingId: bindings.find((row) => row.agent === "claude")!.id,
+        now: now(),
+      });
+      dispatchOnAssignment = true;
+      const jobId = await enqueueJob(store, {
+        queue: JOB_KIND.resume,
+        payload: { itemId: "bound" },
+        now: now(),
+      });
+      await saveSchedulerAdmission(store, {
+        itemId: "bound",
+        jobId,
+        repositoryKey: repository,
+        sessionId: "session-bound",
+        now: now(),
+      });
+      await jobs.tick([JOB_KIND.resume]);
+      const asked = await findOpenQuestion(store, "session-bound");
+      proof.expect(
+        "A missing Claude binding opens a Retry question on the first attempt",
+        asked?.reason === "unchanging_error" &&
+          asked.body.includes("Sign in a Claude account for Member") &&
+          Bun.deepEquals(asked.options, ["Retry", "Stop"]) &&
+          (await getWorkItem(store, "bound"))?.state === "queued",
+        asked,
+      );
+      if (!asked) return;
+      clock.advance(300_001);
+      while (await jobs.tick([JOB_KIND.resume])) await outbox.idle();
+      proof.expect(
+        "Waiting for sign-in keeps the same question open without a start timeout",
+        (await findOpenQuestion(store, "session-bound"))?.id === asked.id &&
+          !(await listWorkItemEventRows(store, "bound")).some(
+            (event) => event.event === "start_timed_out",
+          ),
+      );
+      await signIn(memberAccounts[0]!, member, "member");
+      await advanceRunnerFixtureInstance(store, instanceId, now());
+      await store.run((q) => noteRunnerSeenSteps(q, vmRunner, now()));
+      await reportFixtureBindings(store, workspace.id, vmRunner, now());
+      const answer = await orchestrator.answerFromPaws({
+        questionId: asked.id,
+        answer: "Retry",
+        answeredBy: "member",
+        answeredByName: "Member",
+      });
       const resumed = jobs.tick([JOB_KIND.resume]);
       const helper = await waitFor(() => store.run((q) => helpers.openSteps(q, "session-bound")), {
         observe: () => journal.filter((line) => line.includes("item=bound ")),
@@ -564,12 +704,13 @@ export default {
         });
       await resumed;
       proof.expect(
-        "An awake issue VM is reused even when the reviewer account is disabled",
-        awake?.state === "awake" &&
+        "Signing in and choosing Retry places on the same VM with the member’s Claude account",
+        answer === "answered" &&
+          helper?.account?.accountId === memberAccounts[0] &&
           (await vms("bound")).length === 1 &&
           helper?.runnerId === vmRunner &&
           Bun.deepEquals(runnerProbes, [vmRunner]),
-        { awake, classifierRunner: helper?.runnerId, calls: driver.calls, runnerProbes },
+        { answer, classifierRunner: helper?.runnerId, account: helper?.account, runnerProbes },
       );
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
