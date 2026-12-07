@@ -8,7 +8,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "typecheck": "tsc --noEmit && tsc -p src/dashboard/tsconfig.client.json --noEmit",
-    "test": "bun test --parallel=4 --timeout=20000 --no-orphans",
+    "test": "bun test --parallel=8 --timeout=20000 --no-orphans",
     "links": "bun scripts/check-markdown-links.ts",
     "raw-sql": "bun scripts/check-raw-sql.ts",
     "graphql": "bun scripts/check-graphql.ts",
