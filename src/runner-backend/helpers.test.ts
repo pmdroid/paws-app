@@ -401,7 +401,6 @@ test("a helper that times out while other starts queue on its slot is a wait", a
 test.each([
   ["agent-not-signed-in", "not_signed_in", "agent not signed in"],
   ["auth-expired", "auth_expired", "auth expired"],
-  ["revoked", "other", "revoked"],
 ] as const)(
   "a runner refused for %s fails at once and names the cause",
   async (detail, code, named) => {
@@ -478,23 +477,34 @@ test("a refusal that only reads like a full runner fails at once and names it", 
   );
 });
 
-test("another person's runner stays unnamed whatever its refusal says", async () => {
-  const f = await fixture(
-    refusingPlacement([
-      { runnerId: "goldbox", code: "not_yours", detail: "belongs to someone else" },
-      { runnerId: "runner", code: "not_signed_in", detail: "agent-not-signed-in" },
-    ]),
-  );
-  const error = await f.backend
-    .forSession(
-      "session",
-      "classify",
-    )(f.input)
-    .catch((caught: unknown) => caught);
-  expect((error as Error).message).toBe(
-    "No paired runner can run codex for this issue right now: Fixture: agent not signed in. Check runner availability and usage limits, then retry.",
-  );
-});
+test.each([
+  [null, ""],
+  ["offline", ": Fixture: offline"],
+  ["not_signed_in", ": Fixture: agent not signed in"],
+] as const)(
+  "helper placement omits revoked and out-of-scope runners with %s",
+  async (code, list) => {
+    const refusals: PlacementRefusal[] = [
+      { runnerId: "deleted", code: "other", detail: "revoked", eligibilityReason: "revoked" },
+      {
+        runnerId: "goldbox",
+        code: "not_yours",
+        detail: "belongs to someone else",
+        eligibilityReason: "not-yours",
+      },
+    ];
+    if (code)
+      refusals.push({
+        runnerId: "runner",
+        code,
+        detail: code === "offline" ? "offline" : "agent-not-signed-in",
+      });
+    const f = await fixture(refusingPlacement(refusals));
+    await expect(f.backend.forSession("session", "classify")(f.input)).rejects.toThrow(
+      `No paired runner can run codex for this issue right now${list}. Check runner availability and usage limits, then retry.`,
+    );
+  },
+);
 
 test("a helper prompt the protocol refuses fails at once with the schema reason", async () => {
   const f = await fixture();

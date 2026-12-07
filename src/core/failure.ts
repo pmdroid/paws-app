@@ -1,4 +1,5 @@
 import { retryBackoffMs } from "./backoff";
+import { UserFacingError } from "./user-facing-error";
 
 const TRANSIENT_ERROR_NAMES = new Set([
   "AgentServiceError",
@@ -327,6 +328,7 @@ export function isTransient(error: unknown, depth = 0): boolean {
     return true;
   if (typeof message === "string" && /Linear GraphQL: RATELIMITED/i.test(message)) return true;
   if (message === "fetch failed" && cause === undefined) return true;
+  if (error instanceof UserFacingError && cause instanceof RunnerUnavailableError) return false;
   return isTransient(cause, depth + 1);
 }
 

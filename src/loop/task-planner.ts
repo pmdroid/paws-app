@@ -24,6 +24,7 @@ export function createTaskPlanner(options: {
   agentForSession?: (
     sessionId: string,
     onLaneWait?: (waiting: boolean) => Promise<void>,
+    itemId?: string,
   ) => typeof runAgent;
   profile: () => AgentProfile;
 }) {
@@ -43,6 +44,7 @@ export function createTaskPlanner(options: {
     async plan(input: {
       taskKey: string;
       sessionId: string;
+      itemId?: string;
       profile?: AgentProfile;
       helper?: AgentProfile;
       request: (signal: AbortSignal) => Promise<string | readonly PromptPart[]>;
@@ -99,7 +101,7 @@ export function createTaskPlanner(options: {
           helper: input.helper,
           signal: controller.signal,
           launch: options.launch,
-          agentRunner: options.agentForSession?.(input.sessionId, input.onLaneWait),
+          agentRunner: options.agentForSession?.(input.sessionId, input.onLaneWait, input.itemId),
           onCleanupFailure: () => blockLinearSessionCleanup(store, input.sessionId),
         });
         await current();

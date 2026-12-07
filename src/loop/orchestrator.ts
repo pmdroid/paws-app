@@ -1043,6 +1043,7 @@ export type OrchestratorOptions = {
       sessionId: string,
       purpose: "classify" | "select_repository",
       onLaneWait?: (waiting: boolean) => Promise<void>,
+      itemId?: string,
     ): typeof runAgent;
     agentForItem(itemId: string): (options: RunAgentOptions) => Promise<RunAgentResult>;
     /**
@@ -1297,8 +1298,8 @@ export class Orchestrator {
       home: options.home,
       launch: (input) => this.launchAgent(input),
       agentForSession: options.remoteExecution
-        ? (sessionId, onLaneWait) =>
-            options.remoteExecution!.agentForSession(sessionId, "classify", onLaneWait)
+        ? (sessionId, onLaneWait, itemId) =>
+            options.remoteExecution!.agentForSession(sessionId, "classify", onLaneWait, itemId)
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
     });
@@ -4136,7 +4137,13 @@ export class Orchestrator {
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
     if (item === null || (item.state !== "queued" && item.state !== "running")) return;
 
-    {
+    const issueVmWait = "Wait for the repository's issue VM.";
+    const { issueVm } = this.options;
+    const placeIssueVm =
+      issueVm && !readString(payload, "admissionRunnerId")
+        ? (current: WorkItemRecord) => this.prepareIssueVm(current, issueVm)
+        : undefined;
+    try {
       const handoff = readString(payload, "handoff") ?? undefined;
       const freshRun = (current: WorkItemRecord) =>
         readBoolean(payload, "freshRun") === true &&
@@ -4160,7 +4167,6 @@ export class Orchestrator {
           return;
         }
       }
-      const issueVmWait = "Wait for the repository's issue VM.";
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
         const github = repository && this.githubForRepository(repository);
@@ -4194,11 +4200,6 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      const { issueVm } = this.options;
-      const placeIssueVm =
-        issueVm && !readString(payload, "admissionRunnerId")
-          ? (current: WorkItemRecord) => this.prepareIssueVm(current, issueVm)
-          : undefined;
       const prepared = await placeIssueVm?.(item);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -4225,25 +4226,28 @@ export class Orchestrator {
         );
         return undefined;
       });
-      try {
-        await this.runItem(item, handoff, freshRun(item));
-      } catch (error) {
-        if (
-          !(
-            error instanceof RunnerUnavailableError ||
-            (error instanceof Error && error.cause instanceof RunnerUnavailableError)
-          ) ||
-          job.queue !== JOB_KIND.resume ||
-          !placeIssueVm
-        )
-          throw error;
+      await this.runItem(item, handoff, freshRun(item));
+    } catch (error) {
+      if (
+        !(
+          error instanceof RunnerUnavailableError ||
+          (error instanceof Error && error.cause instanceof RunnerUnavailableError)
+        ) ||
+        !placeIssueVm ||
+        !item
+      )
+        throw error;
+      await this.assertJobCurrent(itemId);
+      let fallback = await placeIssueVm(item);
+      if (fallback && "prepare" in fallback) {
+        if (!(await this.selectRepository(item))) return;
         await this.assertJobCurrent(itemId);
-        const fallback = await placeIssueVm(item);
-        if (fallback === false) return;
-        if (!fallback) throw error;
-        await this.settleItemAwake(itemId);
-        if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
+        fallback = await placeIssueVm(item);
       }
+      if (fallback === false) return;
+      if (!fallback) throw error;
+      await this.settleItemAwake(itemId);
+      if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
   }
 
@@ -4404,6 +4408,7 @@ export class Orchestrator {
       item.sessionKey,
       purpose,
       this.helperLaneWait(item.id),
+      item.id,
     );
   }
 
@@ -4503,6 +4508,7 @@ export class Orchestrator {
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
+        itemId: item.id,
         profile: this.repositoryAdmissions.has(item.id)
           ? (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
           : undefined,

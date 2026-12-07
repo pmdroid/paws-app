@@ -489,7 +489,11 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             includeRevoked: true,
           })) {
         const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
-          ? { code: eligibleRefusalCode(runner.reason), detail: eligibleReasonText(runner) }
+          ? {
+              code: eligibleRefusalCode(runner.reason),
+              detail: eligibleReasonText(runner),
+              eligibilityReason: runner.reason,
+            }
           : pinnedOnline && runner.id !== pinnedRunnerId
             ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
             : vmReason(runner.id);

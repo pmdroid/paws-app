@@ -3,11 +3,17 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { runDir, type RunAgentOptions, type RunAgentResult, type AcpEvent } from "../acp";
 import { RunnerHelperBusyError, type RunnerHelpers } from "../runner-helpers";
-import type { PlacementAccount, PlacementCandidate, RunnerPlacement } from "../runner-placement";
+import {
+  isInRunnerScope,
+  type PlacementAccount,
+  type PlacementCandidate,
+  type RunnerPlacement,
+} from "../runner-placement";
 import { ZodError } from "zod";
 import {
   RunnerCommandRejectedError,
   RunnerSlotsBusyError,
+  RunnerUnavailableError,
   systemClock,
   UserFacingError,
 } from "../core";
@@ -94,6 +100,7 @@ export function createRemoteSessionAgentRunner(options: {
       sessionId: string,
       purpose: HelperCommand["purpose"],
       onLaneWait?: (waiting: boolean) => Promise<void>,
+      itemId?: string,
     ) {
       const attempt = async (
         input: RunAgentOptions,
@@ -128,6 +135,7 @@ export function createRemoteSessionAgentRunner(options: {
         let slotBusy = false;
         const request = {
           sessionId,
+          itemId,
           ...(purpose === "finding_groups" ? { findingGroups: true } : {}),
           profile,
           role: input.role,
@@ -162,8 +170,7 @@ export function createRemoteSessionAgentRunner(options: {
                   ...request,
                   onRejected: (refusal) => {
                     const { runnerId, code, until } = refusal;
-                    // Other people's runners are not this task's to name.
-                    if (code === "not_yours") return;
+                    if (!isInRunnerScope(refusal.eligibilityReason)) return;
                     note(runnerId, refusal.detail.replaceAll("-", " "));
                     if (code === "upgrading" || isBusyRefusal(refusal)) {
                       slotBusy = true;
@@ -235,6 +242,7 @@ export function createRemoteSessionAgentRunner(options: {
                     commandId: dispatched.id,
                     runnerId: runner.id,
                     sessionId,
+                    itemId,
                     profile,
                     ...(runner.account ? { account: runner.account } : {}),
                     role: input.role,
@@ -285,7 +293,8 @@ export function createRemoteSessionAgentRunner(options: {
               const name = (await store.run((q) => getRunnerSteps(q, runnerId)))?.name ?? runnerId;
               named.set(name, new Set([...(named.get(name) ?? []), ...why]));
             }
-            throw new UserFacingError(noRunnerMessage(profile.agent, named));
+            const message = noRunnerMessage(profile.agent, named);
+            throw new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
           }
           await delay(options.pollIntervalMs ?? 250, undefined, { signal: input.signal });
         }
