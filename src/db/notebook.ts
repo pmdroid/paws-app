@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import type { notebookChange, notebookEntry } from "./schema-pg";
@@ -88,6 +88,18 @@ export function* notebookChangesSteps(
           select.where(scoped(change, scope)).orderBy(desc(change.id)).limit(query.limit),
         );
   return rows as NotebookChangeRow[];
+}
+
+export function* notebookChangeCountsSteps(q: Q, scope: NotebookScope): Steps<Map<string, number>> {
+  const { notebookChange: change } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ entryId: change.entryId, changes: count() })
+      .from(change)
+      .where(scoped(change, scope))
+      .groupBy(change.entryId),
+  );
+  return new Map(rows.map(({ entryId, changes }) => [entryId, changes]));
 }
 
 export function* writeNotebookSteps(
