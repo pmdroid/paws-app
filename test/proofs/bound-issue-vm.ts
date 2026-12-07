@@ -19,6 +19,7 @@ import {
   listWorkItemEventRows,
   markIssueVmTokenMintedSteps,
   moveIssueVmSteps,
+  runnerHasCapacity,
   setIssueVmProviderIdSteps,
   saveSchedulerAdmission,
   setAgentAccountEnabled,
@@ -48,6 +49,7 @@ import { workspaceAdmission } from "../fake-workspace";
 import { seed, seedCredential } from "../pglite-fixtures";
 import { seedSettings } from "../saved-settings";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
+import { seedRun, seedWork } from "../runner-rows";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { waitFor } from "../wait-for";
 import { ACME, type Proof } from "./harness";
@@ -58,6 +60,7 @@ export default {
     "src/loop/issue-vm-progress.ts",
     "src/issue-vm/*.ts",
     "src/runner-backend/index.ts",
+    "src/db/runner-capacity.ts",
     "src/dashboard/src/live/provider.ts",
   ],
   summary:
@@ -567,6 +570,18 @@ export default {
           helper?.runnerId === vmRunner &&
           Bun.deepEquals(runnerProbes, [vmRunner]),
         { awake, classifierRunner: helper?.runnerId, calls: driver.calls, runnerProbes },
+      );
+      await seed(store, (q) =>
+        q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
+      );
+      const { concurrency } = await work.heartbeat(vmRunner, 4, {}, 16);
+      await seedRun(store, "fixture-live-turn", "bound");
+      await seedWork(store, "fixture-live-turn", vmRunner, { workspaceId: workspace.id });
+      const secondTurnFits = await runnerHasCapacity(store, vmRunner, now(), "fixture-second-turn");
+      proof.expect(
+        "An issue VM reporting four slots is told to apply one and cannot take a second turn",
+        concurrency === 1 && !secondTurnFits,
+        { concurrency, secondTurnFits },
       );
     } finally {
       await Promise.all([orchestrator.shutdown(), otherOrchestrator.shutdown()]);

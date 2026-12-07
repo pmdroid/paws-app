@@ -25,6 +25,7 @@ import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
+import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 import { runnerUpgradingToSteps } from "./runners";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
@@ -138,32 +139,30 @@ export const runnerSlotOccupancySql = (runnerId: string | SQL, now: number, excl
   (SELECT count(*) FROM retro_dispatch WHERE runner_id=${runnerId} AND ${unreleasedRetro})`);
 
 export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, excludeRunId = "") {
-  const least = sql.raw("LEAST");
+  const { runner, runnerCapacity: c } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
-        capacity: num(
-          sql`COALESCE((SELECT ${least}(capacity,COALESCE(desired,16)) FROM runner_capacity WHERE runner_id=${runnerId}),1)`,
-        ),
+        capacity: runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired),
         occupied: runnerSlotOccupancySql(runnerId, now, excludeRunId),
       })
-      .from(sql`(SELECT 1) AS occupancy`),
+      .from(sql`(SELECT 1) AS occupancy`)
+      .leftJoin(runner, eq(runner.id, runnerId))
+      .leftJoin(c, eq(c.runnerId, runnerId)),
   );
   return row!;
 }
 
 export function* runnerFixSlotsSteps(q: Q, runnerId: string) {
-  const { runner: r } = q.t;
-  const least = sql.raw("LEAST");
+  const { runner: r, runnerCapacity: c } = q.t;
   return yield* q.one(
     q.orm
       .select({
         fixSlots: r.fixSlots,
-        capacity: num(
-          sql`COALESCE((SELECT ${least}(c.capacity,COALESCE(c.desired,16)) FROM runner_capacity c WHERE c.runner_id=${r.id}),1)`,
-        ),
+        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
       })
       .from(r)
+      .leftJoin(c, eq(c.runnerId, r.id))
       .where(eq(r.id, runnerId)),
   );
 }
@@ -247,16 +246,16 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
     runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
   );
   if (!runnerIds.length) return fleet;
-  const { runnerCapacity: c, retroDispatch: retro } = q.t;
+  const { runner: r, runnerCapacity: c, retroDispatch: retro } = q.t;
   const w = alias(q.t.runnerWork, "w");
-  const least = sql.raw("LEAST");
   for (const row of yield* q.all(
     q.orm
       .select({
         runnerId: c.runnerId,
-        capacity: num(sql`${least}(${c.capacity},COALESCE(${c.desired},16))`),
+        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
       })
       .from(c)
+      .leftJoin(r, eq(r.id, c.runnerId))
       .where(inArray(c.runnerId, runnerIds)),
   ))
     fleet.get(row.runnerId)!.capacity = row.capacity;
@@ -284,14 +283,15 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
 }
 
 function* runnerOccupancyCapacitySteps(q: Q, runnerId: string) {
-  const { runnerCapacity } = q.t;
+  const { runner, runnerCapacity: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ capacity: runnerCapacity.capacity, desired: runnerCapacity.desired })
-      .from(runnerCapacity)
-      .where(eq(runnerCapacity.runnerId, runnerId)),
+      .select({ capacity: runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired, 0) })
+      .from(sql`(SELECT 1) AS occupancy`)
+      .leftJoin(runner, eq(runner.id, runnerId))
+      .leftJoin(c, eq(c.runnerId, runnerId)),
   );
-  return row ? Math.min(row.capacity, row.desired ?? 16) : 0;
+  return row!.capacity;
 }
 
 export async function runnerSlotsHeldBetweenCommands(
@@ -444,8 +444,8 @@ export async function runnerSlotFree(
 
 /**
  * Records the capacity a runner applied and, from runners that report it, the host ceiling.
- * Returns the concurrency the runner should apply, or undefined for runners that do not report a
- * ceiling (older releases reject unknown reply fields).
+ * Returns the concurrency the runner should apply. Regular runners without a ceiling keep
+ * their own concurrency.
  */
 export function* recordRunnerCapacitySteps(
   q: Q,
@@ -466,21 +466,27 @@ export function* recordRunnerCapacitySteps(
     (!Number.isSafeInteger(conversations) || conversations < 0 || conversations > 16)
   )
     throw new Error("Invalid runner conversation capacity");
-  const { runnerCapacity } = q.t;
+  const { runner, runnerCapacity } = q.t;
   const stored = yield* q.one(
     q.orm
       .select({
         capacity: runnerCapacity.capacity,
         ceiling: runnerCapacity.ceiling,
         conversation: runnerCapacity.conversation,
+        desired: runnerCapacity.desired,
+        isolation: runner.isolation,
       })
-      .from(runnerCapacity)
-      .where(eq(runnerCapacity.runnerId, runnerId)),
+      .from(sql`(SELECT 1) AS report`)
+      .leftJoin(runner, eq(runner.id, runnerId))
+      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runnerId)),
   );
+  const issueVm = stored?.isolation === "issue_vm";
+  const desired = issueVm ? { desired: 1 } : {};
   if (
     stored?.capacity !== capacity ||
     stored.ceiling !== (ceiling ?? null) ||
-    stored.conversation !== (conversations ?? null)
+    stored.conversation !== (conversations ?? null) ||
+    (issueVm && stored.desired !== 1)
   )
     yield* q.exec(
       q.orm
@@ -490,6 +496,7 @@ export function* recordRunnerCapacitySteps(
           capacity,
           ceiling: ceiling ?? null,
           conversation: conversations ?? null,
+          ...desired,
         })
         .onConflictDoUpdate({
           target: runnerCapacity.runnerId,
@@ -497,9 +504,11 @@ export function* recordRunnerCapacitySteps(
             capacity: sql`excluded.capacity`,
             ceiling: sql`excluded.ceiling`,
             conversation: sql`excluded.conversation`,
+            ...desired,
           },
         }),
     );
+  if (issueVm) return 1;
   if (ceiling === undefined) return undefined;
   const row = yield* q.one(
     q.orm
@@ -568,7 +577,7 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
   const { runner, runnerCapacity } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ ceiling: runnerCapacity.ceiling })
+      .select({ ceiling: runnerCapacity.ceiling, isolation: runner.isolation })
       .from(runner)
       .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runner.id))
       .where(
@@ -580,6 +589,8 @@ export function* setRunnerConcurrencySteps(q: Q, input: RunnerConcurrencyInput) 
       ),
   );
   if (!row) throw new Error("Runner is unavailable.");
+  if (row.isolation === "issue_vm")
+    throw new RunnerConcurrencyError("An issue VM runs one item at a time.");
   if (row.ceiling === null)
     throw new RunnerConcurrencyError(
       "Update this runner to set its concurrency from Paws. It uses its config value until then.",

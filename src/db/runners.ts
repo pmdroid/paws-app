@@ -38,6 +38,7 @@ import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from ".
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
+import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
 export type RunnerRecord = {
   id: string;
@@ -127,6 +128,7 @@ export type RunnerStrayProcess = {
 };
 
 type RunnerOverview = RunnerRecord & {
+  isolation: string;
   hasRunWork: boolean;
   /** The owner's display name, so the Runners page can say whose host it is. */
   ownerName: string | null;
@@ -390,11 +392,11 @@ export function* listRunnerOverviewSteps(
   const onRunner = eq(work.runnerId, runner.id);
   const commandOnRunner = eq(command.runnerId, runner.id);
   const helperOnRunner = eq(helper.runnerId, runner.id);
-  const least = sql`LEAST`;
   const rows = yield* q.all(
     q.orm
       .select({
         ...runnerColumns(q),
+        isolation: runner.isolation,
         hasRunWork: flag(
           or(
             exists(q.orm.select(one).from(work).where(onRunner)),
@@ -445,10 +447,7 @@ export function* listRunnerOverviewSteps(
           ),
         ),
         used: runnerSlotOccupancySql(sql`${runner.id}`, now),
-        // LEAST ignores a NULL where SQLite's MIN returns it, so a runner with no capacity row is
-        // decided before either runs.
-        total: sql<number>`CASE WHEN ${capacity.capacity} IS NULL THEN 1
-          ELSE ${least}(${capacity.capacity},COALESCE(${capacity.desired},16)) END`.mapWith(Number),
+        total: runnerSlotCapacitySql(runner.isolation, capacity.capacity, capacity.desired),
         applied: capacity.capacity,
         ceiling: capacity.ceiling,
         desired: capacity.desired,
@@ -472,6 +471,7 @@ export function* listRunnerOverviewSteps(
       hasRunWork: row.hasRunWork === 1,
       name: row.name,
       status: row.status,
+      isolation: row.isolation,
       fence: row.fence,
       metrics:
         row.reportedAt === null
@@ -1253,7 +1253,10 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
   );
   return {
     runner: identity ?? null,
-    capacity: capacity ?? null,
+    capacity:
+      identity?.isolation === "issue_vm"
+        ? { capacity: 1, ceiling: capacity?.ceiling ?? null, desired: 1 }
+        : (capacity ?? null),
     agent: agentPolicy ?? null,
     membership: membership ?? null,
     teams,
