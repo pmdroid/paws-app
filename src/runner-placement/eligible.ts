@@ -274,8 +274,8 @@ const OUT_OF_SCOPE = new Set<EligibleRunnerReason>([
   "owner-not-in-team",
 ]);
 
-export function isInRunnerScope(reason: EligibleRunnerReason): boolean {
-  return !OUT_OF_SCOPE.has(reason);
+export function isInRunnerScope(reason?: EligibleRunnerReason): boolean {
+  return reason === undefined || !OUT_OF_SCOPE.has(reason);
 }
 
 function* itemRepositoryRunnersSteps(q: Q, input: { itemId: string; now?: number }) {

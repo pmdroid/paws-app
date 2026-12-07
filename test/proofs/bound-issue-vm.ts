@@ -10,6 +10,7 @@ import {
   cancelPendingItemJobsSteps,
   createAgentAccount,
   enqueueJob,
+  ensureLinearSession,
   getRunnerSetupHold,
   getWorkItem,
   listItemHolds,
@@ -32,7 +33,8 @@ import {
 } from "../../src/issue-vm";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
 import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
-import { createRemoteAgentRunner } from "../../src/runner-backend";
+import { createRemoteAgentRunner, createRemoteSessionAgentRunner } from "../../src/runner-backend";
+import { createRunnerHelpers } from "../../src/runner-helpers";
 import { createRunnerHealth } from "../../src/runner-health";
 import {
   createRunnerPlacement,
@@ -47,7 +49,8 @@ import { seed, seedCredential } from "../pglite-fixtures";
 import { seedSettings } from "../saved-settings";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
-import type { Proof } from "./harness";
+import { waitFor } from "../wait-for";
+import { ACME, type Proof } from "./harness";
 
 export default {
   covers: [
@@ -104,6 +107,13 @@ export default {
         throw new Error("No candidate expected");
       },
     });
+    const helpers = createRunnerHelpers({
+      store,
+      now,
+      keyId: "fixture",
+      privateKey: generateKeyPairSync("ed25519").privateKey,
+    });
+    const sessions = createRemoteSessionAgentRunner({ store, now, placement, helpers });
     const jobs = new JobLoop(store, clock);
     const otherJobs = new JobLoop(store, clock);
     const outbox = new OutboxDispatcher(store, clock);
@@ -150,11 +160,10 @@ export default {
         admission: workspaceAdmission(store),
         tracker: proof.linear,
         journal: (line) => journal.push(line),
+        linearTaskModes: true,
         remoteExecution: {
           agentForItem: remote.forItem,
-          agentForSession: () => {
-            throw new Error("No helper expected");
-          },
+          agentForSession: sessions.forSession,
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
@@ -186,8 +195,26 @@ export default {
           .where(eq(q.t.workItemRepository.itemId, itemId)),
       );
     };
-    const start = async (itemId: string, runnerId?: string) => {
+    const classifyOnStart = async (itemId: string) => {
+      await ensureLinearSession(store, {
+        sessionId: `session-${itemId}`,
+        issueId: ACME.issueId,
+        creatorId: "owner",
+        now: now(),
+      });
+      await seed(
+        store,
+        (q) => q.orm.delete(q.t.workItemTask).where(eq(q.t.workItemTask.itemId, itemId)),
+        (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ taskKey: itemId, linearIssueId: ACME.issueId })
+            .where(eq(q.t.workItem.id, itemId)),
+      );
+    };
+    const start = async (itemId: string, runnerId?: string, classify = false) => {
       await bind(itemId);
+      if (classify) await classifyOnStart(itemId);
       const jobId = await enqueueJob(store, {
         queue: JOB_KIND.start,
         payload: { itemId },
@@ -219,12 +246,6 @@ export default {
           id === itemId && status === "pending" && handoff === "Wait for the repository's issue VM."
         );
       });
-    const noRunner = (itemId: string) =>
-      journal.some(
-        (line) =>
-          line.includes(`item=${itemId} `) &&
-          line.includes("No available paired runner can access this Linear task repository"),
-      );
     try {
       const account = (agent: "claude" | "codex") =>
         createAgentAccount(store, {
@@ -314,14 +335,44 @@ export default {
           Bun.deepEquals(events, ["dispatched", "lease_expired", "recovered", "restart"]),
         events,
       );
+      await seedSettings(store, "[issue_vm]\nper_member = 5\n");
+      const revoked = await pair("deleted-runner", 1, [repository]);
+      await seed(store, (q) =>
+        q.orm
+          .update(q.t.runner)
+          .set({ status: "revoked", revokedAt: now() })
+          .where(eq(q.t.runner.id, revoked)),
+      );
+      await start("fresh-classification", undefined, true);
+      await Promise.all([jobs.tick([JOB_KIND.start]), otherJobs.tick([JOB_KIND.start])]);
+      proof.expect(
+        "Concurrent fresh starts blocked at classification request one VM for the owner and queue a wait",
+        (await vms("fresh-classification")).length === 1 &&
+          (await vms("fresh-classification"))[0]?.memberUserId === userId &&
+          (await wait("fresh-classification")),
+        journal.filter((line) => line.includes("item=fresh-classification ")),
+      );
+      await applyWorkItemEvent(store, "fresh-classification", "cancel");
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "fresh-classification", now()),
+      );
       providerEnabled = false;
-      await start("disabled");
+      await start("disabled", undefined, true);
       await jobs.tick([JOB_KIND.start]);
       proof.expect(
         "Disabling providers preserves the no-runner error with no VM",
-        (await vms("disabled")).length === 0 && noRunner("disabled"),
+        (await vms("disabled")).length === 0 &&
+          journal.some(
+            (line) =>
+              line.includes("item=disabled ") &&
+              line.endsWith(
+                "No paired runner can run claude for this issue right now. Check runner availability and usage limits, then retry.",
+              ),
+          ),
+        journal.filter((line) => line.includes("item=disabled ")),
       );
-      await seedSettings(store, "[issue_vm]\nper_member = 4\n");
+      await applyWorkItemEvent(store, "disabled", "cancel");
+      await seedSettings(store, "[issue_vm]\nper_member = 6\n");
       await bind("late-provider");
       await recover("late-provider");
       enableOnPlacementFailure = true;
@@ -331,12 +382,17 @@ export default {
         "A no-runner error during resume requeues when the provider becomes available",
         (await vms("late-provider")).length === 1 && (await wait("late-provider")),
       );
-      await start("admitted", "scheduler-runner");
+      providerEnabled = true;
+      await start("admitted", "scheduler-runner", true);
       await jobs.tick([JOB_KIND.start]);
       proof.expect(
         "A scheduler runner assignment skips issue VM placement",
-        (await vms("admitted")).length === 0 && noRunner("admitted"),
+        (await vms("admitted")).length === 0 &&
+          journal.some(
+            (line) => line.includes("item=admitted ") && line.includes("No paired runner can run"),
+          ),
       );
+      await applyWorkItemEvent(store, "admitted", "cancel");
       await seedSettings(store, "[issue_vm]\nper_member = 1\n");
       await start("over-limit");
       await jobs.tick([JOB_KIND.start]);
@@ -484,14 +540,33 @@ export default {
       await store.transaction((q) =>
         cancelPendingItemJobsSteps(q, JOB_KIND.resume, "bound", now()),
       );
+      await classifyOnStart("bound");
       await recover("bound");
-      await jobs.tick([JOB_KIND.resume]);
+      const resumed = jobs.tick([JOB_KIND.resume]);
+      const helper = await waitFor(() => store.run((q) => helpers.openSteps(q, "session-bound")), {
+        observe: () => journal.filter((line) => line.includes("item=bound ")),
+      });
+      if (helper)
+        await helpers.submit(helper.runnerId, {
+          executionId: "01J00000000000000000000000",
+          commandId: helper.id,
+          account: helper.account,
+          role: "implementer",
+          stopReason: "end_turn",
+          cancelled: false,
+          timedOut: false,
+          authRequired: false,
+          agentExited: true,
+          text: '{"mode":"code"}',
+        });
+      await resumed;
       proof.expect(
         "An awake issue VM is reused even when the reviewer account is disabled",
         awake?.state === "awake" &&
           (await vms("bound")).length === 1 &&
+          helper?.runnerId === vmRunner &&
           Bun.deepEquals(runnerProbes, [vmRunner]),
-        { awake, calls: driver.calls, runnerProbes },
+        { awake, classifierRunner: helper?.runnerId, calls: driver.calls, runnerProbes },
       );
     } finally {
       await Promise.all([orchestrator.shutdown(), otherOrchestrator.shutdown()]);

@@ -68,6 +68,7 @@ export type RepositoryRefusal = {
 };
 export {
   eligibleRunnersSteps,
+  isInRunnerScope,
   itemRepositoryAllowedOnSteps,
   itemRepositoryRefusalsSteps,
   itemOwnerEligibleRunnerSteps,
@@ -84,6 +85,7 @@ export type PlacementRefusal = {
   runnerId: string;
   code: PlacementRefusalCode;
   detail: string;
+  eligibilityReason?: EligibleRunnerReason;
   until?: number;
   accountLimit?: RunnerAccountLimit;
 };

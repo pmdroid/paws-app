@@ -192,6 +192,7 @@ import {
   type WorkspaceHook,
 } from "../core";
 import {
+  isInRunnerScope,
   sessionHolderSteps,
   runRunnerSteps,
   PlacementRaceError,
@@ -574,7 +575,9 @@ export function createRemoteAgentRunner(options: {
     const offered = options.placement
       ? await options.placement.candidates({
           ...placement,
-          onRejected: (refusal) => rejected.push(refusal),
+          onRejected: (refusal) => {
+            if (isInRunnerScope(refusal.eligibilityReason)) rejected.push(refusal);
+          },
         })
       : [];
     return modelMissWait(
@@ -609,6 +612,7 @@ export function createRemoteAgentRunner(options: {
             ...placement,
             reserved: await unassigned(item.currentRunId),
             onRejected: (refusal) => {
+              if (!isInRunnerScope(refusal.eligibilityReason)) return;
               rejected.push(refusal);
               if (refusal.until !== undefined) untils.push(refusal.until);
             },
