@@ -1253,10 +1253,7 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
   );
   return {
     runner: identity ?? null,
-    capacity:
-      identity?.isolation === "issue_vm"
-        ? { capacity: 1, ceiling: capacity?.ceiling ?? null, desired: 1 }
-        : (capacity ?? null),
+    capacity: capacity ?? null,
     agent: agentPolicy ?? null,
     membership: membership ?? null,
     teams,
