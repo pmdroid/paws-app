@@ -33,7 +33,11 @@ export default {
         async step(identity, step) {
           if (step.id !== "test" || step.state !== "running") return progress.step(identity, step);
           const at = clock.now();
-          await progress.step(identity, { ...step, startedAt: at });
+          await progress.step(identity, {
+            ...step,
+            startedAt: at,
+            testSelection: { mode: "selected", reasons: [], selected: 716, base: identity.base },
+          });
           await onCheck(at);
         },
       },
@@ -47,7 +51,9 @@ export default {
       return interval(handler, delay);
     }) as typeof setInterval;
     const lines = () =>
-      proof.linear.progress.filter((row) => row.body.startsWith("test still running"));
+      proof.linear.progress.filter((row) =>
+        /^(Closeout is running `test`|test still running)/.test(row.body),
+      );
     onCheck = async () => {
       clock.advance(4 * MINUTE);
       tick?.();
@@ -83,7 +89,7 @@ export default {
           "one ephemeral line at ten minutes after the PR response",
           lines().length === 1 &&
             lines()[0]?.ephemeral === true &&
-            lines()[0]?.body === "test still running, 10 min (attempt 1). 0 of 1 checks passed.",
+            lines()[0]?.body === "Closeout is running `test` (716 files), 10 min so far.",
           lines(),
         );
 
@@ -96,7 +102,7 @@ export default {
           "two ephemeral lines by minute 22 at standard and detailed",
           lines().length === 2 &&
             lines()[1]?.ephemeral === true &&
-            lines()[1]?.body.includes("20 min (attempt 1)") === true,
+            lines()[1]?.body === "Closeout is running `test` (716 files), 20 min so far.",
           lines(),
         );
 
@@ -107,7 +113,7 @@ export default {
         const processed = (await listOutbox(proof.store)).some(
           (row) =>
             row.status === "sent" &&
-            (row.payload as { body?: string }).body?.includes("30 min (attempt 1)"),
+            (row.payload as { body?: string }).body?.includes("30 min so far"),
         );
         proof.expect(
           "quiet suppresses the due keepalive",

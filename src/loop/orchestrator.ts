@@ -11564,22 +11564,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): CloseoutProgressHook {
     return {
       record: async (progress) => {
-        if (progress.type === "output") return;
         if (progress.head !== head) return;
         if (progress.type === "finished") await finished?.(progress.id);
         const activity = this.checksActivity.get(item.id);
-        if (activity) {
+        if (activity && progress.type !== "output") {
           activity.since = this.now();
-          if (progress.type !== "report") {
-            if (progress.type === "started") activity.commands.add(progress.id);
-            else activity.commands.delete(progress.id);
-          }
+          if (progress.type === "started") activity.commands.add(progress.id);
+          if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
         await this.store.transaction((q) =>
           applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
         );
-        await this.refreshCloseout(item.id);
+        if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };
   }

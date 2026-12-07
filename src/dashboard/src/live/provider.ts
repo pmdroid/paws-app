@@ -126,6 +126,7 @@ import {
   type CloseoutProgressState,
   type CloseoutRound,
   type CloseoutStepRecord,
+  closeoutSelectedFileCount,
   type CloseoutOutputPointer,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
@@ -2612,6 +2613,10 @@ function toLiveCheck(
     logPath: step.logPath,
     evidencePath: step.evidencePath,
     active: step.state === "running",
+    ...(step.state === "running" ? { liveTail: step.liveTail, liveAt: step.liveAt } : {}),
+    ...(step.id === "test"
+      ? { selectedFileCount: closeoutSelectedFileCount(step.testSelection) }
+      : {}),
     tokens: step.tokens ?? null,
     ...(step.failedTests
       ? {
