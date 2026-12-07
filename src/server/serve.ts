@@ -143,6 +143,7 @@ import {
   type BriefSettingsOptions,
   type StorageCleanupSettingsOptions,
   type StorageUsageSettingsOptions,
+  type SkillSettingsOptions,
   type VmProviderCheckService,
   type OverlapHoldView,
 } from "../settings";
@@ -325,6 +326,7 @@ export type ServerOptions = {
     root: string;
     resolver: SkillResolver;
     updates?: SkillUpdates;
+    objects?: SkillSettingsOptions["objects"];
     limit?: number;
   };
 };
@@ -864,6 +866,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     return (await handleSkillSettingsRequest(request, {
       ...secrets.skillSettings,
+      workspaceId: principal?.workspaceId,
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),

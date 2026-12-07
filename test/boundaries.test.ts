@@ -224,7 +224,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "telemetry",
   ],
-  skills: ["journal", "core", "db", "runner-protocol"],
+  skills: ["journal", "core", "db", "runner-protocol", "run-files"],
   runtimes: ["journal"],
   "live-preview": ["journal", "runner-protocol"],
   "dashboard-links": [],
@@ -396,6 +396,8 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "agent-sessions",
   ],
   "runner-work": [
+    "run-files",
+    "skills",
     "evidence",
     "journal",
     "credentials",

@@ -1,4 +1,5 @@
 export {
+  readSkillBundle,
   readSkillFolder,
   SKILL_BUNDLE_FILE,
   SKILL_BUNDLE_LIMIT,
@@ -30,6 +31,7 @@ export {
   changeSkillAgents,
   findSkills,
   removeSkill,
+  repairSkillBundles,
   skillAgents,
   updateSkill,
 } from "./registry";

@@ -64,7 +64,10 @@ export function runnerSkillPath(path: string): string | null {
   return kept.join("/");
 }
 
-function* tarFiles(tar: Uint8Array): Generator<{ path: string; header: number; mode: number }> {
+function* tarFiles(
+  tar: Uint8Array,
+  includePax = false,
+): Generator<{ path: string; header: number; mode: number }> {
   const field = (from: number, length: number) =>
     new TextDecoder().decode(tar.subarray(from, from + length)).replace(/\0[\s\S]*$/, "");
   let paxPath: string | undefined;
@@ -83,6 +86,7 @@ function* tarFiles(tar: Uint8Array): Generator<{ path: string; header: number; m
         };
       paxPath = undefined;
     }
+    if (includePax && type === "x") yield { path: "", header: at, mode: 0 };
     at += 512 + Math.ceil(size / 512) * 512;
   }
 }
@@ -93,12 +97,17 @@ export function tarModes(archive: Uint8Array): Map<string, number> {
   return new Map([...tarFiles(tar)].map(({ path, mode }) => [path, mode]));
 }
 
-export function withTarModes<T extends Uint8Array>(tar: T, modes: ReadonlyMap<string, number>): T {
+export function withTarModes<T extends Uint8Array>(
+  tar: T,
+  modes: ReadonlyMap<string, number>,
+  normalizeTime = false,
+): T {
   const encode = (text: string) => new TextEncoder().encode(text);
-  for (const { path, header } of tarFiles(tar)) {
+  for (const { path, header } of tarFiles(tar, normalizeTime)) {
     const mode = modes.get(path);
-    if (mode === undefined) continue;
-    tar.set(encode(`${mode.toString(8).padStart(7, "0")}\0`), header + 100);
+    if (mode === undefined && !normalizeTime) continue;
+    if (mode !== undefined) tar.set(encode(`${mode.toString(8).padStart(7, "0")}\0`), header + 100);
+    if (normalizeTime) tar.set(encode("00000000000\0"), header + 136);
     tar.fill(0x20, header + 148, header + 156);
     const sum = tar.subarray(header, header + 512).reduce((total, byte) => total + byte, 0);
     tar.set(encode(`${sum.toString(8).padStart(6, "0")}\0 `), header + 148);

@@ -322,9 +322,8 @@ export async function checkRunnerStorageSettings(
  * Transcript chunks: `objects` is the S3 bucket when one is configured and the local directory
  * otherwise. `stores` lists each store that may hold a chunk.
  */
-export function loadRunnerTranscriptStores(home: string) {
+export function loadRunnerTranscriptStores(home: string, s3 = loadRunnerTranscriptS3(home)) {
   const local = createLocalRunnerTranscriptObjects(join(home, "runner-transcripts"));
-  const s3 = loadRunnerTranscriptS3(home);
   startedWith ??= fingerprint(currentText(home));
   if (s3 === null) return { objects: local, stores: [local] };
   const remote = createS3RunnerTranscriptObjects(s3);

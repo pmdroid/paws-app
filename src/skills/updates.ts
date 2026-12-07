@@ -6,7 +6,7 @@ export const SKILL_UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
 const CHECK_TIMEOUT = 15_000;
 
 export type SkillUpdates = {
-  check(skills: readonly SkillPin[]): Promise<void>;
+  check(skills: readonly SkillPin[]): Promise<string[]>;
   available(skills: readonly SkillPin[]): Promise<Record<string, string>>;
 };
 
@@ -18,7 +18,11 @@ type SkillUpdateStore = {
 };
 
 export function createSkillUpdates(
-  options: { latest?: LatestCommit; store?: SkillUpdateStore } = {},
+  options: {
+    latest?: LatestCommit;
+    store?: SkillUpdateStore;
+    repair?: SkillUpdates["check"];
+  } = {},
 ): SkillUpdates {
   const latest: LatestCommit =
     options.latest ?? ((url, ref, signal) => gitRemoteCommit(url, ref, { signal }));
@@ -52,6 +56,7 @@ export function createSkillUpdates(
         }),
       );
       await store.write(Object.fromEntries(commits));
+      return options.repair ? options.repair(skills) : [];
     },
     async available(skills) {
       const commits = new Map(Object.entries(await store.read()));

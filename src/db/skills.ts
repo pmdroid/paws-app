@@ -107,6 +107,27 @@ export async function saveSkill(
   await store.run((q) => saveSkillSteps(q, skill));
 }
 
+export function* repairSkillBundleSteps(
+  q: Q,
+  pin: SkillPin,
+  bundle: { sha256: string; sizeBytes: number },
+) {
+  const skill = q.t.agentSkill;
+  yield* q.exec(
+    q.orm
+      .update(skill)
+      .set({ sha256: bundle.sha256, sizeBytes: bundle.sizeBytes })
+      .where(
+        and(
+          eq(skill.name, pin.name),
+          eq(skill.version, pin.version),
+          eq(skill.sha256, pin.sha256),
+          isNull(skill.removedAt),
+        ),
+      ),
+  );
+}
+
 export function* setSkillAgentsSteps(
   q: Q,
   name: string,
