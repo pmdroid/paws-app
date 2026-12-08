@@ -94,18 +94,19 @@ function checkLinearTimestamp(timestampMs: number | null, now: number): Signatur
  */
 export async function handleLinearWebhook(
   request: Request,
-  secret: string | null,
+  secretSource: string | null | (() => Promise<string | null>),
   deps: LinearWebhookDeps | undefined = undefined,
 ): Promise<Response> {
   const signature = request.headers.get("linear-signature");
   if (signature === null || signature.length === 0) {
     return reject("missing_signature");
   }
-  if (secret === null || secret.length === 0) {
-    return reject("missing_secret");
-  }
   if (!/^[0-9a-f]{64}$/i.test(signature)) {
     return reject("bad_signature");
+  }
+  const secret = typeof secretSource === "function" ? await secretSource() : secretSource;
+  if (secret === null || secret.length === 0) {
+    return reject("missing_secret");
   }
   const bytes = await readBody(request, 1024 * 1024);
   if (bytes instanceof Response) return bytes;
