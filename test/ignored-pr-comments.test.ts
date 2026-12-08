@@ -49,7 +49,12 @@ describe("ignored PR comments from paws.yaml", () => {
             action: "created",
             repository: { id: 11, name: "monorepo", owner: { login: "acme" } },
             issue: { number: 7, pull_request: {} },
-            comment: { id, body, user: { login: author } },
+            comment: {
+              id,
+              body,
+              author_association: author === "deploy-bot" ? "MEMBER" : "NONE",
+              user: { login: author, type: author === "deploy-bot" ? "User" : "Bot" },
+            },
           }),
         },
         1_000,

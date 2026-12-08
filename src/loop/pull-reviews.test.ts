@@ -118,6 +118,7 @@ async function setup(threads = THREADS, options: { commentsPerPage?: number } = 
     branch?: string;
     headRepository?: number | null;
     pull?: number;
+    association?: string;
   }) =>
     acceptGitHubDelivery(
       db,
@@ -131,7 +132,8 @@ async function setup(threads = THREADS, options: { commentsPerPage?: number } = 
             state: review.state,
             body: review.body ?? "",
             commit_id: "h",
-            user: { login: "rev" },
+            author_association: review.association ?? "MEMBER",
+            user: { login: "rev", type: "User" },
           },
           pull_request: {
             number: review.pull ?? 7,
@@ -366,6 +368,21 @@ describe("changes-requested reviews", () => {
 });
 
 describe("other reviews", () => {
+  test("an outsider's comment-only and changes-requested reviews leave the merge queue alone", async () => {
+    const { db, caps, deliver } = await setup();
+    const outbox = await listOutbox(db);
+    const jobs = await listJobs(db);
+    await deliver({ id: 1, state: "commented", association: "NONE", body: "A review note." });
+    await deliver({ id: 2, state: "changes_requested", association: "NONE", body: "Fix this." });
+    expect(await pendingPullComments(db, "eng-1")).toEqual([]);
+    expect(await getPullReview(db, 2)).toBeNull();
+    expect(await handlePullReview(db, 2, caps)).toBe("done");
+    expect(await listJobs(db)).toEqual(jobs);
+    expect(await listOutbox(db)).toEqual(outbox);
+    expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
+    expect(await fixRounds(db, "eng-1")).toBe(0);
+  });
+
   test("a comment-only review is a comment, not a change request", async () => {
     const { db, deliver } = await setup();
     await deliver({ id: 777, state: "commented" });

@@ -225,13 +225,20 @@ async function setup(threads = THREADS) {
         body: input.body,
         path: input.path ?? "src/rank.ts",
         line: 12,
-        user: { login: input.author },
+        author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
+        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
       },
       pull_request: await pull(input.headRepository),
     });
     await send("pull_request_review", {
       action: input.action === "edited" ? "edited" : "submitted",
-      review: { id: input.review, state: "commented", body: null, user: { login: input.author } },
+      review: {
+        id: input.review,
+        state: "commented",
+        body: null,
+        author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
+        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
+      },
       pull_request: await pull(input.headRepository),
     });
   };
@@ -248,7 +255,8 @@ async function setup(threads = THREADS) {
       comment: {
         id: input.id,
         body: input.body,
-        user: { login: input.author },
+        author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
+        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
         ...(input.app === undefined ? {} : { performed_via_github_app: { id: input.app } }),
       },
     });
@@ -477,6 +485,57 @@ describe("pull request comments restart the item", () => {
 });
 
 describe("comments that do not restart", () => {
+  test("untrusted conversation and inline comments create no feedback, jobs or outbox entries", async () => {
+    const { db, send, pull } = await setup();
+    const jobs = await listJobs(db);
+    const outbox = await listOutbox(db);
+    const user = { login: "visitor", type: "User" };
+    const associations = [
+      "NONE",
+      "CONTRIBUTOR",
+      "FIRST_TIME_CONTRIBUTOR",
+      "FIRST_TIMER",
+      "MANNEQUIN",
+      "UNKNOWN",
+      undefined,
+    ];
+    for (const [index, author_association] of associations.entries()) {
+      await send("issue_comment", {
+        action: "created",
+        issue: { number: 7, pull_request: {} },
+        comment: { id: index + 1, body: "Please fix this.", user, author_association },
+      });
+    }
+    await send("pull_request_review_comment", {
+      action: "created",
+      pull_request: await pull(),
+      comment: { id: 10, body: "Please fix this line.", user, author_association: "CONTRIBUTOR" },
+    });
+    expect(await pendingPullComments(db, "eng-1")).toEqual([]);
+    expect(await listJobs(db)).toEqual(jobs);
+    expect(await listOutbox(db)).toEqual(outbox);
+  });
+
+  test("owners, members, collaborators and bots can leave feedback", async () => {
+    const { db, send, conversation } = await setup();
+    for (const [index, author_association] of ["OWNER", "MEMBER", "COLLABORATOR"].entries()) {
+      await send("issue_comment", {
+        action: "created",
+        issue: { number: 7, pull_request: {} },
+        comment: {
+          id: index + 1,
+          body: "Please fix this.",
+          user: { login: "reviewer", type: "User" },
+          author_association,
+        },
+      });
+    }
+    await conversation({ id: 4, author: "cursor[bot]", body: "Bug: off by one." });
+    expect((await pendingPullComments(db, "eng-1")).map(({ commentId }) => commentId)).toEqual([
+      1, 2, 3, 4,
+    ]);
+  });
+
   test("the Paws App's own comments, edits, deletions and ignored bots record nothing", async () => {
     const { db, conversation, inline } = await setup();
     await conversation({ id: 1, author: "someone[bot]", body: "Opened by Paws.", app: 42 });
@@ -571,12 +630,22 @@ describe("comments that do not restart", () => {
     await send("issue_comment", {
       action: "created",
       issue: { number: 8, pull_request: {} },
-      comment: { id: 2, body: "Other pull request.", user: { login: "pascal" } },
+      comment: {
+        id: 2,
+        body: "Other pull request.",
+        author_association: "MEMBER",
+        user: { login: "pascal" },
+      },
     });
     await send("issue_comment", {
       action: "created",
       issue: { number: 7 },
-      comment: { id: 3, body: "Plain issue.", user: { login: "pascal" } },
+      comment: {
+        id: 3,
+        body: "Plain issue.",
+        author_association: "MEMBER",
+        user: { login: "pascal" },
+      },
     });
     await setState(db, "merged");
     await conversation({ id: 4, author: "pascal", body: "Too late." });
@@ -601,13 +670,20 @@ describe("comments that do not restart", () => {
         body: "This sorts the wrong way round.",
         path: "src/rank.ts",
         line: 12,
+        author_association: "MEMBER",
         user: { login: "pascal" },
       },
       pull_request: await pull(),
     });
     await send("pull_request_review", {
       action: "submitted",
-      review: { id: 601, state: "changes_requested", body: "Fix.", user: { login: "pascal" } },
+      review: {
+        id: 601,
+        state: "changes_requested",
+        body: "Fix.",
+        author_association: "MEMBER",
+        user: { login: "pascal" },
+      },
       pull_request: await pull(),
     });
     expect(await handlePullComments(db, "eng-1", caps)).toBe("done");
@@ -744,7 +820,8 @@ describe("review apps still checking the head", () => {
         id: 602,
         state: "changes_requested",
         body: "Fix the key.",
-        user: { login: "acme-review[bot]" },
+        author_association: "NONE",
+        user: { login: "acme-review[bot]", type: "Bot" },
       },
       pull_request: await f.pull(),
     });

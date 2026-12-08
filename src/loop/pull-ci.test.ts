@@ -291,7 +291,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     send("issue_comment", {
       action: "created",
       issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" } },
-      comment: { id, body, user: { login: author } },
+      comment: { id, body, author_association: "MEMBER", user: { login: author } },
     });
   const changesRequested = async (id: number, body: string) =>
     send("pull_request_review", {
@@ -301,6 +301,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
         state: "changes_requested",
         body,
         commit_id: HEAD,
+        author_association: "MEMBER",
         user: { login: "pascal" },
       },
       pull_request: await pull(),

@@ -31,7 +31,12 @@ export default {
     const request = proof.github.client.request;
     let inlineReads = 0;
     const ok = (body: unknown) => ({ status: 200, body });
-    const comment = (id: number, login: string, body: string) => ({ id, user: { login }, body });
+    const comment = (id: number, login: string, body: string, association = "NONE") => ({
+      id,
+      user: { login, type: login.endsWith("[bot]") ? "Bot" : "User" },
+      body,
+      author_association: association,
+    });
     const check = { name: "Bugbot", status: "completed", app: { slug: "cursor" } };
     proof.github.client.request = async (input) => {
       const { method, path } = input;
@@ -39,7 +44,7 @@ export default {
       if (path.includes("/check-runs?")) return ok({ total_count: 1, check_runs: [check] });
       if (path.includes("/check-suites?")) return ok({ check_suites: [] });
       if (path.includes("/pulls/1/reviews?"))
-        return ok([{ ...comment(21, "reviewer", REVIEW), state: "COMMENTED" }]);
+        return ok([{ ...comment(21, "reviewer", REVIEW, "MEMBER"), state: "COMMENTED" }]);
       if (path.includes("/issues/1/comments?"))
         return ok([
           comment(22, "vercel[bot]", "Deployment status"),
@@ -48,7 +53,10 @@ export default {
       if (path.includes("/pulls/1/comments?")) {
         if (++inlineReads === 1) return ok([]);
         if (inlineReads > 2) return { status: 503, body: {} };
-        return ok([{ ...comment(24, "cursor[bot]", INLINE), path: "widgets.txt", line: 1 }]);
+        return ok([
+          { ...comment(24, "cursor[bot]", INLINE), path: "widgets.txt", line: 1 },
+          { ...comment(25, "visitor", "Untrusted inline feedback."), path: "widgets.txt", line: 1 },
+        ]);
       }
       return threads.respond(input) ?? request(input);
     };
@@ -78,7 +86,11 @@ export default {
       );
       const comments = await proof.store.run((q) => q.all(q.orm.select().from(q.t.pullComment)));
       const ids = comments.map(({ commentId }) => commentId).sort();
-      proof.expect("Only the two unignored comments were recorded", ids.join() === "21,24", ids);
+      proof.expect(
+        "Only trusted feedback outside the ignore rules is recorded",
+        ids.join() === "21,24",
+        ids,
+      );
       await proof.waitFor("merge completes", async () => (await proof.itemState()) === "merged");
       proof.expect(
         "A failed read is journaled and the squash proceeds",
