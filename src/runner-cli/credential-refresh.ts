@@ -3,13 +3,16 @@ import { join } from "node:path";
 import { providerCliPath } from "../acp";
 import { createCodexProvider } from "../agent-auth";
 import { onTmpfs } from "../runner-execution";
-import type { RunnerDaemonOptions } from "../runner-daemon";
-import { RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS } from "../runner-protocol";
-import { ISSUE_VM_CREDENTIALS } from "./sleep-check";
+import {
+  RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
+  type RunnerAgentCredentialFiles,
+} from "../runner-protocol";
 
-export const refreshAgentCredential: NonNullable<
-  RunnerDaemonOptions["refreshAgentCredential"]
-> = async (agent, files) => {
+export async function refreshAgentCredential(
+  tmpfs: string,
+  agent: "claude" | "codex",
+  files: RunnerAgentCredentialFiles,
+) {
   if (agent === "codex") {
     const provider = createCodexProvider();
     const file = files.find((entry) => entry.path === ".codex/auth.json");
@@ -18,8 +21,8 @@ export const refreshAgentCredential: NonNullable<
     return provider.credentialFiles(tokens);
   }
 
-  if (!onTmpfs(ISSUE_VM_CREDENTIALS)) throw new Error("Claude refresh requires a tmpfs.");
-  const home = mkdtempSync(join(ISSUE_VM_CREDENTIALS, "claude-refresh-"));
+  if (!onTmpfs(tmpfs)) throw new Error("Claude refresh requires a tmpfs.");
+  const home = mkdtempSync(join(tmpfs, "paws-claude-refresh-"));
   const path = ".claude/.credentials.json";
   try {
     const file = files.find((entry) => entry.path === path);
@@ -68,4 +71,4 @@ export const refreshAgentCredential: NonNullable<
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
-};
+}

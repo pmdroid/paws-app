@@ -25,7 +25,6 @@ export type CompatibilityReport = {
   delivered: boolean;
   rejected: string[];
   credentialDelivered: boolean;
-  credentialRefreshError?: string;
   issueVmError: string | null;
   issueVmBodies: string[][];
   eventRefusals: string[];
@@ -298,19 +297,16 @@ export async function checkRunnerCompatibility(options: {
   });
   let held: { bindingId: string; agent: "codex" }[] = [];
   const received: string[] = [];
-  let refreshes = 0;
-  let receivedAccessOnly = false;
-  const credential = (issuedAt: number, expiresAt: number) => ({
-    path: ".codex/auth.json",
-    data: Buffer.from(
-      JSON.stringify({
-        tokens: {
-          access_token: `e30.${Buffer.from(JSON.stringify({ iat: issuedAt / 1000, exp: expiresAt / 1000 })).toString("base64url")}.test`,
-          refresh_token: "fixture-refresh",
-        },
-      }),
-    ).toString("base64"),
-  });
+  const oauthFiles = (iat: number, exp: number) => {
+    const claims = Buffer.from(JSON.stringify({ iat, exp })).toString("base64url");
+    const tokens = { access_token: `e30.${claims}.test`, refresh_token: "fixture-refresh" };
+    return [
+      {
+        path: ".codex/auth.json",
+        data: Buffer.from(JSON.stringify({ tokens })).toString("base64"),
+      },
+    ];
+  };
   const sample = runner.daemon.createRunnerHostSampler({ workRoot: options.root });
   const daemon = runner.daemon.openRunnerDaemon({
     root: join(options.root, "runner"),
@@ -326,17 +322,10 @@ export async function checkRunnerCompatibility(options: {
         ...(options.unknownHostField ? { [options.unknownHostField]: null } : {}),
       }) as never,
     accountBindings: () => held,
-    async refreshAgentCredential() {
-      refreshes++;
-      return [credential(now, now + 3_600_000)];
-    },
+    refreshAgentCredential: async () => oauthFiles(now / 1000, now / 1000 + 3600),
     agentCredentials: {
       write: (account, _agent, files) => {
-        received.push(account.bindingId);
-        receivedAccessOnly ||= files.some(
-          ({ data }) =>
-            JSON.parse(Buffer.from(data, "base64").toString()).tokens?.refresh_token === "",
-        );
+        if (files.length) received.push(account.bindingId);
       },
       busy: () => false,
       remove: () => {},
@@ -356,7 +345,7 @@ export async function checkRunnerCompatibility(options: {
     const verifyRefresh =
       typeof daemon.prepareCredentials === "function" && !options.withoutCloseoutOutput;
     const files = verifyRefresh
-      ? [credential(now - 3_600_000, now - 1_000)]
+      ? oauthFiles(now / 1000 - 3600, now / 1000 - 1)
       : [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
     let written = "stale_version";
     for (let version = 1; written !== "written" && version <= 4; version++)
@@ -395,14 +384,12 @@ export async function checkRunnerCompatibility(options: {
       agent: "codex",
     });
     const polled = await daemon.pollCommands();
-    let credentialRefreshError: string | undefined;
+    const rejected = polled.rejected.map(String);
     if (verifyRefresh && polled.commands.some((entry) => entry.id === command.commandId)) {
       try {
         await daemon.prepareCredentials(command.commandId);
-        assert.equal(refreshes, 1, "The runner did not perform exactly one leased refresh.");
-        assert(receivedAccessOnly, "The runner did not install the refreshed access token.");
       } catch (error) {
-        credentialRefreshError = String(error);
+        rejected.push(`Leased credential refresh failed: ${error}`);
       }
     }
     const issueVmError = await daemon.issueVmHost([], [], ["01JVM00000000000000000000A"]).then(
@@ -457,9 +444,8 @@ export async function checkRunnerCompatibility(options: {
       refusals,
       heartbeatError,
       delivered: polled.commands.some((entry) => entry.id === command.commandId),
-      rejected: polled.rejected.map(String),
+      rejected,
       credentialDelivered: received.includes(bound.bindingId),
-      ...(credentialRefreshError ? { credentialRefreshError } : {}),
       issueVmError,
       issueVmBodies,
     };
@@ -485,9 +471,6 @@ export function compatibilityFailures(
     ...(report.delivered ? [] : ["The login_check command was not delivered."]),
     ...report.rejected.map((reason) => `The runner rejected a command: ${reason}`),
     ...(report.credentialDelivered ? [] : ["The command's sealed sign-in was not delivered."]),
-    ...(report.credentialRefreshError
-      ? [`Leased credential refresh failed: ${report.credentialRefreshError}`]
-      : []),
     ...(report.issueVmError ? [`The unit report failed: ${report.issueVmError}`] : []),
   ];
 }

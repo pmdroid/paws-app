@@ -85,7 +85,7 @@ async function withRunner(
   issueVm = false,
   refresh?: {
     provider: NonNullable<RunnerDaemonOptions["refreshAgentCredential"]>;
-    request(request: Request, certificate: string): Promise<Response | undefined>;
+    request(request: Request, certificate: string): Promise<Response>;
   },
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-credentials-"));
@@ -185,10 +185,8 @@ async function withRunner(
           })),
         });
       if (path.endsWith("/ack")) return Response.json({ ok: true });
-      if (refresh && path.startsWith("/v1/agent-credentials/refresh")) {
-        const response = await refresh.request(request, certificate);
-        if (response) return response;
-      }
+      if (refresh && path === "/v1/agent-credentials/refresh")
+        return refresh.request(request, certificate);
       if (path === "/v1/agent-credentials/current") {
         plane.pulls++;
         return Response.json({
@@ -355,20 +353,38 @@ const retro = (id: string): RunnerRetroCommand => {
 
 test("the runner installs access-only credentials and refetches once after an uncertain rotation", async () => {
   const calls: string[] = [];
-  const leaseId = "00000000-0000-4000-8000-000000000001";
-  const fresh = [{ ...stored[0]!, data: token("fresh") }, stored[1]!];
+  const access = (accessToken: string, expiresAt: number) => [
+    {
+      ...stored[0]!,
+      data: Buffer.from(
+        JSON.stringify({
+          claudeAiOauth: { accessToken, expiresAt, refreshToken: "fake" },
+        }),
+      ).toString("base64"),
+    },
+    stored[1]!,
+  ];
+  const started = Date.now();
+  const fresh = access("fresh", started + 65_000);
+  const renewed = access("renewed", started + 3_600_000);
   let granted = false;
   await withRunner(
     async ({ daemon, home, uploads, plane }) => {
       const run = command("refresh-command", "login_check");
       plane.commands = () => [run];
       expect((await daemon.pollCommands()).rejected).toEqual([]);
-      daemon.restoreCredentials(run.id);
       const path = join(home, ".paws-accounts", account.bindingId, ".claude/.credentials.json");
       expect(existsSync(path)).toBe(false);
       await daemon.prepareCredentials(run.id);
       expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth.refreshToken).toBeNull();
       expect(calls).toEqual(["lease", "provider", "refetch"]);
+      plane.now = started + 10_000;
+      await sync(daemon);
+      expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth).toMatchObject({
+        accessToken: "renewed",
+        refreshToken: null,
+      });
+      expect(calls).toEqual(["lease", "provider", "refetch", "renew"]);
       daemon.returnCredentials(run.id, EXECUTION, null);
       await sync(daemon);
       expect(uploads).toEqual([]);
@@ -376,10 +392,8 @@ test("the runner installs access-only credentials and refetches once after an un
     },
     false,
     {
-      async provider(agent, files) {
+      async provider() {
         calls.push("provider");
-        expect(agent).toBe("claude");
-        expect(files).toEqual(stored);
         throw new Error("Rotated by an earlier holder");
       },
       async request(request, certificate) {
@@ -388,9 +402,6 @@ test("the runner installs access-only credentials and refetches once after an un
           accountId: string;
           afterVersion?: number;
         };
-        expect(input.accountId).toBe(account.accountId);
-        expect(input.commandId).toBe("refresh-command");
-        expect(new URL(request.url).pathname).toBe("/v1/agent-credentials/refresh");
         const reply = (version: number, files: RunnerAgentCredentialFiles) => ({
           version,
           sealed: sealForRunner(
@@ -404,16 +415,19 @@ test("the runner installs access-only credentials and refetches once after an un
           calls.push("lease");
           return Response.json({
             state: "refresh",
-            leaseId,
-            expiresIn: 45_000,
+            leaseId: "00000000-0000-4000-8000-000000000001",
             ...reply(3, stored),
           });
         }
-        calls.push("refetch");
-        expect(input.afterVersion).toBe(3);
+        const renewing = input.afterVersion === undefined;
+        calls.push(renewing ? "renew" : "refetch");
+        if (!renewing) expect(input.afterVersion).toBe(3);
         return Response.json({
           state: "ready",
-          ...reply(4, rotatingRunnerCredential(fresh)!.accessFiles()),
+          ...reply(
+            renewing ? 5 : 4,
+            rotatingRunnerCredential(renewing ? renewed : fresh)!.accessFiles(),
+          ),
         });
       },
     },

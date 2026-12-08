@@ -102,7 +102,6 @@ export const RunnerCredentialRefreshReplySchema = z.discriminatedUnion("state", 
   RunnerAgentCredentialSchema.required().extend({
     state: z.literal("refresh"),
     leaseId: z.uuid(),
-    expiresIn: z.number().int().positive(),
   }),
   z.strictObject({ state: z.literal("wait") }),
 ]);
@@ -195,6 +194,11 @@ export function accessCredentialFiles(blob: string): RunnerAgentCredentialFiles 
 }
 
 export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {
+  const claude = files.find((entry) => entry.path === ".claude/.credentials.json");
+  if (claude) {
+    const oauth = parseCredentialJson(Buffer.from(claude.data, "base64").toString())?.claudeAiOauth;
+    return oauth?.refreshToken === null ? time(oauth.expiresAt) : null;
+  }
   const opencode = files.find((entry) => entry.path === OPENCODE_AUTH);
   if (opencode) {
     const auth = JSON.parse(Buffer.from(opencode.data, "base64").toString());
@@ -233,7 +237,6 @@ export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
   return {
     agent: claude ? ("claude" as const) : ("codex" as const),
     access: typeof access === "string" ? access : null,
-    refresh,
     expiresAt,
     issuedAt,
     accessFiles: () =>

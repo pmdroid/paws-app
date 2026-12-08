@@ -577,6 +577,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       journalCaught(error, "daemon.restoreCredentials", null);
     }
   }
+  const installedAccess = new Map<string, { version: number; expiresAt: number }>();
   async function prepareCredentials(commandId: string) {
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
@@ -618,7 +619,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         const version = reply.version;
         try {
           if (
-            reply.expiresIn - (performance.now() - requestedAt) <=
+            RUNNER_CREDENTIAL_REFRESH_MS - (performance.now() - requestedAt) <=
             RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5_000
           )
             throw new Error("Agent sign-in refresh lease is too close to expiry.");
@@ -650,7 +651,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const ready = open(reply);
       if (rotatingRunnerCredential(ready))
         throw new Error("A refresh token cannot be used for agent work.");
+      const expiresAt = accessCredentialExpiry(ready);
+      if (expiresAt === null) throw new Error("Missing leased access token expiry.");
+      if (reply.version < (installedAccess.get(bindingId)?.version ?? row.version)) return;
+      if (!heldCredential(commandId)) throw new CredentialUnavailable();
       credentials.write({ accountId, bindingId }, row.agent as RunnerCodingAgent, ready, true);
+      installedAccess.set(bindingId, { version: reply.version, expiresAt });
       return;
     }
     throw new Error("Timed out waiting for the agent sign-in refresh.");
@@ -764,19 +770,22 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             const row = q.select().from(agentCredential).where(where).get();
             if (!row) break;
             const held = row.files ? openHeld(bindingId, row.files) : [];
+            const account = { accountId: row.accountId, bindingId };
+            const commandId = (JSON.parse(row.commands) as string[]).find(waiting);
             const rotating = options.refreshAgentCredential && rotatingRunnerCredential(held);
-            const expiry = rotating ? null : accessCredentialExpiry(held);
-            if (rotating && (row.upload || row.latest)) {
-              q.update(agentCredential).set({ upload: null, latest: null }).where(where).run();
-              continue;
+            const expiry = accessCredentialExpiry(held);
+            if ((rotating || expiry !== null) && !commandId && !files.busy(account)) {
+              installedAccess.delete(bindingId);
+              files.remove(account, row.agent as RunnerCodingAgent);
+              q.delete(agentCredential).where(where).run();
+              break;
+            }
+            if (rotating) {
+              if (commandId && (installedAccess.get(bindingId)?.expiresAt ?? 0) <= now() + 60_000)
+                await prepareCredentials(commandId);
+              break;
             }
             if (expiry !== null) {
-              const account = { accountId: row.accountId, bindingId };
-              if (!(JSON.parse(row.commands) as string[]).some(waiting) && !files.busy(account)) {
-                files.remove(account, row.agent as RunnerCodingAgent);
-                q.delete(agentCredential).where(where).run();
-                break;
-              }
               if (expiry > now() + 600_000) break;
               const fresh = RunnerAgentCredentialSchema.parse(
                 await authenticated("/v1/agent-credentials/current", "POST", {
@@ -836,8 +845,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                 .run();
               continue;
             }
-            const account = { accountId: row.accountId, bindingId };
-            if ((JSON.parse(row.commands) as string[]).some(waiting) || files.busy(account)) break;
+            if (commandId || files.busy(account)) break;
             files.remove(account, row.agent as RunnerCodingAgent);
             q.delete(agentCredential).where(where).run();
             break;
@@ -1008,6 +1016,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const retroPath = (id: string, action: string) =>
     `/v1/retro-commands/${encodeURIComponent(id)}/${action}`;
   function forgetCredentials() {
+    installedAccess.clear();
     for (const row of q.select().from(agentCredential).all()) {
       options.agentCredentials?.remove(
         { accountId: row.accountId, bindingId: row.bindingId },

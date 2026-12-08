@@ -877,7 +877,6 @@ export function createRunnerWork(options: {
         return {
           state: "refresh" as const,
           leaseId,
-          expiresIn: RUNNER_CREDENTIAL_REFRESH_MS,
           ...reply(files),
         };
       });
