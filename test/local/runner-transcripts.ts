@@ -368,14 +368,80 @@ export async function probeRunnerTranscripts(
     observe("an empty transcript produces a complete retrievable zero-byte object", true, {
       transcriptBytes: 0,
     });
-    const next = { ...emptyCommand, id: workspaceId(now), generation: 3 };
+    const partial = { ...emptyCommand, id: workspaceId(now), generation: 3 };
+    await work.assign(partial);
+    const partialAccess = {
+      ...access,
+      token: (await work.issueGrant({ ...access, commandId: partial.id, generation: 3 })).token,
+    };
+    const executionId = workspaceId(now);
+    const piece = (offset: number, data: Buffer) => ({
+      generation: 3,
+      executionId,
+      offset,
+      sha256: createHash("sha256").update(data).digest("hex"),
+      data: data.toString("base64"),
+    });
+    const parts = [
+      Buffer.alloc(10 * 1024, "a"),
+      Buffer.alloc(7 * 1024, "b"),
+      Buffer.alloc(RUNNER_TRANSCRIPT_CHUNK_BYTES, "c"),
+    ];
+    assert.deepEqual(await transcripts.upload(partialAccess, piece(0, parts[0]!)), {
+      offset: 10 * 1024,
+      duplicate: false,
+    });
+    await assert.rejects(transcripts.upload(partialAccess, piece(10 * 1024 + 1, parts[1]!)));
+    await assert.rejects(
+      transcripts.upload(
+        partialAccess,
+        piece(10 * 1024, Buffer.alloc(RUNNER_TRANSCRIPT_CHUNK_BYTES + 1)),
+      ),
+    );
+    assert.deepEqual(await transcripts.upload(partialAccess, piece(10 * 1024, parts[1]!)), {
+      offset: 17 * 1024,
+      duplicate: false,
+    });
+    const last = piece(17 * 1024, parts[2]!);
+    const joined = Buffer.concat(parts);
+    assert.deepEqual(await transcripts.upload(partialAccess, last), {
+      offset: joined.length,
+      duplicate: false,
+    });
+    assert.deepEqual(await transcripts.upload(partialAccess, last), {
+      offset: joined.length,
+      duplicate: true,
+    });
+    await assert.rejects(
+      transcripts.upload(partialAccess, piece(last.offset, Buffer.alloc(parts[2]!.length, "d"))),
+    );
+    const sealed = await transcripts.finish(partialAccess, {
+      generation: 3,
+      executionId,
+      offset: joined.length,
+      sizeBytes: joined.length,
+      sha256: createHash("sha256").update(joined).digest("hex"),
+    });
+    assert(sealed.uri);
+    assert.deepEqual(await transcripts.download(run.id, 3), joined);
+    await work.finish(run.id, 3);
+    observe(
+      "contiguous unaligned transcript pieces seal and read back with immutable receipts",
+      true,
+      {
+        offsets: [0, 10 * 1024, 17 * 1024],
+        sizeBytes: joined.length,
+      },
+    );
+
+    const next = { ...emptyCommand, id: workspaceId(now), generation: 4 };
     await work.assign(next);
     const nextToken = (
       await work.issueGrant({
         runnerId,
         runId: run.id,
         commandId: next.id,
-        generation: 3,
+        generation: 4,
       })
     ).token;
     let release: () => void = () => undefined;
@@ -403,7 +469,7 @@ export async function probeRunnerTranscripts(
     const pendingWrite = interrupted.upload(
       { ...access, token: nextToken },
       {
-        generation: 3,
+        generation: 4,
         executionId: workspaceId(now),
         offset: 0,
         sha256: createHash("sha256").update(tiny).digest("hex"),
@@ -415,8 +481,8 @@ export async function probeRunnerTranscripts(
     await control.setStatus(principal, runnerId, "revoked");
     release();
     await deniedWrite;
-    assert.equal((await interrupted.read(run.id, 3))!.sizeBytes, 0);
-    assert.equal((await interrupted.read(run.id, 3))!.uri, null);
+    assert.equal((await interrupted.read(run.id, 4))!.sizeBytes, 0);
+    assert.equal((await interrupted.read(run.id, 4))!.uri, null);
     observe(
       "revocation during object storage I/O prevents durable acceptance after the write returns",
       true,
