@@ -262,7 +262,7 @@ import {
   snapshotRetryBaseline,
   storedReviewFindings,
   loggedSessionCloseout,
-  readSessionCloseout,
+  readTaskSessionCloseout,
   sessionCloseoutPath,
   sessionCloseoutResult,
   writeSessionCloseout,
@@ -5460,6 +5460,9 @@ export class Orchestrator {
           pullRequestDraftKey(await this.savedDraft(item.id)),
         );
       else await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
+      await this.pushCloseoutEvidence(item).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.pushCloseoutEvidence.turnEnded", item.id),
+      );
       const suggestionJob = await suggestionTurnRunning(this.store, item.id);
       if (
         suggestionJob !== null &&
@@ -5954,8 +5957,10 @@ export class Orchestrator {
   }
 
   private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {
-    const saved = readSessionCloseout(sessionCloseoutPath(this.options.pawsRoot, itemPathId(item)));
-    if (base !== head || saved?.head !== head || !listsNoChecks(saved.report)) return false;
+    if (base !== head) return false;
+    await this.pullCloseoutEvidence(item);
+    const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
+    if (saved?.head !== head || !listsNoChecks(saved.report)) return false;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return true;
     await this.askNothingToPublish(
@@ -6281,7 +6286,7 @@ export class Orchestrator {
       };
     const sessionPath = sessionCloseoutPath(this.options.pawsRoot, itemPathId(item));
     const savedReport = async (commit: string, argv: readonly string[] = []) => {
-      const saved = readSessionCloseout(sessionPath);
+      const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
       if (saved?.head !== commit) return undefined;
       if (
         usesPullRequestDraft(argv) &&
@@ -6292,6 +6297,7 @@ export class Orchestrator {
     };
     const recovery = await recoveryOptions(this.store, item.id);
     if (heldCheck !== undefined) {
+      await this.pullCloseoutEvidence(item);
       const baseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
       recovery.retryBaseline = [
         ...recovery.retryBaseline,
@@ -6538,7 +6544,7 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
-        const saved = readSessionCloseout(sessionPath);
+        const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
         const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
         rulecheck = {
           ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
