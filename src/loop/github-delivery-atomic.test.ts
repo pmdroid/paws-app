@@ -94,8 +94,19 @@ async function setup() {
       ref: "refs/heads/main",
       after: "new-main",
       action: kind === "review" ? "submitted" : kind === "comment" ? "created" : "closed",
-      review: { id: 42, state: "changes_requested", body: "Fix it", user: { login: "reviewer" } },
-      comment: { id: 43, body: "Fix it", user: { login: "reviewer" } },
+      review: {
+        id: 42,
+        state: "changes_requested",
+        body: "Fix it",
+        author_association: "MEMBER",
+        user: { login: "reviewer" },
+      },
+      comment: {
+        id: 43,
+        body: "Fix it",
+        author_association: "MEMBER",
+        user: { login: "reviewer" },
+      },
     }),
   });
   return { db, close, delivery };

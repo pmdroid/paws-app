@@ -127,11 +127,22 @@ const NO_FILTER: PullCommentFilter = {
   ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
+export function trustedFeedbackAuthor(entry: Record<string, unknown>): boolean {
+  const association = entry.author_association;
+  return (
+    association === "OWNER" ||
+    association === "MEMBER" ||
+    association === "COLLABORATOR" ||
+    record(entry.user).type === "Bot"
+  );
+}
+
 async function commentRules(name: string, filter: PullCommentFilter) {
   const appId = await filter.appId(name);
   const appLogin = filter.appLogin(name)?.toLowerCase();
   const { bots, markers } = await filter.ignoredComments(name);
   return (comment: Record<string, unknown>, source: PullCommentRecord["source"]) => {
+    if (!trustedFeedbackAuthor(comment)) return null;
     if (
       source === "review" &&
       (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
