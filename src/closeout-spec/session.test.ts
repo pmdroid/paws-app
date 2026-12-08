@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitFor } from "../../test/wait-for";
-import { workspacePolicyFiles } from "./facade";
-import { createCloseoutSession, type CloseoutFocus } from "./session";
+import { RunnerEventSchema } from "../runner-protocol";
+import { run as runChecks, workspacePolicyFiles } from "./facade";
+import { createCloseoutSession, type CloseoutFocus, type CloseoutSessionEvent } from "./session";
 
 const roots: string[] = [];
 
@@ -13,11 +14,15 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-type Report = { required: { id: string; status: string }[]; pending: string[] };
+type Report = {
+  required: { id: string; status: string; result?: { head: string } }[];
+  pending: string[];
+};
 
-function git(root: string, args: string[]): void {
+function git(root: string, args: string[]): string {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
   if (result.status !== 0) throw new Error(result.stderr);
+  return result.stdout.trim();
 }
 
 function write(root: string, path: string, text: string): void {
@@ -124,6 +129,102 @@ test("a commit that keeps the covered files keeps the check passed", async () =>
     all: "stale",
   });
 });
+
+test.each(["unrelated", "covered", "unscoped", "policy", "dirty pass", "dirty head"] as const)(
+  "reports clean retained passes at the final head after %s changes",
+  async (change) => {
+    const root = repo();
+    const policyText = [
+      'specVersion: "0.1"',
+      "setup:",
+      '  - { id: install, exec: ["true"], timeoutSeconds: 30' +
+        (change === "unscoped" ? " }" : ", paths: [package.json] }"),
+      "items:",
+      check("a-test", "services/a/**"),
+    ].join("\n");
+    write(root, ".agents/closeout.yaml", policyText);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "policy"]);
+    git(root, ["remote", "add", "origin", "."]);
+    git(root, ["fetch", "origin", "main"]);
+    git(root, ["switch", "-c", "work"]);
+    const base = git(root, ["rev-parse", "HEAD"]);
+    write(root, "package.json", '{"name":"x"}\n');
+    write(root, "services/a/main.ts", "a1\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "work"]);
+    if (change === "dirty pass") write(root, "src/a.ts", "a\n");
+    const events: CloseoutSessionEvent[] = [];
+    const session = createCloseoutSession(root, {
+      policy: async () => workspacePolicyFiles(root),
+      onProgress: (event) => events.push(event),
+    });
+    expect(await session.run("a-test")).toBe("a-test passed.");
+
+    write(root, "src/a.ts", "a\n");
+    if (change === "covered") write(root, "package.json", '{"name":"y"}\n');
+    if (change === "policy")
+      write(root, ".agents/closeout.yaml", policyText + "\n" + check("b-test", "b/**"));
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "follow-up"]);
+    const head = git(root, ["rev-parse", "HEAD"]);
+    if (change === "dirty head") write(root, "src/a.ts", "dirty\n");
+    if (change === "unrelated") {
+      for (const report of [await session.recorded(), await session.runRemaining()]) {
+        const { required, pending } = JSON.parse(report!) as Report;
+        expect(pending).toEqual([]);
+        expect(required.map(({ id, result }) => [id, result?.head])).toEqual([
+          ["install", head],
+          ["a-test", head],
+        ]);
+      }
+    }
+    const report = JSON.parse(await session.report({ finish: true })) as Report;
+    const passes = events.flatMap((progress) =>
+      progress.type === "finished" && progress.state === "passed" && progress.head === head
+        ? [
+            {
+              ...progress,
+              at: Date.now(),
+              base: progress.base!,
+              policyDigest: progress.policyDigest!,
+            },
+          ]
+        : [],
+    );
+    if (change === "covered" || change === "unscoped" || change === "policy") {
+      expect(report.pending).toContain("install");
+      expect(passes.map(({ id }) => id)).not.toContain("install");
+      return;
+    }
+    if (change !== "unrelated") {
+      expect(passes).toEqual([]);
+      return;
+    }
+    for (const { at: _at, ...progress } of passes)
+      RunnerEventSchema.parse({ type: "closeout", progress });
+    expect(passes.map(({ id }) => id)).toEqual(["install", "a-test"]);
+    expect(passes.every(({ clean }) => clean)).toBe(true);
+    const result = await runChecks({
+      repo: root,
+      base,
+      head,
+      gate: "beforePR",
+      pawsHome: root,
+      candidate: { session: "impl", model: "model", provider: "provider" },
+      fromTurn: passes,
+      commandRunner: {
+        async runLogged({ itemId }) {
+          throw new Error(`Unexpected rerun of ${itemId}`);
+        },
+      },
+    });
+    expect(result.decision, JSON.stringify(result.items)).toBe("accepted");
+    expect(result.items).toHaveLength(2);
+    for (const { message } of result.items) expect(message).toContain("passed in the agent's turn");
+    expect(events.filter(({ type }) => type === "started")).toHaveLength(2);
+  },
+);
 
 test("install goes stale when package.json changes", async () => {
   const root = repo();
