@@ -462,3 +462,29 @@ test("the runner finishes a parallel check after its peer fails", async () => {
   }
   expect(events).toEqual(["lint failed", "format passed"]);
 });
+
+test("the runner runs an applicable setup step even when no command matches the change", async () => {
+  const root = repo();
+  write(
+    root,
+    ".agents/closeout.yaml",
+    [
+      'specVersion: "0.1"',
+      "setup:",
+      "  - id: install",
+      '    exec: ["true"]',
+      "    timeoutSeconds: 30",
+      "items:",
+      check("a-test", "services/a/**"),
+    ].join("\n") + "\n",
+  );
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "policy"]);
+  git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  write(root, "services/b/main.ts", "b1\n");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "work"]);
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+  const report = JSON.parse(await session.runRemaining()) as Report;
+  expect(report.required.find((item) => item.id === "install")?.status).toBe("passed");
+});
