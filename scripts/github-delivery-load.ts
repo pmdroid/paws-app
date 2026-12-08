@@ -14,6 +14,8 @@ import {
   openPawsStore,
   recordItemPullRequest,
   type Db,
+  type Q,
+  type Steps,
 } from "../src/db";
 import { handleGitHubWebhook } from "../src/github";
 import { acceptGitHubDelivery, worktreeBranch, type PullCommentFilter } from "../src/loop";
@@ -21,6 +23,7 @@ import { pgliteServer } from "../test/pglite";
 
 const SECRET = "github-delivery-load-test";
 const ITEM_COUNT = 50;
+const REQUEST_TIMEOUT_MS = 8_000;
 const EVENT_COUNTS = {
   check_run: 120,
   status: 30,
@@ -200,7 +203,7 @@ async function seedStore(db: Db) {
 async function send(url: URL, delivery: Delivery): Promise<Sample> {
   const signature = createHmac("sha256", SECRET).update(delivery.payload).digest("hex");
   const started = performance.now();
-  const signal = AbortSignal.timeout(8_000);
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let status: Sample["status"];
   try {
     const response = await fetch(url, {
@@ -229,16 +232,6 @@ async function runStep(
   sequence: ReturnType<typeof deliveries>,
 ) {
   const calls = callCounts();
-  const store = new Proxy(db, {
-    get(target, key, receiver) {
-      if (key !== "run" && key !== "transaction") return Reflect.get(target, key, receiver);
-      const method = target[key] as (...args: unknown[]) => unknown;
-      return (...args: unknown[]) => {
-        calls[key]++;
-        return method.apply(target, args);
-      };
-    },
-  });
   const comments: PullCommentFilter = {
     commentWait() {
       calls.commentWait++;
@@ -254,14 +247,29 @@ async function runStep(
       return { bots: [], markers: [] };
     },
   };
-  const inbox = {
-    accept: (delivery: { deliveryId: string; event: string; payload: string }) =>
-      acceptGitHubDelivery(store, delivery, Date.now(), comments, undefined, () => null),
-  };
   const listener = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (request) => handleGitHubWebhook(request, SECRET, inbox),
+    fetch(request) {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+      const store = new Proxy(db, {
+        get(target, key, receiver) {
+          if (key !== "run" && key !== "transaction") return Reflect.get(target, key, receiver);
+          return <T>(body: (q: Q) => Steps<T>) => {
+            signal.throwIfAborted();
+            calls[key]++;
+            return target[key]((q) => {
+              signal.throwIfAborted();
+              return body(q);
+            });
+          };
+        },
+      });
+      return handleGitHubWebhook(request, SECRET, {
+        accept: (delivery) =>
+          acceptGitHubDelivery(store, delivery, Date.now(), comments, undefined, () => null),
+      });
+    },
   });
   const pending: Promise<Sample>[] = [];
   const started = performance.now();
