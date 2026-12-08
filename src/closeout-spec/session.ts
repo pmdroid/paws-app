@@ -519,16 +519,20 @@ export function createCloseoutSession(
       )
         return initial;
       if (report.blocked !== null || listed?.kind !== "ready") return this.report({ probes: true });
-      const commands = listed.policy.items.filter((item) =>
+      const remaining = (id: string, kind: string) =>
         report.required.some(
           (check: { id: string; kind: string; status: string; result?: unknown }) =>
-            check.id === item.id &&
-            check.kind === "command" &&
+            check.id === id &&
+            check.kind === kind &&
             !check.result &&
             check.status !== "from_ci" &&
             check.status !== "carried",
-        ),
-      );
+        );
+      for (const setup of listed.policy.setup.filter((entry) => remaining(entry.id, "setup"))) {
+        options.signal?.throwIfAborted();
+        await this.run(setup.id, undefined, true);
+      }
+      const commands = listed.policy.items.filter((item) => remaining(item.id, "command"));
       await runCommandBatches(
         commands,
         (item) => rulecheckMode === undefined && allowsParallel(item),
@@ -1596,8 +1600,8 @@ function select(policy: TreePolicy, paths: readonly string[], probeChecks = fals
   const items = policy.items.filter(
     (item) => item.gate === "beforePR" && matches(item, paths) && !("supported" in item),
   );
-  if (items.length === 0) return probes;
   const setup = policy.setup.filter((step) => step.gate === "beforePR" && matches(step, paths));
+  if (items.length === 0 && setup.length === 0) return probes;
   return [...probes, ...[...setup, ...items].map((item) => describeItem(item, paths))];
 }
 
