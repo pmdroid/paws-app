@@ -26,7 +26,6 @@ import {
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
   JOB_KIND,
-  LINEAR_INTAKE_RETRY_MS,
   retryBackoffMs,
   TERMINAL_WORK_ITEM_STATES,
 } from "../core";
@@ -43,6 +42,9 @@ export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
+export const LINEAR_INTAKE_RETRY_MS = [
+  5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
+] as const;
 export const DEFAULT_OUTBOX_MAX_ATTEMPTS = 5;
 
 const LINEAR_OUTBOX_NOT_BEFORE = "linear_outbox_not_before";

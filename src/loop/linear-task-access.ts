@@ -154,14 +154,13 @@ export class LinearTaskAccess {
         (organizationId != null && installation.organizationId !== organizationId)
       )
         throw new LinearForeignInstallationError(sessionId);
-      if (usePayload)
-        await this.store.transaction(function* (q) {
-          yield* ensureLinearSessionSteps(q, { ...installation, issueId: event.issueId });
-          yield* recordLinearInstallationSteps(q, {
-            ...installation,
-            observedAtMs: event.updatedAtMs,
-          });
-        });
+      await this.store.transaction((q) =>
+        recordLinearInstallationSteps(q, {
+          ...installation,
+          issueId: event.issueId,
+          observedAtMs: event.updatedAtMs,
+        }),
+      );
     }
     if (event.signal === "stop")
       return (

@@ -17,13 +17,15 @@ const previous = {
 await storeHomeLinearToken(home, previous);
 const nativeFetch = fetch;
 const started = Promise.withResolvers<void>();
-const released = Promise.withResolvers<Response>();
+const released = Promise.withResolvers<void>();
 const mutations: string[] = [];
 globalThis.fetch = Object.assign(
   async (_url: unknown, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body));
     if (payload.query.includes("IntakePoll"))
       return Response.json({ data: { viewer: { id: "app" } } });
+    started.resolve();
+    await released.promise;
     if (payload.query.includes("PawsSessionInstallation"))
       return Response.json({
         data: {
@@ -35,10 +37,6 @@ globalThis.fetch = Object.assign(
           },
         },
       });
-    if (payload.query.includes("PawsTeamAccess")) {
-      started.resolve();
-      return released.promise;
-    }
     mutations.push(payload.query);
     throw new Error("Superseded intake must not make a mutation");
   },
@@ -87,7 +85,7 @@ const restored = await reconnect.complete({
   clientId: "client",
   token: { ...previous, accessToken: "fake-new-access", refreshToken: "fake-new-refresh" },
 });
-released.resolve(Response.json({ data: { team: { id: "team" } } }));
+released.resolve();
 for (
   let attempt = 0;
   (await createInboxStore(paws.store).listUnhandled()).length > 0 && attempt < 100;

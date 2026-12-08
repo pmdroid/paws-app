@@ -112,10 +112,10 @@ test("a session whose Linear call hangs for 120 s holds one slot for 45 s while 
     expect(await row(db, created(0).dedupeKey)).toEqual({
       handled: 0,
       attempts: 1,
-      nextAttemptAt: time.now() + 30_000,
+      nextAttemptAt: time.now() + 5_000,
       lastError: "The operation timed out.",
     });
-    time.advance(30_000);
+    time.advance(5_000);
     queue.wake();
     await waitFor(async () => (await row(db, created(0).dedupeKey)).handled === 1);
     expect({ accepted, asked: [...new Set(time.asked)], slowCalls }).toEqual({

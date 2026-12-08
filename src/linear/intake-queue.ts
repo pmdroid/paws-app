@@ -1,6 +1,5 @@
-import { LINEAR_INTAKE_RETRY_MS } from "../core";
 import { randomUUID } from "node:crypto";
-import { idleBackstopMs, listenForNotify, type Db } from "../db";
+import { idleBackstopMs, LINEAR_INTAKE_RETRY_MS, listenForNotify, type Db } from "../db";
 import { linearCommentOf } from "./comments";
 import { journal, journalCaught } from "../journal";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
@@ -378,17 +377,12 @@ export function createLinearIntake(options: {
           ? { ...tracker, postProgress: reportProgress }
           : tracker;
         if (mode.phase === "arrive" || (early && !checked)) {
-          await acknowledgeNewSession(
-            acknowledger,
-            event,
-            undefined,
-            initialActivityRequest(event, signal),
-            {
-              acknowledged,
-              now: options.now,
-              signal,
-            },
-          );
+          const activityRequest = initialActivityRequest(event, signal);
+          await acknowledgeNewSession(acknowledger, event, undefined, activityRequest, {
+            acknowledged,
+            now: options.now,
+            signal,
+          });
           if (mode.phase === "arrive") {
             arrived.add(event.dedupeKey);
             return true;

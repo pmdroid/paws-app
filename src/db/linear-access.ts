@@ -78,6 +78,7 @@ export function* dropLinearSessionDeliveriesSteps(q: Q, sessionId: string): Step
 type LinearInstallationObservation = LinearInstallationScope & {
   sessionId: string;
   teamId: string | null;
+  issueId?: string | null;
   observedAtMs: number;
 };
 

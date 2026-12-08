@@ -9,11 +9,11 @@ import type { Proof } from "./harness";
 
 export default {
   covers: ["src/linear/intake-queue.ts", "src/loop/linear-task-access.ts"],
-  summary: "Six delegated sessions create held items before the first Linear read returns.",
+  summary: "Eight delegated sessions create held items before the first Linear read returns.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
-    const ids = Array.from({ length: 6 }, (_, index) => `issue-${index}`);
+    const ids = Array.from({ length: 8 }, (_, index) => `issue-${index}`);
     const tracker = createFakeTracker(
       ids.map((id) => ({
         linearIssueId: id,
@@ -37,6 +37,7 @@ export default {
       store,
       tracker,
       signal: new AbortController().signal,
+      concurrency: ids.length,
       beforeAcknowledgement: async () => true,
       progressReporter: (event) => loop.sessionProgressReporter(event, true),
       beforeEvent: async (event) => {
@@ -44,7 +45,7 @@ export default {
           throw new Error("Linear read started before acknowledgement");
         reads++;
         await release.promise;
-        return event.issueId !== ids[5];
+        return event.issueId !== ids[7];
       },
       followUp: (event, _tracker, enriched) =>
         loop.onLinearEvent(event, { enriched, awaitAdmission: false }),
@@ -52,6 +53,7 @@ export default {
     });
     try {
       for (const id of ids) {
+        const issue = { id, identifier: id, title: id };
         const event = {
           dedupeKey: `session:${id}:created`,
           deliveryId: id,
@@ -63,16 +65,18 @@ export default {
           body: null,
           signal: null,
           updatedAtMs: Date.now(),
-          payload: JSON.stringify({ agentSession: { issue: { id, identifier: id, title: id } } }),
+          payload: JSON.stringify({
+            agentSession: { issue, createdAt: new Date(0).toISOString() },
+          }),
         } as const;
         await store.commit(event);
         queue.arrive(event);
       }
-      const acks = () => tracker.progress.filter(({ body }) => body === "Picked up this issue.");
+      const acks = () => tracker.progress.filter(({ body }) => body.includes("this reply is late"));
       await waitFor(() => acks().length === ids.length && reads > 0);
       const accepted = await listWorkItems(db);
       proof.expect(
-        "all six sessions have one acknowledgement and a queued item",
+        "all eight sessions have one acknowledgement and a queued item",
         new Set(acks().map(({ sessionId }) => sessionId)).size === ids.length &&
           accepted.length === ids.length &&
           accepted.every(({ state }) => state === "queued"),
@@ -83,12 +87,12 @@ export default {
       const items = await listWorkItems(db);
       proof.expect(
         "the denied item is cancelled and every accepted item keeps its identity",
-        reads === 6 &&
-          items.length === 6 &&
+        reads === 8 &&
+          items.length === 8 &&
           items.every(
             ({ id, state, linearIssueId }) =>
               accepted.some((item) => item.id === id) &&
-              state === (linearIssueId === ids[5] ? "cancelled" : "queued"),
+              state === (linearIssueId === ids[7] ? "cancelled" : "queued"),
           ),
         items.map(({ id, state }) => ({ id, state })),
       );
