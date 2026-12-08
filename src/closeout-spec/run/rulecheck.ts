@@ -81,6 +81,7 @@ export async function runRulecheck(input: {
   signal?: AbortSignal;
 }): Promise<RulecheckResult | undefined> {
   const { repo, base, head, env, signal } = input;
+  if (head === base) return undefined;
   const capture = { signal, stderrTailBytes: STDERR_TAIL_CHARS * 4 };
   const run = async (cwd: string, args: string[]): Promise<string> => {
     const ran = await git(cwd, ["-c", "core.hooksPath=/dev/null", ...args], env);

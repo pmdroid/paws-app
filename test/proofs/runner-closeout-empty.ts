@@ -4,13 +4,17 @@ import { cloneRunnerPg } from "../e2e-harness";
 import candidateCi from "./candidate-ci-shards";
 import { ACME, ACME_B, type Proof } from "./harness";
 
-const checks: { item: string; command: boolean; atBase: boolean }[] = [];
+const checks: { item: string; command: boolean; atBase: boolean; mode?: string }[] = [];
 
 export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/incomplete-report.ts"],
   summary:
     "An empty checks command report asks about an unchanged head and asks for a Closeout retry on a changed head.",
   secondIssue: true,
+  files: {
+    ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
+    ".rulecheck/rules/test.rule.ts": "export {};\n",
+  },
   agent: (input) => (input.itemId.startsWith(ACME_B.identifier) ? candidateCi.agent(input) : []),
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
@@ -25,7 +29,13 @@ export default {
           const head = (await git(["-C", options.worktreePath, "rev-parse", "HEAD"])).trim();
           const command = Boolean(options.checksCommand);
           const atBase = head === options.mainSha;
-          checks.push({ item: options.itemId, command, atBase });
+          checks.push({
+            item: options.itemId,
+            command,
+            atBase,
+            mode: options.checksCommand?.rulecheckMode,
+          });
+          const clean = { outcome: "clean", findings: [], version: "0.2.1", stderrTail: "" };
           let closeoutReport = JSON.stringify({ required: [], pending: [] });
           if (checks.filter((check) => check.item === options.itemId).length === 2) {
             const session = createCloseoutSession(options.worktreePath, {
@@ -34,6 +44,8 @@ export default {
             await session.runRemaining();
             closeoutReport = await session.report();
           }
+          if (!atBase)
+            closeoutReport = JSON.stringify({ ...JSON.parse(closeoutReport), rulecheck: clean });
           return {
             role: options.role,
             stopReason: "end_turn",
@@ -67,6 +79,7 @@ export default {
         unchangedCheck.item.startsWith(ACME.identifier) &&
         unchangedCheck.command &&
         unchangedCheck.atBase &&
+        unchangedCheck.mode === "enforce" &&
         question?.body.split("\n\n")[0] ===
           `Branch \`${branch}\` has no commits ahead of main, so there is no pull request to open. Complete without a pull request, or send back to the agent?` &&
         JSON.stringify(question.options) ===

@@ -451,7 +451,7 @@ export function createCloseoutSession(
         listed = prepared;
         if (partial)
           partial.snapshot = () => {
-            const listing = reportOf(prepared, memory);
+            const listing = reportOf(prepared, memory, checkedHead);
             if (prepared.kind === "ready" && prepared.rules.length > 0) {
               listing.rules = prepared.rules.map((rule) =>
                 rule.result ? rule : { ...rule, status: "Not evaluated" },
@@ -462,7 +462,7 @@ export function createCloseoutSession(
         if (request?.probes || options.rulesFirst) await judgeRules(prepared, signal);
         signal?.throwIfAborted();
         const broken = ruleBreak(prepared);
-        const listing = reportOf(prepared, memory);
+        const listing = reportOf(prepared, memory, checkedHead);
         for (const entry of listing.required as { id: string; running?: boolean }[])
           if (running.has(entry.id)) entry.running = true;
         const report = {
@@ -593,7 +593,7 @@ export function createCloseoutSession(
       const broken = ruleBreak(prepared);
       last = {
         report: boundedReport({
-          ...reportOf(prepared, view),
+          ...reportOf(prepared, view, recordedHead),
           ...(broken ? { pending: [], blocked: broken } : {}),
         }),
         head: recordedHead,
@@ -777,7 +777,15 @@ function lastChars(text: string): { text: string; cut: boolean } {
     : { text, cut: false };
 }
 
-function reportOf(prepared: Prepared, memory: Map<string, ItemMemory>): Record<string, unknown> {
+function reportOf(
+  listing: Prepared,
+  memory: Map<string, ItemMemory>,
+  head: string | undefined,
+): Record<string, unknown> {
+  const prepared =
+    listing.kind === "ready" && head !== undefined
+      ? { ...listing, required: listing.required.filter((item) => item.rulecheck?.base !== head) }
+      : listing;
   if (prepared.kind === "empty") {
     return {
       required: [],
@@ -1037,7 +1045,9 @@ async function runRulecheckCheck(
     signal: options.signal,
   });
   if (result === undefined) {
-    const output = options.signal?.aborted ? "" : "Main has no Rulecheck rules.";
+    const reason =
+      head === base ? "Head is the base; nothing to check" : "Main has no Rulecheck rules.";
+    const output = options.signal?.aborted ? "" : reason;
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
   }
   const output = [
@@ -1355,6 +1365,10 @@ async function execute(
   if (probe && (!base || !head))
     return { ok: false, text: "The probe base or head is unavailable." };
   if (checked && !head) return { ok: false, text: "The Rulecheck head is unavailable." };
+  if (checked && head === checked.base) {
+    const skipped = await runRulecheckCheck(workspace, checked, head, options);
+    return { ok: true, text: skipped.output };
+  }
   try {
     if (!checked) options.allowCommand?.(argv);
   } catch (error) {

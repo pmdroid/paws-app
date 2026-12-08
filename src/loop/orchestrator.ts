@@ -6330,7 +6330,8 @@ export class Orchestrator {
     }
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
-    const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
+    const rulecheckScheduled =
+      head !== base && mirror && (await hasRulecheckRules(mirror.path, base));
     const repoSettings = repository
       ? await this.repositorySettings(item.id, repository)
       : undefined;
@@ -6376,7 +6377,7 @@ export class Orchestrator {
               laneWaits.set(stepKey, (laneWaits.get(stepKey) ?? 0) + elapsed);
             },
             rulesFirst,
-            rulecheckScheduled,
+            rulecheckScheduled: rulecheckScheduled && commit !== base,
             rulecheckMode,
             ...(heldCheck === undefined || reverifyJobId === undefined
               ? {}
