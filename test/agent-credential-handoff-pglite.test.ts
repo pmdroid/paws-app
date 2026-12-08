@@ -588,8 +588,8 @@ describePglite((connect) => {
       }
     }
     for (const agent of ["claude", "codex", "grok"] as const) {
-      const key = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
-      const [runner] = await bound(agent, `key-${agent}`, key);
+      const apiKeyFile = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
+      const [runner] = await bound(agent, `key-${agent}`, apiKeyFile);
       expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
     }
     const setup = credential(".claude/paws-oauth.json", { token: "sk-ant-oat01-test" });
