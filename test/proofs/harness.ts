@@ -528,6 +528,7 @@ export type ProofContext = {
   pushToMain(path: string, content: string, message: string): Promise<void>;
   checkPolicyBlocks(): Promise<void>;
   dispatch(): Promise<void>;
+  deliverGitHub(event: string, body: unknown): Promise<boolean>;
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -872,6 +873,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     dispatch: () => orchestrator.reconcileExecution(),
+    deliverGitHub: deliver,
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {
