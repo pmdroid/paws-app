@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { formatCount } from "./costs";
 import { readCsrfToken } from "./csrf";
+import { routeHref } from "./route";
 import { Button } from "./ui/button";
 import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
 import { Input } from "./ui/input";
@@ -410,6 +411,7 @@ function ExportControls({
     }
   }
 
+  const storageHref = routeHref({ view: "workspace", page: "storage" });
   return (
     <>
       <form
@@ -443,7 +445,7 @@ function ExportControls({
         </fieldset>
         <p id="export-check-hint" className="ds-hint">
           Exports go to <code>paws/costs/</code> in the storage bucket set in{" "}
-          <a className="text-[var(--accent)] underline" href="/dashboard/workspace/storage">
+          <a className="text-[var(--accent)] underline" href={storageHref}>
             Settings › Storage
           </a>
           .

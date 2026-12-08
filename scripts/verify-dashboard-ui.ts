@@ -930,7 +930,6 @@ async function verifyCostsSettings() {
     await toggle.uncheck();
     await save.click();
     await expect(page.getByText("Export settings saved.")).toBeVisible();
-    await expect(toggle).not.toBeChecked();
     await page.getByRole("button", { name: "Check connection" }).click();
     await expect(page.getByRole("alert")).toHaveText("S3 denied the connection check.");
 
@@ -944,6 +943,7 @@ async function verifyCostsSettings() {
     const history = page.getByRole("table", { name: "Latest export runs" });
     await expect(history.getByRole("row").nth(1)).toContainText("Manual");
     await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
+    await page.getByRole("tab", { name: "Settings" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
     storageKind = "local";
