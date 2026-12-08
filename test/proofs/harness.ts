@@ -300,6 +300,13 @@ function fixtureGitHub(input: {
           ).toString("base64"),
         },
       };
+    const range = /\/compare\/main\.\.\.([a-f0-9]{40})\?per_page=1$/.exec(path);
+    if (method === "GET" && range) {
+      const head = range[1]!;
+      const base = await git("-C", input.origin, "merge-base", "main", head);
+      const ahead = await git("-C", input.origin, "rev-list", "--count", `main..${head}`);
+      return { status: 200, body: { merge_base_commit: { sha: base }, ahead_by: Number(ahead) } };
+    }
     const compare = /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})/.exec(path);
     if (method === "GET" && compare) {
       const repositoryPath = input.origin;
@@ -560,6 +567,7 @@ export type Proof = {
   env?: EnvSource;
   publicUrl?: string;
   forbidRepos?: boolean;
+  restoreCandidateCommits?: boolean;
   files?: Record<string, string>;
   evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
   reviewer?: CodexReviewer;
@@ -677,7 +685,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     });
   let database = await open();
   let db = database.store;
-  if (proof.forbidRepos)
+  const mirrorsOff = proof.forbidRepos || proof.restoreCandidateCommits;
+  if (mirrorsOff)
     useGitReader(
       createGitHubGitReader({
         locate: async (path) => {
@@ -761,7 +770,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         return defaultGitExec()(args, options);
       },
       publicUrl: proof.publicUrl,
-      githubMirrors: proof.forbidRepos ? false : undefined,
+      githubMirrors: mirrorsOff ? false : undefined,
+      ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
@@ -997,7 +1007,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   } finally {
     await orchestrator.shutdown();
     await outbox.idle();
-    if (proof.forbidRepos) useGitReader(null);
+    if (mirrorsOff) useGitReader(null);
   }
   await Bun.sleep(50);
   reposWatch?.close();
