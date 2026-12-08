@@ -1622,3 +1622,53 @@ test.each([
     }
   },
 );
+
+function setupMissing(head: string): CloseoutVerdict {
+  const verdict = fixFailed(head);
+  const summary = "Closeout: blocked\ninstall (setup): missing";
+  return {
+    decision: "blocked",
+    exhausted: false,
+    summary,
+    result: {
+      ...verdict.result!,
+      outcome: "blocked",
+      exitCode: 3,
+      summary,
+      handoff: "Closeout blocked.",
+      decision: {
+        ...verdict.result!.decision!,
+        decision: "blocked",
+        policy: { path: ".agents/closeout.yaml", digest: "policy", absent: false },
+        items: [
+          {
+            id: "install",
+            kind: "setup",
+            state: "missing",
+            message: "no evidence for this candidate and policy",
+          },
+          { id: "independent-review", kind: "review", state: "passed", message: "" },
+        ],
+      },
+    },
+  };
+}
+
+test("a setup step the runner's checks left without a record asks instead of restarting the agent", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    f.gate.next = setupMissing(f.gate.runs[0]!.headSha);
+    f.release();
+    await f.turn;
+    await f.flush();
+
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+    expect(await restartReasons(f.db, item.id)).toEqual([]);
+    expect(f.tracker.questions.at(-1)!.body).toContain(
+      "Setup step install has no record from the runner's checks",
+    );
+  } finally {
+    await f.close();
+  }
+}, 90_000);
