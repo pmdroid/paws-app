@@ -48,7 +48,6 @@ function agentSettingsView(settings: AgentSettings) {
   return {
     ...settings,
     defaults: {
-      ...settings.defaults,
       implementer: { ...implementer, source: { variable: ENV_SETTINGS.implementer.agent } },
       reviewer: { ...reviewer, source: { variable: ENV_SETTINGS.reviewer.agent } },
     },
@@ -125,6 +124,13 @@ export async function handleAgentSettingsRequest(
     applyToWaiting = apply === true;
     expectedRevision = revision;
     if (!isRecord(body) || !isRecord(defaults)) throw new Error("Expected agent settings");
+    for (const [field, group] of [
+      ["reviewerFallback", "reviewerFallback"],
+      ["reviewer_fallback", "reviewerFallback"],
+      ["helper", "helper"],
+    ] as const)
+      if (field in defaults || field in agents)
+        throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
     if (
       merge !== undefined &&
       (!isRecord(merge) ||

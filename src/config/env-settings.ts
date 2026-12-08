@@ -11,6 +11,16 @@ export const ENV_SETTINGS = {
     model: "PAWS_DEFAULT_REVIEWER_MODEL",
     effort: "PAWS_DEFAULT_REVIEWER_EFFORT",
   },
+  reviewerFallback: {
+    agent: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
+    model: "PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL",
+    effort: "PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT",
+  },
+  helper: {
+    agent: "PAWS_DEFAULT_HELPER_AGENT",
+    model: "PAWS_DEFAULT_HELPER_MODEL",
+    effort: "PAWS_DEFAULT_HELPER_EFFORT",
+  },
   merge: {
     ciFixAttempts: "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
   },

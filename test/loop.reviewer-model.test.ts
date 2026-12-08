@@ -56,10 +56,13 @@ for (const [name, setup] of cases)
       [
         `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"`,
         `[agents.defaults.reviewer]\nagent = "codex"${setup.reviewer ? `\nmodel = "${setup.reviewer}"` : ""}`,
-        setup.fallback
-          ? `[agents.defaults.reviewer_fallback]\nagent = "claude"\nmodel = "${setup.fallback}"`
-          : "",
       ].join("\n") + "\n",
+      setup.fallback
+        ? {
+            PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
+            PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: setup.fallback,
+          }
+        : {},
     );
     const { db, close } = await tempStore();
     await withoutForeignKeys(db);

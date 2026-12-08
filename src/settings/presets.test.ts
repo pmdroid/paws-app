@@ -26,13 +26,14 @@ test("only admins can save the allowlist and it must permit each default", async
       PAWS_DEFAULT_IMPLEMENTER_MODEL: "gpt-6.1-sol",
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
       PAWS_DEFAULT_REVIEWER_MODEL: "gpt-6.2-sol",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "claude-opus-4-7",
     }),
   );
   try {
     const defaults = {
       implementer: { agent: "codex", model: "gpt-6.1-sol" },
       reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-      reviewerFallback: { agent: "claude", model: "claude-opus-4-7" },
     };
     const allowed = { agents: ["codex", "claude"], models: { codex: ["sol"], claude: ["opus"] } };
     const url = "http://localhost/api/settings/agents";

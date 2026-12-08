@@ -11,15 +11,15 @@ export default {
     "src/loop/repository-selection.ts",
   ],
   summary:
-    "Classification and repository answer interpretation use the configured helper, then use the implementer after the setting is removed.",
+    "Classification and repository answer interpretation use the configured helper, then use the implementer after the environment default is removed.",
   linearTaskModes: true,
   secondIssue: true,
   secondRepository: "docs",
-  config: `[agents.defaults.helper]
-agent = "grok"
-model = "fast"
-effort = "low"
-`,
+  env: {
+    PAWS_DEFAULT_HELPER_AGENT: "grok",
+    PAWS_DEFAULT_HELPER_MODEL: "fast",
+    PAWS_DEFAULT_HELPER_EFFORT: "low",
+  },
   modelCatalogs: () => syncSteps(() => [{ agent: "grok", models: [{ id: "grok-4-fast" }] }]),
   agentOptions: () => ({
     authMethods: [{ id: "cached_token", name: "Cached login" }],

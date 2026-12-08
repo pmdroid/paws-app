@@ -20,12 +20,14 @@ let file: ReturnType<typeof parseRepositoryConfig>;
 const OPUS = "claude-opus-5-5";
 const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
 const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
+const reviewerFallback = { agent: "claude", model: "sonnet" } as const;
+const helper = { agent: "opencode", model: "small" } as const;
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "grok", model: null };
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "A YAML implementer runs at its own effort when a runner probed it. A YAML reviewer takes precedence over the preset reviewer.",
+    "Repository profiles override both preset roles and both environment defaults. Omitted roles inherit.",
   secondIssue: true,
   delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
@@ -70,13 +72,24 @@ export default {
       }),
     });
     await writeAgentSettings(process.env.PAWS_HOME!, {
-      defaults: { implementer: override, reviewer },
+      defaults: { implementer: override, reviewer, reviewerFallback, helper },
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
     file = parseRepositoryConfig(`version: 1
 agents:
   implementer: { agent: claude, model: opus, effort: high }
+  reviewer: { agent: codex, model: gpt-6.1-sol }
+  reviewer_fallback: { agent: claude, model: haiku }
+  helper: { agent: grok, model: fast }
 `);
+    for (const issue of [ACME, ACME_B])
+      proof.linear.repositoryHints.set(issue.issueId, {
+        mentions: [],
+        issueLabels: [],
+        parentLabels: [],
+        projectLabels: [],
+        profileLabels: { implementer: "preset", reviewer: "preset" },
+      });
     await proof.delegate();
     const snapshot = async (issueId: string) => {
       const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
@@ -85,26 +98,28 @@ agents:
         : null;
     };
     await proof.waitFor("first issue starts", async () => !!(await snapshot(ACME.issueId)));
-    const first = (await snapshot(ACME.issueId)) as { profiles: unknown };
+    const first = (await snapshot(ACME.issueId)) as {
+      profiles: unknown;
+      sources: Record<string, string>;
+      profileThoughts: string[];
+    };
     proof.expect(
-      "the YAML implementer runs at high with the workspace reviewer",
+      "the run records all four YAML roles and one thought naming the preset and both profiles",
       Bun.deepEquals(first.profiles, {
         implementer: { ...implementer, model: OPUS },
         reviewer,
-      }) && proof.launches.some(({ profile }) => profile?.effort === "high"),
+        reviewerFallback: { agent: "claude", model: "haiku" },
+        helper: { agent: "grok", model: "fast" },
+      }) &&
+        Object.values(first.sources).join() === "repository,repository,repository,repository" &&
+        first.profileThoughts.length === 1 &&
+        /"preset".*paws.yaml.*claude.*gpt-6.1-sol/.test(first.profileThoughts[0]!),
       first,
     );
     file = parseRepositoryConfig(`version: 1
 agents:
   reviewer: { agent: codex, model: gpt-6.2-sol }
 `);
-    proof.linear.repositoryHints.set(ACME_B.issueId, {
-      mentions: [],
-      issueLabels: [],
-      parentLabels: [],
-      projectLabels: [],
-      profileLabels: { reviewer: "preset" },
-    });
     await proof.delegate(ACME_B);
     await proof.waitFor("preset issue starts", async () => !!(await snapshot(ACME_B.issueId)));
     const second = await snapshot(ACME_B.issueId);
@@ -113,7 +128,15 @@ agents:
       Bun.deepEquals((second as { profiles: unknown }).profiles, {
         implementer: presetImplementer,
         reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-      }),
+        reviewerFallback,
+        helper,
+      }) &&
+        Bun.deepEquals((second as { sources: unknown }).sources, {
+          implementer: "label",
+          reviewer: "repository",
+          reviewerFallback: "environment",
+          helper: "environment",
+        }),
       second,
     );
   },
