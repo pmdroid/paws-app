@@ -591,10 +591,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         await authenticated(
           "/v1/agent-credentials/refresh",
           "POST",
-          {
-            ...input,
-            afterVersion,
-          },
+          { ...input, afterVersion },
           undefined,
           5_000,
         ),
@@ -759,6 +756,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ("generation" in command && running.has(`${command.runId}:${command.generation}`))
       );
     };
+    const renewals: Promise<void>[] = [];
     try {
       for (const { bindingId } of q
         .select({ bindingId: agentCredential.bindingId })
@@ -782,7 +780,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             }
             if (rotating) {
               if (commandId && (installedAccess.get(bindingId)?.expiresAt ?? 0) <= now() + 60_000)
-                await prepareCredentials(commandId);
+                renewals.push(
+                  prepareCredentials(commandId).catch((error) =>
+                    journalCaught(error, "daemon.syncCredentials", null),
+                  ),
+                );
               break;
             }
             if (expiry !== null) {
@@ -857,6 +859,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     } catch (error) {
       journalCaught(error, "daemon.uploadCredentials", null);
     }
+    await Promise.all(renewals);
   }
   async function pollCommands(path: string) {
     const identity = paired();
