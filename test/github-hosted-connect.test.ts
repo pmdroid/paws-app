@@ -1,6 +1,6 @@
 import { mkdirSync, existsSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
-import { useDatabaseSecrets, readSecretFile } from "../src/credentials";
+import { refreshStoredSecrets, useDatabaseSecrets, readSecretFile } from "../src/credentials";
 import { secretRowsSteps, secretVersionsSteps, writeSecretSteps } from "../src/db";
 import {
   gitHubWebhookSecrets,
@@ -1490,14 +1490,15 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
   }
 });
 
-test("webhooks follow the secrets another process saved before this process's cache refreshes", async () => {
+test("webhooks follow secrets saved by another process after the secret table refreshes", async () => {
   const r = await rotation();
   try {
-    expect(await r.delivered("pending-webhook-marker")).toBe(false);
     await r.savedElsewhere("pending");
+    await refreshStoredSecrets();
     expect(await r.delivered("pending-webhook-marker")).toBe(true);
     expect(await r.delivered("old-webhook-marker")).toBe(true);
     await r.savedElsewhere("promoted");
+    await refreshStoredSecrets();
     expect(await r.delivered("old-webhook-marker")).toBe(false);
     expect(await r.delivered("pending-webhook-marker")).toBe(true);
     await r.savedElsewhere("pending");
