@@ -146,7 +146,7 @@ export class LinearTaskAccess {
     if (event.source === "webhook" && event.action === "prompted" && installation === null)
       return false;
     const { appUserId, organizationId } = this.options;
-    const configured = appUserId !== null && organizationId != null;
+    const usePayload = phase === undefined || (appUserId !== null && organizationId != null);
     if (installation !== null) {
       if (
         installation.oauthClientId !== (await this.clientId()) ||
@@ -154,7 +154,7 @@ export class LinearTaskAccess {
         (organizationId != null && installation.organizationId !== organizationId)
       )
         throw new LinearForeignInstallationError(sessionId);
-      if (configured)
+      if (usePayload)
         await this.store.transaction(function* (q) {
           yield* ensureLinearSessionSteps(q, { ...installation, issueId: event.issueId });
           yield* recordLinearInstallationSteps(q, {
@@ -172,7 +172,7 @@ export class LinearTaskAccess {
     const request = { ...options, signal: options?.signal ?? AbortSignal.timeout(10_000) };
     request.signal.throwIfAborted();
     const access =
-      configured && installation?.teamId && event.issueId
+      usePayload && installation?.teamId && event.issueId
         ? { ...installation, issueId: event.issueId, teamId: installation.teamId }
         : ((phase === "enrich" ? await this.stored(sessionId) : null) ??
           (await this.options.access.session(sessionId, request)));
