@@ -96,6 +96,7 @@ describe("agent defaults checked against the fleet when repairing settings", () 
 
   test("submitted implementer and reviewer are ignored", async () => {
     const options = fixture(fleet);
+    useFixtureSettings(options.home, "");
     const response = await put(defaults(SOL, SOL), options);
     expect(response?.status).toBe(200);
     expect(saved(options).implementer).toEqual({ agent: "claude", model: null });
