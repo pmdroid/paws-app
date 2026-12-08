@@ -759,6 +759,7 @@ import {
   isPawsComment,
   postReviewReplies,
   withoutPawsComments,
+  withoutUntrustedComments,
 } from "./review-replies";
 import {
   deliverGitHubOutbox,
@@ -2870,7 +2871,7 @@ export class Orchestrator {
           prNumber: pullNumber,
           ...this.gitHubCredentials(github),
         });
-        return withoutPawsComments(threads, this.appLogin(repository));
+        return withoutUntrustedComments(withoutPawsComments(threads, this.appLogin(repository)));
       },
       pullHead: async (item, pullNumber) => {
         const repository = await this.repositoryForItem(item);

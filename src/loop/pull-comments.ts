@@ -127,12 +127,16 @@ const NO_FILTER: PullCommentFilter = {
   ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
+export const trustedFeedbackAssociations: ReadonlySet<string> = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
 export function trustedFeedbackAuthor(entry: Record<string, unknown>): boolean {
-  const association = entry.author_association;
   return (
-    association === "OWNER" ||
-    association === "MEMBER" ||
-    association === "COLLABORATOR" ||
+    (typeof entry.author_association === "string" &&
+      trustedFeedbackAssociations.has(entry.author_association)) ||
     record(entry.user).type === "Bot"
   );
 }
