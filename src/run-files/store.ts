@@ -113,7 +113,6 @@ export function createRunFileChunks(options: {
         bytes.length > RUN_FILE_CHUNK_BYTES ||
         bytes.toString("base64") !== chunk.data ||
         hash(bytes) !== chunk.sha256 ||
-        chunk.offset % RUN_FILE_CHUNK_BYTES !== 0 ||
         chunk.offset + bytes.length > maxBytes
       )
         refused();
