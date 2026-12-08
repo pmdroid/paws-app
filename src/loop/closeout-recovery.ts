@@ -7,6 +7,7 @@ import {
   type Db,
 } from "../db";
 import type { CloseoutBypass } from "../closeout";
+import { COMMIT_LOOKUP_UNREACHABLE } from "../closeout-spec";
 import type { SavedWorkRewritten } from "../core";
 import { getQuestionSteps, type StoredQuestion } from "../questions";
 
@@ -21,6 +22,10 @@ export const NO_SESSION_MODEL =
 export const RESTART_IMPLEMENTATION = "Restart implementation";
 
 export const POLICY_LOADS_ANSWER = "Answered by Paws: the policy on main loads again at";
+
+export function githubUnreachable(help: { summary: string }, error?: string): boolean {
+  return [help.summary, error ?? ""].some((text) => text.includes(COMMIT_LOOKUP_UNREACHABLE));
+}
 
 export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answer">): boolean {
   const answer = (question.answer ?? "").trim().toLowerCase();
@@ -145,7 +150,9 @@ export function recoveryQuestion(
     ...(error ? [error] : []),
     recovery.summary,
     `Base: ${recovery.base}. Head: ${recovery.head}. Policy: ${recovery.policyDigest || "unavailable"}.`,
-    "Reply with guidance to send the task back to its configured agent and authorize a new round with the same Closeout retry limit.",
+    githubUnreachable(recovery, error)
+      ? "Waiting can fix this and the agent can't: retry Closeout once GitHub answers, or stop."
+      : "Reply with guidance to send the task back to its configured agent and authorize a new round with the same Closeout retry limit.",
     ...(recovery.failedChecks.length
       ? [
           `A failed check (${recovery.failedChecks.join(", ")}) is bypassed only on the item page in Paws, which needs PAWS_PUBLIC_URL. A reply here cannot bypass a check.`,

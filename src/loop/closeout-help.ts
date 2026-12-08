@@ -13,6 +13,7 @@ import type { RuleApproval } from "../closeout";
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
+  githubUnreachable,
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
   RESTART_IMPLEMENTATION,
@@ -145,7 +146,12 @@ export async function askCloseoutHelp(
               : rewritten
                 ? { options: rewritten }
                 : retry
-                  ? { options: unjudged ? [RETRY_CLOSEOUT, "Stop"] : [RETRY_CLOSEOUT] }
+                  ? {
+                      options:
+                        unjudged || githubUnreachable(help, input.error)
+                          ? [RETRY_CLOSEOUT, "Stop"]
+                          : [RETRY_CLOSEOUT],
+                    }
                   : fresh
                     ? { options: [RESTART_IMPLEMENTATION] }
                     : unfinished

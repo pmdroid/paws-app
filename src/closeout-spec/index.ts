@@ -123,6 +123,7 @@ export {
   trustedProbePassIds,
   trustedRulecheckPass,
   checkoutPolicyFiles,
+  COMMIT_LOOKUP_UNREACHABLE,
   trustedMirrorMain,
   readMainPolicy,
   useGitReader,
