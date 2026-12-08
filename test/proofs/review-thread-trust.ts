@@ -15,6 +15,7 @@ export default {
     "src/loop/review-replies.ts",
   ],
   summary: "A member requests changes and only trusted inline feedback reaches the next turn.",
+  mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")
       ? [
