@@ -9,12 +9,52 @@ import {
   type InboxStore,
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
+import { startServer } from "../src/server";
 import { migratedHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
+  test("the HTTP route resolves a secret only after the signature header passes validation", async () => {
+    const { db, close } = await tempStore();
+    const store = createInboxStore(db);
+    let reads = 0;
+    const server = startServer({
+      port: 0,
+      webhooks: true,
+      linearWebhook: { store },
+      async linearWebhookSecret() {
+        reads += 1;
+        return SECRET;
+      },
+    });
+    try {
+      const url = `http://127.0.0.1:${server.port}/webhooks/linear`;
+      const body = agentBody(Date.now(), "session-secret-lookup", "issue-secret-lookup");
+      for (const [signature, reason] of [
+        [null, "missing_signature"],
+        ["bad", "bad_signature"],
+      ] as const) {
+        const init = signedInit(body, SECRET, "delivery-secret-lookup");
+        const headers = new Headers(init.headers);
+        if (signature === null) headers.delete("linear-signature");
+        else headers.set("linear-signature", signature);
+        const response = await fetch(url, { ...init, headers });
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ ok: false, reason });
+        expect(reads).toBe(0);
+      }
+      const response = await fetch(url, signedInit(body, SECRET, "delivery-secret-lookup"));
+      expect(response.status).toBe(200);
+      expect(reads).toBe(1);
+      expect(await store.get(sessionCreatedKey("session-secret-lookup"))).not.toBeNull();
+    } finally {
+      await server.stop(true);
+      await close();
+    }
+  });
+
   test.each([
     ["missing_signature", ""],
     ["missing_secret", undefined],

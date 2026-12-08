@@ -51,7 +51,7 @@ export type {
   MergeQueueRemoval,
   MergeQueueRemovalCause,
 } from "./merge-queue";
-export { checkGitHubSignature, handleGitHubWebhook } from "./webhook";
+export { checkGitHubSignature, handleGitHubWebhook, hasGitHubSignatureFormat } from "./webhook";
 export type { SignatureCheck } from "./webhook";
 export { signAppJwt } from "./jwt";
 export {
