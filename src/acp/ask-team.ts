@@ -461,7 +461,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       if (!closeout) return undefined;
       await closeout.settled();
       await Promise.all(checks.pending);
-      return closeout.report({ probes: true });
+      return closeout.report({ probes: true, finish: true });
     },
     checkResults(report) {
       if (checks.finished.length === 0) return undefined;
