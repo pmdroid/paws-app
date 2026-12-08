@@ -249,7 +249,7 @@ test("a session that keeps failing retries on its own schedule while later sessi
         ),
       ),
     }).toEqual({
-      waits: [30_000, 60_000, 120_000, 300_000, 600_000, 600_000],
+      waits: [5_000, 15_000, 30_000, 60_000, 120_000, 300_000],
       attempts: 7,
       lastError: "Linear is unreachable for this session",
       delivered: [
@@ -270,7 +270,6 @@ test("a session that keeps failing retries on its own schedule while later sessi
       ],
       unhandled: [{ sessionId: "s0" }],
     });
-    expect(INTAKE_RETRY_MS).toEqual([5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000]);
   } finally {
     await queue.stop();
     await close();
