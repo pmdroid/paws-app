@@ -60,7 +60,11 @@ export class LinearRateLimitError extends Error {
   readonly budget: LinearRateBudget;
   readonly endpoint: string | null;
 
-  constructor(delayMs: number, budget: LinearRateBudget, endpoint: string | null = null) {
+  constructor(
+    delayMs: number,
+    budget: LinearRateBudget = emptyBudget(),
+    endpoint: string | null = null,
+  ) {
     super("Linear GraphQL: RATELIMITED");
     this.name = "LinearRateLimitError";
     this.retryAfterMs = Math.max(0, delayMs);

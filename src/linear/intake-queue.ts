@@ -1,4 +1,3 @@
-import { webhookIssue } from "./context";
 import { randomUUID } from "node:crypto";
 import { idleBackstopMs, listenForNotify, type Db } from "../db";
 import { linearCommentOf } from "./comments";
@@ -30,8 +29,7 @@ export function wakeIntakeOnInsert(store: Db, queue: IntakeQueue): () => Promise
   return listenForNotify(store, "paws_inbox_ready", wake, "linear.intake", wake);
 }
 
-/** Wait after the 1st, 2nd, 3rd, 4th failed attempt, then the last entry from then on. */
-export const INTAKE_RETRY_MS = [30_000, 60_000, 120_000, 5 * 60_000, 10 * 60_000] as const;
+export const INTAKE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const;
 
 /** Wait before retrying an event that has failed `attempts` times. */
 export function intakeRetryMs(attempts: number): number {
@@ -310,7 +308,10 @@ export function createLinearIntake(options: {
     enriched?: true,
   ) => Promise<void | boolean>;
   cancelWebhookIntake?: (sessionId: string) => Promise<void>;
-  beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
+  beforeAcknowledgement?: (
+    event: AcceptedLinearEvent,
+    request?: TrackerRequestOptions,
+  ) => Promise<boolean>;
   beforeEvent?: (
     event: AcceptedLinearEvent,
     request?: TrackerRequestOptions,
@@ -347,10 +348,10 @@ export function createLinearIntake(options: {
     const existing = inflight.get(key);
     if (existing !== undefined) return existing;
     const early =
-      options.beforeAcknowledgement && webhookIssue(event) !== null && event.signal !== "stop";
+      options.beforeAcknowledgement && event.action === "created" && event.signal !== "stop";
     const checked = mode.phase === "intake" && mode.attempts === 0 && arrived.has(event.dedupeKey);
     if (mode.phase === "intake") arrived.delete(event.dedupeKey);
-    const request = checked ? undefined : initialActivityRequest(event);
+    const request = checked ? undefined : initialActivityRequest(event, signal);
     const reportProgress = progressReporter?.(event);
     const identifier = eventIssueIdentifier(event);
     const forIssue = <T>(task: () => T): T => (identifier ? linearItem(identifier, task) : task());
@@ -363,7 +364,8 @@ export function createLinearIntake(options: {
           return false;
         signal.throwIfAborted();
         request?.signal?.throwIfAborted();
-        if (early && !checked && !(await options.beforeAcknowledgement!(event))) return false;
+        if (early && !checked && !(await options.beforeAcknowledgement!(event, request)))
+          return false;
         if (tracker === null) {
           if (mode.phase === "arrive") return true;
           if (event.signal === "stop") {
@@ -375,10 +377,17 @@ export function createLinearIntake(options: {
           ? { ...tracker, postProgress: reportProgress }
           : tracker;
         if (mode.phase === "arrive" || (early && !checked)) {
-          await acknowledgeNewSession(acknowledger, event, undefined, request, {
-            acknowledged,
-            signal,
-          });
+          await acknowledgeNewSession(
+            acknowledger,
+            event,
+            undefined,
+            initialActivityRequest(event, signal),
+            {
+              acknowledged,
+              now: options.now,
+              signal,
+            },
+          );
           if (mode.phase === "arrive") {
             arrived.add(event.dedupeKey);
             return true;
@@ -408,6 +417,7 @@ export function createLinearIntake(options: {
             acknowledged,
             signal,
             acknowledgedOnArrival: checked || Boolean(early),
+            now: options.now,
             reportFailure: mode.attempts === 0,
             sessionBusy: options.sessionBusy,
           },
@@ -446,6 +456,7 @@ export function createLinearIntake(options: {
     now: options.now,
     log: options.log,
   });
+  if (options.beforeAcknowledgement) queue.arrive = queue.wake;
   return { onEvent, queue };
 }
 
@@ -467,9 +478,12 @@ async function guarded(site: string, run: () => Promise<unknown>): Promise<void>
   }
 }
 
-function initialActivityRequest(event: AcceptedLinearEvent): TrackerRequestOptions | undefined {
+function initialActivityRequest(
+  event: AcceptedLinearEvent,
+  signal: AbortSignal,
+): TrackerRequestOptions | undefined {
   return event.action === "created" && event.sessionId !== null && event.signal !== "stop"
-    ? { signal: AbortSignal.timeout(10_000) }
+    ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }
     : undefined;
 }
 

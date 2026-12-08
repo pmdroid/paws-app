@@ -93,6 +93,17 @@ export async function deliverLinearOutbox(
     ...(context ? { signal: context.signal, isCurrent: context.isCurrent } : {}),
     ...(message.attempts > 1 ? { reconcile: true } : {}),
   };
+  if (message.op === "linear.intake_stop_comment") {
+    const { id, issueId, body } = payload;
+    if (
+      typeof id !== "string" ||
+      typeof issueId !== "string" ||
+      typeof body !== "string" ||
+      !tracker.createIssueComment
+    )
+      throw new Error("Linear issue comment is unavailable.");
+    return tracker.createIssueComment({ id, issueId, body }, options);
+  }
   if (message.op === "linear.attachment") {
     if (!tracker.createIssueAttachment) throw new Error("Linear issue attachments are unavailable");
     const id = readString(payload, "id");

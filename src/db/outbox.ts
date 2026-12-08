@@ -1,3 +1,4 @@
+import { readSettingSteps } from "./settings";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -197,6 +198,10 @@ export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, p
         ),
       ),
   );
+}
+
+export function* linearOutboxRetryAfterSteps(q: Q, now: number) {
+  return Math.max(0, Number(yield* readSettingSteps(q, LINEAR_OUTBOX_NOT_BEFORE)) - now);
 }
 
 export function* getOutboxSteps(q: Q, id: number) {

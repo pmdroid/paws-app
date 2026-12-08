@@ -22,6 +22,7 @@ import {
 import { isTerminalWorkItemState, sleep } from "../core";
 import {
   LinearIssueClosedError,
+  LinearForeignInstallationError,
   LinearRateLimitError,
   parseLinearSessionInstallation,
   webhookIssue,
@@ -77,6 +78,7 @@ export class LinearTaskAccess {
       lifecycle: LinearIssueLifecycle | null;
       oauthClientId: string | null | (() => Promise<string | null>);
       appUserId: string | null;
+      organizationId?: string | null;
       stopSession: (q: Q, sessionId: string) => Steps<void>;
       interruptSession?: (sessionId: string) => Promise<void>;
       now?: () => number;
@@ -141,23 +143,26 @@ export class LinearTaskAccess {
     if (event.action === "created" && (await this.session(sessionId))?.stoppedAt != null)
       return false;
     const installation = parseLinearSessionInstallation(event);
-    if (event.source === "webhook" && installation === null) return false;
+    if (event.source === "webhook" && event.action === "prompted" && installation === null)
+      return false;
+    const { appUserId, organizationId } = this.options;
+    const configured = appUserId !== null && organizationId != null;
     if (installation !== null) {
       if (
         installation.oauthClientId !== (await this.clientId()) ||
-        (this.options.appUserId !== null && installation.appUserId !== this.options.appUserId)
+        (appUserId !== null && installation.appUserId !== appUserId) ||
+        (organizationId != null && installation.organizationId !== organizationId)
       )
-        return false;
-      await this.store.transaction((q) =>
-        recordLinearInstallationSteps(q, { ...installation, observedAtMs: event.updatedAtMs }),
-      );
+        throw new LinearForeignInstallationError(sessionId);
+      if (configured)
+        await this.store.transaction(function* (q) {
+          yield* ensureLinearSessionSteps(q, { ...installation, issueId: event.issueId });
+          yield* recordLinearInstallationSteps(q, {
+            ...installation,
+            observedAtMs: event.updatedAtMs,
+          });
+        });
     }
-    if (phase === "acknowledge")
-      return (
-        installation !== null &&
-        (await this.sessionGeneration(sessionId)) === generation &&
-        (await this.canAcknowledge(sessionId))
-      );
     if (event.signal === "stop")
       return (
         (await this.store.run((q) => getLinearSessionInstallationSteps(q, sessionId))) !== null &&
@@ -167,19 +172,24 @@ export class LinearTaskAccess {
     const request = { ...options, signal: options?.signal ?? AbortSignal.timeout(10_000) };
     request.signal.throwIfAborted();
     const access =
-      installation?.teamId && event.issueId
+      configured && installation?.teamId && event.issueId
         ? { ...installation, issueId: event.issueId, teamId: installation.teamId }
-        : await this.options.access.session(sessionId, request);
+        : ((phase === "enrich" ? await this.stored(sessionId) : null) ??
+          (await this.options.access.session(sessionId, request)));
     request.signal.throwIfAborted();
+    if (event.issueId !== null && access.issueId !== event.issueId) return false;
     await this.record(access);
+    if (phase === "acknowledge")
+      return (
+        (await this.sessionGeneration(sessionId)) === generation &&
+        (await this.canAcknowledge(sessionId))
+      );
     await this.store.transaction((q) =>
       ensureLinearSessionSteps(q, { sessionId, creatorId: linearSessionCreatorId(event) }),
     );
     if ((await this.sessionGeneration(sessionId)) !== generation) return false;
     if (event.action === "created" && (await this.session(sessionId))?.stoppedAt != null)
       return false;
-    if (access.issueId !== event.issueId)
-      throw new Error("Linear session issue ownership changed.");
     if (installation?.teamId && phase !== "enrich") this.teams.add(access.teamId);
     if (!(await this.teamAccess(access, generation, request))) return false;
     return this.allowed(sessionId);
@@ -300,6 +310,8 @@ export class LinearTaskAccess {
       installation !== null &&
       installation.oauthClientId === (await this.clientId()) &&
       (this.options.appUserId === null || installation.appUserId === this.options.appUserId) &&
+      (this.options.organizationId == null ||
+        installation.organizationId === this.options.organizationId) &&
       (await this.sessionAccess(sessionId)) !== "revoked" &&
       (await this.session(sessionId))?.stoppedAt == null &&
       (!installation.teamId ||
@@ -617,9 +629,10 @@ export class LinearTaskAccess {
   private async record(access: LinearSessionInstallation): Promise<void> {
     if (
       access.oauthClientId !== (await this.clientId()) ||
-      (this.options.appUserId !== null && access.appUserId !== this.options.appUserId)
+      (this.options.appUserId !== null && access.appUserId !== this.options.appUserId) ||
+      (this.options.organizationId != null && access.organizationId !== this.options.organizationId)
     )
-      throw new Error("The Linear credential belongs to another installation.");
+      throw new LinearForeignInstallationError(access.sessionId);
     await this.store.transaction((q) =>
       ensureLinearSessionSteps(q, { sessionId: access.sessionId, issueId: access.issueId }),
     );

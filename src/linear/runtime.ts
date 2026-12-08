@@ -85,7 +85,10 @@ export async function openLinear(options: {
     enriched?: true,
   ) => Promise<void | boolean>;
   cancelWebhookIntake?: (sessionId: string) => Promise<void>;
-  beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
+  beforeAcknowledgement?: (
+    event: AcceptedLinearEvent,
+    request?: TrackerRequestOptions,
+  ) => Promise<boolean>;
   beforeEvent?: (
     event: AcceptedLinearEvent,
     request?: TrackerRequestOptions,

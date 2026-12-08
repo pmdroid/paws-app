@@ -394,6 +394,7 @@ import {
   syncSteps,
   applyLinearCommand,
   getLinearSessionAccessSteps,
+  linearOutboxRetryAfterSteps,
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
@@ -650,6 +651,8 @@ import type {
 } from "../linear";
 import {
   FIRST_ACTIVITY_BODY,
+  acknowledgementBody,
+  sessionCreatedAt,
   LinearIntakePendingError,
   LinearIntakeRefusedError,
   LinearRateLimitError,
@@ -865,6 +868,7 @@ import {
 } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
 import { recordLinearSessionEventSteps, sessionTaskKey } from "./linear-routing";
+import { stoppedBeforeAcknowledgementSteps } from "./linear-administration";
 import {
   createEvidenceArtifactPublisher,
   enqueueEvidenceCard,
@@ -1882,21 +1886,24 @@ export class Orchestrator {
     const generation = sessionId
       ? this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId))
       : undefined;
-    return async (update, request) =>
-      this.enqueueSessionProgress(
+    return async (update, request) => {
+      const initial =
+        event.action === "created" &&
+        update.kind === "thought" &&
+        update.body.startsWith(FIRST_ACTIVITY_BODY);
+      return this.enqueueSessionProgress(
         update,
-        `ack:${event.dedupeKey}:${update.kind}${update.kind === "thought" && update.body !== FIRST_ACTIVITY_BODY ? ":pending" : ""}`,
+        `ack:${event.dedupeKey}:${update.kind}${update.kind === "thought" && !initial ? ":pending" : ""}`,
         (sessionId
           ? await this.store.run((q) =>
               getLinearTurnGenerationSteps(q, sessionId, event.dedupeKey, event.activityId),
             )
           : null) ?? (await generation),
         request,
-        event.action === "created" &&
-          update.kind === "thought" &&
-          update.body === FIRST_ACTIVITY_BODY,
-        webhookAcknowledgement ? event : undefined,
+        initial,
+        initial && webhookAcknowledgement ? event : undefined,
       );
+    };
   }
 
   private async startPost(id: number): Promise<void> {
@@ -1923,7 +1930,7 @@ export class Orchestrator {
     webhook?: AcceptedLinearEvent,
   ): Promise<void> {
     const issue = initialActivity && webhook ? webhookIssue(webhook) : null;
-    const webhookAcknowledgement = issue !== null;
+    const webhookAcknowledgement = webhook !== undefined;
     request?.signal?.throwIfAborted();
     const linearIdentifier = currentLinearCaller().item;
     const now = this.now();
@@ -1976,6 +1983,7 @@ export class Orchestrator {
           ...(webhookAcknowledgement
             ? {
                 webhookAcknowledgement: true,
+                acknowledgementCreatedAt: sessionCreatedAt(webhook!),
                 session: {
                   sessionId: update.sessionId,
                   plan: [{ content: "Reading the issue from Linear", status: "inProgress" }],
@@ -2029,8 +2037,11 @@ export class Orchestrator {
       if (
         webhookAcknowledgement &&
         (await this.store.run((q) => getOutboxSteps(q, id)))?.status !== "sent"
-      )
+      ) {
+        const retryAfter = await this.store.run((q) => linearOutboxRetryAfterSteps(q, this.now()));
+        if (retryAfter > 0) throw new LinearRateLimitError(retryAfter);
         throw new Error("Linear acknowledgement has not been delivered.");
+      }
 
       request?.signal?.throwIfAborted();
     } finally {
@@ -3160,7 +3171,6 @@ export class Orchestrator {
       if (
         message.op === "activity" &&
         message.delivery === "critical" &&
-        readString(message.payload, "body") === FIRST_ACTIVITY_BODY &&
         (message.payload as { webhookAcknowledgement?: boolean }).webhookAcknowledgement === true
       ) {
         if (
@@ -3179,6 +3189,12 @@ export class Orchestrator {
     }
     const files = this.options.files;
     const storage = this.evidenceStorage();
+    const ack = message.payload as { acknowledgementCreatedAt?: number };
+    if (typeof ack?.acknowledgementCreatedAt === "number")
+      message = {
+        ...message,
+        payload: { ...ack, body: acknowledgementBody(ack.acknowledgementCreatedAt, this.now()) },
+      };
     await deliverLinearOutbox(
       message,
       tracker,
@@ -10163,7 +10179,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return false;
       const items = yield* itemsForSessionSteps(q, sessionId);
       if (items.length === 0) yield* stopSessionParentDelegationSteps(q, sessionId, requestedAt);
-      if (items.length === 0)
+      const cancelReason = yield* stoppedBeforeAcknowledgementSteps(
+        q,
+        sessionId,
+        items,
+        requestedAt,
+      );
+      if (items.length === 0 && cancelReason === undefined)
         yield* enqueueOutboxOnceSteps(q, {
           target: "linear",
           op: "activity",
@@ -10182,7 +10204,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       for (const item of items) {
         if (isTerminalWorkItemState(item.state)) continue;
         const command: LinearCommand = {
-          type: "stop",
+          type: cancelReason === undefined ? "stop" : "cancel",
           itemId: item.id,
           source: "linear",
           requestedAt,
@@ -10192,7 +10214,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           command,
           undefined,
           undefined,
-          options,
+          { ...options, cancelReason },
           self,
           notifications,
         );

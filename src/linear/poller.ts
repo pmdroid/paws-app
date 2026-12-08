@@ -517,7 +517,7 @@ async function sessionEvent(
       body: null,
       signal: null,
       updatedAtMs: session.updatedAtMs,
-      payload: { kind: "session", reason: "stale" },
+      payload: { kind: "session", reason: "stale", createdAtMs: session.createdAtMs },
     });
   if (session.endedAtMs != null) return null;
   const delegatedAt = await store.getCursor(`delegated:${session.issueId}`);
@@ -538,7 +538,7 @@ async function sessionEvent(
     body: null,
     signal: null,
     updatedAtMs: session.updatedAtMs,
-    payload: { kind: "session" },
+    payload: { kind: "session", createdAtMs: session.createdAtMs },
   });
 }
 
