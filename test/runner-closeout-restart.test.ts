@@ -8,7 +8,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { setJournalSink } from "../src/journal";
 import { and, count, eq, isNotNull } from "drizzle-orm";
 import { git, runDir, type AcpEvent, type RunAgentOptions } from "../src/acp";
@@ -23,11 +23,16 @@ import {
   getWorkItem,
   insertQueuedItem,
   listJobs,
+  listRunnerOverview,
+  markRunSteps,
   openPawsStore,
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
   recoverOnStartup,
+  runnerHasCapacitySteps,
+  runnerOccupancySteps,
+  runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
   type Db,
 } from "../src/db";
@@ -61,7 +66,7 @@ type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review
 
 type AgentRead = NonNullable<Parameters<typeof createRemoteAgentRunner>[0]["agentRead"]>;
 
-async function fixture(agentRead?: AgentRead, withTranscripts = false) {
+async function fixture(agentRead?: AgentRead, withTranscripts = false, capacity = 1) {
   const root = mkdtempSync(join(tmpdir(), "paws-closeout-restart-"));
   const worktree = join(root, "worktree");
   const env = {
@@ -79,8 +84,6 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false) {
   writeFileSync(join(worktree, "app.txt"), "two\n");
   await git(["-C", worktree, "commit", "-am", "head"], { env });
   const head = (await git(["-C", worktree, "rev-parse", "HEAD"])).trim();
-  // Paws holds the candidate in the bare mirror; the checkout only made the commits.
-  seedCandidate(root, "item", worktree, { owner: "acme", repo: "fixture" });
 
   const dir = join(root, "pglite");
   await copyMigratedPglite(dir);
@@ -132,32 +135,40 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false) {
         .values({ runnerId, runnerVersion: "9.0.0", reportedAt: now }),
   );
   await offerFixtureModels(db, runnerId, "claude", ["review-model"]);
-  const item = await insertQueuedItem(db, { id: "item", now, sessionKey: "session" });
-  const { run } = await beginImplementRun(db, item.id, now);
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "app",
-    appUserId: "app-user",
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: now,
-  });
-  await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await bindWorkItemRepository(db, item.id, {
-    owner: "acme",
-    repo: "fixture",
-    remoteUrl: REMOTE,
-  });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
-  );
-  // The agent's turn ended and Closeout is checking its candidate.
-  await applyWorkItemEvent(db, item.id, "turn_ended");
-  await saveCheckpoint(db, item.id, {
-    phase: "verifying",
-    baseSha: base,
-    wipCommit: head,
-  });
+  async function addItem(id: string) {
+    seedCandidate(root, id, worktree, { owner: "acme", repo: "fixture" });
+    const item = await insertQueuedItem(db, {
+      id,
+      now,
+      sessionKey: id === "item" ? "session" : id,
+    });
+    const { run } = await beginImplementRun(db, item.id, now);
+    await recordLinearInstallation(db, {
+      organizationId: "org",
+      oauthClientId: "app",
+      appUserId: "app-user",
+      sessionId: item.sessionKey!,
+      teamId: "team",
+      observedAtMs: now,
+    });
+    await bindLinearSessionTask(db, item.sessionKey!, item.delegationId, { actorId: "owner" });
+    await bindWorkItemRepository(db, item.id, {
+      owner: "acme",
+      repo: "fixture",
+      remoteUrl: REMOTE,
+    });
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
+    );
+    await applyWorkItemEvent(db, item.id, "turn_ended");
+    await saveCheckpoint(db, item.id, {
+      phase: "verifying",
+      baseSha: base,
+      wipCommit: head,
+    });
+    return { item, run };
+  }
+  const { item, run } = await addItem("item");
 
   const keys = generateKeyPairSync("ed25519");
   await boundPlacementAccounts(db);
@@ -205,7 +216,7 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false) {
       if (!sim.paused) {
         sim.busy = true;
         const { work } = services;
-        await work.heartbeat(runnerId);
+        await work.heartbeat(runnerId, capacity);
         for (const envelope of await work.commands(runnerId)) {
           const command = JSON.parse(
             Buffer.from(envelope.payload, "base64url").toString(),
@@ -216,7 +227,7 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false) {
           if (command.type === "cancel")
             await work.heartbeat(
               runnerId,
-              1,
+              capacity,
               {},
               undefined,
               undefined,
@@ -312,8 +323,11 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false) {
     ).token;
 
   return {
+    base,
     head,
     runnerId,
+    workspaceId: workspace.id,
+    addItem,
     grant,
     root,
     item,
@@ -738,6 +752,111 @@ test.each(["shadow", "enforce"] as const)(
       await f.finish(command, { closeoutReport: REPORT });
       expect(await running).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     } finally {
+      await f.close();
+    }
+  },
+  60_000,
+);
+
+test.each(["one", "all"] as const)(
+  "checks honor runner capacity when %s of three turns finish",
+  async (completed) => {
+    const f = await fixture(undefined, false, 3);
+    const stop = new AbortController();
+    const running: Promise<unknown>[] = [];
+    try {
+      const tasks = [
+        { item: f.item, run: f.run },
+        await f.addItem("second"),
+        await f.addItem("third"),
+      ];
+      const start = (itemId: string) => {
+        const { profile: _, ...options } = f.checks(stop.signal);
+        return f.services.backend.forItem(itemId)({
+          ...options,
+          itemId,
+          runId: `${options.runId}-${itemId}`,
+          checksCommand: { rulecheckMode: "enforce" },
+        });
+      };
+      const occupancy = () => f.db.run((q) => runnerOccupancySteps(q, f.runnerId, Date.now()));
+      const held = () =>
+        f.db.run((q) => runnerSlotsHeldBetweenCommandsSteps(q, f.runnerId, Date.now()));
+      await waitFor(async () => (await occupancy()).capacity === 3);
+      for (const { item, run } of tasks) {
+        const issuedAt = Date.now();
+        await f.services.work.assign({
+          type: "run",
+          id: `turn-${item.id}`,
+          itemId: item.id,
+          runId: run.id,
+          runnerId: f.runnerId,
+          workspaceId: f.workspaceId,
+          generation: 1,
+          issuedAt,
+          expiresAt: issuedAt + 60_000,
+          repository: { owner: "acme", repo: "fixture", remoteUrl: REMOTE, baseSha: f.base },
+          profile: { agent: "claude", model: null },
+          prompt: "Make the change.",
+        });
+      }
+      await waitFor(() => f.placed.length === 3);
+      const finished = completed === "all" ? tasks : tasks.slice(0, 1);
+      for (const { run } of finished) await f.services.work.finish(run.id, 1);
+      expect(await held()).toBe(finished.length);
+
+      if (completed === "all") {
+        for (const { item } of tasks) running.push(start(item.id));
+        await waitFor(() => f.placed.length === 6, { timeoutMs: 20_000 });
+        expect(
+          f.placed
+            .slice(3)
+            .map(({ runId }) => runId)
+            .sort(),
+        ).toEqual(tasks.map(({ run }) => run.id).sort());
+        expect(await held()).toBe(0);
+      } else {
+        running.push(start(f.item.id));
+        await waitFor(() => f.placed.length === 4, { timeoutMs: 20_000 });
+        const { item: newcomer } = await f.addItem("newcomer");
+        expect(await f.db.run((q) => runnerHasCapacitySteps(q, f.runnerId, Date.now()))).toBe(
+          false,
+        );
+        expect(await listRunnerOverview(f.db, f.workspaceId, Date.now())).toMatchObject([
+          { id: f.runnerId, slots: { used: 3, total: 3 } },
+        ]);
+        const warnings = spyOn(console, "warn");
+        try {
+          await expect(start(newcomer.id)).rejects.toBeInstanceOf(RunnerCapacityWait);
+          expect(warnings).toHaveBeenCalledWith(
+            "Runner placement failed",
+            expect.objectContaining({
+              rejected: [
+                "fixture: no free capacity (work 3, unassigned 0, between commands 0, pinned 0 of 3)",
+              ],
+            }),
+          );
+        } finally {
+          warnings.mockRestore();
+        }
+        expect(await occupancy()).toEqual({ capacity: 3, occupied: 3 });
+        const { run } = tasks[1]!;
+        await f.services.work.finish(run.id, 1);
+        await f.db.run((q) => markRunSteps(q, run.id, "ended", Date.now()));
+        running.push(start(newcomer.id));
+        await waitFor(() => f.placed.length === 5, { timeoutMs: 20_000 });
+      }
+      expect(await occupancy()).toEqual({ capacity: 3, occupied: 3 });
+      const checks = f.placed.slice(3);
+      expect(checks.every((command) => command.type === "checks")).toBe(true);
+      expect(await f.commandCount("check")).toBe(checks.length);
+      for (const command of checks) await f.finish(command, { closeoutReport: REPORT });
+      expect(await Promise.all(running)).toEqual(
+        checks.map(() => expect.objectContaining({ closeoutReport: REPORT })),
+      );
+    } finally {
+      stop.abort();
+      await Promise.allSettled(running);
       await f.close();
     }
   },

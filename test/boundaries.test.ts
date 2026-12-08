@@ -400,6 +400,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "skills",
     "evidence",
     "journal",
+    "core",
     "credentials",
     "db",
     "workspace",

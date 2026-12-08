@@ -27,7 +27,7 @@ import {
   type Q,
 } from "../src/db";
 import { describeSharedPglite, json, seed } from "./pglite-fixtures";
-import { seedRun, seedRunner } from "./runner-rows";
+import { seedCommand, seedRun, seedRunner } from "./runner-rows";
 
 const NOW = 1_000_000_000;
 
@@ -178,6 +178,10 @@ describeSharedPglite((store) => {
     await seedHelper(db, "stale", { expiresAt: NOW });
     await seedRetro(db, "retro-live");
     await seedRetro(db, "retro-released", 1);
+    await seedCommand(db, "command-check", { runnerId: "box", runId: "check", kind: "check" });
+    await seedWork(db, "check", "box", { endedAt: 1 });
+    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 4 });
+    await seedResult(db, "check");
     expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 3 });
     expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 2 });
     const has = (extra: number) =>
