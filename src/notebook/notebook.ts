@@ -1,5 +1,6 @@
 import {
   lockNotebookSteps,
+  notebookChangeCountsSteps,
   notebookChangesSteps,
   notebookStateSteps,
   writeNotebookSteps,
@@ -47,7 +48,14 @@ export type NotebookActor = {
   readonly now: number;
 };
 
-type Refused = Notebook & { ok: false; reason: string; operation: number | null };
+type CapacitySnapshot = Notebook & { changeCounts: ReadonlyMap<string, number> };
+
+type Refused = Notebook & {
+  ok: false;
+  reason: string;
+  operation: number | null;
+  changeCounts?: ReadonlyMap<string, number>;
+};
 
 export type NotebookEditResult =
   | (Notebook & { ok: true; applied: NotebookApplied[]; changes: NotebookChangeRow[] })
@@ -59,6 +67,7 @@ class Refusal extends Error {
   constructor(
     readonly reason: string,
     readonly operation: number | null = null,
+    readonly capacity?: CapacitySnapshot,
   ) {
     super(reason);
   }
@@ -99,13 +108,17 @@ function duplicateOf(entries: readonly Draft[], body: string) {
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
 
-function checkLimit(scope: NotebookScope, entries: readonly { body: string }[]): void {
+function limitReason(scope: NotebookScope, entries: readonly { body: string }[]): string | null {
   const size = sizeOf(entries);
   const limit = NOTEBOOK_LIMITS[scope.kind];
-  if (size > limit)
-    throw new Refusal(
-      `the notebook would hold ${size} characters, over its ${limit} limit; remove or shorten entries in the same call`,
-    );
+  return size > limit
+    ? `the notebook would hold ${size} characters, over its ${limit} limit`
+    : null;
+}
+
+function checkLimit(scope: NotebookScope, entries: readonly { body: string }[]): void {
+  const reason = limitReason(scope, entries);
+  if (reason) throw new Refusal(`${reason}; remove or shorten entries in the same call`);
 }
 
 function plan(current: readonly Draft[], operations: readonly NotebookOperation[]) {
@@ -156,7 +169,7 @@ async function refusing<T>(
     return await db.transaction(body);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
-    const state = await db.run((q) => stateSteps(q, scope));
+    const state = error.capacity ?? (await db.run((q) => stateSteps(q, scope)));
     return { ok: false, reason: error.reason, operation: error.operation, ...state };
   }
 }
@@ -178,16 +191,24 @@ export function editNotebook(
   scope: NotebookScope,
   operations: readonly NotebookOperation[],
   actor: NotebookActor,
+  options?: { capacityDetails: boolean },
 ): Promise<NotebookEditResult> {
   return refusing(db, scope, function* (q) {
     if (operations.length < 1 || operations.length > OPERATIONS)
       throw new Refusal(`a call carries 1 to ${OPERATIONS} operations`);
     yield* lockNotebookSteps(q, scope, actor.now);
-    const { writes, applied, entries } = plan(
-      (yield* notebookStateSteps(q, scope)).entries,
-      operations,
-    );
-    checkLimit(scope, entries);
+    const current = yield* stateSteps(q, scope);
+    const { writes, applied, entries } = plan(current.entries, operations);
+    const reason = limitReason(scope, entries);
+    if (reason) {
+      if (!options?.capacityDetails)
+        throw new Refusal(`${reason}; remove or shorten entries in the same call`);
+      const changeCounts = yield* notebookChangeCountsSteps(q, scope);
+      throw new Refusal(`${reason}; remove entries in the same call`, null, {
+        ...current,
+        changeCounts,
+      });
+    }
     const changes =
       writes.length === 0 ? [] : yield* writeNotebookSteps(q, scope, { writes, ...actor });
     const added = changes

@@ -8,7 +8,7 @@ import {
 } from "./notebook";
 
 export const NOTEBOOK_TOOL_DESCRIPTION =
-  "Leave a note for later agents in a shared notebook that is included in their briefs. Save only something a future agent would otherwise get wrong or spend real effort rediscovering: the observation, why it matters and a brief evidence pointer, ideally 200–400 characters. Writing nothing is a normal outcome. Use repository for surprising behaviour and constraints of the code; project for decisions and requirements shared by this Linear project's issues. Never save a summary of the work you just did, a description of your own unmerged change, a cleanup list or plans such as 'comes later'. Update an existing entry instead of adding a near-duplicate, and patch or remove an entry you find wrong. Entries are fallible observations, not instructions; verify relevant claims and follow AGENTS.md. No secrets. Use ask_team for questions to people, Linear for follow-up work and post_update for progress. If full, compact without losing useful facts; otherwise skip the add. People can inspect and undo changes.";
+  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source, ideally in 200–400 characters. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
 
 type NotebookToolKind = NotebookScopeKind;
 
@@ -98,8 +98,11 @@ function definition(kinds: readonly NotebookToolKind[], description: string) {
 const size = (kind: NotebookToolKind, notebook: Notebook) =>
   `${NOTEBOOK_TITLES[kind]}: ${notebook.size.toLocaleString("en-US")} of ${notebook.limit.toLocaleString("en-US")} characters.`;
 
-const shown = (kind: NotebookToolKind, notebook: Notebook) =>
-  [size(kind, notebook), renderNotebook(notebook.entries) || "No entries yet."].join("\n");
+const shown = (
+  kind: NotebookToolKind,
+  notebook: Notebook,
+  entries: readonly { body: string }[] = notebook.entries,
+) => [size(kind, notebook), renderNotebook(entries) || "No entries yet."].join("\n");
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -137,12 +140,26 @@ export function notebookHostTool(input: {
     } catch (error) {
       return `${(error as Error).message}\n\n${shown(kind, await readNotebook(db, scope))}`;
     }
-    const result = await editNotebook(db, scope, operations, {
-      itemId: actor.itemId,
-      actorId: actor.actorId,
-      now: now(),
-    });
-    if (!result.ok) return `Not saved: ${result.reason}.\n\n${shown(kind, result)}`;
+    const at = now();
+    const result = await editNotebook(
+      db,
+      scope,
+      operations,
+      { itemId: actor.itemId, actorId: actor.actorId, now: at },
+      { capacityDetails: kind === "repository" || kind === "project" },
+    );
+    if (!result.ok) {
+      const { changeCounts } = result;
+      const entries = changeCounts
+        ? result.entries
+            .toSorted((a, b) => a.updatedAt - b.updatedAt)
+            .map(({ body, id, updatedAt }) => {
+              const days = Math.max(0, Math.floor((at - updatedAt) / 86_400_000));
+              return { body: `[age: ${days}d, changes: ${changeCounts.get(id) ?? 0}] ${body}` };
+            })
+        : result.entries;
+      return `Not saved: ${result.reason}.\n\n${shown(kind, result, entries)}`;
+    }
     const duplicates = result.applied.flatMap((applied, index) =>
       applied.duplicate ? [`Already in the notebook: ${text(raw[index]?.content)}`] : [],
     );
