@@ -10185,7 +10185,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         items,
         requestedAt,
       );
-      if (items.length === 0 && cancelReason === undefined)
+      if (items.length === 0)
         yield* enqueueOutboxOnceSteps(q, {
           target: "linear",
           op: "activity",
