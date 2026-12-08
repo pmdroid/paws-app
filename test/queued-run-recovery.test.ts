@@ -52,7 +52,7 @@ describePglite((open) => {
           now: 0,
         });
       });
-      const [old] = await db.run(listSchedulerAdmissionsSteps);
+      const old = await db.run(listSchedulerAdmissionsSteps);
       if (scenario === "runner work")
         await seed(db, (q) =>
           q.orm.insert(q.t.runnerWork).values({
@@ -110,7 +110,7 @@ describePglite((open) => {
       if (scenario === "runner setup") {
         expect(await db.run((q) => takeRunnerSetupResumeSteps(q, "item", run.id))).toBe(true);
       } else {
-        expect(await db.run(listSchedulerAdmissionsSteps)).toEqual([old]);
+        expect(await db.run(listSchedulerAdmissionsSteps)).toEqual(old);
       }
     } finally {
       await close();
