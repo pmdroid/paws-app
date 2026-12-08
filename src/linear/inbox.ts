@@ -5,7 +5,6 @@ import {
   inboxEventByDelivery,
   inboxEventByKey,
   commitInboxEvent,
-  incrementSyncCounter,
   markInboxEventFailed,
   markInboxEventHandled,
   newerDuplicatePrompt,
@@ -52,7 +51,6 @@ export type InboxStore = {
   ): Promise<void>;
   getCursor(name: string): Promise<number | null>;
   setCursor(name: string, cursorMs: number): Promise<void>;
-  countCursor(name: string): Promise<number>;
   clearCursor(name: string): Promise<void>;
   get(dedupeKey: string): Promise<AcceptedLinearEvent | null>;
   newerDuplicatePrompt(dedupeKey: string): Promise<string | null>;
@@ -118,7 +116,6 @@ export function createInboxStore(db: Db): InboxStore {
     markFailed: (dedupeKey, failure) => markInboxEventFailed(db, dedupeKey, failure),
     getCursor: (name) => syncCursor(db, name),
     setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
-    countCursor: (name) => incrementSyncCounter(db, name),
     clearCursor: (name) => clearSyncCursor(db, name),
     newerDuplicatePrompt: (dedupeKey) => newerDuplicatePrompt(db, dedupeKey),
     duplicateOf: (dedupeKey) => queuedDuplicateOf(db, dedupeKey),

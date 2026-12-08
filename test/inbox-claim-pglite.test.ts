@@ -3,8 +3,6 @@ import { eq } from "drizzle-orm";
 import {
   claimInboxEventSteps,
   claimNextInboxEventSteps,
-  clearSyncCursorSteps,
-  incrementSyncCounterSteps,
   releaseInboxClaimSteps,
   renewInboxClaimSteps,
   type Db,
@@ -87,14 +85,5 @@ describePglite((open) => {
       expect(await byKey("b", 150)).toBeNull();
       await db.run((q) => releaseInboxClaimSteps(q, "event", "a"));
       expect((await byKey("b", 150))?.lockedBy).toBe("b");
-    }));
-
-  test("a sync counter counts up from one and clears", async () =>
-    withDb(open, async (db) => {
-      const increment = () => db.run((q) => incrementSyncCounterSteps(q, "counter"));
-      expect(await increment()).toBe(1);
-      expect(await increment()).toBe(2);
-      await db.run((q) => clearSyncCursorSteps(q, "counter"));
-      expect(await increment()).toBe(1);
     }));
 });
