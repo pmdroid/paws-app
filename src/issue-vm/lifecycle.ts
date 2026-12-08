@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   deleteIssueVmOversizeSteps,
   errorText,
@@ -42,6 +43,7 @@ export const ISSUE_VM_RECONCILE_MS = 60_000;
 const ISSUE_VM_PRESENCE_EVERY_MS = 10 * 60_000;
 const MAX_STEPS = 6;
 const MAX_FAILURE = 500;
+const RELEASE_WAIT_MS = 4_000;
 
 export type IssueVmCall = { generation: number; signal: AbortSignal };
 
@@ -114,7 +116,7 @@ export type IssueVmLifecycleOptions = {
   deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
 };
 
-export type IssueVmLifecycle = { sweep(): Promise<void> };
+export type IssueVmLifecycle = { sweep(): Promise<void>; stop(): Promise<void> };
 
 const MISSED: Record<IssueVmOperation, string> = {
   create: "The VM was not created before its deadline",
@@ -129,6 +131,9 @@ const SETTLED: Record<IssueVmOperation, "awake" | "asleep"> = {
 };
 
 const TIMED_OUT = Symbol("timed out");
+const STOPPED = Symbol("stopped");
+export const issueVmStopFailure = (op: IssueVmOperation) => `Paws stopped during ${op}`;
+type Claim = { vm: IssueVm & { operation: IssueVmOperation }; claimed: Promise<boolean> };
 
 function nextOperation(vm: IssueVm): IssueVmOperation | null {
   if (vm.state === "creating") return "create";
@@ -149,6 +154,9 @@ export function createIssueVmLifecycle(
     ...options.deadlineMs,
   };
   const checkedAt = new Map<string, number>();
+  const shutdown = new AbortController();
+  const claims = new Set<Claim>();
+  let stopping: Promise<void> | undefined;
 
   function ignored(vm: IssueVm, op: string, reason: string) {
     journal(`issue_vm_result_ignored vm=${vm.id} op=${op} generation=${vm.generation} ${reason}`);
@@ -160,30 +168,28 @@ export function createIssueVmLifecycle(
     ms: number,
     run: (call: IssueVmCall) => Promise<T>,
   ) {
+    if (shutdown.signal.aborted) return STOPPED;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<typeof TIMED_OUT>((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        resolve(TIMED_OUT);
-      }, ms);
-    });
-    const running = run({ generation: vm.generation, signal: controller.signal });
+    const interrupted = Promise.withResolvers<typeof STOPPED | typeof TIMED_OUT>();
+    const interrupt = (result: typeof STOPPED | typeof TIMED_OUT) => {
+      interrupted.resolve(result);
+      controller.abort();
+    };
+    const abort = () => interrupt(STOPPED);
+    shutdown.signal.addEventListener("abort", abort);
+    const timer = setTimeout(() => interrupt(TIMED_OUT), ms);
     try {
-      const result = await Promise.race([running, expired]).catch(
-        (error: unknown): typeof TIMED_OUT => {
-          if (controller.signal.aborted) return TIMED_OUT;
-          throw error;
-        },
-      );
-      if (result === TIMED_OUT)
+      const running = run({ generation: vm.generation, signal: controller.signal });
+      const result = await Promise.race([running, interrupted.promise]);
+      if (result === TIMED_OUT || result === STOPPED)
         void running.then(
-          () => ignored(vm, op, "reason=late"),
+          () => ignored(vm, op, result === STOPPED ? "reason=stale" : "reason=late"),
           () => undefined,
         );
       return result;
     } finally {
       clearTimeout(timer);
+      shutdown.signal.removeEventListener("abort", abort);
     }
   }
 
@@ -191,10 +197,11 @@ export function createIssueVmLifecycle(
     vm: IssueVm,
     set: IssueVmMove,
     note: string,
-    oversize?: IssueVmTooLargeError,
+    { oversize, signal }: { oversize?: IssueVmTooLargeError; signal?: AbortSignal } = {},
   ) {
     const at = now();
     const moved = await store.transaction(function* (q) {
+      signal?.throwIfAborted();
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
@@ -211,8 +218,14 @@ export function createIssueVmLifecycle(
           });
         }
       }
-      if (vm.operation === "create" && set.state === "failed" && set.failure)
+      if (
+        vm.operation === "create" &&
+        set.state === "failed" &&
+        set.failure &&
+        set.failure !== issueVmStopFailure("create")
+      )
         yield* startupFailedSteps(q, { itemId: vm.itemId, message: set.failure, at });
+      signal?.throwIfAborted();
       return true;
     });
     if (moved) journal(`issue_vm_${set.state ?? vm.state} vm=${vm.id} item=${vm.itemId} ${note}`);
@@ -255,16 +268,24 @@ export function createIssueVmLifecycle(
   }
 
   async function perform(vm: IssueVm, driver: IssueVmDriver, op: IssueVmOperation) {
+    if (shutdown.signal.aborted) return;
     const deadlineAt = now() + limits[op];
-    if (!(await move(vm, { operation: op, deadlineAt }, `op=${op}`))) return;
     const begun = { ...vm, operation: op, deadlineAt, generation: vm.generation + 1 };
+    const claim = { vm: begun, claimed: move(vm, { operation: op, deadlineAt }, `op=${op}`) };
+    claims.add(claim);
+    let claimed = false;
     try {
+      claimed = await claim.claimed;
+      if (!claimed || shutdown.signal.aborted) return;
       const result = await bounded(begun, op, deadlineAt - now(), (call) =>
         driver[op](vm.id, call),
       );
+      if (shutdown.signal.aborted || result === STOPPED) return;
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
       else await settle(begun, op);
     } catch (error) {
+      if (!claimed) throw error;
+      if (shutdown.signal.aborted) return;
       if (op === "create" && error instanceof IssueVmTooLargeError) {
         await move(
           begun,
@@ -275,7 +296,7 @@ export function createIssueVmLifecycle(
             failure: error.message,
           },
           "reason=oversize",
-          error,
+          { oversize: error },
         );
         return;
       }
@@ -284,6 +305,25 @@ export function createIssueVmLifecycle(
           ? { state: "failed", operation: null, deadlineAt: null }
           : { state: "unknown" };
       await stopped(begun, set, errorText(error));
+    } finally {
+      claims.delete(claim);
+    }
+  }
+
+  async function release({ vm, claimed }: Claim) {
+    const signal = AbortSignal.timeout(RELEASE_WAIT_MS);
+    const failure = issueVmStopFailure(vm.operation);
+    try {
+      await Promise.race([
+        once(signal, "abort").then(() => signal.throwIfAborted()),
+        claimed.then((owned) => {
+          signal.throwIfAborted();
+          if (owned)
+            return move(vm, { state: "unknown", deadlineAt: now(), failure }, failure, { signal });
+        }),
+      ]);
+    } catch (error) {
+      journal(`issue_vm_release_failed vm=${vm.id} error=${JSON.stringify(errorText(error))}`);
     }
   }
 
@@ -291,17 +331,21 @@ export function createIssueVmLifecycle(
     const found = await bounded(vm, "reconcile", limits.reconcile, (call) =>
       driver.reconcile(vm.id, call),
     );
-    if (found === TIMED_OUT) return false;
+    if (found === TIMED_OUT || found === STOPPED) return false;
+    const released = vm.operation !== null && vm.failure === issueVmStopFailure(vm.operation);
     const overdue =
       found === "awake" &&
+      !released &&
       (vm.operation === "create" || vm.operation === "wake") &&
       now() > (vm.deadlineAt ?? 0);
     const set: IssueVmMove =
-      found === "missing"
-        ? { state: "failed", failure: "The provider no longer lists the VM" }
-        : overdue
-          ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
-          : { state: found, failure: null };
+      released && vm.operation === "create" && (vm.runnerId === null || found === "missing")
+        ? { state: "failed", failure: vm.failure }
+        : found === "missing"
+          ? { state: "failed", failure: "The provider no longer lists the VM" }
+          : overdue
+            ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
+            : { state: found, failure: null };
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
   }
 
@@ -316,6 +360,7 @@ export function createIssueVmLifecycle(
       const found = await bounded(vm, "present", limits.reconcile, (call) =>
         driver.present!(vm.id, call),
       );
+      if (found === STOPPED) return false;
       if (found === TIMED_OUT) throw new Error(`${vm.provider} did not answer in time`);
       if (found) return true;
     } catch (error) {
@@ -337,7 +382,7 @@ export function createIssueVmLifecycle(
 
   async function step(id: string) {
     const vm = await store.run((q) => issueVmByIdSteps(q, id));
-    if (vm === null || !LIVE.includes(vm.state)) return false;
+    if (shutdown.signal.aborted || vm === null || !LIVE.includes(vm.state)) return false;
     const driver = options.drivers[vm.provider];
     if (driver === undefined) throw new Error(`No issue VM driver for ${vm.provider}`);
     if (vm.state === "unknown") return reconcile(vm, driver);
@@ -369,9 +414,15 @@ export function createIssueVmLifecycle(
 
   return {
     async sweep() {
+      if (shutdown.signal.aborted) return;
       const ids = await store.run((q) => sweptIssueVmIdsSteps(q));
       for (const id of checkedAt.keys()) if (!ids.includes(id)) checkedAt.delete(id);
       await Promise.all(ids.map(advance));
+    },
+    stop() {
+      shutdown.abort();
+      stopping ??= Promise.allSettled(Array.from(claims, release)).then(() => undefined);
+      return stopping;
     },
   };
 }

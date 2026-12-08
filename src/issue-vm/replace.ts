@@ -14,7 +14,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
-import type { IssueVmDriver } from "./lifecycle";
+import { issueVmStopFailure, type IssueVmDriver } from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
 
 const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
@@ -45,7 +45,8 @@ export function createIssueVmReplacer(
         item === null ||
         ENDED_ITEM_STATES.includes(item.state) ||
         latest?.id !== failed.id ||
-        !(yield* issueVmWasAwakeSteps(q, failed.id))
+        (failed.failure !== issueVmStopFailure("create") &&
+          !(yield* issueVmWasAwakeSteps(q, failed.id)))
       )
         return { failed: failed.id, outcome: "not_needed" };
       const admission = yield* issueVmAdmissionSteps(q, { ...failed, at });
