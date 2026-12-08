@@ -44,7 +44,10 @@ export type GitHubGitReader = {
     main: string,
     head: string,
   ): Promise<{ ok: true; commit: string; both: string[] } | Failure>;
-  resolveCommit(repo: string, rev: string): Promise<string | null>;
+  resolveCommit(
+    repo: string,
+    rev: string,
+  ): Promise<{ sha: string } | { sha: null; outcome: string; repository?: string }>;
 };
 
 const NOT_LOADED = "not read from GitHub yet";
@@ -154,16 +157,23 @@ export function createGitHubGitReader(options: {
     },
     mainCommit: (repo) => mains.get(repo),
     async resolveCommit(repo, rev) {
-      if (!/^[0-9a-f]{40}$/i.test(rev)) return null;
+      if (!/^[0-9a-f]{40}$/i.test(rev)) return { sha: null, outcome: "not a commit id" };
       const target = await options.locate(repo);
-      if (!target) return null;
+      if (!target) return { sha: null, outcome: "no GitHub access" };
+      const repository = `${target.owner}/${target.repo}`;
       try {
         const body = await get(target, `/commits/${rev}`);
         const sha = typeof body.sha === "string" ? body.sha.toLowerCase() : null;
-        return sha === rev.toLowerCase() ? sha : null;
+        return sha === rev.toLowerCase()
+          ? { sha }
+          : { sha: null, outcome: "not found", repository };
       } catch (caught) {
         journalCaught(caught, "github.gitReader.resolveCommit", null);
-        return null;
+        const text = caught instanceof Error ? caught.message : "";
+        const status = /status (\d{3})/.exec(text)?.[1];
+        const outcome =
+          status === "404" || status === "422" ? "not found" : `error: ${status ?? "unreachable"}`;
+        return { sha: null, outcome, repository };
       }
     },
     async changedPaths(repo, base, head) {
