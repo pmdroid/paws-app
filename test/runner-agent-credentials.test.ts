@@ -18,7 +18,11 @@ import { accountHomeEnv } from "../src/acp";
 import { setJournalSink } from "../src/journal";
 import { Database } from "bun:sqlite";
 import { runnerSleepLeftovers } from "../src/runner-cli";
-import { heldCredentialsLeft, openRunnerDaemon } from "../src/runner-daemon";
+import {
+  heldCredentialsLeft,
+  openRunnerDaemon,
+  type RunnerDaemonOptions,
+} from "../src/runner-daemon";
 import {
   onTmpfs,
   openRunnerAccountHome,
@@ -35,6 +39,8 @@ import {
   sealForRunner,
   signRunnerCommand,
   signRunnerRetroCommand,
+  rotatingRunnerCredential,
+  type RunnerAgentCredentialFiles,
   type RunnerCommand,
   type RunnerRetroCommand,
 } from "../src/runner-protocol";
@@ -77,6 +83,10 @@ async function withRunner(
     store?: string;
   }) => Promise<void>,
   issueVm = false,
+  refresh?: {
+    provider: NonNullable<RunnerDaemonOptions["refreshAgentCredential"]>;
+    request(request: Request, certificate: string): Promise<Response | undefined>;
+  },
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-credentials-"));
   const memory = issueVm ? mkdtempSync("/dev/shm/paws-issue-vm-") : null;
@@ -175,6 +185,10 @@ async function withRunner(
           })),
         });
       if (path.endsWith("/ack")) return Response.json({ ok: true });
+      if (refresh && path.startsWith("/v1/agent-credentials/refresh")) {
+        const response = await refresh.request(request, certificate);
+        if (response) return response;
+      }
       if (path === "/v1/agent-credentials/current") {
         plane.pulls++;
         return Response.json({
@@ -202,6 +216,7 @@ async function withRunner(
     runnerApiUrl: `https://localhost:${listener.port}`,
     serverCa: server.cert,
     agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
+    refreshAgentCredential: refresh?.provider,
     accountBindings: () => [{ bindingId: account.bindingId, agent: "claude" }],
     ...(store ? { credentialStore: store, memorySignIns: () => onTmpfs(home) } : {}),
     now: () => Math.max(plane.now, Date.now()),
@@ -337,6 +352,73 @@ const retro = (id: string): RunnerRetroCommand => {
     prompt: { kind: "prompt", sha256: "b".repeat(64), ...input },
   };
 };
+
+test("the runner installs access-only credentials and refetches once after an uncertain rotation", async () => {
+  const calls: string[] = [];
+  const leaseId = "00000000-0000-4000-8000-000000000001";
+  const fresh = [{ ...stored[0]!, data: token("fresh") }, stored[1]!];
+  let granted = false;
+  await withRunner(
+    async ({ daemon, home, uploads, plane }) => {
+      const run = command("refresh-command", "login_check");
+      plane.commands = () => [run];
+      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      daemon.restoreCredentials(run.id);
+      const path = join(home, ".paws-accounts", account.bindingId, ".claude/.credentials.json");
+      expect(existsSync(path)).toBe(false);
+      await daemon.prepareCredentials(run.id);
+      expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth.refreshToken).toBeNull();
+      expect(calls).toEqual(["lease", "provider", "refetch"]);
+      daemon.returnCredentials(run.id, EXECUTION, null);
+      await sync(daemon);
+      expect(uploads).toEqual([]);
+      expect(existsSync(path)).toBe(false);
+    },
+    false,
+    {
+      async provider(agent, files) {
+        calls.push("provider");
+        expect(agent).toBe("claude");
+        expect(files).toEqual(stored);
+        throw new Error("Rotated by an earlier holder");
+      },
+      async request(request, certificate) {
+        const input = (await request.json()) as {
+          commandId: string;
+          accountId: string;
+          afterVersion?: number;
+        };
+        expect(input.accountId).toBe(account.accountId);
+        expect(input.commandId).toBe("refresh-command");
+        expect(new URL(request.url).pathname).toBe("/v1/agent-credentials/refresh");
+        const reply = (version: number, files: RunnerAgentCredentialFiles) => ({
+          version,
+          sealed: sealForRunner(
+            certificate,
+            JSON.stringify(files),
+            agentCredentialContext(input.commandId, input.accountId, version),
+          ),
+        });
+        if (!granted) {
+          granted = true;
+          calls.push("lease");
+          return Response.json({
+            state: "refresh",
+            leaseId,
+            expiresIn: 45_000,
+            ...reply(3, stored),
+          });
+        }
+        calls.push("refetch");
+        expect(input.afterVersion).toBe(3);
+        return Response.json({
+          state: "ready",
+          ...reply(4, rotatingRunnerCredential(fresh)!.accessFiles()),
+        });
+      },
+    },
+  );
+});
 
 test("a retro's sign-in stays through heartbeats until its command expires", async () => {
   await withRunner(async ({ daemon, home, plane }) => {

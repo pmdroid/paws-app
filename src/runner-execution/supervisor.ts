@@ -195,6 +195,7 @@ export function createDirectWorkerSupervisor(options: {
   /** Installs current skills into a home before its worker starts, and pins them for the run. */
   skills?: Pick<RunnerSkillInstaller, "prepareHome" | "hold" | "release">;
   restoreCredentials?: (commandId: string) => void;
+  prepareCredentials?: (commandId: string) => Promise<void>;
   launch?: (
     executionId: string,
     home: string,
@@ -495,7 +496,9 @@ export function createDirectWorkerSupervisor(options: {
           },
         );
         held.set(executionId, home);
-        options.restoreCredentials?.(readRunnerJob(options.spool, executionId).command.id);
+        const { command } = readRunnerJob(options.spool, executionId);
+        options.restoreCredentials?.(command.id);
+        await options.prepareCredentials?.(command.id);
       }
       if (asAgent && options.spool) {
         const { command } = readRunnerJob(options.spool, executionId);

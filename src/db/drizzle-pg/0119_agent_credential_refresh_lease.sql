@@ -1,0 +1,1 @@
+ALTER TABLE "agent_account_credential" ADD COLUMN "refresh_lease" jsonb;

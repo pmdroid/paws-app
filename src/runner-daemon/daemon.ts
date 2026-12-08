@@ -32,6 +32,10 @@ import {
   accessCredentialExpiry,
   RunnerAgentCredentialFilesSchema,
   RunnerAgentCredentialReceiptSchema,
+  RunnerCredentialRefreshReplySchema,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
+  rotatingRunnerCredential,
   agentCredentialContext,
   agentCredentialReturnContext,
   agentCredentialDigest,
@@ -198,6 +202,10 @@ export type RunnerDaemonOptions = {
   sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
   agentCredentials?: RunnerAgentCredentialStore;
+  refreshAgentCredential?: (
+    agent: "claude" | "codex",
+    files: RunnerAgentCredentialFiles,
+  ) => Promise<RunnerAgentCredentialFiles>;
   credentialStore?: string;
   memorySignIns?: () => boolean;
   log?: (line: string) => void;
@@ -505,7 +513,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           held = undefined;
         else written = previous;
       }
-      if (written.length) files.write(named.account, named.agent, written);
+      const rotating = options.refreshAgentCredential && rotatingRunnerCredential(written);
+      if (written.length) files.write(named.account, named.agent, rotating ? [] : written);
     } catch (error) {
       const logged = credentialFailures.get(bindingId);
       if (logged === undefined || now() - logged >= 3_600_000) {
@@ -561,14 +570,90 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!row?.files || !credentials) return;
     const account = { accountId: row.accountId, bindingId: row.bindingId };
     try {
-      credentials.write(
-        account,
-        row.agent as RunnerCodingAgent,
-        openHeld(row.bindingId, row.files),
-      );
+      const held = openHeld(row.bindingId, row.files);
+      if (options.refreshAgentCredential && rotatingRunnerCredential(held)) return;
+      credentials.write(account, row.agent as RunnerCodingAgent, held);
     } catch (error) {
       journalCaught(error, "daemon.restoreCredentials", null);
     }
+  }
+  async function prepareCredentials(commandId: string) {
+    const row = heldCredential(commandId);
+    const refresh = options.refreshAgentCredential;
+    const credentials = options.agentCredentials;
+    if (!row?.files || !credentials || !refresh) return;
+    if (!rotatingRunnerCredential(openHeld(row.bindingId, row.files))) return;
+    const { accountId, bindingId } = row;
+    const input = { accountId, commandId };
+    const request = async (afterVersion?: number) =>
+      RunnerCredentialRefreshReplySchema.parse(
+        await authenticated(
+          "/v1/agent-credentials/refresh",
+          "POST",
+          {
+            ...input,
+            afterVersion,
+          },
+          undefined,
+          5_000,
+        ),
+      );
+    const open = (reply: { version: number; sealed: string }) =>
+      credentialFiles(
+        openForRunner(
+          localKey(options.root),
+          reply.sealed,
+          agentCredentialContext(commandId, accountId, reply.version),
+        ),
+      );
+    const deadline = performance.now() + RUNNER_CREDENTIAL_REFRESH_MS + 5_000;
+    while (performance.now() < deadline) {
+      const requestedAt = performance.now();
+      let reply = await request();
+      if (reply.state === "wait") {
+        await Bun.sleep(250);
+        continue;
+      }
+      if (reply.state === "refresh") {
+        const version = reply.version;
+        try {
+          if (
+            reply.expiresIn - (performance.now() - requestedAt) <=
+            RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5_000
+          )
+            throw new Error("Agent sign-in refresh lease is too close to expiry.");
+          const leased = open(reply);
+          const oauth = rotatingRunnerCredential(leased);
+          if (!oauth || oauth.agent !== row.agent) throw new Error("Invalid leased agent sign-in.");
+          const files = await refresh(oauth.agent, leased);
+          const receipt = RunnerAgentCredentialReceiptSchema.parse(
+            await authenticated(
+              "/v1/agent-credentials/refresh-result",
+              "POST",
+              {
+                ...input,
+                leaseId: reply.leaseId,
+                files,
+              },
+              undefined,
+              5_000,
+            ),
+          );
+          if (receipt.result !== "written") throw new Error("Agent sign-in refresh was fenced.");
+        } catch {
+          journalCaught("Agent sign-in refresh failed.", "daemon.prepareCredentials.refresh", null);
+        }
+        reply = await request(version);
+      }
+      if (reply.state !== "ready")
+        throw new Error("Agent sign-in refresh failed. Retry or sign in again.");
+      const ready = open(reply);
+      if (rotatingRunnerCredential(ready))
+        throw new Error("A refresh token cannot be used for agent work.");
+      credentials.write({ accountId, bindingId }, row.agent as RunnerCodingAgent, ready, true);
+      return;
+    }
+    throw new Error("Timed out waiting for the agent sign-in refresh.");
   }
   function returnCredentials(commandId: string, executionId: string, written: Buffer | null) {
     const row = heldCredential(commandId);
@@ -598,9 +683,15 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       (JSON.parse(row.commands) as string[]).filter((id) => id !== commandId),
     );
     const where = eq(agentCredential.bindingId, row.bindingId);
-    if (row.files && accessCredentialExpiry(openHeld(row.bindingId, row.files)) !== null) {
-      q.update(agentCredential).set({ commands }).where(where).run();
-      return;
+    if (row.files) {
+      const held = openHeld(row.bindingId, row.files);
+      if (
+        (options.refreshAgentCredential && rotatingRunnerCredential(held)) ||
+        accessCredentialExpiry(held) !== null
+      ) {
+        q.update(agentCredential).set({ commands }).where(where).run();
+        return;
+      }
     }
     let files: RunnerAgentCredentialFiles;
     try {
@@ -673,7 +764,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             const row = q.select().from(agentCredential).where(where).get();
             if (!row) break;
             const held = row.files ? openHeld(bindingId, row.files) : [];
-            const expiry = accessCredentialExpiry(held);
+            const rotating = options.refreshAgentCredential && rotatingRunnerCredential(held);
+            const expiry = rotating ? null : accessCredentialExpiry(held);
+            if (rotating && (row.upload || row.latest)) {
+              q.update(agentCredential).set({ upload: null, latest: null }).where(where).run();
+              continue;
+            }
             if (expiry !== null) {
               const account = { accountId: row.accountId, bindingId };
               if (!(JSON.parse(row.commands) as string[]).some(waiting) && !files.busy(account)) {
@@ -945,6 +1041,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       options.agentCredentials !== undefined && Boolean(heldCredential(commandId)?.files),
     returnCredentials,
     restoreCredentials,
+    prepareCredentials,
     status,
     identityRetryIn,
     identityReplaced() {

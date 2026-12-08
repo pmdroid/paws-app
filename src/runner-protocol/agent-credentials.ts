@@ -84,6 +84,32 @@ export const RunnerAgentCredentialUploadSchema = z.object({
   files: RunnerAgentCredentialFilesSchema,
 });
 
+export const RunnerCredentialRefreshRequestSchema = z.strictObject({
+  accountId: RunnerAgentCredentialUploadSchema.shape.accountId,
+  commandId: z.string().min(1).max(128),
+  afterVersion: RunnerAgentCredentialSchema.shape.version.optional(),
+});
+
+export const RunnerCredentialRefreshReturnSchema = RunnerCredentialRefreshRequestSchema.omit({
+  afterVersion: true,
+}).extend({
+  leaseId: z.uuid(),
+  files: RunnerAgentCredentialFilesSchema,
+});
+
+export const RunnerCredentialRefreshReplySchema = z.discriminatedUnion("state", [
+  RunnerAgentCredentialSchema.required().extend({ state: z.literal("ready") }),
+  RunnerAgentCredentialSchema.required().extend({
+    state: z.literal("refresh"),
+    leaseId: z.uuid(),
+    expiresIn: z.number().int().positive(),
+  }),
+  z.strictObject({ state: z.literal("wait") }),
+]);
+
+export const RUNNER_CREDENTIAL_REFRESH_MS = 45_000;
+export const RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS = 30_000;
+
 export const RunnerAgentCredentialReceiptSchema = z.strictObject({
   result: z.enum(["written", "stale_version"]),
 });
@@ -92,7 +118,12 @@ export type RunnerAgentCredentialFiles = z.infer<typeof RunnerAgentCredentialFil
 export type RunnerAgentCredential = z.infer<typeof RunnerAgentCredentialSchema>;
 
 export type RunnerAgentCredentialStore = {
-  write(account: RunnerAccount, agent: RunnerCodingAgent, files: RunnerAgentCredentialFiles): void;
+  write(
+    account: RunnerAccount,
+    agent: RunnerCodingAgent,
+    files: RunnerAgentCredentialFiles,
+    replace?: boolean,
+  ): void;
   busy(account: RunnerAccount): boolean;
   readReturned?(account: RunnerAccount, executionId: string): Buffer | null;
   dropReturned?(account: RunnerAccount, executionId: string): void;
@@ -180,6 +211,59 @@ export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): numbe
   );
   if (!Number.isFinite(claims.exp)) throw new Error("Missing access token expiry");
   return claims.exp * 1000;
+}
+
+export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
+  if (files.some((file) => file.path === API_KEY_FILE || file.path === ".claude/paws-oauth.json"))
+    return null;
+  const file = files.find(
+    (entry) => entry.path === ".claude/.credentials.json" || entry.path === ".codex/auth.json",
+  );
+  if (!file) return null;
+  const auth = parseCredentialJson(Buffer.from(file.data, "base64").toString());
+  const claude = file.path === ".claude/.credentials.json";
+  const oauth = claude ? auth?.claudeAiOauth : auth?.tokens;
+  const refresh = claude ? oauth?.refreshToken : oauth?.refresh_token;
+  if (typeof refresh !== "string" || !refresh) return null;
+  const access = claude ? oauth.accessToken : oauth.access_token;
+  const claims = jwtTimes(access);
+  const expiresAt = claude ? time(oauth.expiresAt) : time(claims.exp, 1000);
+  const issuedAt =
+    time(claims.iat, 1000) ?? (claude ? expiresAt : time(Date.parse(auth.last_refresh)));
+  return {
+    agent: claude ? ("claude" as const) : ("codex" as const),
+    access: typeof access === "string" ? access : null,
+    refresh,
+    expiresAt,
+    issuedAt,
+    accessFiles: () =>
+      files.map((entry) => {
+        if (entry !== file) return entry;
+        if (claude) oauth.refreshToken = null;
+        else oauth.refresh_token = "";
+        return { ...entry, data: Buffer.from(JSON.stringify(auth)).toString("base64") };
+      }),
+  };
+}
+
+function time(value: unknown, scale = 1): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value * scale : null;
+}
+
+function parseCredentialJson(value: string) {
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function jwtTimes(value: unknown): { iat?: unknown; exp?: unknown } {
+  if (typeof value !== "string") return {};
+  const payload = value.split(".")[1];
+  if (!payload) return {};
+  return parseCredentialJson(Buffer.from(payload, "base64url").toString()) ?? {};
 }
 
 export const ClaudeOAuthTokenSchema = z.strictObject({
