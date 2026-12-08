@@ -7624,6 +7624,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         check.state !== "passed" && (check.state !== "skipped" || check.message === "setup failed"),
     );
     const only = remaining.length === 1 ? remaining[0] : undefined;
+    const runnerSetupMissing = (check: { kind: string; state: string }) =>
+      this.options.remoteExecution !== undefined &&
+      check.kind === "setup" &&
+      check.state === "missing";
     const decision = result?.decision;
     const unfinished =
       fromTurn &&
@@ -7633,6 +7637,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       result?.outcome !== "invalid" &&
       decision?.policy.digest &&
       only &&
+      !runnerSetupMissing(only) &&
       (only.state === "missing" ||
         (only.kind === "evidence" && only.state === "failed" && only.attempt === undefined))
         ? JSON.stringify([decision.base, decision.head, decision.policy.digest, only])
@@ -7766,7 +7771,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           )
           .map((check) => check.id) ?? [],
       retryBaseline,
-      summary,
+      summary: [
+        summary,
+        ...checks
+          .filter(runnerSetupMissing)
+          .map(
+            (check) =>
+              `Setup step ${check.id} has no record from the runner's checks: it did not run there, or its record did not reach Paws. Another agent turn can't fix that; retry Closeout once the runner has the current release.`,
+          ),
+      ].join("\n\n"),
     };
     // Only held rules failed: ask about them, whatever fix rounds are left; none is used.
     const rules =
