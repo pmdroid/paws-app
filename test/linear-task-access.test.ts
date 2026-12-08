@@ -296,6 +296,12 @@ test("verified ingress hydrates missing configured app user and rejects a mismat
   )!;
   expect(await f.gate.accept(event)).toBe(true);
   await expect(f.gate.accept({ ...event, issueId: "other" })).resolves.toBe(false);
+  const calls = f.access.calls.length;
+  const foreign = { ...event, payload: event.payload.replace('"client"', '"foreign"') };
+  await expect(f.gate.accept(foreign, undefined, "acknowledge")).rejects.toThrow(
+    "another installation",
+  );
+  expect(f.access.calls).toHaveLength(calls);
   expect(f.lifecycle.started).toEqual([]);
 });
 

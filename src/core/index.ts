@@ -63,6 +63,7 @@ export {
   DEFAULT_LEASE_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_POLL_MS,
+  LINEAR_INTAKE_RETRY_MS,
   retryBackoffMs,
 } from "./backoff";
 export {

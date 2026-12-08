@@ -26,6 +26,7 @@ import {
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
   JOB_KIND,
+  LINEAR_INTAKE_RETRY_MS,
   retryBackoffMs,
   TERMINAL_WORK_ITEM_STATES,
 } from "../core";
@@ -663,13 +664,20 @@ export function* retryOutboxSteps(
     Number.isSafeInteger(retryAfter) &&
     retryAfter >= 0 &&
     Number.isSafeInteger(now + retryAfter);
-  const delay = rateLimited
+  const acknowledgement =
+    row.target === "linear" &&
+    row.op === "activity" &&
+    (row.payload as { webhookAcknowledgement?: boolean } | null)?.webhookAcknowledgement === true;
+  let delay = rateLimited
     ? retryAfter
     : retryBackoffMs(
         row.attempts,
         options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
         options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
       );
+  if (acknowledgement && !rateLimited)
+    delay = LINEAR_INTAKE_RETRY_MS[Math.min(row.attempts, LINEAR_INTAKE_RETRY_MS.length) - 1]!;
+  const keepPending = rateLimited || acknowledgement;
   if (rateLimited && row.target === "linear") {
     yield* q.exec(
       q.orm
@@ -689,11 +697,11 @@ export function* retryOutboxSteps(
     q.orm
       .update(outbox)
       .set({
-        status: rateLimited
+        status: keepPending
           ? "pending"
           : sql`CASE WHEN ${outbox.attempts} >= ${outbox.maxAttempts} THEN 'dead' ELSE 'pending' END`,
-        ...(rateLimited ? { maxAttempts: sql`${outbox.maxAttempts} + 1` } : {}),
-        notBefore: rateLimited
+        ...(keepPending ? { maxAttempts: sql`${outbox.maxAttempts} + 1` } : {}),
+        notBefore: keepPending
           ? now + delay
           : sql`CASE WHEN ${outbox.attempts} < ${outbox.maxAttempts} THEN ${now + delay} ELSE ${outbox.notBefore} END`,
         lockedBy: null,

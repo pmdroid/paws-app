@@ -1,3 +1,4 @@
+import { LINEAR_INTAKE_RETRY_MS } from "../core";
 import { randomUUID } from "node:crypto";
 import { idleBackstopMs, listenForNotify, type Db } from "../db";
 import { linearCommentOf } from "./comments";
@@ -29,7 +30,7 @@ export function wakeIntakeOnInsert(store: Db, queue: IntakeQueue): () => Promise
   return listenForNotify(store, "paws_inbox_ready", wake, "linear.intake", wake);
 }
 
-export const INTAKE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const;
+export const INTAKE_RETRY_MS = LINEAR_INTAKE_RETRY_MS;
 
 /** Wait before retrying an event that has failed `attempts` times. */
 export function intakeRetryMs(attempts: number): number {
