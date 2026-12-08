@@ -22,6 +22,7 @@ import type { AgentCloseoutEvent } from "../src/db";
 import { reusableRulecheck, withRulecheck } from "../src/loop/incomplete-report";
 import { turnPasses } from "../src/loop/turn-passes";
 import * as probes from "../src/closeout-spec/run/probe";
+import { runRulecheck } from "../src/closeout-spec/run/rulecheck";
 import { ulid } from "../src/core";
 import { RunnerJobSchema } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -143,6 +144,42 @@ function commitChange(git: (...args: string[]) => string, repo: string) {
   git("commit", "-m", "change");
   return [git("rev-parse", "origin/main"), git("rev-parse", "HEAD")] as const;
 }
+
+test("Rulecheck skips the base before spawning and runs once the head changes", async () => {
+  const { root, repo, git, bin } = setup("base-rule");
+  const base = git("rev-parse", "HEAD");
+  const system = bin("system", "0.2.1", 1, FINDINGS);
+  const marker = join(root, "spawned");
+  const executable = join(system, "rulecheck");
+  const script = readFileSync(executable, "utf8").replace(
+    "#!/bin/sh\n",
+    `#!/bin/sh\ntouch "${marker}"\n`,
+  );
+  writeFileSync(executable, script);
+  const basePath = [system, dirname(Bun.which("git")!), "/bin"].join(delimiter);
+  expect(await runRulecheck({ repo, head: base, base, env: { PATH: basePath } })).toBeUndefined();
+  expect(existsSync(marker)).toBe(false);
+
+  const checks = createCloseoutSession(repo, {
+    policy: async () => workspacePolicyFiles(repo),
+    builtinRulecheck: true,
+    basePath,
+  });
+  expect(JSON.parse(await checks.report()).rulecheck).toBeUndefined();
+  const finished = JSON.parse(await checks.runRemaining("enforce"));
+  expect(finished.rulecheck).toBeUndefined();
+  expect(finished.pending).toEqual([]);
+  expect(finished.blocked).toBeNull();
+
+  const agent = agentSession(repo, system, root);
+  expect(await agent.listed()).not.toContain("rulecheck");
+  expect(await agent.session.run("rulecheck")).toBe("Head is the base; nothing to check");
+  expect(existsSync(marker)).toBe(false);
+  commitChange(git, repo);
+  expect(await agent.listed()).toContain("rulecheck");
+  expect(JSON.parse(await checks.report()).rulecheck?.outcome).toBe("findings");
+  expect(existsSync(marker)).toBe(true);
+});
 
 test.each([
   { mode: "enforce", exit: 0, outcome: "clean" },
@@ -323,7 +360,8 @@ test("exit 1 gives the parsed findings; the base's rules and baseline are used",
 });
 
 test("exit 2 is unjudged with the stderr tail", async () => {
-  const { bin, report } = setup("base-rule");
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
   const system = bin("system", "0.2.1", 2);
   const path = join(system, "rulecheck");
   const script = readFileSync(path, "utf8");
@@ -345,7 +383,8 @@ test("exit 2 is unjudged with the stderr tail", async () => {
 });
 
 test("the checkout's mise bin path comes before the system PATH", async () => {
-  const { bin, report } = setup("base-rule");
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
   const system = bin("system", "0.1.0");
   expect((await report({ system })).rulecheck.version).toBe("0.1.0");
   const mise = bin("mise", "0.2.1");
@@ -353,7 +392,8 @@ test("the checkout's mise bin path comes before the system PATH", async () => {
 });
 
 test("the runner's bundled Rulecheck runs when the checkout pins none", async () => {
-  const { bin, report } = setup("base-rule");
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
   const bundled = bin("bundled", "0.2.2");
   expect((await report({ bundled })).rulecheck.version).toBe("0.2.2");
   const mise = bin("mise", "0.2.1");
@@ -361,7 +401,8 @@ test("the runner's bundled Rulecheck runs when the checkout pins none", async ()
 });
 
 test("no Rulecheck anywhere says it isn't installed", async () => {
-  const { report } = setup("base-rule");
+  const { git, repo, report } = setup("base-rule");
+  commitChange(git, repo);
   const result = await report({});
   expect(result.rulecheck.outcome).toBe("unjudged");
   expect(result.rulecheck.reason).toBe(
@@ -371,10 +412,11 @@ test("no Rulecheck anywhere says it isn't installed", async () => {
 });
 
 test("the final report includes Rulecheck even without a policy", async () => {
-  const { bin, report, git } = setup("base-rule");
+  const { bin, report, git, repo } = setup("base-rule");
   git("rm", ".agents/closeout.yaml");
   git("commit", "-m", "remove policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
+  commitChange(git, repo);
   const result = await report({ system: bin("system", "0.2.1") });
   expect(result.required).toEqual([]);
   expect(result.rulecheck.outcome).toBe("clean");
