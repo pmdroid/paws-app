@@ -25,6 +25,7 @@ export {
   loggedSessionProbe,
   missingResultReason,
   readSessionCloseout,
+  readTaskSessionCloseout,
   sessionCloseoutAccepted,
   sessionCloseoutPath,
   sessionCloseoutResult,

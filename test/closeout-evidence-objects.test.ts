@@ -10,6 +10,11 @@ import {
   uploadLocalCloseoutEvidence,
 } from "../src/evidence";
 import { publishingCloseoutProgress } from "../src/loop";
+import {
+  readTaskSessionCloseout,
+  sessionCloseoutPath,
+  writeSessionCloseout,
+} from "../src/closeout";
 import { createFakeRunFileObjects, withSealedRunFileObjects } from "../src/run-files";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
@@ -413,4 +418,21 @@ test("a strict restore fails when a file can't be restored; a lenient one carrie
   await expect(hydrateCloseoutEvidence(db, storageB, [ITEM], { strict: true })).rejects.toThrow();
   const storageC = { ...storageB, root: join(tempHome(), "closeout", "evidence") };
   expect(await hydrateCloseoutEvidence(db, storageC, [ITEM])).toBe(1);
+});
+
+test("a runner turn's Closeout report survives a restart that wipes the Paws home", async () => {
+  const { db, homeA, homeB, storageA, storageB } = await setup();
+  const report = JSON.stringify({ steps: [{ id: "install", outcome: "passed" }] });
+  writeSessionCloseout(sessionCloseoutPath(homeA, ITEM), HEAD, report);
+  await publishCloseoutEvidence(db, storageA, ITEM);
+  expect(readTaskSessionCloseout(homeB, ITEM)).toBeUndefined();
+  await hydrateCloseoutEvidence(db, storageB, [ITEM], { strict: true });
+  expect(readTaskSessionCloseout(homeB, ITEM)).toMatchObject({ head: HEAD, report });
+});
+
+test("a session report saved before the move is still read from its old place", async () => {
+  const home = tempHome();
+  const report = JSON.stringify({ steps: [] });
+  writeSessionCloseout(join(home, "runs", ITEM, "closeout-session.json"), HEAD, report);
+  expect(readTaskSessionCloseout(home, ITEM)).toMatchObject({ head: HEAD, report });
 });
