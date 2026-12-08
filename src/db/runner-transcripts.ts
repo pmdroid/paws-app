@@ -42,6 +42,11 @@ export type NewRunnerTranscript = {
   executionId: string;
 };
 
+export function* listRunnerTranscriptsSteps(q: Q, runId: string) {
+  const { runnerTranscript: t } = q.t;
+  return yield* q.all(q.orm.select().from(t).where(eq(t.runId, runId)).orderBy(asc(t.generation)));
+}
+
 export function* insertRunnerTranscriptSteps(q: Q, row: NewRunnerTranscript) {
   yield* q.exec(q.orm.insert(q.t.runnerTranscript).values(row));
 }

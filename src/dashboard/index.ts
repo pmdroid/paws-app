@@ -1,5 +1,5 @@
 export { handleStatusRequest, fakeStatusProvider, dashboardResources } from "./src/server/handler";
-export type { StatusProvider } from "./src/server/handler";
+export type { StatusProvider, StatusServerOptions } from "./src/server/handler";
 export { createLiveStatusProvider } from "./src/live/provider";
 export type { LiveStatusOptions } from "./src/live/provider";
 export { itemReviews } from "./src/live/reviews";

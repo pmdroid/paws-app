@@ -93,7 +93,7 @@ export function createRunFileChunks(options: {
 
   return {
     objectKey,
-    chunks,
+    readOpen: chunks,
     /**
      * Stores one chunk. `state` reads (or creates) the kind's row and refuses a writer it does not
      * accept; it runs before the object is written and again in the transaction that records it.
