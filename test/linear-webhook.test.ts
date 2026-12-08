@@ -6,6 +6,7 @@ import {
   handleLinearWebhook,
   isPawsStop,
   sessionCreatedKey,
+  type InboxStore,
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
 import { migratedHome } from "./helpers";
@@ -14,36 +15,40 @@ import { tempStore } from "./pglite";
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
-  test("rejects a bad signature and a stale timestamp before writing a row", async () => {
-    const { db, close } = await tempStore();
-    const store = createInboxStore(db);
+  test.each([
+    ["missing_signature", ""],
+    ["missing_secret", undefined],
+    ["bad_signature", "x"],
+    ["bad_signature", "ff".repeat(32)],
+    ["stale_timestamp", undefined],
+    ["missing_timestamp", undefined],
+  ] as const)("rejects %s without calling the inbox store", async (reason, signature) => {
     const now = 1_700_000_000_000;
-    const body = JSON.stringify({
-      webhookTimestamp: now,
-      type: "AgentSessionEvent",
-      action: "created",
+    const calls: PropertyKey[] = [];
+    const store = new Proxy({} as InboxStore, {
+      get: (_, method) => async () => {
+        calls.push(method);
+        return { inserted: true, handled: false };
+      },
     });
-    const stale = await handleLinearWebhook(signedRequest(body, SECRET, "del-1"), SECRET, {
-      store,
-      now: () => now + TIMESTAMP_WINDOW_MS + 1,
-    });
-    expect(stale.status).toBe(401);
-    expect(await stale.json()).toEqual({ ok: false, reason: "stale_timestamp" });
-
-    const forged = await handleLinearWebhook(
-      signedRequest(body, SECRET, "del-1", "ff".repeat(32)),
-      SECRET,
-      { store, now: () => now },
+    const at = reason === "stale_timestamp" ? now - TIMESTAMP_WINDOW_MS - 1 : now;
+    const body =
+      reason === "missing_timestamp"
+        ? JSON.stringify({ type: "AgentSessionEvent", action: "created" })
+        : agentBody(at, "ses_1", "iss_1");
+    const request = signedRequest(body, SECRET, "del-1", signature);
+    if (reason === "missing_timestamp") request.headers.set("linear-timestamp", String(now));
+    const response = await handleLinearWebhook(
+      request,
+      reason === "missing_secret" ? null : SECRET,
+      {
+        store,
+        now: () => now,
+      },
     );
-    expect(forged.status).toBe(401);
-    expect(await store.listUnhandled()).toHaveLength(0);
-    const unsigned = await handleLinearWebhook(signedRequest(body, SECRET, "del-1", ""), SECRET, {
-      store,
-      now: () => now,
-    });
-    expect(unsigned.status).toBe(401);
-    expect(await unsigned.json()).toEqual({ ok: false, reason: "missing_signature" });
-    await close();
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ ok: false, reason });
+    expect(calls).toEqual([]);
   });
 
   test("commits a delivery before acknowledging and does not wait on the follow-up", async () => {
