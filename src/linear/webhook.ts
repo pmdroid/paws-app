@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   activityKey,
@@ -14,6 +14,8 @@ import { flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import { isRecord, readNumber, readString } from "./read";
+
+const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
 
@@ -114,7 +116,7 @@ export async function handleLinearWebhook(
     await noteFailure(deps?.store);
     return reject("bad_signature");
   }
-  const bytes = await readWebhookBody(request, 1024 * 1024);
+  const bytes = await readBody(request, 1024 * 1024);
   if (bytes instanceof Response) return bytes;
   const verified = checkLinearHmac({ signature, secret, rawBody: bytes });
   if (!verified.ok) {
