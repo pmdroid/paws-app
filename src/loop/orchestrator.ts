@@ -12421,6 +12421,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.loadProjectOverview(itemId, context.signal);
       await operation();
       if (!(await context.isCurrent())) throw context.signal.reason;
+      if (this.shuttingDown && (await this.stillQueued(itemId))) throw new PawsShutdown();
     } finally {
       if (this.jobContexts.get(itemId) === context) {
         this.jobContexts.delete(itemId);
@@ -12428,6 +12429,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.releaseTurnWaiters(itemId);
       }
     }
+  }
+
+  private async stillQueued(itemId: string): Promise<boolean> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    return item?.state === "queued" && !item.cancelRequested;
   }
 
   private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
