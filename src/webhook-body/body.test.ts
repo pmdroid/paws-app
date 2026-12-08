@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readWebhookBody } from ".";
+import { createBodyReader, readWebhookBody } from ".";
 
 function pendingBody(signal?: AbortSignal) {
   let cancelled = false;
@@ -64,3 +64,76 @@ test("malformed declared lengths are rejected without consuming input", async ()
     expect(body.cancelled()).toBe(true);
   }
 });
+
+function streamedBody(signal?: AbortSignal) {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const { promise: buffered, resolve } = Promise.withResolvers<void>();
+  let cancelled = false;
+  const request = new Request("https://paws.example", {
+    method: "POST",
+    signal,
+    body: new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          stream = controller;
+          stream.enqueue(Buffer.from("abc"));
+        },
+        pull() {
+          resolve();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+  });
+  return { request, stream, buffered, cancelled: () => cancelled };
+}
+
+test("the byte budget counts concurrent reads and releases bytes when they end", async () => {
+  const read = createBodyReader({ slots: 2, maxBufferedBytes: 6 });
+  const first = streamedBody();
+  const second = streamedBody();
+  const pending = read(first.request, 10);
+  try {
+    await first.buffered;
+    const overflow = read(second.request, 10);
+    await second.buffered;
+    second.stream.enqueue(Buffer.from("d"));
+    const response = (await overflow) as Response;
+    expect(response.status).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe("Webhook intake is busy. Retry shortly.");
+    expect(second.cancelled()).toBe(true);
+    expect(await read(new Request(first.request.url, { method: "POST", body: "abc" }), 10)).toEqual(
+      Buffer.from("abc"),
+    );
+  } finally {
+    first.stream.close();
+    await pending;
+  }
+  expect(
+    await read(new Request(first.request.url, { method: "POST", body: "abcdef" }), 10),
+  ).toEqual(Buffer.from("abcdef"));
+});
+
+test.each(["deadline", "abort", "size", "read error"] as const)(
+  "the body reader releases its slot and bytes after %s",
+  async (exit) => {
+    const read = createBodyReader({ slots: 1, maxBufferedBytes: 6 });
+    const caller = new AbortController();
+    const body = streamedBody(caller.signal);
+    const result = read(body.request, 6, exit === "deadline" ? 10 : undefined);
+    await body.buffered;
+    if (exit === "abort") caller.abort();
+    if (exit === "size") body.stream.enqueue(Buffer.from("defg"));
+    if (exit === "read error") body.stream.error(new Error("read failed"));
+    const response = (await result) as Response;
+    expect(response.status).toBe({ deadline: 408, abort: 408, size: 413, "read error": 400 }[exit]);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(
+      await read(new Request(body.request.url, { method: "POST", body: "abcdef" }), 6),
+    ).toEqual(Buffer.from("abcdef"));
+  },
+);

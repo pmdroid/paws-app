@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
+
+const readBody = createBodyReader({ slots: 16 });
 
 export type SlackRevocation = {
   teamId: string;
@@ -68,7 +70,7 @@ export async function handleSlackWebhook(
     Math.abs(now / 1000 - Number(timestamp)) > 300
   )
     return new Response("Unauthorized.", { status: 401 });
-  const raw = await readWebhookBody(request, 1024 * 1024);
+  const raw = await readBody(request, 1024 * 1024);
   if (raw instanceof Response) return raw;
   const expected = `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:`).update(raw).digest("hex")}`;
   if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))

@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
+
+const readBody = createBodyReader({ slots: 16, maxBufferedBytes: 64 * 1024 * 1024 });
 
 export type SignatureCheck =
   | { ok: true }
@@ -43,7 +45,7 @@ export async function handleGitHubWebhook(
   }
   if (!/^sha256=[a-f0-9]{64}$/.test(signature))
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
-  const body = await readWebhookBody(request, 25 * 1024 * 1024);
+  const body = await readBody(request, 25 * 1024 * 1024);
   if (body instanceof Response) return body;
   if (!secrets.some((key) => checkGitHubSignature({ signature, secret: key, body }).ok))
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
