@@ -628,11 +628,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             await authenticated(
               "/v1/agent-credentials/refresh-result",
               "POST",
-              {
-                ...input,
-                leaseId: reply.leaseId,
-                files,
-              },
+              { ...input, leaseId: reply.leaseId, files },
               undefined,
               5_000,
             ),
@@ -738,15 +734,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const running = new Set(live.map(({ runId, generation }) => `${runId}:${generation}`));
     const waiting = (id: string) => {
       const retro = q
-        .select()
+        .select({ delivered: pendingRetroCommand.delivered, expiresAt: commandReceipt.expiresAt })
         .from(pendingRetroCommand)
+        .innerJoin(commandReceipt, eq(commandReceipt.id, pendingRetroCommand.id))
         .where(eq(pendingRetroCommand.id, id))
         .get();
-      if (retro)
-        return (
-          retro.delivered === 0 &&
-          RunnerRetroCommandSchema.parse(JSON.parse(retro.payload)).expiresAt > now()
-        );
+      if (retro) return retro.delivered === 0 && retro.expiresAt > now();
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
@@ -1677,11 +1670,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     pendingRetroCommands,
     async acknowledgeRetroCommand(id: string) {
       const command = retroCommand(id);
+      const started = now();
       const receipt = z
         .strictObject({ expiresAt: z.number().int().nonnegative() })
         .parse(await authenticated(retroPath(command.id, "ack"), "POST", {}));
       if (receipt.expiresAt !== command.expiresAt)
         throw new Error("Runner retro acknowledgement differs from the admitted command.");
+      q.update(commandReceipt)
+        .set({ expiresAt: started + command.executionLimit.activeMinutes * 60_000 })
+        .where(eq(commandReceipt.id, id))
+        .run();
       return receipt;
     },
     async retroInput(

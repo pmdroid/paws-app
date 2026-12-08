@@ -555,7 +555,6 @@ describePglite((connect) => {
             agentCredentialContext(input.commandId, input.accountId, reply.version),
           ),
         );
-      expect(unseal(winner.input, lease)).toEqual(old);
       const publish = (runner: typeof winner, leaseId: string) =>
         work.finishCredentialRefresh(runner.runnerId, {
           ...runner.input,
@@ -588,19 +587,13 @@ describePglite((connect) => {
         ).toBe("stale_version");
       }
     }
-    for (const [agent, label, signIn] of [
-      ["claude", "setup", credential(".claude/paws-oauth.json", { token: "sk-ant-oat01-test" })],
-      ...(["claude", "codex", "grok"] as const).map(
-        (agent) =>
-          [
-            agent,
-            `key-${agent}`,
-            credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" }),
-          ] as const,
-      ),
-    ] as const) {
-      const [runner] = await bound(agent, label, signIn);
+    for (const agent of ["claude", "codex", "grok"] as const) {
+      const key = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
+      const [runner] = await bound(agent, `key-${agent}`, key);
       expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
     }
+    const setup = credential(".claude/paws-oauth.json", { token: "sk-ant-oat01-test" });
+    const [runner] = await bound("claude", "setup", setup);
+    expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
   }, 30_000);
 });

@@ -874,11 +874,7 @@ export function createRunnerWork(options: {
           version: stored.version,
           expiresAt: at + RUNNER_CREDENTIAL_REFRESH_MS,
         });
-        return {
-          state: "refresh" as const,
-          leaseId,
-          ...reply(files),
-        };
+        return { state: "refresh" as const, leaseId, ...reply(files) };
       });
     },
     finishCredentialRefresh(

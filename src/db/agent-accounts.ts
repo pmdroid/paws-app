@@ -33,7 +33,7 @@ import {
   type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db } from "./db";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { ulid } from "../core";
@@ -1144,7 +1144,7 @@ export function* activeAccountRunnerWorkSteps(
                     isNull(retro.releasedAt),
                     isNull(retro.resultAt),
                     isNull(retro.cancelRequestedAt),
-                    gt(retro.expiresAt, now),
+                    sql`coalesce(${retro.acknowledgedAt} + ${jsonField(retro.command, "executionLimit", "activeMinutes")}::bigint * 60000, ${retro.expiresAt}) > ${now}`,
                   ),
             ),
           ),

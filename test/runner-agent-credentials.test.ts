@@ -184,6 +184,8 @@ async function withRunner(
             },
           })),
         });
+      if (path.startsWith("/v1/retro-commands/") && path.endsWith("/ack"))
+        return Response.json({ expiresAt: plane.retros()[0]!.expiresAt });
       if (path.endsWith("/ack")) return Response.json({ ok: true });
       if (refresh && path === "/v1/agent-credentials/refresh")
         return refresh.request(request, certificate);
@@ -365,20 +367,20 @@ test("the runner installs access-only credentials and refetches once after an un
     stored[1]!,
   ];
   const started = Date.now();
-  const fresh = access("fresh", started + 65_000);
+  const fresh = access("fresh", started + 125_000);
   const renewed = access("renewed", started + 3_600_000);
-  let granted = false;
   await withRunner(
     async ({ daemon, home, uploads, plane }) => {
-      const run = command("refresh-command", "login_check");
-      plane.commands = () => [run];
-      expect((await daemon.pollCommands()).rejected).toEqual([]);
+      const run = retro("refresh-command");
+      plane.retros = () => [run];
+      expect((await daemon.pollRetroCommands()).rejected).toEqual([]);
+      await daemon.acknowledgeRetroCommand(run.id);
       const path = join(home, ".paws-accounts", account.bindingId, ".claude/.credentials.json");
       expect(existsSync(path)).toBe(false);
       await daemon.prepareCredentials(run.id);
       expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth.refreshToken).toBeNull();
       expect(calls).toEqual(["lease", "provider", "refetch"]);
-      plane.now = started + 10_000;
+      plane.now = started + 70_000;
       await sync(daemon);
       expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth).toMatchObject({
         accessToken: "renewed",
@@ -397,21 +399,16 @@ test("the runner installs access-only credentials and refetches once after an un
         throw new Error("Rotated by an earlier holder");
       },
       async request(request, certificate) {
-        const input = (await request.json()) as {
-          commandId: string;
-          accountId: string;
-          afterVersion?: number;
-        };
+        const { commandId, accountId, afterVersion } = await request.json();
         const reply = (version: number, files: RunnerAgentCredentialFiles) => ({
           version,
           sealed: sealForRunner(
             certificate,
             JSON.stringify(files),
-            agentCredentialContext(input.commandId, input.accountId, version),
+            agentCredentialContext(commandId, accountId, version),
           ),
         });
-        if (!granted) {
-          granted = true;
+        if (!calls.length) {
           calls.push("lease");
           return Response.json({
             state: "refresh",
@@ -419,9 +416,9 @@ test("the runner installs access-only credentials and refetches once after an un
             ...reply(3, stored),
           });
         }
-        const renewing = input.afterVersion === undefined;
+        const renewing = afterVersion === undefined;
         calls.push(renewing ? "renew" : "refetch");
-        if (!renewing) expect(input.afterVersion).toBe(3);
+        if (!renewing) expect(afterVersion).toBe(3);
         return Response.json({
           state: "ready",
           ...reply(
