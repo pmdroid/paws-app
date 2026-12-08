@@ -213,7 +213,12 @@ export function* resolveRunnerAccountSteps(
         input.model &&
         !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model, !!routed))
       )
-        return { reason: modelUnofferedReason(input.agent, input.model), code: "model" };
+        return {
+          reason: (yield* runnerModelCatalogSteps(q, runner.id, input.agent))
+            ? modelUnofferedReason(input.agent, input.model)
+            : `${input.agent} models are not probed yet on this runner`,
+          code: "model",
+        };
       return {
         account: { accountId: binding.accountId, bindingId: binding.id, named: true },
         low: readiness.low,
