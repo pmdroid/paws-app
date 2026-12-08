@@ -1,5 +1,6 @@
 import {
   insertRunnerTranscriptSteps,
+  listRunnerTranscriptsSteps,
   runnerTranscriptSteps,
   sealRunnerTranscriptSteps,
   setRunnerTranscriptUriSteps,
@@ -61,6 +62,11 @@ export function createRunnerTranscripts(options: {
   }
   function file(runId: string, generation: number, row: RunnerTranscriptRow) {
     return { runId, generation, prefix: transcriptPrefix(row) };
+  }
+  function readSealed(runId: string, generation: number, row: RunnerTranscriptRow) {
+    if (row.sealedSize === null || !row.sha256)
+      throw new Error("Runner transcript is not complete");
+    return files.read(file(runId, generation, row), row.sealedSize, row.sha256);
   }
   function* rowForSteps(
     q: Q,
@@ -130,15 +136,26 @@ export function createRunnerTranscripts(options: {
       });
     },
     read,
+    async readAccepted(runId: string) {
+      const rows = await store.run((q) => listRunnerTranscriptsSteps(q, runId));
+      const parts: Uint8Array[] = [];
+      for (const row of rows) {
+        const source =
+          row.sealedSize === null
+            ? files.readOpen(file(runId, row.generation, row))
+            : readSealed(runId, row.generation, row);
+        for await (const part of source) parts.push(part);
+      }
+      return Buffer.concat(parts);
+    },
     async download(runId: string, generation: number, executionId?: string) {
-      const row = await store.run((q) => runnerTranscriptSteps(q, runId, generation));
+      const row = await read(runId, generation);
       if (!row?.uri || row.sealedSize === null || !row.sha256)
         throw new Error("Runner transcript is not complete");
       if (executionId && row.executionId !== executionId)
         throw new Error("Runner transcript execution changed");
       const parts: Uint8Array[] = [];
-      for await (const part of files.read(file(runId, generation, row), row.sealedSize, row.sha256))
-        parts.push(part);
+      for await (const part of readSealed(runId, generation, row)) parts.push(part);
       return Buffer.concat(parts);
     },
   };

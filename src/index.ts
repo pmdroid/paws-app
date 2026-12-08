@@ -1978,6 +1978,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       statusEnv: envSource,
       closeoutHome: paths.home,
+      readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>

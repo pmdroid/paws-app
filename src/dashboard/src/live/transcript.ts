@@ -5,26 +5,18 @@ import type { StatusActivity, TranscriptEntry } from "../contract";
 import { redactCloseoutText } from "../server/artifact";
 
 export function* fullAgentTranscript(
-  home: string | undefined,
-  runId: string,
+  sources: readonly (Buffer | undefined)[],
   fallbackAt: string,
   env: NodeJS.ProcessEnv,
 ): Generator<TranscriptEntry> {
-  if (!home || !/^[A-Za-z0-9_-]+$/.test(runId)) return;
   const sessions = { started: 0 };
-  yield* readFile(home, `${runId}-classify`, fallbackAt, env, sessions);
-  yield* readFile(home, runId, fallbackAt, env, sessions);
+  for (const bytes of sources) if (bytes) yield* parseTranscript(bytes, fallbackAt, env, sessions);
 }
 
 const SESSION_STARTS = ["Starting on ", "Starting a new session", "Continuing the agent's session"];
 
-function* readFile(
-  home: string,
-  runId: string,
-  fallbackAt: string,
-  env: NodeJS.ProcessEnv,
-  sessions: { started: number },
-): Generator<TranscriptEntry> {
+export function readLocalAgentTranscript(home: string | undefined, runId: string) {
+  if (!home || !/^[A-Za-z0-9_-]+$/.test(runId)) return;
   let fd: number | undefined;
   try {
     const root = realpathSync(join(home, "runs"));
@@ -38,7 +30,23 @@ function* readFile(
     if (!info.isFile() || info.size > 16_777_216) return;
     const bytes = Buffer.alloc(info.size);
     const size = readSync(fd, bytes, 0, bytes.length, 0);
-    const lines = bytes.subarray(0, size).toString("utf8").split("\n");
+    return bytes.subarray(0, size);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      journalCaught(error, "transcript.readLocalAgentTranscript", null);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function* parseTranscript(
+  bytes: Buffer,
+  fallbackAt: string,
+  env: NodeJS.ProcessEnv,
+  sessions: { started: number },
+): Generator<TranscriptEntry> {
+  try {
+    const lines = bytes.toString("utf8").split("\n");
     let pending: TranscriptEntry | undefined;
     let message = false;
     const terminal = new Map<
@@ -155,10 +163,7 @@ function* readFile(
         text: redactTranscriptText(`${output.title}\n${output.text}`, env),
       };
   } catch (caughtError2) {
-    journalCaught(caughtError2, "transcript.readFile.realpathSync", null);
-    return;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
+    journalCaught(caughtError2, "transcript.parseTranscript", null);
   }
 }
 

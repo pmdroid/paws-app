@@ -73,6 +73,7 @@ import {
   type ReadLinearArtifact,
   type LiveStatusOptions,
   type StartLinearSession,
+  type StatusServerOptions,
 } from "../dashboard";
 import {
   isEvidenceFilePath,
@@ -304,6 +305,7 @@ export type ServerOptions = {
   instanceId?: string;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -470,6 +472,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(notebookChannels ? { notebookChannels } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
+          readAgentTranscript: options.readAgentTranscript,
           ...(evidenceRoot ? { evidenceRoot } : {}),
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
@@ -551,6 +554,7 @@ type Secrets = {
   installations?: InstallationRepositoryCache;
   notebookChannels?: NotebookChannelAccess;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -1395,6 +1399,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(secrets.store
       ? {
           store: secrets.store,
+          readAgentTranscript: secrets.readAgentTranscript,
           ...(secrets.linearUsage ? { linearUsage: secrets.linearUsage } : {}),
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),

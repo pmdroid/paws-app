@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { beginImplementRun, insertQueuedItem } from "../../../db";
 import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
-import { fullAgentTranscript } from "./transcript";
+import { fullAgentTranscript as parseTranscript, readLocalAgentTranscript } from "./transcript";
 import { render } from "../client/render";
 import { handleStatusRequest } from "../server/handler";
 import { setJournalSink } from "../journal";
@@ -21,6 +21,14 @@ import { tempStore } from "../../../../test/pglite";
 
 function tempHome() {
   return mkdtempSync(join(tmpdir(), "paws-transcript-"));
+}
+
+function fullAgentTranscript(home: string, runId: string, at: string, env: NodeJS.ProcessEnv) {
+  return parseTranscript(
+    [readLocalAgentTranscript(home, `${runId}-classify`), readLocalAgentTranscript(home, runId)],
+    at,
+    env,
+  );
 }
 
 function message(text: string) {
