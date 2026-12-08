@@ -14397,9 +14397,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     allowed?: AgentSettings["allowed"],
   ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
-    if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
-      return { profiles: requested, requestedModels: undefined };
-    const catalogs = (yield* modelCatalogs(q, itemId)) ?? [];
+    const catalogs = (modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
     for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
@@ -14565,7 +14563,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async storedProfiles(runId: string): Promise<AgentProfiles> {
     const saved = await this.readProfileSnapshot(runId);
-    if (saved) return saved.profiles;
+    if (saved) return this.withReviewerModels(runId, saved);
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
     const run = this.options.modelCatalogs
       ? await this.store.run((q) => getRunSteps(q, runId))
@@ -14582,6 +14580,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
     });
     return kept?.profiles ?? selection.profiles;
+  }
+
+  private async withReviewerModels(runId: string, saved: ProfileSnapshot): Promise<AgentProfiles> {
+    const roles = (["reviewer", "reviewerFallback"] as const).filter(
+      (role) => saved.profiles[role] && saved.profiles[role].model === null,
+    );
+    if (!roles.length) return saved.profiles;
+    const { modelCatalogs } = this.options;
+    const catalogs = await this.store.run(function* (q) {
+      const itemId = (yield* getRunSteps(q, runId))?.itemId;
+      return (itemId && modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
+    });
+    const profiles = { ...saved.profiles };
+    for (const role of roles) profiles[role] = resolveProfileModel(profiles[role]!, catalogs, role);
+    if (Bun.deepEquals(profiles, saved.profiles)) return saved.profiles;
+    await this.saveProfileSnapshot(runId, { ...saved, profiles });
+    return profiles;
   }
 
   private async saveCandidate(runId: string, candidate: AgentIdentity): Promise<void> {
@@ -15914,6 +15929,7 @@ type ProfileLabels = Partial<Record<ProfileRole, string>>;
 type ProfileModelCatalog = {
   agent: AgentModelCatalog["agent"];
   models: readonly { id: string }[];
+  defaultModel?: string | null;
 };
 
 type ProfileSelection = {
@@ -15928,7 +15944,11 @@ function resolveProfileModel(
   snapshot?: ProfileSelection | null,
   allowed?: AgentSettings["allowed"],
 ): AgentProfile {
-  if (profile.model === null) return profile;
+  if (profile.model === null) {
+    if (role !== "reviewer" && role !== "reviewerFallback") return profile;
+    const model = defaultModel(profile.agent, catalogs);
+    return model ? { ...profile, model } : profile;
+  }
   const saved = snapshot?.profiles[role];
   if (
     saved?.agent === profile.agent &&
@@ -15939,6 +15959,21 @@ function resolveProfileModel(
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
   const eligible = ids?.filter((model) => workspaceProfileAllowed({ ...profile, model }, allowed));
   return eligible ? { ...profile, model: resolveModelFamily(profile.model, eligible) } : profile;
+}
+
+function defaultModel(
+  agent: AgentProfile["agent"],
+  catalogs: readonly ProfileModelCatalog[],
+): string | null {
+  if (agent !== "claude" && agent !== "codex") return null;
+  const catalog = catalogs.find((entry) => entry.agent === agent);
+  const concrete = (id: string | null | undefined) =>
+    id && !["default", "auto"].includes(id) ? id : null;
+  return (
+    concrete(catalog?.defaultModel) ??
+    catalog?.models.map(({ id }) => concrete(id)).find(Boolean) ??
+    null
+  );
 }
 
 function profileDescription(profile: AgentProfile): string {
