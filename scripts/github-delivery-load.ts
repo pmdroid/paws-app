@@ -253,12 +253,12 @@ async function runStep(
     fetch(request) {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
       const store = new Proxy(db, {
-        get(target, key, receiver) {
-          if (key !== "run" && key !== "transaction") return Reflect.get(target, key, receiver);
+        get(original, key, receiver) {
+          if (key !== "run" && key !== "transaction") return Reflect.get(original, key, receiver);
           return <T>(body: (q: Q) => Steps<T>) => {
             signal.throwIfAborted();
             calls[key]++;
-            return target[key]((q) => {
+            return original[key]((q) => {
               signal.throwIfAborted();
               return body(q);
             });
