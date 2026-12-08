@@ -848,15 +848,10 @@ async function verifyCostsSettings() {
     const prices = "/api/settings/runner-prices";
     const s3 = "/api/settings/cost-export";
     const runner = { runnerId: "r1", name: "Build runner", monthlyUsd: 99 };
-    const settings = {
-      endpoint: "https://s3.example.test",
-      region: "us-east-1",
-      bucket: "paws-exports",
-      prefix: "paws/costs",
-      accessKeyId: "paws-export",
-      enabled: true,
-      hasSecretAccessKey: true,
-    };
+    let storageKind: "local" | "s3" = "s3";
+    await page.route("**/api/settings/storage", (route) =>
+      route.fulfill({ json: { kind: storageKind } }),
+    );
     let csrfToken: string | null = null;
     const expectWrite = (route: Route, method: string) => {
       expect(route.request().method()).toBe(method);
@@ -870,12 +865,10 @@ async function verifyCostsSettings() {
       expect(expectWrite(route, "PUT")).toEqual(saved);
       return route.fulfill({ json: saved });
     });
-    let replacement: object = {};
     await page.route(`**${s3}`, (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: settings });
-      const { hasSecretAccessKey, ...publicFields } = settings;
-      expect(expectWrite(route, "PUT")).toEqual({ ...publicFields, ...replacement });
-      return route.fulfill({ json: { ...publicFields, hasSecretAccessKey } });
+      if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true } });
+      expect(expectWrite(route, "PUT")).toEqual({ enabled: false });
+      return route.fulfill({ json: { enabled: false } });
     });
     const from = "2026-10-01";
     const to = "2026-10-14";
@@ -927,15 +920,16 @@ async function verifyCostsSettings() {
     await expect(savePrice).toBeEnabled();
 
     const save = page.getByRole("button", { name: "Save export settings" });
-    await expect(page.getByText("Set", { exact: true })).toBeVisible();
-    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    const form = page.getByRole("form", { name: "Daily export settings" });
+    await expect(form.locator("input")).toHaveCount(1);
+    const toggle = form.getByRole("switch", { name: "Enabled" });
+    const storageLink = form.getByRole("link", { name: "Settings › Storage" });
+    await expect(storageLink.locator("..")).toHaveText(
+      "Exports go to paws/costs/ in the storage bucket set in Settings › Storage.",
+    );
+    await toggle.uncheck();
     await save.click();
     await expect(page.getByText("Export settings saved.")).toBeVisible();
-    await page.getByRole("button", { name: "Replace", exact: true }).click();
-    replacement = { secretAccessKey: "fake-replacement" };
-    await page.getByLabel("Secret access key", { exact: true }).fill("fake-replacement");
-    await save.click();
-    await expect(page.getByText("Set", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Check connection" }).click();
     await expect(page.getByRole("alert")).toHaveText("S3 denied the connection check.");
 
@@ -951,7 +945,18 @@ async function verifyCostsSettings() {
     await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
     await page.getByRole("tab", { name: "Settings" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await page.screenshot({ path: join(out, `costs-settings-${width}.png`), fullPage: true });
+    await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
+    storageKind = "local";
+    await page.unroute(`**${s3}/check`);
+    await page.goto(`${f.origin}/dashboard/costs`);
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await expect(toggle).toBeDisabled();
+    await expect(form.getByRole("alert")).toHaveText(
+      "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
+    );
+    await page.screenshot({ path: join(out, `costs-settings-local-${width}.png`) });
+    await storageLink.click();
+    await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
     await page.context().close();
   }
   expect(errors).toEqual([]);
