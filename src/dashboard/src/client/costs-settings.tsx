@@ -35,15 +35,7 @@ const priceDraft = (price?: ModelPrice) =>
     const micros = price?.[key];
     return micros == null ? "" : String(micros / MICROS_PER_USD);
   });
-type ExportSettings = {
-  endpoint?: string;
-  region: string;
-  bucket?: string;
-  prefix: string;
-  accessKeyId?: string;
-  hasSecretAccessKey: boolean;
-  enabled: boolean;
-};
+type ExportSettings = { enabled: boolean };
 type ExportRun = {
   id: string;
   trigger: "schedule" | "manual";
@@ -54,14 +46,6 @@ type ExportRun = {
   files: number;
   error: string | null;
 };
-
-const fields = [
-  ["endpoint", "Endpoint"],
-  ["region", "Region"],
-  ["bucket", "Bucket"],
-  ["prefix", "Prefix"],
-  ["accessKeyId", "Access key ID"],
-] as const;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -149,6 +133,11 @@ const loadExport = (signal: AbortSignal) =>
   Promise.all([
     request<ExportSettings>(EXPORT, { signal }),
     request<{ runs: ExportRun[] }>(RUNS, { signal }),
+    request<{ kind: "local" | "s3" }>("/api/settings/storage", { signal }).then(async ({ kind }) =>
+      kind === "local"
+        ? request(CHECK, { ...write("POST"), signal }).then(() => null, failure)
+        : null,
+    ),
   ]);
 
 function RunnerPriceForm({ runner }: { runner: RunnerPrice }) {
@@ -353,13 +342,14 @@ function ExportRuns({ runs }: { runs: ExportRun[] }) {
 function ExportControls({
   initialSettings,
   initialRuns,
+  storageMessage,
 }: {
   initialSettings: ExportSettings;
   initialRuns: ExportRun[];
+  storageMessage: Message | null;
 }) {
   const [saved, setSaved] = useState(initialSettings);
   const [runs, setRuns] = useState(initialRuns);
-  const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState<"save" | "check" | "run" | null>(null);
   const [settingsMessage, setSettingsMessage] = useState<Message | null>(null);
   const [runMessage, setRunMessage] = useState<Message | null>(null);
@@ -368,27 +358,14 @@ function ExportControls({
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(form);
-    const secretAccessKey = String(values.get("secretAccessKey") ?? "").trim();
-    const settings = Object.fromEntries(
-      fields.flatMap(([key]) => {
-        const value = String(values.get(key)).trim();
-        return value || key === "prefix" ? [[key, value]] : [];
-      }),
-    );
     setBusy("save");
     setSettingsMessage(null);
     try {
       const updated = await request<ExportSettings>(
         EXPORT,
-        write("PUT", {
-          ...settings,
-          enabled: values.has("enabled"),
-          ...(secretAccessKey ? { secretAccessKey } : {}),
-        }),
+        write("PUT", { enabled: values.has("enabled") }),
       );
       setSaved(updated);
-      form.reset();
-      setReplace(false);
       setSettingsMessage({ text: "Export settings saved." });
     } catch (cause) {
       setSettingsMessage(failure(cause));
@@ -436,45 +413,11 @@ function ExportControls({
   return (
     <>
       <form
-        aria-label="S3 settings"
+        aria-label="Daily export settings"
         onSubmit={(event) => void save(event).catch((cause) => setSettingsMessage(failure(cause)))}
       >
-        <fieldset disabled={busy !== null}>
-          {fields.map(([key, label]) => (
-            <SettingsRow key={key} label={label} controlId={`export-${key}`}>
-              <Input
-                id={`export-${key}`}
-                name={key}
-                type={key === "endpoint" ? "url" : "text"}
-                placeholder={key === "endpoint" ? "Default AWS endpoint" : undefined}
-                defaultValue={saved[key] ?? ""}
-                autoComplete="off"
-                required={key === "region" || (key !== "prefix" && Boolean(saved[key]))}
-              />
-            </SettingsRow>
-          ))}
-          <SettingsRow
-            label="Secret access key"
-            controlId={saved.hasSecretAccessKey && !replace ? undefined : "export-secret"}
-            hint="Supply a new secret when changing the endpoint, bucket, or access key ID."
-          >
-            {saved.hasSecretAccessKey && !replace ? (
-              <div className="flex items-center gap-2">
-                <span>Set</span>
-                <Button type="button" variant="neutral" size="sm" onClick={() => setReplace(true)}>
-                  Replace
-                </Button>
-              </div>
-            ) : (
-              <Input
-                id="export-secret"
-                name="secretAccessKey"
-                type="password"
-                autoComplete="new-password"
-              />
-            )}
-          </SettingsRow>
-          <SettingsRow label="Daily export">
+        <fieldset disabled={busy !== null || storageMessage !== null}>
+          <SettingsRow label="Daily export" hint="Runs at 01:00 UTC.">
             <SettingsChoice
               kind="toggle"
               label="Enabled"
@@ -496,11 +439,16 @@ function ExportControls({
               {busy === "check" ? "Checking…" : "Check connection"}
             </Button>
           </div>
-          <p id="export-check-hint" className="ds-hint">
-            Check connection and Export now use the saved S3 settings.
-          </p>
           <Feedback message={settingsMessage} />
         </fieldset>
+        <p id="export-check-hint" className="ds-hint">
+          Exports go to <code>paws/costs/</code> in the storage bucket set in{" "}
+          <a className="text-[var(--accent)] underline" href="/dashboard/workspace/storage">
+            Settings › Storage
+          </a>
+          .
+        </p>
+        <Feedback message={storageMessage} />
       </form>
       <form
         aria-label="Export now"
@@ -538,7 +486,11 @@ function ExportToS3() {
     <section aria-label="Export to S3" className="mt-4 min-w-0">
       <SettingsSection>Export to S3</SettingsSection>
       {data ? (
-        <ExportControls initialSettings={data[0]} initialRuns={data[1].runs} />
+        <ExportControls
+          initialSettings={data[0]}
+          initialRuns={data[1].runs}
+          storageMessage={data[2]}
+        />
       ) : (
         <ResourceFeedback message={message} retry={retry} />
       )}
