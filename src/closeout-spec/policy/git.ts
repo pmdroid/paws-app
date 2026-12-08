@@ -19,6 +19,8 @@ export type GitFailure = { ok: false; stderr: string };
  * `fetchOriginMain` is the fetch of `refs/heads/main` from `origin`.
  * `lsRemoteOriginMain` is the second answer from `git ls-remote origin refs/heads/main`.
  */
+export type CommitLookup = { sha: string } | { sha: null; outcome: string; repository?: string };
+
 export type GitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | GitFailure>;
   lsRemoteOriginMain(repo: string): Promise<{ ok: true; stdout: string } | GitFailure>;
@@ -30,7 +32,7 @@ export type GitReader = {
   readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | GitFailure>;
   fill?(repo: string): Promise<boolean>;
   mainCommit?(repo: string): string | undefined;
-  resolveCommit?(repo: string, rev: string): Promise<string | null>;
+  resolveCommit?(repo: string, rev: string): Promise<CommitLookup>;
   changedPaths?(
     repo: string,
     base: string,

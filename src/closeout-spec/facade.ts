@@ -10,7 +10,7 @@ import { journalCaught } from "../journal";
  */
 
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
@@ -1007,6 +1007,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     policy: loaded.policy,
     base: resolved.base,
     head: resolved.head,
+    resolved: { base: resolved.base, head: resolved.head },
     candidate,
     evidence,
     evidenceDir,
@@ -1487,14 +1488,62 @@ function needsPaths(policy: ResolvedPolicy, gate: Gate): boolean {
   );
 }
 
+export const COMMIT_LOOKUP_UNREACHABLE = "GitHub could not be reached; retry Closeout.";
+
+type RevLookup =
+  | { sha: string }
+  | { sha: null; local: string; github: string; repository?: string };
+
+async function lookupRev(
+  repo: string,
+  rev: string,
+  env: Record<string, string>,
+): Promise<RevLookup> {
+  const local = await resolveCommit(repo, rev, env);
+  if (local !== null) return { sha: local };
+  const remote = await gitReader.resolveCommit?.(repo, rev);
+  if (remote?.sha) return { sha: remote.sha };
+  const missed = remote?.sha === null ? remote : undefined;
+  return {
+    sha: null,
+    local: existsSync(repo) ? "not found" : "no mirror",
+    github: missed ? missed.outcome : "not used",
+    ...(missed?.repository ? { repository: missed.repository } : {}),
+  };
+}
+
 async function resolveRev(
   repo: string,
   rev: string,
   env: Record<string, string>,
 ): Promise<string | null> {
-  return (
-    (await resolveCommit(repo, rev, env)) ?? (await gitReader.resolveCommit?.(repo, rev)) ?? null
-  );
+  return (await lookupRev(repo, rev, env)).sha;
+}
+
+function unresolvedMessage(
+  misses: { side: "base" | "head"; rev: string; lookup: Exclude<RevLookup, { sha: string }> }[],
+): string {
+  const sides = misses.map(({ side }) => side).join(" and ");
+  const commits = misses.map(({ rev }) => `${rev.slice(0, 12)}…`).join(" and ");
+  const repository =
+    misses.find(({ lookup }) => lookup.repository)?.lookup.repository ?? "the repository";
+  const looked = misses
+    .map(
+      ({ side, lookup }) =>
+        `${misses.length > 1 ? `${side}: ` : ""}local git (${lookup.local}), GitHub (${lookup.github})`,
+    )
+    .join("; ");
+  const outcomes = misses.map(({ lookup }) => lookup.github);
+  const cause = outcomes.some((outcome) => outcome.startsWith("error"))
+    ? COMMIT_LOOKUP_UNREACHABLE
+    : outcomes.includes("not found")
+      ? "The agent's commit may not be pushed, or the branch was force-pushed."
+      : "Paws has no GitHub access for this repository.";
+  return [
+    `Closeout could not find the ${sides} commit ${commits} in ${repository}.`,
+    `Paws looked in: ${looked}.`,
+    cause,
+  ].join("\n");
 }
 
 async function resolvePair(
@@ -1506,17 +1555,21 @@ async function resolvePair(
   | { ok: true; base: string; head: string }
   | { ok: false; base: string; head: string; message: string }
 > {
-  const base = await resolveRev(repo, baseRev, env);
-  const head = await resolveRev(repo, headRev, env);
-  if (base === null || head === null) {
+  const base = await lookupRev(repo, baseRev, env);
+  const head = await lookupRev(repo, headRev, env);
+  if (base.sha === null || head.sha === null) {
+    const misses = [
+      ...(base.sha === null ? [{ side: "base" as const, rev: baseRev, lookup: base }] : []),
+      ...(head.sha === null ? [{ side: "head" as const, rev: headRev, lookup: head }] : []),
+    ];
     return {
       ok: false,
-      base: base ?? "",
-      head: head ?? "",
-      message: "base or head does not resolve to a commit",
+      base: base.sha ?? "",
+      head: head.sha ?? "",
+      message: unresolvedMessage(misses),
     };
   }
-  return { ok: true, base, head };
+  return { ok: true, base: base.sha, head: head.sha };
 }
 
 async function loadOrigin(

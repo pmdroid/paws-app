@@ -10,7 +10,9 @@ import { repositoryAtPath, itemPathId } from "../src/loop";
 import { githubBlobCache, bindWorkItemRepository, getWorkItem, insertQueuedItem } from "../src/db";
 import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
+  COMMIT_LOOKUP_UNREACHABLE,
   decision,
+  run,
   reviewRequirements,
   createGitReader,
   mergeResultPolicyError,
@@ -22,6 +24,7 @@ import {
   useGitReader,
 } from "../src/closeout-spec/facade";
 import { filled, loadCommitPolicy, loadPolicy } from "../src/closeout-spec/policy/load";
+import { ensureCandidateCommits, mirrorPath } from "../src/acp";
 
 const temps: string[] = [];
 afterAll(() => {
@@ -467,10 +470,20 @@ test("production reader locates inspection checkouts by their stored item bindin
 test("the GitHub reader resolves commits that exist and no others", async () => {
   const { head, client } = fixture();
   const git = apiReader(client);
-  expect(await git.resolveCommit(MIRROR, head)).toBe(head);
-  expect(await git.resolveCommit(MIRROR, "f".repeat(40))).toBeNull();
-  expect(await git.resolveCommit(MIRROR, "main")).toBeNull();
-  expect(await git.resolveCommit("/elsewhere.git", head)).toBeNull();
+  expect(await git.resolveCommit(MIRROR, head)).toEqual({ sha: head });
+  expect(await git.resolveCommit(MIRROR, "f".repeat(40))).toEqual({
+    sha: null,
+    outcome: "not found",
+    repository: "acme/app",
+  });
+  expect(await git.resolveCommit(MIRROR, "main")).toEqual({
+    sha: null,
+    outcome: "not a commit id",
+  });
+  expect(await git.resolveCommit("/elsewhere.git", head)).toEqual({
+    sha: null,
+    outcome: "no GitHub access",
+  });
 });
 
 test("with no local mirror, a decision keeps the commits Paws asked about", async () => {
@@ -487,6 +500,131 @@ test("with no local mirror, a decision keeps the commits Paws asked about", asyn
     expect(judged.base).toBe(head);
     expect(judged.head).toBe(head);
     expect(judged.message ?? "").not.toContain("does not resolve to a commit");
+  } finally {
+    useGitReader(null);
+  }
+});
+
+test("with no local mirror, Closeout's run resolves base and head once, through GitHub", async () => {
+  const { work, client, home } = fixture();
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", work, ...args], { stdio: "pipe" })
+      .toString()
+      .trim();
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
+  git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qam", "change");
+  const head = git("rev-parse", "HEAD");
+  useGitReader(apiReader(client));
+  try {
+    const judged = await run({
+      repo: MIRROR,
+      base,
+      head,
+      gate: "beforePR",
+      candidate: { session: "impl", model: "claude", provider: "anthropic" },
+      evidenceDir: join(home, "evidence"),
+      pawsHome: home,
+    });
+    expect(judged.message ?? "").not.toContain("does not resolve to a commit");
+  } finally {
+    useGitReader(null);
+  }
+});
+
+test("a wiped Paws home gets the candidate's base and head back from the remote", async () => {
+  const { work, home } = fixture();
+  const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
+  const origin = join(work, "..", "origin.git");
+  git("-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const base = git("-C", work, "rev-parse", "HEAD");
+  writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
+  git(
+    "-C",
+    work,
+    "-c",
+    "user.name=Acme",
+    "-c",
+    "user.email=acme@example.com",
+    "commit",
+    "-qam",
+    "c",
+  );
+  git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/work");
+  const head = git("-C", work, "rev-parse", "HEAD");
+  const fetches: string[][] = [];
+  const restore = () =>
+    ensureCandidateCommits({
+      remoteUrl: origin,
+      owner: "acme",
+      repo: "app",
+      pawsRoot: home,
+      commits: [base, head],
+      networkGit: async (args) => {
+        fetches.push(args);
+        return git(...args);
+      },
+    });
+  const path = await restore();
+  expect(path).toBe(mirrorPath(home, "acme", "app"));
+  expect(git("--git-dir", path, "rev-parse", `${head}^{commit}`)).toBe(head);
+  expect(git("--git-dir", path, "diff", "--name-only", base, head)).toBe("src/app.ts");
+  await restore();
+  expect(fetches).toHaveLength(1);
+});
+
+async function missingHead(status: number) {
+  const { head, client, home } = fixture();
+  const missing = "e".repeat(40);
+  const failing: GitHubClient = {
+    async request(input) {
+      if (input.path.endsWith(`/commits/${missing}`)) return { status, body: { message: "x" } };
+      return client.request(input);
+    },
+  };
+  useGitReader(apiReader(failing));
+  try {
+    return (
+      await run({
+        repo: MIRROR,
+        base: head,
+        head: missing,
+        gate: "beforePR",
+        candidate: { session: "impl", model: "claude", provider: "anthropic" },
+        evidenceDir: join(home, "evidence"),
+        pawsHome: home,
+      })
+    ).message;
+  } finally {
+    useGitReader(null);
+  }
+}
+
+test("a head commit GitHub doesn't have is named with where Paws looked", async () => {
+  const message = await missingHead(404);
+  expect(message).toContain("could not find the head commit eeeeeeeeeeee… in acme/app");
+  expect(message).toContain("local git (no mirror), GitHub (not found)");
+  expect(message).toContain("may not be pushed, or the branch was force-pushed");
+});
+
+test("a GitHub error while looking up the head asks for a retry", async () => {
+  const message = await missingHead(502);
+  expect(message).toContain("GitHub (error: 502)");
+  expect(message).toContain(COMMIT_LOOKUP_UNREACHABLE);
+});
+
+test("with a local checkout, Closeout never asks GitHub for the commit", async () => {
+  const { work, head, client, calls, home } = fixture();
+  useGitReader(apiReader(client));
+  try {
+    await decision({
+      repo: work,
+      base: head,
+      head,
+      gate: "beforePR",
+      evidenceDir: join(home, "evidence"),
+    });
+    expect(calls.filter((path) => path.includes("/commits/"))).toEqual([]);
   } finally {
     useGitReader(null);
   }

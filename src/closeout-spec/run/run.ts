@@ -121,6 +121,7 @@ export type CloseoutRunInput = {
   policy: ResolvedPolicy;
   base: string;
   head: string;
+  resolved?: { base: string; head: string };
   candidate: CandidateIdentity;
   evidence: EvidenceStore;
   /** Records, logs, and the retry lock live here. */
@@ -170,8 +171,8 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
 
   const env = scrubCommandEnv(input.env);
   const gate = input.gate ?? "beforePR";
-  const base = await resolveRev(input.repo, input.base, env);
-  const head = await resolveRev(input.repo, input.head, env);
+  const base = input.resolved?.base ?? (await resolveRev(input.repo, input.base, env));
+  const head = input.resolved?.head ?? (await resolveRev(input.repo, input.head, env));
   if (base === null || head === null) {
     return { blocked: "base or head does not resolve to a commit", dispositions: [] };
   }

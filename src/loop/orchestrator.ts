@@ -207,6 +207,7 @@ import {
   runAgent,
   createWorktree,
   ensureBareMirror,
+  ensureCandidateCommits,
   ensureCandidateRef,
   removeCandidateRef,
   restoreCandidateRef,
@@ -6186,6 +6187,24 @@ export class Orchestrator {
     return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
   }
 
+  private async restoreCandidateCommits(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    commits: readonly string[],
+  ): Promise<void> {
+    const signal = (await this.signalForItem(item.id)) ?? new AbortController().signal;
+    const networkGit = await this.repositoryGit(item, repository, signal, "read");
+    if (!networkGit) return;
+    await ensureCandidateCommits({
+      ...repository,
+      pawsRoot: this.options.pawsRoot,
+      commits,
+      networkGit,
+    }).catch((error: unknown) =>
+      journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
+    );
+  }
+
   private async checkAttribution(
     item: WorkItemRecord,
     tree: string,
@@ -6259,6 +6278,8 @@ export class Orchestrator {
               : {}),
           }
         : undefined;
+    if (this.storedCandidates() && repository)
+      await this.restoreCandidateCommits(item, repository, [base, head]);
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);

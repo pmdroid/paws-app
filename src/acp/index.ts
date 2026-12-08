@@ -142,6 +142,7 @@ export {
   createWorktree,
   createItemCheckout,
   ensureBareMirror,
+  ensureCandidateCommits,
   ensureCandidateRef,
   removeCandidateRef,
   removeWorktree,

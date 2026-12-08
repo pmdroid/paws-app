@@ -81,6 +81,39 @@ export async function ensureBareMirror(options: {
   return onMirror(path, () => refreshMirror(path, options));
 }
 
+export async function ensureCandidateCommits(options: {
+  remoteUrl: string;
+  owner: string;
+  repo: string;
+  pawsRoot: string;
+  commits: readonly string[];
+  networkGit: (args: string[]) => Promise<string>;
+}): Promise<string> {
+  const path = mirrorPath(options.pawsRoot, options.owner, options.repo);
+  return onMirror(path, async () => {
+    if (!(await exists(path))) {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await git(["init", "--bare", "--quiet", path]);
+    }
+    const missing: string[] = [];
+    for (const commit of new Set(options.commits))
+      if (!(await revParse(path, `${commit}^{commit}`))) missing.push(commit);
+    if (missing.length > 0)
+      await options.networkGit([
+        "--git-dir",
+        path,
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--depth",
+        "1",
+        options.remoteUrl,
+        ...missing,
+      ]);
+    return path;
+  });
+}
+
 async function refreshMirror(
   path: string,
   options: Parameters<typeof ensureBareMirror>[0],
