@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   deleteIssueVmOversizeSteps,
   errorText,
@@ -42,6 +43,7 @@ export const ISSUE_VM_RECONCILE_MS = 60_000;
 const ISSUE_VM_PRESENCE_EVERY_MS = 10 * 60_000;
 const MAX_STEPS = 6;
 const MAX_FAILURE = 500;
+const RELEASE_WAIT_MS = 4_000;
 
 export type IssueVmCall = { generation: number; signal: AbortSignal };
 
@@ -168,28 +170,17 @@ export function createIssueVmLifecycle(
   ) {
     if (shutdown.signal.aborted) return STOPPED;
     const controller = new AbortController();
-    const interrupted = Promise.withResolvers<typeof STOPPED>();
-    const abort = () => {
-      interrupted.resolve(STOPPED);
+    const interrupted = Promise.withResolvers<typeof STOPPED | typeof TIMED_OUT>();
+    const interrupt = (result: typeof STOPPED | typeof TIMED_OUT) => {
+      interrupted.resolve(result);
       controller.abort();
     };
+    const abort = () => interrupt(STOPPED);
     shutdown.signal.addEventListener("abort", abort);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<typeof TIMED_OUT>((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        resolve(TIMED_OUT);
-      }, ms);
-    });
+    const timer = setTimeout(() => interrupt(TIMED_OUT), ms);
     try {
       const running = run({ generation: vm.generation, signal: controller.signal });
-      const result = await Promise.race([running, expired, interrupted.promise]).catch(
-        (error: unknown): typeof TIMED_OUT | typeof STOPPED => {
-          if (shutdown.signal.aborted) return STOPPED;
-          if (controller.signal.aborted) return TIMED_OUT;
-          throw error;
-        },
-      );
+      const result = await Promise.race([running, interrupted.promise]);
       if (result === TIMED_OUT || result === STOPPED)
         void running.then(
           () => ignored(vm, op, result === STOPPED ? "reason=stale" : "reason=late"),
@@ -206,10 +197,11 @@ export function createIssueVmLifecycle(
     vm: IssueVm,
     set: IssueVmMove,
     note: string,
-    oversize?: IssueVmTooLargeError,
+    { oversize, signal }: { oversize?: IssueVmTooLargeError; signal?: AbortSignal } = {},
   ) {
     const at = now();
     const moved = await store.transaction(function* (q) {
+      signal?.throwIfAborted();
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
@@ -233,6 +225,7 @@ export function createIssueVmLifecycle(
         set.failure !== issueVmStopFailure("create")
       )
         yield* startupFailedSteps(q, { itemId: vm.itemId, message: set.failure, at });
+      signal?.throwIfAborted();
       return true;
     });
     if (moved) journal(`issue_vm_${set.state ?? vm.state} vm=${vm.id} item=${vm.itemId} ${note}`);
@@ -303,7 +296,7 @@ export function createIssueVmLifecycle(
             failure: error.message,
           },
           "reason=oversize",
-          error,
+          { oversize: error },
         );
         return;
       }
@@ -318,9 +311,17 @@ export function createIssueVmLifecycle(
   }
 
   async function release({ vm, claimed }: Claim) {
+    const signal = AbortSignal.timeout(RELEASE_WAIT_MS);
+    const failure = issueVmStopFailure(vm.operation);
     try {
-      if (!(await claimed)) return;
-      await stopped(vm, { state: "unknown", deadlineAt: now() }, issueVmStopFailure(vm.operation));
+      await Promise.race([
+        once(signal, "abort").then(() => signal.throwIfAborted()),
+        claimed.then((owned) => {
+          signal.throwIfAborted();
+          if (owned)
+            return move(vm, { state: "unknown", deadlineAt: now(), failure }, failure, { signal });
+        }),
+      ]);
     } catch (error) {
       journal(`issue_vm_release_failed vm=${vm.id} error=${JSON.stringify(errorText(error))}`);
     }
