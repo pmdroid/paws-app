@@ -10,7 +10,7 @@ import {
   completeMergedItemSteps,
   emitJobReady,
   enqueueOutboxOnceSteps,
-  inboxEventByKeySteps,
+  pendingSessionCreationSteps,
   listOutboxSteps,
   getConfirmedRemoteMergeSteps,
   getItemPullRequestSteps,
@@ -35,7 +35,6 @@ import {
 import {
   parseLinearAdministration,
   sessionCreatedAt,
-  sessionCreatedKey,
   utcTime,
   type AcceptedLinearEvent,
   type LinearAdministration,
@@ -319,9 +318,9 @@ export function* stoppedBeforeAcknowledgementSteps(
   stoppedAt: number,
 ): Steps<string | undefined> {
   if (items.some((item) => item.state !== "queued" || item.currentRunId !== null)) return;
-  const event = yield* inboxEventByKeySteps(q, sessionCreatedKey(sessionId));
+  const event = yield* pendingSessionCreationSteps(q, sessionId);
   const session = yield* getLinearSessionSteps(q, sessionId);
-  if (!event || event.handled || !event.issue_id || session?.issueId !== event.issue_id) return;
+  if (!event?.issue_id || session?.issueId !== event.issue_id) return;
   const rows = yield* listOutboxSteps(q, sessionId);
   if (
     rows.some(

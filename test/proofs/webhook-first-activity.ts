@@ -9,8 +9,7 @@ import type { Proof } from "./harness";
 
 export default {
   covers: ["src/linear/intake-queue.ts", "src/loop/linear-task-access.ts"],
-  summary:
-    "Delegations are acknowledged before intake reads, with an explanation for a late reply.",
+  summary: "Six delegated sessions create held items before the first Linear read returns.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
@@ -64,17 +63,12 @@ export default {
           body: null,
           signal: null,
           updatedAtMs: Date.now(),
-          payload: JSON.stringify({
-            agentSession: {
-              createdAt: new Date(Date.now() - 25_000).toISOString(),
-              issue: { id, identifier: id, title: id },
-            },
-          }),
+          payload: JSON.stringify({ agentSession: { issue: { id, identifier: id, title: id } } }),
         } as const;
         await store.commit(event);
         queue.arrive(event);
       }
-      const acks = () => tracker.progress.filter(({ body }) => body.includes("this reply is late"));
+      const acks = () => tracker.progress.filter(({ body }) => body === "Picked up this issue.");
       await waitFor(() => acks().length === ids.length && reads > 0);
       const accepted = await listWorkItems(db);
       proof.expect(
