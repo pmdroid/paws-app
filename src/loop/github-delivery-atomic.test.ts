@@ -17,7 +17,7 @@ import {
   type Db,
   type Job,
 } from "../db";
-import { githubDeliveryRows, seed } from "../../test/pglite-fixtures";
+import { githubDeliveryRows } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import { worktreeBranch } from "./sources";
@@ -189,27 +189,6 @@ for (const [name, point, kind] of failures) {
     }
   });
 }
-
-test("failure after receipt insertion leaves the delivery retryable", async () => {
-  const { db, close, delivery } = await setup();
-  try {
-    await seed(db, (q) =>
-      q.orm.insert(q.t.githubDelivery).values({
-        deliveryId: "expired",
-        event: "push",
-        receivedAt: -15 * 24 * 60 * 60 * 1000,
-      }),
-    );
-    const drop = await failAt(db, "after receipt", "BEFORE DELETE ON github_delivery");
-    await rejects(acceptGitHubDelivery(db, delivery("review"), 1_000), "after receipt");
-    expect((await githubDeliveryRows(db)).map((row) => row.deliveryId)).toEqual(["expired"]);
-    await drop();
-    expect(await acceptGitHubDelivery(db, delivery("review"), 1_000)).toBe(true);
-    expect(await pendingChangeRequests(db, "first")).toHaveLength(2);
-  } finally {
-    await close();
-  }
-});
 
 for (const kind of ["review", "comment", "main"]) {
   test(`a ${kind} delivery that dies before commit rolls back receipt and effects`, async () => {

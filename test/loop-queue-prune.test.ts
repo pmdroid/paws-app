@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Db, Q } from "../src/db";
+import { recordGitHubDelivery, type Db, type Q } from "../src/db";
 import { pruneLoopQueues } from "../src/runner-work";
 import { describePglite, json, seed, withoutForeignKeys } from "./pglite-fixtures";
 
@@ -11,6 +11,7 @@ const NOTHING = {
   job: 0,
   outbox: 0,
   inbox_event: 0,
+  github_delivery: 0,
   linear_access_event: 0,
   agent_model_probe: 0,
   workspace_access_audit: 0,
@@ -31,6 +32,26 @@ function keys<T>(db: Db, read: (q: Q) => PromiseLike<T[]>, key: (row: T) => stri
 }
 
 describePglite((open) => {
+  test("the prune expires GitHub receipt IDs after two weeks", async () => {
+    const { db, close } = await open();
+    try {
+      const old = { deliveryId: "old", event: "push" };
+      const recent = { deliveryId: "recent", event: "push" };
+      await recordGitHubDelivery(db, old, ago(15));
+      await recordGitHubDelivery(db, recent, ago(13));
+
+      expect(await pruneLoopQueues({ store: db, now: NOW })).toEqual({
+        ...NOTHING,
+        github_delivery: 1,
+      });
+      expect(await recordGitHubDelivery(db, old, NOW)).toBe(true);
+      expect(await recordGitHubDelivery(db, recent, NOW)).toBe(false);
+      expect(await pruneLoopQueues({ store: db, now: NOW })).toEqual(NOTHING);
+    } finally {
+      await close();
+    }
+  });
+
   test("workspace audit pruning keeps recent rows and the audit data used by open items and members", async () => {
     const { db, close } = await open();
     try {

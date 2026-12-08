@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { latestGitHubDelivery, recordGitHubDelivery } from "./index";
+import { latestGitHubDelivery, pruneGitHubDeliveriesSteps, recordGitHubDelivery } from "./index";
 import { githubDeliveryRows } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -28,14 +28,39 @@ test("a GitHub delivery keeps its id, event and time, and a repeated id is not r
   }
 });
 
-test("GitHub deliveries older than 14 days are deleted", async () => {
+test("recording a GitHub delivery leaves expired receipts for the prune job", async () => {
   const { db, close } = await tempStore();
   try {
     const now = 20 * DAY;
-    await recordGitHubDelivery(db, { deliveryId: "old", event: "check_run" }, now - 14 * DAY - 1);
-    await recordGitHubDelivery(db, { deliveryId: "recent", event: "check_run" }, now - 14 * DAY);
-    await recordGitHubDelivery(db, { deliveryId: "new", event: "check_run" }, now);
-    expect((await githubDeliveryRows(db)).map((row) => row.deliveryId)).toEqual(["recent", "new"]);
+    await recordGitHubDelivery(db, { deliveryId: "old", event: "check_run" }, now - 15 * DAY);
+    expect(await recordGitHubDelivery(db, { deliveryId: "new", event: "check_run" }, now)).toBe(
+      true,
+    );
+    expect((await githubDeliveryRows(db)).map((row) => row.deliveryId)).toEqual(["old", "new"]);
+  } finally {
+    await close();
+  }
+});
+
+test("pruning deletes only expired GitHub deliveries in bounded batches", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const cutoff = 6 * DAY;
+    for (const [deliveryId, receivedAt] of [
+      ["oldest", cutoff - DAY],
+      ["expired", cutoff - 1],
+      ["at-cutoff", cutoff],
+      ["recent", cutoff + DAY],
+    ] as const) {
+      await recordGitHubDelivery(db, { deliveryId, event: "check_run" }, receivedAt);
+    }
+    const prune = () => db.transaction((q) => pruneGitHubDeliveriesSteps(q, cutoff, 1));
+    const ids = async () => (await githubDeliveryRows(db)).map((row) => row.deliveryId);
+    expect(await prune()).toBe(1);
+    expect(await ids()).toEqual(["expired", "at-cutoff", "recent"]);
+    expect(await prune()).toBe(1);
+    expect(await prune()).toBe(0);
+    expect(await ids()).toEqual(["at-cutoff", "recent"]);
   } finally {
     await close();
   }
