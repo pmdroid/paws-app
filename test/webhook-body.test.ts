@@ -17,7 +17,7 @@ type Endpoint = {
   handle: (request: Request, secret: string | null) => Promise<Response>;
 };
 
-function endpoints(store: InboxStore): Endpoint[] {
+function endpoints(store: InboxStore): [Endpoint, Endpoint, Endpoint] {
   return [
     {
       name: "github",
