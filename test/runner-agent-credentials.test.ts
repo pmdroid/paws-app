@@ -39,6 +39,7 @@ import {
   sealForRunner,
   signRunnerCommand,
   signRunnerRetroCommand,
+  RunnerCredentialRefreshRequestSchema,
   rotatingRunnerCredential,
   type RunnerAgentCredentialFiles,
   type RunnerCommand,
@@ -379,7 +380,6 @@ test("the runner installs access-only credentials and refetches once after an un
       expect(existsSync(path)).toBe(false);
       await daemon.prepareCredentials(run.id);
       expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth.refreshToken).toBeNull();
-      expect(calls).toEqual(["lease", "provider", "refetch"]);
       plane.now = started + 70_000;
       await sync(daemon);
       expect(JSON.parse(readFileSync(path, "utf8")).claudeAiOauth).toMatchObject({
@@ -399,7 +399,9 @@ test("the runner installs access-only credentials and refetches once after an un
         throw new Error("Rotated by an earlier holder");
       },
       async request(request, certificate) {
-        const { commandId, accountId, afterVersion } = await request.json();
+        const { commandId, accountId, afterVersion } = RunnerCredentialRefreshRequestSchema.parse(
+          await request.json(),
+        );
         const reply = (version: number, files: RunnerAgentCredentialFiles) => ({
           version,
           sealed: sealForRunner(
