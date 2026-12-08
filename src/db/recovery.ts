@@ -39,6 +39,7 @@ import {
   runOwnerSteps,
 } from "./runs";
 import { pendingRestartHandoffSteps, restartSteps } from "./restart";
+import { dropSchedulerAdmissionSteps } from "./scheduling";
 import { jsonField } from "./json-text";
 import type { Db, Q, Steps } from "./db";
 
@@ -499,6 +500,34 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
 }
 
 const UNPLACED_HANDOFF = "Start the task once a runner is available.";
+
+export function* releaseStrandedQueuedRunsSteps(q: Q, now: number): Steps<void> {
+  const cutoff = now - UNPLACED_RUN_MS;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: sql<string>`i.id`,
+        identifier: sql<string>`i.linear_identifier`,
+        runId: sql<string>`r.id`,
+      })
+      .from(sql`work_item i JOIN run r ON r.id = i.current_run_id`)
+      .where(
+        sql`i.state = 'queued' AND i.cancel_requested = 0
+         AND r.status IN ('active', 'provisioning') AND r.created_at < ${cutoff}
+         AND NOT EXISTS (SELECT 1 FROM work_item_event e WHERE e.item_id = i.id AND e.at >= ${cutoff})
+         AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = r.id)
+         AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = r.id)
+         AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
+           AND j.status IN ('pending', 'running')
+           AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}, ${JOB_KIND.reverify}))`,
+      ),
+  );
+  for (const { itemId, identifier, runId } of rows) {
+    yield* markRunSteps(q, runId, "lost", now);
+    yield* dropSchedulerAdmissionSteps(q, itemId);
+    journal(`item ${identifier} was queued with an active run and no work; released it`);
+  }
+}
 
 const RUNLESS_BREACH_MS = 10 * 60_000;
 const RUNLESS_RESTART_WINDOW_MS = 60 * 60_000;

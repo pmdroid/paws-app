@@ -44,6 +44,7 @@ import {
   type SchedulerItem,
   latestCandidatePathsSteps,
   requeueOrphanedWorkSteps,
+  releaseStrandedQueuedRunsSteps,
   requeueUnplacedRunsSteps,
   runnerCapacityWait,
   saveItemHoldsSteps,
@@ -650,6 +651,7 @@ async function admit(
     let armed = (yield* closeExpiredRunnerLeasesSteps(q, now)).armed;
     armed = (yield* requeueOrphanedWorkSteps(q, now)).armed || armed;
     armed = (yield* requeueUnplacedRunsSteps(q, now)).armed || armed;
+    yield* releaseStrandedQueuedRunsSteps(q, now);
     const items = yield* schedulerItemsSteps(q, now);
     const byId = new Map(items.map((item) => [item.id, item]));
     for (const [itemId, race] of races ?? []) {
