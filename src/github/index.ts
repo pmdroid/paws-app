@@ -143,6 +143,7 @@ export type {
   PassedCheck,
   PullCi,
   Readiness,
+  WaitingCiCheck,
 } from "./readiness";
 export {
   acquireOperationToken,

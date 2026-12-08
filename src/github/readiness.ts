@@ -20,6 +20,7 @@ const contextsSchema = z.object({
     z
       .object({
         name: z.string().optional(),
+        status: z.string().optional(),
         conclusion: z.string().nullable().optional(),
         detailsUrl: z.string().nullable().optional(),
         startedAt: z.string().nullable().optional(),
@@ -137,7 +138,7 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
 fragment Contexts on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
-    ... on CheckRun { name conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
     ... on StatusContext { context state targetUrl createdAt description }
   }
 }`;
@@ -150,13 +151,22 @@ export type FailedCheck = {
   failsOnBase?: boolean;
 };
 
-export type Readiness = {
-  outcome: "ready" | "pending" | "blocked" | "sha_moved" | "ci_failed";
+export type WaitingCiCheck = Omit<CiCheck, "state"> & {
+  state: CiCheckState | "queued";
+  required: boolean;
+};
+
+export type Readiness = (
+  | { outcome: "pending"; checks?: WaitingCiCheck[] }
+  | {
+      outcome: "ready" | "blocked" | "sha_moved" | "ci_failed";
+      checks?: CiCheck[];
+      checksForWait?: WaitingCiCheck[];
+    }
+) & {
   message: string;
   failedChecks?: FailedCheck[];
   waitingChecks?: { name: string; url: string | null }[];
-  /** Every check on the head, set when CI failed. */
-  checks?: CiCheck[];
   onlyCancelled?: true;
   failedActions?: string[];
   /** Set when CI is green and only unresolved review threads hold the merge. */
@@ -181,6 +191,7 @@ const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 type Check = {
   name: string;
   result: string | null;
+  status: string | null;
   url: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -389,6 +400,8 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       baseBranch,
       publishedAt,
     );
+    const checksForWait = () => allChecks.map((check) => waitingCheck(check, required));
+    if (ci.outcome === "pending") ci.checks = checksForWait();
     if (ci.outcome === "pending" && pullRuns.missing.length) {
       const dueAt =
         Math.max(publishedAt ?? -Infinity, pullCreatedAt || -Infinity) + PULL_RUN_WAIT_MS;
@@ -401,7 +414,10 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         };
       }
     }
-    if (ci.outcome === "ci_failed") return await withLogTails(input, token, ci, checks);
+    if (ci.outcome === "ci_failed") {
+      if (ci.waitingChecks?.length) ci.checksForWait = checksForWait();
+      return await withLogTails(input, token, ci, checks);
+    }
     if (ci.outcome !== "ready") return ci;
     const passed = checks.map((check) => ({
       name: check.name,
@@ -415,6 +431,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
             outcome: "pending",
             message: `Waiting for ${unresolved} unresolved review thread(s).`,
             unresolvedThreads: unresolved,
+            checks: checksForWait(),
             passed,
           }
         : {
@@ -470,6 +487,7 @@ function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): Check[] {
       {
         name,
         result: node.conclusion ?? node.state ?? null,
+        status: node.status ?? node.state ?? null,
         url: node.detailsUrl ?? node.targetUrl ?? null,
         startedAt: node.startedAt ?? node.createdAt ?? null,
         completedAt: node.completedAt ?? null,
@@ -811,11 +829,29 @@ function ciState(result: string | null): CiCheckState {
   return "running";
 }
 
+function waitingCheck(check: Check, required: Set<string>): WaitingCiCheck {
+  const { name, url, startedAt, completedAt, status } = check;
+  const state = ciState(check.result);
+  const queued =
+    state === "running" &&
+    (status === null ? startedAt === null : status !== "IN_PROGRESS" && status !== "COMPLETED");
+  return {
+    name,
+    state: queued ? "queued" : state,
+    required: required.has(name),
+    url,
+    startedAt,
+    completedAt,
+    logTail: null,
+    logSource: null,
+  };
+}
+
 /** Every check on the head, with the log tail of each failing one. A log that can't be read is left out. */
 async function withLogTails(
   input: ReadinessInput,
   token: string,
-  ci: Readiness,
+  ci: Exclude<Readiness, { outcome: "pending" }>,
   checks: Check[],
 ): Promise<Readiness> {
   const read: CiCheck[] = [];

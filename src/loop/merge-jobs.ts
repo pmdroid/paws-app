@@ -82,6 +82,7 @@ export async function waitForGitHubRateLimit(
   const message = `Waiting for GitHub's API rate limit to reset at ${clock} UTC`;
   const runAt = githubRateLimitRunAt(resetAt, now, job.id);
   const { pushOutage: _, ...payload } = payloadRecord(job.payload);
+  delete payload.ciWaitChecks;
   const parked = await store.run((q) =>
     parkLeasedJobSteps(q, job, {
       runAt,

@@ -23,7 +23,10 @@ function facts(overrides: Partial<MergeFacts> = {}): MergeFacts {
   };
 }
 
-function pull(readiness: Partial<Readiness> = {}, rest: Partial<PullFacts> = {}): PullFacts {
+function pull(
+  readiness: Partial<Omit<Readiness, "checks">> = {},
+  rest: Partial<PullFacts> = {},
+): PullFacts {
   return {
     branch: "paws/eng-1",
     head: S,
