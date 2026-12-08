@@ -5,6 +5,8 @@ import type { GitHubClient } from "./types";
 
 export type ReviewThreadComment = {
   author: string | null;
+  authorAssociation?: string;
+  bot?: boolean;
   body: string;
   /** The GitHub review id the comment was submitted with. */
   reviewId: number | null;
@@ -33,7 +35,8 @@ const commentsSchema = z.object({
   nodes: z.array(
     z.object({
       body: z.string(),
-      author: z.object({ login: z.string() }).nullable().optional(),
+      author: z.object({ login: z.string(), type: z.string().optional() }).nullable().optional(),
+      authorAssociation: z.string().optional(),
       url: z.string().optional(),
       databaseId: z.number().nullable().optional(),
       pullRequestReview: z.object({ databaseId: z.number().nullable() }).nullable().optional(),
@@ -68,7 +71,7 @@ const commentsResponseSchema = z.object({
 });
 
 const COMMENT_FIELDS = `pageInfo { hasNextPage endCursor }
-            nodes { databaseId body url author { login } pullRequestReview { databaseId } }`;
+            nodes { databaseId body url authorAssociation author { login type: __typename } pullRequestReview { databaseId } }`;
 
 const query = `query ReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -107,6 +110,10 @@ type Comments = z.infer<typeof commentsSchema>;
 function threadComments(comments: Comments): ReviewThreadComment[] {
   return comments.nodes.map((comment) => ({
     author: comment.author?.login ?? null,
+    ...(comment.authorAssociation === undefined
+      ? {}
+      : { authorAssociation: comment.authorAssociation }),
+    ...(comment.author?.type === undefined ? {} : { bot: comment.author.type === "Bot" }),
     body: comment.body,
     reviewId: comment.pullRequestReview?.databaseId ?? null,
     ...(comment.url ? { url: comment.url } : {}),

@@ -21,6 +21,7 @@ import {
 } from "../db";
 import type { ReviewThread } from "../github";
 import { askSteps, restartSteps } from "./operations";
+import { trustedFeedbackAssociations } from "./pull-comments";
 
 /** Marks a comment Paws posted as a review reply, so it never comes back as a new comment. */
 export const REVIEW_REPLY_MARKER = "<!-- paws-review-reply -->";
@@ -45,6 +46,18 @@ export function withoutPawsComments(
 ): ReviewThread[] {
   return threads.flatMap((thread) => {
     const comments = thread.comments.filter((comment) => !isPawsComment(comment, appLogin));
+    return comments.length === 0 ? [] : [{ ...thread, comments }];
+  });
+}
+
+export function withoutUntrustedComments(threads: readonly ReviewThread[]): ReviewThread[] {
+  return threads.flatMap((thread) => {
+    const comments = thread.comments.filter(
+      (comment) =>
+        comment.bot === true ||
+        (comment.authorAssociation !== undefined &&
+          trustedFeedbackAssociations.has(comment.authorAssociation)),
+    );
     return comments.length === 0 ? [] : [{ ...thread, comments }];
   });
 }

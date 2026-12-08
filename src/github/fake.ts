@@ -91,6 +91,8 @@ export type FakeReviewThread = {
   line?: number | null;
   comments: {
     author?: string | null;
+    authorAssociation?: string;
+    bot?: boolean;
     body: string;
     reviewId?: number | null;
     url?: string;
@@ -125,7 +127,13 @@ export function createFakeReviewThreads(
         body: comment.body,
         ...(comment.url ? { url: comment.url } : {}),
         ...(comment.databaseId === undefined ? {} : { databaseId: comment.databaseId }),
-        author: comment.author ? { login: comment.author } : null,
+        authorAssociation: comment.authorAssociation,
+        author: comment.author
+          ? {
+              login: comment.author,
+              type: comment.bot === undefined ? undefined : comment.bot ? "Bot" : "User",
+            }
+          : null,
         pullRequestReview: comment.reviewId == null ? null : { databaseId: comment.reviewId },
       })),
     };
