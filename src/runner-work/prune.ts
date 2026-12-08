@@ -4,6 +4,7 @@ import {
   pendingCloseoutOutputsSteps,
   pruneFinishedAgentModelProbesSteps,
   pruneFinishedJobsSteps,
+  pruneGitHubDeliveriesSteps,
   pruneHandledInboxEventsSteps,
   pruneLinearAccessEventsSteps,
   pruneRunnerEventsSteps,
@@ -37,6 +38,7 @@ export const LOOP_QUEUE_RETENTION_MS = {
   job: 7 * DAY,
   outbox: 7 * DAY,
   inbox_event: 14 * DAY,
+  github_delivery: 14 * DAY,
   linear_access_event: 30 * DAY,
   agent_model_probe: 7 * DAY,
   workspace_access_audit: 90 * DAY,
@@ -52,6 +54,7 @@ const LOOP_QUEUE_PRUNES: Record<LoopQueue, PruneSteps> = {
     return sent + (yield* pruneStaleOutboxSteps(q, cutoff, limit));
   },
   inbox_event: pruneHandledInboxEventsSteps,
+  github_delivery: pruneGitHubDeliveriesSteps,
   linear_access_event: pruneLinearAccessEventsSteps,
   agent_model_probe: pruneFinishedAgentModelProbesSteps,
   workspace_access_audit: pruneWorkspaceAccessAuditSteps,

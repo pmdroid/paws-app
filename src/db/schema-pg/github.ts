@@ -22,7 +22,10 @@ export const githubDelivery = pgTable(
     pullNumber: integer("pull_number"),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
   },
-  (table) => [index("github_delivery_received").on(table.receivedAt)],
+  (table) => [
+    index("github_delivery_received").on(table.receivedAt),
+    index("github_delivery_pull").on(table.repository, table.pullNumber, table.receivedAt),
+  ],
 );
 
 export const remoteMergeFact = pgTable(
