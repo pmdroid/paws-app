@@ -125,9 +125,11 @@ export async function runnerHasCapacity(
   );
 }
 
+const SLOT_WORK_KINDS = ["run", "review", "task", "check"];
+
 const occupiedWorkSql = (now: number, excludeRunId = "") =>
   sql`NOT EXISTS(SELECT 1 FROM runner_command command WHERE command.id=w.command_id
-    AND command.kind NOT IN ('run','review','task'))
+    AND command.kind NOT IN ${SLOT_WORK_KINDS})
   AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)} AND w.run_id<>${excludeRunId})
     OR ${teardownUnresolved})`;
 

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import {
   readAgentAuthSteps,
@@ -57,6 +58,7 @@ import {
   runnerCommandEnvelopeSteps,
   runnerFinishedRunsSteps,
   runnerHasCapacitySteps,
+  runnerSlotsHeldBetweenCommandsSteps,
   runnerLeaseCutoff,
   runnerLeaseLive,
   runnerResultForCommandSteps,
@@ -490,12 +492,14 @@ export function createRunnerWork(options: {
       command.expiresAt <= at
     )
       throw new Error("Runner is not accepting this assignment.");
-    if (
-      command.type !== "checks" &&
-      !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId))
-    ) {
+    const held =
+      command.type === "checks"
+        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
+        : 0;
+    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
+      if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
     }
     let item;

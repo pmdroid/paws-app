@@ -668,7 +668,6 @@ export function createRemoteAgentRunner(options: {
         continue;
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
-        if (placement.checks) return null;
         const runId = item!.currentRunId!;
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
@@ -2011,18 +2010,22 @@ export function createRemoteAgentRunner(options: {
                   yield* work.identitySteps(q, selected.id, true);
                   yield* assertOwner(q);
                   signal.throwIfAborted();
-                  if (!isChecks) {
-                    const { id, runId: selectedRunId } = selected;
-                    const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
-                    if (!(yield* runnerHasCapacitySteps(q, id, now(), selectedRunId, others)))
-                      throw new RetryableRunnerError(
-                        id,
-                        "Runner became busy before assignment",
-                        undefined,
-                        false,
-                        undefined,
-                        true,
-                      );
+                  const { id, runId: selectedRunId } = selected;
+                  const at = now();
+                  const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
+                  const held = isChecks
+                    ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
+                    : 0;
+                  if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
+                    if (isChecks) throw new RunnerCapacityWait([id]);
+                    throw new RetryableRunnerError(
+                      id,
+                      "Runner became busy before assignment",
+                      undefined,
+                      false,
+                      undefined,
+                      true,
+                    );
                   }
                   yield* work.assignSteps(
                     q,
