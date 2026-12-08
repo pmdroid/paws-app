@@ -31,7 +31,9 @@
       "additionalProperties": false,
       "properties": {
         "implementer": true,
-        "reviewer": true
+        "reviewer": true,
+        "reviewer_fallback": true,
+        "helper": true
       }
     },
     "rulecheck": { "$ref": "#/$defs/rulecheck" },

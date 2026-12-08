@@ -11,7 +11,7 @@ const settings = {
   defaults: {
     implementer: { agent: "claude", model: "default" },
     reviewer: { agent: "codex", model: "review" },
-    reviewerFallback: { agent: "grok", model: "fallback" },
+    reviewerFallback: { agent: "claude", model: "fallback" },
   },
   presets: {
     Opus: {
@@ -97,11 +97,11 @@ test("two different preset labels are conflicting_presets and keep the defaults"
 
 test("fallback is filtered against the preset's roles; no labels preserve the old shape", () => {
   const cfg = config();
-  cfg.agentSettings!.presets!.Grok = {
-    implementer: { agent: "claude", model: "x" },
-    reviewer: { agent: "grok", model: "review" },
+  cfg.agentSettings!.presets!.Claude = {
+    implementer: { agent: "grok", model: "x" },
+    reviewer: { agent: "claude", model: "review" },
   };
-  expect(resolveAgentProfiles(cfg, { reviewer: "Grok" }).reviewerFallback).toBeUndefined();
+  expect(resolveAgentProfiles(cfg, { reviewer: "Claude" }).reviewerFallback).toBeUndefined();
   expect(resolveAgentProfiles(cfg, { reviewer: "Opus" }).reviewerFallback).toEqual(
     settings.defaults.reviewerFallback,
   );

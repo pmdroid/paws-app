@@ -102,47 +102,18 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("ignores an implementer change and saves the helper", async () => {
+  test.each([
+    ["helper", "PAWS_DEFAULT_HELPER"],
+    ["reviewerFallback", "PAWS_DEFAULT_REVIEWER_FALLBACK"],
+  ])("rejects saved %s and names the environment variables", async (field, prefix) => {
     const { options } = fixture();
-    const fast: AgentSettings = {
-      defaults: { ...settings.defaults, helper: { agent: "claude", model: null, fast: true } },
-    };
-    const saved = await handleAgentSettingsRequest(request(undefined, "PUT", fast), options);
-    expect(saved?.status).toBe(200);
-    expect(readConfigText(options.home)).toContain("fast = true");
-    const body = (await (await handleAgentSettingsRequest(
-      request(),
+    const response = await handleAgentSettingsRequest(
+      request(undefined, "PUT", { defaults: { [field]: { agent: "claude", model: null } } }),
       options,
-    ))!.json()) as AgentSettings;
-    expect(body.defaults).toMatchObject({ ...effective.defaults, helper: fast.defaults.helper });
-  });
-
-  test("the helper round trips and uses the same agent and fleet validation", async () => {
-    const { options } = fixture();
-    const helper = { agent: "claude", model: "haiku", effort: "low" };
-    const update = (profile: typeof helper) =>
-      handleAgentSettingsRequest(
-        request(undefined, "PUT", { defaults: { ...settings.defaults, helper: profile } }),
-        options,
-      );
-    expect((await update(helper))?.status).toBe(200);
-    expect(readConfigText(options.home)).toContain("[agents.defaults.helper]");
-    expect((await update({ ...helper, agent: "unknown" }))?.status).toBe(400);
-    options.fleet = async () => ({
-      runners: [
-        { name: "grok", agent: "grok", models: ["grok-4"], catalogAt: null },
-        { name: "codex", agent: "codex", models: null, catalogAt: null },
-        { name: "claude", agent: "claude", models: ["haiku"], catalogAt: null },
-      ],
-      waitingReviews: [],
-    });
-    const refused = await update({ ...helper, model: "missing" });
-    expect(refused?.status).toBe(400);
-    expect(await refused!.json()).toMatchObject({
-      refusals: ["No runner offers claude missing for the helper."],
-    });
-    expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
-      defaults: { helper },
+    );
+    expect(response?.status).toBe(400);
+    expect(await response!.json()).toEqual({
+      error: `Configure ${field} with ${prefix}_AGENT, ${prefix}_MODEL, ${prefix}_EFFORT`,
     });
   });
 
@@ -216,14 +187,14 @@ describe("local agent settings API", () => {
       options,
     );
     expect(await saved!.json()).toMatchObject({ waitingRuns: 0 });
-    const helperSave = await handleAgentSettingsRequest(
+    const presetSave = await handleAgentSettingsRequest(
       request(undefined, "PUT", {
-        defaults: { helper: { agent: "grok", model: null } },
+        presets: { Quick: settings.defaults },
         applyToWaiting: true,
       }),
       options,
     );
-    expect(await helperSave!.json()).toMatchObject({ waitingRuns: 3 });
+    expect(await presetSave!.json()).toMatchObject({ waitingRuns: 3 });
     expect(calls).toBe(1);
     expect(readConfigText(options.home)).not.toContain("applyToWaiting");
   });

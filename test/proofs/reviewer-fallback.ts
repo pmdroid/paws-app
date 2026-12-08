@@ -29,9 +29,6 @@ model = "${opus}"
 [agents.defaults.reviewer]
 agent = "codex"
 model = "${sol}"
-[agents.defaults.reviewer_fallback]
-agent = "claude"
-model = "opus"
 `,
   policy: `specVersion: "0.1"
 items:
@@ -45,7 +42,8 @@ items:
       differentModel: true
 `,
   files: {
-    ".agents/paws.yaml": "version: 1\n",
+    ".agents/paws.yaml":
+      "version: 1\nagents:\n  reviewer_fallback: { agent: claude, model: opus }\n",
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
   },

@@ -112,6 +112,7 @@ import {
   loadSettings,
   linearSessionDetail,
   readSettingSections,
+  ignoredAgentDefaults,
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
   memberVmProvider,
@@ -734,6 +735,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
+  const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
+  if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
   const settingsTimer = setInterval(() => {
     void savedSettings

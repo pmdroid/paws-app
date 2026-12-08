@@ -4567,14 +4567,17 @@ export class Orchestrator {
         return true;
       }
       const config = loadSettings(this.options.pawsRoot);
+      const profiles = this.repositoryAdmissions.has(item.id)
+        ? await this.store.run((q) => this.admissionProfilesSteps(q, item, config))
+        : undefined;
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
         itemId: item.id,
-        profile: this.repositoryAdmissions.has(item.id)
-          ? (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
-          : undefined,
-        helper: await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
+        profile: profiles?.implementer,
+        helper: profiles
+          ? profiles.helper
+          : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
         onLaneWait: this.helperLaneWait(item.id),
         request: async (signal) =>
           this.classificationRequest(
@@ -11282,7 +11285,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         implementer: { agent: recoveryAgent, model: null },
       };
       selection.sources = {
-        reviewer: selection.sources?.reviewer ?? "workspace",
+        reviewer: "workspace",
+        ...selection.sources,
         implementer: "override",
       };
     }
@@ -11400,7 +11404,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
-    const { agents: repositoryAgents } = resolveRepositorySettings(repository);
     const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
@@ -11423,10 +11426,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       this.options.repositoryProfile?.(q, itemId, role, profile, binding, allowed);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
-    const requests = {
-      implementer: preset ? undefined : repository?.agents?.implementer,
-      reviewer: repositoryAgents.reviewer,
-    };
+    const requests = (repository?.error === undefined ? repository?.agents : undefined) ?? {};
+    for (const [role, profile] of [
+      ["reviewerFallback", requests.reviewer_fallback],
+      ["helper", requests.helper],
+    ] as const) {
+      const repositoryProfile =
+        role === "reviewerFallback" && profile && !workspaceProfileAllowed(profile, allowed)
+          ? undefined
+          : profile;
+      const chosen = repositoryProfile ?? defaults[role];
+      if (!chosen) continue;
+      requested[role] = chosen;
+      sources[role] = repositoryProfile ? "repository" : "environment";
+    }
     if (!problems) {
       for (const role of roles) {
         const labelProfile = requested[role];
@@ -11461,6 +11474,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
     if (!problems) {
+      const overridden: string[] = [];
       const base = selection.profiles;
       if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
         if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
@@ -11478,6 +11492,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           selection.profiles[role] = chosen;
           sources[role] = "repository";
           delete selection.requestedModels?.[role];
+          if (preset) overridden.push(`${role} ${profileDescription(chosen)}`);
         } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
           const reason =
@@ -11489,11 +11504,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           );
         }
       }
+      if (overridden.length)
+        thoughts.push(
+          `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
+        );
     }
     const { reviewer, reviewerFallback } = selection.profiles;
     if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;
       delete selection.requestedModels?.reviewerFallback;
+      delete sources.reviewerFallback;
     }
     return {
       ...selection,
@@ -15983,7 +16003,8 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override">;
+  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override"> &
+    Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;

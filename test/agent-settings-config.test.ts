@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import {
   loadEnv,
+  ignoredAgentDefaults,
+  readSettingSections,
   loadSettings,
   parseAgentSettings,
   readAgentSettings,
@@ -28,6 +29,8 @@ describe("agent settings config", () => {
       defaults: {
         implementer: { ...settings.defaults.implementer, effort: "high" },
         reviewer: { agent: "codex", model: "another-model", effort: "xhigh" },
+        reviewerFallback: { agent: "claude", model: "opus", effort: "medium" },
+        helper: { agent: "opencode", model: "helper", effort: "low" },
       },
     };
     const env = loadEnv({
@@ -37,6 +40,12 @@ describe("agent settings config", () => {
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
       PAWS_DEFAULT_REVIEWER_MODEL: "another-model",
       PAWS_DEFAULT_REVIEWER_EFFORT: "xhigh",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT: "medium",
+      PAWS_DEFAULT_HELPER_AGENT: "opencode",
+      PAWS_DEFAULT_HELPER_MODEL: "helper",
+      PAWS_DEFAULT_HELPER_EFFORT: "low",
     });
     expect(readAgentSettings(loadSettings(path, env.defaults))).toEqual(next);
     expect(resolveAgentProfiles(loadSettings(path, env.defaults)).reviewer.effort).toBe("xhigh");
@@ -64,6 +73,8 @@ describe("agent settings config", () => {
       PAWS_DEFAULT_CI_FIX_ATTEMPTS: "11",
       PAWS_DEFAULT_REVIEWER_AGENT: "unknown",
       PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
+      PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
+      PAWS_DEFAULT_HELPER_MODEL: "helper",
     }))
       expect(() => loadEnv({ [variable]: value })).toThrow(variable);
     expect(() => loadEnv({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex" })).toThrow(
@@ -75,6 +86,13 @@ describe("agent settings config", () => {
         PAWS_DEFAULT_IMPLEMENTER_EFFORT: "unknown",
       }),
     ).toThrow("PAWS_DEFAULT_IMPLEMENTER_EFFORT");
+    for (const agent of ["grok", "codex"])
+      expect(() => loadEnv({ PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: agent })).toThrow(
+        "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
+      );
+    expect(() =>
+      loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "grok", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
+    ).toThrow("PAWS_DEFAULT_HELPER_EFFORT");
     const config = loadSettings(tempHome(), loadEnv({}).defaults);
     expect(resolveAgentProfiles(config).reviewer).toEqual({
       agent: "codex",
@@ -128,33 +146,15 @@ describe("agent settings config", () => {
     });
     expect(parsed.defaults.reviewer.model).toBe("model-b");
   });
-
-  test("saves the implementer's profile as fallback and rejects the reviewer's agent", async () => {
+  test("reports and ignores retired defaults and preserves other legacy settings", async () => {
     const path = tempHome();
-    useMemorySettings(path);
-    const next: AgentSettings = {
-      defaults: {
-        implementer: { agent: "claude", model: "opus" },
-        reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-        reviewerFallback: { agent: "claude", model: "opus" },
-      },
-    };
-    await writeAgentSettings(path, next);
-    expect(readConfigText(path)).toContain(
-      '[agents.defaults.reviewer_fallback]\nagent = "claude"\nmodel = "opus"',
+    const env = loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "claude" });
+    const legacy =
+      '[agents.defaults]\nreviewer_fallback = { agent = "grok", model = "old-review", effort = "invalid!" }\nhelper = { agent = "codex", model = "old-helper" }\n';
+    useMemorySettings(path, legacy, env.defaults);
+    expect(ignoredAgentDefaults(readSettingSections(path)["agents"])).toBe(
+      'Ignored saved agent defaults agents.defaults.reviewer_fallback=["grok","old-review"], agents.defaults.helper=["codex","old-helper"]',
     );
-    expect(readAgentSettings(loadSettings(path)).defaults.reviewerFallback).toEqual(
-      next.defaults.reviewerFallback,
-    );
-
-    expect(() =>
-      parseAgentSettings({
-        ...next,
-        defaults: { ...next.defaults, reviewerFallback: { agent: "codex", model: "gpt-6-sol" } },
-      }),
-    ).toThrow("The reviewer fallback must use a different agent than the reviewer");
-    expect(resolveAgentProfiles(loadSettings(join(tempHome(), "none.toml")))).not.toHaveProperty(
-      "reviewerFallback",
-    );
+    expect(resolveAgentProfiles(loadSettings(path))).toEqual(env.defaults.profiles);
   });
 });

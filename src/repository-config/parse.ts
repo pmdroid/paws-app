@@ -75,6 +75,10 @@ type ConfigDocument = {
 const agentsSchema = z.object({
   implementer: repositoryAgentProfileSchema.optional(),
   reviewer: repositoryAgentProfileSchema.optional(),
+  reviewer_fallback: repositoryAgentProfileSchema
+    .extend({ agent: z.enum(["claude", "codex"]) })
+    .optional(),
+  helper: repositoryAgentProfileSchema.optional(),
 });
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);

@@ -87,6 +87,7 @@ export {
   modelMatches,
   workspaceProfileAllowed,
   readAgentSettings,
+  ignoredAgentDefaults,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
   profileSchema,
