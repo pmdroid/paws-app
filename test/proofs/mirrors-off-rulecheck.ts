@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, mirrorPath, runAgent } from "../../src/acp";
 import {
-  type CloseoutProgress,
+  type CloseoutSessionEvent,
   createCloseoutSession,
   RULECHECK_REUSED,
   workspacePolicyFiles,
@@ -59,7 +59,7 @@ export default {
         '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "rulecheck 0.2.1"; else echo \'{"findings":[]}\'; fi\n',
         { mode: 0o755 },
       );
-      const events: CloseoutProgress[] = [];
+      const events: CloseoutSessionEvent[] = [];
       const session = createCloseoutSession(repo, {
         policy: async () => ({ ...workspacePolicyFiles(repo), rulecheckMode: "enforce" }),
         basePath: [bin, dirname(Bun.which("git")!), "/bin"].join(":"),
