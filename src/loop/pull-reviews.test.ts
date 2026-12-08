@@ -215,6 +215,7 @@ describe("changes-requested reviews", () => {
     const threads = await caps.threads((await getWorkItem(db, "eng-1"))!, 7);
     const parsed = (comment: FakeReviewThread["comments"][number]) => ({
       ...comment,
+      author: comment.author ?? null,
       reviewId: null,
     });
     expect(threads.map((thread) => thread.comments)).toEqual([

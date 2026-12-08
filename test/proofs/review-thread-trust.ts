@@ -1,4 +1,5 @@
 import { createFakeReviewThreads } from "../../src/github";
+import { acceptGitHubDelivery } from "../../src/loop";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
@@ -14,7 +15,6 @@ export default {
     "src/loop/review-replies.ts",
   ],
   summary: "A member requests changes and only trusted inline feedback reaches the next turn.",
-  config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   agent: (input) =>
     input.prompt.includes("Reply list.")
       ? [
@@ -53,21 +53,37 @@ export default {
       Promise.resolve(github.respond(input) ?? request(input));
 
     await proof.delegate();
-    await proof.waitFor(
+    const queued = await proof.waitFor(
       "the pull request waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
     );
-    await proof.deliverGitHub("pull_request_review", {
-      action: "submitted",
-      repository: { id: 11, owner: { login: "acme" }, name: "widgets" },
-      pull_request: { number: 1, head: { ref: await proof.itemBranch(), repo: { id: 11 } } },
-      review: {
-        id: 21,
-        state: "changes_requested",
-        user: { login: "reviewer", type: "User" },
-        author_association: "MEMBER",
+    if (!queued)
+      throw new Error(`The pull request did not reach the merge queue: ${await proof.itemState()}`);
+    await acceptGitHubDelivery(
+      proof.store,
+      {
+        deliveryId: "member-review",
+        event: "pull_request_review",
+        payload: JSON.stringify({
+          action: "submitted",
+          repository: { id: 11, owner: { login: "acme" }, name: "widgets" },
+          pull_request: { number: 1, head: { ref: await proof.itemBranch(), repo: { id: 11 } } },
+          review: {
+            id: 21,
+            state: "changes_requested",
+            user: { login: "reviewer", type: "User" },
+            author_association: "MEMBER",
+          },
+        }),
       },
-    });
+      Date.now(),
+      {
+        appId: async () => null,
+        appLogin: () => null,
+        ignoredComments: () => ({ bots: [], markers: [] }),
+        commentWait: () => ({ quietMs: 0, maxMs: 0 }),
+      },
+    );
     await proof.waitFor("the changes-requested handoff launches", () => proof.launches.length >= 2);
     const [digest = "", replies = ""] = (proof.launches[1]?.prompt ?? "").split("Reply list.");
     proof.expect(
