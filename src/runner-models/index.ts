@@ -1,6 +1,11 @@
 import {
+  afterCommit,
   agentAccountOverviewSteps,
   agentModelSourcesSteps,
+  availableRunnerIdentitySteps,
+  issueVmModelTargetsSteps,
+  queuedModelWaitsSteps,
+  runnerCapacityWait,
   cachedAgentModelsSteps,
   newestAgentModelsSteps,
   latestModelCatalogRowSteps,
@@ -13,6 +18,8 @@ import {
   runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
   runnerStandingSteps,
+  setSyncCursorSteps,
+  syncCursorSteps,
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -22,7 +29,7 @@ import {
   type Db,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
@@ -217,15 +224,16 @@ export function createRunnerModels(
 ) {
   const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
+  const skipInterval = 60 * 60_000;
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
     for (const probe of pending) {
       if (!probe.resultJson && probe.expiresAt > now()) continue;
       await store.transaction(function* (q) {
         if (probe.resultJson) {
-          const result = RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson));
+          const result = RunnerHealthResultSchema.safeParse(JSON.parse(probe.resultJson)).data;
           if (
-            result.stopReason === "end_turn" &&
+            result?.stopReason === "end_turn" &&
             result.agentExited &&
             !result.authRequired &&
             !result.cancelled &&
@@ -248,11 +256,28 @@ export function createRunnerModels(
       });
     }
   }
-  function* availableSteps(q: Q): Steps<Source[]> {
-    const ranked: Array<{ source: Source; lastAt: number }> = [];
-    for (const source of yield* agentModelSourcesSteps(q, now()))
-      ranked.push({ source, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
-    return ranked.sort((a, b) => a.lastAt - b.lastAt).map(({ source }) => source);
+  const sourceKey = (runnerId: string, agent: string) => `${runnerId}:${agent}`;
+  function* availableSteps(q: Q, runnerId?: string): Steps<Source[]> {
+    const waiting = new Set<string>();
+    for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
+      const agent =
+        vm.spec?.probeAgent ?? vm.runAgent ?? options.defaultProfiles?.().implementer.agent;
+      if (agent && vm.runnerId) waiting.add(sourceKey(vm.runnerId, agent));
+    }
+    if (runnerId === undefined)
+      for (const { payload } of yield* queuedModelWaitsSteps(q)) {
+        const probe = runnerCapacityWait(payload)?.modelProbe;
+        if (probe) for (const id of probe.runnerIds) waiting.add(sourceKey(id, probe.agent));
+      }
+    const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
+    for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
+      const priority = Number(waiting.has(sourceKey(source.runnerId, source.agent)));
+      if (runnerId !== undefined && !priority) continue;
+      ranked.push({ source, priority, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
+    }
+    return ranked
+      .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
+      .map(({ source }) => source);
   }
   function* dueSteps(
     q: Q,
@@ -285,8 +310,7 @@ export function createRunnerModels(
     }
     return undefined;
   }
-  function* nextProbeSteps(q: Q) {
-    const byWorkspace = new Map<string, ModelSelection[]>();
+  function* nextProbeSteps(q: Q, sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
     function* modelsInUse(workspaceId: string) {
       const cached = byWorkspace.get(workspaceId);
       if (cached) return cached;
@@ -299,7 +323,8 @@ export function createRunnerModels(
       byWorkspace.set(workspaceId, models);
       return models;
     }
-    for (const source of yield* availableSteps(q)) {
+    for (const source of sources) {
+      if (!(yield* availableRunnerIdentitySteps(q, source.runnerId, true))) return null;
       const standing = yield* runnerStandingSteps(q, source.runnerId);
       if (
         standing?.status !== "active" ||
@@ -319,18 +344,29 @@ export function createRunnerModels(
         catalog: false,
         at: now(),
       });
-      if ("reason" in fit) continue;
+      if ("reason" in fit) {
+        const key = `model-probe-skip:${sourceKey(source.runnerId, source.agent)}`;
+        const last = yield* syncCursorSteps(q, key);
+        if (last === null || last <= now() - skipInterval) {
+          yield* setSyncCursorSteps(q, key, now());
+          afterCommit(q, () =>
+            journal(
+              `model probe skipped runner=${source.runnerId} agent=${source.agent} reason=${fit.reason}`,
+            ),
+          );
+        }
+        continue;
+      }
       return { source, due, account: fit.account };
     }
     return null;
   }
-  async function refresh() {
-    await receive();
-    const next = await store.run((q) => nextProbeSteps(q));
-    if (!next) return;
-    const { source, due, account } = next;
-    const { runnerId, userId, agent } = source;
-    await store.transaction(function* (q) {
+  function enqueue(sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
+    return store.transaction(function* (q) {
+      const next = yield* nextProbeSteps(q, sources, byWorkspace);
+      if (!next) return false;
+      const { source, due, account } = next;
+      const { runnerId, userId, agent } = source;
       const commandId = randomUUID();
       yield* work.enqueueSteps(q, {
         id: commandId,
@@ -350,7 +386,22 @@ export function createRunnerModels(
         model: due,
         requestedAt: now(),
       });
+      return true;
     });
+  }
+  async function refresh(runnerId?: string) {
+    if (runnerId === undefined) await receive();
+    const sources = await store.run((q) => availableSteps(q, runnerId));
+    const byWorkspace = new Map<string, ModelSelection[]>();
+    let enqueued = 0;
+    for (const group of Map.groupBy(sources, (source) => source.runnerId).values()) {
+      try {
+        if (await enqueue(group, byWorkspace)) enqueued++;
+      } catch (error) {
+        journalCaught(error, "runner-models.enqueue", null);
+      }
+      if (enqueued === 10) break;
+    }
   }
   return { ...modelCatalog, refresh };
 }

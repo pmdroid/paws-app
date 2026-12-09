@@ -1053,6 +1053,25 @@ export function* itemJobRunningSteps(q: Q, queue: string, itemId: string) {
   return row !== undefined;
 }
 
+export function* queuedModelWaitsSteps(q: Q) {
+  const { job, workItem } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ payload: job.payload })
+      .from(job)
+      .innerJoin(workItem, eq(workItem.id, jobItemId(q)))
+      .where(
+        and(
+          eq(workItem.state, "queued"),
+          eq(workItem.cancelRequested, 0),
+          or(isNull(job.itemVersion), eq(job.itemVersion, workItem.version)),
+          inArray(job.status, ["pending", "running"]),
+          isNotNull(jsonField(job.payload, "capacityWait", "modelProbe")),
+        ),
+      ),
+  );
+}
+
 export function* pendingPolicyReadJobsSteps(q: Q) {
   const { job } = q.t;
   return yield* q.all(

@@ -2440,6 +2440,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   itemId,
                   providers: issueVmProviders(),
                   now,
+                  probeAgent: opts?.probeAgent,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },

@@ -1140,7 +1140,7 @@ export type OrchestratorOptions = {
     q: Q,
     itemId: string,
     now: number,
-    options?: { create?: boolean; repository?: RepositoryBinding | null },
+    options?: { create?: boolean; repository?: RepositoryBinding | null; probeAgent?: string },
   ) => Steps<IssueVmPlacement | null>;
   /**
    * Why the item's owner has no runner they may use for this agent, for the runner-setup hold
@@ -3397,7 +3397,17 @@ export class Orchestrator {
       )
         return;
       if (await this.askAboutModel(item.id, error)) return;
-      if (capacityWaitIn(error)?.modelWait && (await this.requeueForModel(item, job))) {
+      const capacityWait = capacityWaitIn(error);
+      if (
+        capacityWait?.modelWait &&
+        (await this.requeueForModel(
+          item,
+          job,
+          undefined,
+          undefined,
+          await this.nextRunnerWait(job, error),
+        ))
+      ) {
         journalCaught(
           error,
           "orchestrator.executeRetried.executeQueued",
@@ -3644,6 +3654,7 @@ export class Orchestrator {
     job: Job,
     body = "Retry once a runner offers the selected model.",
     retry?: number,
+    capacityWait?: RunnerCapacityWaitState | null,
   ): Promise<boolean> {
     const now = this.now();
     const handoff = readString(job.payload, "handoff");
@@ -3680,7 +3691,9 @@ export class Orchestrator {
           reason: "follow_up",
           body: handoff ?? body,
           now,
-          ...(carried ? { carried } : {}),
+          ...(capacityWait || carried
+            ? { carried: { ...carried, ...(capacityWait && { capacityWait }) } }
+            : {}),
         })) !== null
       );
     });
@@ -4053,6 +4066,7 @@ export class Orchestrator {
       since: waited?.since ?? this.now(),
       attempt: waited ? waited.attempt + 1 : 0,
       runnerIds: error.runnerIds,
+      ...(error.modelProbe ? { modelProbe: error.modelProbe } : {}),
       ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
       online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
       ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
@@ -4465,7 +4479,13 @@ export class Orchestrator {
   ): Steps<IssueVmPlacement | null> {
     const now = this.now();
     const item = yield* getWorkItemSteps(q, itemId);
+    const probeAgent =
+      item && options?.create !== false && !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
+        ? (yield* this.admissionProfilesSteps(q, item, loadSettings(this.options.pawsRoot)))
+            ?.implementer.agent
+        : undefined;
     const placement = yield* this.options.issueVm!(q, itemId, now, {
+      probeAgent,
       ...options,
       ...(item?.brief?.issueVmIntake
         ? { repository: this.repositoryAdmissions.get(itemId)?.repository ?? null }
