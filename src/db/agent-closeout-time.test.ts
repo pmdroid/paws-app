@@ -103,10 +103,7 @@ test("a finish for another attempt leaves the check open until the run ends", as
   expect((await accrue()).item.closeoutMs).toBe(15 * MINUTE);
   await markRun(db, run.id, "ended", clock.now());
   clock.advance(5 * MINUTE);
-  expect((await accrue()).item).toMatchObject({
-    closeoutMs: 15 * MINUTE,
-    implementMs: 5 * MINUTE,
-  });
+  expect((await accrue()).item).toMatchObject({ closeoutMs: 15 * MINUTE, implementMs: 5 * MINUTE });
 });
 
 test("the Closeout limit applies during the check and names the counted stage", async () => {

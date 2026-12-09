@@ -692,10 +692,8 @@ function* accrueAwakeTimeSteps(
   forcedHold?: "slot" | "ci",
 ): Steps<TimeStage | null> {
   const current = yield* requireWorkItemSteps(q, id, true);
-  const baseline =
-    sinceMono === undefined
-      ? current.lastMonoMs
-      : Math.max(sinceMono, current.lastMonoMs ?? sinceMono);
+  let baseline = current.lastMonoMs;
+  if (sinceMono !== undefined) baseline = Math.max(sinceMono, baseline ?? sinceMono);
   const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
   const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
   // Only an execution job doing agent or Closeout work spends the budget. Idle running,
