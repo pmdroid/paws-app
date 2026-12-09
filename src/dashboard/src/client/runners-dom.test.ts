@@ -39,6 +39,7 @@ const runner: Runner = {
   os: null,
   version: "1.2.0",
   idle: true,
+  agents: [{ agent: "claude", state: "needs-sign-in" }],
   codingAgents: [
     { agent: "claude", current: "2.0.0", pending: null, reportedAt: 1 },
     { agent: "codex", current: "0.9.0", pending: null, reportedAt: 1 },
@@ -61,6 +62,8 @@ beforeEach(() => {
     if (path === "/api/auth/session") return Response.json({ userId: "owner", role: "member" });
     if (path === `/api/runners/${RUNNER}/policy`) return Response.json({ ownerUserId: "owner" });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
+    if (path === "/api/runners/agent-accounts")
+      return Response.json({ accounts: [{ agent: "claude", credential: {}, usage: null }] });
     if (path === "/api/runners/vm") return Response.json({ available: false });
     if (path === "/api/workspaces/members")
       return Response.json({ members: [{ id: "owner", name: "Owner" }] });
@@ -634,6 +637,7 @@ const othersRunner: Runner = {
   name: "dana-box",
   ownerUserId: "dana",
   ownerName: "Dana",
+  agents: [{ agent: "claude", state: "signed-in" }],
 };
 
 test("an admin sees their runners, the shared hosts, members' runners and the add controls", async () => {
@@ -646,6 +650,10 @@ test("an admin sees their runners, the shared hosts, members' runners and the ad
     "members",
   ]);
   const [yours, hosts, , members] = sections;
+  expect(yours!.querySelector("td:nth-child(4) .tag.bad")?.textContent).toBe(
+    "Claude needs sign-in",
+  );
+  expect(members!.querySelector("td:nth-child(4) .tag")?.textContent).toBe("Claude signed in");
   expect(yours!.querySelector("h2")!.textContent).toBe("Your runners");
   expect(yours!.textContent).toContain(
     "Only you use these, with your own agent accounts. An admin adds them.",
@@ -718,7 +726,11 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
     failure: null,
   };
   const root = await mountSections("admin", {
-    runners: [runner, hostRunner],
+    runners: [
+      runner,
+      hostRunner,
+      { ...othersRunner, agents: [{ agent: "claude", state: "unavailable", reason: "busy" }] },
+    ],
     vms: [
       creating,
       {
@@ -727,7 +739,7 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
         identifier: "PAS-2",
         failure: "Capacity exhausted\nProvider trace",
       },
-      { ...creating, identifier: "PAS-3", phase: "installing" },
+      { ...creating, identifier: "PAS-3", phase: "installing", runnerId: othersRunner.id },
       {
         ...creating,
         identifier: "PAS-4",
@@ -746,6 +758,7 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
   expect(second!.querySelector("p.text-state-failed")?.textContent).toBe("Capacity exhausted");
   expect(second!.textContent).not.toContain("Provider trace");
   expect(installing!.querySelector(".tag")?.textContent).toBe("Installing runner");
+  expect(installing!.querySelector(".tag.warn")?.textContent).toBe("Claude unavailable: busy");
   expect(installing!.querySelector(".ds-glyph-running")).not.toBeNull();
   expect(failed!.querySelector(".tag .ds-glyph-human")).not.toBeNull();
   expect(failed!.querySelector(".tag")?.textContent).toBe("Failed");

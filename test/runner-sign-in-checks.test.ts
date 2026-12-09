@@ -19,7 +19,6 @@ import {
 import { createRunnerWork } from "../src/runner-work";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerHelpers } from "../src/runner-helpers";
-import { createRunnerHttp, type RunnerControl } from "../src/runner-control";
 import { workspaceId, type WorkspacePrincipal } from "../src/workspace";
 import { RunnerHealthResultSchema, type RunnerCommand } from "../src/runner-protocol";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
@@ -420,27 +419,6 @@ test("paused, draining, revoked and unseen runners are skipped", async () => {
   await f.runner("active", f.now() - 2 * 60_000);
   await f.health.refresh();
   expect(new Set((await f.checks()).map((check) => check.runnerId))).toEqual(new Set([active]));
-});
-
-test("the runner list has no per-runner agent sign-in or usage", async () => {
-  const f = await fixture();
-  const runnerId = await f.runner();
-  await f.health.refresh();
-  const [claude] = await f.checks();
-  await f.answer(claude!);
-  const http = createRunnerHttp({
-    list: () => [{ id: runnerId, name: "Runner active", status: "active" }],
-    serverVersion: () => null,
-    agentVersions: () => [],
-  } as unknown as RunnerControl);
-  const response = await http.browser(
-    new Request("https://paws.example.invalid/api/runners"),
-    f.owner,
-    [],
-  );
-  const body = (await response!.json()) as { runners: Record<string, unknown>[] };
-  expect(body.runners).toEqual([{ id: runnerId, name: "Runner active", status: "active" }]);
-  expect("agents" in body.runners[0]!).toBe(false);
 });
 
 test("a spent usage window marks the checked account exhausted until it resets", async () => {

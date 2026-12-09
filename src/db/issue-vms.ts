@@ -115,6 +115,7 @@ export function* listIssueVmsSteps(
         memberName: member.name,
         hostRunnerName: host.name,
         runnerName: runner.name,
+        runnerId: runner.id,
       })
       .from(vm)
       .innerJoin(item, eq(item.id, vm.itemId))

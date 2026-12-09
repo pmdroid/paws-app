@@ -58,6 +58,7 @@ export type Runner = {
   runtimes?: RunnerRuntime[];
   /** Coding agent versions the runner reports; older Paws releases do not list them. */
   codingAgents?: RunnerCodingAgent[];
+  agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
   /** Queued items held for this runner's slots; older Paws releases do not send it. */
   pinned?: number;
@@ -659,18 +660,16 @@ function codingAgentRows(
     .join("");
 }
 
-type AccountSummary = {
-  agent: string;
-  credential: unknown;
-  extraUsage: boolean;
-  usage: { limits: { usedPercent: number; resetsAt: number | null }[] } | null;
-};
+type AgentSignIn = { agent: string } & (
+  | { state: "signed-in" | "needs-sign-in" }
+  | { state: "limit"; resetsAt: number | null }
+  | { state: "unavailable"; reason: string }
+);
 type RunnerListView = {
   now: number;
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
-  accounts?: AccountSummary[];
   memberVms?: ReadonlyMap<string, MemberVm>;
 };
 type RowTag = [tone: string, text: string];
@@ -681,7 +680,6 @@ function runnerRowTags(
   view: RunnerListView,
 ): { status: RowTag[]; agents: RowTag[] } {
   const live = runner.status !== "revoked";
-  const agents = (runner.codingAgents ?? []).filter((entry) => entry.current);
   const status: RowTag[] = [
     availability(runner, view.now),
     ...(runner.status === "paused" || runner.status === "draining"
@@ -701,36 +699,27 @@ function runnerRowTags(
       : []),
     ...(live ? (runner.hostWarnings ?? []) : []).map((line): RowTag => ["warn", line]),
   ];
-  return {
-    status,
-    agents: live
-      ? agents.map((entry): RowTag => {
-          const name = AGENT_LABELS[entry.agent] ?? entry.agent;
-          if (!view.accounts) return ["", `${name} accounts unavailable`];
-          const central = view.accounts.filter((account) => account.agent === entry.agent);
-          const signedIn = central.filter((account) => account.credential);
-          if (!signedIn.length) return ["bad", `${name} needs sign-in`];
-          const resets = signedIn.map(({ extraUsage, usage }) =>
-            Math.max(
-              0,
-              ...(extraUsage ? [] : (usage?.limits ?? []))
-                .filter(
-                  (limit) =>
-                    limit.usedPercent >= 100 &&
-                    (limit.resetsAt === null || limit.resetsAt > view.now),
-                )
-                .map((limit) => limit.resetsAt ?? Infinity),
-            ),
-          );
-          const until = Math.min(...resets);
-          if (!until) return ["", `${name} signed in`];
-          return [
-            "warn",
-            `${name} quota cooldown${Number.isFinite(until) ? ` until ${new Date(until).toLocaleString()}` : " · reset time unknown"}`,
-          ];
-        })
-      : [],
-  };
+  return { status, agents: runnerAgentTags(runner) };
+}
+
+function runnerAgentTags(runner: Runner): RowTag[] {
+  if (runner.status === "revoked") return [];
+  return (runner.agents ?? []).map((entry) => {
+    const name = AGENT_LABELS[entry.agent] ?? entry.agent;
+    switch (entry.state) {
+      case "signed-in":
+        return ["", `${name} signed in`];
+      case "needs-sign-in":
+        return ["bad", `${name} needs sign-in`];
+      case "unavailable":
+        return ["warn", `${name} unavailable: ${entry.reason}`];
+      case "limit":
+        return [
+          "warn",
+          `${name} quota cooldown${entry.resetsAt === null ? " · reset time unknown" : ` until ${new Date(entry.resetsAt).toLocaleString()}`}`,
+        ];
+    }
+  });
 }
 
 function tagsMarkup(tags: readonly RowTag[]): string {
@@ -1594,7 +1583,6 @@ export function createRunners() {
   let latestRunnerVersion: string | null = null;
   let minimumRunnerVersion: string | null = null;
   let agentCatalog: AgentCatalogEntry[] = [];
-  let accounts: AccountSummary[] | undefined;
   let policies = new Map<string, HostPolicy>();
   let session: Session | null = null;
   let packageListing: RunnerPackageListing | null = null;
@@ -1789,7 +1777,7 @@ export function createRunners() {
               return null;
             })
           : null;
-      const [identity, activity, hosts, accountListing, hostListing, limits] = await Promise.all([
+      const [identity, activity, hosts, hostListing, limits] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
@@ -1807,10 +1795,6 @@ export function createRunners() {
               ),
             ),
         ),
-        api<{ accounts: AccountSummary[] }>("/api/runners/agent-accounts").catch((caught) => {
-          journalCaught(caught, "runners.load.accounts", null);
-          return undefined;
-        }),
         api<{ hosts?: VmHost[]; grant?: { limit: number } | null }>("/api/vm-hosts").catch(
           (caught) => {
             journalCaught(caught, "runners.load.hosts", null);
@@ -1824,7 +1808,6 @@ export function createRunners() {
       ]);
       const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
-      accounts = accountListing?.accounts;
       if (hostListing?.hosts) vmHosts = hostListing.hosts;
       const providers =
         identity.role === "admin" &&
@@ -2004,7 +1987,6 @@ export function createRunners() {
       serverVersion,
       latestRunnerVersion,
       minimumRunnerVersion,
-      accounts,
       memberVms,
     };
     const hostIds = new Set(vmHosts.map((host) => host.id));
@@ -2015,11 +1997,15 @@ export function createRunners() {
       (runner) => runner.ownerUserId !== session?.userId && !hostIds.has(runner.id),
     );
     const yours = `<section class="flex min-w-0 flex-col gap-3" aria-labelledby="your-runners-heading" data-runners-section="yours"><h2 id="your-runners-heading">Your runners</h2><p class="muted">Only you use these, with your own agent accounts. An admin adds them.</p>${own.length ? runnerTilesMarkup(own, rows) + runnerTableMarkup(own, rows) : "<p data-runners-empty>You have no runner of your own. Your issues run in issue VMs.</p>"}</section>`;
+    const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
+      const runner = runners.find((entry) => entry.id === runnerId);
+      return runner ? tagsMarkup(runnerAgentTags(runner)) : "";
+    });
     const sections = !loaded
       ? ""
       : !listed && !vmHosts.length && empty
-        ? issueVmsMarkup(issueVms, issueVmsNeedSetup, now)
-        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${issueVmsMarkup(issueVms, issueVmsNeedSetup, now)}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
+        ? issueVmRows
+        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${issueVmRows}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
     return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : ""}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
   }
   function detailView(id: string, now: number, notices: string): string {
