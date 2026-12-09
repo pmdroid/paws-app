@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -205,7 +206,7 @@ jobs:
           test "$TEST_RESULT" = success
           test "$POSTGRES_RESULT" = success
           test "$CHECKS_RESULT" = success
-          if [ "$EVENT_NAME" = push ]; then
+          if [ "$EVENT_NAME" != pull_request ]; then
             test "$SELECTION_RESULT" = skipped
             test "$STRESS_RESULT" = skipped
           else

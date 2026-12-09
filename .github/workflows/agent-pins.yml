@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     steps:
@@ -36,6 +37,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1
+        id: pin-pr
         if: steps.refresh.outputs.changed == 'true'
         with:
           branch: automation/agent-pins
@@ -47,3 +49,7 @@ jobs:
             package.json
             bun.lock
             deploy/linux/agents.json
+      - name: Run CI on the pin branch
+        if: steps.pin-pr.outputs.pull-request-operation == 'created' || steps.pin-pr.outputs.pull-request-operation == 'updated'
+        env: { GH_TOKEN: '${{ github.token }}', PIN_BRANCH: '${{ steps.pin-pr.outputs.pull-request-branch }}' }
+        run: gh workflow run ci.yml --ref "$PIN_BRANCH"
