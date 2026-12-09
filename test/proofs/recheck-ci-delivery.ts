@@ -28,6 +28,7 @@ export default {
       while (!(await ciWaitMarked())) await new Promise((resolve) => setTimeout(resolve, 50));
       seen.deliveredReads = readinessReads();
       ci.pending = false;
+      const branch = proof.github.opened[0]!.head;
       seen.woke = await acceptGitHubDelivery(
         proof.store,
         {
@@ -35,7 +36,7 @@ export default {
           event: "check_run",
           payload: JSON.stringify({
             action: "completed",
-            check_run: { head_sha: "", check_suite: { head_branch: proof.github.opened[0]!.head } },
+            check_run: { conclusion: "failure", check_suite: { head_branch: branch } },
           }),
         },
         Date.now(),

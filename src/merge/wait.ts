@@ -44,6 +44,7 @@ export type MergeWait = {
   reread?: boolean;
   ask?: true;
   recheckAt?: number;
+  debounceUntil?: number;
 };
 
 export async function parkMerge(
@@ -53,6 +54,10 @@ export async function parkMerge(
   wait: Partial<MergeWait> = {},
 ): Promise<"parked" | "expired" | "ask" | "lost"> {
   const payload = payloadRecord(job.payload);
+  if (wait.debounceUntil !== undefined)
+    return park(store, job, wait.debounceUntil, payload, now, true);
+  delete payload.ciWaitReread;
+  if (wait.reread) payload.ciWaitReread = true;
   delete payload.mergeFailure;
   delete payload.ciWaitChecks;
   if (wait.reason)
@@ -155,7 +160,9 @@ async function park(
   runAt: number,
   payload: Record<string, unknown>,
   now: number,
+  debounced = false,
 ): Promise<"parked" | "lost"> {
+  if (!debounced) payload.ciWaitNextReadAt = runAt;
   const parked = await store.run((q) =>
     parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now }),
   );

@@ -163,11 +163,7 @@ export async function acceptGitHubDelivery(
     recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
       journalCaught(error, "mergeJobs.itemCi", null),
     );
-  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
-    if (ciBinding && (delivery.event === "check_run" || delivery.event === "check_suite"))
-      await recordCi(JSON.parse(delivery.payload));
-    return false;
-  }
+  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) return false;
   const body: unknown = JSON.parse(delivery.payload);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
@@ -291,7 +287,7 @@ function mainMove(event: string, body: unknown): QueueConflictSweep | null {
   return null;
 }
 
-const QUIET_CHECK_RUN = new Set(["success", "neutral", "skipped"]);
+const WAKE_CHECK_RUN = new Set(["failure", "timed_out", "action_required"]);
 
 function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branches: Set<string> } {
   const record = payloadRecord(body);
@@ -302,7 +298,7 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   if (
     ((event === "check_suite" || event === "check_run") && record.action !== "completed") ||
     (event === "check_run" &&
-      QUIET_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
+      !WAKE_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
     (event === "status" && record.state === "pending")
   )
     return { shas: new Set(), branches: new Set() };

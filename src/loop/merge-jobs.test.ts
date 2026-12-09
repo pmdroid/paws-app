@@ -538,10 +538,17 @@ describe("GitHub deliveries", () => {
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
   });
 
-  test("a successful check_run doesn't wake the merge job, but a failed one and the finished suite do", async () => {
+  test("only a failing completed check_run wakes the merge job", async () => {
     const { db, clock, id } = await parked();
     const parkedAt = (await getJob(db, id))?.runAt;
-    for (const [n, conclusion] of ["success", "skipped", "neutral"].entries())
+    for (const [n, conclusion] of [
+      "success",
+      "skipped",
+      "neutral",
+      "cancelled",
+      "stale",
+      null,
+    ].entries())
       await deliver(
         db,
         clock.now(),
@@ -574,6 +581,7 @@ describe("GitHub deliveries", () => {
         action: "completed",
         check_run: {
           head_sha: sha,
+          conclusion: "failure",
           ...(headBranch ? { check_suite: { head_branch: headBranch } } : {}),
         },
       });
@@ -653,14 +661,14 @@ describe("GitHub deliveries", () => {
         "check_run",
         () => ({
           action: "completed",
-          check_run: { head_sha: head, check_suite: { head_branch: null } },
+          check_run: { head_sha: head, conclusion: "timed_out" },
         }),
       ],
       [
         "check_run",
         (branch) => ({
           action: "completed",
-          check_run: { head_sha: "c".repeat(40), check_suite: { head_branch: branch } },
+          check_run: { conclusion: "action_required", check_suite: { head_branch: branch } },
         }),
       ],
       ["status", (branch) => ({ sha: "c".repeat(40), branches: [{ name: branch }] })],
@@ -836,12 +844,12 @@ describe("merge poll backstop", () => {
     expect(reads).toEqual([0, 15, 30, 45].map((m) => m * 60_000));
   });
 
-  test("a completed check_run for the waiting head wakes the CI wait at once", async () => {
+  test("a completed check_suite for the waiting head wakes the CI wait at once", async () => {
     const { db, clock, id, loop, reads, tickFor } = await ciWait();
     await loop.tick();
     clock.advance(4 * 60_000);
-    const payload = JSON.stringify({ action: "completed", check_run: { head_sha: "h" } });
-    const delivery = { deliveryId: "c", event: "check_run", payload };
+    const payload = JSON.stringify({ action: "completed", check_suite: { head_sha: "h" } });
+    const delivery = { deliveryId: "c", event: "check_suite", payload };
     expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
     await tickFor(41 * 60_000);
