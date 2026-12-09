@@ -24,13 +24,14 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
+  errorSummary,
   JOB_KIND,
   retryBackoffMs,
   TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
-import { emitJobReady, enqueueJobOnceSteps, errorText } from "./jobs";
+import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
@@ -679,7 +680,7 @@ export function* retryOutboxSteps(
         }),
     );
   }
-  const message = errorText(error);
+  const message = errorSummary(error);
   const updated = yield* q.one(
     q.orm
       .update(outbox)

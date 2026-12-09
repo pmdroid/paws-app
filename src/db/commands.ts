@@ -17,7 +17,6 @@ import {
   parkLeasedJobSteps,
   emitJobReady,
   enqueueJobOnceSteps,
-  errorText,
   noteJobErrorSteps,
 } from "./jobs";
 import {
@@ -394,7 +393,7 @@ export function* drainCommandsSteps(
         delivered(command);
       } catch (error) {
         journalCaught(error, "commands.drainCommands.emit", command.itemId);
-        yield* noteJobErrorSteps(q, job.id, errorText(error));
+        yield* noteJobErrorSteps(q, job.id, error);
       }
     }
     handled += 1;

@@ -359,6 +359,7 @@ import {
   queueLine,
   systemClock,
   parseLinearCommand,
+  errorSummary,
   isHostDiskFull,
   isTransient,
   isTransientGitError,
@@ -3470,7 +3471,7 @@ export class Orchestrator {
           handoff: readString(job.payload, "handoff"),
           message: diskFull ? null : retryNote(message, delayMs),
           now: this.now(),
-          ...(diskFull ? { lastError: message } : {}),
+          ...(diskFull ? { lastError: errorSummary(error) } : {}),
         });
 
         journalCaught(

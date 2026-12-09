@@ -122,14 +122,7 @@ export async function retryMergeLater(
   const attempts =
     error instanceof SquashServerError ? Math.max(0, job.attempts - 1) : job.attempts;
   return await store.run((q) =>
-    retryLeasedJobSteps(
-      q,
-      job,
-      now + delayMs,
-      error instanceof Error ? error.message : String(error),
-      attempts,
-      payload,
-    ),
+    retryLeasedJobSteps(q, job, now + delayMs, error, attempts, payload),
   );
 }
 
