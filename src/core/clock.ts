@@ -6,8 +6,12 @@ export interface Clock {
 
 export const systemClock: Clock = {
   now: () => Date.now(),
-  mono: () => Number(process.hrtime.bigint() / 1_000_000n),
+  mono: () => sharedMono(performance.timeOrigin, performance.now()),
 };
+
+export function sharedMono(timeOrigin: number, sinceStart: number): number {
+  return Math.floor(timeOrigin + sinceStart);
+}
 
 /**
  * Test clock. `advance` moves both timelines. `sleep` moves only the wall

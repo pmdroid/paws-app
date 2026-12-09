@@ -55,7 +55,7 @@ export type {
   RunStatus,
   WorkItem,
 } from "./types";
-export { FakeClock, systemClock, type Clock } from "./clock";
+export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
 export { sleep } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
