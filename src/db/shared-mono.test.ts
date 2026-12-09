@@ -7,7 +7,8 @@ const MINUTE = 60_000;
 const T0 = 1_796_000_000_000;
 const older = T0;
 const younger = T0 + 226 * MINUTE;
-const monoOf = (processStart: number, wall: number) => sharedMono(processStart, wall - processStart);
+const monoOf = (processStart: number, wall: number) =>
+  sharedMono(processStart, wall - processStart);
 
 for (const [first, second] of [
   [older, younger],
@@ -34,7 +35,14 @@ test("a baseline from a process still on the process-relative clock resets inste
   await beginImplementRun(db, item.id, wall);
   await accrueAwake(db, item.id, 74 * MINUTE, wall, undefined, true);
   await accrueAwake(db, item.id, monoOf(younger, wall + MINUTE), wall + MINUTE, undefined, true);
-  await accrueAwake(db, item.id, monoOf(older, wall + 2 * MINUTE), wall + 2 * MINUTE, undefined, true);
+  await accrueAwake(
+    db,
+    item.id,
+    monoOf(older, wall + 2 * MINUTE),
+    wall + 2 * MINUTE,
+    undefined,
+    true,
+  );
   expect((await getWorkItem(db, item.id))!.implementMs).toBe(MINUTE);
   await close();
 });
