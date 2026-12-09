@@ -33,7 +33,13 @@ import {
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import { PULL_RUN_MISSING, SquashServerError, type GitHubBinding } from "../github";
+import {
+  deliveryBody,
+  PULL_RUN_MISSING,
+  SquashServerError,
+  type GitHubBinding,
+  type GitHubDelivery,
+} from "../github";
 import { recordItemCiDelivery } from "./item-ci";
 import { askSteps } from "./operations";
 import { prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
@@ -143,7 +149,7 @@ export function mergeFailureStreak(
 
 export async function acceptGitHubDelivery(
   store: Db,
-  delivery: { deliveryId: string; event: string; payload: string },
+  delivery: GitHubDelivery,
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
@@ -157,7 +163,7 @@ export async function acceptGitHubDelivery(
       journalCaught(error, "mergeJobs.itemCi", null),
     );
   if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) return false;
-  const body: unknown = JSON.parse(delivery.payload);
+  const body = deliveryBody(delivery);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
   const wait = comments?.commentWait?.();
@@ -165,7 +171,7 @@ export async function acceptGitHubDelivery(
   const pushed = outsidePushDelivery(delivery.event, body);
   const appLogin = pushed ? (comments?.appLogin(`${pushed.owner}/${pushed.repo}`) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
-    if (!(yield* recordGitHubDeliverySteps(q, delivery, now))) return null;
+    if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait);
     const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);

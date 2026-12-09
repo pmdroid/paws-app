@@ -51,7 +51,12 @@ export type {
   MergeQueueRemoval,
   MergeQueueRemovalCause,
 } from "./merge-queue";
-export { checkGitHubSignature, handleGitHubWebhook, hasGitHubSignatureFormat } from "./webhook";
+export {
+  checkGitHubSignature,
+  deliveryBody,
+  handleGitHubWebhook,
+  hasGitHubSignatureFormat,
+} from "./webhook";
 export type { SignatureCheck } from "./webhook";
 export { signAppJwt } from "./jwt";
 export {
@@ -185,7 +190,7 @@ export type {
   CiCheck,
   CiCheckState,
 } from "./types";
-export type { GitHubWebhook } from "./webhook";
+export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
 export { defaultGitExec } from "./git";
 export {

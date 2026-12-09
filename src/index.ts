@@ -1964,7 +1964,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             void reconciler
               ?.recheckBlocked(abort.signal)
               .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
-          const moved = mainCommitRepository(delivery.event, delivery.payload);
+          const moved = mainCommitRepository(delivery.event, delivery.body);
           if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
           return acceptGitHubDelivery(
             store,

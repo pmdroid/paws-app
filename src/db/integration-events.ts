@@ -4,11 +4,9 @@ import type { githubDelivery } from "./schema-pg";
 
 export type IntegrationEvent = typeof githubDelivery.$inferSelect;
 
-export function* recordGitHubDeliverySteps(
-  q: Q,
-  input: { deliveryId: string; event: string; payload?: string },
-  now = Date.now(),
-) {
+type DeliveryReceipt = { deliveryId: string; event: string; payload?: string; body?: unknown };
+
+export function* recordGitHubDeliverySteps(q: Q, input: DeliveryReceipt, now = Date.now()) {
   const { githubDelivery } = q.t;
   const inserted = yield* q.all(
     q.orm
@@ -16,7 +14,7 @@ export function* recordGitHubDeliverySteps(
       .values({
         deliveryId: input.deliveryId,
         event: input.event,
-        ...deliveryPull(input.payload),
+        ...deliveryPull(input.payload, input.body),
         receivedAt: now,
       })
       .onConflictDoNothing({ target: githubDelivery.deliveryId })
@@ -27,7 +25,7 @@ export function* recordGitHubDeliverySteps(
 
 export async function recordGitHubDelivery(
   store: Db,
-  input: { deliveryId: string; event: string; payload?: string },
+  input: DeliveryReceipt,
   now = Date.now(),
 ): Promise<boolean> {
   return store.run((q) => recordGitHubDeliverySteps(q, input, now));
@@ -79,9 +77,16 @@ export function* githubDeliveryRecordedSteps(q: Q, deliveryId: string) {
   return row !== undefined;
 }
 
-function deliveryPull(payload?: string): { repository: string | null; pullNumber: number | null } {
+function deliveryPull(
+  payload?: string,
+  parsed?: unknown,
+): { repository: string | null; pullNumber: number | null } {
   try {
-    const body = JSON.parse(payload ?? "null");
+    const body = (parsed !== undefined ? parsed : JSON.parse(payload ?? "null")) as {
+      repository?: { full_name?: unknown };
+      pull_request?: { number?: unknown };
+      issue?: { number?: unknown };
+    } | null;
     const repository = body?.repository?.full_name;
     const number = body?.pull_request?.number ?? body?.issue?.number;
     return {

@@ -233,7 +233,7 @@ test("a pause with nothing queued still alerts, and a main commit or a restart l
 
 test("a push to main or a pull request merged into it is a main commit; other branches aren't", () => {
   const repository = { full_name: "acme/widgets", default_branch: "main" };
-  const body = (value: object) => JSON.stringify({ repository, ...value });
+  const body = (value: object) => ({ repository, ...value });
   expect(mainCommitRepository("push", body({ ref: "refs/heads/main" }))).toBe("acme/widgets");
   expect(mainCommitRepository("push", body({ ref: "refs/heads/feature" }))).toBeNull();
   const pull = { merged: true, base: { ref: "main" } };

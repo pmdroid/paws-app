@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -65,7 +65,8 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
       accepted.push(value);
     },
   };
-  const body = JSON.stringify({ zen: "京都" });
+  const parsed = { zen: "京都" };
+  const body = JSON.stringify(parsed);
   const valid = request(body);
   expect(
     (await handleGitHubWebhook(new Request(valid, { body: body + " " }), secret, inbox)).status,
@@ -74,13 +75,17 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
     (await handleGitHubWebhook(request(body, { "x-hub-signature-256": "" }), secret, inbox)).status,
   ).toBe(401);
   expect((await handleGitHubWebhook(request(body), null, inbox)).status).toBe(401);
-  expect((await handleGitHubWebhook(request("invalid"), secret, inbox)).status).toBe(400);
+  const invalid = await handleGitHubWebhook(request("invalid"), secret, inbox);
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toEqual({ ok: false, reason: "invalid_payload" });
   expect(
     (await handleGitHubWebhook(request(body, { "x-github-delivery": "" }), secret, inbox)).status,
   ).toBe(400);
   expect(accepted).toEqual([]);
   expect((await handleGitHubWebhook(request(body), secret, inbox)).status).toBe(200);
-  expect(accepted).toEqual([{ deliveryId: "delivery-1", event: "ping", payload: body }]);
+  expect(accepted).toEqual([
+    { deliveryId: "delivery-1", event: "ping", payload: body, body: parsed },
+  ]);
 });
 
 test("GitHub webhook does not acknowledge a verified event until its inbox accepts it", async () => {
@@ -100,6 +105,8 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
   const env = { PAWS_HOME: home, PAWS_PORT: "0", GITHUB_WEBHOOK_SECRET: secret };
   let paws = await startPaws(env);
   const payload = JSON.stringify({ action: "opened", pull_request: { number: 1 } });
+  const parse = spyOn(JSON, "parse");
+  const payloadParses = () => parse.mock.calls.filter(([value]) => value === payload).length;
   try {
     const send = () => {
       const delivery = request(payload);
@@ -110,10 +117,12 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
       });
     };
     expect((await send()).status).toBe(200);
+    expect(payloadParses()).toBe(1);
     expect(await githubDeliveryRows(paws.store)).toHaveLength(1);
     await paws.stop();
     paws = await startPaws(env);
     expect((await send()).status).toBe(200);
+    expect(payloadParses()).toBe(2);
     expect(await githubDeliveryRows(paws.store)).toMatchObject([
       { deliveryId: "delivery-1", event: "ping", receivedAt: expect.any(Number) },
     ]);
@@ -124,6 +133,7 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
     expect(stored.length).toBeGreaterThan(0);
     expect(stored.some((text) => text.includes(secret))).toBe(false);
   } finally {
+    parse.mockRestore();
     await paws.stop();
     rmSync(home, { recursive: true, force: true });
   }

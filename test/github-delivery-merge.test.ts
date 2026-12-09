@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
+import { enqueueJob, getJob, JobLoop, OutboxDispatcher, listJobs } from "../src/db";
 import { createFakeGitHub, fakeMergeReadiness, type GitHubResponse } from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { acceptGitHubDelivery, attachOrchestrator } from "../src/loop";
@@ -24,6 +24,33 @@ const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   publicKeyEncoding: { type: "spki", format: "pem" },
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+
+test("a parsed check_suite body wakes its merge job even when the payload has another head", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const job = await enqueueJob(db, {
+      queue: JOB_KIND.merge,
+      jobKey: "merge:parsed",
+      payload: { head: "parsed-head" },
+      runAt: 2_000,
+    });
+    expect(
+      await acceptGitHubDelivery(
+        db,
+        {
+          deliveryId: "parsed-delivery",
+          event: "check_suite",
+          payload: JSON.stringify({ action: "completed", check_suite: { head_sha: "raw-head" } }),
+          body: { action: "completed", check_suite: { head_sha: "parsed-head" } },
+        },
+        1_000,
+      ),
+    ).toBe(true);
+    expect((await getJob(db, job))?.runAt).toBe(1_000);
+  } finally {
+    await close();
+  }
 });
 
 test("a green check_suite delivery for the pull request's head merges it before the next poll", async () => {

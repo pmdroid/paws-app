@@ -1249,15 +1249,16 @@ for (const cause of ["outside the installation", "suspended"])
     }
   });
 
-test("an installation_repositories webhook and the ten-minute sweep refresh the cached list", async () => {
+test("a parsed installation webhook and the ten-minute sweep refresh the cached list", async () => {
   const { f, installations, listed } = await connectedWorkspace();
   try {
     expect(await listed()).toEqual(["acme/widgets"]);
     f.github.installed.push(gadgets);
     await refreshingInstallations(installations, { accept: async () => null })!.accept({
       deliveryId: "delivery",
-      event: "installation_repositories",
-      payload: JSON.stringify({ action: "added", installation: { id: 22 } }),
+      event: "installation",
+      payload: "invalid",
+      body: { action: "created", installation: { id: 22 } },
     });
     let before = f.calls.length;
     expect(await listed()).toEqual(["acme/gadgets", "acme/widgets"]);
