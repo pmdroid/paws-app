@@ -75,7 +75,7 @@ const RUN_SCRIPT = [
   "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
   "  fi",
   "fi",
-  `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${pinned.runnerVersion}' ]; then`,
+  `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${RUNNER_VERSION}' ]; then`,
   "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
   "else",
   'installer_log=$(mktemp "$stage/installer.XXXXXX")',
