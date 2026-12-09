@@ -56,8 +56,7 @@ export async function parkMerge(
   const payload = payloadRecord(job.payload);
   if (wait.debounceUntil !== undefined)
     return park(store, job, wait.debounceUntil, payload, now, true);
-  delete payload.ciWaitReread;
-  if (wait.reread) payload.ciWaitReread = true;
+  payload.ciWaitReread = wait.reread;
   delete payload.mergeFailure;
   delete payload.ciWaitChecks;
   if (wait.reason)

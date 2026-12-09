@@ -574,8 +574,6 @@ const CHECK_EVENTS = new Set([
 const PULL_RUN_WAIT_MS = 10 * 60_000;
 export const PULL_RUN_MISSING = "CI didn't report";
 
-const READINESS_CACHE_TTL_MS = 10 * 60_000;
-
 function readinessCache<T>() {
   type Entry = { until: number; value: Promise<T> };
   const clients = new WeakMap<GitHubClient, Map<string, Entry>>();
@@ -594,7 +592,7 @@ function readinessCache<T>() {
     };
     void entry.value.then((result) => {
       if (result == null) discard();
-      else entry.until = Date.now() + READINESS_CACHE_TTL_MS;
+      else entry.until = Date.now() + 10 * 60_000;
     }, discard);
     return entry.value;
   };

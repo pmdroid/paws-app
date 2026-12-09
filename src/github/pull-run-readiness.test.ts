@@ -70,7 +70,7 @@ test("CI configuration is cached per base and failed reads are retried", async (
       },
     },
   };
-  const count = (part: string) => calls.filter((path) => path.includes(part)).length;
+  const count = (part: string) => calls.filter((call) => call.includes(part)).length;
   for (const next of ["/contents/", ""]) {
     expect((await readMergeReadiness(input)).outcome).toBe("blocked");
     fail = next;

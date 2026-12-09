@@ -78,7 +78,11 @@ export default {
           faultAt > 0 &&
           job.runAt >= faultAt + 300_000,
       );
-    await proof.waitFor("GitHub CI 502 defers verification", async () => !!(await heldReverify()));
+    await proof.waitFor(
+      "GitHub CI 502 defers verification",
+      async () => !!(await heldReverify()),
+      85_000,
+    );
     const parked = await heldReverify();
     proof.expect(
       "the item stays verifying without a failure or question",

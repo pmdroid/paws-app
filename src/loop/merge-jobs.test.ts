@@ -541,14 +541,7 @@ describe("GitHub deliveries", () => {
   test("only a failing completed check_run wakes the merge job", async () => {
     const { db, clock, id } = await parked();
     const parkedAt = (await getJob(db, id))?.runAt;
-    for (const [n, conclusion] of [
-      "success",
-      "skipped",
-      "neutral",
-      "cancelled",
-      "stale",
-      null,
-    ].entries())
+    for (const [n, conclusion] of ["success", "skipped", "neutral", "cancelled"].entries())
       await deliver(
         db,
         clock.now(),

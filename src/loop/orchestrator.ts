@@ -8351,7 +8351,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
     let reason: "wake" | "backstop" | "reread" = woke
       ? "wake"
-      : typeof ciWaitNextReadAt === "number" && !ciWaitReread
+      : ciWaitNextReadAt && !ciWaitReread
         ? "backstop"
         : "reread";
     const run: MergeRun = { payload, jobId };

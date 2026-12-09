@@ -44,6 +44,7 @@ export default {
       if (refused.length === 0 && request.method === "PUT" && request.path.endsWith("/merge")) {
         refused.push((request.body as { sha: string }).sha);
         proof.github.ci.pending = true;
+        clock.advance(60_000);
         return {
           status: 405,
           body: { message: "Repository rule violations found", errors: [{ message: QUEUED }] },
