@@ -1110,14 +1110,31 @@ describe("hostEnrollmentCommand", () => {
   };
   const command = hostEnrollmentCommand(enrollment, true);
   const steps = command.split(" && \\\n  ");
+  const conffileOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
   test("grants or denies Docker for agent jobs explicitly, so the installer never asks a terminal", () => {
     expect(steps).toContain(
-      'sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y --reinstall "./$deb"',
+      `sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
     );
     expect(hostEnrollmentCommand(enrollment, false)).toContain(
-      'PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install -y --reinstall "./$deb"',
+      `PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
     );
     expect(hostEnrollmentCommand(enrollment, false)).not.toContain("rootlesskit");
+  });
+  test("configures pending packages after updating and passes conffile options to both installs", () => {
+    const updateIndex = steps.indexOf("sudo apt-get update");
+    const configure =
+      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }";
+    expect(updateIndex).toBeGreaterThanOrEqual(0);
+    expect(steps[updateIndex + 1]).toBe(configure);
+    const installs = steps.filter((step) => step.includes("apt-get install"));
+    expect(installs).toHaveLength(2);
+    for (const install of installs) {
+      expect(install).toContain(conffileOptions);
+      expect(steps.indexOf(install)).toBeGreaterThan(updateIndex + 1);
+    }
+    expect(hostEnrollmentCommand(enrollment, false).split(" && \\\n  ")[updateIndex + 1]).toBe(
+      configure,
+    );
   });
   test("installs the .deb the release workflow attaches and the docs name, checked against its .sha256", async () => {
     const root = new URL("../../../../", import.meta.url);
