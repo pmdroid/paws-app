@@ -96,7 +96,7 @@ test.each([false, true])(
 );
 
 test("a finish for another attempt leaves the check open until the run ends", async () => {
-  const { clock, db, id, run, accrue, record } = await runningItem();
+  const { clock, db, run, accrue, record } = await runningItem();
   await record({ type: "started", ...attempt });
   clock.advance(10 * MINUTE);
   await record({ ...finished(10 * MINUTE), attempt: 2 });
