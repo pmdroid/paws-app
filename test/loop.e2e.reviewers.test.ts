@@ -568,6 +568,7 @@ for (const movedHead of [false, true]) {
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",
+        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
         "ENG-31: merged",
       ]);
       // The waiting merge keeps its job. A moved head never sends the accepted head back to
