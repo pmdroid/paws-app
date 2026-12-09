@@ -675,7 +675,7 @@ test("the config carries the server CA but no repository list or secret", async 
     serverCa: ca,
   });
   expect(commands(exe)[1]).toContain(
-    `printf '%s\\n' ${q(config)} | sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/config.json`,
+    `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   );
 });
 
@@ -827,7 +827,7 @@ test("a second startInstall or enroll puts the config it computes now over an ea
     expect(commands(exe)).toContain(STAGE);
     expect(readFileSync(join(vm.stage, "config.json"), "utf8")).toBe(`${CONFIG}\n`);
     expect(readFileSync(installed, "utf8")).toBe(`${CONFIG}\n`);
-    expect(vm.modes()).toContain("0600 <stage>/config.json\n");
+    expect(statSync(join(vm.stage, "config.json")).mode & 0o777).toBe(0o600);
     expect(vm.modes()).toContain(`0640 ${installed}\n`);
   }
 });
