@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
@@ -61,7 +62,12 @@ const QUESTION_TYPES: readonly string[] = [
   "tool",
 ];
 
-export function createRunnerResults(options: { store: Db; work: RunnerWork; now?: () => number }) {
+export function createRunnerResults(options: {
+  store: Db;
+  work: RunnerWork;
+  now?: () => number;
+  incrementUsage?: MetricsRecorder["incrementCounter"];
+}) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
   function* currentSteps(q: Q, runId: string, generation: number, commandId?: string) {
@@ -159,7 +165,7 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
               observedAt: at,
             });
           }
-          yield* recordAgentUsageSteps(q, {
+          yield* recordAgentUsageSteps(q, options.incrementUsage ?? incrementCounter, {
             runId: input.runId,
             generation: input.generation,
             commandId: command.id,

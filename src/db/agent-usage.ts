@@ -10,7 +10,7 @@ import {
   noCostDimension,
   type CostQuery,
 } from "./cost-query";
-import type { Q, Steps } from "./db";
+import { afterCommit, type Q, type Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
 
 const COUNTERS = ["input", "output", "thought", "cachedRead", "cachedWrite", "total"] as const;
@@ -95,7 +95,11 @@ function* previousSteps(q: Q, turn: AgentTurnUsage, sessionId: string) {
   return row ?? null;
 }
 
-export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> {
+export function* recordAgentUsageSteps(
+  q: Q,
+  increment: (name: string, labels: Record<string, string>, by: number) => void,
+  turn: AgentTurnUsage,
+): Steps<void> {
   const { workItem } = q.t;
   const item =
     turn.itemId === null
@@ -127,9 +131,10 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
     if (value === undefined || value === null) return null;
     return restarted ? value : value - (prior[key] ?? 0);
   };
-  yield* q.exec(
+  const u = q.t.agentUsage;
+  const inserted = yield* q.one(
     q.orm
-      .insert(q.t.agentUsage)
+      .insert(u)
       .values({
         id: ulid(turn.observedAt),
         runId: turn.runId,
@@ -164,8 +169,25 @@ export function* recordAgentUsageSteps(q: Q, turn: AgentTurnUsage): Steps<void> 
         reported: usage !== undefined,
         observedAt: turn.observedAt,
       })
-      .onConflictDoNothing(),
+      .onConflictDoNothing()
+      .returning({
+        input: u.inputTokens,
+        output: u.outputTokens,
+        thought: u.thoughtTokens,
+        cached_read: u.cachedReadTokens,
+        cached_write: u.cachedWriteTokens,
+        costMicros: u.costMicros,
+      }),
   );
+  if (!inserted) return;
+  const { costMicros: costDelta, ...tokens } = inserted;
+  const labels = { agent: turn.agent, model: turn.model ?? "unknown" };
+  afterCommit(q, () => {
+    for (const [kind, value] of Object.entries(tokens))
+      if (value !== null && value > 0) increment("agent.tokens", { ...labels, kind }, value);
+    if (costDelta !== null && costDelta > 0n)
+      increment("agent.cost_micros", labels, Number(costDelta));
+  });
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {

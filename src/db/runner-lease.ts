@@ -21,6 +21,7 @@ import { type Q, type Db } from "./db";
 import { ownerGoneSteps } from "./instances";
 
 export { PAWS_ALIVE_LEASE_SKEW_MS };
+export const RUNNER_ONLINE_MS = 60_000;
 
 /**
  * The runner keeps working until `lease_until + RUNNER_LEASE_GRACE_MS`, so Paws treats a lease as

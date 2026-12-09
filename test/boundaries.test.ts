@@ -446,11 +446,12 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-protocol",
     "workspace",
   ],
-  "runner-results": ["journal", "db", "runner-work", "runner-protocol", "webhook-body"],
+  "runner-results": ["journal", "db", "metrics", "runner-work", "runner-protocol", "webhook-body"],
   "runner-journal": ["db", "runner-protocol", "host-operation", "core"],
   "runner-helpers": [
     "journal",
     "db",
+    "metrics",
     "runner-protocol",
     "runner-work",
     "workspace",
