@@ -105,6 +105,7 @@ export {
   mainTestChecks,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
+  FETCH_TIMEOUT_MS,
   preExistingFindings,
   fixAttemptLimit,
   fixesLeft,

@@ -320,6 +320,7 @@ import {
   type TurnPass,
   broadTestCheck,
   candidatePolicyDigests,
+  diskMirrorMain,
   readMainPolicy,
   ciMappings,
   ciPattern,
@@ -497,6 +498,7 @@ import {
   type OutboxRow,
   type PullFeedbackWait,
   type ReviewCheckWait,
+  delegationWorkspaceIdSteps,
   type WorkItemRecord,
   type RunnerCapacityWaitState,
   PULL_REVIEW_CHECK_MAX_WAIT_MS,
@@ -852,6 +854,7 @@ import {
   rewrittenSummary,
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
+import { saveMirrorPolicySummary } from "./closeout-policy-summary";
 import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
 import {
   candidateGrowth,
@@ -4713,14 +4716,52 @@ export class Orchestrator {
       });
       return readMainPolicy(path, main);
     }
+    const readAt = this.now();
     await ensureBareMirror({
       ...repository,
       pawsRoot: this.options.pawsRoot,
       networkGit:
         item && signal ? await this.repositoryGit(item, repository, signal, "read") : undefined,
     });
-    const main = await git(["-C", path, "rev-parse", "refs/remotes/origin/main"]);
-    return readMainPolicy(path, main.trim());
+    const main = (await git(["-C", path, "rev-parse", "refs/remotes/origin/main"])).trim();
+    if (item) await this.recordMirrorPolicy(item, repository, path, main, readAt);
+    return readMainPolicy(path, main);
+  }
+
+  private async recordMirrorPolicy(
+    item: WorkItemRecord | string,
+    repository: Pick<RepositoryBinding, "owner" | "repo">,
+    path: string,
+    commit: string,
+    readAt: number,
+    refresh = true,
+  ) {
+    try {
+      const workspaceId = await this.store.run(function* (q) {
+        const record = typeof item === "string" ? yield* getWorkItemSteps(q, item) : item;
+        return record && (yield* delegationWorkspaceIdSteps(q, record.delegationId));
+      });
+      if (!workspaceId) return;
+      if (!refresh) {
+        const main = await diskMirrorMain(path);
+        if (!main.ok || main.commit !== commit) return;
+      }
+      await saveMirrorPolicySummary(
+        this.store,
+        workspaceId,
+        `${repository.owner}/${repository.repo}`,
+        path,
+        commit,
+        readAt,
+        refresh,
+      );
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.recordMirrorPolicy",
+        typeof item === "string" ? item : item.id,
+      );
+    }
   }
 
   private helperRunner(
@@ -11962,9 +12003,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (retry && this.now() < retry.at)
       return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
     try {
-      return await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(
-        mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
-      );
+      const readAt = this.now();
+      const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
+      const file = await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(path);
+      if (itemId && file.mainCommit)
+        await this.recordMirrorPolicy(itemId, repository, path, file.mainCommit, readAt, false);
+      return file;
     } catch (error) {
       journalCaught(
         error,

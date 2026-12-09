@@ -180,6 +180,8 @@ import {
   applyLinearUserChangeSteps,
   commandInstance,
   delegatedLinearUserIdSteps,
+  CLOSEOUT_POLICY_REFRESH,
+  enqueueCloseoutPolicyRefresh,
   enqueueJobOnce,
   shortenRecurringJob,
   maintainPglite,
@@ -309,6 +311,7 @@ import {
   acceptGitHubDelivery,
   type PullCommentFilter,
   attachOrchestrator,
+  refreshCloseoutPolicySummary,
   reportIssueVmPhaseSteps,
   createLinearArtifactReader,
   repositoryAtPath,
@@ -2959,6 +2962,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: QUEUE_DEPTH_EVERY_MS,
         now: Date.now(),
       });
+      created.jobs.register(CLOSEOUT_POLICY_REFRESH, async (job, context) => {
+        const refreshed = await refreshCloseoutPolicySummary({
+          store,
+          pawsRoot: paths.home,
+          signal: AbortSignal.any([context.signal, abort.signal]),
+          now: Date.now(),
+          resolveRepository: repositoryBinding,
+          repositoryToken: async (repository) => {
+            const provider = authProvider(runtime, repository, "read", resolveApp);
+            if (!provider) throw new Error("GitHub App is not configured.");
+            return provider.token();
+          },
+        });
+        if (refreshed && (await context.isCurrent()))
+          await enqueueJobOnce(store, {
+            queue: CLOSEOUT_POLICY_REFRESH,
+            jobKey: `${CLOSEOUT_POLICY_REFRESH}:${job.activationId}:${job.fireCount}`,
+            now: Date.now(),
+          });
+      });
+      await enqueueCloseoutPolicyRefresh(store, Date.now());
       created.jobs.register("closeout.stall", () => attached.recoverStalledCloseout());
       await enqueueJobOnce(store, {
         queue: "closeout.stall",

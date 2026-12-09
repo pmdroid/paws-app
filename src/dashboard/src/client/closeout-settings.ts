@@ -144,7 +144,7 @@ function selection(checks: Check[]): string {
 
 export function renderCloseoutEntry(entry: CloseoutSummaryEntry): string {
   if ("error" in entry)
-    return `<section class="card border-state-failed" data-closeout-error="${esc(entry.repository)}">${header(entry)}<p class="sub">${revision(entry.commit)}</p><p class="text-sm text-state-failed" role="status">${esc(entry.error)}</p><p class="text-sm">Closeout reruns everything until it's fixed.</p></section>`;
+    return `<section class="card border-state-failed" data-closeout-error="${esc(entry.repository)}">${header(entry)}<p class="sub">${revision(entry.commit)}</p><p class="text-sm text-state-failed" role="status">${esc(entry.error)}</p><p class="text-sm">Paws applies the policy once it has read it.</p></section>`;
   return `<section class="card" data-closeout-repo="${esc(entry.repository)}">${header(entry)}${summary(entry)}<details id="closeout-rules-${esc(entry.repository)}" data-closeout-details><summary>Checks and rules</summary><div class="mt-3 flex min-w-0 flex-col gap-3">${reruns(entry.rerun, entry.checks)}${selection(entry.checks)}</div></details></section>`;
 }
 
