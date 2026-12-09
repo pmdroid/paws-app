@@ -105,7 +105,7 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
           stderr: "cannot resolve agentbox.taile07e4.ts.net\n",
         },
   );
-  exe.scriptExec(VM, /apt-get install -y systemd-resolved/, () => ({}));
+  exe.scriptExec(VM, /apt-get install -y .* systemd-resolved/, () => ({}));
   exe.scriptExec(VM, /getent hosts probe\.localhost/, () =>
     vm.resolveExit === 0
       ? {}
@@ -176,9 +176,15 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
   expect(sent[2]).toContain("DNS=%s");
   expect(sent[2]).toContain("169.254.169.254");
   expect(sent[2]).toContain("/etc/systemd/resolved.conf.d/paws-upstream.conf");
-  expect(sent[2]!.indexOf("paws-upstream.conf")).toBeLessThan(
-    sent[2]!.indexOf("apt-get install -y systemd-resolved"),
+  const install =
+    "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold systemd-resolved";
+  expect(sent[2]).toContain(
+    "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true\n" +
+      "  export DEBIAN_FRONTEND=noninteractive\n" +
+      "  apt-get update\n" +
+      `  ${install}`,
   );
+  expect(sent[2]!.indexOf("paws-upstream.conf")).toBeLessThan(sent[2]!.indexOf(install));
   expect(sent[2]).toContain("ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf");
   expect(sent[2]).toContain("systemctl restart tailscaled.service");
   expect(sent[3]).toContain("systemctl enable --now tailscaled.service");

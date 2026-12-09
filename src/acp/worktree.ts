@@ -114,6 +114,18 @@ export async function ensureCandidateCommits(options: {
   });
 }
 
+export type MergeBase = (a: string, b: string) => Promise<string>;
+
+export function mergeBaseOf(
+  repo: string,
+  a: string,
+  b: string,
+  fallback?: MergeBase,
+): Promise<string> {
+  const onMissing = fallback && (() => fallback(a, b));
+  return git(["-C", repo, "merge-base", a, b]).then((sha) => sha.trim(), onMissing);
+}
+
 async function refreshMirror(
   path: string,
   options: Parameters<typeof ensureBareMirror>[0],

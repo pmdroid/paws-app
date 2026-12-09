@@ -221,6 +221,10 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
+  const owners = `<div data-design-primitive=""><div class="ds-tabs issue-owners" role="group" aria-label="Issue owner">
+    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="all" aria-pressed="true">Everyone</button>
+    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="mine" aria-pressed="false">Mine</button>
+  </div></div>`;
   const chips = issuePicker("project", projects) + issuePicker("agent", agents);
   const search = filterField({
     id: "issue-search",
@@ -248,7 +252,7 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
       ${more}
     </section>`;
   }).join("");
-  return `<div class="issue-list">${toolbar("Issues", tabs, `<div class="issue-chips">${chips}</div>${search}`)}
+  return `<div class="issue-list">${toolbar("Issues", tabs + owners, `<div class="issue-chips">${chips}</div>${search}`)}
     <div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
     <p class="empty issue-filter-empty"${list.issues.length ? " hidden" : ""}>${list.issues.length ? "No issues match this filter." : esc(EMPTY_ISSUES)}</p></div>`;
 }
@@ -302,6 +306,7 @@ function issueRow(generatedAt: string, item: IssueListItem): string {
         "data-issue-id": item.id,
         "data-issue-project": item.project?.id ?? NO_PROJECT_FILTER,
         "data-issue-agent": item.agent ?? "",
+        "data-issue-owner-id": item.ownerId,
         "data-issue-search": issueSearchText(item),
       },
     },

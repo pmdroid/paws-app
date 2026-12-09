@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
   setJournalSink,
   refreshVerificationJobVersionSteps,
@@ -35,6 +35,9 @@ import {
   runPendingJobNowSteps,
   type Job,
   type NewJob,
+  INSTANCE_DEAD_MS,
+  JobLoop,
+  registerInstance,
 } from "../src/db";
 import { describePglite, insertWorkItem, type PgliteTestDb } from "./pglite-fixtures";
 
@@ -64,6 +67,76 @@ function bumpVersion(db: Db, itemId: string) {
 }
 
 describePglite((open) => {
+  const fairWork = async (db: Db, now: number) => {
+    for (let i = 0; i < 10; i++) await enqueue(db, { queue: "work", now });
+    return (workerId: string, at = now) =>
+      db.run((q) =>
+        claimNextJobSteps(q, { workerId, now: at, leaseMs: 1_000, observeFairShare: () => {} }),
+      );
+  };
+
+  test("two live job workers split ten claims even when one polls first", async () =>
+    withDb(open, async (db) => {
+      const now = INSTANCE_DEAD_MS;
+      const a = await registerInstance(db, { role: "all", host: "a", version: null, now });
+      const b = await registerInstance(db, { role: "worker", host: "b", version: null, now });
+      await registerInstance(db, { role: "web", host: "web", version: null, now });
+      const take = await fairWork(db, now);
+      for (let i = 0; i < 4; i++) expect(await take(a.id)).not.toBeNull();
+      expect(await take(a.id)).toBeNull();
+      for (let i = 0; i < 6; i++) expect(await take(b.id)).not.toBeNull();
+      expect(await take(b.id)).toBeNull();
+    }));
+
+  test("a lone job worker claims all ten despite web and stale instances", async () =>
+    withDb(open, async (db) => {
+      const now = INSTANCE_DEAD_MS;
+      const a = await registerInstance(db, { role: "worker", host: "a", version: null, now });
+      await registerInstance(db, { role: "all", host: "stale", version: null, now: 0 });
+      await registerInstance(db, { role: "web", host: "web", version: null, now });
+      const take = await fairWork(db, now);
+      for (let i = 0; i < 10; i++) expect(await take(a.id)).not.toBeNull();
+      expect(await take(a.id)).toBeNull();
+    }));
+
+  test("expired leases leave the share and an unregistered claimer counts itself", async () =>
+    withDb(open, async (db) => {
+      const now = INSTANCE_DEAD_MS;
+      const a = await registerInstance(db, { role: "worker", host: "a", version: null, now });
+      const take = await fairWork(db, now);
+      const expired = [];
+      for (let i = 0; i < 6; i++) expired.push((await take(a.id))!.id);
+      for (let i = 0; i < 4; i++) expect((await take("b", now + 1_000))?.id).toBe(expired[i]);
+      expect(await take("b", now + 1_000)).toBeNull();
+    }));
+
+  test("the job loop journals only when it starts and stops holding back", async () =>
+    withDb(open, async (db) => {
+      const clock = new FakeClock(INSTANCE_DEAD_MS);
+      const now = clock.now();
+      const a = await registerInstance(db, { role: "worker", host: "a", version: null, now });
+      await registerInstance(db, { role: "worker", host: "b", version: null, now });
+      const take = await fairWork(db, now);
+      for (let i = 0; i < 4; i++) expect(await take(a.id)).not.toBeNull();
+      const loop = new JobLoop(db, clock, { workerId: a.id, instanceId: a.id });
+      loop.register("work", () => {});
+      const lines: string[] = [];
+      const restore = setJournalSink((line) => lines.push(line));
+      try {
+        expect(await loop.tick()).toBeNull();
+        expect(await loop.tick()).toBeNull();
+        clock.advance(1_000);
+        expect(await loop.tick()).not.toBeNull();
+        expect(await loop.tick()).not.toBeNull();
+      } finally {
+        restore();
+      }
+      expect(lines.filter((line) => line.startsWith("job_claim_fair_share"))).toEqual([
+        "job_claim_fair_share holding=4 share=3 workers=2",
+        "job_claim_fair_share holding=0 share=1 workers=2",
+      ]);
+    }));
+
   test("an enqueued job keeps its payload, defaults and the item's version", async () =>
     withDb(open, async (db) => {
       await insertWorkItem(db, "item");

@@ -130,6 +130,7 @@ export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
 export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
 export type ExeDevBootstrap = {
+  readonly runnerVersion?: string;
   /** Stage the installer, mise, config and token, then run the install as a transient unit. */
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
   /** Read the unit's state and confirm the installed runner, config and mise are the pinned ones. */
@@ -201,6 +202,8 @@ const TAILNET_REACH_TIMEOUT_MS = 240_000;
 const RESOLVED_SETUP_TIMEOUT_MS = 300_000;
 const EXE_DEV_RESOLVER = "169.254.169.254";
 const RESOLVED_UPSTREAM_CONF = "/etc/systemd/resolved.conf.d/paws-upstream.conf";
+export const APT_DPKG_OPTIONS =
+  "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
 const Enrolled = z.strictObject({
   paired: z.literal(true),
@@ -347,6 +350,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
   }
 
   return {
+    runnerVersion: pinned.runnerVersion,
     async startInstall(vm, token) {
       checkVm("install", vm);
       checkToken("install", token);
@@ -907,7 +911,13 @@ const RESOLVED_SETUP_COMMAND = `sudo sh -c ${shellQuote(
     "changed=0",
     `conf=$(printf '[Resolve]\\nDNS=%s\\n' ${EXE_DEV_RESOLVER})`,
     `if [ "$(cat ${RESOLVED_UPSTREAM_CONF} 2>/dev/null)" != "$conf" ]; then install -d -o root -g root -m 0755 /etc/systemd/resolved.conf.d; printf '%s\\n' "$conf" > ${RESOLVED_UPSTREAM_CONF}; chmod 0644 ${RESOLVED_UPSTREAM_CONF}; changed=1; fi`,
-    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y systemd-resolved; changed=1; fi`,
+    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y ${APT_DPKG_OPTIONS} systemd-resolved
+  changed=1
+fi`,
     "systemctl enable --now systemd-resolved.service",
     `if [ "$(readlink /etc/resolv.conf)" != ../run/systemd/resolve/stub-resolv.conf ]; then ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf; changed=1; fi`,
     `if [ "$changed" = 1 ]; then systemctl restart systemd-resolved.service; if systemctl is-active --quiet ${TAILSCALED_SERVICE}; then systemctl restart ${TAILSCALED_SERVICE}; fi; fi`,
@@ -994,39 +1004,46 @@ function runScript(pinned: Pinned): string {
   return [
     "#!/bin/sh",
     "set -eu",
+    "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true",
     `stage=${BOOTSTRAP_STAGE_DIR}`,
     `rm -f "$stage/${INSTALL_ERROR_FILE}"`,
     `fail() { printf '%s\\n' "$1" | tr '\\n' ' ' > "$stage/${INSTALL_ERROR_FILE}"; printf '%s\\n' "$1" >&2; exit 1; }`,
     "if ! command -v dockerd >/dev/null 2>&1; then",
     "  export DEBIAN_FRONTEND=noninteractive",
-    "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
+    `  { apt-get update && apt-get install -y ${APT_DPKG_OPTIONS} docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'`,
     "fi",
     "if ! docker compose version >/dev/null 2>&1; then",
     "  export DEBIAN_FRONTEND=noninteractive",
     "  apt-get update || true",
-    "  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose-v2 ||",
-    "    apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose || true",
+    `  apt-get install -y ${APT_DPKG_OPTIONS} docker-compose-v2 ||`,
+    `    apt-get install -y ${APT_DPKG_OPTIONS} docker-compose || true`,
     "  if ! docker compose version >/dev/null 2>&1; then",
     "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
     "  fi",
     "fi",
+    `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${pinned.runnerVersion}' ]; then`,
+    "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+    "else",
     'installer_log=$(mktemp "$stage/installer.XXXXXX")',
     `trap 'rm -f "$installer_log"' EXIT`,
     `installer_output() { awk -v file="${BOOTSTRAP_TOKEN_FILE}" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
     `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner ${shellQuote(pinned.runnerVersion)} > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
     "installer_output",
     'rm -f "$installer_log"',
+    "fi",
     "tries=0",
     `until detail=$(runuser -u paws-agent -- docker ${docker} info 2>&1 >/dev/null); do`,
     "  tries=$((tries + 1))",
     `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at ${AGENT_DOCKER_SOCKET} ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
     "  sleep 1",
     "done",
+    `if [ ! -x ${BOOTSTRAP_MISE_PATH} ] || ! printf '%s  %s\\n' ${shellQuote(sha256)} ${BOOTSTRAP_MISE_PATH} | sha256sum --strict --check --status; then`,
     "mise=$(mktemp)",
     `trap 'rm -f "$mise"' EXIT`,
     `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$mise" ${shellQuote(url)}`,
     `printf '%s  %s\\n' ${shellQuote(sha256)} "$mise" | sha256sum --strict --check -`,
     `install -o root -g root -m 0755 "$mise" ${BOOTSTRAP_MISE_PATH}`,
+    "fi",
     "install -d -o root -g root -m 0755 /etc/paws-runner",
     `install -o root -g paws-runner -m 0640 "$stage/config.json" ${RUNNER_CONFIG_PATH}`,
     "",

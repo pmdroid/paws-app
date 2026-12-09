@@ -54,9 +54,9 @@ export async function handleLinearWebhookSecretSettingsRequest(
 export async function linearWebhookSecret(store: Db, home: string, env: EnvSource) {
   const environment = envSetting(env, "linear", "webhookSecret");
   if (environment !== undefined) return environment;
+  const row = await store.run((q) => readSecretSteps(q, "linear-webhook"));
+  if (!row?.value) return null;
   try {
-    const row = await store.run((q) => readSecretSteps(q, "linear-webhook"));
-    if (!row?.value) return null;
     return openSecretAt(join(home, "secrets", "linear-webhook"), row.value).trim() || null;
   } catch (error) {
     journalCaught(error, "settings.linearWebhookSecret.read", null);

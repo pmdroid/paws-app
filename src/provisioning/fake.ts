@@ -159,7 +159,7 @@ export function createFakeExeDev(): FakeExeDev {
       rules.push({ ...failure, operation, code, times: failure.times ?? 1 });
     },
 
-    async createVm(name, size): Promise<ExeDevCreatedVm & CreatedVm> {
+    async createVm(name, size, request): Promise<ExeDevCreatedVm & CreatedVm> {
       const call: Extract<FakeExeDevCall, { operation: "createVm" }> = {
         operation: "createVm",
         vm: String(name),
@@ -167,7 +167,7 @@ export function createFakeExeDev(): FakeExeDev {
       };
       calls.push(call);
       const vm = assertVmName("createVm", name);
-      const command = newVmCommand(vm, size);
+      const command = newVmCommand(vm, size, request?.image);
       call.command = command;
       failIfScripted("createVm", vm);
       if (vms.has(vm)) {

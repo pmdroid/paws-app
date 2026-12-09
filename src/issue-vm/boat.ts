@@ -19,6 +19,7 @@ import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const BOAT_PREPARE_COMMAND = [
+  "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
   "sudo chown root:root /opt",
   "sudo systemctl --global mask wireplumber.service pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket",
   "{ sudo pkill -x wireplumber; sudo pkill -x pipewire-pulse; sudo pkill -x pipewire; true; }",

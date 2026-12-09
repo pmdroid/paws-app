@@ -1244,8 +1244,10 @@ async function readIssueScope(
       reads.activity.get(record.id)!,
       record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
     );
+    const ownerId = facts.get(record.id)?.ownerId;
     items.push({
       ...item,
+      ...(issuesOnly && ownerId != null ? { ownerId } : {}),
       linearRequests: linearRequests.get(record.id) ?? 0,
       ...held,
       ...session,

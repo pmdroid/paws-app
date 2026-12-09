@@ -129,7 +129,9 @@ describe("boat issue VMs", () => {
   });
 
   test("the prepare step turns off the desktop services and sets overcommit and .local", () => {
-    expect(BOAT_PREPARE_COMMAND).toStartWith("sudo chown root:root /opt && ");
+    expect(BOAT_PREPARE_COMMAND).toStartWith(
+      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && sudo chown root:root /opt && ",
+    );
     expect(BOAT_PREPARE_COMMAND).toContain("--global mask wireplumber.service");
     expect(BOAT_PREPARE_COMMAND).toContain("'vm.overcommit_memory = 1'");
     expect(BOAT_PREPARE_COMMAND).toContain("sudo chmod 2770 /var/lib/paws-agent/.local");
