@@ -2804,7 +2804,7 @@ async function verifyDashboard() {
     );
     await expect(admin.locator("[data-closeout-repo], [data-closeout-error]")).toHaveCount(3);
     await expect(admin.locator("[data-reviews-skipped]")).toBeVisible();
-    await expect(admin.getByText("Closeout reruns everything until it's fixed.")).toBeVisible();
+    await expect(admin.getByText("Paws applies the policy once it has read it.")).toBeVisible();
     expect(
       closeoutSeen.filter((r) => r.path.startsWith("/api/settings")).map((r) => r.path),
     ).toEqual(["/api/settings/closeout-summary"]);

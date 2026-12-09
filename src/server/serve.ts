@@ -1004,7 +1004,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (await handleCloseoutSummaryRequest(request, {
       store,
       workspaceId,
-      pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;

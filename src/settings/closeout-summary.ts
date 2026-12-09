@@ -1,39 +1,23 @@
-import { mirrorPath } from "../acp";
+import { NOT_FETCHED_MESSAGE, type PolicySummary } from "../closeout-spec";
 import {
-  diskMirrorMain,
-  NOT_FETCHED_MESSAGE,
-  policySummary,
-  type PolicySummary,
-} from "../closeout-spec";
-import { listWorkspaceRepositoryNamesSteps, type Db } from "../db";
+  closeoutPolicySummariesSteps,
+  enqueueCloseoutPolicyRefresh,
+  listWorkspaceRepositoryNamesSteps,
+  type Db,
+} from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest } from "./handler";
 
 export const CLOSEOUT_SUMMARY_PATH = "/api/settings/closeout-summary";
 
-const CACHE_MS = 5 * 60_000;
-
 export type CloseoutSummaryOptions = {
   store: Db;
   workspaceId: string;
-  pawsHome: string;
   trustedOrigin?: string;
   role?: string;
   now?: () => number;
 };
-
-type SummaryEntry =
-  | {
-      repository: string;
-      commit: string;
-      readAt: number;
-      rerun: Extract<PolicySummary, { ok: true }>["rerun"];
-      checks: Extract<PolicySummary, { ok: true }>["checks"];
-    }
-  | { repository: string; commit?: string; readAt: number; error: string };
-
-const cache = new Map<string, SummaryEntry>();
 
 export async function handleCloseoutSummaryRequest(
   request: Request,
@@ -46,51 +30,36 @@ export async function handleCloseoutSummaryRequest(
     return json({ error: "Only workspace admins can read Closeout settings." }, 403);
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   try {
-    const names = await options.store.run((q) =>
-      listWorkspaceRepositoryNamesSteps(q, options.workspaceId),
-    );
-    const now = options.now ?? Date.now;
-    const repositories = await Promise.all(
-      [...names]
-        .sort((a, b) => a.localeCompare(b))
-        .map((repository) => summarize(repository, options.pawsHome, now())),
-    );
+    const { names, summaries } = await options.store.run(function* (q) {
+      return {
+        names: yield* listWorkspaceRepositoryNamesSteps(q, options.workspaceId),
+        summaries: yield* closeoutPolicySummariesSteps(q, options.workspaceId),
+      };
+    });
+    const now = (options.now ?? Date.now)();
+    let missing = false;
+    const repositories = names
+      .sort((a, b) => a.localeCompare(b))
+      .map((repository) => {
+        const row = summaries.get(repository.toLowerCase());
+        if (!row) {
+          missing = true;
+          return { repository, readAt: now, error: NOT_FETCHED_MESSAGE };
+        }
+        const summary = row.summary as PolicySummary;
+        return {
+          repository,
+          commit: summary.commit,
+          readAt: row.readAt,
+          ...(summary.ok
+            ? { rerun: summary.rerun, checks: summary.checks }
+            : { error: summary.message }),
+        };
+      });
+    if (missing) await enqueueCloseoutPolicyRefresh(options.store, now);
     return json({ repositories });
   } catch (error) {
     journalCaught(error, "closeout-summary.handleRequest", null);
     return json({ error: "Closeout settings could not be read" }, 503);
   }
-}
-
-async function summarize(repository: string, pawsHome: string, now: number): Promise<SummaryEntry> {
-  const [owner = "", repo = ""] = repository.split("/");
-  let path: string;
-  try {
-    path = mirrorPath(pawsHome, owner, repo);
-  } catch (error) {
-    journalCaught(error, "closeout-summary.mirrorPath", null);
-    return { repository, readAt: now, error: NOT_FETCHED_MESSAGE };
-  }
-  const main = await diskMirrorMain(path);
-  const key = JSON.stringify([path, main.ok ? main.commit : null]);
-  const cached = cache.get(key);
-  if (cached && now >= cached.readAt && now - cached.readAt < CACHE_MS) return cached;
-  const summary = await policySummary(path);
-  const entry: SummaryEntry = summary.ok
-    ? {
-        repository,
-        commit: summary.commit,
-        readAt: now,
-        rerun: summary.rerun,
-        checks: summary.checks,
-      }
-    : {
-        repository,
-        ...(summary.commit !== undefined ? { commit: summary.commit } : {}),
-        readAt: now,
-        error: summary.message,
-      };
-  for (const [stale, old] of cache) if (now - old.readAt >= CACHE_MS) cache.delete(stale);
-  cache.set(key, entry);
-  return entry;
 }

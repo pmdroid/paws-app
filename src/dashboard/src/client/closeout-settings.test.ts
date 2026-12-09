@@ -133,7 +133,7 @@ test("the page shows a card per repository from the summary alone", async () => 
   const bad = doc.querySelector('[data-closeout-error="acme/bad"]')!;
   expect(bad.className).toContain("border-state-failed");
   expect(bad.textContent).toContain("must be equal to one of the allowed values");
-  expect(bad.textContent).toContain("Closeout reruns everything until it's fixed.");
+  expect(bad.textContent).toContain("Paws applies the policy once it has read it.");
   expect(bad.querySelector("details")).toBeNull();
 });
 

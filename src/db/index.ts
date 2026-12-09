@@ -75,6 +75,7 @@ export * from "./linear-project";
 export * from "./runner-session-moves";
 export * from "./runners";
 export * from "./closeout-progress";
+export * from "./closeout-policy-summary";
 export * from "./agent-closeout";
 export * from "./closeout-output";
 export * from "./closeout-recovery";

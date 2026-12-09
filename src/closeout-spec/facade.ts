@@ -91,7 +91,7 @@ import {
   type TestSelect,
 } from "./types";
 
-const FETCH_TIMEOUT_MS = 120_000;
+export const FETCH_TIMEOUT_MS = 120_000;
 const REMOTE_TIMEOUT_MS = 60_000;
 const GIT_TIMEOUT_MS = 30_000;
 
@@ -327,7 +327,7 @@ export function checkoutPolicyFiles(repo: string, commit: string): Promise<Polic
     repo,
     git: {
       ...localGitReader,
-      fetchOriginMain: async () => ({ ok: true, commit }),
+      fetchOriginMain: async () => ({ ok: true, commit: commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },
   });
@@ -506,8 +506,9 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(repo: string): Promise<PolicySummary> {
-  const main = await diskMirrorMain(repo);
+export async function policySummary(repo: string, pinned?: string): Promise<PolicySummary> {
+  const main =
+    pinned === undefined ? await diskMirrorMain(repo) : ({ ok: true, commit: pinned } as const);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
   const loaded = await loadPolicy({

@@ -689,3 +689,17 @@ export const fixRecord = pgTable(
     check("fix_record_check_3", sql`outcome IN ('fixed', 'not_fixed', 'asked', 'abandoned')`),
   ],
 );
+
+export const closeoutPolicySummary = pgTable(
+  "closeout_policy_summary",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    repository: text().notNull(),
+    commit: text(),
+    readAt: bigint("read_at", { mode: "number" }).notNull(),
+    summary: jsonb().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
+);
