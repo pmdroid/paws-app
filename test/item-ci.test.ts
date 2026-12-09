@@ -38,10 +38,12 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     const fake = createFakeCiRuns([candidate]);
     const listingStarted = Promise.withResolvers<void>();
     const finishListing = Promise.withResolvers<void>();
+    let calls = 0;
     let jobReads = 0;
     let logReads = 0;
     const client: GitHubClient = {
       async request(request) {
+        calls++;
         if (request.method === "POST") {
           expect(request.body).toEqual({
             repositories: [repo],
@@ -93,18 +95,18 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       access: "read",
     });
     const binding = { ...credentials, client, tokenProvider };
-    const deliver = (deliveryId: string, id: number, event = "check_run") => {
+    const deliver = (key: string, id: number, event = "check_suite", action = "completed") => {
       const suite = { id, head_sha };
       const payload = JSON.stringify({
         repository: { full_name },
-        action: "completed",
+        action,
         ...(event === "check_suite"
           ? { check_suite: suite }
           : { check_run: { head_sha, check_suite: { id } } }),
       });
       return acceptGitHubDelivery(
         db,
-        { deliveryId, event, payload },
+        { deliveryId: key, event, payload },
         2,
         undefined,
         undefined,
@@ -121,18 +123,23 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       expect(parsed.response.verdicts).toEqual([]);
       return parsed.response.ciRuns;
     };
+    await deliver("check-run", 17, "check_run");
+    expect(calls).toBe(0);
     await deliver("candidate", 17);
     expect(await read()).toMatchObject([
       { kind: "candidate", status: "completed", failedJobs: [] },
     ]);
-    const retry = deliver("candidate", 17);
+    const beforeDuplicate = calls;
+    expect(await deliver("candidate", 17)).toBe(false);
+    expect(calls).toBe(beforeDuplicate);
+    const retry = deliver("retry", 17);
     await listingStarted.promise;
     try {
       await deliver("concurrent", 17);
       expect(jobReads).toBe(2);
     } finally {
       finishListing.resolve();
-      expect(await retry).toBe(false);
+      expect(await retry).toBe(true);
     }
     await deliver("duplicate", 17);
     expect(jobReads).toBe(2);
@@ -149,7 +156,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       run_started_at: started,
       updated_at: "2026-12-04T00:18:30Z",
     });
-    await deliver("rerun", 17);
+    await deliver("rerun", 17, "check_suite", "in_progress");
     const pull = {
       ...candidate,
       id: 8,
@@ -161,7 +168,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:19:00Z",
     };
     fake.runs.push(pull);
-    await deliver("pull", 18, "check_suite");
+    await deliver("pull", 18, "check_suite", "requested");
     expect(await read()).toMatchObject([
       { kind: "pull_request", runId: 8, attempt: 1 },
       { kind: "candidate", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },

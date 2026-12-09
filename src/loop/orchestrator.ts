@@ -568,6 +568,7 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  trackReadinessReads,
   candidateCiResult,
   type CiRerunTarget,
   CI_TEST_SHARDS,
@@ -3030,7 +3031,7 @@ export class Orchestrator {
     await this.runLeasedJob(job, context, async () => {
       try {
         await this.runOwnedJob(job.payload, async () => {
-          const step = await githubCaller("merge", () => this.merge(job.payload, job.id));
+          const step = await githubCaller("merge", () => this.merge(job));
           if (step.kind === "wait") onWait(step);
           else await this.settleMerge(job.payload, step);
         });
@@ -8361,9 +8362,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { ...settings, policyDigest, policyPaths, policyFiles };
   }
 
-  private async merge(payload: unknown, jobId: number): Promise<MergeStep> {
-    const itemId = readString(payload, "itemId");
+  private async merge(job: Job): Promise<MergeStep> {
+    const itemId = readString(job.payload, "itemId");
     if (itemId === null) return { kind: "obsolete" };
+    const { id: jobId, payload } = job as Job & { payload: Record<string, unknown> };
+    const { ciWaitNextReadAt, ciWaitReadAt, ciWaitReadHead, ciWaitReread } = payload;
+    const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
+    const reason = woke ? "wake" : ciWaitNextReadAt && !ciWaitReread ? "backstop" : "reread";
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
@@ -8372,7 +8377,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
     };
-    const step = await advanceMerge(
+    const markRead = (head: string) => {
+      const readReason = job.payload === payload ? reason : "reread";
+      job.payload = { ...payload, ciWaitReadHead: head, ciWaitReadAt: this.now() };
+      return readReason;
+    };
+    const advance = advanceMerge.bind(
+      null,
       this.store,
       { itemId, payload, jobId },
       {
@@ -8383,7 +8394,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           if (added) emitJobReady(this.store);
           return added;
         },
-        publish: (item) => this.publishForMerge(item, run),
+        publish: async (item) => {
+          const published = await this.publishForMerge(item, run);
+          if (
+            "kind" in published ||
+            !woke ||
+            published.head !== ciWaitReadHead ||
+            typeof ciWaitReadAt !== "number"
+          )
+            return published;
+          const debounceUntil = ciWaitReadAt + 60_000;
+          return this.now() < debounceUntil
+            ? { kind: "wait", reason: "ci", message: "Waiting to read CI again.", debounceUntil }
+            : published;
+        },
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
         settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
@@ -8453,7 +8477,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         completed: () => this.dispatch(),
       },
     );
-    if (step.kind === "wait")
+    const step = await trackReadinessReads(markRead, advance);
+    if (step.kind === "wait" && step.debounceUntil === undefined)
       await this.store.transaction(
         function* (this: Orchestrator, q: Q) {
           const item = yield* getWorkItemSteps(q, itemId);

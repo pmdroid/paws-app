@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { journalCaught } from "../journal";
+import { incrementCounter } from "../metrics";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
@@ -211,6 +213,22 @@ export const LOG_TAIL_LINES = 60;
 export const LOG_TAIL_CHARS = 6000;
 
 export type OwnComment = (comment: { author: string | null; body: string }) => boolean;
+type ReadinessRead = (head: string) => "wake" | "backstop" | "reread";
+const readinessReads = new AsyncLocalStorage<ReadinessRead>();
+const readinessClients = new WeakMap<GitHubClient, GitHubClient>();
+
+export function readinessClient(
+  client: GitHubClient,
+  request: GitHubClient["request"],
+): GitHubClient {
+  const wrapped = { request };
+  readinessClients.set(wrapped, readinessClients.get(client) ?? client);
+  return wrapped;
+}
+
+export function trackReadinessReads<T>(read: ReadinessRead, run: () => T): T {
+  return readinessReads.run(read, run);
+}
 
 type ReadinessInput = {
   client: GitHubClient;
@@ -275,6 +293,8 @@ export async function waitForMergeReadiness(input: ReadinessInput): Promise<Read
  * reported on `head`, and every reported check finished with SUCCESS.
  */
 export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
+  const reason = readinessReads.getStore()?.(input.head) ?? "reread";
+  incrementCounter("github.readiness_read", { reason });
   return githubCaller("checks", () => readReadiness(input));
 }
 
@@ -284,6 +304,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     const allChecks: Check[] = [];
     const baseChecks: Check[] = [];
     let baseBranch = "";
+    let baseSha: string | undefined;
     let pullCreatedAt = Number.NaN;
     let unresolved = 0;
     const cursors = {
@@ -362,6 +383,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         return { outcome: "blocked", message: "pull request base branch no longer exists" };
       }
       baseBranch = pull.baseRefName;
+      baseSha = pull.baseRef.target.oid;
       pullCreatedAt = Date.parse(pull.createdAt ?? "");
       const rollups = {
         checks: commit.statusCheckRollup,
@@ -387,10 +409,13 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         if (!advance("threads", pull.reviewThreads.pageInfo)) return unreadable();
       }
     }
-    const required = await readRequiredChecks(input, token, baseBranch);
+    const cacheKey = baseSha && JSON.stringify([input.owner, input.repo, baseBranch, baseSha]);
+    const required = await requiredChecksCache(input.client, cacheKey, () =>
+      readRequiredChecks(input, token, baseBranch),
+    );
     if (required === null) return unreadable();
     const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
-    const pullRuns = await pullRequestChecks(input, token, baseBranch, required, allChecks);
+    const pullRuns = await pullChecks(input, token, baseBranch, baseSha, required, allChecks);
     if (pullRuns === null) return unreadable();
     const checks = latestPerName(pullRuns.checks, (check) => check);
     const ci = judgeChecks(
@@ -550,13 +575,40 @@ const CHECK_EVENTS = new Set([
 const PULL_RUN_WAIT_MS = 10 * 60_000;
 export const PULL_RUN_MISSING = "CI didn't report";
 
-async function pullRequestChecks(
+function readinessCache<T>() {
+  type Entry = { until: number; value: Promise<T> };
+  const clients = new WeakMap<GitHubClient, Map<string, Entry>>();
+  return (client: GitHubClient, key: string | undefined, read: () => Promise<T>): Promise<T> => {
+    if (!key) return read();
+    client = readinessClients.get(client) ?? client;
+    const cache = clients.get(client) ?? new Map<string, Entry>();
+    clients.set(client, cache);
+    const cached = cache.get(key);
+    if (cached && Date.now() < cached.until) return cached.value;
+    if (!cached && cache.size >= 512) cache.delete(cache.keys().next().value!);
+    const entry = { until: Infinity, value: read() };
+    cache.set(key, entry);
+    const discard = () => cache.get(key) === entry && cache.delete(key);
+    void entry.value.then((result) => {
+      if (result == null) discard();
+      else entry.until = Date.now() + 10 * 60_000;
+    }, discard);
+    return entry.value;
+  };
+}
+
+const requiredChecksCache = readinessCache<Set<string> | null>();
+const pullTriggerCache = readinessCache<boolean | null | undefined>();
+
+async function pullChecks(
   input: ReadinessInput,
   token: string,
   base: string,
+  baseCommit: string | undefined,
   required: Set<string>,
   all: Check[],
 ): Promise<{ checks: Check[]; missing: string[] } | null> {
+  const cacheKey = baseCommit && JSON.stringify([input.owner, input.repo, base, baseCommit]);
   const paths = new Set(
     all.flatMap((check) =>
       required.has(check.name) && check.workflow ? [check.workflow.path] : [],
@@ -564,7 +616,9 @@ async function pullRequestChecks(
   );
   const triggered = new Set<string>();
   for (const path of paths) {
-    const on = await pullRequestTrigger(input, token, path, base);
+    const on = await pullTriggerCache(input.client, cacheKey && cacheKey + path, () =>
+      pullRequestTrigger(input, token, path, base, baseCommit ?? base),
+    );
     if (on === null) return null;
     if (on) triggered.add(path);
   }
@@ -611,14 +665,15 @@ async function pullRequestTrigger(
   token: string,
   path: string,
   base: string,
-): Promise<boolean | null> {
+  ref: string,
+): Promise<boolean | null | undefined> {
   const file = path.split("/").map(encodeURIComponent).join("/");
   const read = await input.client.request({
     method: "GET",
-    path: `${repoApiPath(input.owner, input.repo, `/contents/${file}`)}?ref=${encodeURIComponent(base)}`,
+    path: `${repoApiPath(input.owner, input.repo, `/contents/${file}`)}?ref=${encodeURIComponent(ref)}`,
     token,
   });
-  if (read.status === 404) return false;
+  if (read.status === 404) return undefined;
   const body = read.body as { content?: unknown; encoding?: unknown } | null;
   if (read.status !== 200 || typeof body?.content !== "string" || body.encoding !== "base64")
     return null;

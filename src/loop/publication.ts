@@ -2,6 +2,7 @@ import { git, GitError } from "../acp";
 import {
   createAppTokenProvider,
   GitCommandError,
+  readinessClient,
   type GitExec,
   type GitHubBinding,
   type GitHubClient,
@@ -43,7 +44,7 @@ export function guardGitHubPublication(input: {
       signal: request.signal ? AbortSignal.any([input.signal, request.signal]) : input.signal,
     });
   };
-  const client: GitHubClient = { request: (request) => guardedRequest(request, true) };
+  const client = readinessClient(input.github.client, (request) => guardedRequest(request, true));
   const provider =
     input.github.tokenProvider ??
     createAppTokenProvider({

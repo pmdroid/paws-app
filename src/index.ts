@@ -2337,6 +2337,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               : null,
           )
         : Promise.resolve(null);
+      const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
         accountChecks: signInChecks,
         store,
@@ -2740,7 +2741,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return token;
         },
         githubForRepository: (selected) =>
-          githubBinding(authProvider(runtime, selected, "write", resolveApp)),
+          githubBinding(authProvider(runtime, selected, "write", resolveApp), githubClient),
         githubMirrors: githubMirrorsOn(loadSettings(paths.home)),
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -3301,13 +3302,13 @@ function repositoryBinding(value: string | null): RepositoryBinding | null {
   }
 }
 
-function githubBinding(auth: AuthTokenProvider | null): GitHubBinding | null {
+function githubBinding(auth: AuthTokenProvider | null, client?: GitHubBinding["client"]) {
   if (auth === null) return null;
   return {
     appId: "",
     installationId: "",
     privateKeyPem: "",
-    client: createFetchGitHubClient(),
+    client: client ?? createFetchGitHubClient(),
     tokenProvider: gitHostToken(auth),
   };
 }
