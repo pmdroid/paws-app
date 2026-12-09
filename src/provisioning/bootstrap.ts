@@ -802,13 +802,19 @@ const TAILNET_KEY_COMMAND = keyCommand(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_
 const OAEP =
   "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256";
 
+function decryptInto(key: string, file: string, ciphertext: string): string {
+  const part = `${file}.part`;
+  const script = `set -o pipefail; umask 077; rm -f ${part} && base64 -d | openssl pkeyutl -decrypt -inkey ${key} ${OAEP} > ${part} && mv -f ${part} ${file}`;
+  return `printf '%s' ${shellQuote(ciphertext)} | sudo bash -c ${shellQuote(script)}`;
+}
+
 /**
  * Decrypt the token on the VM straight into its root-owned mode 0600 file, drop the key, and fail
  * when the file came out empty (a pipeline's status is only its last command's).
  */
 function tokenCommand(ciphertext: string): string {
   return [
-    `printf '%s' ${shellQuote(ciphertext)} | base64 -d | sudo openssl pkeyutl -decrypt -inkey ${BOOTSTRAP_TOKEN_KEY} ${OAEP} | sudo install -o root -g root -m 0600 /dev/stdin ${BOOTSTRAP_TOKEN_FILE}`,
+    decryptInto(BOOTSTRAP_TOKEN_KEY, BOOTSTRAP_TOKEN_FILE, ciphertext),
     `sudo rm -f ${BOOTSTRAP_TOKEN_KEY}`,
     `sudo test -s ${BOOTSTRAP_TOKEN_FILE}`,
   ].join(" && ");
@@ -821,7 +827,7 @@ function tokenCommand(ciphertext: string): string {
 function joinCommand(vm: string, ciphertext: string): string {
   return [
     [
-      `printf '%s' ${shellQuote(ciphertext)} | base64 -d | sudo openssl pkeyutl -decrypt -inkey ${BOOTSTRAP_TAILNET_KEY} ${OAEP} | sudo install -o root -g root -m 0600 /dev/stdin ${BOOTSTRAP_AUTHKEY_FILE}`,
+      decryptInto(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
       `sudo rm -f ${BOOTSTRAP_TAILNET_KEY}`,
       `sudo test -s ${BOOTSTRAP_AUTHKEY_FILE}`,
       `sudo ${TAILSCALE_BINARY} up --auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname=${shellQuote(vm)} --timeout=120s`,
