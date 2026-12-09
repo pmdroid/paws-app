@@ -114,10 +114,13 @@ export interface StatusPullRequest {
   size?: StatusPullSize;
 }
 
+const MERGE_PHASES = ["ci", "queued", "merging"] as const;
+
 export interface StatusItem {
   id: string;
   title: string;
   state: ItemState;
+  mergePhase?: (typeof MERGE_PHASES)[number];
   agent: string;
   assignee: string;
   owner: string | null;
@@ -711,7 +714,16 @@ export interface StatusMergeSettings {
   rule: string | null;
 }
 
+export interface StatusCiWait {
+  head: string | null;
+  startedAt: string | null;
+  checks: (StatusCiCheck & { required: boolean })[];
+  passed: number;
+  total: number;
+}
+
 export interface StatusMergeEntry {
+  ciWait?: StatusCiWait;
   waiting?: StatusPrCiWait;
   /** Place in its repository's queue, 1 moves. Null when the task holds no place. */
   position: number | null;
@@ -1168,6 +1180,7 @@ export interface OverviewIssue extends Pick<
   | "queue"
   | "held"
   | "mergeQueue"
+  | "mergePhase"
   | "timeline"
   | "stateTimes"
   | "doing"
@@ -1181,6 +1194,7 @@ export interface OverviewIssue extends Pick<
         Partial<Pick<StatusVerdict, "attempt" | "maxAttempts" | "failingCheck">>)
     | null;
   mergeDetail?: string;
+  ciWait?: StatusCiWait;
 }
 
 export interface OverviewQuestion {
@@ -1284,6 +1298,8 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
     ...optional("mergeQueue", readMergeQueue),
+    ...readMergePhase(body, path),
+    ...optional("ciWait", readLiveCiWait),
     ...(body.mergeDetail === undefined ? {} : { mergeDetail: text(body, "mergeDetail", path) }),
     ...(body.timeline === undefined
       ? {}
@@ -1446,7 +1462,7 @@ export function parseQuestionDetailResponse(input: unknown) {
 
 export const MERGE_QUEUE_API_PATH = "/api/merge-queue";
 
-export interface MergeQueueIssue {
+export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase"> {
   id: string;
   title: string;
   owner: string | null;
@@ -1498,6 +1514,7 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
   const body = object(input, path);
   return {
     id: text(body, "id", path),
+    ...readMergePhase(body, path),
     title: text(body, "title", path),
     owner: nullableText(body, "owner", path),
     ownerId: body.ownerId === undefined ? null : nullableText(body, "ownerId", path),
@@ -1927,19 +1944,22 @@ function readCiRound(input: unknown, path: string): StatusCiRound {
     recordedAt: dateString(body, "recordedAt", path),
     checks: array(body, "checks", path).map((entry, index) => {
       const at = `${path}.checks[${index}]`;
-      const check = object(entry, at);
-      const source = optionalText(check, "logSource");
-      return {
-        name: text(check, "name", at),
-        state: oneOf(string(check, "state", at), CI_CHECK_STATES, `${at}.state`),
-        url: optionalText(check, "url"),
-        startedAt: optionalText(check, "startedAt"),
-        completedAt: optionalText(check, "completedAt"),
-        logTail: optionalText(check, "logTail"),
-        ...(check.logPath !== undefined ? { logPath: text(check, "logPath", at) } : {}),
-        logSource: source === null ? null : oneOf(source, CI_LOG_SOURCES, `${at}.logSource`),
-      };
+      return readCiCheck(object(entry, at), at);
     }),
+  };
+}
+
+function readCiCheck(check: Record<string, unknown>, path: string): StatusCiCheck {
+  const source = optionalText(check, "logSource");
+  return {
+    name: text(check, "name", path),
+    state: oneOf(string(check, "state", path), CI_CHECK_STATES, `${path}.state`),
+    url: optionalText(check, "url"),
+    startedAt: optionalText(check, "startedAt"),
+    completedAt: optionalText(check, "completedAt"),
+    logTail: optionalText(check, "logTail"),
+    ...(check.logPath !== undefined ? { logPath: text(check, "logPath", path) } : {}),
+    logSource: source === null ? null : oneOf(source, CI_LOG_SOURCES, `${path}.logSource`),
   };
 }
 
@@ -1983,6 +2003,15 @@ function readProject(input: unknown): StatusProject {
   };
 }
 
+function readMergePhase(
+  body: Record<string, unknown>,
+  path: string,
+): Pick<StatusItem, "mergePhase"> {
+  return body.mergePhase === undefined
+    ? {}
+    : { mergePhase: oneOf(string(body, "mergePhase", path), MERGE_PHASES, `${path}.mergePhase`) };
+}
+
 function readItem(input: unknown, index: number): StatusItem {
   const path = `items[${index}]`;
   const body = object(input, path);
@@ -1998,6 +2027,7 @@ function readItem(input: unknown, index: number): StatusItem {
     id: text(body, "id", path),
     title: text(body, "title", path),
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    ...readMergePhase(body, path),
     agent: text(body, "agent", path),
     assignee: text(body, "assignee", path),
     owner: nullableText(body, "owner", path),
@@ -2654,6 +2684,21 @@ function readRuleApproval(input: unknown, path: string): StatusRuleApproval {
 }
 
 /** An engine older than the Merge queue page sends no repository, reason or settings. */
+function readLiveCiWait(input: unknown, path: string): StatusCiWait {
+  const body = object(input, path);
+  return {
+    head: nullableText(body, "head", path),
+    startedAt: nullableDate(body, "startedAt", path),
+    checks: array(body, "checks", path).map((entry, index) => {
+      const at = `${path}.checks[${index}]`;
+      const check = object(entry, at);
+      return { ...readCiCheck(check, at), required: boolean(check, "required", at) };
+    }),
+    passed: count(body, "passed", path),
+    total: count(body, "total", path),
+  };
+}
+
 function readMerge(input: unknown, index: number, repo: string): StatusMergeEntry {
   const path = `mergeQueue[${index}]`;
   const body = object(input, path);
@@ -2682,6 +2727,7 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
     steps: array(body, "steps", path).map((entry, step) =>
       readStep(entry, `${path}.steps[${step}]`),
     ),
+    ...(body.ciWait === undefined ? {} : { ciWait: readLiveCiWait(body.ciWait, `${path}.ciWait`) }),
     ...(body.waiting === undefined
       ? {}
       : { waiting: { kind: "pr_ci", ...readCiWait(object(body.waiting, path), path) } }),

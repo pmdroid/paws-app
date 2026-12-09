@@ -58,3 +58,15 @@ describe("issue resource contract", () => {
     expect(verdict.checks.some((check) => check.command !== "")).toBe(true);
   });
 });
+
+test("the issue detail reads the merge phase and waiting checks", () => {
+  const full = fullStatusFixture();
+  const detail = issueResource(full, full.mergeQueue[0]!.itemId);
+  detail.issue.mergePhase = "ci";
+  const entry = detail.mergeQueue[0]!;
+  entry.ciWait = { head: null, startedAt: null, checks: [], passed: 0, total: 0 };
+  const parsed = parseIssueDetailResponse(detail);
+  if (!parsed.ok) throw new Error(parsed.error);
+  expect(parsed.response.issue.mergePhase).toBe("ci");
+  expect(parsed.response.mergeQueue[0]?.ciWait).toEqual(entry.ciWait);
+});

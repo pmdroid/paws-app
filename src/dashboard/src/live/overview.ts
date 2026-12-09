@@ -46,6 +46,7 @@ import {
   listedRecords,
   mergePlaces,
   mergeJob,
+  mergeStatusesSteps,
   mergeWait,
   mergedTimesFor,
   publicId,
@@ -118,6 +119,10 @@ export async function readOverview(
   const reads = await store.run((q) =>
     overviewReadsSteps(q, shown, itemsByIssue, storedRuns, nowMs),
   );
+  const { jobs, mergeStatuses } = await store.run(function* (q) {
+    const found = yield* listMergeJobsForItemsSteps(q, shownIds);
+    return { jobs: found, mergeStatuses: yield* mergeStatusesSteps(q, shown, found) };
+  });
   const context: IssueContext = {
     reads,
     options,
@@ -126,7 +131,8 @@ export async function readOverview(
     facts,
     rows,
     changed,
-    jobs: await store.run((q) => listMergeJobsForItemsSteps(q, shownIds)),
+    jobs,
+    mergeStatuses,
     progress: await store.run(listCloseoutProgressStatesSteps),
     queue: new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry])),
     places,
@@ -213,6 +219,7 @@ type IssueContext = {
   rows: readonly OutboxRow[];
   changed: ReadonlyMap<string, number>;
   jobs: readonly Job[];
+  mergeStatuses: ReadonlyMap<string, Pick<OverviewIssue, "mergePhase" | "ciWait">>;
   progress: readonly CloseoutProgressState[];
   queue: ReadonlyMap<string, QueuePosition>;
   places: ReadonlyMap<string, StatusMergeQueue>;
@@ -268,6 +275,7 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     ...queueOf(record, context.queue),
     ...(place ? { mergeQueue: place } : {}),
     ...(mergeDetail ? { mergeDetail } : {}),
+    ...context.mergeStatuses.get(record.id),
     ...held,
     ...history,
     ...doing,
