@@ -9970,7 +9970,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *ciFixLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     const limit = repository
-      ? yield* q.one(this.readRepositoryFile(item.id, repository).then((file) => [file.limits]))
+      ? yield* q.one(this.readRepositoryFile(item.id, repository, q).then((file) => [file.limits]))
       : undefined;
     if (limit?.ci_fix_attempts !== undefined) return limit.ci_fix_attempts;
     return this.readMergePolicy().ciFixAttempts;
@@ -11997,6 +11997,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async readRepositoryFile(
     itemId: string | null,
     repository: Pick<RepositoryBinding, "owner" | "repo">,
+    q?: Q,
   ): Promise<RepositoryConfig> {
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
     const retry = this.pendingPolicyRead(key);
@@ -12006,8 +12007,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
       const file = await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(path);
-      if (itemId && file.mainCommit)
-        await this.recordMirrorPolicy(itemId, repository, path, file.mainCommit, readAt, false);
+      const commit = file.mainCommit;
+      if (itemId && commit) {
+        const record = () =>
+          this.recordMirrorPolicy(itemId, repository, path, commit, readAt, false);
+        if (q)
+          afterCommit(q, () => {
+            void record().catch((error: unknown) =>
+              journalCaught(error, "orchestrator.recordMirrorPolicy", itemId),
+            );
+          });
+        else await record();
+      }
       return file;
     } catch (error) {
       journalCaught(
