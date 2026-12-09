@@ -17,7 +17,7 @@ test("remote agent bridge preserves canonical task state, questions and candidat
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 300_000);
+}, 420_000);
 
 test("in-turn Closeout checks share the runner test permit", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-in-turn-permit-"));

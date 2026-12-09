@@ -712,7 +712,6 @@ items:
         const during = (await accrueAwake(db, second.record.id, mono, now)).item;
         assert.equal(during.waitingMs - before.waitingMs, 5000);
         assert.equal(during.implementMs, before.implementMs);
-
         const storedAnswer = () => results.answered(first.grant.runId, first.grant.generation, 2);
         assert.equal(await storedAnswer(), '{"granted":true}');
         const permitExpiry = () =>
