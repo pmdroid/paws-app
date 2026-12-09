@@ -27,6 +27,7 @@ import {
   type Db,
 } from "../db";
 import { journal, journalCaught } from "../journal";
+import { incrementCounter } from "../metrics";
 import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
@@ -495,7 +496,7 @@ export function createRunnerHelpers(options: {
             throw new Error("Runner helper result is immutable");
           return { duplicate: true };
         }
-        yield* recordAgentUsageSteps(q, {
+        yield* recordAgentUsageSteps(q, incrementCounter, {
           runId: command.conversation?.runId ?? null,
           generation: null,
           commandId: command.id,

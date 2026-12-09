@@ -17,6 +17,7 @@ import {
   runnerNameSteps,
   runnerRepositoryRefusalSteps,
   runnerUpgradingToSteps,
+  RUNNER_ONLINE_MS,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
@@ -37,8 +38,7 @@ import type {
 } from "./index";
 import type { RunnerSetupNeed } from "../core";
 
-/** A runner that has not sent a heartbeat for this long is offline. */
-export const RUNNER_ONLINE_MS = 60_000;
+export { RUNNER_ONLINE_MS };
 
 export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<EligibleRunner[]> {
   const at = input.now ?? Date.now();

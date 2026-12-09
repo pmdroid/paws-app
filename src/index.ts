@@ -221,7 +221,6 @@ import {
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
-  METRICS_FLUSH_JOB,
   QUEUE_DEPTH_EVERY_MS,
   QUEUE_DEPTH_JOB,
   flushMetrics,
@@ -1418,7 +1417,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const storageUsage = createStorageUsage({ paths, store, runners: async () => runner?.work });
   const telemetry = createTelemetry({
     version: installedPawsVersion() ?? "unknown",
-    instanceId: runtime.publicUrl === null ? hostname() : new URL(runtime.publicUrl).hostname,
+    instanceId: instance.id,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
   refreshTelemetry = () => telemetry.refresh(store, paths.home);
@@ -2917,16 +2916,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: POLICY_BLOCK_CHECK_MS,
         now: Date.now(),
       });
-      created.jobs.register(METRICS_FLUSH_JOB, async () => {
-        const { rows } = await flushMetrics(store);
-        telemetry.exportMetricMinutes(rows);
-      });
-      await enqueueJobOnce(store, {
-        queue: METRICS_FLUSH_JOB,
-        jobKey: METRICS_FLUSH_JOB,
-        recurringEveryMs: METRICS_FLUSH_EVERY_MS,
-        now: Date.now(),
-      });
       created.jobs.register(TRACES_EXPORT_JOB, async () => {
         await exportItemTraces(store, telemetry);
       });
@@ -3145,6 +3134,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       .catch((error: unknown) => journalCaught(error, "index.startPaws.heartbeatInstance", null));
   }, INSTANCE_HEARTBEAT_MS);
   instanceTimer.unref?.();
+  let metricsFlush: Promise<void> | undefined;
+  const metricsTimer = setInterval(() => {
+    if (abort.signal.aborted || metricsFlush) return;
+    metricsFlush = flushMetrics(store)
+      .then(({ rows }) => telemetry.exportMetricMinutes(rows))
+      .catch((error: unknown) => journalCaught(error, "index.metricsFlush", null))
+      .finally(() => {
+        metricsFlush = undefined;
+      });
+  }, METRICS_FLUSH_EVERY_MS);
+  metricsTimer.unref();
   const commandTimer = setInterval(() => {
     orchestrator
       ?.deliverInstanceCommands()
@@ -3168,10 +3168,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stopping ??= stopStarted(
         [
           [abortStage, issueVmStage, { name: "host", stop: () => host.stop() }],
+          [{ name: "metrics flush", stop: () => metricsFlush }],
           startedLinear,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
         ],
-        [instanceTimer, commandTimer],
+        [instanceTimer, commandTimer, metricsTimer],
       );
       return stopping;
     },

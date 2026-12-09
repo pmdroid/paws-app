@@ -155,6 +155,24 @@ export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, exclu
   return row!;
 }
 
+export function* runnerSlotMetricsSteps(q: Q, now: number) {
+  const { runner, runnerCapacity: c } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        name: runner.name,
+        lastSeenAt: runner.lastSeenAt,
+        capacity: sql<number | null>`case when ${c.capacity} is not null
+          then ${runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired)} end`.mapWith(
+          Number,
+        ),
+        occupied: runnerSlotOccupancySql(sql`${runner.id}`, now),
+      })
+      .from(runner)
+      .leftJoin(c, eq(c.runnerId, runner.id)),
+  );
+}
+
 export function* runnerFixSlotsSteps(q: Q, runnerId: string) {
   const { runner: r, runnerCapacity: c } = q.t;
   return yield* q.one(

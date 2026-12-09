@@ -14,7 +14,6 @@ import {
   type MetricsRecorder,
 } from "./recorder";
 
-export const METRICS_FLUSH_JOB = "metrics.flush";
 export const METRICS_FLUSH_EVERY_MS = 60_000;
 export const METRICS_RETENTION_MS = 14 * 24 * 60 * 60_000;
 export const HOLD_INTERVAL_RETENTION_MS = 30 * 24 * 60 * 60_000;

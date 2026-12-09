@@ -2,13 +2,26 @@ import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
 import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
 import type { RunnerAgentLimit } from "./runners";
-export function* usageAccountsSteps(q: Q) {
+function enabledUsageAccounts(q: Q) {
   const a = q.t.agentAccount;
+  return q.orm
+    .select()
+    .from(a)
+    .where(and(isNull(a.removedAt), eq(a.enabled, 1)));
+}
+
+export function* usageAccountsSteps(q: Q) {
+  return yield* q.all(enabledUsageAccounts(q));
+}
+
+export function* accountQuotaMetricsSteps(q: Q) {
+  const a = enabledUsageAccounts(q).as("enabled_account");
+  const h = q.t.agentAccountHealth;
   return yield* q.all(
     q.orm
-      .select()
+      .select({ id: a.id, agent: a.agent, limitsJson: h.limitsJson })
       .from(a)
-      .where(and(isNull(a.removedAt), eq(a.enabled, 1))),
+      .innerJoin(h, and(eq(h.scopeId, a.id), eq(h.kind, "quota"), eq(h.model, ""))),
   );
 }
 export function* providerUsageSteps(q: Q, id: string, lock = false) {

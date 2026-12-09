@@ -13,7 +13,6 @@ export {
 export type { MetricLabels, MetricsRecorder } from "./recorder";
 export {
   METRICS_FLUSH_EVERY_MS,
-  METRICS_FLUSH_JOB,
   METRICS_RETENTION_MS,
   flushMetrics,
   readMetricSeries,
