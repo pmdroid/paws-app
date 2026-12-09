@@ -1276,6 +1276,7 @@ async function finish(
           policy.items,
           scrubCommandEnv(input.env),
           base,
+          gitReader.compare,
         );
   const approvals =
     input.approvals === undefined

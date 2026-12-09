@@ -208,6 +208,8 @@ import {
   createWorktree,
   ensureBareMirror,
   ensureCandidateCommits,
+  mergeBaseOf,
+  type MergeBase,
   ensureCandidateRef,
   removeCandidateRef,
   restoreCandidateRef,
@@ -5816,13 +5818,14 @@ export class Orchestrator {
           now: this.now(),
           ...(options.reverifyJobId !== undefined ? { reverifyJobId: options.reverifyJobId } : {}),
         });
+        const resolve = this.candidateMergeBase(item, worktree);
         if (mergeJob !== null)
           await settleReviewEscapes(this.store, {
             itemId: item.id,
             fixHead: acceptedHead,
             base,
             now: this.now(),
-            read: readFixDiff((args) => git(args), worktree),
+            read: readFixDiff(git, worktree, resolve),
           }).catch((error: unknown) =>
             journalCaught(
               error,
@@ -5833,14 +5836,15 @@ export class Orchestrator {
             ),
           );
         if (mergeJob !== null)
-          await this.recordFindings(item, worktree, base, acceptedHead).catch((error: unknown) =>
-            journalCaught(
-              error,
-              "orchestrator.evaluateHead.recordFindings",
-              item.id,
-              undefined,
-              this.options.journal,
-            ),
+          await this.recordFindings(item, worktree, base, acceptedHead, resolve).catch(
+            (error: unknown) =>
+              journalCaught(
+                error,
+                "orchestrator.evaluateHead.recordFindings",
+                item.id,
+                undefined,
+                this.options.journal,
+              ),
           );
         return;
       }
@@ -5988,7 +5992,9 @@ export class Orchestrator {
     worktree: string,
     base: string,
     head: string,
+    resolve: MergeBase,
   ): Promise<void> {
+    const fork = await resolve(base, head);
     const changed = await git([
       "-C",
       worktree,
@@ -5996,7 +6002,7 @@ export class Orchestrator {
       "--no-renames",
       "--name-only",
       "-z",
-      `${base}...${head}`,
+      `${fork}..${head}`,
     ]);
     await recordAcceptedFindings(this.store, {
       itemId: item.id,
@@ -6191,6 +6197,28 @@ export class Orchestrator {
     return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
   }
 
+  private candidateMergeBase(item: WorkItemRecord, repo: string): MergeBase {
+    const bases = new Map<string, Promise<string>>();
+    const fallback = async (a: string, b: string) => {
+      if (!this.storedCandidates()) throw new Error(`No local merge base for ${a} and ${b}`);
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github)
+        throw new Error(`GitHub comparison unavailable for ${a} and ${b}`);
+      const target = { ...repository, client: github.client, ...this.gitHubCredentials(github) };
+      const view = await createGitHubGitReader({ locate: () => target }).compare(repo, a, b);
+      if (!view.ok) throw new Error(`GitHub comparison failed for ${a} and ${b}`);
+      await this.restoreCandidateCommits(item, repository, [a, b, view.mergeBase]);
+      return view.mergeBase;
+    };
+    return (a, b) => {
+      const key = `${a} ${b}`;
+      const pending = bases.get(key) ?? mergeBaseOf(repo, a, b, fallback);
+      bases.set(key, pending);
+      return pending;
+    };
+  }
+
   private async restoreCandidateCommits(
     item: WorkItemRecord,
     repository: RepositoryBinding,
@@ -6204,9 +6232,7 @@ export class Orchestrator {
       pawsRoot: this.options.pawsRoot,
       commits,
       networkGit,
-    }).catch((error: unknown) =>
-      journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
-    );
+    });
   }
 
   private async checkAttribution(
@@ -6283,7 +6309,9 @@ export class Orchestrator {
           }
         : undefined;
     if (this.storedCandidates() && repository)
-      await this.restoreCandidateCommits(item, repository, [base, head]);
+      await this.restoreCandidateCommits(item, repository, [base, head]).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
+      );
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
@@ -7949,13 +7977,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ).rounds
         .map((round) => round.head)
         .filter((round) => round !== head);
-      const sizes = await this.candidateSizes(item, base, [...earlier, head]);
+      const repo = (await this.itemHead(item)).repo;
+      const resolve = this.candidateMergeBase(item, repo);
+      const sizes = await this.candidateSizes(item, base, [...earlier, head], repo, resolve);
       if (sizes.at(-1)?.head !== head) return null;
       const growth = candidateGrowth(sizes, limit);
       if (growth === null) return null;
-      const repo = (await this.itemHead(item)).repo;
       return {
-        handoff: await narrowBackHandoff((args) => git(args), { repo, base, growth, findings }),
+        handoff: await narrowBackHandoff(git, { repo, base, growth, findings }, resolve),
         head,
         line: growthLine(growth),
       };
@@ -7969,13 +7998,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     base: string,
     heads: readonly string[],
+    repo?: string,
+    resolve?: MergeBase,
   ): Promise<CandidateSize[]> {
     if (base === "") return [];
-    const repo = (await this.itemHead(item)).repo;
+    repo ??= (await this.itemHead(item)).repo;
+    resolve ??= this.candidateMergeBase(item, repo);
     const sizes: CandidateSize[] = [];
     for (const head of heads) {
       try {
-        sizes.push(await candidateSize((args) => git(args), repo, base, head));
+        sizes.push(await candidateSize(git, repo, base, head, resolve));
       } catch (caught) {
         journalCaught(
           caught,

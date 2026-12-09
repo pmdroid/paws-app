@@ -1,5 +1,8 @@
 import { join } from "node:path";
+import { listReviewFindings } from "../../src/db";
 import { type FakeStep } from "../../src/acp/testing/script";
+import { runnerCheckout } from "../helpers";
+import storedCandidate from "./mirrors-off-rulecheck";
 import { type Proof } from "./harness";
 
 const FAILURE = "unchecked grant: the admission layer keeps a revoked grant";
@@ -41,6 +44,8 @@ export default {
   covers: ["src/loop/narrow-back.ts", "src/loop/orchestrator.ts", "src/closeout/rounds.ts"],
   summary:
     "A candidate past 800 changed lines with a P1 finding gets a narrowing restart instead of a fix round; the agent removes the extra layer and the item merges.",
+  restoreCandidateCommits: true,
+  remoteExecution: storedCandidate.remoteExecution,
   files: {
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
@@ -61,7 +66,14 @@ export default {
                   evidence: "grant 0 is never revoked",
                 },
               ]
-            : [],
+            : [
+                {
+                  severity: "P3",
+                  location: "widgets.txt:1",
+                  explanation: "Use a clearer shelf label.",
+                  evidence: "shelf a: 12",
+                },
+              ],
       };
     },
   },
@@ -79,16 +91,18 @@ items:
       differentSession: true
       differentModel: true
 `,
-  agent: (input) =>
-    ["implement", "fix"].includes(input.purpose)
+  agent: (input) => {
+    const worktree = runnerCheckout(process.env.PAWS_HOME!, input.itemId);
+    return ["implement", "fix"].includes(input.purpose)
       ? input.prompt.includes(NARROW)
-        ? commit(input.worktree, { "admission.txt": null }, "Remove the admission layer")
+        ? commit(worktree, { "admission.txt": null }, "Remove the admission layer")
         : commit(
-            input.worktree,
+            worktree,
             { "widgets.txt": "shelf a: 12\n", "admission.txt": admission },
             "Count widgets behind an admission layer",
           )
-      : [],
+      : [];
+  },
   async run(proof) {
     await proof.delegate();
     const merged = await proof.waitFor(
@@ -112,6 +126,14 @@ items:
         narrowing.includes("- admission.txt (+900 −0)") &&
         narrowing.includes(FAILURE),
       { purposes, prompt: narrowing.slice(0, 2_000) },
+    );
+    const finding = (await listReviewFindings(proof.store)).find(
+      (row) => row.path === "widgets.txt",
+    );
+    proof.expect(
+      "the accepted shallow candidate records its non-blocking finding",
+      finding?.severity === "P3",
+      finding,
     );
     const log = await proof.originMainLog();
     proof.expect(

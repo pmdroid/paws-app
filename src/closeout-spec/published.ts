@@ -1,3 +1,5 @@
+import { journalCaught } from "../journal";
+import type { GitReader } from "./policy/git";
 import { anyPathMatches, pathMatches } from "./evaluate/paths";
 import { scrubCommandEnv } from "./run/env";
 import { DIFF_OUTPUT_BYTES, git } from "./run/exec";
@@ -16,14 +18,36 @@ export async function publishedAtHead(
   items: readonly { id: string; paths?: readonly string[] }[],
   env: Record<string, string>,
   base?: string,
+  compare?: GitReader["compare"],
 ): Promise<PublishedEvidence[]> {
+  const ancestry = new Map<string, boolean>();
+  const shallow =
+    compare &&
+    (await git(repo, ["rev-parse", "--is-shallow-repository"], env)).stdout.toString().trim() ===
+      "true";
+  const isAncestor = async (commit: string) => {
+    const cached = ancestry.get(commit);
+    if (cached !== undefined) return cached;
+    const local = await git(repo, ["merge-base", "--is-ancestor", commit, head], env);
+    if (local.ok || !compare || (!local.stderr && !shallow)) return local.ok;
+    const result = await compare(repo, head, commit).catch(() => null);
+    if (!result?.ok)
+      journalCaught(
+        new Error(`GitHub comparison failed for ${head} and ${commit}`),
+        "publishedAtHead.compare",
+        null,
+      );
+    const ancestor =
+      result?.ok === true && (result.status === "behind" || result.status === "identical");
+    ancestry.set(commit, ancestor);
+    return ancestor;
+  };
   const kept: PublishedEvidence[] = [];
   for (const entry of published) {
     const paths = pathsOf(items, entry.checkId);
     if (entry.commit === head) kept.push(entry);
     else if (!COMMIT.test(entry.commit)) continue;
-    else if ((await git(repo, ["merge-base", "--is-ancestor", entry.commit, head], env)).ok)
-      kept.push(entry);
+    else if (await isAncestor(entry.commit)) kept.push(entry);
     else if (await unchangedSince(repo, entry.commit, head, paths, env)) kept.push(entry);
     else if (
       base !== undefined &&
