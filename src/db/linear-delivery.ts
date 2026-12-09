@@ -1,8 +1,8 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { type Q } from "./db";
 import { getOutboxSteps, type OutboxRow } from "./outbox";
 
-export function* prepareLinearActivitySteps(q: Q, message: OutboxRow) {
+export function* prepareLinearActivitySteps(q: Q, message: OutboxRow, acknowledgement?: string) {
   if (
     message.target !== "linear" ||
     !["activity", "elicitation"].includes(message.op) ||
@@ -13,14 +13,17 @@ export function* prepareLinearActivitySteps(q: Q, message: OutboxRow) {
   )
     return message;
   const payload = message.payload as Record<string, unknown>;
-  if (payload["id"] !== undefined) return message;
+  if (payload["id"] !== undefined && acknowledgement === undefined) return message;
   const { outbox } = q.t;
-  const id = crypto.randomUUID();
+  const prepared = { ...payload, id: payload["id"] ?? crypto.randomUUID() };
   const rows = yield* q.all(
     q.orm
       .update(outbox)
       .set({
-        payload: sql`jsonb_set(${outbox.payload}, '{id}', to_jsonb(${id}::text))`,
+        payload:
+          acknowledgement === undefined
+            ? prepared
+            : { ...prepared, body: acknowledgement, acknowledgementPrepared: true },
       })
       .where(
         and(

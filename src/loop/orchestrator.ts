@@ -657,7 +657,6 @@ import type {
 } from "../linear";
 import {
   FIRST_ACTIVITY_BODY,
-  acknowledgementBody,
   sessionCreatedAt,
   LinearIntakePendingError,
   LinearIntakeRefusedError,
@@ -3200,12 +3199,6 @@ export class Orchestrator {
     }
     const files = this.options.files;
     const storage = this.evidenceStorage();
-    const ack = message.payload as { acknowledgementCreatedAt?: number };
-    if (typeof ack?.acknowledgementCreatedAt === "number")
-      message = {
-        ...message,
-        payload: { ...ack, body: acknowledgementBody(ack.acknowledgementCreatedAt, this.now()) },
-      };
     await deliverLinearOutbox(
       message,
       tracker,
@@ -3215,6 +3208,7 @@ export class Orchestrator {
       files && storage ? { files, ...storage } : undefined,
       this.options.linearSessionDetail,
       this.options.evidence?.publicUrl,
+      this.now(),
     );
   }
 

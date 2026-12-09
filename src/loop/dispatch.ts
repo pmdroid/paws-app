@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { acknowledgementBody } from "../linear";
 import type {
   ActionDetails,
   ActivityKind,
@@ -72,17 +73,29 @@ export async function deliverLinearOutbox(
   uploads?: EvidenceUploads,
   workspaceDetail?: () => LinearSessionDetail,
   publicUrl?: string,
+  now = Date.now(),
 ): Promise<void> {
   context?.signal.throwIfAborted();
   const fence = context?.isCurrentSteps;
   const reconcile = store !== undefined && tracker.supportsActivityReconciliation === true;
-  if (context && !(fence && reconcile) && !(await context.isCurrent()))
+  const ack =
+    isRecord(message.payload) && message.payload["webhookAcknowledgement"] === true
+      ? message.payload
+      : null;
+  const previouslyPrepared = ack?.["acknowledgementPrepared"] === true;
+  const prepare = reconcile || ack !== null;
+  if (context && !(fence && prepare) && !(await context.isCurrent()))
     throw new Error("Linear delivery superseded by a session fence.");
-  if (store && reconcile) {
+  if (store && prepare) {
     const unprepared = message;
+    const createdAt = ack?.["acknowledgementCreatedAt"];
+    const body =
+      ack && !previouslyPrepared
+        ? acknowledgementBody(typeof createdAt === "number" ? createdAt : null, now)
+        : undefined;
     const prepared = await store.run(function* (q) {
       if (fence && !(yield* fence(q))) return null;
-      return yield* prepareLinearActivitySteps(q, unprepared);
+      return yield* prepareLinearActivitySteps(q, unprepared, body);
     });
     if (prepared === null) throw new Error("Linear delivery superseded by a session fence.");
     message = prepared;
@@ -91,7 +104,7 @@ export async function deliverLinearOutbox(
   const payload = isRecord(message.payload) ? message.payload : {};
   const options = {
     ...(context ? { signal: context.signal, isCurrent: context.isCurrent } : {}),
-    ...(message.attempts > 1 ? { reconcile: true } : {}),
+    ...(message.attempts > 1 || previouslyPrepared ? { reconcile: true } : {}),
   };
   if (message.op === "linear.intake_stop_comment") {
     const { id, issueId, body } = payload;

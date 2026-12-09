@@ -1,6 +1,7 @@
-import { systemClock } from "../../src/core";
+import { FakeClock } from "../../src/core";
 import {
   JobLoop,
+  listOutbox,
   listWorkItems,
   OutboxDispatcher,
   recordLinearInstallation,
@@ -9,6 +10,7 @@ import {
 } from "../../src/db";
 import {
   INTAKE_CONCURRENCY,
+  FIRST_ACTIVITY_BODY,
   createFakeTracker,
   createInboxStore,
   createLinearIntake,
@@ -42,24 +44,37 @@ export default {
     );
     const store = createInboxStore(db);
     const home = tempHome();
+    const clock = new FakeClock(Date.now());
     const postProgress = tracker.postProgress.bind(tracker);
     let outage = true;
     tracker.postProgress = async (update, request) => {
-      if (outage && update.sessionId === ids[0]) throw new Error("Linear unavailable");
-      return postProgress(update, request);
+      const existing = tracker.progress.find(({ id }) => id === update.id);
+      if (existing) {
+        if (existing.body !== update.body) throw new Error("Linear activity content changed");
+        if (!request?.reconcile) throw new Error("Linear activity ID already exists");
+        return;
+      }
+      await postProgress(update, request);
+      if (outage && update.sessionId === ids[0])
+        throw new DOMException(
+          "Linear created the activity but the response timed out",
+          "TimeoutError",
+        );
     };
     const loop = attachOrchestrator({
       store: db,
       tracker,
       pawsRoot: home,
-      outbox: new OutboxDispatcher(db, systemClock),
-      jobs: new JobLoop(db, systemClock),
+      outbox: new OutboxDispatcher(db, clock),
+      jobs: new JobLoop(db, clock),
+      clock,
     });
     const release = Promise.withResolvers<void>();
     let reads = 0;
     const { queue, onEvent } = createLinearIntake({
       store,
       tracker,
+      now: () => clock.now(),
       signal: new AbortController().signal,
       beforeAcknowledgement: async () => true,
       progressReporter: (event) => loop.sessionProgressReporter(event, true),
@@ -90,7 +105,10 @@ export default {
           signal: null,
           updatedAtMs: Date.now(),
           payload: JSON.stringify({
-            agentSession: { issue, createdAt: new Date(0).toISOString() },
+            agentSession: {
+              issue,
+              createdAt: new Date(clock.now() - (id === ids[0] ? 7_000 : 25_000)).toISOString(),
+            },
           }),
         } as const;
         if (id === ids[0]) {
@@ -114,13 +132,29 @@ export default {
             grantStartedAtMs: 3,
             credentialFingerprint: "new-grant",
           }));
+          clock.advance(5_000);
         }
         await store.commit(event);
         queue.arrive(event);
       }
-      const acks = () => tracker.progress.filter(({ body }) => body.includes("this reply is late"));
+      const acks = () =>
+        tracker.progress.filter(({ body }) => body.startsWith(FIRST_ACTIVITY_BODY));
+      await waitFor(
+        async () => (await listOutbox(db, ids[0])).some(({ status }) => status === "sent"),
+        {
+          what: "the timed-out acknowledgement to reconcile",
+        },
+      );
       await waitFor(() => acks().length === ids.length);
       const accepted = await listWorkItems(db);
+      proof.expect(
+        "the acknowledgement whose response timed out reconciles with its original text",
+        acks().filter(({ sessionId }) => sessionId === ids[0]).length === 1 &&
+          acks().find(({ sessionId }) => sessionId === ids[0])?.body === FIRST_ACTIVITY_BODY &&
+          acks().filter(({ body }) => body.includes("this reply is late")).length ===
+            ids.length - 1,
+        acks(),
+      );
       proof.expect(
         "all sessions have one acknowledgement and a queued item while all intake slots are held",
         new Set(acks().map(({ sessionId }) => sessionId)).size === ids.length &&
