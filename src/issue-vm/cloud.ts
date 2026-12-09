@@ -1,8 +1,10 @@
+import { configFromSections, issueVmSettings } from "../config";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   markIssueVmTokenMintedSteps,
+  readSettingSectionsSteps,
   setIssueVmProviderIdSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -130,7 +132,6 @@ export function createCloudIssueVmDrivers(
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({
-    bootstrap: lazyBootstrap(() => options.bootstrap(provider)),
     queue,
     readToken: () => options.readToken(provider),
     remember,
@@ -146,28 +147,39 @@ export function createCloudIssueVmDrivers(
   });
 
   return {
-    "exe-dev": checked(
+    "exe-dev": createProviderIssueVmDriver(
       "exe-dev",
-      createProviderIssueVmDriver(
-        "exe-dev",
-        createExeDevIssueVms({
-          exeDev: options.exeDev,
-          ...vms("exe-dev"),
-        }),
-        shared("exe-dev", (name) => options.exeDev.getVm(name)),
-      ),
+      createExeDevIssueVms({
+        ...vms("exe-dev"),
+        exeDev: options.exeDev,
+        loadBootstrap: () => options.bootstrap("exe-dev"),
+        useImage: () =>
+          store.run(function* (q) {
+            const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
+            return issueVmSettings(configFromSections(sections).issueVm).exeDevImage;
+          }),
+      }),
+      shared("exe-dev", (name) => options.exeDev.getVm(name)),
     ),
     boat: checked(
       "boat",
       createBoatIssueVmDriver(
-        createBoatIssueVms({ boat: options.boat, ...vms("boat") }),
+        createBoatIssueVms({
+          boat: options.boat,
+          bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
+          ...vms("boat"),
+        }),
         shared("boat", (name) => options.boat.getVm(name)),
       ),
     ),
     instabox: checked(
       "instabox",
       createInstaBoxIssueVmDriver(
-        createInstaBoxIssueVms({ instaBox: options.instaBox, ...vms("instabox") }),
+        createInstaBoxIssueVms({
+          instaBox: options.instaBox,
+          bootstrap: lazyBootstrap(() => options.bootstrap("instabox")),
+          ...vms("instabox"),
+        }),
         shared("instabox", (name) => options.instaBox.getVm(name)),
       ),
     ),

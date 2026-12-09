@@ -170,9 +170,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
   return {
     id: "exe-dev",
 
-    async createVm(name, size) {
+    async createVm(name, size, request) {
       const vm = assertVmName("createVm", name);
-      const command = newVmCommand(vm, size);
+      const command = newVmCommand(vm, size, request?.image);
       try {
         const { status, text } = await call(
           "createVm",

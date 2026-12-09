@@ -54,6 +54,23 @@ test("the fake creates, lists and records every call", async () => {
   ]);
 });
 
+test("the release image argument only accepts Paws release tags", async () => {
+  const exe = createFakeExeDev();
+  await exe.createVm("ada-paws", {}, { image: "ghcr.io/pmdroid/paws-runner-vm:1.2.3" });
+  expect(exe.calls[0]).toMatchObject({
+    command: "new --name=ada-paws --image=ghcr.io/pmdroid/paws-runner-vm:1.2.3",
+  });
+  for (const image of [
+    "ubuntu:24.04",
+    "ghcr.io/pmdroid/paws-runner-vm:latest",
+    "ghcr.io/pmdroid/paws-runner-vm:01.2.3",
+    "ghcr.io/pmdroid/paws-runner-vm:1.2.3 --pool=other",
+    "ghcr.io/pmdroid/paws-runner-vm:1.2.3\n",
+  ]) {
+    expect(await code(exe.createVm("bob-paws", {}, { image }))).toBe("invalid_command");
+  }
+});
+
 test("configured sizes become `new` flags, and no size is a bare `new`", async () => {
   const exe = createFakeExeDev();
   await exe.createVm("ada-paws");
