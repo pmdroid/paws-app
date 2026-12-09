@@ -120,29 +120,26 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   if (!row) return null;
   const result = JSON.parse(row.payload) as { handedOver?: boolean; failureReason?: string };
   const outOfMemory = result.failureReason === OUT_OF_MEMORY_REASON;
-  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
-  const retryElsewhere =
-    result.handedOver !== true &&
-    (yield* answeredRunQuestionSteps(q, row.runId, { reason })) === RUNNER_MOVE;
-  if (
-    result.handedOver !== true &&
-    !retryElsewhere &&
-    (yield* answeredRunQuestionSteps(q, row.runId, { kind: "agent" })) !== "quieter-runner" &&
-    !(yield* slotMovedFromSteps(q, itemId, row.runId, row.runnerId))
-  )
-    return null;
-  const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
-  if (
-    current &&
-    (current.runnerId !== row.runnerId || (runId !== row.runId && current.kind === "run"))
-  )
-    return null;
-
   const command = JSON.parse(
     Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
       "utf8",
     ),
-  ) as { repository?: { owner?: string; repo?: string } };
+  ) as { issuedAt?: number; repository?: { owner?: string; repo?: string } };
+  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
+  const retryElsewhere =
+    result.handedOver !== true &&
+    (yield* answeredRunQuestionSteps(q, row.runId, { reason }, command.issuedAt)) === RUNNER_MOVE;
+  if (
+    result.handedOver !== true &&
+    !retryElsewhere &&
+    (yield* answeredRunQuestionSteps(q, row.runId, { kind: "agent" }, command.issuedAt)) !==
+      "quieter-runner" &&
+    !(yield* slotMovedFromSteps(q, itemId, row.runId, row.runnerId))
+  )
+    return null;
+  const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
+  if (current && current.runnerId !== row.runnerId) return null;
+
   const repository = command.repository;
   const needsMoreMemory = outOfMemory && retryElsewhere;
   const larger = needsMoreMemory ? new Set(yield* largerRunnerIdsSteps(q, row.runnerId)) : null;
@@ -179,22 +176,18 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
       })
     : {};
   const move = yield* handedOverFromSteps(q, itemId, runId);
-  const moved =
-    !move &&
-    runId &&
+  const handedOverFrom =
+    move?.from ??
+    (runId &&
     placement.pinnedRunnerId &&
-    (yield* slotMovedFromSteps(q, itemId, runId, placement.pinnedRunnerId));
+    (yield* slotMovedFromSteps(q, itemId, runId, placement.pinnedRunnerId))
+      ? placement.pinnedRunnerId
+      : undefined);
   return {
     ...placement,
-    ...(move
-      ? {
-          handedOverFrom: move.from,
-          excludeRunnerIds: move.exclude,
-          needsMoreMemory: move.needsMoreMemory,
-        }
-      : moved
-        ? { handedOverFrom: placement.pinnedRunnerId }
-        : {}),
+    handedOverFrom,
+    excludeRunnerIds: move?.exclude,
+    needsMoreMemory: move?.needsMoreMemory,
     ...(session ? { session } : {}),
   };
 }
