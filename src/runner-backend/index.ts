@@ -29,6 +29,8 @@ import {
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
   getRunSteps,
+  releaseTestPermit,
+  takeTestPermitSteps,
   markRunSteps,
   applyWorkItemEventSteps,
   finishRunnerWorkSteps,
@@ -2502,6 +2504,28 @@ export function createRemoteAgentRunner(options: {
                   answer: answerPolicyRequest(policy, event),
                 });
               }
+              if (event.type === "test_permit" && assigned.type === "run") {
+                await answerOwned({
+                  ...origin,
+                  answer: function* (q) {
+                    const permit = yield* takeTestPermitSteps(q, {
+                      runId: assigned.runId,
+                      runnerId: selected.id,
+                      now: now(),
+                      cpus: event.cpus,
+                      memoryGb: event.memory_gb,
+                    });
+                    if (permit.granted) return JSON.stringify({ granted: true });
+                    const holdRun = permit.holder ? yield* getRunSteps(q, permit.holder) : null;
+                    const item = holdRun ? yield* getWorkItemSteps(q, holdRun.itemId) : null;
+                    return JSON.stringify({
+                      granted: false,
+                      holder: item?.linearIdentifier ?? null,
+                      retryAfterMs: 5000,
+                    });
+                  },
+                });
+              }
               if (event.type === "ci_rerun" && !answered) {
                 await check();
                 const rerun = input.ciRerun
@@ -2643,7 +2667,15 @@ export function createRemoteAgentRunner(options: {
                   body: event.body,
                   ...(event.remaining ? { remaining: event.remaining } : {}),
                 });
-              if (event.type === "closeout") await input.closeoutProgress?.record(event.progress);
+              if (event.type === "closeout") {
+                if (
+                  assigned.type === "run" &&
+                  event.progress.type === "finished" &&
+                  event.progress.testPermit
+                )
+                  await releaseTestPermit(ownedStore, assigned.runId, now(), true);
+                await input.closeoutProgress?.record(event.progress);
+              }
               if (event.type === "plan")
                 await emit(
                   {
@@ -3239,9 +3271,11 @@ export function createRemoteAgentRunner(options: {
                   : ((command.type === "run" && command.checkpoint !== false) ||
                       command.type === "task") &&
                     state === "running"));
-            if (!detached && !(questionError instanceof StaleQuestionOwner))
+            if (!detached)
               try {
-                if (command)
+                if (command?.type === "run")
+                  await releaseTestPermit(ownedStore, command.runId, now());
+                if (command && !(questionError instanceof StaleQuestionOwner))
                   await endAgentWait(
                     ownedStore,
                     { itemId, runId: command.runId, generation: command.generation },

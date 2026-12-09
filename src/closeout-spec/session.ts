@@ -57,6 +57,7 @@ import type {
   ResolvedRule,
   ResolvedSetup,
   TestSelect,
+  TestResources,
 } from "./types";
 import {
   failedTestsText,
@@ -151,6 +152,12 @@ export type CloseoutSessionOptions = {
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
+  withTestPermit?: <T>(
+    check: CloseoutAttempt,
+    resources: TestResources,
+    signal: AbortSignal,
+    run: (onProgress: CloseoutSessionOptions["onProgress"]) => Promise<T>,
+  ) => Promise<T>;
   rulesFirst?: boolean;
   probeChecks?: boolean;
   fromCi?: readonly string[];
@@ -246,6 +253,7 @@ type Listed = {
   matched: string[];
   evidence?: ResolvedEvidence;
   select?: TestSelect;
+  resources?: TestResources;
   dir?: string;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
   rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
@@ -1436,6 +1444,71 @@ async function execute(
     attempt: (memory.get(item.id)?.failures ?? 0) + 1,
     maxAttempts: max,
   };
+  const signals = [options.signal, stop].filter((signal) => signal !== undefined);
+  const signal = AbortSignal.any(signals);
+  const run = (onProgress: CloseoutSessionOptions["onProgress"]) =>
+    executePrepared({
+      workspace,
+      item,
+      memory,
+      options: { ...options, onProgress },
+      policyDigest,
+      halt,
+      signal,
+      stop,
+      gitEnv,
+      head,
+      base,
+      probe,
+      checked,
+      argv,
+      cleanBefore,
+      covered,
+      progress,
+    });
+  if (item.resources && options.withTestPermit)
+    return options.withTestPermit(progress, item.resources, signal, run);
+  return run(options.onProgress);
+}
+
+async function executePrepared({
+  workspace,
+  item,
+  memory,
+  options,
+  policyDigest,
+  halt,
+  signal,
+  stop,
+  gitEnv,
+  head,
+  base,
+  probe,
+  checked,
+  argv,
+  cleanBefore,
+  covered,
+  progress,
+}: {
+  workspace: string;
+  item: Listed;
+  memory: Map<string, ItemMemory>;
+  options: CloseoutSessionOptions;
+  policyDigest: string;
+  halt: Halt | undefined;
+  signal: AbortSignal;
+  stop: AbortSignal | undefined;
+  gitEnv: ReturnType<typeof commandEnv>;
+  head: string | null;
+  base: string | undefined;
+  probe: Listed["probe"];
+  checked: Listed["rulecheck"];
+  argv: string[];
+  cleanBefore: boolean;
+  covered: ItemMemory["covered"];
+  progress: CloseoutAttempt;
+}): Promise<Outcome> {
+  const { maxAttempts: max } = progress;
   notify(options, { type: "started", ...progress });
   const started = Date.now();
   const liveOutput =
@@ -1443,11 +1516,10 @@ async function execute(
       ? trackCommandOutput((output) => notify(options, { type: "output", ...progress, ...output }))
       : undefined;
   const timeoutSeconds = item.timeoutSeconds ?? 30;
-  const signals = [options.signal, stop].filter((signal) => signal !== undefined);
   const draft = await options.pullRequest?.();
   const spawnIn = (cwd: string, args: readonly string[], seconds: number) =>
     withPullRequestDraft({}, draft, (env) =>
-      runCommand(cwd, args, seconds, signals.length > 0 ? AbortSignal.any(signals) : undefined, {
+      runCommand(cwd, args, seconds, signal, {
         runtimeBinPaths: options.runtimeBinPaths,
         basePath: options.basePath,
         bail: item.kind === "command",
@@ -1736,6 +1808,7 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
     hint: `Run ${item.exec.join(" ")}`,
     exec: item.exec,
     timeoutSeconds: item.timeoutSeconds,
+    ...("resources" in item && item.resources !== undefined ? { resources: item.resources } : {}),
     ...("select" in item && item.select !== undefined ? { select: item.select } : {}),
     ...("dir" in item && item.dir !== undefined ? { dir: item.dir } : {}),
     differentModel: false,

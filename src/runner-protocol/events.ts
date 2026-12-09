@@ -131,6 +131,33 @@ const closeoutTestSelection = z.object({
   selectedBy: z.enum(["graph", "direct"]).optional(),
 });
 
+export const RunnerTestPermitEventSchema = z.object({
+  type: z.literal("test_permit"),
+  checkId: closeoutText.min(1),
+  cpus: z.number().positive().max(512),
+  memory_gb: z.number().positive().max(4096),
+});
+
+export const RunnerTestPermitAnswerSchema = z.discriminatedUnion("granted", [
+  z.object({ granted: z.literal(true) }),
+  z.object({
+    granted: z.literal(false),
+    holder: z.string().nullable(),
+    retryAfterMs: z.number().int().min(5000).max(30000),
+  }),
+]);
+
+export function testLaneWaitReason(
+  runner: string,
+  oversize: { cpus: number; memoryGb: number } | null = null,
+  holder?: string | null,
+): string {
+  const reason = `Closeout is waiting for the test lane on ${runner}`;
+  if (holder) return `${reason}, held by ${holder}.`;
+  if (!oversize) return `${reason}.`;
+  return `${reason}. This test check needs more than the runner's test capacity of ${oversize.cpus} CPUs and ${oversize.memoryGb} GB, so it runs alone once the lane is empty.`;
+}
+
 export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("report"),
@@ -172,6 +199,7 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
     clean: z.boolean().optional(),
     failedTests: closeoutFailedTests.optional(),
     testSelection: closeoutTestSelection.optional(),
+    testPermit: z.literal(true).optional(),
   }),
 ]);
 
@@ -296,6 +324,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   }),
+  RunnerTestPermitEventSchema,
   z.object({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
   z.object({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
   z.object({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),

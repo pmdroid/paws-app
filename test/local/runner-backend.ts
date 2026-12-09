@@ -1,3 +1,7 @@
+import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
+import { openExecutionJournal } from "../../src/runner-journal";
+import { remoteTestPermit, type RunnerWorkerEvent } from "../../src/runner-worker";
+import { waitFor } from "../wait-for";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
 import {
   bindFixtureAccounts,
@@ -14,6 +18,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   putWorkspaceUser,
+  accrueAwake,
+  runnerTestLaneSteps,
   listAgentBindings,
   recordAccountObservation,
   consumeWorkspaceBootstrap,
@@ -105,7 +111,8 @@ export async function probeRunnerBackend(
   {
     interruptionOnly = false,
     timeoutOnly = false,
-  }: { interruptionOnly?: boolean; timeoutOnly?: boolean } = {},
+    testPermitsOnly = false,
+  }: { interruptionOnly?: boolean; timeoutOnly?: boolean; testPermitsOnly?: boolean } = {},
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
@@ -510,6 +517,270 @@ export async function probeRunnerBackend(
     observe("remote selection denies unmapped Linear repositories before dispatch", true, {
       commands: 0,
     });
+    if (testPermitsOnly) {
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.runnerCapacity)
+          .values({ runnerId, capacity: 3 })
+          .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
+      );
+      await seed(db, (q) =>
+        q.orm.insert(q.t.runnerHostStatus).values({
+          runnerId,
+          reportedAt: now,
+          cpuCount: 16,
+          memoryTotalBytes: 64 * 1024 ** 3,
+        }),
+      );
+      mkdirSync(join(source, ".agents"));
+      writeFileSync(
+        join(source, ".agents", "closeout.yaml"),
+        `
+specVersion: "0.1"
+items:
+  - id: plain
+    kind: command
+    gate: beforePR
+    exec: ["true"]
+    timeoutSeconds: 30
+  - id: sized
+    kind: command
+    gate: beforePR
+    exec: ["true"]
+    timeoutSeconds: 30
+    resources: { cpus: 8, memory_gb: 12 }
+`,
+      );
+      await git(["-C", source, "add", "."]);
+      await git(["-C", source, "commit", "-m", "Check policy"]);
+      await git(["-C", source, "update-ref", "refs/remotes/origin/main", "HEAD"]);
+      writeFileSync(join(source, "result.txt"), "changed");
+      const journalRoot = join(root, "permit-journal");
+      mkdirSync(journalRoot, { mode: 0o700 });
+      const journal = openExecutionJournal(journalRoot);
+      const active: Promise<unknown>[] = [];
+      const controllers: AbortController[] = [];
+      const gates: Array<() => void> = [];
+      const observations: RunnerWorkerEvent[] = [];
+      let mono = 0;
+      const options = { ...backendOptions, mono: () => mono };
+      const start = async () => {
+        const record = await item();
+        const signal = new AbortController();
+        controllers.push(signal);
+        const turn = (runner = createRemoteAgentRunner(options), stop = signal) => {
+          const running = runner.forItem(record.id)(
+            input(record, { signal: stop.signal, networkGit: undefined }),
+          );
+          active.push(running);
+          void running.catch(() => undefined);
+          return running;
+        };
+        const worker = new AbortController();
+        controllers.push(worker);
+        const running = turn();
+        const command = await Promise.race([
+          next(),
+          running.then(() => assert.fail("Turn ended before dispatch")),
+        ]);
+        assert(command.type === "run");
+        const { token } = await work.issueGrant({
+          runnerId,
+          runId: command.runId,
+          commandId: command.id,
+          generation: command.generation,
+        });
+        const grant = { token, runnerId, runId: command.runId, generation: command.generation };
+        const execution = journal.admit(command, now)!;
+        let bytes = "";
+        let flushed = Promise.resolve();
+        let exited = false;
+        const emit = (event: RunnerWorkerEvent) => {
+          if (exited) return;
+          observations.push(event);
+          bytes += JSON.stringify(event) + "\n";
+          const snapshot = Buffer.from(bytes);
+          flushed = flushed.then(async () => {
+            await journal.ingest(execution.id, snapshot);
+            for (const delivery of journal.pending(execution.id)) {
+              await work.event({ ...grant, ...delivery });
+              journal.sent(execution.id, delivery.sequence);
+            }
+          });
+          active.push(flushed);
+          void flushed.catch(() => undefined);
+        };
+        const retries: Array<() => void> = [];
+        const permit = remoteTestPermit(
+          emit,
+          async (requestId) => {
+            await flushed;
+            return (await waitFor(
+              async () => {
+                const answers = await results.answers({
+                  ...grant,
+                  after: journal.answerCursor(execution.id),
+                });
+                const match = answers.find(
+                  (row) => journal.requestId(execution.id, row.sequence) === requestId,
+                );
+                if (match) journal.answered(execution.id, match.sequence);
+                return match;
+              },
+              { what: "stored test permit answer", timeoutMs: 15_000 },
+            ))!;
+          },
+          (call) => {
+            const started = mono;
+            emit({ type: "agent_wait_started", ...call });
+            return () => emit({ type: "agent_wait_ended", ...call, waitedMs: mono - started });
+          },
+          (progress, testPermit) =>
+            emit({
+              type: "closeout",
+              progress:
+                testPermit && progress.type === "finished" ? { ...progress, testPermit } : progress,
+            }),
+          (ms, abort) => {
+            assert.equal(ms, 5000);
+            const gate = Promise.withResolvers<void>();
+            retries.push(gate.resolve);
+            abort.addEventListener("abort", () => gate.reject(abort.reason), { once: true });
+            return gate.promise;
+          },
+        );
+        const started = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        gates.push(finish.resolve);
+        const session = createCloseoutSession(source, {
+          policy: async () => workspacePolicyFiles(source),
+          signal: worker.signal,
+          withTestPermit: (check, resources, abort, execute) =>
+            permit(check, resources, abort, async (progress) => {
+              started.resolve();
+              await finish.promise;
+              abort.throwIfAborted();
+              return execute(progress);
+            }),
+        });
+        return {
+          record,
+          grant,
+          command,
+          running,
+          turn,
+          signal,
+          session,
+          started,
+          finish,
+          retries,
+          flush: () => flushed,
+          async submit() {
+            exited = true;
+            worker.abort();
+            finish.resolve();
+            await flushed;
+            return results.submit({
+              ...grant,
+              result: { ...result(command), cancelled: true, stopReason: "cancelled" },
+            });
+          },
+        };
+      };
+      const lane = () => db.run((q) => runnerTestLaneSteps(q, runnerId));
+      const retry = (run: Awaited<ReturnType<typeof start>>, check: Promise<string>) =>
+        Promise.race([
+          waitFor(() => run.retries.shift(), {
+            what: "denied permit retry",
+            timeoutMs: 15_000,
+          }).then((resume) => resume!),
+          check.then(assert.fail),
+        ]);
+      try {
+        const first = await start();
+        const second = await start();
+        assert.equal(await first.session.run("plain"), "plain passed.");
+        assert.equal(observations.length, 0);
+        const firstCheck = first.session.run("sized");
+        void firstCheck.catch(() => undefined);
+        await Promise.race([first.started.promise, firstCheck.then(assert.fail)]);
+        assert.equal((await lane()).capacity.cpus, 14);
+        assert.equal((await lane()).cpus, 8);
+        const secondCheck = second.session.run("sized");
+        void secondCheck.catch(() => undefined);
+        const nextAttempt = await retry(second, secondCheck);
+        assert(
+          observations.some(
+            (event) =>
+              event.type === "progress" && event.text.includes(`held by ${first.record.id}`),
+          ),
+        );
+        assert.equal((await lane()).cpus, 8);
+        const before = (await getWorkItem(db, second.record.id))!;
+        mono += 5000;
+        await advance(now + 5000);
+        const during = (await accrueAwake(db, second.record.id, mono, now)).item;
+        assert.equal(during.waitingMs - before.waitingMs, 5000);
+        assert.equal(during.implementMs, before.implementMs);
+
+        const storedAnswer = () => results.answered(first.grant.runId, first.grant.generation, 2);
+        assert.equal(await storedAnswer(), '{"granted":true}');
+        const permitExpiry = () =>
+          db.run(function* (q) {
+            const { runnerTestPermit } = q.t;
+            return (yield* q.one(
+              q.orm
+                .select()
+                .from(runnerTestPermit)
+                .where(eq(runnerTestPermit.runId, first.grant.runId)),
+            ))?.expiresAt;
+          });
+        const expiresAt = await permitExpiry();
+        first.signal.abort(new PawsShutdown());
+        await first.running.catch(() => undefined);
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.runnerWork)
+            .set({ consumedSequence: 1 })
+            .where(eq(q.t.runnerWork.runId, first.grant.runId)),
+        );
+        const reattach = new AbortController();
+        controllers.push(reattach);
+        const reattached = first.turn(createRemoteAgentRunner(options), reattach);
+        await waitFor(
+          async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= 2,
+        );
+        assert.equal(await permitExpiry(), expiresAt);
+        assert.equal(await storedAnswer(), '{"granted":true}');
+
+        first.finish.resolve();
+        assert.equal(await firstCheck, "sized passed.");
+        await first.flush();
+        await waitFor(async () => (await lane()).cpus === 0, {
+          what: "finished progress releases permit",
+        });
+        nextAttempt();
+        await Promise.race([second.started.promise, secondCheck.then(assert.fail)]);
+        assert.equal((await lane()).cpus, 8);
+        const firstAgain = first.session.run("sized");
+        const resume = await retry(first, firstAgain);
+        await second.submit();
+        await second.running;
+        assert.equal((await lane()).cpus, 0);
+        resume();
+        await assert.rejects(secondCheck, { name: "AbortError" });
+        assert.equal(await firstAgain, "sized passed.");
+        await first.submit();
+        await reattached;
+        observe("in-turn checks share the test permit across runs and Paws restarts", true, null);
+      } finally {
+        for (const controller of controllers) controller.abort(new PawsShutdown());
+        for (const resolve of gates) resolve();
+        await Promise.allSettled(active);
+        journal.close();
+      }
+      return;
+    }
     if (timeoutOnly) {
       const minute = 60_000;
       for (const [limit, counted, attempts] of [
@@ -1018,7 +1289,9 @@ export async function probeRunnerBackend(
       const stop = new AbortController();
       await finishRuns();
       await setRunStatus(record.run.id, "active");
-      const again = backend.forItem(record.id)(input(record, { signal: stop.signal }));
+      const again = backend.forItem(record.id)(
+        input(record, { signal: stop.signal, networkGit: undefined }),
+      );
       void again.catch(() => undefined);
       let command = await next();
       while (command.type !== "run" || command.itemId !== record.id) command = await next();

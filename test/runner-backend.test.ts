@@ -18,3 +18,14 @@ test("remote agent bridge preserves canonical task state, questions and candidat
     rmSync(root, { recursive: true, force: true });
   }
 }, 300_000);
+
+test("in-turn Closeout checks share the runner test permit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-in-turn-permit-"));
+  try {
+    await probeRunnerBackend(root, (name, passed) => assert(passed, name), {
+      testPermitsOnly: true,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);

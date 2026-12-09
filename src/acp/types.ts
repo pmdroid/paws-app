@@ -4,6 +4,7 @@ import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
   CloseoutFocus,
+  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -171,6 +172,7 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
+  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   serializeTranscript?: (record: unknown) => string;
