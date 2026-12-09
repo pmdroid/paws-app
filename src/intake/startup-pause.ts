@@ -117,8 +117,8 @@ type GitHubDelivery = {
   pull_request?: { merged?: unknown; base?: { ref?: unknown } };
 };
 
-export function mainCommitRepository(event: string, payload: string): string | null {
-  const body = JSON.parse(payload) as GitHubDelivery;
+export function mainCommitRepository(event: string, parsed: unknown): string | null {
+  const body = parsed as GitHubDelivery;
   const name = body.repository?.full_name;
   const main = body.repository?.default_branch;
   if (typeof name !== "string" || typeof main !== "string") return null;

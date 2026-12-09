@@ -11,9 +11,15 @@ export type SignatureCheck =
       reason: "missing_signature" | "missing_secret" | "invalid_signature";
     };
 
+export type GitHubDelivery = { deliveryId: string; event: string; payload: string; body?: unknown };
+
 export type GitHubWebhook = {
-  accept: (delivery: { deliveryId: string; event: string; payload: string }) => Promise<unknown>;
+  accept: (delivery: GitHubDelivery) => Promise<unknown>;
 };
+
+export function deliveryBody(delivery: GitHubDelivery): unknown {
+  return delivery.body !== undefined ? delivery.body : JSON.parse(delivery.payload);
+}
 
 export function checkGitHubSignature(input: {
   signature: string | null;
@@ -67,15 +73,16 @@ export async function handleGitHubWebhook(
   if (!deliveryId || !event)
     return Response.json({ ok: false, reason: "missing_delivery" }, { status: 400 });
   const payload = Buffer.from(body).toString("utf8");
+  let parsed: unknown;
   try {
-    JSON.parse(payload);
+    parsed = JSON.parse(payload);
   } catch (caughtError1) {
     journalCaught(caughtError1, "webhook.handleGitHubWebhook.parse", null);
     return Response.json({ ok: false, reason: "invalid_payload" }, { status: 400 });
   }
   if (!inbox) return Response.json({ ok: false, reason: "inbox_unavailable" }, { status: 503 });
   try {
-    await inbox.accept({ deliveryId, event, payload });
+    await inbox.accept({ deliveryId, event, payload, body: parsed });
   } catch (caughtError2) {
     journalCaught(caughtError2, "webhook.handleGitHubWebhook.accept", null);
     return Response.json({ ok: false, reason: "inbox_unavailable" }, { status: 503 });

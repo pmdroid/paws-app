@@ -18,6 +18,8 @@ export default {
     const name = "github-browser-app.json";
     const webhookSecret = "current-fixture-secret";
     const pendingWebhookSecret = "pending-fixture-secret";
+    const body = { zen: "Keep it logically awesome." };
+    const payload = JSON.stringify(body);
     let refreshes = 0;
     await saveGitHubWebhookSecrets(home, { webhookSecret });
     const table = await useDatabaseSecrets(
@@ -32,11 +34,17 @@ export default {
       { refreshMs: 60_000 },
     );
     const accepted: string[] = [];
+    const bodies: unknown[] = [];
     const server = startServer({
       port: 0,
       webhooks: false,
       statusEnv: { PAWS_HOME: home },
-      githubWebhook: { accept: async ({ deliveryId }) => accepted.push(deliveryId) },
+      githubWebhook: {
+        async accept(delivery) {
+          accepted.push(delivery.deliveryId);
+          bodies.push(delivery.body);
+        },
+      },
     });
     const send = async (deliveryId: string, signature?: string) =>
       (
@@ -47,11 +55,11 @@ export default {
             "x-github-event": "ping",
             ...(signature === undefined ? {} : { "x-hub-signature-256": signature }),
           },
-          body: "{}",
+          body: payload,
         })
       ).status;
     const sign = (secret: string) =>
-      `sha256=${createHmac("sha256", secret).update("{}").digest("hex")}`;
+      `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}`;
     try {
       const initialReads = refreshes;
       const unsigned = await send("unsigned");
@@ -79,6 +87,11 @@ export default {
           refreshes === initialReads + 1 &&
           accepted.join(",") === "known,pending,current",
         { pending, current, refreshes: refreshes - initialReads, accepted },
+      );
+      proof.expect(
+        "all verified deliveries reach the inbox with the parsed body",
+        Bun.deepEquals(bodies, [body, body, body]),
+        { bodies },
       );
     } finally {
       await server.stop(true);

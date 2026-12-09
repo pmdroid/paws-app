@@ -1,6 +1,7 @@
 import type { ActiveGitHubApp } from "../auth";
 import {
   createFetchGitHubClient,
+  deliveryBody,
   GitHubTokenError,
   GITHUB_WORKSPACE_RETRY_MS,
   gitHubReadFault,
@@ -110,8 +111,7 @@ export function refreshingInstallations(
   return {
     async accept(delivery) {
       const result = await inbox.accept(delivery);
-      const id = (JSON.parse(delivery.payload) as { installation?: { id?: unknown } }).installation
-        ?.id;
+      const id = (deliveryBody(delivery) as { installation?: { id?: unknown } }).installation?.id;
       if (/^installation(_repositories)?$/.test(delivery.event) && Number.isSafeInteger(id))
         await cache.refresh(String(id));
       return result;
