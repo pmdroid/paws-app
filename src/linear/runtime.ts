@@ -80,6 +80,7 @@ export async function openLinear(options: {
   env: EnvSource;
   signal?: AbortSignal;
   isAuthorized?: () => Promise<boolean>;
+  onReconnect?: (error: Error) => void;
   followUp?: (
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
@@ -116,6 +117,7 @@ export async function openLinear(options: {
     bootstrapAccessToken: settings.accessToken,
     bootstrapRefreshToken: settings.refreshToken,
     isAuthorized: accessAllowed,
+    onReconnect: options.onReconnect,
     fetch: options.fetch,
   });
   const ledger = createLinearLedger({

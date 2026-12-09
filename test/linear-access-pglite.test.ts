@@ -129,10 +129,14 @@ describePglite((open) => {
       ]);
       expect(await db.run((q) => getLinearSessionAccessSteps(q, "b"))).toBe("revoked");
       expect(
-        await db.run((q) => isLinearAppRevokedSteps(q, { oauthClientId: null, appUserId: "app" })),
+        await db.run((q) =>
+          isLinearAppRevokedSteps(q, { oauthClientId: null, organizationId: "org" }),
+        ),
       ).toBe(true);
       expect(
-        await db.run((q) => isLinearAppRevokedSteps(q, { oauthClientId: "x", appUserId: null })),
+        await db.run((q) =>
+          isLinearAppRevokedSteps(q, { oauthClientId: "x", organizationId: "org" }),
+        ),
       ).toBe(false);
 
       await seed(db, (q) =>
@@ -141,6 +145,7 @@ describePglite((open) => {
           op: "activity",
           orderingKey: "b",
           idempotencyKey: "k",
+          deliveryKind: "progress",
           payload: jsonValue(q, {}),
           createdAt: 0,
         }),

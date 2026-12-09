@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { pawsPaths } from "../config";
 import {
+  isLinearAppRevokedSteps,
   listLinearInstallationRevocationsSteps,
   restoreLinearInstallationSteps,
   type Db,
@@ -43,8 +44,6 @@ export function createLinearReconnect(options?: {
     return {
       snapshot,
       async complete(input) {
-        const candidates = revocations.filter((row) => row.oauthClientId === input.clientId);
-        if (candidates.length === 0 && revocations.length > 0) return false;
         const next = fingerprint(input.token)!;
         if (next === previous) throw new Error("Reconnect Linear with a new authorization grant.");
         const response = await (options?.fetch ?? fetch)("https://api.linear.app/graphql", {
@@ -73,8 +72,12 @@ export function createLinearReconnect(options?: {
           viewer.organization.id.trim() === ""
         )
           throw new Error("The new Linear app installation could not be verified.");
-        const revoked = candidates.find((row) => row.organizationId === viewer.organization!.id);
-        if (candidates.length > 0 && revoked === undefined) return false;
+        const identity = { organizationId: viewer.organization.id, oauthClientId: input.clientId };
+        const revoked = revocations.find(
+          (row) =>
+            row.organizationId === identity.organizationId &&
+            row.oauthClientId === identity.oauthClientId,
+        );
         if (revoked && !revoked.appUserIds.includes(viewer.id))
           throw new Error(
             "The Linear app user must match a verified installation before reconnection.",
@@ -93,6 +96,8 @@ export function createLinearReconnect(options?: {
               credentialFingerprint: next,
             }))
           )
+            throw new Error("Linear access changed during reconnection. Reconnect again.");
+          if (!revoked && (yield* isLinearAppRevokedSteps(q, identity)))
             throw new Error("Linear access changed during reconnection. Reconnect again.");
           yield* writeStoredTokenSteps(q, paths.secretsDir, input.token);
           yield* clearLinearRefreshSteps(q);

@@ -692,7 +692,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const linearRevoked = async () => {
     const { clientId, reconnect } = await linearClient();
     if (reconnect) return true;
-    const identity = { oauthClientId: clientId, appUserId: runtime.linearViewerId };
+    const identity = { oauthClientId: clientId, organizationId: runtime.linearOrganizationId };
     return store.run((q) => isLinearAppRevokedSteps(q, identity));
   };
   if (
@@ -1044,6 +1044,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    onReconnect: needsReconnect,
     cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
     beforeAcknowledgement: async (event) =>
       !linearReconnect &&

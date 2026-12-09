@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { inArray } from "drizzle-orm";
 import { migratedHome, storeHomeLinearToken, tempHome, withHomeStore } from "./helpers";
 import { copyMigratedPglite } from "./pglite";
-import { openPawsStore, type Db } from "../src/db";
+import { openPawsStore, revokeLinearInstallation, type Db } from "../src/db";
 import { createLinearReconnect } from "../src/onboarding";
 import {
   createLinearAuth,
@@ -29,14 +29,16 @@ const stale = {
   scope: "read,write",
   actor: "app" as const,
 };
-const failingRefresh = () =>
+const failingRefresh = (status = 400) =>
   Object.assign(
     async (input: string | URL | Request) => {
       if (
         String(input instanceof Request ? input.url : input) ===
         "https://api.linear.app/oauth/token"
       )
-        return Response.json({ error: "invalid_grant" }, { status: 400 });
+        return status === 0
+          ? Promise.reject(new DOMException("Refresh timed out", "TimeoutError"))
+          : Response.json({ error: "invalid_grant" }, { status });
       if (String(input instanceof Request ? input.url : input) === "https://api.linear.app/graphql")
         return Response.json({ errors: [{ message: "Authentication required" }] }, { status: 401 });
       throw new Error("Offline request must not run");
@@ -112,6 +114,9 @@ async function expectReconnecting(paws: PawsProcess) {
   expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.instance)))).not.toHaveLength(0);
   const session = await paws.server.fetch(new Request("https://localhost:8787/api/auth/session"));
   expect(await session.json()).toMatchObject({ onboarding: true, reconnect: true });
+  expect((await paws.server.fetch(new Request("https://localhost:8787/auth/linear"))).status).toBe(
+    303,
+  );
   const overview = await paws.server.fetch(new Request("https://localhost:8787/api/overview"));
   expect(overview.status).toBe(401);
   expect(((await overview.json()) as { error: string }).error).toContain(
@@ -138,12 +143,27 @@ test("a stored Linear credential that cannot refresh starts Paws in reconnect mo
   await expectReconnecting(await start(home));
 });
 
-test("an unexpired stored Linear token that Linear rejects and cannot refresh keeps Paws running", async () => {
+test.each([400, 401, 503, 0])("rejected access token with refresh failure %i", async (status) => {
   const home = await migratedHome();
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   await storeHomeLinearToken(home, { ...stale, expiresAtMs: Date.now() + 3_600_000 });
-  globalThis.fetch = failingRefresh();
-  await expectReconnecting(await start(home));
+  await withHomeStore(home, (db) =>
+    revokeLinearInstallation(db, {
+      organizationId: "other-org",
+      oauthClientId: "fixture-client",
+      eventKey: "removed",
+      createdAtMs: 1,
+    }),
+  );
+  globalThis.fetch = failingRefresh(status);
+  const paws = await start(home);
+  if (status === 400 || status === 401) await expectReconnecting(paws);
+  else {
+    const response = await paws.server.fetch(
+      new Request("https://localhost:8787/api/auth/session"),
+    );
+    expect(await response.json()).not.toMatchObject({ reconnect: true });
+  }
 });
 
 test("reconnecting after a dead refresh job stores the new credential and Linear reads resume", async () => {
