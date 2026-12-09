@@ -79,6 +79,7 @@ export async function intakeDelegatedIssue(
     now?: number;
     taskKey?: string;
     singleIssue?: boolean;
+    issueVmIntake?: boolean;
     acknowledged?: boolean;
     isCurrent?: () => boolean | Promise<boolean>;
     onAccepted?: (q: Q, result: IntakeResult) => Steps<void>;
@@ -214,7 +215,11 @@ export async function intakeDelegatedIssue(
         briefs: new Map(
           (delegatedAlone ? [snapshot] : snapshot.subIssues).map((issue) => [
             issue.linearIssueId,
-            { issue: issueBrief(issue), epic: delegatedAlone ? null : issueBrief(snapshot) },
+            {
+              issue: issueBrief(issue),
+              epic: delegatedAlone ? null : issueBrief(snapshot),
+              ...(input.issueVmIntake ? { issueVmIntake: true as const } : {}),
+            },
           ]),
         ),
         projects: new Map(

@@ -10,4 +10,5 @@ export type IssueBrief = {
 export type WorkBrief = {
   issue: IssueBrief;
   epic: IssueBrief | null;
+  issueVmIntake?: true;
 };

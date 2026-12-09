@@ -22,6 +22,9 @@ import {
   ensureLinearSession,
   getRunnerSetupHold,
   getWorkItem,
+  getWorkItemRepository,
+  listWorkItems,
+  recordLinearInstallation,
   listItemHolds,
   listJobs,
   latestItemIssueVmSteps,
@@ -41,6 +44,7 @@ import {
   type IssueVmDrivers,
 } from "../../src/issue-vm";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
+import { createInboxStore, createLinearIntake } from "../../src/linear";
 import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
 import { createRemoteAgentRunner, createRemoteSessionAgentRunner } from "../../src/runner-backend";
 import { createRunnerHelpers } from "../../src/runner-helpers";
@@ -176,6 +180,9 @@ export default {
         tracker: proof.linear,
         journal: (line) => journal.push(line),
         linearTaskModes: true,
+        intakePlacement: placement,
+        readRepositoryConfig: async () => ({ vm: { packages: [] } }),
+        repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
         remoteExecution: {
           get dispatchOnAssignment() {
             return dispatchOnAssignment;
@@ -204,6 +211,39 @@ export default {
       });
     const orchestrator = attach(jobs);
     const otherOrchestrator = attach(otherJobs);
+    const inbox = createInboxStore(store);
+    const intake = createLinearIntake({
+      store: inbox,
+      tracker: proof.linear,
+      now,
+      signal: new AbortController().signal,
+      followUp: (event) => orchestrator.onLinearEvent(event),
+    });
+    const delegate = async (sessionId: string, creatorId: string, issueId: string) => {
+      await recordLinearInstallation(store, {
+        organizationId: "org",
+        oauthClientId: "app",
+        appUserId: "app-user",
+        sessionId,
+        teamId: "team",
+        observedAtMs: now(),
+      });
+      await inbox.commit({
+        dedupeKey: `session:${sessionId}:created`,
+        deliveryId: null,
+        source: "webhook",
+        action: "created",
+        sessionId,
+        issueId,
+        activityId: null,
+        body: null,
+        signal: null,
+        updatedAtMs: now(),
+        payload: JSON.stringify({ organizationId: "org", agentSession: { creatorId } }),
+      });
+      intake.queue.wake();
+      await intake.queue.idle();
+    };
     const bind = async (itemId: string) => {
       await queue(itemId);
       await seed(store, (q) =>
@@ -370,15 +410,50 @@ export default {
           return created.id;
         }),
       );
-      await start("bound", undefined, false, member);
-      await Promise.all([jobs.tick([JOB_KIND.start]), otherJobs.tick([JOB_KIND.start])]);
-      const [bound] = await vms("bound");
+      const epic = {
+        ...proof.linear.epics.get(ACME.issueId)!,
+        linearIssueId: "vm-intake",
+        identifier: "ACME-30",
+      };
+      proof.linear.epics.set(epic.linearIssueId, {
+        ...epic,
+        subIssues: [
+          { linearIssueId: "child", identifier: "ACME-9", title: "Child", description: null },
+        ],
+      });
+      await seedSettings(store, "[issue_vm]\nper_member = 0\n");
+      await delegate("vm-off", "member", epic.linearIssueId);
       proof.expect(
-        "Concurrent starts request one VM for the owner and queue the existing wait",
-        (await vms("bound")).length === 1 &&
-          bound?.memberUserId === member &&
-          (await wait("bound")),
+        "A member with VMs off gets one reply and no retry",
+        (await inbox.listUnhandled()).length === 0 &&
+          proof.linear.progress.filter(
+            ({ sessionId, kind, body }) =>
+              sessionId === "vm-off" &&
+              kind === "response" &&
+              body ===
+                "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
+          ).length === 1,
       );
+      await seedSettings(store, "[issue_vm]\nper_member = 3\n");
+      await delegate("session-bound", "member", epic.linearIssueId);
+      const boundItem = (await listWorkItems(store)).find(
+        ({ sessionKey }) => sessionKey === "session-bound",
+      );
+      if (!boundItem) throw new Error("Intake did not create an item for the VM");
+      const boundId = boundItem.id;
+      const [bound] = await vms(boundId);
+      proof.expect(
+        "Intake creates the parent item and queues its VM before dispatching a helper",
+        boundItem.linearIssueId === epic.linearIssueId &&
+          boundItem.state === "queued" &&
+          bound?.memberUserId === member &&
+          (await store.run((q) => helpers.openSteps(q, "session-bound"))) === null &&
+          (await listItemHolds(store)).some(
+            ({ itemId, blockers }) =>
+              itemId === boundId && blockers.includes("Waiting for its issue VM to be created"),
+          ),
+      );
+      proof.linear.epics.set(epic.linearIssueId, epic);
       await bind("recovering");
       await recover("recovering");
       await jobs.tick([JOB_KIND.resume]);
@@ -493,7 +568,7 @@ export default {
         clock.advance(1);
         await store.run((q) => markIssueVmTokenMintedSteps(q, { id: bound!.id, now: now() }));
         await observeTwice();
-        const installing = await vmStatus("bound");
+        const installing = await vmStatus(boundItem.linearIdentifier);
         proof.expect(
           "The status contract preserves the installing phase and its token timestamp",
           installing?.phase === "installing" &&
@@ -533,7 +608,7 @@ export default {
       await sweep();
       await sweep();
       const firstPlacement = await placement.candidates({
-        itemId: "bound",
+        itemId: boundId,
         profile: { agent: "claude" },
         role: "implementer",
         purpose: "work",
@@ -584,7 +659,7 @@ export default {
         failed?.phase === "failed" && failed.detail === "The runner install failed.",
         failed,
       );
-      const shape = (await store.run((q) => latestItemIssueVmSteps(q, "bound")))!;
+      const shape = (await store.run((q) => latestItemIssueVmSteps(q, boundId)))!;
       const phases = await store.run(function* (q) {
         const derive = (change: Partial<typeof shape>, at = now()) =>
           issueVmPhaseSteps(q, { ...shape, ...change }, at);
@@ -634,9 +709,8 @@ export default {
         now: now(),
       });
       await store.transaction((q) =>
-        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "bound", now()),
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, boundId, now()),
       );
-      await classifyOnStart("bound");
       await removeAgentBinding(store, {
         workspaceId: workspace.id,
         bindingId: bindings.find((row) => row.agent === "claude")!.id,
@@ -645,11 +719,11 @@ export default {
       dispatchOnAssignment = true;
       const jobId = await enqueueJob(store, {
         queue: JOB_KIND.resume,
-        payload: { itemId: "bound" },
+        payload: { itemId: boundId },
         now: now(),
       });
       await saveSchedulerAdmission(store, {
-        itemId: "bound",
+        itemId: boundId,
         jobId,
         repositoryKey: repository,
         sessionId: "session-bound",
@@ -662,7 +736,7 @@ export default {
         asked?.reason === "unchanging_error" &&
           asked.body.includes("Sign in a Claude account for Member") &&
           Bun.deepEquals(asked.options, ["Retry", "Stop"]) &&
-          (await getWorkItem(store, "bound"))?.state === "queued",
+          (await getWorkItem(store, boundId))?.state === "queued",
         asked,
       );
       if (!asked) return;
@@ -671,7 +745,7 @@ export default {
       proof.expect(
         "Waiting for sign-in keeps the same question open without a start timeout",
         (await findOpenQuestion(store, "session-bound"))?.id === asked.id &&
-          !(await listWorkItemEventRows(store, "bound")).some(
+          !(await listWorkItemEventRows(store, boundId)).some(
             (event) => event.event === "start_timed_out",
           ),
       );
@@ -687,7 +761,7 @@ export default {
       });
       const resumed = jobs.tick([JOB_KIND.resume]);
       const helper = await waitFor(() => store.run((q) => helpers.openSteps(q, "session-bound")), {
-        observe: () => journal.filter((line) => line.includes("item=bound ")),
+        observe: () => journal.filter((line) => line.includes(`item=${boundId} `)),
       });
       if (helper)
         await helpers.submit(helper.runnerId, {
@@ -707,16 +781,17 @@ export default {
         "Signing in and choosing Retry places on the same VM with the member’s Claude account",
         answer === "answered" &&
           helper?.account?.accountId === memberAccounts[0] &&
-          (await vms("bound")).length === 1 &&
+          (await vms(boundId)).length === 1 &&
           helper?.runnerId === vmRunner &&
-          Bun.deepEquals(runnerProbes, [vmRunner]),
+          Bun.deepEquals(runnerProbes, [vmRunner]) &&
+          (await getWorkItemRepository(store, boundId))?.repo === "widgets",
         { answer, classifierRunner: helper?.runnerId, account: helper?.account, runnerProbes },
       );
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
       );
       const { concurrency } = await work.heartbeat(vmRunner, 4, {}, 16);
-      await seedRun(store, "fixture-live-turn", "bound");
+      await seedRun(store, "fixture-live-turn", boundId);
       await seedWork(store, "fixture-live-turn", vmRunner, { workspaceId: workspace.id });
       const secondTurnFits = await runnerHasCapacity(store, vmRunner, now(), "fixture-second-turn");
       proof.expect(
@@ -724,7 +799,42 @@ export default {
         concurrency === 1 && !secondTurnFits,
         { concurrency, secondTurnFits },
       );
+      const own = await pair("owner-runner", 2, [repository]);
+      await store.run((q) => noteRunnerSeenSteps(q, own, now()));
+      await reportFixtureBindings(store, workspace.id, own, now());
+      proof.linear.epics.set("own-intake", {
+        ...epic,
+        linearIssueId: "own-intake",
+        identifier: "ACME-31",
+        subIssues: [
+          { linearIssueId: "own-child", identifier: "ACME-32", title: "Child", description: null },
+        ],
+      });
+      const receiving = delegate("own-intake", "owner", "own-intake");
+      const early = await waitFor(() => store.run((q) => helpers.openSteps(q, "own-intake")));
+      if (!early) throw new Error("No classification command");
+      proof.expect(
+        "A paired owner still classifies before intake creates an item",
+        early.runnerId === own &&
+          early.purpose === "classify" &&
+          !(await listWorkItems(store)).some(({ sessionKey }) => sessionKey === "own-intake"),
+      );
+      await helpers.submit(own, {
+        executionId: "01J00000000000000000000001",
+        commandId: early.id,
+        account: early.account,
+        role: "implementer",
+        stopReason: "end_turn",
+        cancelled: false,
+        timedOut: false,
+        authRequired: false,
+        agentExited: true,
+        text: '{"mode":"plan"}',
+      });
+      await receiving;
     } finally {
+      await intake.queue.stop();
+      await intake.onEvent.close();
       await Promise.all([orchestrator.shutdown(), otherOrchestrator.shutdown()]);
       await outbox.idle();
       await layout.cleanup();

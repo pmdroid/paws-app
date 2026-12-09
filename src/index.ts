@@ -1756,12 +1756,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           input.signal?.throwIfAborted();
           return backend.agents.forItem(itemId, onDispatch)(input);
         },
-        agentForSession: (sessionId, purpose, onLaneWait, itemId) => async (input) => {
+        agentForSession: (sessionId, purpose, onLaneWait, itemId, runnerId) => async (input) => {
           input.signal?.throwIfAborted();
           await ready;
           const backend = await remote;
           input.signal?.throwIfAborted();
-          return backend.sessions.forSession(sessionId, purpose, onLaneWait, itemId)(input);
+          return backend.sessions.forSession(
+            sessionId,
+            purpose,
+            onLaneWait,
+            itemId,
+            runnerId,
+          )(input);
         },
       }
     : unavailableRemoteExecution();
@@ -2410,17 +2416,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 profile: { agent: string; model?: string | null },
                 now: number,
               ) => ownRunnerFreeSteps(q, store, { itemId, ...profile, now }, signInChecks),
-              issueVm: function* (q: Q, itemId: string, now: number, opts?: { create?: boolean }) {
+              intakePlacement: placement,
+              issueVmProvidersAvailable: () => issueVmProviders().length > 0,
+              issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
-                const binding = yield* getWorkItemRepositorySteps(q, itemId);
+                const binding = (yield* getWorkItemRepositorySteps(q, itemId)) ?? opts?.repository;
                 const repository = binding
                   ? {
                       name: `${binding.owner}/${binding.repo}`,
                       read: () =>
                         issueVmRepositoryFile(mirrorPath(paths.home, binding.owner, binding.repo)),
                     }
-                  : null;
+                  : opts?.repository === null
+                    ? undefined
+                    : null;
                 return yield* issueVmPlacementSteps(q, {
                   repository,
                   workspaceId: scope.workspaceId,
