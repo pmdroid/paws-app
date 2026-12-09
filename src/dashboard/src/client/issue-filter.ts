@@ -8,36 +8,42 @@ export type IssueStateFilter = "all" | "active" | "needs" | "done";
 
 export type IssueListFilter = {
   state: IssueStateFilter;
+  owner: "all" | "mine";
   project: string;
   agent?: string;
   query?: string;
 };
 
-/** Whether an Issues row shows under a state filter, a project filter (empty for any) and a text query. */
 export function issueRowMatches(
   row: {
     state: string | undefined;
     project: string | undefined;
     agent?: string | undefined;
     text?: string | undefined;
+    ownerId?: string | undefined;
   },
   filter: IssueListFilter,
+  viewerId: string | null = null,
 ): boolean {
   const query = (filter.query ?? "").trim().toLowerCase();
   return (
     (filter.state === "all" || row.state === filter.state) &&
+    (filter.owner === "all" || row.ownerId === viewerId) &&
     (!filter.project || row.project === filter.project) &&
     (!filter.agent || row.agent === filter.agent) &&
     (!query || (row.text ?? "").toLowerCase().includes(query))
   );
 }
 
-/** The Issues list filter a URL query string asks for (`state`, `project`, `q`). */
-export function issueFilterFromSearch(search: string): Required<IssueListFilter> {
+export function issueFilterFromSearch(
+  search: string,
+  savedOwner: IssueListFilter["owner"] = "all",
+): Required<IssueListFilter> {
   const params = new URLSearchParams(search);
   const state = params.get("state");
   return {
     state: state === "active" || state === "needs" || state === "done" ? state : "all",
+    owner: params.has("owner") ? (params.get("owner") === "mine" ? "mine" : "all") : savedOwner,
     project: params.get("project") ?? "",
     agent: params.get("agent") ?? "",
     query: params.get("q") ?? "",
@@ -49,6 +55,7 @@ export function issueFilterSearch(search: string, filter: IssueListFilter): stri
   const params = new URLSearchParams(search);
   const set = (key: string, value: string) => (value ? params.set(key, value) : params.delete(key));
   set("state", filter.state === "all" ? "" : filter.state);
+  set("owner", filter.owner === "mine" ? "mine" : "");
   set("project", filter.project);
   set("agent", filter.agent ?? "");
   set("q", filter.query ?? "");

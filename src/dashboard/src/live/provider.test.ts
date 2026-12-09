@@ -302,6 +302,27 @@ describe("live status provider", () => {
     ]);
   });
 
+  test("the issue list carries the workspace owner ID only for owned rows", async () => {
+    const db = await database();
+    const owned = await insertQueuedItem(db, { id: "ENG-301", now: 1 });
+    await insertQueuedItem(db, { id: "ENG-302", now: 2 });
+    await putWorkspaceUser(db, {
+      id: "user-ada",
+      linearUserId: "lin-ada",
+      name: "Ada",
+      email: "ada@example.invalid",
+    });
+    await updateItem(db, owned.id, { ownerUserId: "user-ada" });
+    const provider = createLiveStatusProvider(db);
+    const list = await provider.issues();
+    expect(list.issues.find((item) => item.id === "ENG-301")?.ownerId).toBe("user-ada");
+    expect(list.issues.find((item) => item.id === "ENG-302")).not.toHaveProperty("ownerId");
+    const parsed = parseIssueListResponse(list);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.response.issues).toEqual(list.issues);
+    expect((await provider.issue("ENG-301"))?.issue.owner).toBe("Ada");
+  });
+
   test("a Linear question without session metadata uses its readable issue key", async () => {
     const db = await database();
     const item = await insertQueuedItem(db, { id: "ENG-123", sessionKey: "session" });

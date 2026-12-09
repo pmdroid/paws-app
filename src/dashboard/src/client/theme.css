@@ -2261,12 +2261,19 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   display: none;
 }
 
+.issue-owners {
+  margin-inline-start: var(--s-2);
+}
+
 @media (max-width: 1000px) {
   .issue-list .ds-toolbar {
     height: auto;
     min-height: 44px;
     flex-wrap: wrap;
     padding-block: var(--s-2);
+  }
+  .issue-list .ds-tabs {
+    flex-wrap: wrap;
   }
   .issue-list .ds-filter-field input {
     width: 7em;

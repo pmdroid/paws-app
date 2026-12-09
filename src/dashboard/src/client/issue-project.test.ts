@@ -41,7 +41,7 @@ test("the Issues project filter lists the listed issues' projects and shows only
   const listed = rows(html);
   expect(listed.length).toBe(snapshot.items.length);
   const shown = listed.filter((row) =>
-    issueRowMatches(row, { state: "all", project: "linear-audit" }),
+    issueRowMatches(row, { state: "all", owner: "all", project: "linear-audit" }),
   );
   const expected = snapshot.items
     .filter((item) => item.project?.id === "linear-audit")
@@ -50,7 +50,7 @@ test("the Issues project filter lists the listed issues' projects and shows only
   expect(shown.length).toBeGreaterThan(0);
   expect(shown.length).toBeLessThan(listed.length);
   const none = listed.filter((row) =>
-    issueRowMatches(row, { state: "all", project: NO_PROJECT_FILTER }),
+    issueRowMatches(row, { state: "all", owner: "all", project: NO_PROJECT_FILTER }),
   );
   expect(none.map((row) => row.id).sort()).toEqual(
     snapshot.items
@@ -58,9 +58,9 @@ test("the Issues project filter lists the listed issues' projects and shows only
       .map((item) => item.id)
       .sort(),
   );
-  expect(listed.filter((row) => issueRowMatches(row, { state: "all", project: "" }))).toEqual(
-    listed,
-  );
+  expect(
+    listed.filter((row) => issueRowMatches(row, { state: "all", owner: "all", project: "" })),
+  ).toEqual(listed);
 });
 
 test("the project filter is left out when no listed issue has a Linear project", () => {

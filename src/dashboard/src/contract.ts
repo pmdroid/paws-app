@@ -121,6 +121,7 @@ export interface StatusItem {
   agent: string;
   assignee: string;
   owner: string | null;
+  ownerId?: string;
   project: { id: string; name: string } | null;
   /** Unresolved blockers, evaluated by core before rendering. */
   blockers: string[];
@@ -795,6 +796,7 @@ export type IssueListItem = Pick<
   | "doing"
   | "activeMs"
   | "stateTimes"
+  | "ownerId"
 > & { agent?: string; finishedAt?: string; pullNumber?: number };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -813,6 +815,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     stateTimes,
     agent,
     pr,
+    ownerId,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -822,6 +825,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     project,
     blockers,
     agent,
+    ...(ownerId === undefined ? {} : { ownerId }),
     ...(finishedAt === undefined ? {} : { finishedAt }),
     ...(pr ? { pullNumber: pr.number } : {}),
     ...(queue === undefined ? {} : { queue }),
@@ -1246,6 +1250,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
+    ...(body.ownerId === undefined ? {} : { ownerId: text(body, "ownerId", path) }),
     ...(body.agent === undefined ? {} : { agent: text(body, "agent", path) }),
     ...(body.finishedAt === undefined ? {} : { finishedAt: dateString(body, "finishedAt", path) }),
     ...(body.pullNumber === undefined ? {} : { pullNumber: count(body, "pullNumber", path) }),
