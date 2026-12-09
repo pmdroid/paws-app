@@ -120,7 +120,7 @@ test("mergeSettingsFor names a refused value and continues on the workspace defa
     expect(await getTaskMergeSettings(f.db, f.item.id)).toBeNull();
     expect(f.lines).toHaveLength(1);
     expect(f.lines[0]).toStartWith(
-      'catch item=item-715 operation=orchestrator.mergeSettingsFor.keep order=queue main_moved=overlap error=Failed query: insert into "work_item_merge_settings"',
+      'catch item=item-715 operation=orchestrator.mergeSettingsFor.keep order=queue main_moved=overlap error=error: CHECK constraint failed: main_moved [code=P0001] (query: insert into "work_item_merge_settings"',
     );
   } finally {
     await f.close();
