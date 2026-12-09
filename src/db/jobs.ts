@@ -945,6 +945,10 @@ function mapJob(q: Q, row: JobRow): Job {
   };
 }
 
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function* jobVersionCurrentSteps(q: Q, job: Pick<Job, "id" | "activationId">) {
   const { job: jobTable, workItem } = q.t;
   const row = yield* q.one(
