@@ -41,7 +41,8 @@ test("the step report computes nearest-rank percentiles and calls per delivery",
   });
 });
 
-test("one non-200, a timeout or p95 at the threshold fails a step", () => {
+test("one non-200, a timeout, a missing count or p95 at the threshold fails a step", () => {
+  expect(summarizeStep(10, 2, samples, calls, null).passed).toBe(false);
   expect(
     summarizeStep(10, 2, [{ status: 503, ms: 10 }, ...samples.slice(1)], calls, 59),
   ).toMatchObject({ non200: { 503: 1 }, passed: false });

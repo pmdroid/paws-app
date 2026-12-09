@@ -19,11 +19,12 @@ import {
 } from "../src/db";
 import { handleGitHubWebhook } from "../src/github";
 import { acceptGitHubDelivery, worktreeBranch, type PullCommentFilter } from "../src/loop";
-import { pgliteServer } from "../test/pglite";
+import { pgliteServer, sqlRows } from "../test/pglite";
 
 const SECRET = "github-delivery-load-test";
 const ITEM_COUNT = 50;
 const REQUEST_TIMEOUT_MS = 8_000;
+const DB_TIMEOUT_MS = 8_000;
 const EVENT_COUNTS = {
   check_run: 120,
   status: 30,
@@ -123,12 +124,20 @@ function callCounts() {
 
 type Sample = { status: number | "timeout" | "network_error"; ms: number };
 
+async function bounded<T>(work: Promise<T>, phase: string, ms = DB_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out waiting for ${phase}`)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
 export function summarizeStep(
   rate: number,
   seconds: number,
   samples: readonly Sample[],
   calls: ReturnType<typeof callCounts>,
-  githubDeliveryRows: number,
+  githubDeliveryRows: number | null,
 ) {
   const non200: Record<string, number> = {};
   for (const { status } of samples) {
@@ -153,7 +162,7 @@ export function summarizeStep(
       ignoredComments: perDelivery(calls.ignoredComments),
     },
     githubDeliveryRows,
-    passed: Object.keys(non200).length === 0 && p95 < 1_000,
+    passed: githubDeliveryRows !== null && Object.keys(non200).length === 0 && p95 < 1_000,
   };
 }
 
@@ -258,9 +267,11 @@ async function runStep(
           return <T>(body: (q: Q) => Steps<T>) => {
             signal.throwIfAborted();
             calls[key]++;
-            return original[key]((q) => {
+            return original[key](function* (q) {
               signal.throwIfAborted();
-              return body(q);
+              const result = yield* body(q);
+              signal.throwIfAborted();
+              return result;
             });
           };
         },
@@ -286,10 +297,11 @@ async function runStep(
   } finally {
     await listener.stop(true);
   }
-  const rows = await db.run((q) =>
-    q.one(q.orm.select({ total: count() }).from(q.t.githubDelivery)),
-  );
-  return summarizeStep(rate, seconds, samples, calls, rows?.total ?? 0);
+  const rows = await bounded(
+    db.run((q) => q.one(q.orm.select({ total: count() }).from(q.t.githubDelivery))),
+    "delivery row count",
+  ).catch(() => null);
+  return summarizeStep(rate, seconds, samples, calls, rows?.total ?? null);
 }
 
 function markdown(database: string, steps: ReturnType<typeof summarizeStep>[]) {
@@ -311,7 +323,7 @@ function markdown(database: string, steps: ReturnType<typeof summarizeStep>[]) {
       const calls = [run, transaction, commentWait, appId, ignoredComments].map((n) =>
         n.toFixed(3),
       );
-      return `| ${[step.rate, step.seconds, step.sent, errors, ...timings, ...calls, step.githubDeliveryRows, step.passed ? "PASS" : "FAIL"].join(" | ")} |`;
+      return `| ${[step.rate, step.seconds, step.sent, errors, ...timings, ...calls, step.githubDeliveryRows ?? "unavailable", step.passed ? "PASS" : "FAIL"].join(" | ")} |`;
     }),
     "",
   ].join("\n");
@@ -333,17 +345,32 @@ async function main() {
   }
   const seed = 3505;
   const sequence = deliveries(seed);
-  const url = process.env.PAWS_TEST_DATABASE_URL;
+  const configuredUrl = process.env.PAWS_TEST_DATABASE_URL;
+  const url = configuredUrl ? new URL(configuredUrl) : null;
   const database = url ? "PostgreSQL" : "PGlite socket";
-  const opened = url
-    ? await openPawsStore({ url, pgliteDir: "" })
-    : await pgliteServer({}, { maxConnections: 32 });
+  url?.searchParams.set("statement_timeout", String(DB_TIMEOUT_MS));
+  url?.searchParams.set("idle_in_transaction_session_timeout", String(DB_TIMEOUT_MS));
+  const opened = await bounded(
+    url
+      ? openPawsStore({ url: url.href, pgliteDir: "" })
+      : pgliteServer({}, { maxConnections: 32 }),
+    "database startup",
+    60_000,
+  );
   const steps: ReturnType<typeof summarizeStep>[] = [];
   try {
-    await seedStore(opened.store);
+    if (!url)
+      await bounded(
+        sqlRows(opened.store, `SET statement_timeout = ${DB_TIMEOUT_MS}`),
+        "database settings",
+      );
+    await bounded(seedStore(opened.store), "database seeding", 60_000);
     for (const rate of rates) steps.push(await runStep(opened.store, rate, seconds, sequence));
   } finally {
-    await opened.close();
+    await bounded(opened.close(), "database shutdown").catch((error: unknown) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
   }
   await mkdir(values.out, { recursive: true });
   const json = resolve(values.out, "github-deliveries.json");
@@ -351,7 +378,7 @@ async function main() {
   await writeFile(json, `${JSON.stringify({ database, seed, steps }, null, 2)}\n`);
   await writeFile(md, markdown(database, steps));
   console.log(`Wrote ${json} and ${md}`);
-  if (steps.some((step) => !step.passed)) process.exitCode = 1;
+  return Number(Boolean(process.exitCode) || steps.some((step) => !step.passed));
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) process.exit(await main());
