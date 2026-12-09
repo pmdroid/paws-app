@@ -49,7 +49,7 @@ export type TestAdapter = {
   plansInDir?: true;
 };
 
-export type TestRetry = { attempt: number; failures: readonly FailedTest[] };
+export type TestRetry = { attempt: number; files: readonly string[] };
 
 export type FailedTest = {
   file?: string;

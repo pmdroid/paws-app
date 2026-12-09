@@ -59,6 +59,7 @@ import type {
   TestSelect,
 } from "./types";
 import {
+  failedTestFiles,
   failedTestsText,
   fittedTests,
   missingDir,
@@ -82,6 +83,7 @@ export type SessionCommandResult = {
   stderr: string;
   truncated: boolean;
   failedTests?: FailedTest[];
+  testRetryKey?: string;
   testSelection?: StoredTestSelection;
 };
 
@@ -156,6 +158,7 @@ export type CloseoutSessionOptions = {
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
+  testRetries?: readonly { id: string; key: string; attempt: number; files: readonly string[] }[];
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -230,7 +233,6 @@ type ItemMemory = {
   result?: SessionCommandResult;
   pass?: Extract<CloseoutSessionEvent, { type: "finished" }>;
   covered?: Covered;
-  testRetryKey?: string;
 };
 
 type Covered = { policyDigest: string; paths: string[]; except?: string[]; digest: string };
@@ -1460,12 +1462,16 @@ async function execute(
     (options.focus?.since !== undefined && options.focus.policyDigest === policyDigest
       ? options.focus.head
       : base) ?? "";
-  const testRetryKey = JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]);
+  const testRetryKey = createHash("sha256")
+    .update(JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]))
+    .digest("hex");
   const prior = memory.get(item.id);
-  const retry =
-    cleanBefore && prior?.testRetryKey === testRetryKey && prior.result?.failedTests
-      ? { attempt: progress.attempt - 1, failures: prior.result.failedTests }
-      : undefined;
+  const files = failedTestFiles(prior?.result?.failedTests ?? []);
+  const retry = !cleanBefore
+    ? undefined
+    : prior?.result?.testRetryKey === testRetryKey && files
+      ? { attempt: progress.attempt - 1, files }
+      : options.testRetries?.find((entry) => entry.id === item.id && entry.key === testRetryKey);
   const missing = missingDir(workspace, item.dir, progress.head);
   const ranProbe =
     probe && base && head
@@ -1554,10 +1560,8 @@ async function execute(
         }
       : {}),
   };
-  state.testRetryKey =
-    tests && result.code === 1 && !result.timedOut && cleanBefore && cleanAfter && head === after
-      ? testRetryKey
-      : undefined;
+  if (tests && result.code === 1 && !result.timedOut && cleanBefore && cleanAfter && head === after)
+    state.result.testRetryKey = testRetryKey;
   state.kind = item.kind;
   const finished = (outcome: "passed" | "failed" | "exhausted") => {
     const stdout = lastChars(state.result!.stdout);

@@ -976,6 +976,7 @@ export function createRemoteAgentRunner(options: {
               isChecks
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
+                    Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
                     Bun.deepEquals(open.closeoutFocus ?? null, input.closeoutFocus ?? null) &&
@@ -1836,7 +1837,7 @@ export function createRemoteAgentRunner(options: {
                   },
                   ...(runtimes ? { runtimes } : {}),
                   closeoutRulesFirst: true,
-                  rulecheckMode: input.checksCommand!.rulecheckMode,
+                  ...input.checksCommand!,
                   ...(input.fromCi?.length ? { fromCi: [...input.fromCi] } : {}),
                   ...(input.carried?.length ? { carried: [...input.carried] } : {}),
                   ...(input.closeoutFocus

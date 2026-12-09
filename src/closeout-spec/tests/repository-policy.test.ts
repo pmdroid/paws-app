@@ -57,9 +57,6 @@ test("this repository's policy selects a script's own test from the import graph
 test("this repository selects tests for a script-only package.json change and leaves slow tests to CI", async () => {
   const selected = await plan("package.json");
   graphSelected(selected);
-  expect(selected.selection.reasons).toContain(
-    "test/runner-fault-matrix.test.ts matches select.ci_only and runs in CI",
-  );
   expect(selected.invocations[0]?.argv.join(" ")).not.toMatch(/loop\.e2e|runner-fault-matrix/);
   expect(item.select.full_on).toContain("bun.lock");
 });

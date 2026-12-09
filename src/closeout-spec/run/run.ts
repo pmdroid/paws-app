@@ -67,6 +67,7 @@ import type {
 } from "./progress";
 import { scrubText } from "./scrub";
 import {
+  failedTestFiles,
   failedTestsText,
   missingDir,
   runTestCheck,
@@ -715,7 +716,9 @@ async function runOne(
 ): Promise<CommandExec> {
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
+  const files = failedTestFiles(previous?.failures.shown ?? []);
   const retry =
+    files &&
     previous?.attempt === attempt - 1 &&
     previous.failures.shown.length === previous.failures.total &&
     records.some(
@@ -732,7 +735,7 @@ async function runOne(
         !record.exec.headMoved &&
         !record.exec.dirty,
     )
-      ? { attempt: previous.attempt, failures: previous.failures.shown }
+      ? { attempt: previous.attempt, files }
       : undefined;
   const relative = artifactRelative(digest, head, item.id, attempt);
   const startedAt = Date.now();

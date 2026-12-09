@@ -1,4 +1,8 @@
-import type { CloseoutProgress } from "../closeout-spec";
+import {
+  failedTestFiles,
+  type CloseoutProgress,
+  type SessionCommandResult,
+} from "../closeout-spec";
 import { moveCloseoutOutput, removeEvidenceFile, type EvidenceStorage } from "../evidence";
 import { journalCaught } from "../journal";
 import {
@@ -9,7 +13,8 @@ import {
   ensureCloseoutProgressSteps,
   finishCloseoutProgressSteps,
   getWorkItemSteps,
-  previousFailedTestsSteps,
+  getCloseoutProgressSteps,
+  type CloseoutProgressRecord,
   saveCheckpointSteps,
   upsertCloseoutStepSteps,
   type Db,
@@ -23,8 +28,19 @@ export function createDbCloseoutProgress(
   takeLaneWait?: (head: string, id: string) => number | undefined,
 ): CloseoutProgress {
   return {
-    previousFailedTests: (identity) =>
-      store.run((q) => previousFailedTestsSteps(q, closeoutProgressId(itemId, identity))),
+    previousFailedTests: async (identity) => {
+      const progress = await store.run((q) => getCloseoutProgressSteps(q, itemId, identity.head));
+      return new Map(
+        progress?.id === closeoutProgressId(itemId, identity)
+          ? progress.steps.flatMap(
+              ({ id, attempt, state, exitCode, timedOut, failedTests: failures }) =>
+                state === "failed" && exitCode === 1 && !timedOut && failures
+                  ? [[id, { attempt, failures }]]
+                  : [],
+            )
+          : [],
+      );
+    },
     begin: (identity) =>
       store.transaction(function* (q) {
         const checkpoint = (yield* getWorkItemSteps(q, itemId, true))?.checkpoint;
@@ -125,4 +141,47 @@ export function publishingCloseoutProgress(
       if (failure !== null) throw failure.error;
     },
   };
+}
+export function sessionTestRetries(report: string, progress: CloseoutProgressRecord) {
+  let entries: { id: string; status: string; result?: SessionCommandResult }[];
+  try {
+    const raw = JSON.parse(report)?.required;
+    if (!Array.isArray(raw)) return [];
+    entries = raw;
+  } catch (error) {
+    journalCaught(error, "closeout-progress.sessionTestRetries", progress.taskId);
+    return [];
+  }
+  let remaining = 12_000;
+  return progress.steps
+    .flatMap((step) => {
+      if (
+        step.state !== "failed" ||
+        step.exitCode !== 1 ||
+        step.timedOut ||
+        step.id.length > 200 ||
+        step.failedTests?.total !== step.failedTests?.shown.length
+      )
+        return [];
+      const result = entries.find(
+        (entry) => entry?.id === step.id && entry.status === "failed",
+      )?.result;
+      const key = result?.testRetryKey;
+      const files = failedTestFiles(step.failedTests?.shown ?? []);
+      if (
+        !key ||
+        !/^[a-f0-9]{64}$/.test(key) ||
+        !files ||
+        result?.head !== progress.head ||
+        !Bun.deepEquals(
+          files,
+          failedTestFiles(Array.isArray(result.failedTests) ? result.failedTests : []),
+        )
+      )
+        return [];
+      const retry = { id: step.id, key, attempt: step.attempt, files };
+      remaining -= Buffer.byteLength(JSON.stringify(retry));
+      return remaining >= 0 ? [retry] : [];
+    })
+    .slice(0, 20);
 }

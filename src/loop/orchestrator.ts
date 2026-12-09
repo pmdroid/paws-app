@@ -842,7 +842,11 @@ import {
   narrowBackHandoff,
   type CandidateSize,
 } from "./narrow-back";
-import { createDbCloseoutProgress, publishingCloseoutProgress } from "./closeout-progress";
+import {
+  createDbCloseoutProgress,
+  publishingCloseoutProgress,
+  sessionTestRetries,
+} from "./closeout-progress";
 import { itemPathId, taskBranchKey, worktreeBranch, worktreeStartRef } from "./sources";
 import {
   createAcpCodexReviewer,
@@ -6338,6 +6342,13 @@ export class Orchestrator {
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
+    await this.pullCloseoutEvidence(item, true);
+    const previous = this.options.remoteExecution
+      ? await this.store.run((q) => getCloseoutProgressSteps(q, item.id, head))
+      : null;
+    const priorReport =
+      previous?.finishedAt != null && previous.base === base ? await savedReport(head) : undefined;
+    const testRetries = priorReport && previous ? sessionTestRetries(priorReport, previous) : [];
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
@@ -6369,6 +6380,7 @@ export class Orchestrator {
             head: commit,
             verified: head,
             stepId,
+            ...(commit === head && testRetries.length ? { testRetries } : {}),
             sessionPath,
             policy,
             assertCurrent,
@@ -6410,6 +6422,10 @@ export class Orchestrator {
             const commit = request.expectedHead;
             if (
               heldCheck !== undefined ||
+              (commit === head &&
+                previous?.steps.some(
+                  (step) => step.id === request.itemId && step.state === "failed",
+                )) ||
               !sessionCloseoutResult(await savedReport(commit, request.argv), request)
             ) {
               const reason = await runnerResults(commit, request.itemId);
@@ -6547,7 +6563,6 @@ export class Orchestrator {
       baseSha: base,
       headSha: head,
     };
-    await this.pullCloseoutEvidence(item, true);
     const stopKeepalive =
       live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
     try {
@@ -6626,6 +6641,7 @@ export class Orchestrator {
       since?: CiSince;
       rulesFirst: boolean;
       probeJobId?: number;
+      testRetries?: NonNullable<RunAgentOptions["checksCommand"]>["testRetries"];
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
       rulecheck?: RulecheckResult;
@@ -6653,7 +6669,10 @@ export class Orchestrator {
           itemId: itemPathId(item),
           runId: checksRunId,
           prompt: "",
-          checksCommand: { rulecheckMode: input.rulecheckMode },
+          checksCommand: {
+            rulecheckMode: input.rulecheckMode,
+            ...(input.testRetries ? { testRetries: input.testRetries } : {}),
+          },
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,

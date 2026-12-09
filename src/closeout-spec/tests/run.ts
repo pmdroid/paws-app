@@ -6,6 +6,7 @@ import { readAt, snapshotAt, testChanges } from "./git";
 import { MAX_GO_REPORT_BYTES, parseGoJson } from "./go-json";
 import { MAX_REPORT_BYTES, parseJunit } from "./junit";
 import { adapterFor } from "./select";
+import { pytestMayStopEarly } from "./pytest";
 import type {
   FailedTest,
   SelectedCommand,
@@ -83,6 +84,11 @@ export async function runTestCheck<R extends TestExecuted>(input: {
       }
     }
     const read = ran ? projectPaths(readReport(plan), plan, cwd, item.dir) : { failures: [] };
+    if (read.failures.length && (await mayStopEarly(context)))
+      read.failures.push({
+        kind: "skipped-crash",
+        message: "Fail-fast options may have left tests unrun",
+      });
     const ok =
       ran &&
       results.every((result) => result.code === 0) &&
@@ -148,33 +154,37 @@ export function missingDir(checkout: string, dir: string | undefined, head: stri
   return `dir ${dir} does not exist at ${head}`;
 }
 
+export function failedTestFiles(failures: readonly FailedTest[]): string[] | undefined {
+  const files = failures.map((failure) => (failure?.kind === "failed" ? failure.file : undefined));
+  if (
+    !files.length ||
+    !files.every((file): file is string => typeof file === "string" && file.length > 0)
+  )
+    return undefined;
+  return [...new Set(files)].sort();
+}
+
 async function planOf(
   adapter: TestAdapter,
   context: TestContext,
   retry?: TestRetry,
 ): Promise<TestPlan> {
   try {
-    if (
-      adapter.files &&
-      retry?.failures.length &&
-      !context.item.exec.some((arg) => /^(?:--(?:bail|maxfail|exitfirst)(?:=|$)|-x)/.test(arg))
-    ) {
-      const files = retry.failures.map(({ file }) => file);
-      if (files.every((file): file is string => Boolean(file))) {
-        const { paths } = await context.snapshot(context.head, null);
-        const dir = context.item.dir;
-        if (
-          files.every(
-            (file) => paths.has(file) && (dir === undefined || file.startsWith(`${dir}/`)),
-          )
-        ) {
-          const targets = [...new Set(files)].sort();
-          const reason = `rerunning ${targets.length} failed files from attempt ${retry.attempt}`;
-          return {
-            ...adapter.files(context, { mode: "selected", targets, reasons: [reason] }),
-            note: reason,
-          };
-        }
+    if (adapter.files && retry && !(await mayStopEarly(context))) {
+      const { paths } = await context.snapshot(context.head, null);
+      const { dir } = context.item;
+      const targets = [...retry.files];
+      if (
+        targets.length &&
+        targets.every(
+          (file) => paths.has(file) && (dir === undefined || file.startsWith(`${dir}/`)),
+        )
+      ) {
+        const reason = `rerunning ${targets.length} failed files from attempt ${retry.attempt}`;
+        return {
+          ...adapter.files(context, { mode: "selected", targets, reasons: [reason] }),
+          note: reason,
+        };
       }
     }
     return await adapter.plan(context);
@@ -187,6 +197,15 @@ async function planOf(
       selection: { mode: "full", reasons: [...plan.selection.reasons, `planning failed: ${why}`] },
     };
   }
+}
+
+function mayStopEarly(context: TestContext): boolean | Promise<boolean> {
+  return context.item.select.runner === "pytest"
+    ? pytestMayStopEarly(context).catch((error: unknown) => {
+        journalCaught(error, "tests.pytestMayStopEarly", context.item.id);
+        return true;
+      })
+    : context.item.exec.some((arg) => /^--bail(?:=|$)/.test(arg));
 }
 
 function dirReason(item: SelectedCommand): string {

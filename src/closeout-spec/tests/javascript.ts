@@ -1,11 +1,12 @@
 import { basename } from "node:path/posix";
 import { anyPathMatches, pathMatches } from "../evaluate/paths";
+import { excludeCiOnly } from "./ci-only";
 import type { TestSelect } from "../types";
 import { affectedTests, directTests, knownType, testFilesOf } from "./graph";
 import type { Snapshot, TestAdapter, TestContext, TestPlan } from "./types";
 
 const SHARED =
-  /^(bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|tsconfig[^/]*\.json)$/;
+  /^(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|tsconfig[^/]*\.json)$/;
 
 export type JavaScriptRunner = {
   name: TestSelect["runner"];
@@ -28,13 +29,13 @@ function fullPlan(
 
 async function plan(runner: JavaScriptRunner, context: TestContext): Promise<TestPlan> {
   const { item } = context;
-  const required = item.select.always ?? [];
+  const always = item.select.always ?? [];
   const [changes, base, head] = await Promise.all([
     context.changes(),
     context.snapshot(context.base),
     context.snapshot(context.head),
   ]);
-  const missing = required.filter((path) => !head.paths.has(path));
+  const missing = always.filter((path) => !head.paths.has(path));
   if (missing.length > 0) {
     return {
       selection: { mode: "full", reasons: [] },
@@ -43,13 +44,6 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
       problem: `select.always names ${missing.join(", ")}, which the head doesn't have`,
     };
   }
-  const ciOnly = new Set(
-    [...new Set([...testFilesOf(head), ...required])].filter((path) =>
-      item.select.ci_only?.some((pattern) => pathMatches(pattern, path)),
-    ),
-  );
-  const ciReasons = [...ciOnly].map((path) => `${path} matches select.ci_only and runs in CI`);
-  const always = required.filter((path) => !ciOnly.has(path));
   const changed = new Set(changes.flatMap((change) => [change.path, change.oldPath ?? []].flat()));
   const preloads = new Set([base, head].flatMap((snapshot) => runner.preloads?.(snapshot) ?? []));
   const reasons: string[] = [];
@@ -57,8 +51,8 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   for (const path of [...changed].sort()) {
     const name = basename(path);
     if (
-      SHARED.test(name) ||
-      (name === "package.json" && !onlyPackageScriptsChanged(base.read(path), head.read(path))) ||
+      (SHARED.test(name) &&
+        (name !== "package.json" || !sameManifest(base.read(path), head.read(path)))) ||
       runner.config.test(name) ||
       preloads.has(path)
     ) {
@@ -75,75 +69,44 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   const atHead = affectedTests(head, changed);
   reasons.push(...atBase.problems.map((problem) => `at base: ${problem}`));
   reasons.push(...atHead.problems.map((problem) => `at head: ${problem}`));
-  const opaque = new Map([...atHead.opaque].filter(([path]) => !ciOnly.has(path)));
+  const opaque = atHead.opaque;
   const reaching = [...new Set([...atBase.affected, ...atHead.affected])].filter(
-    (path) => head.paths.has(path) && !atHead.opaque.has(path) && !ciOnly.has(path),
+    (path) => head.paths.has(path) && !opaque.has(path),
   );
   const selected = [...reaching, ...opaque.keys()];
   const targets = [...new Set([...selected, ...always])].sort();
-  if (
-    required.length === 0 &&
-    atHead.opaque.size === 0 &&
-    ![...atBase.affected, ...atHead.affected].some((path) => head.paths.has(path))
-  ) {
+  if (selected.length === 0 && always.length === 0) {
     reasons.push("no test file reaches a changed path, and select.always is empty");
   }
+  const count = excludeCiOnly(context, { mode: "selected", targets, reasons: [] }).targets.length;
   const max = item.select.max_selected;
-  if (max !== undefined && targets.length > max) {
-    reasons.push(`${targets.length} test files are selected, more than max_selected ${max}`);
+  if (max !== undefined && count > max) {
+    reasons.push(`${count} test files are selected, more than max_selected ${max}`);
   }
   if (reasons.length > 0 && (sharesEverything || item.select.over_max !== "direct"))
     return fullPlan(runner, context, reasons);
-  const affected = max !== undefined && targets.length > max ? targets.length : undefined;
+  const affected = max !== undefined && count > max ? count : undefined;
   if (reasons.length > 0)
-    return directPlan(runner, context, {
-      changed,
-      head,
-      always,
-      opaque,
-      reasons,
-      affected,
-      ciOnly,
-      ciReasons,
-    });
-  return selectedPlan(runner, context, {
-    mode: "selected",
-    targets,
-    reasons: [
-      ...ciReasons,
-      ...reaching.sort().map((path) => `${path} reaches a changed path`),
-      ...[...opaque].map(([path, source]) => opaqueReason(path, source)),
-      ...always.map((path) => `${path} is in select.always`),
-    ],
-  });
+    return directPlan(runner, context, { changed, head, always, opaque, reasons, affected });
+  return {
+    selection: {
+      mode: "selected",
+      targets,
+      reasons: [
+        ...reaching.sort().map((path) => `${path} reaches a changed path`),
+        ...[...opaque].map(([path, source]) => opaqueReason(path, source)),
+        ...always.map((path) => `${path} is in select.always`),
+      ],
+    },
+    ...runner.invocation(context, targets),
+  };
 }
 
-function onlyPackageScriptsChanged(before: string | undefined, after: string | undefined): boolean {
+function sameManifest(before?: string, after?: string): boolean {
   if (before === undefined || after === undefined) return false;
-  const previous: unknown = JSON.parse(before);
-  const current: unknown = JSON.parse(after);
-  if (!isManifest(previous) || !isManifest(current)) return false;
-  const { scripts: _before, ...base } = previous;
-  const { scripts: _after, ...head } = current;
+  const { scripts: _before, ...base } = JSON.parse(before);
+  const { scripts: _after, ...head } = JSON.parse(after);
   return Bun.deepEquals(base, head);
-}
-
-function isManifest(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function selectedPlan(
-  runner: JavaScriptRunner,
-  context: TestContext,
-  selection: Extract<TestPlan["selection"], { mode: "selected" }>,
-): TestPlan {
-  if (selection.targets.length === 0)
-    return {
-      selection,
-      invocations: [{ cwd: context.dir, argv: ["true"] }],
-      report: { kind: "none" },
-    };
-  return { selection, ...runner.invocation(context, selection.targets) };
 }
 
 function directPlan(
@@ -156,18 +119,13 @@ function directPlan(
     opaque: ReadonlyMap<string, string>;
     reasons: readonly string[];
     affected: number | undefined;
-    ciOnly: ReadonlySet<string>;
-    ciReasons: readonly string[];
   },
 ): TestPlan {
-  const { changed, head, always, opaque, reasons, ciOnly, ciReasons } = input;
+  const { changed, head, always, opaque, reasons } = input;
   const siblings = new Set([...changed].map(sourceStem));
   const importers = new Set(directTests(head, changed));
   const direct = testFilesOf(head).filter(
-    (path) =>
-      !ciOnly.has(path) &&
-      !always.includes(path) &&
-      (importers.has(path) || siblings.has(testStem(path))),
+    (path) => !always.includes(path) && (importers.has(path) || siblings.has(testStem(path))),
   );
   const opaqueOnly = [...opaque].filter(
     ([path]) => !direct.includes(path) && !always.includes(path),
@@ -178,20 +136,22 @@ function directPlan(
       "the change has no direct test, and select.always is empty",
     ]);
   const targets = [...direct, ...always, ...opaqueOnly.map(([path]) => path)].sort();
-  return selectedPlan(runner, context, {
-    mode: "selected",
-    direct: true,
-    targets,
-    ...(input.affected !== undefined ? { affected: input.affected } : {}),
-    reasons: [
-      ...ciReasons,
-      ...reasons,
-      "running the change's direct tests and leaving the rest to CI",
-      ...direct.map((path) => `${path} is a direct test of the change`),
-      ...always.map((path) => `${path} is in select.always`),
-      ...opaqueOnly.map(([path, source]) => opaqueReason(path, source)),
-    ],
-  });
+  return {
+    selection: {
+      mode: "selected",
+      direct: true,
+      targets,
+      ...(input.affected !== undefined ? { affected: input.affected } : {}),
+      reasons: [
+        ...reasons,
+        "running the change's direct tests and leaving the rest to CI",
+        ...direct.map((path) => `${path} is a direct test of the change`),
+        ...always.map((path) => `${path} is in select.always`),
+        ...opaqueOnly.map(([path, source]) => opaqueReason(path, source)),
+      ],
+    },
+    ...runner.invocation(context, targets),
+  };
 }
 
 function opaqueReason(path: string, source: string): string {
@@ -209,9 +169,26 @@ function testStem(path: string): string {
 
 export function javascriptAdapter(runner: JavaScriptRunner): TestAdapter {
   return {
-    plan: (context) => plan(runner, context),
+    plan: async (context) => {
+      const planned = await plan(runner, context);
+      if (planned.selection.mode === "full") return planned;
+      const selection = excludeCiOnly(context, planned.selection);
+      if (selection.targets.length === planned.selection.targets.length) return planned;
+      return {
+        selection,
+        ...(selection.targets.length
+          ? runner.invocation(context, selection.targets)
+          : {
+              invocations: [{ cwd: context.dir, argv: ["true"] }],
+              report: { kind: "none" as const },
+            }),
+      };
+    },
+    files: (context, selection) => ({
+      selection,
+      ...runner.invocation(context, selection.targets),
+    }),
     full: (context) => fullPlan(runner, context),
-    files: (context, selection) => selectedPlan(runner, context, selection),
     fullFiles: async (context) => {
       const { item } = context;
       const head = await context.snapshot(context.head, null);

@@ -48,7 +48,12 @@ function project(files: Record<string, string>): string {
   return root;
 }
 
-async function check(root: string, execute: Execute, exec = [PYTEST, "-q"]) {
+async function check(
+  root: string,
+  execute: Execute,
+  exec = [PYTEST, "-q"],
+  retry?: { attempt: number; files: string[] },
+) {
   const argvs: string[][] = [];
   const result: TestCheckResult<TestExecuted> = await runTestCheck({
     item: {
@@ -64,6 +69,7 @@ async function check(root: string, execute: Execute, exec = [PYTEST, "-q"]) {
     head: "HEAD",
     env: {},
     reportRoot: root,
+    retry,
     execute: async ({ argv, cwd }) => (argvs.push(argv), execute(argv, cwd)),
   });
   return { result, argvs };
@@ -71,7 +77,7 @@ async function check(root: string, execute: Execute, exec = [PYTEST, "-q"]) {
 
 function writing(report: string | undefined, code: number): Execute {
   return (argv) => {
-    const path = argv.at(-1)!.replace("--junitxml=", "");
+    const path = argv.find((arg) => arg.startsWith("--junitxml="))!.replace("--junitxml=", "");
     if (report !== undefined) writeFileSync(path, report);
     return { code, timedOut: false };
   };
@@ -132,6 +138,21 @@ test.skipIf(!HAS_PYTEST)("a fixture Python project reports through real pytest",
   );
   rmSync(join(root, "tests"), { recursive: true });
   expect((await check(root, real)).result.problem).toBe("the test report lists no tests");
+});
+
+test.each(["no fail-fast", "combined -qx", "pytest.ini"])("pytest retry with %s", async (mode) => {
+  const file = "tests/test_math.py";
+  const root = project({
+    [file]: "",
+    ...(mode === "pytest.ini" ? { "pytest.ini": "[pytest]\naddopts = -x\n" } : {}),
+  });
+  const { result } = await check(
+    root,
+    writing(FAILED, 1),
+    ["pytest", mode === "combined -qx" ? "-qx" : "-q"],
+    { attempt: 1, files: [file] },
+  );
+  expect(result.selection.mode).toBe(mode === "no fail-fast" ? "selected" : "full");
 });
 
 test("pytest exec must run pytest with options only", () => {

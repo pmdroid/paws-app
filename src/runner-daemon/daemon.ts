@@ -1562,7 +1562,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         await authenticated(repositoryCommandPath(command.id, "result"), "POST", body),
       );
     },
-    pollCommands: () => pollCommands("/v1/commands?closeoutStopLimits=1&reviewFallback=1"),
+    pollCommands: () =>
+      pollCommands("/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1"),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     pollRetroCommands,
     pendingRetroCommands,

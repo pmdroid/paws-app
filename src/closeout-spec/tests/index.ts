@@ -12,6 +12,7 @@ export {
 } from "./format";
 export { parseJunit } from "./junit";
 export {
+  failedTestFiles,
   missingDir,
   planTestSelection,
   runTestCheck,
