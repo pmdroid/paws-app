@@ -202,6 +202,8 @@ const TAILNET_REACH_TIMEOUT_MS = 240_000;
 const RESOLVED_SETUP_TIMEOUT_MS = 300_000;
 const EXE_DEV_RESOLVER = "169.254.169.254";
 const RESOLVED_UPSTREAM_CONF = "/etc/systemd/resolved.conf.d/paws-upstream.conf";
+export const APT_DPKG_OPTIONS =
+  "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
 const Enrolled = z.strictObject({
   paired: z.literal(true),
@@ -909,7 +911,13 @@ const RESOLVED_SETUP_COMMAND = `sudo sh -c ${shellQuote(
     "changed=0",
     `conf=$(printf '[Resolve]\\nDNS=%s\\n' ${EXE_DEV_RESOLVER})`,
     `if [ "$(cat ${RESOLVED_UPSTREAM_CONF} 2>/dev/null)" != "$conf" ]; then install -d -o root -g root -m 0755 /etc/systemd/resolved.conf.d; printf '%s\\n' "$conf" > ${RESOLVED_UPSTREAM_CONF}; chmod 0644 ${RESOLVED_UPSTREAM_CONF}; changed=1; fi`,
-    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y systemd-resolved; changed=1; fi`,
+    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y ${APT_DPKG_OPTIONS} systemd-resolved
+  changed=1
+fi`,
     "systemctl enable --now systemd-resolved.service",
     `if [ "$(readlink /etc/resolv.conf)" != ../run/systemd/resolve/stub-resolv.conf ]; then ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf; changed=1; fi`,
     `if [ "$changed" = 1 ]; then systemctl restart systemd-resolved.service; if systemctl is-active --quiet ${TAILSCALED_SERVICE}; then systemctl restart ${TAILSCALED_SERVICE}; fi; fi`,
@@ -996,18 +1004,19 @@ function runScript(pinned: Pinned): string {
   return [
     "#!/bin/sh",
     "set -eu",
+    "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true",
     `stage=${BOOTSTRAP_STAGE_DIR}`,
     `rm -f "$stage/${INSTALL_ERROR_FILE}"`,
     `fail() { printf '%s\\n' "$1" | tr '\\n' ' ' > "$stage/${INSTALL_ERROR_FILE}"; printf '%s\\n' "$1" >&2; exit 1; }`,
     "if ! command -v dockerd >/dev/null 2>&1; then",
     "  export DEBIAN_FRONTEND=noninteractive",
-    "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
+    `  { apt-get update && apt-get install -y ${APT_DPKG_OPTIONS} docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'`,
     "fi",
     "if ! docker compose version >/dev/null 2>&1; then",
     "  export DEBIAN_FRONTEND=noninteractive",
     "  apt-get update || true",
-    "  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose-v2 ||",
-    "    apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose || true",
+    `  apt-get install -y ${APT_DPKG_OPTIONS} docker-compose-v2 ||`,
+    `    apt-get install -y ${APT_DPKG_OPTIONS} docker-compose || true`,
     "  if ! docker compose version >/dev/null 2>&1; then",
     "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
     "  fi",
