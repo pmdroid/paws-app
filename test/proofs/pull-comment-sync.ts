@@ -7,7 +7,8 @@ import mainMoved from "./main-moved";
 
 const REVIEW = "Explain how the shelf count is calculated.";
 const INLINE = "Cursor found a missing ingress boundary.";
-const reply = { type: "text", text: "Review replies\nR1 not changed: Checked." };
+const EARLY = "Please explain how this will be deployed.";
+const reply = "Review replies\nR1 not changed: Checked.";
 
 export default {
   ...mainMoved,
@@ -17,7 +18,18 @@ export default {
   mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")
-      ? [{ type: "update", update: { sessionUpdate: "agent_message_chunk", content: reply } }]
+      ? [
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: input.prompt.includes(EARLY) ? `${reply}\nR2 not changed: Checked.` : reply,
+              },
+            },
+          },
+        ]
       : mainMoved.agent(input),
   readRepositoryConfig: async () =>
     parseRepositoryConfig(
@@ -49,6 +61,7 @@ export default {
         return ok([
           comment(22, "vercel[bot]", "Deployment status"),
           comment(23, "build[bot]", "<!-- status --> Build status"),
+          comment(26, "reviewer", EARLY, "MEMBER"),
         ]);
       if (path.includes("/pulls/1/comments?")) {
         if (++inlineReads === 1) return ok([]);
@@ -61,6 +74,17 @@ export default {
       return threads.respond(input) ?? request(input);
     };
     try {
+      const received = await proof.deliverGitHub("issue_comment", {
+        action: "created",
+        repository: { owner: { login: "acme" }, name: "widgets" },
+        issue: { number: 1, pull_request: {} },
+        comment: comment(26, "reviewer", EARLY, "MEMBER"),
+      });
+      proof.expect(
+        "A comment delivered before Paws records the PR leaves no feedback row",
+        received &&
+          (await proof.store.run((q) => q.all(q.orm.select().from(q.t.pullComment)))).length === 0,
+      );
       await proof.delegate();
       await proof.waitFor("the recorded PR waits on CI", async () =>
         Boolean(await proof.store.run((q) => openItemIdForPullSteps(q, "acme", "widgets", 1))),
@@ -72,6 +96,7 @@ export default {
         "The session handoff includes the review and PR commands",
         prompt.includes(REVIEW) &&
           prompt.includes("acme/widgets#1") &&
+          prompt.includes(EARLY) &&
           prompt.includes("gh pr view --comments") &&
           prompt.includes("gh api repos/acme/widgets/pulls/1/comments"),
       );
@@ -88,7 +113,7 @@ export default {
       const ids = comments.map(({ commentId }) => commentId).sort();
       proof.expect(
         "Only trusted feedback outside the ignore rules is recorded",
-        ids.join() === "21,24",
+        ids.join() === "21,24,26",
         ids,
       );
       await proof.waitFor("merge completes", async () => (await proof.itemState()) === "merged");
