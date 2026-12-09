@@ -682,6 +682,8 @@ export function* accrueAwakeSteps(
   return yield* enforceCapsSteps(q, id, stage, now);
 }
 
+const PROCESS_RELATIVE_MONO_BELOW = 1_000_000_000_000;
+
 function* accrueAwakeTimeSteps(
   q: Q,
   id: string,
@@ -694,7 +696,10 @@ function* accrueAwakeTimeSteps(
   const current = yield* requireWorkItemSteps(q, id, true);
   let baseline = current.lastMonoMs;
   if (sinceMono !== undefined) baseline = Math.max(sinceMono, baseline ?? sinceMono);
-  const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
+  const crossedClocks =
+    baseline !== null &&
+    baseline < PROCESS_RELATIVE_MONO_BELOW !== mono < PROCESS_RELATIVE_MONO_BELOW;
+  const delta = baseline === null || crossedClocks ? 0 : Math.max(0, mono - baseline);
   const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
   // Only an execution job doing agent or Closeout work spends the budget. Idle running,
   // recovering and verifying items are waiting. Job claims
@@ -721,7 +726,7 @@ function* accrueAwakeTimeSteps(
       : category === "closeout"
         ? "closeout"
         : null;
-  if (delta > 0 || (current.lastMonoMs === null && sinceMono === undefined)) {
+  if (delta > 0 || crossedClocks || (current.lastMonoMs === null && sinceMono === undefined)) {
     const columns =
       category === null
         ? []
