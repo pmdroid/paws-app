@@ -1,17 +1,18 @@
-import { JOB_KIND } from "../../src/core";
-import { listJobs, listOutbox } from "../../src/db";
-import type { SessionUpdate } from "../../src/linear";
+import { FakeClock, JOB_KIND } from "../../src/core";
+import { listJobs } from "../../src/db";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
 const ALLOWED_THOUGHTS =
   /^(Received your update\.|Starting on your request|@|.* commented on pull request|Main moved and)/;
+const clock = new FakeClock(Date.now());
 
 export default {
   covers: ["src/loop/activity-policy.ts", "src/loop/session-progress.ts", "src/loop/dispatch.ts"],
   summary:
     "After the pull request opens, Linear shows the CI wait and stays quiet during follow-up and fix turns.",
   ciPending: true,
+  clock,
   agent: (input) => [
     { type: "post_update", text: `Counting the shelves (${input.purpose}).` },
     ...mainMoved.agent(input),
@@ -31,11 +32,9 @@ export default {
         ),
     );
     proof.expect("the pull request opens", opened, await proof.itemState());
+    clock.advance(120_000);
     await proof.flushLinear();
-    const queuedPlan = (await listOutbox(proof.store)).findLast(
-      (row) => row.op === "linear.session.plan" && row.status !== "dropped",
-    );
-    const plan = (queuedPlan?.payload as SessionUpdate | undefined)?.plan;
+    const plan = proof.linear.sessionUpdates.findLast((update) => update.plan)?.plan;
     const summary = proof.linear.sessionUpdates.findLast((update) => update.summary)?.summary;
     proof.expect(
       "Linear shows the GitHub CI wait",

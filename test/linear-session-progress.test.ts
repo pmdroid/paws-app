@@ -656,9 +656,7 @@ test("a restarted item waiting for a runner shows its appended step, once, not a
     expect(plan.filter((step) => step.content.startsWith("Fix Closeout findings"))).toEqual([
       { content: "Fix Closeout findings (1 of 3)", status: "inProgress" },
     ]);
-    expect(
-      plan.filter((step) => step.content.startsWith("Wait")).map((step) => step.content),
-    ).toEqual(["Wait for GitHub CI"]);
+    expect(plan.some((step) => step.content === "Wait for a runner")).toBe(false);
   } finally {
     await close();
   }
