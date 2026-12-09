@@ -37,7 +37,6 @@ export async function recordQueueDepths(
   const inbox = await db.run((q) => inboxBacklogSteps(q, now));
   recorder.setGauge("intake.depth", {}, inbox.depth);
   recorder.setGauge("intake.oldest_age_ms", {}, now - inbox.oldestAt);
-
   const runners = await db
     .run(function* sampleRunners(q) {
       return yield* runnerSlotMetricsSteps(q, now);

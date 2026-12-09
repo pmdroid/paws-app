@@ -140,9 +140,8 @@ describe("queue metrics", () => {
   test("the queue job samples runner slots, liveness and enabled account windows", async () => {
     const db = await store();
     await withoutForeignKeys(db);
-    const common = { workspaceId: "ws", createdAt: START };
-    const runner = { ...common, ownerUserId: "user", status: "active" };
-    const account = { ...common, id: "acct", agent: "claude" };
+    const runner = { workspaceId: "ws", createdAt: START, ownerUserId: "user", status: "active" };
+    const account = { workspaceId: "ws", createdAt: START, id: "acct", agent: "claude" };
     const disabled = { ...account, id: "disabled" };
     await seed(
       db,

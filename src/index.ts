@@ -1417,7 +1417,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const storageUsage = createStorageUsage({ paths, store, runners: async () => runner?.work });
   const telemetry = createTelemetry({
     version: installedPawsVersion() ?? "unknown",
-    instanceId: runtime.publicUrl === null ? hostname() : new URL(runtime.publicUrl).hostname,
+    instanceId: instance.id,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
   refreshTelemetry = () => telemetry.refresh(store, paths.home);
@@ -3168,9 +3168,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stopping ??= stopStarted(
         [
           [abortStage, issueVmStage, { name: "host", stop: () => host.stop() }],
+          [{ name: "metrics flush", stop: () => metricsFlush }],
           startedLinear,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
-          [{ name: "metrics flush", stop: () => metricsFlush }],
         ],
         [instanceTimer, commandTimer, metricsTimer],
       );
