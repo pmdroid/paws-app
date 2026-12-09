@@ -1294,6 +1294,7 @@ async function verifyIssuesList() {
     const everyone = page.getByRole("button", { name: "Everyone", exact: true });
     const mine = page.getByRole("button", { name: "Mine", exact: true });
     await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveCSS("height", "28px");
     await mine.click();
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(/\/issues\?owner=mine$/);

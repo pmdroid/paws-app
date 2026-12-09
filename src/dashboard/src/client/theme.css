@@ -195,8 +195,7 @@ html.dark {
   [hidden] {
     display: none !important;
   }
-  [data-issue-filter][aria-pressed="true"],
-  [data-issue-owner][aria-pressed="true"] {
+  [data-issue-filter][aria-pressed="true"] {
     background: var(--accent-bg);
     color: var(--accent-fg);
   }

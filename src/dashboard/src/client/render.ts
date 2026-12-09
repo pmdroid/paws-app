@@ -221,10 +221,10 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
-  const owners = `<div class="ds-tabs issue-owners" role="group" aria-label="Issue owner">
+  const owners = `<div data-design-primitive=""><div class="ds-tabs issue-owners" role="group" aria-label="Issue owner">
     <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="all" aria-pressed="true">Everyone</button>
     <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="mine" aria-pressed="false">Mine</button>
-  </div>`;
+  </div></div>`;
   const chips = issuePicker("project", projects) + issuePicker("agent", agents);
   const search = filterField({
     id: "issue-search",
