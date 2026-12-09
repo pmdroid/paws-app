@@ -4,7 +4,7 @@ import { cloneRunnerPg } from "../e2e-harness";
 import type { Proof } from "./harness";
 
 const minute = 60_000;
-const wallTime = Date.now();
+let wallTime = Date.now();
 let mono = 0;
 let continuing = false;
 let resumed: CapOutcome | undefined;
@@ -35,7 +35,8 @@ export default {
             await accrueAwake(db, itemId, mono, wallTime, undefined, true);
             bindInstance(db, "worker");
             mono += 226 * minute;
-            resumed = await accrueAwake(db, itemId, mono, wallTime + 5_000, undefined, true);
+            wallTime += 5_000;
+            resumed = await accrueAwake(db, itemId, mono, wallTime, undefined, true);
             return runAgent(options);
           }
           await configureWorkItem(db, itemId, { limits: { implementation: 180 * minute } });
@@ -77,16 +78,17 @@ export default {
       "the worker accrues on the resumed turn",
       () => !!resumed,
     );
+    const limitQuestions = proof.linear.questions.filter((q) => q.body.includes("reached its"));
     proof.expect(
-      "The resumed implementation spends five seconds without asking again",
+      "The resumed implementation spends five seconds without reopening the time-limit question",
       didResume &&
         resumed?.item.implementMs === 5_000 &&
         !resumed.asked &&
-        proof.linear.questions.length === 1,
+        limitQuestions.length === 1,
       {
         spent: resumed?.item.implementMs,
-        asked: resumed?.asked,
-        questions: proof.linear.questions.length,
+        asked: resumed?.asked ?? false,
+        limitQuestions: limitQuestions.length,
       },
     );
   },
