@@ -460,7 +460,8 @@ async function runRemoteFault(fault: Fault) {
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });
   const hung = fault.startsWith("silent-hung");
-  const clock = { held: fault.startsWith("silent") ? Date.now() : null };
+  const deadlineMs = 10_000;
+  const clock = { held: fault.startsWith("silent") || fault === "deadline" ? Date.now() : null };
   const clockNow = () => clock.held ?? Date.now();
   await boundPlacementAccounts(db);
   const work = createRunnerWork({
@@ -642,7 +643,7 @@ async function runRemoteFault(fault: Fault) {
               },
               ...((fault === "below-minimum-expired" || fault === "deadline") &&
               runner.faultedAttempts === 0
-                ? { timeoutMs: 1_500 }
+                ? { timeoutMs: fault === "deadline" ? deadlineMs : 1_500 }
                 : {}),
             });
           const sessionId = `review-${++reviews}`;
@@ -913,7 +914,10 @@ async function runRemoteFault(fault: Fault) {
             models: [{ id: "fixture-implement-model", name: "Fixture" }],
           });
         if (command.type === "checkpoint" && fault === "deadline") {
-          const running = [...live.values()].find((entry) => entry.command.runId === command.runId);
+          const running = [...live.values()].find(
+            ({ command: run }) =>
+              run.runId === command.runId && run.generation === command.generation,
+          );
           runner.stopCheckpoint = running !== undefined;
           if (running)
             await work.event({
@@ -1011,7 +1015,8 @@ async function runRemoteFault(fault: Fault) {
         if (fault === "deadline" && runner.faulty) {
           runner.faultedAttempts++;
           runner.faulty = false;
-          live.set(command.id, { command, at: Date.now(), stuck: true });
+          live.set(command.id, { command, at: clockNow(), stuck: true });
+          clock.held = command.issuedAt + deadlineMs;
           continue;
         }
         if (fault.startsWith("below-minimum") && runner.faulty) {

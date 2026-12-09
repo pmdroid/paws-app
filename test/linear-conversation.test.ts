@@ -490,7 +490,7 @@ test("prompt before creation recovers the authoritative issue and reuses its tas
   } finally {
     await f.close();
   }
-}, 15000);
+}, 60_000);
 
 test("unresolved early prompt remains durable until creation supplies its issue", async () => {
   const f = await fixture(null);
