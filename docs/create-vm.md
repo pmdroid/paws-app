@@ -18,28 +18,23 @@ Create VM appears on the Runners page once the key of the configured provider is
 
 `provider` in `[vm_sizes]` names where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. Each VM keeps the provider it was created with, so changing the setting affects only VMs created afterwards. Save the provider's API key on Settings › Runner VMs: the boat key or the InstaBox key. The Prerequisites checks report them as `boat` and `instabox` once the setting or a VM names that provider.
 
-Each provider keeps its own size in `[vm_sizes.exe-dev]`, `[vm_sizes.boat]` or `[vm_sizes.instabox]`, which Create VM and issue VMs on that provider use. Saving refuses a size the provider can't give and lists the sizes it can:
-
-| Provider   | `cpu` / `memory_gb`                        | `disk_gb`   | `image`, `pool` |
-| ---------- | ------------------------------------------ | ----------- | --------------- |
-| `exe-dev`  | any                                        | any         | allowed         |
-| `boat`     | 2/4, 4/8, 8/16 or 16/32, or neither        | not allowed | not allowed     |
-| `instabox` | your InstaBox plan's own sizes, or neither | not allowed | not allowed     |
-
 To stop Create VM from using a provider without removing its key, list it in `off_providers`, for example `off_providers = ["boat"]`. Create VM also refuses a provider whose key the background check last found rejected. In both cases it creates nothing and names the reason, for example `boat is turned off on Settings › Runner VMs.` It doesn't fall back to another provider. VMs already on that provider can still be read, woken and deleted.
 
-The size check runs again before Create VM calls the provider, so a size saved for another provider fails the VM's `create` step with the same message, for example `boat has no 6 vCPU / 12 GB size. Use 2/4, 4/8, 8/16 or 16/32.`
+## Choose the size
+
+Set these environment variables on the Paws process before starting it. Values must be positive whole numbers. Unset variables use the provider's defaults.
+
+| Provider | vCPUs                         | Memory in GB                        | Disk in GB                        |
+| -------- | ----------------------------- | ----------------------------------- | --------------------------------- |
+| exe.dev  | `PAWS_MEMBER_VM_EXE_DEV_CPU`  | `PAWS_MEMBER_VM_EXE_DEV_MEMORY_GB`  | `PAWS_MEMBER_VM_EXE_DEV_DISK_GB`  |
+| boat     | `PAWS_MEMBER_VM_BOAT_CPU`     | `PAWS_MEMBER_VM_BOAT_MEMORY_GB`     | Provider default                  |
+| InstaBox | `PAWS_MEMBER_VM_INSTABOX_CPU` | `PAWS_MEMBER_VM_INSTABOX_MEMORY_GB` | `PAWS_MEMBER_VM_INSTABOX_DISK_GB` |
+
+For boat and InstaBox, set CPU and memory together or leave both unset. boat accepts these CPU and memory pairs in GB: 2/4, 4/8, 8/16 and 16/32. The variables apply to new VMs created through Create VM.
 
 ## boat
 
 [boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
-
-| `cpu` / `memory_gb` | boat type |
-| ------------------- | --------- |
-| 2/4                 | `small`   |
-| 4/8 or neither      | `default` |
-| 8/16                | `large`   |
-| 16/32               | `xlarge`  |
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 
@@ -47,7 +42,7 @@ Paws creates each boat VM with auto-stop turned off, since a runner that stops a
 
 Create an [InstaBox](https://instabox.sh) API key (it starts with `ibk_`) with the scopes `machines:read`, `machines:write` and `machines:delete`, and save it on Settings › Runner VMs as the InstaBox key.
 
-Create VM makes an InstaBox machine from the `agent-browser` template (Debian with systemd and Docker) named after the VM, and installs the runner on it as on exe.dev. `cpu` and `memory_gb` become the machine's vCPUs and memory; leave them out for InstaBox's default size. InstaBox accepts only the sizes your plan's `allowedSpecs` lists, and refuses any other with `spec_not_allowed`, which the VM's `create` step shows.
+Create VM makes an InstaBox machine from the `agent-browser` template (Debian with systemd and Docker) named after the VM, and installs the runner on it as on exe.dev.
 
 The machine's idle pause is turned off and it has no run limit, so a runner VM stays running, and billed, until it is deleted. Deleting the VM on its runner page deletes the machine.
 
@@ -55,16 +50,13 @@ exe.dev VM names are global, so another account may already hold `<name>-paws`. 
 
 Each Create VM makes a new VM, so a member may have several: `<name>-paws`, then `<name>-paws-2` and so on, named after the member the VM is for. A member may have at most 5 VMs that are not being deleted; the sixth Create VM for them is refused with "You already have 5 VMs. Delete one on its runner page first." An admin retries a failed VM from its runner page.
 
-## Issue VMs on boat and InstaBox
+## Issue VMs
 
-Each item can run in its own issue VM. Paws picks the provider in this order: a VM host with a free slot, then boat, then InstaBox. It uses boat or InstaBox only when all of these hold:
+Each item can run in its own issue VM. Paws tries a VM host with a free slot, then exe.dev, boat and InstaBox in that order. A cloud provider needs a saved key and must be enabled. Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Settings › Issue VMs controls the monthly spend limit.
 
-- the provider's key is saved on Settings › Runner VMs, and the provider is not in `off_providers`;
-- its hourly price is set under Cost on Settings › Issue VMs.
+A snapshot under Snapshots on Settings › Issue VMs is optional. It is the boat snapshot or the InstaBox snapshot id that every new issue VM on that provider starts from, set per workspace. Without one, Paws creates the VM from the provider's base image, as Create VM does: boat's default image, or InstaBox's `agent-browser` template. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
 
-A snapshot under Snapshots on Settings › Issue VMs is optional. It is the boat snapshot or the InstaBox snapshot id that every new issue VM on that provider starts from, set per workspace. Without one, Paws creates the VM from the provider's base image, as Create VM does: boat's default image, or InstaBox's `agent-browser` template. Each VM then installs the runner first, which takes a few minutes; a snapshot with the runner already installed saves that wait. With no provider usable, items run on the workspace's runners as before. A workspace that has VM hosts but none online or free uses boat or InstaBox when one is usable. Otherwise its items wait for a host.
-
-Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. The runner version is the one this Paws runs; a source checkout without one installs the release that https://github.com/pmdroid/paws-app/releases/latest redirects to. If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, or on a runner when no VM provider is usable. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks boat or InstaBox whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way.
+Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. The runner version is the one this Paws runs; a source checkout without one installs the release that https://github.com/pmdroid/paws-app/releases/latest redirects to. If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, or on a runner when no VM provider is usable. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks the cloud provider whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way.
 
 ## Paws reachable only on Tailscale
 

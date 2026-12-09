@@ -15,22 +15,13 @@ import { createFakeGitReader } from "../src/closeout-spec/policy";
 const FIXTURES = new URL("./fixtures/repository-vm/", import.meta.url).pathname;
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
 
-test("Rulecheck mode resolves from the file, the dashboard, then the default", () => {
-  const enforce = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n");
-  const shadow = parseRepositoryConfig("version: 1\nrules: { mode: shadow }\n");
-  const invalid = parseRepositoryConfig("version: 1\nrules: { mode: off }\n");
-  expect(enforce.rules).toEqual({ mode: "enforce" });
-  expect(shadow.rules).toEqual({ mode: "shadow" });
-  expect(invalid.error).toContain("/rules/mode");
-  expect(resolveRepositorySettings(enforce, { ruleMode: "shadow" }).ruleMode).toEqual({
-    value: "enforce",
-    source: "paws.yaml",
+test("Rulecheck defaults to shadow with a missing or invalid file", () => {
+  const invalid = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
+  expect(resolveRepositorySettings(invalid).ruleMode).toEqual({
+    value: "shadow",
+    source: "default",
   });
-  expect(resolveRepositorySettings(invalid, { ruleMode: "enforce" }).ruleMode).toEqual({
-    value: "enforce",
-    source: "dashboard",
-  });
-  expect(resolveRepositorySettings(undefined, {}).ruleMode).toEqual({
+  expect(resolveRepositorySettings(undefined).ruleMode).toEqual({
     value: "shadow",
     source: "default",
   });
@@ -38,17 +29,21 @@ test("Rulecheck mode resolves from the file, the dashboard, then the default", (
 
 test.each([
   ["rulecheck: { mode: enforce }", "enforce"],
-  ["rulecheck: { mode: shadow }\nrules: { mode: enforce }", "shadow"],
-  ["rulecheck: {}\nrules: { mode: enforce }", "enforce"],
+  ["rulecheck: { mode: shadow }", "shadow"],
 ] as const)("resolves Rulecheck mode for %s", (fields, mode) => {
   const config = parseRepositoryConfig(`version: 1\n${fields}\n`);
-  expect(resolveRepositorySettings(config, { ruleMode: "shadow" }).ruleMode).toEqual({
+  expect(resolveRepositorySettings(config).ruleMode).toEqual({
     value: mode,
     source: "paws.yaml",
   });
 });
 
 describe("parseRepositoryConfig", () => {
+  test.each(["all", "probes"] as const)("rejects legacy rules in %s scope", (scope) => {
+    const config = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n", scope);
+    expect(config.error).toContain("rulecheck.mode");
+  });
+
   test("rejects an invalid rulecheck.mode", () => {
     const config = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
     expect(config.error).toContain("/rulecheck/mode");
@@ -117,13 +112,13 @@ describe("parseRepositoryConfig", () => {
   test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
     const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
     expect(config.error).toBeUndefined();
-    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe(mode);
+    expect(resolveRepositorySettings(config).closeoutTest.value).toBe(mode);
   });
 
   test("invalid closeout.test reports the schema error and falls back to the runner", () => {
     const config = parseRepositoryConfig("version: 1\ncloseout: { test: local }\n");
     expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/test");
-    expect(resolveRepositorySettings(config, {}).closeoutTest.value).toBe("runner");
+    expect(resolveRepositorySettings(config).closeoutTest.value).toBe("runner");
   });
 
   test.each(["poll", "notify"] as const)("accepts closeout.check_results %s", (mode) => {
@@ -184,29 +179,16 @@ describe("parseRepositoryConfig", () => {
     expect(parseRepositoryConfig(`version: 1\nagents:\n  ${entry}\n`).error).toBeDefined();
   });
 
-  test("reads agent limits and accepts models by family", () => {
-    const file = parseRepositoryConfig(`version: 1
-agents:
-  allowed: [claude, codex]
-  models: [opus, gpt-6-astra]
-  max_effort: high
-  implementer: { agent: codex, model: astra }
-  reviewer: { agent: claude, model: claude-opus-5-5 }
-`);
-    expect(file.agents).toMatchObject({
-      allowed: ["claude", "codex"],
-      models: ["opus", "gpt-6-astra"],
-      max_effort: "high",
-    });
-  });
-
   test.each([
-    ["allowed: [codex]", "implementer: { agent: claude }", "implementer/agent"],
-    ["models: [opus]", "reviewer: { agent: claude, model: sonnet }", "reviewer/model"],
-  ])("rejects a profile outside %s", (limit, request, path) => {
+    ["allowed", "allowed: [claude]"],
+    ["models", "models: [opus]"],
+    ["max_effort", "max_effort: high"],
+  ])("rejects the removed agents key %s by name", (key, entry) => {
     expect(
-      parseRepositoryConfig(`version: 1\nagents:\n  ${limit}\n  ${request}\n`).error,
-    ).toContain(`/agents/${path} is outside /agents/`);
+      parseRepositoryConfig(
+        `version: 1\nagents:\n  implementer: { agent: claude, model: opus, effort: high }\n  ${entry}\n`,
+      ).error,
+    ).toBe(`\`.agents/paws.yaml\` is invalid: /agents has unknown key "${key}"`);
   });
 
   test.each([
@@ -285,11 +267,15 @@ describe("readRepositoryConfig", () => {
     expect(await readRepositoryConfig(repo)).toEqual(parseRepositoryConfig(fixture("valid.yaml")));
   });
 
-  test("a missing file means the defaults", async () => {
+  test("a missing file is marked with its main-branch error", async () => {
     const repo = repository();
     git(repo, "commit", "-q", "--allow-empty", "-m", "main");
     git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
-    expect(await readRepositoryConfig(repo)).toEqual({ vm: { packages: [] } });
+    expect(await readRepositoryConfig(repo)).toEqual({
+      vm: { packages: [] },
+      missing: true,
+      error: "`.agents/paws.yaml` is missing on main",
+    });
   });
 
   test("the previous VM file path is ignored", async () => {
@@ -298,7 +284,11 @@ describe("readRepositoryConfig", () => {
     git(repo, "add", ".");
     git(repo, "commit", "-qm", "main");
     git(repo, "update-ref", "refs/paws/upstream-main", "HEAD");
-    expect(await readRepositoryConfig(repo)).toEqual({ vm: { packages: [] } });
+    expect(await readRepositoryConfig(repo)).toEqual({
+      vm: { packages: [] },
+      missing: true,
+      error: "`.agents/paws.yaml` is missing on main",
+    });
   });
 
   test("reads a controller mirror's file from origin's current main", async () => {

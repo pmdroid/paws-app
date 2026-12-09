@@ -12,13 +12,8 @@ import {
   ProvisioningError,
   type FakeBoatOptions,
 } from "../src/provisioning";
-import { parseConfigToml, vmSizeFor } from "../src/config";
 
-const SIZE = vmSizeFor(
-  parseConfigToml("[vm_sizes.exe-dev]\ncpu = 32\n\n[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n")
-    .vmSizes,
-  "boat",
-);
+const SIZE = { cpu: 8, memoryGb: 16 };
 
 function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitMs?: number) {
   let now = 1_000_000;
@@ -134,7 +129,9 @@ describe("boat issue VMs", () => {
   });
 
   test("the prepare step turns off the desktop services and sets overcommit and .local", () => {
-    expect(BOAT_PREPARE_COMMAND).toStartWith("sudo chown root:root /opt && ");
+    expect(BOAT_PREPARE_COMMAND).toStartWith(
+      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && sudo chown root:root /opt && ",
+    );
     expect(BOAT_PREPARE_COMMAND).toContain("--global mask wireplumber.service");
     expect(BOAT_PREPARE_COMMAND).toContain("'vm.overcommit_memory = 1'");
     expect(BOAT_PREPARE_COMMAND).toContain("sudo chmod 2770 /var/lib/paws-agent/.local");

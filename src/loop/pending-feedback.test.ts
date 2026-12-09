@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { DEFAULT_IGNORED_COMMENT_BOTS } from "../config";
+import { resolveRepositoryMergeSettings } from "../repository-config";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
@@ -47,8 +47,10 @@ afterEach(async () => {
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => DEFAULT_IGNORED_COMMENT_BOTS.map((login) => login.toLowerCase()),
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({
+    bots: resolveRepositoryMergeSettings(undefined).ignoreCommentBots,
+    markers: [],
+  }),
 };
 
 const FINDINGS = "Closeout found: `src/rank.ts:30` sorts the wrong way round.";
@@ -125,13 +127,20 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
         body,
         path: "src/cache.ts",
         line: 40,
+        author_association: "MEMBER",
         user: { login: author },
       },
       pull_request: await pull(),
     });
     await send("pull_request_review", {
       action: "submitted",
-      review: { id: id + 1, state: "commented", body: null, user: { login: author } },
+      review: {
+        id: id + 1,
+        state: "commented",
+        body: null,
+        author_association: "MEMBER",
+        user: { login: author },
+      },
       pull_request: await pull(),
     });
   };
@@ -139,7 +148,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
     send("issue_comment", {
       action: "created",
       issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" } },
-      comment: { id, body, user: { login: author } },
+      comment: { id, body, author_association: "MEMBER", user: { login: author } },
     });
   const sendBack = async (
     reason: "conflict" | "ci" | "findings",

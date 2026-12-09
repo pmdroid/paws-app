@@ -253,9 +253,14 @@ test("project skill roots save to the database and the next turn's skill loading
   expect(await loaded()).toContain("from-settings");
 });
 
-test("merging repository settings and project lanes round-trip in Postgres without restarting", async () => {
-  const a = await instance(await shared());
-  const initial = `${BOOTSTRAP}
+test("legacy repository settings load from Postgres but are omitted and rejected by the Merging API", async () => {
+  const db = await shared();
+  await seedSettings(
+    db,
+    `[merge]
+order = "ci-green"
+main_moved = "closeout"
+ci_fix_attempts = 5
 [merge.repositories."acme/web"]
 packages = ["old/*"]
 review_apps = ["old-review"]
@@ -263,30 +268,12 @@ suggested_findings = "off"
 high_risk_paths = ["infra/**"]
 [merge.projects.project]
 lane = "project"
-`;
-  await seedSettings(a.db, initial);
-  await a.refresh();
+`,
+  );
+  const a = await instance(db);
   const options = { home: a.configPath, csrfToken: "csrf", role: "admin" };
-  const get = async () =>
-    (await handleMergeSettingsRequest(
-      new Request("http://localhost/api/settings/merging"),
-      options,
-    ))!.json();
-  expect(await get()).toMatchObject({
-    repositories: { "acme/web": { packages: ["old/*"], suggestedFindings: false } },
-    projects: { project: { lane: "project" } },
-  });
-  const body = {
-    default: { order: "queue", mainMoved: "ci" },
-    repositories: {
-      "acme/web": {
-        packages: ["apps/*"],
-        reviewApps: ["acme-review"],
-        suggestedFindings: true,
-      },
-    },
-    projects: { project: { lane: "repository" } },
-  };
+  const get = () =>
+    handleMergeSettingsRequest(new Request("http://localhost/api/settings/merging"), options);
   const put = (value: unknown) =>
     handleMergeSettingsRequest(
       new Request("http://localhost/api/settings/merging", {
@@ -296,34 +283,40 @@ lane = "project"
       }),
       options,
     );
-  const response = await put(body);
-  expect(response?.status).toBe(200);
-  expect(await response!.json()).toMatchObject(body);
-  expect(await savedSettingsText(a.db)).toContain('review_apps = ["acme-review"]');
-  expect(await get()).toMatchObject(body);
-  expect(readMergeSettings(loadSettings(a.configPath))).toMatchObject({
-    repositories: {
-      "acme/web": {
-        ...body.repositories["acme/web"],
-        suggestedFindings: "next_turn",
-        highRiskPaths: ["infra/**"],
-      },
-    },
-    projectLanes: { project: "repository" },
+  const initial = {
+    default: { order: "ci-green", mainMoved: "closeout" },
+    projects: { project: { lane: "project" } },
+  };
+  const loaded = readMergeSettings(loadSettings(a.configPath));
+  expect(loaded).toMatchObject({
+    default: initial.default,
+    projectLanes: { project: "project" },
+    ciFixAttempts: 3,
   });
-  expect((await put({ default: body.default }))?.status).toBe(200);
-  expect(await get()).toMatchObject(body);
-  const disabled = { ...body, repositories: { "acme/web": { suggestedFindings: false } } };
-  const disabledResponse = await put(disabled);
-  expect(disabledResponse?.status).toBe(200);
-  expect(await disabledResponse!.json()).toMatchObject(disabled);
-  expect(await get()).toMatchObject(disabled);
-  expect(
-    readMergeSettings(loadSettings(a.configPath)).repositories["acme/web"]?.suggestedFindings,
-  ).toBe("off");
-  expect((await put({ default: body.default, repositories: {}, projects: {} }))?.status).toBe(200);
-  expect(await get()).toMatchObject({
-    repositories: { "acme/web": { packages: [] } },
-    projects: {},
+  const read = await get();
+  expect(read?.status).toBe(200);
+  const view = await read!.json();
+  expect(view).toMatchObject(initial);
+  expect(loaded).not.toHaveProperty("repositories");
+  expect(view).not.toHaveProperty("repositories");
+
+  const before = await savedSettingsText(db);
+  const body = { default: { order: "queue", mainMoved: "ci" } };
+  const rejected = await put({ ...body, repositories: { "acme/web": { packages: ["apps/*"] } } });
+  expect(rejected?.status).toBe(400);
+  expect(await rejected!.json()).toMatchObject({ error: expect.stringContaining("repositories") });
+  expect(await savedSettingsText(db)).toBe(before);
+
+  const saved = await put(body);
+  expect(saved?.status).toBe(200);
+  expect(await saved!.json()).toMatchObject({ ...body, projects: initial.projects });
+  expect(await savedSettingsText(db)).not.toContain("repositories");
+  const reopened = await instance(db);
+  expect(readMergeSettings(loadSettings(reopened.configPath))).toMatchObject({
+    ...body,
+    projectLanes: { project: "project" },
+    ciFixAttempts: 3,
   });
+  expect((await put({ ...body, projects: {} }))?.status).toBe(200);
+  expect(await (await get())!.json()).toMatchObject({ ...body, projects: {} });
 });

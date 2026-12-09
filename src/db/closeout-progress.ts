@@ -27,12 +27,19 @@ export type CloseoutTestSelection = {
   mode: "full" | "selected";
   reasons: string[];
   selected: number;
+  files?: number;
   total?: number;
   base: string;
   head?: string;
   selectedBy?: "graph" | "direct";
   targets?: string[];
 };
+
+export function closeoutSelectedFileCount(
+  selection: CloseoutTestSelection | null | undefined,
+): number | undefined {
+  return selection?.files ?? (selection?.mode === "selected" ? selection.selected : undefined);
+}
 
 export type CloseoutStepWrite = {
   id: string;
@@ -66,6 +73,8 @@ export type CloseoutStepWrite = {
 export type CloseoutOutputPointer = { key: string; bytes: number; sha256: string };
 
 export type CloseoutStepRecord = CloseoutStepWrite & {
+  liveTail: string | null;
+  liveAt: number | null;
   laneWaitMs: number | null;
   stdout: string;
   stderr: string;
@@ -246,6 +255,7 @@ export function* upsertCloseoutStepSteps(
     reviewPreExisting: preExisting,
     failedTests: step.failedTests ?? null,
     testSelection: step.testSelection ?? null,
+    ...(!rerun || clearOutput ? { liveTail: null, liveAt: null } : {}),
   };
   yield* q.exec(
     q.orm
@@ -630,6 +640,7 @@ export function* activeCloseoutChecksSteps(q: Q, itemId: string) {
         attempt: step.attempt,
         state: step.state,
         startedAt: step.startedAt,
+        testSelection: step.testSelection,
       })
       .from(step)
       .where(eq(step.progressId, run.id))
@@ -756,6 +767,8 @@ function mapStep(row: StepRow): CloseoutStepRecord {
       : {}),
     stdout: row.stdout,
     stderr: row.stderr,
+    liveTail: row.liveTail,
+    liveAt: row.liveAt,
     output: pointerOf(row),
   };
 }
@@ -960,6 +973,7 @@ export function* latestCloseoutProgressMarkerSteps(q: Q, itemId: string) {
 
 export type RunnerCloseoutStep =
   | { type: "started"; head: string; id: string; kind: string; command: string; attempt: number }
+  | { type: "output"; head: string; id: string; kind: string; attempt: number; tail: string }
   | {
       type: "finished";
       head: string;
@@ -1000,6 +1014,22 @@ export function* applyRunnerCloseoutStepSteps(
       .limit(1),
   );
   if (open === undefined) return;
+  if (step.type === "output") {
+    yield* q.exec(
+      q.orm
+        .update(closeoutStep)
+        .set({ liveTail: step.tail, liveAt: now })
+        .where(
+          and(
+            eq(closeoutStep.progressId, open.id),
+            eq(closeoutStep.stepId, step.id),
+            eq(closeoutStep.attempt, step.attempt),
+            eq(closeoutStep.state, "running"),
+          ),
+        ),
+    );
+    return;
+  }
   const last = yield* q.one(
     q.orm
       .select({ ordinal: max(closeoutStep.ordinal) })
@@ -1010,6 +1040,7 @@ export function* applyRunnerCloseoutStepSteps(
     step.type === "started"
       ? {
           state: "running",
+          attempt: step.attempt,
           startedAt: now,
           finishedAt: null,
           exitCode: null,
@@ -1036,14 +1067,14 @@ export function* applyRunnerCloseoutStepSteps(
         stepId: step.id,
         kind: step.kind,
         command: step.command.length > 0 ? step.command : step.id,
-        attempt: step.attempt,
         ordinal: (last?.ordinal ?? -1) + 1,
         startedAt: step.type === "finished" ? now - step.durationMs : now,
         ...values,
+        attempt: step.attempt,
       })
       .onConflictDoUpdate({
         target: [closeoutStep.progressId, closeoutStep.stepId],
-        set: values,
+        set: { ...values, liveTail: null, liveAt: null },
       }),
   );
   yield* q.exec(

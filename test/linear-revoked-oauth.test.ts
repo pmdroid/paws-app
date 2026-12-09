@@ -163,12 +163,12 @@ test("a revoked installation leaves webhook dispatch available but starts no cat
   expect(requests).toBe(0);
 });
 
-test("revocation for another client or app user does not block the configured installation", async () => {
+test("revocation for another organization with the same client does not block the configured installation", async () => {
   const f = await fixture();
   await recordLinearInstallation(f.db, {
     ...scope,
     organizationId: "other-org",
-    oauthClientId: "other-client",
+    oauthClientId: "client",
     appUserId: "other-app",
     sessionId: "other",
     teamId: "other-team",
@@ -176,15 +176,15 @@ test("revocation for another client or app user does not block the configured in
   });
   await revokeLinearInstallation(f.db, {
     organizationId: "other-org",
-    oauthClientId: "other-client",
+    oauthClientId: "client",
     eventKey: "other-revoked",
     createdAtMs: 2,
   });
   expect(await f.allowed()).toBe(true);
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: "other-client", appUserId: "app" })).toBe(
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: null })).toBe(
     true,
   );
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", appUserId: "other-app" })).toBe(
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: "org" })).toBe(
     false,
   );
   const auth = await createLinearAuth({
@@ -200,19 +200,21 @@ test("revocation for another client or app user does not block the configured in
 test("incomplete configured identity cannot bypass a possibly matching revocation", async () => {
   const f = await fixture();
   await f.revoke();
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", appUserId: null })).toBe(true);
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: null, appUserId: "app" })).toBe(true);
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: null, appUserId: null })).toBe(true);
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: null })).toBe(
+    true,
+  );
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: null, organizationId: "org" })).toBe(true);
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: null, organizationId: null })).toBe(true);
   expect(
     await isLinearAppRevoked(f.db, {
       oauthClientId: "client",
-      appUserId: "not-yet-known",
+      organizationId: null,
     }),
   ).toBe(true);
   expect(
     await isLinearAppRevoked(f.db, {
       oauthClientId: "different-client",
-      appUserId: null,
+      organizationId: null,
     }),
   ).toBe(false);
 });

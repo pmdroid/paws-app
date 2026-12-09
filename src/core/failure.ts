@@ -1,4 +1,5 @@
 import { retryBackoffMs } from "./backoff";
+import { UserFacingError } from "./user-facing-error";
 
 const TRANSIENT_ERROR_NAMES = new Set([
   "AgentServiceError",
@@ -156,6 +157,10 @@ export type RunnerAccountLimit = {
   catalog: boolean;
 };
 
+export class RunnerUnavailableError extends Error {
+  override readonly name = "RunnerUnavailableError";
+}
+
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
   constructor(
@@ -164,6 +169,7 @@ export class RunnerCapacityWait extends Error {
     rejections: readonly string[] = [],
     readonly modelWait = false,
     readonly accountLimits: readonly RunnerAccountLimit[] = [],
+    readonly modelProbe?: { agent: string; runnerIds: readonly string[] },
   ) {
     super(
       runnerIds.length
@@ -172,6 +178,18 @@ export class RunnerCapacityWait extends Error {
           ? `Waiting for a paired runner to come online${rejections.length ? ` (${rejections.join("; ")})` : ""}`
           : `Waiting for a paired runner that can take this run (${rejections.join("; ")})`,
     );
+  }
+}
+
+export class RunnerModelUnavailable extends RunnerCapacityWait {
+  constructor(
+    readonly role: "implementer" | "reviewer",
+    readonly agent: string,
+    readonly model: string,
+    readonly alternatives: readonly string[],
+    details: readonly string[],
+  ) {
+    super([], undefined, details, true);
   }
 }
 
@@ -251,6 +269,7 @@ export class SavedWorkRewritten extends Error {
  */
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
+  | { reason: "no-agent-account"; agent: string; forReviews?: boolean }
   | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 
 /**
@@ -264,7 +283,7 @@ export class RunnerSetupRequired extends Error {
     super(
       need.reason === "no-runner"
         ? "The delegator has no runner Paws can use"
-        : `${need.agent} isn't signed in on runner ${need.runnerName}`,
+        : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
     );
   }
 }
@@ -322,6 +341,7 @@ export function isTransient(error: unknown, depth = 0): boolean {
     return true;
   if (typeof message === "string" && /Linear GraphQL: RATELIMITED/i.test(message)) return true;
   if (message === "fetch failed" && cause === undefined) return true;
+  if (error instanceof UserFacingError && cause instanceof RunnerUnavailableError) return false;
   return isTransient(cause, depth + 1);
 }
 

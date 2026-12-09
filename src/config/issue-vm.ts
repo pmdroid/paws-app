@@ -1,17 +1,19 @@
-import { saveSettingsSection } from "./file";
+import { saveSettingsSections } from "./file";
 
 export type IssueVmSettings = {
   perMember: number;
   workspaceMax: number;
-  deleteAfterDays: number;
+  deleteAfterHours: number;
+  exeDevImage: boolean;
 };
 
 export type StoredIssueVmSettings = Partial<IssueVmSettings>;
 
 const ISSUE_VM_KEYS = {
   per_member: { field: "perMember", min: 0, max: 50, fallback: 2 },
-  workspace_max: { field: "workspaceMax", min: 1, max: 500, fallback: 10 },
-  delete_after_days: { field: "deleteAfterDays", min: 1, max: 60, fallback: 7 },
+  workspace_max: { field: "workspaceMax", min: 0, max: 500, fallback: 10 },
+  delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
+  exe_dev_image: { field: "exeDevImage", fallback: false },
 } as const;
 
 type IssueVmKey = keyof typeof ISSUE_VM_KEYS;
@@ -22,11 +24,17 @@ function isIssueVmKey(key: string): key is IssueVmKey {
   return Object.hasOwn(ISSUE_VM_KEYS, key);
 }
 
-function checkIssueVmValue(key: IssueVmKey, value: unknown): number {
-  const { min, max } = ISSUE_VM_KEYS[key];
+function assignIssueVmValue(settings: StoredIssueVmSettings, key: IssueVmKey, value: unknown) {
+  const spec = ISSUE_VM_KEYS[key];
+  if (!("min" in spec)) {
+    if (typeof value !== "boolean") throw new Error(`issue_vm.${key} must be a boolean`);
+    settings[spec.field] = value;
+    return;
+  }
+  const { min, max } = spec;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
     throw new Error(`issue_vm.${key} must be a whole number from ${min} to ${max}`);
-  return value;
+  settings[spec.field] = value;
 }
 
 export function assignIssueVmKey(
@@ -34,22 +42,23 @@ export function assignIssueVmKey(
   key: string,
   value: string | number | boolean | string[],
 ): void {
+  if (key === "delete_after_days") return;
   if (!isIssueVmKey(key))
     throw new Error(`Saved settings have an unknown key: issue_vm.${key} (use ${KEYS.join(", ")})`);
   try {
-    settings[ISSUE_VM_KEYS[key].field] = checkIssueVmValue(key, value);
+    assignIssueVmValue(settings, key, value);
   } catch (error) {
     throw new Error(`Saved settings ${(error as Error).message}`, { cause: error });
   }
 }
 
 export function issueVmSettings(stored: StoredIssueVmSettings | undefined): IssueVmSettings {
-  const resolved = {} as IssueVmSettings;
-  for (const key of KEYS) {
-    const { field, fallback } = ISSUE_VM_KEYS[key];
-    resolved[field] = stored?.[field] ?? fallback;
-  }
-  return resolved;
+  return Object.fromEntries(
+    KEYS.map((key) => {
+      const { field, fallback } = ISSUE_VM_KEYS[key];
+      return [field, stored?.[field] ?? fallback];
+    }),
+  ) as IssueVmSettings;
 }
 
 export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
@@ -63,7 +72,8 @@ export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
   for (const key of KEYS) {
     const { field } = ISSUE_VM_KEYS[key];
     const raw = (value as Record<string, unknown>)[field];
-    if (raw !== undefined && raw !== null) settings[field] = checkIssueVmValue(key, raw);
+    if (raw !== undefined && (raw !== null || field === "exeDevImage"))
+      assignIssueVmValue(settings, key, raw);
   }
   return settings;
 }
@@ -75,5 +85,16 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
       return value === undefined ? [] : [[key, value]];
     }),
   );
-  return saveSettingsSection(path, "issue_vm", Object.keys(section).length ? section : undefined);
+  return saveSettingsSections(path, (stored) => {
+    const previous = stored["issue_vm"];
+    if (
+      settings.exeDevImage === undefined &&
+      previous !== null &&
+      typeof previous === "object" &&
+      "exe_dev_image" in previous &&
+      typeof previous.exe_dev_image === "boolean"
+    )
+      section.exe_dev_image = previous.exe_dev_image;
+    return { issue_vm: Object.keys(section).length ? section : undefined };
+  });
 }

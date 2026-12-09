@@ -3,7 +3,11 @@ import { isAbsolute, join } from "node:path";
 import { journalCaught } from "../journal";
 import { ExecutionIdSchema } from "./jobs";
 import { openSharedDirectory, sharedDirectoryAllowed, type SharedDirectoryRule } from "./shared";
-import { RUNNER_ARTIFACT_LIMITS, RunnerArtifactSchema } from "../runner-protocol";
+import {
+  CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  RUNNER_ARTIFACT_LIMITS,
+  RunnerArtifactSchema,
+} from "../runner-protocol";
 
 export interface RunnerResults {
   root: string;
@@ -114,6 +118,7 @@ export function readRunnerResultFile(
     | "candidate.bundle"
     | "credentials.json"
     | "events.jsonl"
+    | "closeout-output.json"
     | "result.json"
     | "phase.txt"
     | "agent-state.txt"
@@ -127,6 +132,7 @@ export function readRunnerResultFile(
     "candidate.bundle": 536_870_912,
     "credentials.json": 2_097_152,
     "events.jsonl": 16_777_216,
+    "closeout-output.json": 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768,
     "result.json": 1_048_576,
     "phase.txt": 32,
     "agent-state.txt": 32,

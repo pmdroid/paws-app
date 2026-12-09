@@ -24,6 +24,7 @@ export type Runner = {
   /** The owner's display name; older Paws releases do not send it. */
   ownerName?: string | null;
   status: RunnerStatus;
+  isolation?: string;
   hostWarnings?: readonly string[];
   hasRunWork?: boolean;
   metrics: {
@@ -57,6 +58,7 @@ export type Runner = {
   runtimes?: RunnerRuntime[];
   /** Coding agent versions the runner reports; older Paws releases do not list them. */
   codingAgents?: RunnerCodingAgent[];
+  agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
   /** Queued items held for this runner's slots; older Paws releases do not send it. */
   pinned?: number;
@@ -173,6 +175,7 @@ export type MemberVm = {
   step: "create" | "install" | "enroll" | "health" | "ready";
   failure: string | null;
   runnerId: string | null;
+  size: { vcpus: number | null; memoryGb: number | null; diskGb: number | null } | null;
   steps: {
     step: "create" | "install" | "enroll" | "health";
     state: StepState;
@@ -223,6 +226,23 @@ export function memberVmSizeMarkup(size: MemberVmSize | undefined): string {
       ? esc("the exe.dev team's default placement")
       : `exe.dev pool <b class="mono">${esc(pool)}</b>`;
   return `<p class="muted" id="vm-create-size">Create VM uses ${esc(text)}, in ${placed}. Admins change the defaults in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}#vm-sizes">Workspace › Issue VMs</a>.</p>`;
+}
+
+function reportedVmSizeMarkup(vm: MemberVm | undefined): string {
+  const size = vm?.size;
+  const reported = size
+    ? [
+        size.vcpus === null ? "" : `${size.vcpus} vCPU`,
+        size.memoryGb === null ? "" : `${size.memoryGb} GB`,
+        size.diskGb === null ? "" : `${size.diskGb} GB disk`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const label = reported || (vm?.step === "ready" ? "Size not reported yet" : "");
+  return label
+    ? `<div class="text-xs text-muted-foreground" data-member-vm-size>${esc(label)}</div>`
+    : "";
 }
 
 function poolLabel(pool: ExeDevPool): string {
@@ -340,7 +360,7 @@ export function memberVmDeleteMarkup(vm: MemberVm, view: { busy: boolean; title:
     : deleting.failure !== null
       ? '<span class="tag bad">Delete failed</span>'
       : '<span class="tag running">Deleting</span>';
-  return `<section class="runner-section" data-member-vm-delete="${esc(deleting.step)}" aria-labelledby="vm-delete-progress-${id}"><div class="between"><h2 id="vm-delete-progress-${id}" tabindex="-1" data-focus="vm-delete-progress:${id}">${esc(view.title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${status}<ul class="runner-skill-list" role="list" aria-label="VM delete steps">${rows}</ul>${actions}</section>`;
+  return `<section class="runner-section" data-member-vm-delete="${esc(deleting.step)}" aria-labelledby="vm-delete-progress-${id}"><div class="between"><h2 id="vm-delete-progress-${id}" tabindex="-1" data-focus="vm-delete-progress:${id}">${esc(view.title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<ul class="runner-skill-list" role="list" aria-label="VM delete steps">${rows}</ul>${actions}</section>`;
 }
 
 export function runnerVmMarkup(
@@ -352,7 +372,7 @@ export function runnerVmMarkup(
   const move = view.pools
     ? memberVmMoveMarkup(vm, view.pools, { busy: view.busy, denied: view.denied ?? null })
     : "";
-  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">exe.dev VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div><p class="muted">Created with Create VM. Deleting it destroys the VM on exe.dev and removes this runner from Paws.${pool}</p>${move}</section>`;
+  return `<section class="runner-section" aria-labelledby="runner-vm-${esc(vm.id)}"><div class="between"><h2 id="runner-vm-${esc(vm.id)}">exe.dev VM <span class="mono">${esc(vm.vmName)}</span></h2>${deleteButton(vm, view.busy)}</div>${reportedVmSizeMarkup(vm)}<p class="muted">Created with Create VM. Deleting it destroys the VM on exe.dev and removes this runner from Paws.${pool}</p>${move}</section>`;
 }
 
 export function memberVmMarkup(
@@ -395,7 +415,7 @@ export function memberVmMarkup(
       ? '<span class="tag running">Setting up</span>'
       : '<span class="tag bad">Failed</span>';
   const title = owner.charAt(0).toUpperCase() + owner.slice(1);
-  return `<section class="runner-section" data-member-vm="${esc(vm.step)}" aria-labelledby="member-vm-heading-${id}"><div class="between"><h2 id="member-vm-heading-${id}" tabindex="-1" data-focus="vm-heading:${id}">${esc(title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${status}<ul class="runner-skill-list" role="list" aria-label="VM setup steps">${rows}</ul><div class="settings-actions">${retry}${deleteButton(vm, view.busy)}</div></section>`;
+  return `<section class="runner-section" data-member-vm="${esc(vm.step)}" aria-labelledby="member-vm-heading-${id}"><div class="between"><h2 id="member-vm-heading-${id}" tabindex="-1" data-focus="vm-heading:${id}">${esc(title)} <span class="mono">${esc(vm.vmName)}</span></h2>${pill}</div>${reportedVmSizeMarkup(vm)}${status}<ul class="runner-skill-list" role="list" aria-label="VM setup steps">${rows}</ul><div class="settings-actions">${retry}${deleteButton(vm, view.busy)}</div></section>`;
 }
 
 const AGENT_LABELS: Record<string, string> = {
@@ -640,18 +660,17 @@ function codingAgentRows(
     .join("");
 }
 
-type AccountSummary = {
-  agent: string;
-  credential: unknown;
-  extraUsage: boolean;
-  usage: { limits: { usedPercent: number; resetsAt: number | null }[] } | null;
-};
+type AgentSignIn = { agent: string } & (
+  | { state: "signed-in" | "needs-sign-in" }
+  | { state: "limit"; resetsAt: number | null }
+  | { state: "unavailable"; reason: string }
+);
 type RunnerListView = {
   now: number;
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
-  accounts?: AccountSummary[];
+  memberVms?: ReadonlyMap<string, MemberVm>;
 };
 type RowTag = [tone: string, text: string];
 
@@ -661,7 +680,6 @@ function runnerRowTags(
   view: RunnerListView,
 ): { status: RowTag[]; agents: RowTag[] } {
   const live = runner.status !== "revoked";
-  const agents = (runner.codingAgents ?? []).filter((entry) => entry.current);
   const status: RowTag[] = [
     availability(runner, view.now),
     ...(runner.status === "paused" || runner.status === "draining"
@@ -681,36 +699,27 @@ function runnerRowTags(
       : []),
     ...(live ? (runner.hostWarnings ?? []) : []).map((line): RowTag => ["warn", line]),
   ];
-  return {
-    status,
-    agents: live
-      ? agents.map((entry): RowTag => {
-          const name = AGENT_LABELS[entry.agent] ?? entry.agent;
-          if (!view.accounts) return ["", `${name} accounts unavailable`];
-          const central = view.accounts.filter((account) => account.agent === entry.agent);
-          const signedIn = central.filter((account) => account.credential);
-          if (!signedIn.length) return ["bad", `${name} needs sign-in`];
-          const resets = signedIn.map(({ extraUsage, usage }) =>
-            Math.max(
-              0,
-              ...(extraUsage ? [] : (usage?.limits ?? []))
-                .filter(
-                  (limit) =>
-                    limit.usedPercent >= 100 &&
-                    (limit.resetsAt === null || limit.resetsAt > view.now),
-                )
-                .map((limit) => limit.resetsAt ?? Infinity),
-            ),
-          );
-          const until = Math.min(...resets);
-          if (!until) return ["", `${name} signed in`];
-          return [
-            "warn",
-            `${name} quota cooldown${Number.isFinite(until) ? ` until ${new Date(until).toLocaleString()}` : " · reset time unknown"}`,
-          ];
-        })
-      : [],
-  };
+  return { status, agents: runnerAgentTags(runner) };
+}
+
+function runnerAgentTags(runner: Runner): RowTag[] {
+  if (runner.status === "revoked") return [];
+  return (runner.agents ?? []).map((entry) => {
+    const name = AGENT_LABELS[entry.agent] ?? entry.agent;
+    switch (entry.state) {
+      case "signed-in":
+        return ["", `${name} signed in`];
+      case "needs-sign-in":
+        return ["bad", `${name} needs sign-in`];
+      case "unavailable":
+        return ["warn", `${name} unavailable: ${entry.reason}`];
+      case "limit":
+        return [
+          "warn",
+          `${name} quota cooldown${entry.resetsAt === null ? " · reset time unknown" : ` until ${new Date(entry.resetsAt).toLocaleString()}`}`,
+        ];
+    }
+  });
 }
 
 function tagsMarkup(tags: readonly RowTag[]): string {
@@ -768,7 +777,7 @@ export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
       : `<a class="flex flex-wrap gap-1.5" href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">${tagsMarkup(agents) || '<span class="muted">No agents reported</span>'}</a>`;
   const cell = (body: string) =>
     `<td><div class="flex min-w-36 flex-wrap items-center gap-1.5 [overflow-wrap:normal]">${body}</div></td>`;
-  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${pinnedMarkup(runner)}${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view)}</td></tr>`;
+  return `<tr data-runner-row="${id}"><td><div class="min-w-48 [overflow-wrap:normal]"><a class="font-mono text-sm whitespace-nowrap" href="${esc(routeHref({ view: "runners", id: runner.id }))}" data-focus="open:${id}">${esc(runner.name)}</a><div class="mt-1 text-xs text-muted-foreground">${meta}</div>${reportedVmSizeMarkup(view.memberVms?.get(runner.id))}${pinnedMarkup(runner)}${view.minimumRunnerVersion && runner.status === "active" && runnerOnline(runner, view.now) && (runner.version === null || (compareVersions(runner.version, view.minimumRunnerVersion) ?? -1) < 0) ? `<p class="mt-1 text-xs text-state-awaiting">Upgrade this runner to ${esc(view.minimumRunnerVersion)}</p>` : ""}</div></td>${cell(tagsMarkup(status))}<td>${slotGaugeMarkup(runner)}</td>${cell(agentCell)}<td>${versionMarkup(runner, view)}</td></tr>`;
 }
 
 /** Online, slots in use and runners that need attention, from the loaded list alone. */
@@ -1132,8 +1141,10 @@ export function runnerConcurrencyMarkup(
   runner: Runner,
   state: { manages: boolean; busy: boolean; draft?: string },
 ): string {
+  if (runner.status === "revoked") return "";
+  if (runner.isolation === "issue_vm") return "1 slot · issue VM";
   const concurrency = runner.concurrency;
-  if (!concurrency || runner.status === "revoked") return "";
+  if (!concurrency) return "";
   const { desired, applied, ceiling } = concurrency;
   const value = Math.min(desired ?? applied, ceiling ?? 16);
   const id = esc(runner.id);
@@ -1367,12 +1378,8 @@ function runtimeCountLabel(runtimes: readonly RunnerRuntime[]): string {
   return [`${installed} installed`, failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }
 
-const MAX_RUNNER_PACKAGES = 200;
-const RUNNER_PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{0,99}$/;
-
 type RunnerPackages = {
   runnerId: string;
-  packages: string[];
   requested: { name: string; repositories: string[] }[];
   states: {
     name: string;
@@ -1389,15 +1396,11 @@ function runnerPackagesPath(runnerId: string): string {
   return `/api/settings/runner-packages?runner=${encodeURIComponent(runnerId)}`;
 }
 
-function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string {
+function runnerPackagesMarkup(list: RunnerPackageListing): string {
   if ("error" in list) return `<p role="status">${esc(list.error)}</p>`;
-  const disabled = busy ? " disabled" : "";
-  const full = list.packages.length >= MAX_RUNNER_PACKAGES;
-  const addDisabled = busy || full ? " disabled" : "";
-  const inputId = `runner-package-${esc(list.runnerId)}`;
   const states = new Map(list.states.map((state) => [state.name, state]));
-  const rows = list.packages
-    .map((name) => {
+  const rows = list.requested
+    .map(({ name, repositories }) => {
       const state = states.get(name);
       const status =
         state?.state === "installed"
@@ -1409,15 +1412,8 @@ function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string
               ? `Failed: ${state.error}`
               : "Failed"
             : "Waiting";
-      return `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(status)}</p></div><button class="btn shrink-0" type="button" aria-label="Remove ${esc(name)}" data-package-remove="${esc(name)}"${disabled}>Remove</button></li>`;
+      return `<li class="min-w-0 wrap-anywhere border-b border-border py-2"><p><strong>${esc(name)}</strong></p><p class="text-muted-foreground">${esc(status)} · ${esc(repositories.join(", "))}</p></li>`;
     })
-    .join("");
-  const requested = list.requested
-    .filter(({ name }) => !list.packages.includes(name))
-    .map(
-      ({ name, repositories }) =>
-        `<li class="between gap-2 border-b border-border py-2"><div class="min-w-0 wrap-anywhere"><p><strong>${esc(name)}</strong></p><p class="muted">${esc(repositories.join(", "))}</p></div><button class="btn shrink-0" type="button" aria-label="Add ${esc(name)}" data-package-request="${esc(name)}"${addDisabled}>Add</button></li>`,
-    )
     .join("");
   const errors = list.errors
     .map(
@@ -1425,14 +1421,8 @@ function runnerPackagesMarkup(list: RunnerPackageListing, busy: boolean): string
         `<p class="muted wrap-anywhere">${esc(repository)} · ${esc(error)}</p>`,
     )
     .join("");
-  return `${rows ? `<ul aria-label="Configured packages" role="list">${rows}</ul>` : '<p class="muted">No packages configured.</p>'}
-    <form class="flex min-w-0 flex-col gap-1" data-runner-packages>
-      <label for="${inputId}">Package name</label>
-      <div class="flex min-w-0 items-center gap-2"><input class="min-w-0 max-w-sm flex-1" id="${inputId}" name="package" data-focus="${inputId}" autocapitalize="off" spellcheck="false" required${addDisabled}><button class="btn shrink-0" type="submit"${addDisabled}>Add package</button></div>
-    </form>
-    ${full ? `<p class="muted">This runner has the maximum of ${MAX_RUNNER_PACKAGES} packages.</p>` : ""}
-    <p class="muted">Packages stay installed after you remove them from this list.</p>
-    ${requested ? `<div class="min-w-0"><h4>Requested by repositories</h4><ul role="list">${requested}</ul></div>` : ""}
+  return `<p class="text-muted-foreground">Installed from <code>vm.packages</code> in <code>.agents/paws.yaml</code> of the repositories this runner worked on in the last 30 days.</p>
+    ${rows ? `<ul role="list">${rows}</ul>` : '<p class="text-muted-foreground">No repository asks for packages.</p>'}
     ${errors}`;
 }
 
@@ -1514,8 +1504,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const packages =
-    manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages, view.busy) : "";
+  const packages = manages && !revoked && view.packages ? runnerPackagesMarkup(view.packages) : "";
   const card = `<section class="flex min-w-0 flex-col gap-4" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, accountOwner)}${
     revoked
       ? ""
@@ -1544,7 +1533,7 @@ export function runnerDetailMarkup(
     skills && runtimes
       ? `<div class="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2">${skills}${runtimes}</div>`
       : skills + runtimes
-  }${packages ? block("packages", "System packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
+  }${packages ? block("packages", "Packages", "", packages) : ""}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""
@@ -1594,7 +1583,6 @@ export function createRunners() {
   let latestRunnerVersion: string | null = null;
   let minimumRunnerVersion: string | null = null;
   let agentCatalog: AgentCatalogEntry[] = [];
-  let accounts: AccountSummary[] | undefined;
   let policies = new Map<string, HostPolicy>();
   let session: Session | null = null;
   let packageListing: RunnerPackageListing | null = null;
@@ -1789,7 +1777,7 @@ export function createRunners() {
               return null;
             })
           : null;
-      const [identity, activity, hosts, accountListing, hostListing, limits] = await Promise.all([
+      const [identity, activity, hosts, hostListing, limits] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
@@ -1807,10 +1795,6 @@ export function createRunners() {
               ),
             ),
         ),
-        api<{ accounts: AccountSummary[] }>("/api/runners/agent-accounts").catch((caught) => {
-          journalCaught(caught, "runners.load.accounts", null);
-          return undefined;
-        }),
         api<{ hosts?: VmHost[]; grant?: { limit: number } | null }>("/api/vm-hosts").catch(
           (caught) => {
             journalCaught(caught, "runners.load.hosts", null);
@@ -1824,7 +1808,6 @@ export function createRunners() {
       ]);
       const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
-      accounts = accountListing?.accounts;
       if (hostListing?.hosts) vmHosts = hostListing.hosts;
       const providers =
         identity.role === "admin" &&
@@ -1982,9 +1965,10 @@ export function createRunners() {
     const empty = addsHosts()
       ? `<section class="flex min-w-0 flex-col items-start gap-3 rounded-base border border-dashed border-border p-6" aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">A runner is a Linux machine that runs the coding agents. Paws starts no work until one is enrolled and an agent is signed in on it.</p><ol class="m-0 list-decimal pl-5 text-sm [&>li]:py-0.5"><li>Select <b>Add a runner</b> and copy the command.</li><li>Run it on the Linux machine. The runner appears here within a minute.</li><li>Open it and sign in to a coding agent, such as Claude or Codex.</li></ol><div class="settings-actions">${add}</div></section>`
       : "";
+    const vms = deletableVms();
     const vmSection =
       session !== null
-        ? deletableVms()
+        ? vms
             .map((vm) =>
               memberVmMarkup(vm, {
                 busy,
@@ -1994,7 +1978,17 @@ export function createRunners() {
             )
             .join("")
         : "";
-    const rows = { now, serverVersion, latestRunnerVersion, minimumRunnerVersion, accounts };
+    const memberVms = new Map<string, MemberVm>();
+    for (const vm of vms) {
+      if (vm.runnerId !== null) memberVms.set(vm.runnerId, vm);
+    }
+    const rows = {
+      now,
+      serverVersion,
+      latestRunnerVersion,
+      minimumRunnerVersion,
+      memberVms,
+    };
     const hostIds = new Set(vmHosts.map((host) => host.id));
     const own = runners.filter(
       (runner) => runner.ownerUserId === session?.userId && !hostIds.has(runner.id),
@@ -2003,11 +1997,15 @@ export function createRunners() {
       (runner) => runner.ownerUserId !== session?.userId && !hostIds.has(runner.id),
     );
     const yours = `<section class="flex min-w-0 flex-col gap-3" aria-labelledby="your-runners-heading" data-runners-section="yours"><h2 id="your-runners-heading">Your runners</h2><p class="muted">Only you use these, with your own agent accounts. An admin adds them.</p>${own.length ? runnerTilesMarkup(own, rows) + runnerTableMarkup(own, rows) : "<p data-runners-empty>You have no runner of your own. Your issues run in issue VMs.</p>"}</section>`;
+    const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
+      const runner = runners.find((entry) => entry.id === runnerId);
+      return runner ? tagsMarkup(runnerAgentTags(runner)) : "";
+    });
     const sections = !loaded
       ? ""
       : !listed && !vmHosts.length && empty
-        ? issueVmsMarkup(issueVms, issueVmsNeedSetup, now)
-        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${issueVmsMarkup(issueVms, issueVmsNeedSetup, now)}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
+        ? issueVmRows
+        : `${yours}${vmHostsMarkup(vmHosts, { manages: manages(), busy, allowance })}${issueVmRows}${manages() ? membersRunnersMarkup(others, rows) : ""}`;
     return `<div class="between"><h1>Runners</h1>${actions}</div><p class="sub">The Linux runners that execute work delegated in Linear.${listed ? " Select a runner for its details and execution history." : ""}</p>${adding || showingAgents ? "" : alert + status}${vmSection}${sections}${manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : ""}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${showingAgents && agentCatalog.length ? agentCatalogMarkup(agentCatalog, runners, now, { manages: manages(), busy, behind, notice: alert + status }) : ""}${dialog}${deleteDialog()}`;
   }
   function detailView(id: string, now: number, notices: string): string {
@@ -2093,53 +2091,6 @@ export function createRunners() {
     pendingFocus = key;
   }
   function bind() {
-    const packageForm = root!.querySelector<HTMLFormElement>("form[data-runner-packages]");
-    const packageInput = packageForm?.querySelector<HTMLInputElement>("input");
-    const listing = packageListing;
-    if (packageForm && packageInput && listing?.runnerId === selected && "packages" in listing) {
-      const save = (packages: string[], clearInput: boolean) => {
-        if (packages.length > MAX_RUNNER_PACKAGES) return;
-        void change(async () => {
-          packageListing = await api<RunnerPackages>(
-            runnerPackagesPath(listing.runnerId),
-            { packages },
-            undefined,
-            "PUT",
-          );
-          if (selected !== listing.runnerId) return;
-          const input = root!.querySelector<HTMLInputElement>("form[data-runner-packages] input");
-          if (input) {
-            if (clearInput) input.value = "";
-            refocus(input.id);
-          }
-          feedback = "System packages saved.";
-        });
-      };
-      packageInput.addEventListener("input", () => packageInput.setCustomValidity(""));
-      packageForm.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const name = packageInput.value.trim();
-        const message = !RUNNER_PACKAGE_NAME.test(name)
-          ? "Use 1–100 lowercase letters, digits, +, . or -. Start with a letter or digit."
-          : listing.packages.includes(name)
-            ? "This package is already on the list."
-            : "";
-        packageInput.setCustomValidity(message);
-        if (packageInput.reportValidity()) save([...listing.packages, name], true);
-      });
-      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-request]"))
-        button.addEventListener("click", () => {
-          const name = button.dataset.packageRequest!;
-          if (RUNNER_PACKAGE_NAME.test(name)) save([...listing.packages, name], false);
-        });
-      for (const button of root!.querySelectorAll<HTMLButtonElement>("[data-package-remove]"))
-        button.addEventListener("click", () => {
-          save(
-            listing.packages.filter((name) => name !== button.dataset.packageRemove),
-            false,
-          );
-        });
-    }
     const updatesForm = root!.querySelector<HTMLFormElement>("[data-agent-updates]");
     updatesForm?.addEventListener("change", () => {
       if (!agentUpdates || busy) return;

@@ -1,4 +1,10 @@
-import { openedView, fullStatusFixture, pageData, type FullStatus } from "../../test/fixtures";
+import {
+  openedView,
+  fullStatusFixture,
+  mergeQueueOf,
+  pageData,
+  type FullStatus,
+} from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import {
   issueFilterFromSearch,
@@ -372,7 +378,8 @@ describe("status views", () => {
     snapshot.items = [];
     snapshot.questions = [];
     const first = model({ snapshot });
-    first.overview!.setup = { github: true, runner: false, agent: false, delegated: false };
+    const setup = { role: "admin", issueVms: false } as const;
+    first.setup = { ...setup, github: true, ownRunner: false, agent: false, delegated: false };
     const html = render(first).content;
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
@@ -383,7 +390,7 @@ describe("status views", () => {
       "Questions, the merge queue and findings fill as work moves through Paws.",
     );
     const done = model({ snapshot });
-    done.overview!.setup = { github: true, runner: true, agent: true, delegated: true };
+    done.setup = { ...first.setup, issueVms: true, agent: true, delegated: true };
     expect(render(done).content).not.toContain("data-setup-checklist");
   });
 
@@ -464,7 +471,7 @@ describe("status views", () => {
           state: /data-issue-state="([^"]+)"/.exec(row[0])?.[1],
           project: /data-issue-project="([^"]+)"/.exec(row[0])?.[1],
         },
-        { state: "all", project: NO_PROJECT_FILTER },
+        { state: "all", owner: "all", project: NO_PROJECT_FILTER },
       ),
     );
     expect(filtered.map((row) => row[1]).sort()).toEqual(
@@ -475,6 +482,41 @@ describe("status views", () => {
     );
     expect(filtered.length).toBeGreaterThan(0);
     expect(filtered.length).toBeLessThan(rows.length);
+  });
+
+  test("CI waits have their own issue group and split the overview merge tally", () => {
+    const snapshot = fullStatusFixture();
+    const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
+    waiting.mergePhase = "ci";
+    snapshot.items.push({ ...waiting, id: "ENG-110", mergePhase: "queued" });
+    snapshot.items.push({ ...waiting, id: "ENG-111", state: "verifying" });
+    snapshot.mergeQueue.find((entry) => entry.itemId === waiting.id)!.ciWait = {
+      head: null,
+      startedAt: new Date(Date.parse(snapshot.generatedAt) - 9 * 60_000).toISOString(),
+      checks: [],
+      passed: 4,
+      total: 7,
+    };
+
+    const route = { view: "issues", id: null } as const;
+    const issues = render({
+      ...model({ snapshot, route }),
+      mergeQueue: mergeQueueOf(snapshot),
+    }).content;
+    expect(issues.indexOf('data-issue-group="closeout"')).toBeLessThan(
+      issues.indexOf('data-issue-group="ci"'),
+    );
+    expect(issues.indexOf('data-issue-group="ci"')).toBeLessThan(
+      issues.indexOf('data-issue-group="merge"'),
+    );
+    expect(issueRow(issues, "ENG-101")).toContain("issue-ci-status");
+    expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
+    expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
+    const overview = render(model({ snapshot })).content;
+    expect(overview).toContain(
+      '<b>1</b> waiting for CI · <b data-overview-count="merge">1</b> waiting to merge',
+    );
+    expect(overviewRow(overview, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks");
   });
 
   test("the Issues search matches id, title, state and project on top of the filters", () => {
@@ -495,7 +537,7 @@ describe("status views", () => {
     }));
     const shown = (query: string, state: "all" | "active" | "needs" | "done" = "all") =>
       rows
-        .filter((row) => issueRowMatches(row, { state, project: "", query }))
+        .filter((row) => issueRowMatches(row, { state, owner: "all", project: "", query }))
         .map((row) => row.id);
     const first = snapshot.items[0]!;
     expect(shown(first.id.toLowerCase())).toContain(first.id);
@@ -515,27 +557,67 @@ describe("status views", () => {
       expect(rows.find((row) => row.id === id)!.state).toBe("active");
   });
 
-  test("the Issues filter reads and writes state, project and q in the query string", () => {
+  test("Mine matches the viewer's issues together with the other filters", () => {
+    const row = { ownerId: "ada", state: "needs", project: "p1", agent: "Claude", text: "PAS-7" };
+    const other = { ...row, ownerId: "ben" };
+    const unowned = { ...row, ownerId: undefined };
+    const everyone = issueFilterFromSearch("");
+    const mine = issueFilterFromSearch("?owner=mine");
+    const combined = issueFilterFromSearch(
+      "?owner=mine&state=needs&project=p1&agent=Claude&q=pas-7",
+    );
+    expect([row, other, unowned].filter((item) => issueRowMatches(item, everyone, "ada"))).toEqual([
+      row,
+      other,
+      unowned,
+    ]);
+    expect([row, other, unowned].filter((item) => issueRowMatches(item, mine, "ada"))).toEqual([
+      row,
+    ]);
+    expect(issueRowMatches(unowned, mine)).toBe(false);
+    expect(issueRowMatches(row, combined, "ada")).toBe(true);
+    for (const change of [
+      { state: "done" },
+      { project: "p2" },
+      { agent: "Codex" },
+      { text: "PAS-8" },
+    ])
+      expect(issueRowMatches({ ...row, ...change }, combined, "ada")).toBe(false);
+  });
+
+  test("the Issues filter reads and writes state, owner, project, agent and q in the query string", () => {
+    expect(issueFilterFromSearch("?owner=mine").owner).toBe("mine");
+    expect(issueFilterFromSearch("?owner=all", "mine").owner).toBe("all");
+    expect(issueFilterFromSearch("", "mine").owner).toBe("mine");
+    expect(issueFilterSearch("", issueFilterFromSearch("?owner=mine"))).toBe("?owner=mine");
+    expect(issueFilterSearch("?owner=mine", issueFilterFromSearch(""))).toBe("");
     expect(issueFilterFromSearch("?q=PAS-7")).toEqual({
       state: "all",
+      owner: "all",
       project: "",
       agent: "",
       query: "PAS-7",
     });
     expect(issueFilterFromSearch("?state=needs&project=p1&agent=Claude&q=a%20b")).toEqual({
       state: "needs",
+      owner: "all",
       project: "p1",
       agent: "Claude",
       query: "a b",
     });
     expect(issueFilterFromSearch("?state=bogus").state).toBe("all");
-    expect(issueFilterSearch("", { state: "all", project: "", query: "PAS-7" })).toBe("?q=PAS-7");
-    expect(issueFilterSearch("?q=PAS-7&x=1", { state: "all", project: "", query: "" })).toBe(
-      "?x=1",
-    );
-    expect(issueFilterSearch("?q=x", { state: "all", project: "", query: "" })).toBe("");
+    const defaults = issueFilterFromSearch("");
+    expect(issueFilterSearch("", { ...defaults, query: "PAS-7" })).toBe("?q=PAS-7");
+    expect(issueFilterSearch("?q=PAS-7&x=1", defaults)).toBe("?x=1");
+    expect(issueFilterSearch("?q=x", defaults)).toBe("");
     expect(
-      issueFilterSearch("", { state: "done", project: "none", agent: "Codex", query: "a" }),
+      issueFilterSearch("", {
+        ...defaults,
+        state: "done",
+        project: "none",
+        agent: "Codex",
+        query: "a",
+      }),
     ).toBe("?state=done&project=none&agent=Codex&q=a");
   });
 

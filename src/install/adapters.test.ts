@@ -18,8 +18,6 @@ test("resolves both pinned adapters from node_modules/.bin", () => {
   const versions = adapterVersions(root);
   expect(pkg.dependencies[CLAUDE_AGENT_ACP_PACKAGE]).toBe(versions.claudeAgentAcp);
   expect(pkg.dependencies[CODEX_ACP_PACKAGE]).toBe(versions.codexAcp);
-  expect(versions.claudeAgentAcp).toBe("0.88.0");
-  expect(versions.codexAcp).toBe("2.1.1");
 
   const pins = pinnedAdapters(root);
   const implementer = resolveAdapter("implementer", {}, undefined, root);

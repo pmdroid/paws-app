@@ -31,7 +31,7 @@ sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get -y -o Dpkg::Options::=--force-confold full-upgrade
-apt-get -y --no-install-recommends install $APT_PACKAGES
+apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --no-install-recommends install $APT_PACKAGES
 
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
@@ -39,7 +39,18 @@ trap 'rm -rf "$workdir"' EXIT
 deb="$workdir/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb"
 fetch "$deb" "https://github.com/pmdroid/paws-app/releases/download/v$PAWS_RUNNER_VERSION/paws-runner_${PAWS_RUNNER_VERSION}_$arch.deb" "$runner_sha256"
 chmod 0644 "$deb"
-PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y install "$deb"
+install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/issue-vm
+[ -f /etc/paws-runner/issue-vm ] || die "The issue VM marker is missing"
+PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install "$deb"
+
+homes=/var/lib/paws-agent/.paws-accounts
+uid=$(id -u paws-runner)
+gid=$(id -g paws-agent)
+mkdir -p "$homes"
+entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=$uid,gid=$gid 0 0"
+if ! grep -Fxq -- "$entry" /etc/fstab; then
+  printf '%s\n' "$entry" >> /etc/fstab
+fi
 
 fetch "$workdir/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch" "$kind_sha256"
 install -m 0755 "$workdir/kind" /usr/local/bin/kind

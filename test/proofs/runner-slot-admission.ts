@@ -9,11 +9,12 @@ import {
   openRunnerWorkCommandSteps,
   listItemHolds,
   listRunnerOverview,
+  markRunSteps,
   recordRunnerRepositories,
   schedulerRunnerSlots,
 } from "../../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
-import { JOB_KIND } from "../../src/core";
+import { JOB_KIND, RunnerCapacityWait } from "../../src/core";
 import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
 import { recordPlacementRace } from "../../src/scheduler";
 import { createRunnerWork } from "../../src/runner-work";
@@ -31,7 +32,7 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "Two agent turns fit on a two-slot runner alongside checks. A third waits until another runner allows the repository.",
+    "One agent turn and one check fill a two-slot runner. Queued work can start when another runner allows the repository.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -98,17 +99,18 @@ export default {
           rulecheckMode: "enforce",
         }),
       );
+      return runId;
     };
-    await checks("checks");
+    const checkRunId = await checks("checks");
     const admitted = await pass();
-    proof.expect("only two items are admitted", admitted.length === 2, admitted);
+    proof.expect("the check leaves room for one item", Bun.deepEquals(admitted, ["a"]), admitted);
     proof.expect(
       "each admitted item reserves only the runner that accepts it",
-      (await schedulerRunnerSlots(db, NOW)).length === 2 &&
+      (await schedulerRunnerSlots(db, NOW)).length === 1 &&
         (await schedulerRunnerSlots(db, NOW)).every((slot) => slot.runnerId === agentbox),
     );
     const claims = [];
-    for (let i = 0; i < 2; i++)
+    for (let i = 0; i < admitted.length; i++)
       claims.push(
         await claimNextJob(db, {
           workerId: `proof-${i}`,
@@ -191,6 +193,13 @@ export default {
       (await getWorkItem(db, "a"))?.state === "running" &&
         (await db.run((q) => openRunnerWorkCommandSteps(q, run.id)))?.runnerId === agentbox,
     );
+    const wait = await checks("more-checks").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    proof.expect("a second check needs a free slot", wait instanceof RunnerCapacityWait);
+    await work.finish(checkRunId, 1);
+    await db.run((q) => markRunSteps(q, checkRunId, "ended", NOW));
     const second = await verifyingRun("b");
     const account = chosen?.account?.named
       ? { accountId: chosen.account.accountId, bindingId: chosen.account.bindingId }
@@ -205,7 +214,6 @@ export default {
         ...(account ? { account } : {}),
       }),
     );
-    await checks("more-checks");
     const runners = await listRunnerOverview(db, workspace.id, NOW);
     const slots = runners.find((r) => r.id === agentbox)?.slots;
     proof.expect("dashboard shows two busy slots", slots?.used === 2 && slots.total === 2);

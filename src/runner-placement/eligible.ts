@@ -10,12 +10,14 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
+  ownerHasSignedInAgentAccountSteps,
   runnerFilesystemsSteps,
   runnerHostVersionSteps,
   runnerIsVmHostSteps,
   runnerNameSteps,
   runnerRepositoryRefusalSteps,
   runnerUpgradingToSteps,
+  RUNNER_ONLINE_MS,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
@@ -33,11 +35,10 @@ import type {
   EligibleRunnerReason,
   EligibleRunnersInput,
   RepositoryRefusal,
-  RunnerSetupNeed,
 } from "./index";
+import type { RunnerSetupNeed } from "../core";
 
-/** A runner that has not sent a heartbeat for this long is offline. */
-export const RUNNER_ONLINE_MS = 60_000;
+export { RUNNER_ONLINE_MS };
 
 export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<EligibleRunner[]> {
   const at = input.now ?? Date.now();
@@ -51,13 +52,21 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     let upgradingTo: string | null = null;
     let diskFull: string | undefined;
-    const reason = yield* reasonSteps();
+    const checkedPause =
+      status === "paused" &&
+      input.checkPaused &&
+      runner.isolation === "none" &&
+      runner.ownerId === input.ownerUserId;
+    const checkedReason = yield* reasonSteps();
+    const readyWhenResumed = checkedPause && checkedReason === "own";
+    const reason = readyWhenResumed ? "paused" : checkedReason;
     runners.push({
       ...runner,
       eligible: reason === "own" || reason === "issue-vm",
       reason,
       ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
+      ...(readyWhenResumed ? { readyWhenResumed: true } : {}),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
@@ -69,7 +78,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (!isWorkspaceAdmin(member.role) && !member.teamIds.includes(input.teamId))
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
-      if (status !== "active") return "paused";
+      if (status !== "active" && !checkedPause) return "paused";
       upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
       if (upgradingTo !== null) return "upgrading";
       if (input.purpose !== "prepare") {
@@ -80,9 +89,10 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
-        if (input.agent !== undefined) {
+        if (input.agent !== undefined && !checkedPause) {
           let expired = false;
           let healthy = false;
+          let signInsOnDisk = false;
           for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
             if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
@@ -95,7 +105,9 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
             )
               healthy = true;
             else if (readiness.reason === "auth-required") expired = true;
+            else if (readiness.reason === "sign-ins-on-disk") signInsOnDisk = true;
           }
+          if (!healthy && signInsOnDisk) return "sign-ins-on-disk";
           if (!healthy) return expired ? "auth-expired" : "agent-not-signed-in";
         }
       }
@@ -114,6 +126,8 @@ export function eligibleReasonText({
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
+  if (reason === "sign-ins-on-disk")
+    return "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs";
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
 }
 
@@ -142,9 +156,11 @@ function* runnerNameOrIdSteps(q: Q, runnerId: string) {
 export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
-  owner: { ownerUserId: string | null },
+  owner: { workspaceId: string; ownerUserId: string | null },
   agent: string,
 ): Steps<RunnerSetupNeed | null> {
+  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent)))
+    return { reason: "no-agent-account", agent };
   if (runners.some((runner) => runner.eligible)) return null;
   const signIn = runners.find(
     (runner) =>
@@ -204,7 +220,10 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
  */
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
-  return found === null ? null : found.runners.some((runner) => runner.eligible);
+  if (!found) return null;
+  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.scope, input.agent)))
+    return "no-agent-account" as const;
+  return found.runners.some((runner) => runner.eligible);
 }
 
 /**
@@ -268,8 +287,8 @@ const OUT_OF_SCOPE = new Set<EligibleRunnerReason>([
   "owner-not-in-team",
 ]);
 
-export function isInRunnerScope(reason: EligibleRunnerReason): boolean {
-  return !OUT_OF_SCOPE.has(reason);
+export function isInRunnerScope(reason?: EligibleRunnerReason): boolean {
+  return reason === undefined || !OUT_OF_SCOPE.has(reason);
 }
 
 function* itemRepositoryRunnersSteps(q: Q, input: { itemId: string; now?: number }) {

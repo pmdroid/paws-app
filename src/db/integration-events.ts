@@ -1,16 +1,12 @@
-import { desc, eq, lt } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { type Q, type Db, type Steps } from "./db";
 import type { githubDelivery } from "./schema-pg";
 
 export type IntegrationEvent = typeof githubDelivery.$inferSelect;
 
-const GITHUB_DELIVERY_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+type DeliveryReceipt = { deliveryId: string; event: string; payload?: string; body?: unknown };
 
-export function* recordGitHubDeliverySteps(
-  q: Q,
-  input: { deliveryId: string; event: string; payload?: string },
-  now = Date.now(),
-) {
+export function* recordGitHubDeliverySteps(q: Q, input: DeliveryReceipt, now = Date.now()) {
   const { githubDelivery } = q.t;
   const inserted = yield* q.all(
     q.orm
@@ -18,26 +14,38 @@ export function* recordGitHubDeliverySteps(
       .values({
         deliveryId: input.deliveryId,
         event: input.event,
-        ...deliveryPull(input.payload),
+        ...deliveryPull(input.payload, input.body),
         receivedAt: now,
       })
       .onConflictDoNothing({ target: githubDelivery.deliveryId })
       .returning({ deliveryId: githubDelivery.deliveryId }),
-  );
-  yield* q.exec(
-    q.orm
-      .delete(githubDelivery)
-      .where(lt(githubDelivery.receivedAt, now - GITHUB_DELIVERY_KEEP_MS)),
   );
   return inserted.length > 0;
 }
 
 export async function recordGitHubDelivery(
   store: Db,
-  input: { deliveryId: string; event: string; payload?: string },
+  input: DeliveryReceipt,
   now = Date.now(),
 ): Promise<boolean> {
   return store.run((q) => recordGitHubDeliverySteps(q, input, now));
+}
+
+export function* pruneGitHubDeliveriesSteps(q: Q, cutoff: number, limit: number): Steps<number> {
+  const { githubDelivery } = q.t;
+  const prunable = q.orm
+    .select({ deliveryId: githubDelivery.deliveryId })
+    .from(githubDelivery)
+    .where(lt(githubDelivery.receivedAt, cutoff))
+    .orderBy(asc(githubDelivery.receivedAt))
+    .limit(limit);
+  const deleted = yield* q.all(
+    q.orm
+      .delete(githubDelivery)
+      .where(inArray(githubDelivery.deliveryId, prunable))
+      .returning({ deliveryId: githubDelivery.deliveryId }),
+  );
+  return deleted.length;
 }
 
 export function* latestGitHubDeliverySteps(q: Q) {
@@ -69,9 +77,16 @@ export function* githubDeliveryRecordedSteps(q: Q, deliveryId: string) {
   return row !== undefined;
 }
 
-function deliveryPull(payload?: string): { repository: string | null; pullNumber: number | null } {
+function deliveryPull(
+  payload?: string,
+  parsed?: unknown,
+): { repository: string | null; pullNumber: number | null } {
   try {
-    const body = JSON.parse(payload ?? "null");
+    const body = (parsed !== undefined ? parsed : JSON.parse(payload ?? "null")) as {
+      repository?: { full_name?: unknown };
+      pull_request?: { number?: unknown };
+      issue?: { number?: unknown };
+    } | null;
     const repository = body?.repository?.full_name;
     const number = body?.pull_request?.number ?? body?.issue?.number;
     return {

@@ -9,6 +9,9 @@ import {
   commandInstance,
   completeMergedItemSteps,
   emitJobReady,
+  enqueueOutboxOnceSteps,
+  pendingSessionCreationSteps,
+  listOutboxSteps,
   getConfirmedRemoteMergeSteps,
   getItemPullRequestSteps,
   getWorkItemSteps,
@@ -31,6 +34,8 @@ import {
 } from "../db";
 import {
   parseLinearAdministration,
+  sessionCreatedAt,
+  utcTime,
   type AcceptedLinearEvent,
   type LinearAdministration,
   type LinearIssueClosed,
@@ -306,6 +311,38 @@ function* openIssueTasksSteps(
     );
 }
 
+export function* stoppedBeforeAcknowledgementSteps(
+  q: Q,
+  sessionId: string,
+  items: readonly { state: WorkItemState; currentRunId: string | null }[],
+  stoppedAt: number,
+): Steps<string | undefined> {
+  if (items.some((item) => item.state !== "queued" || item.currentRunId !== null)) return;
+  const event = yield* pendingSessionCreationSteps(q, sessionId);
+  const session = yield* getLinearSessionSteps(q, sessionId);
+  if (!event?.issue_id || session?.issueId !== event.issue_id) return;
+  const rows = yield* listOutboxSteps(q, sessionId);
+  if (
+    rows.some(
+      (row) => row.idempotencyKey === `ack:${event.dedupe_key}:thought` && row.status === "sent",
+    )
+  )
+    return;
+  const received = utcTime(sessionCreatedAt(event) ?? event.updated_at_ms);
+  yield* enqueueOutboxOnceSteps(q, {
+    target: "linear",
+    op: "linear.intake_stop_comment",
+    idempotencyKey: `intake:stopped-before-ack:${sessionId}`,
+    payload: {
+      id: crypto.randomUUID(),
+      issueId: event.issue_id,
+      body: `Paws received this delegation at ${received}, but Linear was slow and Paws's reply didn't arrive before the session was stopped at ${utcTime(stoppedAt)}. Nothing ran. Delegate to Paws again to start it.`,
+    },
+    now: stoppedAt,
+  });
+  return "stopped before Paws could acknowledge";
+}
+
 function* cancelSessionsSteps(
   q: Q,
   affected: ReadonlySet<string>,
@@ -316,7 +353,19 @@ function* cancelSessionsSteps(
     if ((yield* getLinearSessionSteps(q, id))?.stoppedAt == null)
       yield* advanceLinearSessionGenerationSteps(q, id, { stop: true, now: requestedAt });
   const commands: LinearCommand[] = [];
-  for (const item of yield* listWorkItemsSteps(q)) {
+  const items = yield* listWorkItemsSteps(q);
+  const reasons = new Map<string, string | undefined>();
+  for (const id of affected)
+    reasons.set(
+      id,
+      yield* stoppedBeforeAcknowledgementSteps(
+        q,
+        id,
+        items.filter((item) => item.sessionKey === id),
+        requestedAt,
+      ),
+    );
+  for (const item of items) {
     const sessionId = item.sessionKey;
     if (sessionId === null || !affected.has(sessionId) || isTerminalWorkItemState(item.state))
       continue;
@@ -331,7 +380,7 @@ function* cancelSessionsSteps(
       command,
       requestedAt,
       undefined,
-      {},
+      { cancelReason: reasons.get(sessionId) },
       context.self,
       context.notifications,
     );

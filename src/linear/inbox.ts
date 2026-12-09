@@ -5,7 +5,6 @@ import {
   inboxEventByDelivery,
   inboxEventByKey,
   commitInboxEvent,
-  incrementSyncCounter,
   markInboxEventFailed,
   markInboxEventHandled,
   newerDuplicatePrompt,
@@ -41,7 +40,7 @@ export type InboxStore = {
   commit(event: AcceptedLinearEvent): Promise<CommitResult>;
   markHandled(dedupeKey: string): Promise<void>;
   listUnhandled(): Promise<AcceptedLinearEvent[]>;
-  claimNext(claim: InboxClaim): Promise<QueuedLinearEvent | null>;
+  claimNext(claim: InboxClaim, acknowledgementOnly?: true): Promise<QueuedLinearEvent | null>;
   claim(dedupeKey: string, claim: InboxClaim): Promise<QueuedLinearEvent | null>;
   renew(dedupeKey: string, claim: InboxClaim): Promise<boolean>;
   release(dedupeKey: string, owner: string): Promise<void>;
@@ -52,7 +51,6 @@ export type InboxStore = {
   ): Promise<void>;
   getCursor(name: string): Promise<number | null>;
   setCursor(name: string, cursorMs: number): Promise<void>;
-  countCursor(name: string): Promise<number>;
   clearCursor(name: string): Promise<void>;
   get(dedupeKey: string): Promise<AcceptedLinearEvent | null>;
   newerDuplicatePrompt(dedupeKey: string): Promise<string | null>;
@@ -107,8 +105,8 @@ export function createInboxStore(db: Db): InboxStore {
     async listUnhandled() {
       return ((await unhandledInboxEvents(db)) as InboxRow[]).map(mapRow);
     },
-    async claimNext(claim) {
-      return queuedRow(await claimNextInboxEvent(db, claim));
+    async claimNext(claim, acknowledgementOnly) {
+      return queuedRow(await claimNextInboxEvent(db, claim, acknowledgementOnly));
     },
     async claim(dedupeKey, claim) {
       return queuedRow(await claimInboxEvent(db, dedupeKey, claim));
@@ -118,7 +116,6 @@ export function createInboxStore(db: Db): InboxStore {
     markFailed: (dedupeKey, failure) => markInboxEventFailed(db, dedupeKey, failure),
     getCursor: (name) => syncCursor(db, name),
     setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
-    countCursor: (name) => incrementSyncCounter(db, name),
     clearCursor: (name) => clearSyncCursor(db, name),
     newerDuplicatePrompt: (dedupeKey) => newerDuplicatePrompt(db, dedupeKey),
     duplicateOf: (dedupeKey) => queuedDuplicateOf(db, dedupeKey),

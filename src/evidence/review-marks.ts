@@ -80,7 +80,7 @@ export async function handleVisualReviewChanges(
       { status: 409 },
     );
   const files: { evidence: StoredEvidence; bytes: Uint8Array }[] = [];
-  for (const [key, value] of form.entries()) {
+  for (const [key, value] of form.entries() as Iterable<[string, Bun.FormDataEntryValue]>) {
     if (!key.startsWith("mark:")) continue;
     const evidenceId = key.slice("mark:".length);
     const evidence = await getEvidence(store, evidenceId);

@@ -130,6 +130,33 @@ describe("Linear rich activities", () => {
     });
   });
 
+  test("rejects select options outside Linear's limits before sending", async () => {
+    const fake = createFakeTracker();
+    const { tracker, calls } = recordingClient();
+    const valid = { label: "a".repeat(80), value: "b".repeat(80) };
+    for (const [options, error] of [
+      [[], "1 to 8 options"],
+      [Array.from({ length: 9 }, () => valid), "1 to 8 options"],
+      [[{ ...valid, label: valid.label + "a" }], "at most 80 characters"],
+      [[{ ...valid, value: valid.value + "b" }], "at most 80 characters"],
+    ] as const) {
+      const question = { sessionId: "session", body: "Choose", options };
+      await expect(fake.askQuestion(question)).rejects.toThrow(error);
+      await expect(tracker.askQuestion(question)).rejects.toThrow(error);
+    }
+    expect(fake.elicitationInputs).toEqual([]);
+    expect(calls).toEqual([]);
+    const options = Array.from({ length: 8 }, (_, index) => ({
+      ...valid,
+      value: String(index) + valid.value.slice(1),
+    }));
+    await fake.askQuestion({ sessionId: "session", body: "Choose", options });
+    expect(fake.elicitationInputs[0]).toMatchObject({
+      signal: "select",
+      signalMetadata: { options },
+    });
+  });
+
   test("rejects invalid activity and signal combinations before calling Linear", async () => {
     const { tracker, calls } = recordingClient();
     for (const kind of ["elicitation", "response", "error"] as const) {

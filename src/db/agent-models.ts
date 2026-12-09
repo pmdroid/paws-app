@@ -31,7 +31,12 @@ export function* recentAgentModelsSteps(q: Q, workspaceId: string, since: number
   );
 }
 
-export function* agentModelSourcesSteps(q: Q, at: number, principal?: CatalogPrincipal) {
+export function* agentModelSourcesSteps(
+  q: Q,
+  at: number,
+  principal?: CatalogPrincipal,
+  runnerId?: string,
+) {
   const { runner: r, runnerAgentPolicy: p, workspaceMember: owner } = q.t;
   return yield* q.all(
     q.orm
@@ -46,6 +51,7 @@ export function* agentModelSourcesSteps(q: Q, at: number, principal?: CatalogPri
       .innerJoin(owner, and(eq(owner.workspaceId, r.workspaceId), eq(owner.userId, r.ownerUserId)))
       .where(
         and(
+          runnerId === undefined ? undefined : eq(r.id, runnerId),
           principal && eq(r.workspaceId, principal.workspaceId),
           principal && eq(r.ownerUserId, principal.userId),
           ne(r.status, "revoked"),
@@ -53,6 +59,25 @@ export function* agentModelSourcesSteps(q: Q, at: number, principal?: CatalogPri
           boundAgentAccountWhere(q, r.id, p.agent),
           lte(p.cooldownUntil, at),
           workspaceMemberUsableWhere(owner),
+        ),
+      ),
+  );
+}
+
+export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
+  const { issueVm: vm, workItem: item, run } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ runnerId: vm.runnerId, spec: vm.spec, runAgent: run.agent })
+      .from(vm)
+      .innerJoin(item, eq(item.id, vm.itemId))
+      .leftJoin(run, eq(run.id, item.currentRunId))
+      .where(
+        and(
+          runnerId === undefined ? undefined : eq(vm.runnerId, runnerId),
+          inArray(vm.state, ["creating", "awake"]),
+          inArray(item.state, ["queued", "running"]),
+          eq(item.cancelRequested, 0),
         ),
       ),
   );
@@ -225,14 +250,22 @@ export function* pruneFinishedAgentModelProbesSteps(
 
 export function* dropCatalogModelSteps(
   q: Q,
-  entry: { runnerId: string; agent: string; model: string },
+  entry: { runnerId: string; agent: string; model: string; startedAt: number },
 ) {
   const { agentModelCatalog: m } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ userId: m.userId, resultJson: jsonText(m.resultJson) })
       .from(m)
-      .where(and(eq(m.runnerId, entry.runnerId), eq(m.agent, entry.agent), eq(m.model, ""))),
+      .where(
+        and(
+          eq(m.runnerId, entry.runnerId),
+          eq(m.agent, entry.agent),
+          eq(m.model, ""),
+          lte(m.updatedAt, entry.startedAt),
+        ),
+      )
+      .for("update"),
   );
   for (const row of rows) {
     const result = JSON.parse(row.resultJson) as { models?: { id: string }[] };

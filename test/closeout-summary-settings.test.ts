@@ -2,8 +2,17 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import type { Db } from "../src/db";
+import { join } from "node:path";
+import {
+  CLOSEOUT_POLICY_REFRESH,
+  JobLoop,
+  OutboxDispatcher,
+  getWorkItemSteps,
+  insertQueuedItem,
+  saveCloseoutPolicySummarySteps,
+  type Db,
+} from "../src/db";
+import { Orchestrator, refreshCloseoutPolicySummary } from "../src/loop";
 import { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "../src/settings";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -33,19 +42,18 @@ function git(dir: string, ...args: string[]): string {
   return result.stdout.trim();
 }
 
-function mirror(name: string, policy: string): string {
-  const work = mkdtempSync(join(tmpdir(), "paws-summary-work-"));
-  git(work, "init", "-q", "-b", "main");
-  mkdirSync(join(work, ".agents"));
-  writeFileSync(join(work, ".agents", "closeout.yaml"), policy);
-  git(work, "add", ".");
-  git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "policy");
-  const path = join(home, "repos", `${name}.git`);
-  mkdirSync(dirname(path), { recursive: true });
-  git(home, "clone", "-q", "--bare", work, path);
-  git(path, "update-ref", "refs/remotes/origin/main", "refs/heads/main");
-  rmSync(work, { recursive: true, force: true });
-  return git(path, "rev-parse", "refs/remotes/origin/main");
+function source(name: string, policy: string) {
+  const path = join(home, name);
+  git(home, "init", "-q", "-b", "main", path);
+  mkdirSync(join(path, ".agents"));
+  return { path, commit: changePolicy(path, policy) };
+}
+
+function changePolicy(path: string, policy: string) {
+  writeFileSync(join(path, ".agents", "closeout.yaml"), policy);
+  git(path, "add", ".");
+  git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "policy");
+  return git(path, "rev-parse", "HEAD");
 }
 
 beforeEach(async () => {
@@ -76,16 +84,58 @@ function call(role?: string, now = 1000) {
   return handleCloseoutSummaryRequest(new Request(`http://127.0.0.1${CLOSEOUT_SUMMARY_PATH}`), {
     store: db,
     workspaceId: "ws",
-    pawsHome: home,
     now: () => now,
     ...(role ? { role } : {}),
   }) as Promise<Response>;
 }
 
-test("lists each repository's rerun and command checks from its mirror", async () => {
-  const api = mirror("acme/api", WITH_RERUN);
-  const web = mirror("acme/web", PLAIN);
-  const bad = mirror("acme/bad", 'specVersion: "0.1"\nitems: nope\n');
+test("work-time policy reads persist their commit and summaries survive losing the mirrors", async () => {
+  const api = source("api", WITH_RERUN);
+  const bad = source("bad", 'specVersion: "0.1"\nitems: nope\n');
+  const web = source("web", PLAIN);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.linearSession).values({
+      sessionId: "session",
+      organizationId: "org",
+      createdAt: 0,
+    }),
+  );
+  await insertQueuedItem(db, { id: "item", sessionKey: "session", title: "Policy read", now: 0 });
+  const item = await db.run((q) => getWorkItemSteps(q, "item"));
+  let now = 1000;
+  const orchestrator = new Orchestrator({
+    store: db,
+    jobs: new JobLoop(db, { now: () => now, mono: () => now }),
+    outbox: new OutboxDispatcher(db, { now: () => now, mono: () => now }),
+    pawsRoot: home,
+    clock: { now: () => now, mono: () => now },
+  });
+  const binding = { owner: "acme", repo: "api", remoteUrl: api.path };
+  await orchestrator["readRepositoryMainPolicy"](binding, item!);
+  const newest = changePolicy(api.path, WITH_RERUN.replace('ci: "lint"', 'ci: "lint*"'));
+  now++;
+  await orchestrator["readRepositoryMainPolicy"](binding, item!);
+  await db.run((q) =>
+    saveCloseoutPolicySummarySteps(q, {
+      workspaceId: "ws",
+      repository: "acme/api",
+      commit: api.commit,
+      readAt: 1000,
+      summary: { ok: false, commit: api.commit, message: "older observation" },
+    }),
+  );
+  git(api.path, "reset", "--hard", api.commit);
+  now++;
+  await orchestrator["readRepositoryMainPolicy"](binding, item!);
+  await orchestrator["readRepositoryMainPolicy"](
+    { ...binding, repo: "bad", remoteUrl: bad.path },
+    item!,
+  );
+  await orchestrator["readRepositoryMainPolicy"](
+    { ...binding, repo: "web", remoteUrl: web.path },
+    item!,
+  );
+  rmSync(join(home, "repos"), { recursive: true });
   const response = await call("admin");
   expect(response.status).toBe(200);
   const { repositories } = (await response.json()) as { repositories: Record<string, unknown>[] };
@@ -97,11 +147,11 @@ test("lists each repository's rerun and command checks from its mirror", async (
   ]);
   expect(repositories[0]).toEqual({
     repository: "acme/api",
-    commit: api,
-    readAt: 1000,
+    commit: newest,
+    readAt: now,
     rerun: { conflict: { run: ["lint"], reviews: false }, ci: { run: "failed" } },
     checks: [
-      { id: "lint", ci: "lint" },
+      { id: "lint", ci: "lint*" },
       {
         id: "test",
         select: {
@@ -113,7 +163,11 @@ test("lists each repository's rerun and command checks from its mirror", async (
       },
     ],
   });
-  expect(repositories[1]).toMatchObject({ repository: "acme/bad", commit: bad, readAt: 1000 });
+  expect(repositories[1]).toMatchObject({
+    repository: "acme/bad",
+    commit: bad.commit,
+    readAt: now,
+  });
   expect(repositories[1]!.error).toContain("/items");
   expect(repositories[2]).toEqual({
     repository: "acme/new",
@@ -122,19 +176,61 @@ test("lists each repository's rerun and command checks from its mirror", async (
   });
   expect(repositories[3]).toEqual({
     repository: "acme/web",
-    commit: web,
-    readAt: 1000,
+    commit: web.commit,
+    readAt: now,
     rerun: null,
     checks: [{ id: "test", since: ["bun", "test", "{since}"] }],
   });
-  const cached = (await (await call("admin", 2000)).json()) as {
-    repositories: { readAt: number }[];
+  await call("admin", 2000);
+  const queued = await db.run((q) => q.all(q.orm.select().from(q.t.job)));
+  expect(queued.map((job) => job.queue)).toEqual([CLOSEOUT_POLICY_REFRESH]);
+});
+
+test("refreshes the stalest repository per run and skips fresh rows", async () => {
+  const now = 24 * 60 * 60_000;
+  const names = ["api", "bad", "new", "web"];
+  const paths = new Map(
+    names.filter((repo) => repo !== "bad").map((repo) => [repo, source(repo, PLAIN).path]),
+  );
+  for (const [repo, readAt] of [
+    ["api", 2],
+    ["bad", 1],
+    ["web", now],
+  ] as const)
+    await db.run((q) =>
+      saveCloseoutPolicySummarySteps(q, {
+        workspaceId: "ws",
+        repository: `acme/${repo}`,
+        readAt,
+        summary: { ok: false, message: "seeded" },
+      }),
+    );
+  const seen: string[] = [];
+  const refresh = () =>
+    refreshCloseoutPolicySummary({
+      store: db,
+      pawsRoot: home,
+      now,
+      signal: new AbortController().signal,
+      repositoryToken: async () => {
+        throw new Error("Only local Git is expected");
+      },
+      resolveRepository(name) {
+        seen.push(name);
+        const [owner, repo] = name.split("/") as [string, string];
+        return { owner, repo, remoteUrl: paths.get(repo) ?? join(home, "missing") };
+      },
+    });
+  expect(await refresh()).toBe(true);
+  expect(await refresh()).toBe(true);
+  expect(await refresh()).toBe(true);
+  expect(await refresh()).toBe(false);
+  expect(seen).toEqual(["acme/new", "acme/bad", "acme/api"]);
+  const { repositories } = (await (await call("admin", now)).json()) as {
+    repositories: Record<string, unknown>[];
   };
-  expect(cached.repositories[0]!.readAt).toBe(1000);
-  const later = (await (await call("admin", 1000 + 5 * 60_000)).json()) as {
-    repositories: { readAt: number }[];
-  };
-  expect(later.repositories[0]!.readAt).toBe(1000 + 5 * 60_000);
+  expect(repositories[1]!.error).toContain("could not refresh");
+  expect(repositories[0]!.checks).toHaveLength(1);
 });
 
 test("non-admins get 403", async () => {

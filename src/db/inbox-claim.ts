@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -50,8 +51,8 @@ function claimed(
   };
 }
 
-export function* claimNextInboxEventSteps(q: Q, claim: Claim) {
-  const { inboxEvent } = q.t;
+export function* claimNextInboxEventSteps(q: Q, claim: Claim, acknowledgementOnly?: true) {
+  const { inboxEvent, outbox } = q.t;
   const candidate = alias(inboxEvent, "candidate");
   const earlier = alias(inboxEvent, "earlier");
   const lane = (table: InboxColumns) => sql`COALESCE(${table.sessionId}, ${table.issueId})`;
@@ -63,6 +64,26 @@ export function* claimNextInboxEventSteps(q: Q, claim: Claim) {
         queued(candidate),
         free(candidate, claim.now),
         or(isNull(candidate.nextAttemptAt), lte(candidate.nextAttemptAt, claim.now)),
+        acknowledgementOnly
+          ? and(
+              eq(candidate.action, "created"),
+              isNotNull(candidate.sessionId),
+              notExists(
+                q.orm
+                  .select({ id: outbox.id })
+                  .from(outbox)
+                  .where(
+                    and(
+                      eq(
+                        outbox.idempotencyKey,
+                        sql`'ack:' || ${candidate.dedupeKey} || ':thought'`,
+                      ),
+                      eq(outbox.status, "sent"),
+                    ),
+                  ),
+              ),
+            )
+          : undefined,
         notExists(
           q.orm
             .select({ one: sql`1` })
@@ -100,8 +121,9 @@ export function* claimNextInboxEventSteps(q: Q, claim: Claim) {
 export async function claimNextInboxEvent(
   store: Db,
   claim: Claim,
+  acknowledgementOnly?: true,
 ): Promise<ClaimedInboxRow | null> {
-  return store.run((q) => claimNextInboxEventSteps(q, claim));
+  return store.run((q) => claimNextInboxEventSteps(q, claim, acknowledgementOnly));
 }
 
 export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
@@ -212,25 +234,6 @@ export async function releaseInboxClaim(
   owner: string,
 ): Promise<void> {
   return store.run((q) => releaseInboxClaimSteps(q, dedupeKey, owner));
-}
-
-export function* incrementSyncCounterSteps(q: Q, name: string) {
-  const { syncCursor } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .insert(syncCursor)
-      .values({ name, cursorMs: 1 })
-      .onConflictDoUpdate({
-        target: syncCursor.name,
-        set: { cursorMs: sql`${syncCursor.cursorMs} + 1` },
-      })
-      .returning({ count: syncCursor.cursorMs }),
-  );
-  return row!.count;
-}
-
-export async function incrementSyncCounter(store: Db, name: string): Promise<number> {
-  return store.run((q) => incrementSyncCounterSteps(q, name));
 }
 
 export function* clearSyncCursorSteps(q: Q, name: string, through?: number) {

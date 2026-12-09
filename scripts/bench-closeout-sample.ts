@@ -59,7 +59,7 @@ items:
             ],
             cwd,
           },
-          ...(workload === "without-test" ? [] : [{ type: "run_closeout" as const, id: "test" }]),
+          ...(workload === "without-test" ? [] : [{ type: "run_check" as const, id: "test" }]),
         ];
       },
       async run(proof) {

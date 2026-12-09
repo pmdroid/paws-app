@@ -1,7 +1,8 @@
 import { journalCaught } from "../journal";
 import { readSecretFile } from "../credentials";
 import { existsSync } from "node:fs";
-import { resolveAdapter } from "../acp";
+import { mirrorPath, resolveAdapter } from "../acp";
+import type { GitReader } from "../closeout-spec";
 import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
@@ -28,9 +29,9 @@ import {
   type LinearWebhookWarning,
 } from "../db";
 import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
-import { checkDeveloperLogin, grokLoginStatus, type GrokLoginStatus } from "../install";
 import { createLinearClient, readStoredToken } from "../linear";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
+import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
 import { slackConnectionsSteps, type SlackCapabilities } from "../slack";
 
@@ -76,7 +77,6 @@ export type ProbeFacts = {
     files?: { kept: number; retired: string[] };
   };
   agentProfiles?: AgentProfiles[];
-  grokLogin?: GrokLoginStatus | null;
   githubDoctor: GitHubDoctorFacts;
   webhooks: boolean;
   linearWebhook?: LinearWebhookWarning | null;
@@ -94,14 +94,13 @@ export type ProbeFacts = {
   teamId: string | null;
   claudeAdapter: { ok: boolean; detail: string };
   codexAdapter: { ok: boolean; detail: string };
-  claudeLogin: { ok: boolean; detail: string };
-  codexLogin: { ok: boolean; detail: string };
   closeout: {
     ok: boolean;
     detail: string;
     /** One next step when the policy did not load. */
     fix: string | null;
   };
+  pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
   linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
   linear: {
@@ -114,9 +113,11 @@ export type ProbeFacts = {
   };
 };
 
-const LOGIN_TIMEOUT_MS = 2_500;
-
-export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFacts> {
+export async function realProbeFacts(
+  env: EnvSource,
+  store: Db,
+  git?: GitReader,
+): Promise<ProbeFacts> {
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
   const repo = splitRepo(repos[0] ?? null);
@@ -125,17 +126,14 @@ export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFa
     agentProfiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
   );
   const unused = { ok: true, detail: "not required by configured agent profiles" };
-  const [claudeLogin, codexLogin, grokLogin, linear, githubDoctor] = await Promise.all([
-    agents.has("claude") ? loginFact("claude", env) : unused,
-    agents.has("codex") ? loginFact("codex", env) : unused,
-    agents.has("grok") ? grokLoginStatus({ env, timeoutMs: LOGIN_TIMEOUT_MS }) : null,
+  const [linear, githubDoctor, pawsConfig] = await Promise.all([
     linearFact(runtime, store),
     githubDoctorFact(runtime, repo, env),
+    pawsConfigFact(runtime.env.home, repos, git),
   ]);
   return {
     configError: runtime.configError,
     agentProfiles,
-    grokLogin,
     githubDoctor,
     webhooks: runtime.webhooks,
     githubWebhookSecret: gitHubWebhookSecret(runtime.env.home, env) !== null,
@@ -153,9 +151,8 @@ export async function realProbeFacts(env: EnvSource, store: Db): Promise<ProbeFa
     teamId: runtime.linearTeamId,
     claudeAdapter: agents.has("claude") ? adapterFact("implementer") : unused,
     codexAdapter: agents.has("codex") ? adapterFact("reviewer") : unused,
-    claudeLogin,
-    codexLogin,
     closeout: CLOSEOUT_POLICY_FACT,
+    pawsConfig,
     linear,
     linearClient: await readPawsDb(store, async (db) => {
       const { client, webhook, error } = await resolveLinearClient(
@@ -218,24 +215,6 @@ async function readPawsDb<T>(store: Db | null, read: (db: Db) => Promise<T>): Pr
   }
 }
 
-async function loginFact(
-  cli: "claude" | "codex",
-  env: EnvSource,
-): Promise<{ ok: boolean; detail: string }> {
-  try {
-    const check = await checkDeveloperLogin({
-      cli,
-      env: env as NodeJS.ProcessEnv,
-      timeoutMs: LOGIN_TIMEOUT_MS,
-    });
-    return { ok: check.loggedIn, detail: check.summary };
-  } catch (error) {
-    journalCaught(error, "probe.loginFact.checkDeveloperLogin", null);
-    const message = error instanceof Error ? error.message : `${cli} login check failed`;
-    return { ok: false, detail: message };
-  }
-}
-
 function adapterFact(role: "implementer" | "reviewer"): { ok: boolean; detail: string } {
   const bin = role === "implementer" ? "claude-agent-acp" : "codex-acp";
   try {
@@ -256,6 +235,33 @@ const CLOSEOUT_POLICY_FACT: ProbeFacts["closeout"] = {
   detail: "policy loads from each repository's origin/main on the runner",
   fix: null,
 };
+
+async function pawsConfigFact(
+  home: string,
+  repos: string[],
+  git?: GitReader,
+): Promise<ProbeFacts["pawsConfig"]> {
+  if (repos.length === 0) return { ok: false, detail: "no repository is chosen" };
+  const results = await Promise.all(
+    repos.map(async (name) => {
+      const repo = splitRepo(name);
+      if (!repo) return `${name}: repository must be owner/name`;
+      try {
+        const path = mirrorPath(home, repo.owner, repo.repo);
+        const { error } = await readRepositoryConfig(path, { git });
+        return error === undefined ? null : `${name}: ${error}`;
+      } catch (error) {
+        journalCaught(error, "probe.pawsConfigFact.read", null);
+        const detail = error instanceof Error ? error.message : String(error);
+        return `${name}: ${detail}`;
+      }
+    }),
+  );
+  const failures = results.filter((result) => result !== null);
+  return failures.length > 0
+    ? { ok: false, detail: failures.join("\n") }
+    : { ok: true, detail: `${REPOSITORY_CONFIG_PATH} loads from each repository's origin/main` };
+}
 
 /** Workspace repository choices from the Paws database, then `PAWS_GITHUB_REPOS`. */
 async function chosenRepositories(runtime: RuntimeConfig, store: Db | null): Promise<string[]> {

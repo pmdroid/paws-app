@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { GENERATED_AT_HEADER } from "../contract";
-import { fullStatusFixture, issueList, issueResource } from "../../test/fixtures";
+import { fullStatusFixture, issueList, issueResource, mergeQueueOf } from "../../test/fixtures";
 import { createPageLoader } from "./page-loader";
 import { createResourceReader } from "./resource-reader";
 import { emptyOverview } from "../live/overview";
@@ -8,12 +8,14 @@ import { emptyOverview } from "../live/overview";
 type Sent = { path: string; match: string | null; answer(response: Response): void };
 
 function fakeServer() {
+  const mergeRequested = Promise.withResolvers<void>();
   const sent: Sent[] = [];
   const fetcher = (path: string, init: RequestInit) =>
     new Promise<Response>((resolve) => {
       sent.push({ path, match: new Headers(init.headers).get("If-None-Match"), answer: resolve });
+      if (path === "/api/merge-queue") mergeRequested.resolve();
     });
-  return { sent, fetcher };
+  return { sent, fetcher, mergeRequested: mergeRequested.promise };
 }
 
 const full = fullStatusFixture();
@@ -38,16 +40,23 @@ async function settle(): Promise<void> {
 
 describe("issue page loading", () => {
   test("the issue list and an issue page read their own resources, never /api/status", async () => {
-    const { pages, sent } = loader();
+    const { pages, sent, mergeRequested } = loader();
     const listed = pages.load({ view: "issues", id: null });
     await settle();
     sent[0]!.answer(list());
+    await mergeRequested;
+    sent[1]!.answer(Response.json(mergeQueueOf(full)));
     expect(await listed).toBe("applied");
+    expect(pages.data.mergeQueue?.entries).toHaveLength(full.mergeQueue.length);
     const opened = pages.load({ view: "issues", id: "ENG-101" });
     await settle();
-    sent[1]!.answer(detail("ENG-101"));
+    sent[2]!.answer(detail("ENG-101"));
     expect(await opened).toBe("applied");
-    expect(sent.map((entry) => entry.path)).toEqual(["/api/issues", "/api/issues/ENG-101"]);
+    expect(sent.map((entry) => entry.path)).toEqual([
+      "/api/issues",
+      "/api/merge-queue",
+      "/api/issues/ENG-101",
+    ]);
     expect(pages.data.issue?.issue.id).toBe("ENG-101");
   });
 
@@ -98,7 +107,7 @@ describe("issue page loading", () => {
   });
 
   test("an error that arrives after navigation is not shown on the next page", async () => {
-    const { pages, sent } = loader();
+    const { pages, sent, mergeRequested } = loader();
     const first = pages.load({ view: "issues", id: "ENG-101" });
     await settle();
     pages.navigate();
@@ -107,6 +116,8 @@ describe("issue page loading", () => {
     sent[0]!.answer(Response.json({ error: "boom" }, { status: 500 }));
     expect(await first).toBe("stale");
     sent[1]!.answer(list());
+    await mergeRequested;
+    sent[2]!.answer(Response.json(mergeQueueOf(full)));
     expect(await second).toBe("applied");
   });
 
@@ -139,10 +150,11 @@ describe("issue page loading", () => {
     const opened = pages.load({ view: "issues", id: "ENG-101" });
     await settle();
     sent[0]!.answer(Response.json(emptyOverview(), { headers: { ETag: 'W/"o"' } }));
+    sent[1]!.answer(missing());
     expect(await late).toBe("stale");
-    sent[1]!.answer(detail("ENG-101"));
+    sent[2]!.answer(detail("ENG-101"));
     expect(await opened).toBe("applied");
-    expect(sent.map((entry) => entry.path)).toEqual(["/api/overview", "/api/issues/ENG-101"]);
+    expect(sent.map((r) => r.path)).toEqual(["/api/overview", "/api/setup", "/api/issues/ENG-101"]);
     expect(pages.data.overview).toBeNull();
   });
 

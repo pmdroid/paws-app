@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -11,15 +12,15 @@ import {
   listOutbox,
   getRunProfileSteps,
   getWorkItem,
+  saveRunProfileSteps,
   syncSteps,
   type Db,
   type WorkItemRecord,
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { readConfigText } from "./saved-settings";
-import { handleAgentSettingsRequest } from "../src/settings";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { answerQuestionSteps, findOpenQuestion } from "../src/questions";
@@ -144,22 +145,11 @@ async function fixture() {
     if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
     return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
   };
-  const save = (applyToWaiting?: boolean) =>
-    handleAgentSettingsRequest(
-      new Request("http://localhost/api/settings/agents", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "x-paws-csrf": "test" },
-        body: JSON.stringify({
-          defaults: profiles,
-          ...(applyToWaiting === undefined ? {} : { applyToWaiting }),
-        }),
-      }),
-      {
-        home: root,
-        csrfToken: "test",
-        applyToWaiting: () => orchestrator.applyAgentSettingsToWaiting(),
-      },
-    );
+  const save = async (applyToWaiting?: boolean) => {
+    await writeAgentSettings(root, { defaults: profiles });
+    const waitingRuns = applyToWaiting ? await orchestrator.applyAgentSettingsToWaiting() : 0;
+    return Response.json({ waitingRuns });
+  };
   return { db, root, orchestrator, seed, save, calls, tracker, journal };
 }
 
@@ -439,6 +429,7 @@ test("a retired account order in saved settings changes no waiting run and reach
   const retired = useMemorySettings(
     config,
     `${readConfigText(config)}\n[agents.defaults.accounts]\nimplementer = ["01J0000000000000000000000A"]\nreviewer = ["01J0000000000000000000000X"]\n`,
+    { profiles: oldProfiles, ciFixAttempts: 3 },
   );
   cleanups.push(async () => retired.release());
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(0);
@@ -690,4 +681,63 @@ test("without labels a new run saves the Settings profiles and asks nothing", as
   expect((await f.snapshot(run.id)).profiles).toEqual(oldProfiles);
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
   expect((await f.bodies()).filter((body) => body.includes("(label)"))).toEqual([]);
+});
+
+const codexCatalog = (f: { orchestrator: Orchestrator }) => {
+  const internals = f.orchestrator as unknown as { options: { modelCatalogs?: unknown } };
+  internals.options.modelCatalogs = () =>
+    syncSteps(() => [
+      {
+        agent: "codex",
+        models: [{ id: "gpt-6.1-sol" }, { id: "gpt-6.2-sol" }],
+        defaultModel: "gpt-6.2-sol",
+      },
+    ]);
+};
+
+const stale = {
+  implementer: { agent: "claude", model: null },
+  reviewer: { agent: "codex", model: null },
+} as const;
+
+test("a run stored with no reviewer model gets the runner's default when its profiles are read", async () => {
+  const f = await fixture();
+  codexCatalog(f);
+  const waiting = await f.seed("verifying");
+  await f.db.run((q) =>
+    saveRunProfileSteps(
+      q,
+      waiting.run.id,
+      { profiles: stale, basis: "settings before the deploy", profilesAt: 1000 },
+      1000,
+    ),
+  );
+  const internals = f.orchestrator as unknown as {
+    profileSnapshot(runId: string): Promise<unknown>;
+  };
+  expect(await internals.profileSnapshot(waiting.run.id)).toEqual({
+    ...stale,
+    reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+  });
+  expect((await waiting.stored())!.profiles.reviewer).toEqual({
+    agent: "codex",
+    model: "gpt-6.2-sol",
+  });
+});
+
+test("a reviewer left on the agent's default model is stored with the runner's default", async () => {
+  const f = await fixture();
+  const waiting = await f.seed("verifying");
+  await writeAgentSettings(f.root, { defaults: stale });
+  await f.orchestrator.applyAgentSettingsToWaiting();
+  expect((await waiting.stored())!.profiles.reviewer).toEqual({ agent: "codex", model: null });
+  codexCatalog(f);
+  await seedRows(f.db, (q) =>
+    q.orm.update(q.t.runProfile).set({ snapshot: { profiles: oldProfiles, basis: "older" } }),
+  );
+  await f.orchestrator.applyAgentSettingsToWaiting();
+  expect((await waiting.stored())!.profiles).toEqual({
+    implementer: { agent: "claude", model: null as unknown as string },
+    reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+  });
 });

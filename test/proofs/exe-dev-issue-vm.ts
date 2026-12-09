@@ -1,17 +1,20 @@
 import { eq } from "drizzle-orm";
 import { boatTokenPath, exeDevTokenPath } from "../../src/config";
+import { FakeClock } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
 import {
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
-  saveIssueVmSpendSettingsSteps,
+  noteRunnerSeenSteps,
   type Q,
 } from "../../src/db";
 import {
   createIssueVmDrivers,
   createIssueVmSweep,
   enabledIssueVmProviders,
+  issueVmHourlyUsd,
   issueVmName,
+  itemIssueVmStatusSteps,
   issueVmPlacementSteps,
   issueVmSpendSteps,
 } from "../../src/issue-vm";
@@ -21,49 +24,82 @@ import {
   createFakeExeDev,
   createFakeInstaBox,
 } from "../../src/provisioning";
+import { setJournalSink } from "../../src/journal";
+import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
+const clock = new FakeClock(NOW);
+
 export default {
-  covers: ["src/issue-vm/exe-dev.ts", "src/issue-vm/cloud.ts"],
-  summary: "A priced exe.dev issue VM is provisioned, paused, resumed, billed and deleted.",
+  covers: [
+    "src/issue-vm/{exe-dev,instabox,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/loop/issue-vm-progress.ts",
+    "src/db/issue-vms.ts",
+    "src/provisioning/names.ts",
+    "src/provisioning/bootstrap.ts",
+  ],
+  summary:
+    "An exe.dev issue VM sleeps after merge, wakes for another issue, expires when idle, and falls back when a release image is unavailable.",
+  clock,
   agent: () => [],
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+    await seedSettings(
+      db,
+      '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
+    );
     const home = process.env.PAWS_HOME!;
     writeSecretFile(exeDevTokenPath(home), "fake-token");
     const exeDev = createFakeExeDev();
-    exeDev.addPool("schnell");
+    const runnerVersion = "1.2.3";
     const bootstrap = createFakeBootstrap({
-      enroll: async (name) => ({
-        runnerId: await pair(name, 1, [REPOSITORY]),
-        workspaceId: workspace.id,
-      }),
+      runnerVersion,
+      async enroll(name) {
+        const runnerId = await pair(name, 1, [REPOSITORY]);
+        await db.run((q) => noteRunnerSeenSteps(q, runnerId, now));
+        return { runnerId, workspaceId: workspace.id };
+      },
     });
-    const size = { cpu: 4, memoryGb: 16, diskGb: 256, pool: "schnell" };
+    const starts: Array<string | undefined> = [];
     let now = NOW;
+    const phases = new Map<string, string[]>();
+    const onPhase = function* (q: Q, itemId: string, at: number) {
+      const { phase } = yield* itemIssueVmStatusSteps(q, itemId, at);
+      const seen = phases.get(itemId) ?? [];
+      if (phase && seen.at(-1) !== phase.phase) seen.push(phase.phase);
+      phases.set(itemId, seen);
+      yield* reportIssueVmPhaseSteps(q, itemId, at);
+    };
     const drivers = createIssueVmDrivers(db, undefined, {
       exeDev,
-      exeDevSize: () => size,
+      now: () => now,
+      onPhase,
       boat: createFakeBoat(),
       instaBox: createFakeInstaBox(),
-      bootstrap: async () => bootstrap,
+      bootstrap: async () => ({
+        ...bootstrap,
+        startRunner(vm, mode) {
+          starts.push(mode);
+          return bootstrap.startRunner(vm);
+        },
+      }),
       readToken: () => "fake-token",
       clock: { now: () => now, sleep: async () => {} },
     });
-    const sweep = createIssueVmSweep(db, { drivers, now: () => now });
+    const sweep = createIssueVmSweep(db, { drivers, now: () => now, onPhase });
     const placement =
-      (off = false, cpus = 4) =>
+      (off = false, cpus = 4, disk_gb?: number, packages = ["binutils"]) =>
       (q: Q, itemId = "first") =>
         issueVmPlacementSteps(q, {
           workspaceId: workspace.id,
           memberUserId: userId,
           itemId,
           now,
-          exeDevSize: size,
           providers: enabledIssueVmProviders(
             drivers,
             home,
@@ -71,86 +107,204 @@ export default {
           ),
           repository: {
             name: REPOSITORY,
-            read: () => ({ resources: { cpus }, packages: ["binutils"] }),
+            read: () => ({ resources: { cpus, disk_gb }, packages }),
           },
         });
-    const place = () =>
+    const place = (diskGb?: number, packages?: string[]) =>
       dispatch(db, {
         now,
         admission: workspaceAdmission(db),
-        issueVm: placement(),
+        issueVm: placement(false, 4, diskGb, packages),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
-    const price = (boatHourlyUsd: number | null) =>
-      db.run((q) =>
-        saveIssueVmSpendSettingsSteps(q, {
-          workspaceId: workspace.id,
-          updatedBy: userId,
-          now,
-          defaultLimitUsd: 50,
-          changes: { exeDevHourlyUsd: 2, boatHourlyUsd },
-        }),
-      );
     await queue("first");
-    await db.transaction(placement());
-    proof.expect("an unpriced token creates no VM", (await vm()) === null);
-    await price(null);
     await db.transaction(placement(true));
     proof.expect("a disabled provider creates no VM", (await vm()) === null);
-    const oversized = await db.transaction(placement(false, 8));
+    const oversized = await db.transaction(placement(false, 33));
     proof.expect(
-      "the configured size bounds admission",
+      "the largest catalog size bounds admission",
       !!oversized && "wait" in oversized,
       oversized,
     );
     await place();
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
-    exeDev.scriptExec(name, /install -y -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },
       { stdout: "exited 0\n" },
     ]);
     await sweep();
+    const packageCommand = exeDev.calls
+      .filter((call) => call.operation === "execVm")
+      .find((call) => call.command.includes("apt-get install"))?.command;
+    proof.expect(
+      "the VM attempts noninteractive dpkg repair before apt installs repository packages",
+      packageCommand?.includes(
+        "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && " +
+          "sudo apt-get update && " +
+          "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+          "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- binutils",
+      ) === true,
+      packageCommand,
+    );
+    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "ready"];
+    proof.expect(
+      "exe.dev reports each provisioning phase",
+      Bun.deepEquals(phases.get("first"), provisioned),
+      phases.get("first"),
+    );
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
-      "the exe.dev-only workspace provisions and enrolls at the configured size",
+      "exe.dev provisions and enrolls at the repository size with default placement and no saved price",
       row.provider === "exe-dev" &&
         (await vm())?.state === "awake" &&
-        created?.command === `new --name=${name} --cpu=4 --disk=256GB --memory=16GB --pool=schnell`,
+        created?.command === `new --name=${name} --cpu=4 --disk=25GB --memory=8GB`,
       { created, vm: await vm() },
     );
     proof.expect(
       "the created VM's exe.dev id is stored for presence checks",
       (await db.run((q) => issueVmProviderIdSteps(q, row.id))) === name,
     );
-    for (const [itemState, vmState, operation] of [
-      ["awaiting_input", "asleep", "pauseVm"],
-      ["running", "awake", "resumeVm"],
-      ["cancelled", "deleted", "deleteVm"],
-    ]) {
-      now += 3_600_000;
+    const hour = 3_600_000;
+    const setState = async (itemId: string, state: string) => {
       await db.run((q) =>
-        q.exec(
-          q.orm.update(q.t.workItem).set({ state: itemState }).where(eq(q.t.workItem.id, "first")),
-        ),
+        q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId))),
       );
-      await sweep();
-      proof.expect(
-        `${operation} moves the VM to ${vmState}`,
-        (await vm())?.state === vmState &&
-          exeDev.calls.some((call) => call.operation === operation),
-      );
-    }
-    const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
-    proof.expect("the two awake hours cost $4", spend.spentUsd === 4, spend);
-    writeSecretFile(boatTokenPath(home), "fake-boat-token");
-    await price(1);
+    };
+    now += hour;
+    await setState("first", "merged");
+    await sweep();
+    proof.expect("merge puts the VM to sleep", (await vm())?.state === "asleep");
+    now += 60_000;
     await queue("second");
     await place();
+    const reused = await vm("second");
     proof.expect(
-      "exe.dev is preferred over priced boat",
-      (await vm("second"))?.provider === "exe-dev",
+      "the next item takes ownership and resets the idle timer",
+      reused?.id === row.id &&
+        reused.stateAt === now &&
+        reused.want === "awake" &&
+        (await vm()) === null,
+      reused,
     );
+    await sweep();
+    proof.expect(
+      "the existing VM wakes without repeating issue VM bootstrap",
+      (await vm("second"))?.state === "awake" &&
+        exeDev.calls.some((call) => call.operation === "resumeVm") &&
+        exeDev.calls.filter((call) => call.operation === "createVm").length === 1 &&
+        Bun.deepEquals(starts, ["issue-vm"]),
+    );
+    now += hour;
+    await setState("second", "cancelled");
+    await sweep();
+    now += hour;
+    await sweep();
+    proof.expect(
+      "the reassigned VM is deleted after an hour asleep",
+      (await vm("second"))?.state === "deleted" &&
+        exeDev.calls.some((call) => call.operation === "deleteVm"),
+    );
+    const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
+    proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
+    writeSecretFile(boatTokenPath(home), "fake-boat-token");
+    await seedSettings(db, "[issue_vm]\nper_member = 5\nexe_dev_image = true\n");
+    await queue("third");
+    await place(40, []);
+    const third = await vm("third");
+    const thirdName = third && issueVmName(third.id, "exe-dev");
+    const journalLines: string[] = [];
+    const restore = setJournalSink((line) => journalLines.push(line));
+    try {
+      exeDev.fail("createVm", "missing");
+      await sweep();
+    } finally {
+      restore();
+    }
+    const attempts = exeDev.calls.flatMap((call) =>
+      call.operation === "createVm" && call.vm === thirdName ? [call.command] : [],
+    );
+    proof.expect(
+      "an unavailable runner image triggers one plain create and records the fallback and startup",
+      attempts.length === 2 &&
+        attempts[0]?.includes(`--image=ghcr.io/pmdroid/paws-runner-vm:${runnerVersion}`) === true &&
+        attempts[1]?.includes("--image=") === false &&
+        journalLines.some((line) =>
+          line.includes(
+            `issue_vm_image_fallback vm=${thirdName} version=${runnerVersion} reason=missing`,
+          ),
+        ) &&
+        journalLines.some((line) => line.includes(`issue_vm_created vm=${thirdName} image=no ms=`)),
+      attempts,
+    );
+    const larger = await vm("third");
+    const createLarger = exeDev.calls.findLast((call) => call.operation === "createVm");
+    proof.expect(
+      "exe.dev remains preferred over Boat with a 40 GB request and records the provisioned size and price",
+      larger?.provider === "exe-dev" &&
+        larger.state === "awake" &&
+        Bun.deepEquals(larger.provisionedSize, { vcpus: 4, memoryGb: 8, diskGb: 40 }) &&
+        createLarger?.vm === thirdName &&
+        createLarger?.command?.includes("--disk=40GB") === true &&
+        issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
+      { larger, createLarger },
+    );
+    proof.expect(
+      "exe.dev skips the packages phase when there are no packages",
+      Bun.deepEquals(
+        phases.get("third"),
+        provisioned.filter((phase) => phase !== "packages"),
+      ),
+      phases.get("third"),
+    );
+    await setState("third", "cancelled");
+    await sweep();
+    for (const packages of [[], ["binutils"]]) {
+      const itemId = packages.length ? "instabox-packages" : "instabox-plain";
+      await queue(itemId);
+      await db.transaction((q) =>
+        issueVmPlacementSteps(q, {
+          workspaceId: workspace.id,
+          memberUserId: userId,
+          itemId,
+          now,
+          providers: ["instabox"],
+          repository: { name: REPOSITORY, read: () => ({ packages }) },
+        }),
+      );
+      await sweep();
+      const seen = phases.get(itemId);
+      const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
+      proof.expect(
+        `InstaBox reports the provisioning phases for ${itemId}`,
+        Bun.deepEquals(seen, expected),
+        seen,
+      );
+      await setState(itemId, "cancelled");
+      await sweep();
+    }
+    for (let index = 0; index < provisioned.length; index += 1) {
+      clock.advance(31_000);
+      await proof.flushLinear();
+    }
+    for (const [itemId, count] of [
+      ["first", 1],
+      ["third", 0],
+      ["instabox-packages", 1],
+      ["instabox-plain", 0],
+    ] as const) {
+      const lines = proof.linear.progress.filter(
+        ({ sessionId, kind, body }) =>
+          sessionId === `session-${itemId}` &&
+          kind === "thought" &&
+          body === "Installing the repository's packages on the issue VM.",
+      );
+      proof.expect(
+        `Linear posts the package phase ${count} time(s) for ${itemId}`,
+        lines.length === count,
+        lines,
+      );
+    }
   },
 } satisfies Proof;

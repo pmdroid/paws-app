@@ -13,6 +13,7 @@ import type { RuleApproval } from "../closeout";
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
+  githubUnreachable,
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
   RESTART_IMPLEMENTATION,
@@ -111,6 +112,7 @@ export async function askCloseoutHelp(
           runId: item.currentRunId,
           kind: rules.length > 0 ? "rule" : "bypass",
           head: help.head,
+          failedChecks: help.failedChecks,
           detail: unfinished
             ? `${unfinished}\n\nApprove a bypass for this commit with a reason, send the agent guidance, or stop.`
             : rules.length > 0
@@ -144,7 +146,12 @@ export async function askCloseoutHelp(
               : rewritten
                 ? { options: rewritten }
                 : retry
-                  ? { options: unjudged ? [RETRY_CLOSEOUT, "Stop"] : [RETRY_CLOSEOUT] }
+                  ? {
+                      options:
+                        unjudged || githubUnreachable(help, input.error)
+                          ? [RETRY_CLOSEOUT, "Stop"]
+                          : [RETRY_CLOSEOUT],
+                    }
                   : fresh
                     ? { options: [RESTART_IMPLEMENTATION] }
                     : unfinished

@@ -54,6 +54,8 @@ export const closeoutStep = pgTable(
     timeoutReason: text("timeout_reason"),
     stdout: text().default("").notNull(),
     stderr: text().default("").notNull(),
+    liveTail: text("live_tail"),
+    liveAt: bigint("live_at", { mode: "number" }),
     truncated: integer().default(0).notNull(),
     outputKey: text("output_key"),
     outputBytes: bigint("output_bytes", { mode: "number" }),
@@ -631,6 +633,7 @@ export const closeoutPolicyOutage = pgTable("closeout_policy_outage", {
   startedAt: bigint("started_at", { mode: "number" }).notNull(),
   error: text().notNull(),
   policyPath: text("policy_path").notNull(),
+  path: text().notNull().default(".agents/closeout.yaml"),
   mainSha: text("main_sha").notNull(),
   changedBySha: text("changed_by_sha"),
   questionId: text("question_id"),
@@ -685,4 +688,18 @@ export const fixRecord = pgTable(
     ),
     check("fix_record_check_3", sql`outcome IN ('fixed', 'not_fixed', 'asked', 'abandoned')`),
   ],
+);
+
+export const closeoutPolicySummary = pgTable(
+  "closeout_policy_summary",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    repository: text().notNull(),
+    commit: text(),
+    readAt: bigint("read_at", { mode: "number" }).notNull(),
+    summary: jsonb().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
 );

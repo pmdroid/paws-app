@@ -21,7 +21,7 @@ const PUBLIC_PEM = KEY.publicKey.export({ type: "spki", format: "pem" }).toStrin
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The join command: fixed text around base64 ciphertext for the VM's tailnet key. */
 const JOIN = new RegExp(
-  `^printf '%s' '([A-Za-z0-9+/=]+)' \\| base64 -d \\| sudo openssl pkeyutl -decrypt -inkey ${escape(BOOTSTRAP_TAILNET_KEY)} `,
+  `^printf '%s' '([A-Za-z0-9+/=]+)' \\| sudo bash -c 'set -o pipefail; umask 077; rm -f ${escape(BOOTSTRAP_AUTHKEY_FILE)}\\.part && base64 -d \\| openssl pkeyutl -decrypt -inkey ${escape(BOOTSTRAP_TAILNET_KEY)} `,
 );
 
 type Vm = {
@@ -90,7 +90,8 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
   exe.scriptExec(VM, JOIN, (command) => {
     const [joined, cleanup] = command.split("; code=$?; ");
     vm.joins.push(decrypt(command));
-    if (joined!.includes(`/dev/stdin ${BOOTSTRAP_AUTHKEY_FILE}`)) vm.authFile = true;
+    if (joined!.includes(`mv -f ${BOOTSTRAP_AUTHKEY_FILE}.part ${BOOTSTRAP_AUTHKEY_FILE}`))
+      vm.authFile = true;
     const up = joined!.includes(`--auth-key=file:${BOOTSTRAP_AUTHKEY_FILE}`) ? vm.upExit : 1;
     if (up === 0) vm.backend = "Running";
     // The removal runs after `code=$?`, so it happens whatever `tailscale up` returned.
@@ -105,7 +106,7 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
           stderr: "cannot resolve agentbox.taile07e4.ts.net\n",
         },
   );
-  exe.scriptExec(VM, /apt-get install -y systemd-resolved/, () => ({}));
+  exe.scriptExec(VM, /apt-get install -y .* systemd-resolved/, () => ({}));
   exe.scriptExec(VM, /getent hosts probe\.localhost/, () =>
     vm.resolveExit === 0
       ? {}
@@ -176,16 +177,25 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
   expect(sent[2]).toContain("DNS=%s");
   expect(sent[2]).toContain("169.254.169.254");
   expect(sent[2]).toContain("/etc/systemd/resolved.conf.d/paws-upstream.conf");
-  expect(sent[2]!.indexOf("paws-upstream.conf")).toBeLessThan(
-    sent[2]!.indexOf("apt-get install -y systemd-resolved"),
+  const install =
+    "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold systemd-resolved";
+  expect(sent[2]).toContain(
+    "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true\n" +
+      "  export DEBIAN_FRONTEND=noninteractive\n" +
+      "  apt-get update\n" +
+      `  ${install}`,
   );
+  expect(sent[2]!.indexOf("paws-upstream.conf")).toBeLessThan(sent[2]!.indexOf(install));
   expect(sent[2]).toContain("ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf");
   expect(sent[2]).toContain("systemctl restart tailscaled.service");
   expect(sent[3]).toContain("systemctl enable --now tailscaled.service");
   expect(sent[4]).toMatch(/tailnet-key\.pem -pubout$/);
   expect(sent[5]).toMatch(JOIN);
   expect(sent[5]).toContain(`--auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname='ada-paws'`);
-  expect(sent[5]).toContain(`-m 0600 /dev/stdin ${BOOTSTRAP_AUTHKEY_FILE}`);
+  expect(sent[5]).toContain(
+    `> ${BOOTSTRAP_AUTHKEY_FILE}.part && mv -f ${BOOTSTRAP_AUTHKEY_FILE}.part ${BOOTSTRAP_AUTHKEY_FILE}`,
+  );
+  expect(sent[5]).not.toContain("/dev/stdin");
   expect(sent[6]).toContain("host='agentbox.taile07e4.ts.net'");
   expect(sent[6]).toContain("url='https://agentbox.taile07e4.ts.net:8787/health'");
   expect(sent[7]).toContain("getent hosts probe.localhost");

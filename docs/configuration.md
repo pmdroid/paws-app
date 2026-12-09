@@ -5,6 +5,12 @@ Paws has two kinds of configuration:
 - [Environment variables](#environment-variables), read once at startup, usually from `PAWS_HOME/https.env`. Change one and restart Paws.
 - [Settings](#settings), saved in the database and changed on the Settings pages of the dashboard by a workspace admin. Every Paws process that shares the database reads a save on its next use.
 
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
+
+```yaml
+version: 1
+```
+
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
 ## Environment variables
@@ -48,6 +54,22 @@ A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws
 
 `PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes no `PAWS_TLS_KEY_PATH` or `PAWS_TLS_CERT_PATH`, runs runner control only with `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
 
+## Deployment defaults
+
+Set these variables in the Paws service environment and restart Paws to apply them. On Render, deploy the service after changing an environment variable.
+
+| Variable                          | Default                    |
+| --------------------------------- | -------------------------- |
+| `PAWS_DEFAULT_IMPLEMENTER_AGENT`  | `claude`                   |
+| `PAWS_DEFAULT_IMPLEMENTER_MODEL`  | The agent's default model  |
+| `PAWS_DEFAULT_IMPLEMENTER_EFFORT` | The agent's default effort |
+| `PAWS_DEFAULT_REVIEWER_AGENT`     | `codex`                    |
+| `PAWS_DEFAULT_REVIEWER_MODEL`     | The agent's default model  |
+| `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
+| `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
+
+Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional settings are `PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL` and `PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT`. Set `PAWS_DEFAULT_HELPER_AGENT` to choose a helper. Its optional settings are `PAWS_DEFAULT_HELPER_MODEL` and `PAWS_DEFAULT_HELPER_EFFORT`. When the helper is unset, Paws derives it from the implementer. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. The fallback must be Claude or Codex and use a different agent than the reviewer. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings and journals their previous agents and models. Copy the profiles you want to keep into the service environment or `.agents/paws.yaml`.
+
 ## Settings
 
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it, journals its name, and Workspace › Agents lists it with a **Remove** button that deletes it.
@@ -69,16 +91,16 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 
 - **Merge lanes** decide which items wait for each other under the merge queue order. Lanes always split by repository. **Give each lane its own** **Linear project** and **Person who delegated the issue** are both on by default, so each person has a lane in each project; with both off every item in a repository shares one lane. **Issues without a project**: **Each issue merges on its own** (default) gives such an item its own lane, so it never waits behind another item's merge; an overlap hold on shared files still applies. **One lane, like a project** puts them in one lane. An item keeps the lane it joined with while it holds its place, and queue messages name the project ("Second in the acme/monorepo queue for Billing"). Lanes in one repository merge one after another; later lanes follow **When main moved before the merge** when an earlier merge changes main.
 - **Merges at once in a lane**: 1 (default), 3 or 5; the Settings API takes any whole number from 1 to 5. A task behind the head of the lane merges alongside it only when its pull request is green on its own head and changes none of the files of the tasks ahead of it. **Check main after a batch** is always on: when two or more pull requests of a lane merged within 10 minutes and main's CI then fails, the lane merges one at a time until main is green again.
-- **Repositories and projects**: for each repository, **Package roots, one per line** (such as `apps/*`; a change anywhere under the same root counts as an overlap), **Review GitHub App slugs, one per line** (check runs that pull request comments wait for; bots whose comments Paws has recorded count without being listed) and **Suggested findings**. Suggested findings are review findings below the review's `failOn` in code the pull request changed: **Off** only lists them under the pull request's Open findings, **Include on the next turn** (default) hands them to the agent in the next restart the item gets for another reason. A Linear project ID can choose **Own project lane** or **Repository lane** instead of **Use workspace lane settings**. [Suggested findings](improvement-review.md) has the details.
+- **Projects**: a Linear project ID can choose **Own project lane** or **Repository lane** instead of **Use workspace lane settings**. Paws reads package roots, review apps, suggested findings, high-risk paths, ignored pull request comments and scheduling exemptions from the repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) on main. The Merging API still exposes the legacy workspace entries. [Suggested findings](improvement-review.md) has the details.
 - **Pull request comments**: **Quiet time (seconds)**, default 60, is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. **Longest wait (seconds)**, default 300 and never below the quiet time, sends them anyway after this long from the first one. Both range from 0 to 3600 and apply to the next comment.
 - How long pull request comments and changes-requested reviews wait for review apps still checking the head, counted from the head's push, is set through the Settings API (`commentWait.reviewWaitMaxSeconds` on `/api/settings/merging`): default 900 seconds, from 0 to 3600. Past it, Paws restarts with what has arrived. While GitHub's checks can't be read, the wait holds until this long after the feedback arrived.
-- **Pull request checks** › **CI fix attempts**: shown from 0 to 10, default 3. Red CI counts as a fix round. A repository can override the workspace limit with [`limits.ci_fix_attempts`](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
+- **Pull request checks** › **CI fix attempts** comes from the [service environment](#deployment-defaults) or the repository override. Red CI counts as a fix round.
 - **When Paws finishes the Linear session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
 - **High-risk approval**: with the risk gate on, a pull request that changes a high-risk path waits for an approval on its issue page. **Let high-risk changes through when both reviews are clean**, off by default, lets a high-risk head through only if Closeout accepted that exact head under the current policy, `security-review` and `independent-review` passed without P2-or-worse findings, including in pre-existing code, and no rule probe failed. Missing evidence asks a person. Changes to `.paws/high-risk-paths`, a Closeout policy input, `AGENTS.md`, `CLAUDE.md`, `.agents/**` or `.claude/**` always need a person. Automatic approval does not carry to a new or rebased head.
-- Paws always classifies changes matching `.agents/**` or `.paws/**` as high-risk. **High-risk paths** › **Paws settings** and the repository's `.paws/high-risk-paths` at the candidate's base commit add to those built-in globs. Both lists take one glob per line.
+- Paws always classifies changes matching `.agents/**` or `.paws/**` as high-risk. The repository's `merge.high_risk_paths` in `.agents/paws.yaml` on main and its `.paws/high-risk-paths` at the candidate's base commit add to those built-in globs.
 - **Checks after a conflict fix** › **Check ids**: no longer used. The repository's `.agents/closeout.yaml` lists the checks a conflict fix runs again as `rerun.conflict.run`; see [Closeout policy](closeout-policy.md).
-- **Ignored PR comments**: per repository, **Bot accounts** (logins such as `codecov[bot]` whose comments never restart the item; replaces the default list of Cloudflare Pages, Linear, Codecov, Netlify, Vercel and changesets) and **Comment markers** (literal strings; a comment containing one never restarts the item; at most 100 markers of at most 200 characters, none empty or repeated). Edits and deletions of a comment never restart the item. A change applies to the next comment.
-- **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last (days)** (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository; each listed file has its own **Hold work that changes this file** toggle. Changes apply to the next scheduling pass.
+- **Ignored PR comments**: `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which comments are ignored. Edits and deletions never restart the item.
+- **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last (days)** (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository. A file listed in the repository's `merge.parallel_files` never holds work.
 
 Paws merges after verification, required CI, reviews and branch protection permit it. Follow the dashboard's merge queue for the current reason work is waiting.
 
@@ -99,9 +121,9 @@ When a stage reaches its limit, Paws stops the agent or the Closeout run and ask
 
 ### Agents
 
-Workspace › Agents. Agent profiles are global: every repository uses the same implementer and reviewer.
+Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
 
-- **Global defaults**: **Implementer** and **Reviewer**, each with **Agent** (Claude Code, Codex, Grok or OpenCode), **Model** and **Effort** (**Agent default** when unset) and, for models that have it, **Fast mode**. The reviewer must differ from the implementer in agent or model. Before a changed default saves, Paws checks it against the runners' model catalogs: it refuses a model that no signed-in runner offers, and asks you to confirm when only some runners offer it, when a runner's catalog is more than 24 hours old, or when items waiting for review were implemented with the new reviewer model. Whether an agent keeps running on extra usage is a runner setting, under Settings › Runners.
+- **Global defaults** shows the effective implementer and reviewer. Extra usage is a runner setting under Settings › Runners.
 - **Label presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A Linear label in the **Implementer** or **Reviewer** group naming a preset applies the whole preset. Paws reads labels each time it starts a new implement run, so a change applies from the issue's next run. An unknown name or two labels naming different presets stops the run with a question: **Use the default** or **I fixed the label**.
 - **Also switch runs that are waiting**: waiting runs use the saved profiles at their next step. Agents working now finish with their current profiles.
 

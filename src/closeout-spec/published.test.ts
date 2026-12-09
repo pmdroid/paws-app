@@ -169,3 +169,30 @@ describe("an accepted visual review across a rebase", () => {
     );
   });
 });
+
+test("shallow ancestry uses compare status with the current head as the compare base", async () => {
+  const { approved } = taskApproved();
+  write("web/page.tsx", edit(PAGE, 2, "later change"));
+  const head = commit("later");
+  const shallow = path.join(repo, "shallow.git");
+  git("init", "--bare", "-q", shallow);
+  git("--git-dir", shallow, "fetch", "-q", "--depth=1", `file://${repo}`, approved, head);
+  const entries: PublishedEvidence[] = [
+    { id: "ev-1", checkId: "visual-proof", media: "image", commit: approved },
+  ];
+  for (const status of ["behind", "identical", "ahead", "diverged", "error"]) {
+    const result = await publishedAtHead(
+      shallow,
+      head,
+      entries,
+      ITEMS,
+      scrubCommandEnv(),
+      undefined,
+      async (directory, base, compared) => {
+        expect([directory, base, compared]).toEqual([shallow, head, approved]);
+        return status === "error" ? { ok: false, stderr: "unavailable" } : { ok: true, status };
+      },
+    );
+    expect(result).toEqual(status === "behind" || status === "identical" ? entries : []);
+  }
+});

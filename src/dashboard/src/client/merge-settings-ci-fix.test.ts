@@ -1,21 +1,14 @@
 import { setSettingsAdmin } from "./settings-pages";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { AgentSettings } from "../agent-settings";
 import type { MergeSettingsView } from "../merge-settings";
 import { createMergeSettings } from "./merge-settings";
 import { unmountReactRoots } from "./react-roots";
 
 const MERGING: MergeSettingsView = {
   default: { order: "queue", mainMoved: "overlap" },
-};
-const AGENTS: AgentSettings = {
-  defaults: {
-    implementer: { agent: "claude", model: null },
-    reviewer: { agent: "codex", model: "gpt-5.4" },
-  },
-  revision: "rev-1",
-  queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
+  ciFixAttempts: 5,
+  source: { variable: "FIXTURE_CI_FIX_ATTEMPTS" },
 };
 
 let window: Window;
@@ -23,7 +16,6 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 let requests: { url: string; method: string; body: unknown }[];
-let stored: number | undefined;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -37,18 +29,13 @@ beforeEach(() => {
   window.document.body.innerHTML = '<div id="page-chrome"></div>';
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   requests = [];
-  stored = undefined;
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ url: path, method, body });
-    if (path === "/api/settings/merging") return Response.json(body ?? MERGING);
-    if (method === "PUT") stored = body.merge.ciFixAttempts;
-    return Response.json({
-      ...AGENTS,
-      ...(stored === undefined ? {} : { merge: { ciFixAttempts: stored } }),
-    });
+    if (path !== "/api/settings/merging") throw new Error(`Unexpected request to ${path}`);
+    return Response.json({ ...MERGING, ...body });
   }) as typeof fetch;
 });
 
@@ -60,10 +47,10 @@ afterEach(async () => {
   await window.happyDOM.close();
 });
 
-function mount(): HTMLElement {
+function mount(invalidate = () => {}): HTMLElement {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   window.document.body.appendChild(root as never);
-  createMergeSettings(() => {}).mount(root, "http://127.0.0.1:8787");
+  createMergeSettings(invalidate).mount(root, "http://127.0.0.1:8787");
   return root;
 }
 
@@ -79,60 +66,55 @@ function submit(root: HTMLElement) {
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
 }
 
-test("Merging saves CI fix attempts with the agent settings, as the Agents page did", async () => {
-  const root = mount();
-  await settle();
-  expect(requests.map(({ url, method }) => `${method} ${url}`).sort()).toEqual([
-    "GET /api/settings/agents",
-    "GET /api/settings/merging",
-  ]);
-  expect(root.querySelector<HTMLInputElement>('[name="merge-ci-fix-attempts"]')!.value).toBe("3");
-  setValue(root, "merge-ci-fix-attempts", "5");
+test("Merging displays the host CI fix count and saves only editable settings", async () => {
+  let completed = Promise.withResolvers<void>();
+  const root = mount(() => completed.resolve());
+  await completed.promise;
+
+  const checks = root.querySelector("#merge-pull-request-checks-group")!;
+  expect(checks.querySelector("summary")?.textContent).toContain("5 CI fix attempts");
+  expect(checks.querySelector("code")?.textContent).toBe("FIXTURE_CI_FIX_ATTEMPTS");
+  expect(checks.textContent).toContain("limits.ci_fix_attempts in paws.yaml overrides it.");
+  expect(checks.querySelector("input, select, textarea")).toBeNull();
+
+  setValue(root, "default-main", "green");
+  completed = Promise.withResolvers<void>();
   submit(root);
-  await settle();
-  const writes = requests.slice(2).filter(({ method }) => method === "PUT");
-  expect(writes.map(({ url }) => url)).toEqual(["/api/settings/agents", "/api/settings/merging"]);
-  expect(writes[0]!.body).toEqual({ ...AGENTS, merge: { ciFixAttempts: 5 } });
-  expect(writes[1]!.body).not.toHaveProperty("merge");
-  expect(root.querySelector<HTMLInputElement>('[name="merge-ci-fix-attempts"]')!.value).toBe("5");
+  await completed.promise;
+  expect(requests.map(({ url, method }) => `${method} ${url}`)).toEqual([
+    "GET /api/settings/merging",
+    "PUT /api/settings/merging",
+  ]);
+  expect(requests[1]!.body).toEqual({ default: { order: "queue", mainMoved: "green" } });
   expect(document.querySelector("#merge-feedback [role=status]")?.textContent).toContain(
     "Merging settings saved.",
   );
 });
 
-test("an unchanged count leaves the agent settings alone, and an invalid one saves nothing", async () => {
-  const root = mount();
-  await settle();
-  submit(root);
-  await settle();
-  expect(requests.filter(({ method }) => method === "PUT").map(({ url }) => url)).toEqual([
-    "/api/settings/merging",
-  ]);
-  const before = requests.length;
-  setValue(root, "merge-ci-fix-attempts", "11");
-  submit(root);
-  await settle();
-  expect(requests.length).toBe(before);
-  const input = root.querySelector('[name="merge-ci-fix-attempts"]')!;
-  expect(input.getAttribute("aria-invalid")).toBe("true");
-  expect(root.querySelector("#merge-ci-fix-attempts-error")!.textContent).toBe(
-    "CI fix attempts: enter a whole number from 0 to 10.",
-  );
-});
-
-test("repository and project drafts survive server validation and then save", async () => {
+test("project drafts survive server validation, and the saved body leaves repository settings out", async () => {
   const original = globalThis.fetch;
   let invalid = true;
   globalThis.fetch = (async (url, init) => {
     if (String(url).endsWith("/api/settings/merging")) {
       if (init?.method === "PUT") {
-        if (invalid)
-          return Response.json({ error: "reviewApps must be a GitHub App slug" }, { status: 400 });
+        if (invalid) return Response.json({ error: "Unknown Linear project" }, { status: 400 });
         return original(url, init);
       }
       return Response.json({
         ...MERGING,
-        repositories: { "acme/app": { packages: ["apps/*"], reviewApps: [] } },
+        repositories: { "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
+        highRiskPaths: [{ repository: "acme/app", paths: ["src/auth/**"] }],
+        highRiskRepositories: [
+          {
+            repository: "acme/app",
+            paths: ["src/auth/**"],
+            file: { state: "missing", commit: "a" },
+          },
+        ],
+        ignoredComments: [
+          { repository: "acme/app", ignoreCommentBots: ["codecov[bot]"], ignoreCommentMarkers: [] },
+        ],
+        parallelFiles: [{ repository: "acme/app", paths: ["src/a.ts"] }],
         projects: { abc: { lane: "repository" } },
       });
     }
@@ -140,20 +122,22 @@ test("repository and project drafts survive server validation and then save", as
   }) as typeof fetch;
   const root = mount();
   await settle();
-  setValue(root, "repo-apps-0", "bad slug");
+  expect(root.querySelector("textarea")).toBeNull();
+  expect(root.querySelector("#merge-repository-settings")!.textContent).toBe(
+    "Repository merge settings live in merge: in each repository's .agents/paws.yaml.",
+  );
   setValue(root, "project-lane-0", "project");
   submit(root);
   await settle();
   expect(document.querySelector("#merge-feedback [role=alert]")?.textContent).toContain(
-    "reviewApps must be a GitHub App slug",
+    "Unknown Linear project",
   );
-  expect(root.querySelector<HTMLTextAreaElement>("#repo-apps-0")!.value).toBe("bad slug");
+  expect(root.querySelector<HTMLSelectElement>("#project-lane-0")!.value).toBe("project");
   invalid = false;
-  setValue(root, "repo-apps-0", "review-bot");
   submit(root);
   await settle();
-  expect(requests.find((request) => request.method === "PUT")?.body).toMatchObject({
-    repositories: { "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"] } },
+  expect(requests.find((request) => request.method === "PUT")?.body).toEqual({
+    default: MERGING.default,
     projects: { abc: { lane: "project" } },
   });
 });
@@ -168,7 +152,6 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
         overlapHold: true,
         conflictProneAfter: 2,
         conflictProneDays: 7,
-        parallelFiles: [],
         hotFiles: [
           { repository: "acme/app", path: "src/a.ts", conflicts: 2, items: [], held: true },
         ],
@@ -181,8 +164,7 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
   const hold = root.querySelector<HTMLInputElement>('[name="overlap-hold"]')!;
   hold.checked = false;
   hold.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-  expect(root.querySelector<HTMLInputElement>('[name="hot-hold"]')!.disabled).toBe(true);
-  expect(root.querySelector<HTMLInputElement>('[name="hot-hold"]')!.checked).toBe(true);
+  expect(root.querySelector('[name="hot-hold"]')).toBeNull();
   setValue(root, "merge-conflict-prone-days", "31");
   submit(root);
   await settle();
@@ -198,6 +180,5 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
     overlapHold: false,
     conflictProneAfter: 4,
     conflictProneDays: 14,
-    parallelFiles: [],
   });
 });

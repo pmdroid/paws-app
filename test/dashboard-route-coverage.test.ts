@@ -136,6 +136,29 @@ describe("dashboard routes on the production server", () => {
     expect(await anonymousMismatches(http)).toEqual([]);
   });
 
+  test.each(["repository-vm", "repository-rules", "repository-descriptions"])(
+    "the removed %s route returns 404",
+    async (route) => {
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        const response = await request(method, `/api/settings/${route}`, {
+          cookie: fixture.adminCookie,
+          origin: fixture.origin,
+          "x-paws-csrf": fixture.adminCsrfToken,
+        });
+        await response.body?.cancel();
+        expect(response.status).toBe(404);
+      }
+    },
+  );
+
+  test("the read-only runner packages endpoint rejects an admin PUT without a write token", async () => {
+    const response = await request("PUT", "/api/settings/runner-packages?runner=box", {
+      cookie: fixture.adminCookie,
+    });
+    expect(response.status).toBe(405);
+    await response.body?.cancel();
+  });
+
   test("a route answering anonymous requests without a declaration fails", async () => {
     const open = http.find((entry) => entry.pattern === "/health")!;
     const { anonymous: _, publicReason: __, ...undeclared } = open;

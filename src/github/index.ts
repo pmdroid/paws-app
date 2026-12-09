@@ -51,7 +51,12 @@ export type {
   MergeQueueRemoval,
   MergeQueueRemovalCause,
 } from "./merge-queue";
-export { checkGitHubSignature, handleGitHubWebhook } from "./webhook";
+export {
+  checkGitHubSignature,
+  deliveryBody,
+  handleGitHubWebhook,
+  hasGitHubSignatureFormat,
+} from "./webhook";
 export type { SignatureCheck } from "./webhook";
 export { signAppJwt } from "./jwt";
 export {
@@ -114,6 +119,7 @@ export {
 } from "./review-replies";
 export type { ReviewThread, ReviewThreadComment } from "./review-threads";
 export { listMergedPullsSince, readMergedPull, readPullComments } from "./pull-comments";
+export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull, PullComment } from "./pull-comments";
 export type {
   FetchUpstreamMainInput,
@@ -134,6 +140,7 @@ export type { CiRerunInput, CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiInput, CandidateCiResult } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
+export { readinessClient, trackReadinessReads } from "./readiness";
 export type {
   FailedCheck,
   HeadChecks,
@@ -142,6 +149,7 @@ export type {
   PassedCheck,
   PullCi,
   Readiness,
+  WaitingCiCheck,
 } from "./readiness";
 export {
   acquireOperationToken,
@@ -182,7 +190,7 @@ export type {
   CiCheck,
   CiCheckState,
 } from "./types";
-export type { GitHubWebhook } from "./webhook";
+export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
 export { defaultGitExec } from "./git";
 export {

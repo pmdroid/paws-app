@@ -81,6 +81,51 @@ export async function ensureBareMirror(options: {
   return onMirror(path, () => refreshMirror(path, options));
 }
 
+export async function ensureCandidateCommits(options: {
+  remoteUrl: string;
+  owner: string;
+  repo: string;
+  pawsRoot: string;
+  commits: readonly string[];
+  networkGit: (args: string[]) => Promise<string>;
+}): Promise<string> {
+  const path = mirrorPath(options.pawsRoot, options.owner, options.repo);
+  return onMirror(path, async () => {
+    if (!(await exists(path))) {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await git(["init", "--bare", "--quiet", path]);
+    }
+    const missing: string[] = [];
+    for (const commit of new Set(options.commits))
+      if (!(await revParse(path, `${commit}^{commit}`))) missing.push(commit);
+    if (missing.length > 0)
+      await options.networkGit([
+        "--git-dir",
+        path,
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--depth",
+        "1",
+        options.remoteUrl,
+        ...missing,
+      ]);
+    return path;
+  });
+}
+
+export type MergeBase = (a: string, b: string) => Promise<string>;
+
+export function mergeBaseOf(
+  repo: string,
+  a: string,
+  b: string,
+  fallback?: MergeBase,
+): Promise<string> {
+  const onMissing = fallback && (() => fallback(a, b));
+  return git(["-C", repo, "merge-base", a, b]).then((sha) => sha.trim(), onMissing);
+}
+
 async function refreshMirror(
   path: string,
   options: Parameters<typeof ensureBareMirror>[0],
@@ -136,24 +181,6 @@ export async function resolveStartRef(
     if (await revParse(gitDir, ref)) return ref;
   }
   return undefined;
-}
-
-/**
- * The last fetched `origin/main` of the repository's bare mirror and every file path in it, from
- * local objects only. `null` before Paws has cloned the repository.
- */
-export async function mirrorFiles(options: {
-  owner: string;
-  repo: string;
-  pawsRoot: string;
-}): Promise<{ mirror: string; commit: string; files: string[] } | null> {
-  const mirror = mirrorPath(options.pawsRoot, options.owner, options.repo);
-  if (!(await exists(mirror))) return null;
-  const ref = await resolveStartRef(mirror);
-  const commit = ref && (await revParse(mirror, `${ref}^{commit}`));
-  if (!commit) return null;
-  const listed = await git(["--git-dir", mirror, "ls-tree", "-r", "-z", "--name-only", commit]);
-  return { mirror, commit, files: listed.split("\0").filter(Boolean) };
 }
 
 /**

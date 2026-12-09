@@ -21,21 +21,18 @@ import {
   unansweredRunnerQuestionsSteps,
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
-  answeredRunQuestionSteps,
-  slotMovedFromSteps,
-  largerRunnerIdsSteps,
-  workspaceRunnerIdsSteps,
   questionRowByIdSteps,
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
   getRunSteps,
+  releaseTestPermit,
+  takeTestPermitSteps,
   markRunSteps,
   applyWorkItemEventSteps,
   finishRunnerWorkSteps,
   deleteRunnerWorkGrantsSteps,
   recordRunHangSteps,
   itemStartedRunnerWorkSteps,
-  lastRunResultSteps,
   leasedRunnerWorkCommandSteps,
   onlineMemberRunnersSteps,
   runnerHostVersionSteps,
@@ -52,6 +49,8 @@ import {
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getWorkItemSteps,
+  missingModelOptions,
+  runnerRejectionsLine,
   reachTimeLimit,
   refundLostTurnAsync,
   listHooks,
@@ -66,6 +65,7 @@ import {
   runnerLaneHelperWaitingSteps,
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
+  latestItemIssueVmSteps,
   saveCheckpoint,
   saveCheckpointSteps,
   runnerLeaseCutoff,
@@ -133,7 +133,7 @@ import { createRemoteCancellation } from "./cancel";
 import { createRemoteHandover } from "./handover";
 import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
-import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
+import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
 import {
   createRemoteCheckpoint,
@@ -175,14 +175,13 @@ import {
   checkpointStart,
   isReadOnlyTaskMode,
   isResponseTaskMode,
-  OUT_OF_MEMORY_REASON,
   PawsShutdown,
-  RUNNER_MOVE,
-  RUNNER_OVERLOADED_REASON,
   RunnerCapacityWait,
+  RunnerModelUnavailable,
   StaleQuestionOwner,
   assertQuestionOwner,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   SavedWorkRewritten,
@@ -191,7 +190,9 @@ import {
   type WorkspaceHook,
 } from "../core";
 import {
+  isInRunnerScope,
   sessionHolderSteps,
+  handedOverFromSteps,
   runRunnerSteps,
   PlacementRaceError,
   RUNNER_ONLINE_MS,
@@ -201,10 +202,6 @@ import {
   type PlacementRefusal,
   type RunnerPlacement,
 } from "../runner-placement";
-
-class RunnerUnavailableError extends Error {
-  override readonly name = "RunnerUnavailableError";
-}
 
 /** The runner did not finish preparing the agent in time. It is temporary, so the item retries. */
 export class RemotePreparationTimeout extends Error {
@@ -400,8 +397,12 @@ export function createRemoteAgentRunner(options: {
     const selected = await place(itemId, placement, rejected, offered, untils);
     if (selected) return { ...selected, offered };
     const details: string[] = [];
-    for (const refusal of rejected)
-      details.push(`${await runnerName(refusal.runnerId)}: ${refusal.detail}`);
+    for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
+      const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
+      details.push(
+        `${await runnerName(runnerId)}: ${reasons.map(({ detail }) => detail).join(", ")}`,
+      );
+    }
     if (!details.length) details.push("no paired runners in the task workspace");
     console.warn("Runner placement failed", {
       itemId,
@@ -412,8 +413,23 @@ export function createRemoteAgentRunner(options: {
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
     const busy = busyRunners(rejected);
+    const agent = placement.profile?.agent;
+    const model = placement.profile?.model;
+    const alternatives = offered.length ? null : missingModelOptions(rejected);
+    if (agent && model && alternatives)
+      throw new RunnerModelUnavailable(placement.role, agent, model, alternatives, details);
+    const placementReasons = [runnerRejectionsLine(details)];
+    if (agent && !offered.length && rejected.some(({ code }) => code === "not_signed_in")) {
+      const vm = await store.run((q) => latestItemIssueVmSteps(q, itemId));
+      if (
+        vm?.runnerId &&
+        vm.state === "awake" &&
+        rejected.some(({ runnerId, code }) => runnerId === vm.runnerId && code === "not_signed_in")
+      )
+        throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
+    }
     if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
-      throw new RunnerCapacityWait([], undefined, details);
+      throw new RunnerCapacityWait([], undefined, placementReasons);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
@@ -423,7 +439,6 @@ export function createRemoteAgentRunner(options: {
       const need = await options.placement.setupNeed(placement);
       if (need) throw new RunnerSetupRequired(need);
     }
-    const agent = placement.profile?.agent;
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
     const resetsAt = agent
       ? (accountCheck ??
@@ -437,13 +452,10 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const model = placement.profile?.model;
-    const modelWait = Boolean(
-      busy.length === 0 &&
-      agent &&
-      model &&
-      rejected.some((refusal) => refusal.code === "model_not_offered"),
-    );
+    const modelProbeRunners = rejected
+      .filter(({ code }) => code === "model_not_offered")
+      .map(({ runnerId }) => runnerId);
+    const modelWait = Boolean(busy.length === 0 && agent && model && modelProbeRunners.length);
     if (
       (resetsAt === null || heldForSession || busy.length > 0) &&
       (busy.length > 0 ||
@@ -456,9 +468,10 @@ export function createRemoteAgentRunner(options: {
             ? SESSION_GRACE_MS
             : undefined
           : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
-        details,
+        placementReasons,
         modelWait,
         accountLimits(rejected),
+        agent && modelProbeRunners.length ? { agent, runnerIds: modelProbeRunners } : undefined,
       );
     const readyRunners = options.placement
       ? async () => {
@@ -577,9 +590,21 @@ export function createRemoteAgentRunner(options: {
     const offered = options.placement
       ? await options.placement.candidates({
           ...placement,
-          onRejected: (refusal) => rejected.push(refusal),
+          onRejected: (refusal) => {
+            if (isInRunnerScope(refusal.eligibilityReason)) rejected.push(refusal);
+          },
         })
       : [];
+    const alternatives = offered.length ? null : missingModelOptions(rejected);
+    const agent = placement.profile?.agent;
+    if (agent && placement.profile?.model && alternatives)
+      return new RunnerModelUnavailable(
+        placement.role,
+        agent,
+        placement.profile.model,
+        alternatives,
+        [`${name}: ${agent} doesn't offer ${model}`],
+      );
     return modelMissWait(
       rejected,
       offered.map((runner) => runner.id),
@@ -612,6 +637,7 @@ export function createRemoteAgentRunner(options: {
             ...placement,
             reserved: await unassigned(item.currentRunId),
             onRejected: (refusal) => {
+              if (!isInRunnerScope(refusal.eligibilityReason)) return;
               rejected.push(refusal);
               if (refusal.until !== undefined) untils.push(refusal.until);
             },
@@ -657,7 +683,6 @@ export function createRemoteAgentRunner(options: {
         continue;
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
-        if (placement.checks) return null;
         const runId = item!.currentRunId!;
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
@@ -810,7 +835,7 @@ export function createRemoteAgentRunner(options: {
     cancelItem,
     handOverItem,
     runInProgress: (runId: string) => readers.has(runId),
-    forItem(itemId: string) {
+    forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
       const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
@@ -824,9 +849,9 @@ export function createRemoteAgentRunner(options: {
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
-        // A handover outlives this call: after a restart the run still avoids the runner it left.
+        const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         if (!move.from && !input.prepareOnly && input.role === "implementer") {
-          const left = await handedOverFrom(store, itemId);
+          const left = await store.run((q) => handedOverFromSteps(q, itemId, runId));
           if (left) Object.assign(move, left);
         }
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
@@ -896,7 +921,6 @@ export function createRemoteAgentRunner(options: {
           profile && holder?.agent === profile.agent && holder.bindingId !== null
             ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
             : undefined;
-        const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         const { pinnedRunnerId, preferRunnerId } =
           !input.prepareOnly && runId
             ? await store.run((q) =>
@@ -966,6 +990,7 @@ export function createRemoteAgentRunner(options: {
               isChecks
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
+                    Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
                     Bun.deepEquals(open.closeoutFocus ?? null, input.closeoutFocus ?? null) &&
@@ -1826,7 +1851,7 @@ export function createRemoteAgentRunner(options: {
                   },
                   ...(runtimes ? { runtimes } : {}),
                   closeoutRulesFirst: true,
-                  rulecheckMode: input.checksCommand!.rulecheckMode,
+                  ...input.checksCommand!,
                   ...(input.fromCi?.length ? { fromCi: [...input.fromCi] } : {}),
                   ...(input.carried?.length ? { carried: [...input.carried] } : {}),
                   ...(input.closeoutFocus
@@ -2000,18 +2025,22 @@ export function createRemoteAgentRunner(options: {
                   yield* work.identitySteps(q, selected.id, true);
                   yield* assertOwner(q);
                   signal.throwIfAborted();
-                  if (!isChecks) {
-                    const { id, runId: selectedRunId } = selected;
-                    const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
-                    if (!(yield* runnerHasCapacitySteps(q, id, now(), selectedRunId, others)))
-                      throw new RetryableRunnerError(
-                        id,
-                        "Runner became busy before assignment",
-                        undefined,
-                        false,
-                        undefined,
-                        true,
-                      );
+                  const { id, runId: selectedRunId } = selected;
+                  const at = now();
+                  const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
+                  const held = isChecks
+                    ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
+                    : 0;
+                  if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
+                    if (isChecks) throw new RunnerCapacityWait([id]);
+                    throw new RetryableRunnerError(
+                      id,
+                      "Runner became busy before assignment",
+                      undefined,
+                      false,
+                      undefined,
+                      true,
+                    );
                   }
                   yield* work.assignSteps(
                     q,
@@ -2032,6 +2061,12 @@ export function createRemoteAgentRunner(options: {
                         });
                     },
                   );
+                  if (onDispatch && input.role === "implementer" && !isChecks)
+                    yield* onDispatch(
+                      q,
+                      selected.runId,
+                      (yield* runnerNameSteps(q, selected.id)) ?? selected.id,
+                    );
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)
@@ -2482,6 +2517,28 @@ export function createRemoteAgentRunner(options: {
                   answer: answerPolicyRequest(policy, event),
                 });
               }
+              if (event.type === "test_permit" && assigned.type === "run") {
+                await answerOwned({
+                  ...origin,
+                  answer: function* (q) {
+                    const permit = yield* takeTestPermitSteps(q, {
+                      runId: assigned.runId,
+                      runnerId: selected.id,
+                      now: now(),
+                      cpus: event.cpus,
+                      memoryGb: event.memory_gb,
+                    });
+                    if (permit.granted) return JSON.stringify({ granted: true });
+                    const holdRun = permit.holder ? yield* getRunSteps(q, permit.holder) : null;
+                    const item = holdRun ? yield* getWorkItemSteps(q, holdRun.itemId) : null;
+                    return JSON.stringify({
+                      granted: false,
+                      holder: item?.linearIdentifier ?? null,
+                      retryAfterMs: 5000,
+                    });
+                  },
+                });
+              }
               if (event.type === "ci_rerun" && !answered) {
                 await check();
                 const rerun = input.ciRerun
@@ -2623,7 +2680,15 @@ export function createRemoteAgentRunner(options: {
                   body: event.body,
                   ...(event.remaining ? { remaining: event.remaining } : {}),
                 });
-              if (event.type === "closeout") await input.closeoutProgress?.record(event.progress);
+              if (event.type === "closeout") {
+                if (
+                  assigned.type === "run" &&
+                  event.progress.type === "finished" &&
+                  event.progress.testPermit
+                )
+                  await releaseTestPermit(ownedStore, assigned.runId, now(), true);
+                await input.closeoutProgress?.record(event.progress);
+              }
               if (event.type === "plan")
                 await emit(
                   {
@@ -3219,9 +3284,11 @@ export function createRemoteAgentRunner(options: {
                   : ((command.type === "run" && command.checkpoint !== false) ||
                       command.type === "task") &&
                     state === "running"));
-            if (!detached && !(questionError instanceof StaleQuestionOwner))
+            if (!detached)
               try {
-                if (command)
+                if (command?.type === "run")
+                  await releaseTestPermit(ownedStore, command.runId, now());
+                if (command && !(questionError instanceof StaleQuestionOwner))
                   await endAgentWait(
                     ownedStore,
                     { itemId, runId: command.runId, generation: command.generation },
@@ -3354,7 +3421,6 @@ export function createConversationTurns(options: {
   store: Db;
   helpers: RunnerHelpers;
   now?: () => number;
-  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
 }) {
   return conversationTurns({ ...options, holder: sessionHolderSteps });
 }
@@ -3396,46 +3462,6 @@ function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
  */
 function waitsOnQuestion(store: Db, runId: string): Promise<boolean> {
   return store.run((q) => runWaitsOnQuestionSteps(q, runId));
-}
-
-/**
- * The runner the item's last implementer turn handed its session over from, read from that
- * turn's stored result so a restart keeps the move. Null once a later turn ran anywhere.
- */
-async function handedOverFrom(store: Db, itemId: string): Promise<HandoverMove | null> {
-  const row = await store.run((q) => lastRunResultSteps(q, itemId));
-  if (!row) return null;
-  const result = JSON.parse(row.payload) as { handedOver?: boolean; failureReason?: string };
-  const outOfMemory = result.failureReason === OUT_OF_MEMORY_REASON;
-  const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
-  if (
-    result.handedOver !== true &&
-    (await store.run((q) => answeredRunQuestionSteps(q, row.runId, reason))) !== RUNNER_MOVE &&
-    !(await store.run((q) => slotMovedFromSteps(q, itemId, row.runId, row.runnerId)))
-  )
-    return null;
-  const command = JSON.parse(
-    Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
-      "utf8",
-    ),
-  ) as { repository?: { owner?: string; repo?: string } };
-  const repository = command.repository;
-  const exclude =
-    result.handedOver === true || !outOfMemory
-      ? []
-      : await store.run(function* (q) {
-          const larger = (yield* largerRunnerIdsSteps(q, row.runnerId)) ?? [];
-          return (yield* workspaceRunnerIdsSteps(q, row.runnerId)).filter(
-            (id) => id !== row.runnerId && !larger.includes(id),
-          );
-        });
-  return {
-    from: row.runnerId,
-    ...(exclude.length ? { exclude } : {}),
-    ...(repository?.owner && repository.repo
-      ? { repository: `${repository.owner}/${repository.repo}` }
-      : {}),
-  };
 }
 
 /** Why no runner can take a handed-over run yet. */

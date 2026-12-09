@@ -9,16 +9,15 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/runner-models/index.ts"],
   summary: "Model families resolve from the catalog at run start and stay pinned across retries.",
   secondIssue: true,
-  config: `[agents.defaults.implementer]
-agent = "codex"
-model = "sol"
-[agents.defaults.reviewer]
-agent = "claude"
-model = "opus"
-[agents.defaults.reviewer_fallback]
-agent = "grok"
-model = "fast"
-`,
+  env: {
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
+    PAWS_DEFAULT_IMPLEMENTER_MODEL: "sol",
+    PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
+    PAWS_DEFAULT_REVIEWER_AGENT: "claude",
+    PAWS_DEFAULT_REVIEWER_MODEL: "opus",
+    PAWS_DEFAULT_HELPER_AGENT: "grok",
+    PAWS_DEFAULT_HELPER_MODEL: "fast",
+  },
   modelCatalogs: () =>
     syncSteps(() => [
       { agent: "codex", models: [{ id: "gpt-6.2-sol" }, { id: newest }] },
@@ -56,15 +55,15 @@ model = "fast"
         requestedModels: unknown;
       } | null;
       proof.expect(
-        `${issue.identifier} stores the requested families and resolves the available fallback`,
+        `${issue.identifier} stores the requested families and resolves the available helper`,
         Bun.deepEquals(saved?.profiles, {
-          implementer: { agent: "codex", model },
+          implementer: { agent: "codex", model, effort: "medium" },
           reviewer: { agent: "claude", model: "opus" },
-          reviewerFallback: { agent: "grok", model: "grok-4-fast" },
+          helper: { agent: "grok", model: "grok-4-fast" },
         }) &&
           Bun.deepEquals(saved?.requestedModels, {
             implementer: "sol",
-            reviewerFallback: "fast",
+            helper: "fast",
           }),
         saved,
       );

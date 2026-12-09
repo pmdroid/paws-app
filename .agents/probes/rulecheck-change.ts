@@ -6,6 +6,21 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 
 type Finding = { path: string; line: number; column: number; ruleId: string; remediation: string };
 type Baseline = { rules?: Record<string, { paths?: Record<string, number> }> };
+type TestResult = {
+  testResultVersion: 1;
+  outcome: "pass" | "fail" | "error";
+  fixtures: { total: number; passed: number };
+  mismatches: {
+    ruleId: string;
+    fixture: number;
+    path: string;
+    expected: string;
+    actual: string | null;
+    message: string;
+  }[];
+  uncoveredRuleIds: string[];
+  diagnostics: string[];
+};
 
 function run(command: string, args: string[], cwd: string) {
   const ran = spawnSync(command, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -40,16 +55,41 @@ function inventory(repo: string, sha: string): Map<string, unknown> {
   return new Map(rules.map((rule) => [rule.id, rule]));
 }
 
+export function formatTestResult(result: TestResult): string[] {
+  const detail = result.mismatches.map(
+    ({ ruleId, fixture, path, expected, actual, message }) =>
+      `[${ruleId}] fixture ${fixture} ${path}: expected ${expected}, got ${actual} — ${message}`,
+  );
+  if (result.uncoveredRuleIds.length)
+    detail.push(`Rules without a positive fixture: ${result.uncoveredRuleIds.join(", ")}`);
+  detail.push(...result.diagnostics);
+  if (result.outcome === "pass")
+    detail.push(`Fixtures: ${result.fixtures.passed} of ${result.fixtures.total} passed`);
+  return detail;
+}
+
+function parseTestResult(stdout: string): TestResult | null | undefined {
+  try {
+    return JSON.parse(stdout) as TestResult | null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
+
 function proposed(repo: string, head: string, scratch: string) {
   if (!hasRules(repo, head)) return { failures: [], detail: ["The head has no rules."] };
   const failures: string[] = [];
   const detail: string[] = [];
   const lines = (text: string) => (text.trim() ? text.trimEnd().split("\n") : []);
-  const fixtures = rulecheck(repo, "test", head, "--strict-fixtures");
-  if (fixtures.status !== 0) {
+  let fixtures = rulecheck(repo, "test", head, "--strict-fixtures", "--format", "json");
+  const testResult = parseTestResult(fixtures.stdout);
+  if (fixtures.status !== null && fixtures.status !== 0 && testResult === undefined)
+    fixtures = rulecheck(repo, "test", head, "--strict-fixtures");
+  if (fixtures.status !== 0)
     failures.push(`rulecheck test exited ${fixtures.status ?? fixtures.signal}`);
-    detail.push(...lines(fixtures.stdout + fixtures.stderr));
-  }
+  if (testResult?.testResultVersion === 1) detail.push(...formatTestResult(testResult));
+  else if (fixtures.status !== 0) detail.push(...lines(fixtures.stdout + fixtures.stderr));
   const args = ["--format", "json"];
   const baseline = readBaseline(repo, head);
   if (baseline !== null) {
@@ -93,42 +133,62 @@ function grownAllowances(repo: string, base: string, head: string): string[] {
   return lines;
 }
 
-function main(repo: string, base: string, head: string): number {
-  if (!git(repo, "diff", "--name-only", base, head, "--", ".rulecheck").trim()) {
-    console.log("This change does not touch .rulecheck.");
-    return 0;
-  }
-  const scratch = mkdtempSync(join(tmpdir(), "closeout-rulecheck-change-"));
-  try {
-    const { failures, detail } = proposed(repo, head, scratch);
-    const lines = [
+export function formatProbeResult(result?: {
+  failures: string[];
+  detail?: string[];
+  rules?: string[];
+  allowances?: string[];
+}) {
+  if (!result) return { output: "This change does not touch .rulecheck.", exitCode: 0 };
+  const { failures, detail = [], rules = [], allowances = [] } = result;
+  return {
+    exitCode: failures.length > 0 ? 1 : 0,
+    output: [
       failures.length > 0
         ? `The proposed rules fail on this head: ${failures.join("; ")}.`
         : "The proposed rules pass on this head.",
       ...detail,
       "Rule changes:",
-      ...ruleDiff(repo, base, head),
+      ...rules,
       "Baseline allowances that grew:",
-      ...grownAllowances(repo, base, head),
-      "This change edits .rulecheck, so a person approves this exact head.",
-    ];
-    console.log(lines.join("\n"));
+      ...allowances,
+    ].join("\n"),
+  };
+}
+
+function main(repo: string, base: string, head: string) {
+  if (!git(repo, "diff", "--name-only", base, head, "--", ".rulecheck").trim())
+    return formatProbeResult();
+  const scratch = mkdtempSync(join(tmpdir(), "closeout-rulecheck-change-"));
+  try {
+    return formatProbeResult({
+      ...proposed(repo, head, scratch),
+      rules: ruleDiff(repo, base, head),
+      allowances: grownAllowances(repo, base, head),
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-  return 1;
 }
 
-try {
+function runCli(): number {
   const { base, head, repo } = parseArgs({
     options: { base: { type: "string" }, head: { type: "string" }, repo: { type: "string" } },
   }).values;
   const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
   if (!base || !head || !repo || !sha.test(base) || !sha.test(head))
     throw new Error("usage: rulecheck-change.ts --base <sha> --head <sha> --repo <checkout>");
-  process.exitCode = main(resolve(repo), base, head);
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.log(`The proposed rules fail on this head: ${message}`);
-  process.exitCode = 1;
+  const { output, exitCode } = main(resolve(repo), base, head);
+  console.log(output);
+  return exitCode;
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = runCli();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`The proposed rules fail on this head: ${message}`);
+    process.exitCode = 1;
+  }
 }

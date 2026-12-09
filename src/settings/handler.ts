@@ -1,23 +1,22 @@
 import { journalCaught } from "../journal";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  DEFAULT_CI_FIX_ATTEMPTS,
+  ENV_SETTINGS,
+  loadDeploymentDefaults,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   loadSettings,
   parseAgentSettings,
-  parseMergeSettings,
   parseQueueSettings,
   readAgentSettings,
   readSettingSections,
   SETTINGS_SECTIONS,
-  readMergeSettings,
+  readSettingsDefaults,
   readQueueSettings,
-  storedMerge,
   writeAgentSettings,
   type AgentProfiles,
   type ImplementerName,
   type QueueSettings,
-  type StoredMerge,
+  type AgentSettings,
 } from "../config";
 import { isWorkspaceAdmin } from "../workspace";
 import { reviewerRunnerWarnings, type RunnerReadiness } from "./reviewer-runners";
@@ -44,6 +43,21 @@ function settingsRevision(home: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 32);
 }
 
+function agentSettingsView(settings: AgentSettings) {
+  const { implementer, reviewer } = settings.defaults;
+  return {
+    ...settings,
+    defaults: {
+      implementer: { ...implementer, source: { variable: ENV_SETTINGS.implementer.agent } },
+      reviewer: { ...reviewer, source: { variable: ENV_SETTINGS.reviewer.agent } },
+    },
+  };
+}
+
+export function ciFixSettingsView(ciFixAttempts: number) {
+  return { ciFixAttempts, source: { variable: ENV_SETTINGS.merge.ciFixAttempts } };
+}
+
 const SETTINGS_PATH = "/api/settings/agents";
 
 export async function handleAgentSettingsRequest(
@@ -64,8 +78,8 @@ export async function handleAgentSettingsRequest(
         return json({ failoverContext: config.agentSettings?.failoverContext ?? "note" });
       return json({
         failoverContext: "note",
-        ...readAgentSettings(config),
-        merge: { ciFixAttempts: readMergeSettings(config).ciFixAttempts },
+        ...agentSettingsView(readAgentSettings(config)),
+        merge: ciFixSettingsView(config.deploymentDefaults.ciFixAttempts),
         queue: readQueueSettings(config),
         revision: settingsRevision(options.home),
       });
@@ -84,20 +98,20 @@ export async function handleAgentSettingsRequest(
     journalCaught(caughtError2, "handler.handleAgentSettingsRequest.readJson", null);
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
+  const deployment = readSettingsDefaults(options.home) ?? loadDeploymentDefaults();
   let settings;
-  let mergeBody: unknown;
   let queueBody: unknown;
   let applyToWaiting = false;
   let confirmed = false;
   let expectedRevision: string | undefined;
   try {
-    // The workspace merge and queue settings travel next to the agent profiles.
     const {
       merge,
       queue,
       applyToWaiting: apply,
       revision,
       confirm,
+      defaults = {},
       ...agents
     }: Record<string, unknown> = isRecord(body) ? body : {};
     if (confirm !== undefined && typeof confirm !== "boolean")
@@ -109,29 +123,38 @@ export async function handleAgentSettingsRequest(
       throw new Error("revision must be a string");
     applyToWaiting = apply === true;
     expectedRevision = revision;
-    settings = parseAgentSettings(isRecord(body) ? agents : body);
-    mergeBody = merge;
+    if (!isRecord(body) || !isRecord(defaults)) throw new Error("Expected agent settings");
+    for (const [field, group] of [
+      ["reviewerFallback", "reviewerFallback"],
+      ["reviewer_fallback", "reviewerFallback"],
+      ["helper", "helper"],
+    ] as const)
+      if (field in defaults || field in agents)
+        throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
+    if (
+      merge !== undefined &&
+      (!isRecord(merge) ||
+        Object.keys(merge).some((key) => key !== "ciFixAttempts" && key !== "source"))
+    )
+      throw new Error("merge must contain only ciFixAttempts and its source");
+    settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
     queueBody = queue;
   } catch (error) {
     journalCaught(error, "handler.handleAgentSettingsRequest.isRecord", null);
     return json({ error: error instanceof Error ? error.message : "Invalid agent settings" }, 400);
   }
-  // A malformed saved file is repaired by this write, so its merge values fall back to defaults.
-  let previous: StoredMerge = {};
+  // A malformed saved file is repaired by this write.
   let previousQueue: QueueSettings | null = null;
-  let previousDefaults: AgentProfiles | null = null;
+  let previousSettings: AgentSettings | undefined;
   try {
     const config = loadSettings(options.home);
-    previousDefaults = readAgentSettings(config).defaults;
-    previous = storedMerge(config);
+    previousSettings = readAgentSettings(config);
     previousQueue = readQueueSettings(config);
   } catch (caughtError3) {
     journalCaught(caughtError3, "handler.handleAgentSettingsRequest.loadSettings", null);
   }
-  let merge: StoredMerge | undefined;
   let queue: QueueSettings | undefined;
   try {
-    if (mergeBody !== undefined) merge = { ...previous, ...parseMergeSettings(mergeBody) };
     if (queueBody !== undefined)
       queue = {
         ...(previousQueue ?? {
@@ -153,13 +176,14 @@ export async function handleAgentSettingsRequest(
       409,
     );
   let fleetWarnings: string[] = [];
-  if (options.fleet && !sameDefaults(previousDefaults, settings.defaults)) {
+  if (options.fleet && !sameDefaults(previousSettings?.defaults, settings.defaults)) {
     let check;
     try {
       check = checkAgentDefaults(
         settings.defaults,
         await options.fleet(),
         options.now?.() ?? Date.now(),
+        true,
       );
     } catch (caughtError6) {
       journalCaught(caughtError6, "handler.handleAgentSettingsRequest.fleet", null);
@@ -179,26 +203,22 @@ export async function handleAgentSettingsRequest(
     fleetWarnings = check.warnings;
   }
   let savedContext;
-  let saved: number;
   let savedQueue: QueueSettings;
   let waitingRuns = 0;
   try {
-    await writeAgentSettings(options.home, settings, merge, queue);
+    await writeAgentSettings(options.home, settings, queue);
     const config = loadSettings(options.home);
     savedContext = config.agentSettings?.failoverContext ?? "note";
-    saved = readMergeSettings(config).ciFixAttempts;
     savedQueue = queue ?? readQueueSettings(config);
-    if (applyToWaiting) waitingRuns = (await options.applyToWaiting?.()) ?? 0;
+    if (
+      applyToWaiting &&
+      !Bun.deepEquals(profileSettings(previousSettings), profileSettings(settings))
+    )
+      waitingRuns = (await options.applyToWaiting?.()) ?? 0;
   } catch (caughtError4) {
     journalCaught(caughtError4, "handler.handleAgentSettingsRequest.writeAgentSettings", null);
     return json({ error: "Agent settings could not be saved" }, 503);
   }
-  const before = previous.ciFixAttempts ?? DEFAULT_CI_FIX_ATTEMPTS;
-  if (merge?.ciFixAttempts !== undefined && merge.ciFixAttempts !== before)
-    await options.audit?.(
-      "settings.ci-fix-attempts",
-      `CI fix attempts ${before} → ${merge.ciFixAttempts}`,
-    );
   const hoursBefore = previousQueue?.startTimeoutHours ?? DEFAULT_QUEUE_START_TIMEOUT_HOURS;
   if (queue !== undefined && queue.startTimeoutHours !== hoursBefore)
     await options.audit?.(
@@ -219,9 +239,9 @@ export async function handleAgentSettingsRequest(
     journalCaught(caughtError5, "handler.handleAgentSettingsRequest.runnerReadiness", null);
   }
   return json({
-    ...settings,
+    ...agentSettingsView(settings),
     failoverContext: savedContext,
-    merge: { ciFixAttempts: saved },
+    merge: ciFixSettingsView(deployment.ciFixAttempts),
     queue: savedQueue,
     revision: settingsRevision(options.home),
     ...(applyToWaiting ? { waitingRuns } : {}),
@@ -229,12 +249,21 @@ export async function handleAgentSettingsRequest(
   });
 }
 
-function sameDefaults(previous: AgentProfiles | null, next: AgentProfiles): boolean {
+function profileSettings(settings: AgentSettings | undefined) {
+  return [
+    settings?.defaults.reviewerFallback,
+    settings?.defaults.helper,
+    settings?.presets ?? {},
+    settings?.allowed,
+  ];
+}
+
+function sameDefaults(previous: AgentProfiles | undefined, next: AgentProfiles): boolean {
   if (!previous) return false;
   const key = (defaults: AgentProfiles) =>
     JSON.stringify(
-      [defaults.implementer, defaults.reviewer, defaults.reviewerFallback, defaults.helper].map(
-        (profile) => (profile ? [profile.agent, profile.model] : null),
+      [defaults.reviewerFallback, defaults.helper].map((profile) =>
+        profile ? [profile.agent, profile.model] : null,
       ),
     );
   return key(previous) === key(next);

@@ -10,41 +10,62 @@ import {
   parseConfigToml,
   pawsPaths,
   memberVmSection,
+  readMemberVmSizes,
   vmProviderTokenStatus,
-  vmSizeFor,
 } from "../src/config";
 import { removeSecret, writeSecretFile } from "../src/credentials";
+import { startPaws } from "../src/index";
+
+test.each([
+  {
+    env: { PAWS_MEMBER_VM_BOAT_CPU: "4", PAWS_MEMBER_VM_BOAT_MEMORY_GB: "16" },
+    variable: "PAWS_MEMBER_VM_BOAT_CPU",
+  },
+  { env: { PAWS_MEMBER_VM_BOAT_CPU: "4" }, variable: "PAWS_MEMBER_VM_BOAT_CPU" },
+  {
+    env: { PAWS_MEMBER_VM_INSTABOX_MEMORY_GB: "8" },
+    variable: "PAWS_MEMBER_VM_INSTABOX_MEMORY_GB",
+  },
+])("startup rejects an invalid size and names $variable", async ({ env, variable }) => {
+  await expect(startPaws(env)).rejects.toThrow(variable);
+});
+
+test.each(["", "0", "-1", "3.5", "1e2", "9007199254740993"])(
+  "member VM counts reject '%s'",
+  (value) => {
+    expect(() => readMemberVmSizes({ PAWS_MEMBER_VM_EXE_DEV_DISK_GB: value })).toThrow(
+      "PAWS_MEMBER_VM_EXE_DEV_DISK_GB",
+    );
+  },
+);
+
+test("boat accepts its four size pairs and InstaBox accepts disk on its own", () => {
+  for (const cpu of [2, 4, 8, 16]) {
+    expect(
+      readMemberVmSizes({
+        PAWS_MEMBER_VM_BOAT_CPU: String(cpu),
+        PAWS_MEMBER_VM_BOAT_MEMORY_GB: String(cpu * 2),
+        PAWS_MEMBER_VM_INSTABOX_DISK_GB: "50",
+      }),
+    ).toEqual({ boat: { cpu, memoryGb: cpu * 2 }, instabox: { diskGb: 50 } });
+  }
+});
 
 describe("[vm_sizes]", () => {
-  test("each provider keeps its own size, and the settings round-trip", () => {
+  test("provider settings round-trip while legacy sizes are ignored", () => {
     expect(parseConfigToml("").vmSizes).toBeUndefined();
-    expect(memberVmSection({ offProviders: [], sizes: {} })).toBeUndefined();
+    expect(memberVmSection({ offProviders: [] })).toBeUndefined();
     const text =
       '[vm_sizes]\nprovider = "boat"\noff_providers = ["instabox"]\n\n[vm_sizes.exe-dev]\ncpu = 8 # vCPUs\nmemory_gb = 16\ndisk_gb = 100\nimage = "ubuntu:24.04"\npool = "build-eu_2"\n\n[vm_sizes.boat]\ncpu = 4\nmemory_gb = 8\n\n[vm_sizes.instabox]\ncpu = 2\nmemory_gb = 4\n';
     const settings = parseConfigToml(text).vmSizes;
     expect(settings).toEqual({
       provider: "boat",
       offProviders: ["instabox"],
-      sizes: {
-        "exe-dev": { cpu: 8, memoryGb: 16, diskGb: 100, image: "ubuntu:24.04", pool: "build-eu_2" },
-        boat: { cpu: 4, memoryGb: 8 },
-        instabox: { cpu: 2, memoryGb: 4 },
-      },
     });
-    expect(vmSizeFor(settings, "boat")).toEqual({ cpu: 4, memoryGb: 8 });
     expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual(settings);
   });
 
   test("invalid values are refused with their key", () => {
-    const cases: [string, string, string][] = [
-      ["exe-dev", "cpu = 0", "vm_sizes.cpu must be a whole number from 1 to 512"],
-      ["exe-dev", "cpus = 4", "have an unknown key: vm_sizes.exe-dev.cpus"],
-      ["instabox", "disk_gb = 20", "have an unknown key: vm_sizes.instabox.disk_gb"],
-    ];
-    for (const [provider, line, message] of cases)
-      expect(() => parseConfigToml(`[vm_sizes.${provider}]\n${line}\n`)).toThrow(
-        `Saved settings ${message}`,
-      );
     expect(() => parseConfigToml('[vm_sizes]\nprovider = "aws"\n')).toThrow(
       "vm_sizes.provider must be exe-dev, boat or instabox",
     );

@@ -1,3 +1,4 @@
+import { candidateSize } from "../src/loop/narrow-back";
 import { classifyPathsRisk, gitHubRiskInputs } from "../src/loop/candidate-risk";
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -10,6 +11,9 @@ import { repositoryAtPath, itemPathId } from "../src/loop";
 import { githubBlobCache, bindWorkItemRepository, getWorkItem, insertQueuedItem } from "../src/db";
 import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
+  COMMIT_LOOKUP_UNREACHABLE,
+  decision,
+  run,
   reviewRequirements,
   createGitReader,
   mergeResultPolicyError,
@@ -21,6 +25,7 @@ import {
   useGitReader,
 } from "../src/closeout-spec/facade";
 import { filled, loadCommitPolicy, loadPolicy } from "../src/closeout-spec/policy/load";
+import { ensureCandidateCommits, git as runGit, mergeBaseOf, mirrorPath } from "../src/acp";
 
 const temps: string[] = [];
 afterAll(() => {
@@ -111,6 +116,15 @@ function fixture(extra: Record<string, string> = {}) {
           status: 200,
           body: { merge_base_commit: { sha: base }, files: files.slice(0, 300) },
         };
+      }
+      const commit = /^\/commits\/([0-9a-f]{40})$/.exec(route);
+      if (commit) {
+        try {
+          git(work, "cat-file", "-e", `${commit[1]!}^{commit}`);
+          return { status: 200, body: { sha: commit[1] } };
+        } catch {
+          return { status: 422, body: { message: "No commit found" } };
+        }
       }
       const blob = /^\/git\/blobs\/([0-9a-f]+)$/.exec(route);
       if (blob)
@@ -451,5 +465,194 @@ test("production reader locates inspection checkouts by their stored item bindin
     expect(await repositoryAtPath(store.db, home, join(home, "outside", "app.git"))).toBeNull();
   } finally {
     await store.close();
+  }
+});
+
+test("the GitHub reader resolves commits that exist and no others", async () => {
+  const { head, client } = fixture();
+  const git = apiReader(client);
+  expect(await git.resolveCommit(MIRROR, head)).toEqual({ sha: head });
+  expect(await git.resolveCommit(MIRROR, "f".repeat(40))).toEqual({
+    sha: null,
+    outcome: "not found",
+    repository: "acme/app",
+  });
+  expect(await git.resolveCommit(MIRROR, "main")).toEqual({
+    sha: null,
+    outcome: "not a commit id",
+  });
+  expect(await git.resolveCommit("/elsewhere.git", head)).toEqual({
+    sha: null,
+    outcome: "no GitHub access",
+  });
+});
+
+test("with no local mirror, a decision keeps the commits Paws asked about", async () => {
+  const { head, client, home } = fixture();
+  useGitReader(apiReader(client));
+  try {
+    const judged = await decision({
+      repo: MIRROR,
+      base: head,
+      head,
+      gate: "beforePR",
+      evidenceDir: join(home, "evidence"),
+    });
+    expect(judged.base).toBe(head);
+    expect(judged.head).toBe(head);
+    expect(judged.message ?? "").not.toContain("does not resolve to a commit");
+  } finally {
+    useGitReader(null);
+  }
+});
+
+test("with no local mirror, Closeout's run resolves base and head once, through GitHub", async () => {
+  const { work, client, home } = fixture();
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", work, ...args], { stdio: "pipe" })
+      .toString()
+      .trim();
+  const base = git("rev-parse", "HEAD");
+  writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
+  git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qam", "change");
+  const head = git("rev-parse", "HEAD");
+  useGitReader(apiReader(client));
+  try {
+    const judged = await run({
+      repo: MIRROR,
+      base,
+      head,
+      gate: "beforePR",
+      candidate: { session: "impl", model: "claude", provider: "anthropic" },
+      evidenceDir: join(home, "evidence"),
+      pawsHome: home,
+    });
+    expect(judged.message ?? "").not.toContain("does not resolve to a commit");
+  } finally {
+    useGitReader(null);
+  }
+});
+
+test("a wiped Paws home gets the candidate's base and head back from the remote", async () => {
+  const { work, home, client, calls } = fixture();
+  const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
+  const origin = join(work, "..", "origin.git");
+  git("-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const fork = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "checkout", "-qb", "candidate");
+  writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
+  git(
+    "-C",
+    work,
+    "-c",
+    "user.name=Acme",
+    "-c",
+    "user.email=acme@example.com",
+    "commit",
+    "-qam",
+    "c",
+  );
+  git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/work");
+  const head = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "checkout", "-q", "main");
+  git("-C", work, "config", "user.name", "Acme");
+  git("-C", work, "config", "user.email", "acme@example.com");
+  git("-C", work, "commit", "-qm", "main", "--allow-empty");
+  const base = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "push", "-q", "origin", "main");
+  const fetches: string[][] = [];
+  const restore = (commits = [base, head]) =>
+    ensureCandidateCommits({
+      remoteUrl: `file://${origin}`,
+      owner: "acme",
+      repo: "app",
+      pawsRoot: home,
+      commits,
+      networkGit: async (args) => {
+        fetches.push(args);
+        return git(...args);
+      },
+    });
+  const path = await restore();
+  expect(path).toBe(mirrorPath(home, "acme", "app"));
+  expect(git("--git-dir", path, "rev-parse", `${head}^{commit}`)).toBe(head);
+  expect(git("--git-dir", path, "diff", "--name-only", base, head)).toBe("src/app.ts");
+  await restore();
+  expect(fetches).toHaveLength(1);
+  const reader = apiReader(client);
+  const fallback = async (a: string, b: string) => {
+    const view = await reader.compare(MIRROR, a, b);
+    if (!view.ok) throw new Error(view.stderr);
+    await restore([view.mergeBase]);
+    return view.mergeBase;
+  };
+  expect(await mergeBaseOf(work, base, head, fallback)).toBe(fork);
+  expect(calls).toEqual([]);
+  await expect(runGit(["-C", path, "diff", `${base}...${head}`])).rejects.toThrow("no merge base");
+  const resolved = await mergeBaseOf(path, base, head, fallback);
+  expect(resolved).toBe(fork);
+  expect(fetches).toHaveLength(2);
+  expect(calls).toEqual([`/repos/acme/app/compare/${base}...${head}?per_page=1`]);
+  expect(git("-C", path, "diff", "--name-only", `${resolved}..${head}`)).toBe(
+    git("-C", work, "diff", "--name-only", `${base}...${head}`),
+  );
+  const sized = await candidateSize(runGit, path, base, head, async () => resolved);
+  expect(sized).toEqual({ head, files: 1, lines: 2 });
+});
+
+async function missingHead(status: number) {
+  const { head, client, home } = fixture();
+  const missing = "e".repeat(40);
+  const failing: GitHubClient = {
+    async request(input) {
+      if (input.path.endsWith(`/commits/${missing}`)) return { status, body: { message: "x" } };
+      return client.request(input);
+    },
+  };
+  useGitReader(apiReader(failing));
+  try {
+    return (
+      await run({
+        repo: MIRROR,
+        base: head,
+        head: missing,
+        gate: "beforePR",
+        candidate: { session: "impl", model: "claude", provider: "anthropic" },
+        evidenceDir: join(home, "evidence"),
+        pawsHome: home,
+      })
+    ).message;
+  } finally {
+    useGitReader(null);
+  }
+}
+
+test("a head commit GitHub doesn't have is named with where Paws looked", async () => {
+  const message = await missingHead(404);
+  expect(message).toContain("could not find the head commit eeeeeeeeeeee… in acme/app");
+  expect(message).toContain("local git (no mirror), GitHub (not found)");
+  expect(message).toContain("may not be pushed, or the branch was force-pushed");
+});
+
+test("a GitHub error while looking up the head asks for a retry", async () => {
+  const message = await missingHead(502);
+  expect(message).toContain("GitHub (error: 502)");
+  expect(message).toContain(COMMIT_LOOKUP_UNREACHABLE);
+});
+
+test("with a local checkout, Closeout never asks GitHub for the commit", async () => {
+  const { work, head, client, calls, home } = fixture();
+  useGitReader(apiReader(client));
+  try {
+    await decision({
+      repo: work,
+      base: head,
+      head,
+      gate: "beforePR",
+      evidenceDir: join(home, "evidence"),
+    });
+    expect(calls.filter((path) => path.includes("/commits/"))).toEqual([]);
+  } finally {
+    useGitReader(null);
   }
 });

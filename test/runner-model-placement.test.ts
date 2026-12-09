@@ -3,16 +3,15 @@ import { eq } from "drizzle-orm";
 import {
   getWorkItem,
   listItemHolds,
+  recordRunnerAgentsSteps,
   latestModelCatalogSteps,
   saveAgentModelCatalog,
-  noRunnerOffersLine,
+  runnerRejectionsLine,
   quotaCooldownLine,
   type Db,
-  type PlacementRefusalCode,
 } from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { repositoryProfileSteps } from "../src/runner-models";
-import { parseRepositoryConfig, resolveRepositorySettings } from "../src/repository-config";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -44,6 +43,61 @@ const request = {
   purpose: "work" as const,
 };
 
+test("reviewer and implementer turns refuse an unoffered Codex model", async () => {
+  const { db, pair, queue } = await fixture();
+  const runnerId = await pair("runner", 2, null);
+  await signInFixtureRunner(db, runnerId, "codex");
+  await offerFixtureModels(db, runnerId, "codex", ["gpt-6.1-sol"]);
+  await queue("item");
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  for (const role of ["reviewer", "implementer"] as const) {
+    const rejections: unknown[] = [];
+    expect(
+      await placement.candidates({
+        ...request,
+        role,
+        profile: { agent: "codex", model: MODEL },
+        onRejected: (refusal) => void rejections.push(refusal),
+      }),
+    ).toEqual([]);
+    expect(rejections).toContainEqual({
+      runnerId,
+      code: "model_not_offered",
+      detail: `codex doesn't offer ${MODEL}`,
+      models: ["gpt-6.1-sol"],
+    });
+  }
+  const report = (version: string) =>
+    db.run((q) =>
+      recordRunnerAgentsSteps(q, runnerId, [{ agent: "codex", status: "current", version }], NOW),
+    );
+  await seed(db, (q) =>
+    q.orm.insert(q.t.agentVersion).values({
+      agent: "codex",
+      version: "2.13.0",
+      status: "eligible",
+      integrity: "fixture",
+      firstSeenAt: NOW,
+      checkedAt: NOW,
+    }),
+  );
+  await report("2.1.1");
+  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
+  const reasons: string[] = [];
+  const reviewer = {
+    ...request,
+    role: "reviewer",
+    profile: { agent: "codex", model: MODEL },
+    onRejected: ({ detail }: { detail: string }) => void reasons.push(detail),
+  } as const;
+  expect(await placement.candidates(reviewer)).toEqual([]);
+  expect(reasons).toContain("codex is updating on this runner");
+  await report("2.13.0");
+  expect(await placement.candidates(reviewer)).toEqual([]);
+  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
+  expect(await placement.candidates(reviewer)).toHaveLength(1);
+});
+
 test("a turn goes only to the runner whose catalog lists the selected model", async () => {
   const { db, pair, queue } = await fixture();
   const lagging = await pair("lagging", 2, null);
@@ -58,8 +112,8 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
     onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
   });
   expect(offered.map((runner) => runner.id)).toEqual([current]);
-  expect(rejected).toContain(`${lagging}: claude does not offer ${MODEL}`);
-  expect(rejected).toContain(`${empty}: claude does not offer ${MODEL}`);
+  expect(rejected).toContain(`${lagging}: claude doesn't offer ${MODEL}`);
+  expect(rejected).toContain(`${empty}: claude models are not probed yet on this runner`);
   const wide = await createRunnerPlacement({ store: db, now: () => NOW }).candidates({
     ...request,
     profile: { agent: "claude", model: `${MODEL}[1m]` },
@@ -69,7 +123,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
     q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "item")),
   );
   const verifying = await createRunnerPlacement({ store: db, now: () => NOW }).candidates(request);
-  expect(verifying.map((runner) => runner.id).sort()).toEqual([current, empty, lagging].sort());
+  expect(verifying.map((runner) => runner.id)).toEqual([current]);
 });
 
 test("with no runner offering the model the item waits queued, then starts once a catalog lists it", async () => {
@@ -77,17 +131,23 @@ test("with no runner offering the model the item waits queued, then starts once 
   const runner = await pair("runner", 2, null);
   await offer(db, runner, ["gpt-6.1-sol"]);
   await queue("item");
-  const pass = (now: number) =>
+  const pass = (now: number, role: "implementer" | "reviewer" = "implementer") =>
     dispatch(db, {
       now,
       admission: workspaceAdmission(db),
       itemRunners: (q, itemId) =>
-        itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", model: MODEL, now }),
+        itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", model: MODEL, now, role }),
     });
-  expect(await pass(NOW)).toEqual([]);
-  expect(await listItemHolds(db)).toMatchObject([
-    { itemId: "item", reason: "slot", blockers: [`No runner offers claude ${MODEL}`] },
-  ]);
+  for (const role of ["implementer", "reviewer"] as const) {
+    expect(await pass(NOW, role)).toEqual([]);
+    expect(await listItemHolds(db)).toMatchObject([
+      {
+        itemId: "item",
+        reason: "slot",
+        blockers: [`No runner can take pmdroid/paws-app: runner: claude doesn't offer ${MODEL}`],
+      },
+    ]);
+  }
   expect((await getWorkItem(db, "item"))?.state).toBe("queued");
   await offer(db, runner, ["gpt-6.1-sol", MODEL], NOW + 1);
   expect(await pass(NOW + 1)).toEqual(["item"]);
@@ -146,27 +206,10 @@ test("a turn whose agent does not advertise the model drops it from that runner'
   expect(again.map((runner) => runner.id).sort()).toEqual([other, stale].sort());
 });
 
-test("the model wait reason shows past an offline runner but not past an eligible one", () => {
-  const line = (rejection: string | null, code?: PlacementRefusalCode) =>
-    noRunnerOffersLine({
-      repository: null,
-      agent: "claude",
-      model: MODEL,
-      runners: [
-        {
-          hostConfig: null,
-          id: "a",
-          name: "a",
-          rejection: `claude does not offer ${MODEL}`,
-          code: "model_not_offered",
-        },
-        { hostConfig: null, id: "b", name: "b", rejection, ...(code ? { code } : {}) },
-      ],
-    });
-  expect(line("offline", "offline")).toBe(`No runner offers claude ${MODEL}`);
-  expect(line(null)).toBeNull();
-  expect(line("every slot is taken", "no_free_capacity")).toBeNull();
-  expect(line("no free capacity", "other")).toBe(`No runner offers claude ${MODEL}`);
+test("the hold names the first three runners and counts the rest", () => {
+  expect(runnerRejectionsLine(["a: model", "b: offline", "c: model", "d: model"])).toBe(
+    "No runner can take this item: a: model; b: offline; c: model; and 1 more",
+  );
 });
 
 test("a quota cooldown names the usage limit and its reset ahead of an unoffered model", () => {
@@ -186,7 +229,7 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
         hostConfig: null,
         id: "b",
         name: "hetzner-02",
-        rejection: "claude does not offer opus",
+        rejection: "claude doesn't offer opus",
         code: "model_not_offered" as const,
       },
     ],
@@ -201,12 +244,11 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
       hostConfig: null,
       id: runner.id,
       name: runner.name,
-      rejection: "claude does not offer opus",
+      rejection: "claude doesn't offer opus",
       code: "model_not_offered" as const,
     })),
   };
   expect(quotaCooldownLine(unoffered)).toBeNull();
-  expect(noRunnerOffersLine(unoffered)).toBe("No runner offers claude opus");
 });
 
 test("repository profiles need a signed-in runner with the model and effort probes", async () => {
@@ -231,13 +273,6 @@ test("repository profiles need a signed-in runner with the model and effort prob
   });
   expect(await select("implementer")).toEqual(profile);
   expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
-  const file = parseRepositoryConfig("version: 1\nagents: { allowed: [codex] }\n");
-  const { agents } = resolveRepositorySettings(file);
-  expect(
-    await db.run((q) =>
-      repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, agents),
-    ),
-  ).toBe("not allowed for this repository");
 });
 
 test("an OpenRouter OpenCode model places only on an API-key account, without a probe listing it", async () => {
@@ -262,19 +297,11 @@ test("an OpenRouter OpenCode model places only on an API-key account, without a 
   expect(await placement.candidates({ ...input, onRejected })).toEqual([]);
   expect(rejected).toContain("OpenRouter models need an API-key account");
   const profile = { agent: "opencode" as const, model };
-  const select = (allowedModels?: string[]) =>
-    db.run((q) =>
-      repositoryProfileSteps(q, placement, "item", "implementer", profile, undefined, {
-        allowedAgents: null,
-        allowedModels: allowedModels ? { opencode: allowedModels } : null,
-        maxEffort: null,
-      }),
-    );
+  const select = () =>
+    db.run((q) => repositoryProfileSteps(q, placement, "item", "implementer", profile));
   expect(await select()).toBe("no usable agent account for the model");
   apiKey = true;
   expect((await placement.candidates(input)).map((runner) => runner.id)).toEqual([runnerId]);
   expect(await select()).toEqual(profile);
-  expect(await select([model])).toEqual(profile);
-  expect(await select(["openrouter/other/model"])).toBe("not allowed for this repository");
   expect(await createRunnerPlacement({ store: db, now: () => NOW }).candidates(input)).toEqual([]);
 });

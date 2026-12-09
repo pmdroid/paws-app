@@ -1,10 +1,12 @@
-import type {
-  BootstrapClock,
-  ExeDev,
-  ExeDevBootstrap,
-  ExeDevVmSize,
-  InstallStatus,
-  StartInstallResult,
+import { journal } from "../journal";
+import {
+  isProvisioningError,
+  type ExeDevVmSize,
+  type BootstrapClock,
+  type ExeDev,
+  type ExeDevBootstrap,
+  type InstallStatus,
+  type StartInstallResult,
 } from "../provisioning";
 import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
@@ -18,14 +20,14 @@ const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PAC
 
 export function createExeDevIssueVms({
   exeDev,
-  bootstrap,
-  size,
+  loadBootstrap,
+  useImage,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
   exeDev: ExeDev;
-  bootstrap: ExeDevBootstrap;
-  size: () => ExeDevVmSize;
+  loadBootstrap: () => Promise<ExeDevBootstrap>;
+  useImage: () => Promise<boolean>;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
@@ -56,18 +58,32 @@ export function createExeDevIssueVms({
     }
   }
 
+  async function createVm(name: string, size: ExeDevVmSize, version: string | undefined) {
+    if (version !== undefined) {
+      try {
+        const vm = await exeDev.createVm(name, size, {
+          image: `ghcr.io/pmdroid/paws-runner-vm:${version}`,
+        });
+        return { vm, image: "yes" };
+      } catch (error) {
+        const reason = isProvisioningError(error) ? error.code : "unknown";
+        journal(`issue_vm_image_fallback vm=${name} version=${version} reason=${reason}`);
+      }
+    }
+    return { vm: await exeDev.createVm(name, size), image: "no" };
+  }
+
   return {
     async create(input) {
-      const configured = size();
-      const diskGb = Math.max(configured.diskGb ?? 0, input.size.diskGb ?? 0);
-      const created = await exeDev.createVm(input.name, {
-        ...configured,
-        cpu: Math.max(configured.cpu ?? 0, input.size.cpu ?? 0),
-        memoryGb: Math.max(configured.memoryGb ?? 0, input.size.memoryGb ?? 0),
-        ...(diskGb > 0 ? { diskGb } : {}),
-      });
+      const bootstrap = await loadBootstrap();
+      const version = (await useImage()) ? bootstrap.runnerVersion : undefined;
+      const started = clock.now();
+      const { vm: created, image } = await createVm(input.name, input.size, version);
       await remember(input.name, created.id);
-      if (input.packages?.length) await installPackages(input.name, input.packages);
+      if (input.packages?.length) {
+        await input.recordPackages?.();
+        await installPackages(input.name, input.packages);
+      }
       const deadline = clock.now() + 900_000;
       let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
         input.name,
@@ -82,7 +98,8 @@ export function createExeDevIssueVms({
       await bootstrap.stageToken(input.name, await input.mintToken());
       await bootstrap.joinTailnet(input.name);
       const runner = await bootstrap.enroll(input.name);
-      await bootstrap.startRunner(input.name);
+      await bootstrap.startRunner(input.name, "issue-vm");
+      journal(`issue_vm_created vm=${input.name} image=${image} ms=${clock.now() - started}`);
       return runner;
     },
     async sleep(name) {

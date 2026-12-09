@@ -1,3 +1,4 @@
+import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 /**
  * In-process Closeout draft 0.1 operations.
@@ -10,7 +11,7 @@ import { journalCaught } from "../journal";
  */
 
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { attemptsLeft, evaluate, ruleRequirement, type EvaluateRequest } from "./evaluate/evaluate";
@@ -90,7 +91,7 @@ import {
   type TestSelect,
 } from "./types";
 
-const FETCH_TIMEOUT_MS = 120_000;
+export const FETCH_TIMEOUT_MS = 120_000;
 const REMOTE_TIMEOUT_MS = 60_000;
 const GIT_TIMEOUT_MS = 30_000;
 
@@ -326,7 +327,7 @@ export function checkoutPolicyFiles(repo: string, commit: string): Promise<Polic
     repo,
     git: {
       ...localGitReader,
-      fetchOriginMain: async () => ({ ok: true, commit }),
+      fetchOriginMain: async () => ({ ok: true, commit: commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },
   });
@@ -462,7 +463,8 @@ export async function trustedMainFile(
   path: string,
   remote?: GitReader,
 ): Promise<
-  { ok: true; bytes: Uint8Array | null; commit: string } | { ok: false; message: string }
+  | { ok: true; bytes: Uint8Array | null; commit: string }
+  | ({ ok: false; message: string } & PolicyReadError)
 > {
   const reader = remote ?? gitReader;
   if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
@@ -504,8 +506,9 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(repo: string): Promise<PolicySummary> {
-  const main = await diskMirrorMain(repo);
+export async function policySummary(repo: string, pinned?: string): Promise<PolicySummary> {
+  const main =
+    pinned === undefined ? await diskMirrorMain(repo) : ({ ok: true, commit: pinned } as const);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
   const { commit } = main;
   const loaded = await loadPolicy({
@@ -555,10 +558,7 @@ export async function reviewRequirements(
     }
   | { ok: false; message: string }
 > {
-  const loaded = await loadPolicy({
-    repo,
-    git: reader,
-  });
+  const loaded = await loadOrigin(repo, [], reader);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -905,7 +905,7 @@ export type PolicyDigests = {
   ci?: readonly { id: string; ci: string; selectsTests?: boolean }[];
 };
 
-export type PolicyUnreadable = {
+export type PolicyUnreadable = PolicyReadError & {
   ok: false;
   message: string;
   path: string;
@@ -926,6 +926,8 @@ export async function readMainPolicy(
     message: loaded.ok ? `no ${PUBLIC_POLICY_PATH} on main` : loaded.message,
     path: PUBLIC_POLICY_PATH,
     main,
+    kind: loaded.ok ? "not_found" : (loaded.kind ?? "invalid"),
+    retryAfterMs: loaded.ok ? undefined : loaded.retryAfterMs,
     commit: loaded.ok ? null : await lastPolicyChange(repo, main),
   };
 }
@@ -1007,6 +1009,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     policy: loaded.policy,
     base: resolved.base,
     head: resolved.head,
+    resolved: { base: resolved.base, head: resolved.head },
     candidate,
     evidence,
     evidenceDir,
@@ -1275,6 +1278,7 @@ async function finish(
           policy.items,
           scrubCommandEnv(input.env),
           base,
+          gitReader.compare,
         );
   const approvals =
     input.approvals === undefined
@@ -1391,7 +1395,7 @@ async function policyLoadError(
 ): Promise<string> {
   if (loaded.source !== "repo" || loaded.message.startsWith("origin/main is unavailable"))
     return loaded.message;
-  const head = await resolveCommit(input.repo, input.head, scrubCommandEnv(input.env));
+  const head = await resolveRev(input.repo, input.head, scrubCommandEnv(input.env));
   if (head === null) return loaded.message;
   const reader = { repo: input.repo, git: gitReader };
   const candidate = await filled(reader, () => loadCommitPolicy(reader, head));
@@ -1487,6 +1491,64 @@ function needsPaths(policy: ResolvedPolicy, gate: Gate): boolean {
   );
 }
 
+export const COMMIT_LOOKUP_UNREACHABLE = "GitHub could not be reached; retry Closeout.";
+
+type RevLookup =
+  | { sha: string }
+  | { sha: null; local: string; github: string; repository?: string };
+
+async function lookupRev(
+  repo: string,
+  rev: string,
+  env: Record<string, string>,
+): Promise<RevLookup> {
+  const local = await resolveCommit(repo, rev, env);
+  if (local !== null) return { sha: local };
+  const remote = await gitReader.resolveCommit?.(repo, rev);
+  if (remote?.sha) return { sha: remote.sha };
+  const missed = remote?.sha === null ? remote : undefined;
+  return {
+    sha: null,
+    local: existsSync(repo) ? "not found" : "no mirror",
+    github: missed ? missed.outcome : "not used",
+    ...(missed?.repository ? { repository: missed.repository } : {}),
+  };
+}
+
+async function resolveRev(
+  repo: string,
+  rev: string,
+  env: Record<string, string>,
+): Promise<string | null> {
+  return (await lookupRev(repo, rev, env)).sha;
+}
+
+function unresolvedMessage(
+  misses: { side: "base" | "head"; rev: string; lookup: Exclude<RevLookup, { sha: string }> }[],
+): string {
+  const sides = misses.map(({ side }) => side).join(" and ");
+  const commits = misses.map(({ rev }) => `${rev.slice(0, 12)}…`).join(" and ");
+  const repository =
+    misses.find(({ lookup }) => lookup.repository)?.lookup.repository ?? "the repository";
+  const looked = misses
+    .map(
+      ({ side, lookup }) =>
+        `${misses.length > 1 ? `${side}: ` : ""}local git (${lookup.local}), GitHub (${lookup.github})`,
+    )
+    .join("; ");
+  const outcomes = misses.map(({ lookup }) => lookup.github);
+  const cause = outcomes.some((outcome) => outcome.startsWith("error"))
+    ? COMMIT_LOOKUP_UNREACHABLE
+    : outcomes.includes("not found")
+      ? "The agent's commit may not be pushed, or the branch was force-pushed."
+      : "Paws has no GitHub access for this repository.";
+  return [
+    `Closeout could not find the ${sides} commit ${commits} in ${repository}.`,
+    `Paws looked in: ${looked}.`,
+    cause,
+  ].join("\n");
+}
+
 async function resolvePair(
   repo: string,
   baseRev: string,
@@ -1496,27 +1558,34 @@ async function resolvePair(
   | { ok: true; base: string; head: string }
   | { ok: false; base: string; head: string; message: string }
 > {
-  const base = await resolveCommit(repo, baseRev, env);
-  const head = await resolveCommit(repo, headRev, env);
-  if (base === null || head === null) {
+  const base = await lookupRev(repo, baseRev, env);
+  const head = await lookupRev(repo, headRev, env);
+  if (base.sha === null || head.sha === null) {
+    const misses = [
+      ...(base.sha === null ? [{ side: "base" as const, rev: baseRev, lookup: base }] : []),
+      ...(head.sha === null ? [{ side: "head" as const, rev: headRev, lookup: head }] : []),
+    ];
     return {
       ok: false,
-      base: base ?? "",
-      head: head ?? "",
-      message: "base or head does not resolve to a commit",
+      base: base.sha ?? "",
+      head: head.sha ?? "",
+      message: unresolvedMessage(misses),
     };
   }
-  return { ok: true, base, head };
+  return { ok: true, base: base.sha, head: head.sha };
 }
 
 async function loadOrigin(
   repo: string,
   checkoutExclusions: readonly string[] = [],
+  reader = gitReader,
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
-    git: gitReader,
+    git: reader,
   });
+  if (!loaded.ok && loaded.kind === "unavailable")
+    throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs);
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {
     loaded.policy = {
       ...loaded.policy,

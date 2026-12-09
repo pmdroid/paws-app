@@ -33,11 +33,11 @@ import {
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import { PULL_RUN_MISSING, SquashServerError, type GitHubBinding } from "../github";
-import { recordItemCiDelivery } from "./item-ci";
+import { deliveryBody, PULL_RUN_MISSING, SquashServerError, type GitHubDelivery } from "../github";
+import type { createItemCiQueue } from "./item-ci";
 import { askSteps } from "./operations";
-import { prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
-import { recordReviewDeliverySteps } from "./pull-reviews";
+import { itemForPullSteps, prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
+import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
@@ -82,6 +82,7 @@ export async function waitForGitHubRateLimit(
   const message = `Waiting for GitHub's API rate limit to reset at ${clock} UTC`;
   const runAt = githubRateLimitRunAt(resetAt, now, job.id);
   const { pushOutage: _, ...payload } = payloadRecord(job.payload);
+  delete payload.ciWaitChecks;
   const parked = await store.run((q) =>
     parkLeasedJobSteps(q, job, {
       runAt,
@@ -121,14 +122,7 @@ export async function retryMergeLater(
   const attempts =
     error instanceof SquashServerError ? Math.max(0, job.attempts - 1) : job.attempts;
   return await store.run((q) =>
-    retryLeasedJobSteps(
-      q,
-      job,
-      now + delayMs,
-      error instanceof Error ? error.message : String(error),
-      attempts,
-      payload,
-    ),
+    retryLeasedJobSteps(q, job, now + delayMs, error, attempts, payload),
   );
 }
 
@@ -149,33 +143,40 @@ export function mergeFailureStreak(
 
 export async function acceptGitHubDelivery(
   store: Db,
-  delivery: { deliveryId: string; event: string; payload: string },
+  delivery: GitHubDelivery,
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
-  ciBinding?: (repository: string) => GitHubBinding | null,
+  itemCi?: ReturnType<typeof createItemCiQueue>,
 ): Promise<boolean> {
   // Avoid provider callbacks for successful duplicates. The transactional insert remains
   // authoritative when another connection accepts this delivery after the read.
-  const recordCi = (body: unknown) =>
-    ciBinding &&
-    recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
-      journalCaught(error, "mergeJobs.itemCi", null),
-    );
   if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
-    if (ciBinding && (delivery.event === "check_run" || delivery.event === "check_suite"))
-      await recordCi(JSON.parse(delivery.payload));
+    if (itemCi && (delivery.event === "check_run" || delivery.event === "check_suite"))
+      itemCi.enqueue(delivery.event, deliveryBody(delivery));
     return false;
   }
-  const body: unknown = JSON.parse(delivery.payload);
+  const body = deliveryBody(delivery);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
-  const wait = comments?.commentWait?.();
-  const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments);
+  const isReview = delivery.event === "pull_request_review";
+  const wait = isReview ? comments?.commentWait?.() : undefined;
+  const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments, {
+    owned: (target) =>
+      store.run(function* (q) {
+        const { owner, repo } = target;
+        const item =
+          "branch" in target
+            ? yield* itemForBranchSteps(q, owner, repo, target.branch)
+            : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
+        return item !== null;
+      }),
+    readWait: isReview ? () => wait : undefined,
+  });
   const pushed = outsidePushDelivery(delivery.event, body);
   const appLogin = pushed ? (comments?.appLogin(`${pushed.owner}/${pushed.repo}`) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
-    if (!(yield* recordGitHubDeliverySteps(q, delivery, now))) return null;
+    if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait);
     const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);
@@ -186,7 +187,10 @@ export async function acceptGitHubDelivery(
       ? yield* resumeToolchainWaitsSteps(q, store, toolchain, delivery.deliveryId, now)
       : [];
     const facts = deliveryFacts(delivery.event, body);
-    for (const job of yield* openMergeJobsSteps(q)) {
+    const hasFacts = facts.shas.size > 0 || facts.branches.size > 0;
+    const canMatchMerge =
+      hasFacts || delivery.event === "merge_group" || (delivery.event === "push" && moved !== null);
+    for (const job of canMatchMerge ? yield* openMergeJobsSteps(q) : []) {
       const payload = payloadRecord(JSON.parse(job.payload));
       if (!(yield* jobVersionCurrentSteps(q, job))) continue;
       const item =
@@ -207,7 +211,7 @@ export async function acceptGitHubDelivery(
       if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];
-    for (const waiting of yield* ciWaitingJobsSteps(q)) {
+    for (const waiting of hasFacts ? yield* ciWaitingJobsSteps(q) : []) {
       const item = waiting.itemId ? yield* getWorkItemSteps(q, waiting.itemId) : null;
       if (
         (waiting.head !== null && facts.shas.has(waiting.head)) ||
@@ -223,6 +227,7 @@ export async function acceptGitHubDelivery(
       woken,
     };
   });
+  itemCi?.enqueue(delivery.event, body);
   if (accepted === null) return false;
   if (accepted.ready) emitJobReady(store);
   for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();
@@ -230,7 +235,6 @@ export async function acceptGitHubDelivery(
     await Promise.resolve(
       followUp(accepted.outside.itemId, outsidePushFollowUp(accepted.outside)),
     ).catch((error: unknown) => journalCaught(error, "mergeJobs.outsidePush.followUp", null));
-  await recordCi(body);
   return true;
 }
 
@@ -290,7 +294,7 @@ function mainMove(event: string, body: unknown): QueueConflictSweep | null {
   return null;
 }
 
-const QUIET_CHECK_RUN = new Set(["success", "neutral", "skipped"]);
+const WAKE_CHECK_RUN = new Set(["failure", "timed_out", "action_required"]);
 
 function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branches: Set<string> } {
   const record = payloadRecord(body);
@@ -301,7 +305,7 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   if (
     ((event === "check_suite" || event === "check_run") && record.action !== "completed") ||
     (event === "check_run" &&
-      QUIET_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
+      !WAKE_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
     (event === "status" && record.state === "pending")
   )
     return { shas: new Set(), branches: new Set() };
@@ -342,6 +346,7 @@ type VerifiedMerge = {
   itemId: string;
   head: string;
   summary: string;
+  rulecheckParagraph?: string;
   now: number;
   reverifyJobId?: number;
 };
@@ -349,7 +354,12 @@ type VerifiedMerge = {
 function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
   const suffix = input.reverifyJobId === undefined ? "" : `:reverify:${input.reverifyJobId}`;
   const jobKey = `merge:${input.itemId}:${input.head}${suffix}`;
-  const payload = { itemId: input.itemId, summary: input.summary, head: input.head };
+  const payload = {
+    itemId: input.itemId,
+    summary: input.summary,
+    head: input.head,
+    ...(input.rulecheckParagraph ? { rulecheckParagraph: input.rulecheckParagraph } : {}),
+  };
   return yield* reenqueueJobSteps(q, { queue: JOB_KIND.merge, jobKey, payload, now: input.now });
 }
 
@@ -385,6 +395,7 @@ export async function acceptCloseout(
     base: string;
     head: string;
     summary: string;
+    rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;
   },
@@ -404,6 +415,7 @@ export async function acceptCloseout(
       itemId: input.itemId,
       head: input.head,
       summary: input.summary,
+      rulecheckParagraph: input.rulecheckParagraph,
       now: input.now,
       reverifyJobId: input.reverifyJobId,
     });

@@ -17,6 +17,7 @@ import {
   RunnerPermissionSchema,
   RunnerCommandSchema,
   RunnerEventSchema,
+  RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
   HostToolNameSchema,
@@ -70,6 +71,8 @@ const policyRequest = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
+
+const testPermitRequest = RunnerTestPermitEventSchema.extend({ requestId: z.uuid() }).strict();
 
 const ciRerunRequest = z.strictObject({
   type: z.literal("ci_rerun"),
@@ -150,6 +153,7 @@ const ANSWERED_TYPES = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
+  "test_permit",
   "remember",
   "recall",
   "tool",
@@ -583,7 +587,7 @@ export function openExecutionJournal(root: string) {
         ) === 1
       );
     },
-    async ingest(id: string, bytes: Buffer) {
+    async ingest(id: string, bytes: Buffer, readCloseoutOutput?: () => Buffer | undefined) {
       if (bytes.length > 16_777_216) throw new Error("Runner event journal exceeds size limit");
       await store.transaction(function* ingestSteps(q) {
         const row = yield* q.one(
@@ -641,6 +645,7 @@ export function openExecutionJournal(root: string) {
           });
           message = "";
         }
+        let closeoutOutput: { bytes: Buffer; sha256: string } | null | undefined;
         while (offset < bytes.length) {
           const end = bytes.indexOf(10, offset);
           if (end < 0) break;
@@ -651,11 +656,25 @@ export function openExecutionJournal(root: string) {
           const asked = question.safeParse(raw);
           const artifactRequest = artifact.safeParse(raw);
           const policy = policyRequest.safeParse(raw);
+          const testPermit = testPermitRequest.safeParse(raw);
           const ciRerun = ciRerunRequest.safeParse(raw);
           const remember = rememberRequest.safeParse(raw);
           const recall = recallRequest.safeParse(raw);
           const tool = toolRequest.safeParse(raw);
-          if (tool.success) {
+          if (raw && typeof raw === "object" && "type" in raw && raw.type === "closeout_output") {
+            if (closeoutOutput === undefined) {
+              const snapshot = readCloseoutOutput?.();
+              closeoutOutput = snapshot
+                ? { bytes: snapshot, sha256: createHash("sha256").update(snapshot).digest("hex") }
+                : null;
+            }
+            if (closeoutOutput && "sha256" in raw && raw.sha256 === closeoutOutput.sha256) {
+              const parsed = RunnerEventSchema.parse(JSON.parse(closeoutOutput.bytes.toString()));
+              if (parsed.type !== "closeout" || parsed.progress.type !== "output")
+                throw new Error("Invalid runner Closeout output");
+              event = parsed;
+            }
+          } else if (tool.success) {
             event = { type: "tool", name: tool.data.name, arguments: tool.data.arguments };
             requestId = tool.data.requestId;
           } else if (recall.success) {
@@ -667,6 +686,10 @@ export function openExecutionJournal(root: string) {
           } else if (remember.success) {
             event = { type: "remember", operations: remember.data.operations };
             requestId = remember.data.requestId;
+          } else if (testPermit.success) {
+            const { requestId: association, ...request } = testPermit.data;
+            event = request;
+            requestId = association;
           } else if (ciRerun.success) {
             event = { type: "ci_rerun", reason: ciRerun.data.reason };
             requestId = ciRerun.data.requestId;

@@ -99,7 +99,7 @@ test("a pending legacy status that branch protection requires keeps the pull req
     () => withChecks([run("build", "SUCCESS"), { context: "legacy", state: "PENDING" }]),
     { protection: ["legacy"] },
   );
-  expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: legacy." });
+  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: legacy." });
 });
 
 const actions = (name: string, conclusion: string | null): FakeCheckContext => ({
@@ -136,7 +136,10 @@ test("a pending third-party check that branch protection requires holds the merg
     () => withChecks([actions("acme / test", "SUCCESS"), cloudflare(null)]),
     { rulesets: ["Cloudflare Pages"] },
   );
-  expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: Cloudflare Pages." });
+  expect(result).toMatchObject({
+    outcome: "pending",
+    message: "Waiting for checks: Cloudflare Pages.",
+  });
 });
 
 test("a pending plain status that isn't required doesn't hold the merge", async () => {
@@ -177,7 +180,7 @@ test("a failed third-party check that isn't required doesn't fail CI; a failed A
 
 test("a pending Actions check still waits, and names the optional check beside it", async () => {
   const result = await readOnce(() => withChecks([actions("acme / test", null), cloudflare(null)]));
-  expect(result).toEqual({
+  expect(result).toMatchObject({
     outcome: "pending",
     message:
       "Waiting for checks: acme / test. Cloudflare Pages is still running and isn't required.",
@@ -186,7 +189,10 @@ test("a pending Actions check still waits, and names the optional check beside i
 
 test("when a third-party app is the only CI and nothing is required, its checks keep holding the merge", async () => {
   const result = await readOnce(() => withChecks([cloudflare(null)]));
-  expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: Cloudflare Pages." });
+  expect(result).toMatchObject({
+    outcome: "pending",
+    message: "Waiting for checks: Cloudflare Pages.",
+  });
   const failed = await readOnce(() => withChecks([{ context: "acme/ci", state: "FAILURE" }]));
   expect(failed.outcome).toBe("ci_failed");
 });
@@ -211,7 +217,7 @@ test("a failed Actions check that required checks leave out doesn't fail CI", as
     () => withChecks([actions("lint", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
     { protection: ["build"] },
   );
-  expect(waiting).toEqual({
+  expect(waiting).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: build. safe_outputs failed and isn't required.",
   });
@@ -256,7 +262,10 @@ for (const source of ["protection", "rulesets"] as const) {
     const result = await readOnce(() => withChecks([run("build", "SUCCESS")]), {
       [source]: ["deploy preview"],
     });
-    expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: deploy preview." });
+    expect(result).toMatchObject({
+      outcome: "pending",
+      message: "Waiting for checks: deploy preview.",
+    });
   });
 }
 
@@ -273,7 +282,7 @@ for (const conclusion of ["STALE", "ACTION_REQUIRED"]) {
     const result = await readOnce(() =>
       withChecks([run("build", "SUCCESS"), run("lint", conclusion)]),
     );
-    expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: lint." });
+    expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: lint." });
   });
 }
 
@@ -360,7 +369,7 @@ test("in a path-filtered monorepo, a required check that has not reported keeps 
   const result = await readOnce(() => withChecks(pathFilteredPull(), pathFilteredMain()), {
     protection: ["deploy"],
   });
-  expect(result).toEqual({
+  expect(result).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: deploy. 40 skipped checks count as passed.",
   });
@@ -393,7 +402,7 @@ test("a check that is still running keeps the merge waiting, even when nothing i
   const result = await readOnce(() =>
     withChecks([run("build", "SUCCESS"), run("e2e", null)], pathFilteredMain()),
   );
-  expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: e2e." });
+  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: e2e." });
 });
 
 function noCi(pushedAt: string | null, baseChecks: FakeCheckContext[] = []) {
@@ -412,7 +421,7 @@ test("no checks and none required is ready after five minutes without CI on main
 
 test("no checks and no required checks waits when pushed one minute ago", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 60_000).toISOString()));
-  expect(result).toEqual({
+  expect(result).toMatchObject({
     outcome: "pending",
     message: "Waiting for CI on the candidate commit.",
   });
@@ -422,7 +431,7 @@ test("no candidate checks still waits when the base head has a check", async () 
   const result = await readOnce(() =>
     noCi(new Date(Date.now() - 6 * 60_000).toISOString(), [run("acme / test", "SUCCESS")]),
   );
-  expect(result).toEqual({
+  expect(result).toMatchObject({
     outcome: "pending",
     message: "Waiting for CI on the candidate commit.",
   });
@@ -432,13 +441,14 @@ test("no checks still waits for a required check", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 6 * 60_000).toISOString()), {
     protection: ["acme / test"],
   });
-  expect(result).toEqual({ outcome: "pending", message: "Waiting for checks: acme / test." });
+  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: acme / test." });
 });
 
 test("no CI stays pending when push time is missing, invalid or in the future", async () => {
   for (const pushedAt of [null, "invalid", new Date(Date.now() + 60_000).toISOString()]) {
     expect(await readOnce(() => noCi(pushedAt))).toEqual({
       outcome: "pending",
+      checks: [],
       message: "Waiting for CI on the candidate commit.",
     });
   }
@@ -506,6 +516,11 @@ test("a failing check names the checks still running for the lane to wait", asyn
         { name: "build", url: "https://ci.example/build", logTail: null, failsOnBase: false },
       ],
       checks: [ci("build", "failed"), ci("lint", "running"), ci("legacy", "passed")],
+      checksForWait: [
+        { ...ci("build", "failed"), required: false },
+        { ...ci("lint", "running"), state: "queued", required: false },
+        { ...ci("legacy", "passed"), required: false },
+      ],
       ...(conclusion === "TIMED_OUT" || conclusion === "CANCELLED" ? { onlyCancelled: true } : {}),
     });
   }

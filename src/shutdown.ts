@@ -3,7 +3,7 @@ import { journal } from "./db";
 /** Cleanup groups keep the total async wait below systemd's stop deadline. */
 const STOP_WAIT_MS = 5_000;
 
-type StopStage = { name: string; stop: () => unknown };
+type StopStage = { name: string; stop: () => unknown; waitMs?: number };
 type StopFailure = { stage: string; error: unknown };
 
 export class PawsStopError extends Error {
@@ -24,8 +24,8 @@ export async function stopPawsComponents(input: {
   waitMs?: number;
 }): Promise<void> {
   const failures: StopFailure[] = [];
-  const waitMs = input.waitMs ?? STOP_WAIT_MS;
   const stop = async (stage: StopStage) => {
+    const waitMs = stage.waitMs ?? input.waitMs ?? STOP_WAIT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([

@@ -4,7 +4,6 @@ import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
-import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { gridRow, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
 
@@ -138,11 +137,6 @@ function apiKeyForm(account: CentralAccount, busy: string): string {
   return `<div class="acct-token"><form class="acct-token-form" data-account-api-key="${esc(account.id)}"><label class="field"><span>API key</span><input type="password" name="key" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${KEY_PROVIDERS[account.agent]} API key"></label><button class="btn primary" type="submit"${busy}>Save key</button></form></div>`;
 }
 
-const runnerlessHint = () =>
-  `<p class="sub" data-account-runnerless><a href="${routeHref({ view: "runners", id: null })}">Add a runner first</a> to sign in</p>`;
-const runnerless = (view: AccountsView, account: CentralAccount) =>
-  account.agent === "codex" && view.runners !== null && !Object.keys(view.runners).length;
-
 function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
   if (!view.canManage || account.signingIn || account.enabled === false) return "";
   if (view.apiKey === account.id) return "";
@@ -151,9 +145,7 @@ function nextAction(account: CentralAccount, view: AccountsView, busy: string): 
       ? `<button class="btn primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
       : "";
   if (account.credential) return "";
-  return runnerless(view, account)
-    ? runnerlessHint()
-    : `<button class="btn primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>`;
+  return `<button class="btn primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>`;
 }
 
 function confirmation(account: CentralAccount, view: AccountsView, busy: string): string {
@@ -187,11 +179,7 @@ function accountPanel(
   const signIn =
     account.agent === "claude" || !account.credential
       ? ""
-      : runnerless(view, account)
-        ? account.auth === "api_key"
-          ? ""
-          : runnerlessHint()
-        : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
+      : `<button class="btn" type="button" data-account-action="sign-in"${busy}>Sign in again</button>`;
   const signOut = account.credential
     ? `<button class="btn" type="button" data-account-action="sign-out"${busy}>Sign out</button>`
     : "";

@@ -1,0 +1,1 @@
+CREATE INDEX "github_delivery_pull" ON "github_delivery" USING btree ("repository","pull_number","received_at");

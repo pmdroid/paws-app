@@ -42,6 +42,18 @@ const settings: AgentSettings = {
   },
 };
 
+const effective = {
+  defaults: {
+    implementer: {
+      agent: "claude",
+      model: null,
+      source: { variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
+    },
+    reviewer: { agent: "codex", model: null, source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" } },
+  },
+};
+const ciDefault = { ciFixAttempts: 3, source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" } };
+
 function request(
   path = "/api/settings/agents",
   method = "GET",
@@ -64,11 +76,8 @@ describe("local agent settings API", () => {
     const body = await response!.json();
     expect(body).toEqual({
       failoverContext: "note",
-      defaults: {
-        implementer: { agent: "claude", model: null },
-        reviewer: { agent: "codex", model: null },
-      },
-      merge: { ciFixAttempts: 3 },
+      ...effective,
+      merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
@@ -93,47 +102,18 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("a profile's fast mode round trips through the settings API", async () => {
+  test.each([
+    ["helper", "PAWS_DEFAULT_HELPER"],
+    ["reviewerFallback", "PAWS_DEFAULT_REVIEWER_FALLBACK"],
+  ])("rejects saved %s and names the environment variables", async (field, prefix) => {
     const { options } = fixture();
-    const fast: AgentSettings = {
-      defaults: { ...settings.defaults, implementer: { agent: "claude", model: null, fast: true } },
-    };
-    const saved = await handleAgentSettingsRequest(request(undefined, "PUT", fast), options);
-    expect(saved?.status).toBe(200);
-    expect(readConfigText(options.home)).toContain("fast = true");
-    const body = (await (await handleAgentSettingsRequest(
-      request(),
+    const response = await handleAgentSettingsRequest(
+      request(undefined, "PUT", { defaults: { [field]: { agent: "claude", model: null } } }),
       options,
-    ))!.json()) as AgentSettings;
-    expect(body.defaults.implementer).toEqual({ agent: "claude", model: null, fast: true });
-  });
-
-  test("the helper round trips and uses the same agent and fleet validation", async () => {
-    const { options } = fixture();
-    const helper = { agent: "claude", model: "haiku", effort: "low" };
-    const update = (profile: typeof helper) =>
-      handleAgentSettingsRequest(
-        request(undefined, "PUT", { defaults: { ...settings.defaults, helper: profile } }),
-        options,
-      );
-    expect((await update(helper))?.status).toBe(200);
-    expect(readConfigText(options.home)).toContain("[agents.defaults.helper]");
-    expect((await update({ ...helper, agent: "unknown" }))?.status).toBe(400);
-    options.fleet = async () => ({
-      runners: [
-        { name: "grok", agent: "grok", models: ["grok-4"], catalogAt: null },
-        { name: "codex", agent: "codex", models: null, catalogAt: null },
-        { name: "claude", agent: "claude", models: ["haiku"], catalogAt: null },
-      ],
-      waitingReviews: [],
-    });
-    const refused = await update({ ...helper, model: "missing" });
-    expect(refused?.status).toBe(400);
-    expect(await refused!.json()).toMatchObject({
-      refusals: ["No runner offers claude missing for the helper."],
-    });
-    expect(await (await handleAgentSettingsRequest(request(), options))!.json()).toMatchObject({
-      defaults: { helper },
+    );
+    expect(response?.status).toBe(400);
+    expect(await response!.json()).toEqual({
+      error: `Configure ${field} with ${prefix}_AGENT, ${prefix}_MODEL, ${prefix}_EFFORT`,
     });
   });
 
@@ -206,27 +186,38 @@ describe("local agent settings API", () => {
       request(undefined, "PUT", { ...settings, applyToWaiting: true }),
       options,
     );
-    expect(await saved!.json()).toMatchObject({ waitingRuns: 3 });
+    expect(await saved!.json()).toMatchObject({ waitingRuns: 0 });
+    const presetSave = await handleAgentSettingsRequest(
+      request(undefined, "PUT", {
+        presets: { Quick: settings.defaults },
+        applyToWaiting: true,
+      }),
+      options,
+    );
+    expect(await presetSave!.json()).toMatchObject({ waitingRuns: 3 });
     expect(calls).toBe(1);
     expect(readConfigText(options.home)).not.toContain("applyToWaiting");
   });
 
-  test("PUT persists and reloads validated profiles while preserving config", async () => {
+  test("PUT returns effective profiles while preserving config", async () => {
     const { options } = fixture();
     useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
     const response = await handleAgentSettingsRequest(request(undefined, "PUT", settings), options);
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
-      ...settings,
+      ...effective,
       failoverContext: "note",
-      merge: { ciFixAttempts: 3 },
+      merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
-    expect(readAgentSettings(loadSettings(options.home))).toEqual(settings);
+    expect(readAgentSettings(loadSettings(options.home)).defaults.implementer).toEqual({
+      agent: "claude",
+      model: null,
+    });
   });
 
-  test("agent settings carry only CI fix attempts and keep the Merging default", async () => {
+  test("agent settings ignore CI fix attempts and keep the Merging default", async () => {
     const { options } = fixture();
     useMemorySettings(
       options.home,
@@ -243,14 +234,17 @@ describe("local agent settings API", () => {
       request(undefined, "PUT", { ...settings, merge: { ciFixAttempts: 4 } }),
       options,
     );
-    expect(((await saved!.json()) as { merge: unknown }).merge).toEqual({ ciFixAttempts: 4 });
+    expect(((await saved!.json()) as { merge: unknown }).merge).toEqual(ciDefault);
     const text = readConfigText(options.home);
-    expect(text).toContain('[merge]\nmain_moved = "closeout"\nci_fix_attempts = 4');
-    expect(text).not.toContain("[[merge.rules]]");
-    expect(readAgentSettings(loadSettings(options.home))).toEqual(settings);
+    expect(text).toContain('[merge]\nmain_moved = "closeout"');
+    expect(text).not.toContain("ci_fix_attempts");
+    expect(readAgentSettings(loadSettings(options.home)).defaults.implementer).toEqual({
+      agent: "claude",
+      model: null,
+    });
   });
 
-  test("reads and writes CI fix attempts from 0 to 10 and audits each change", async () => {
+  test("ignores CI fix attempt writes without auditing a change", async () => {
     const { options } = fixture();
     const audits: [string, string][] = [];
     options.audit = async (action, subject) => {
@@ -260,32 +254,27 @@ describe("local agent settings API", () => {
     const read = async () =>
       ((await (await handleAgentSettingsRequest(request(), options))!.json()) as { merge: unknown })
         .merge;
-    expect(await read()).toEqual({ ciFixAttempts: 3 });
+    expect(await read()).toEqual(ciDefault);
 
     const put = (merge: unknown) =>
       handleAgentSettingsRequest(request(undefined, "PUT", { ...settings, merge }), options);
     expect((await put({ ciFixAttempts: 5 }))?.status).toBe(200);
-    expect(await read()).toEqual({ ciFixAttempts: 5 });
-    expect(readConfigText(options.home)).toContain(
-      '[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5',
-    );
+    expect(await read()).toEqual(ciDefault);
+    expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
     expect((await put({ ciFixAttempts: 0 }))?.status).toBe(200);
-    expect(await read()).toEqual({ ciFixAttempts: 0 });
+    expect(await read()).toEqual(ciDefault);
     // Saving the same value, or no merge settings, is not a change.
     await put({ ciFixAttempts: 0 });
     await put({});
-    expect(await read()).toEqual({ ciFixAttempts: 0 });
-    expect(audits).toEqual([
-      ["settings.ci-fix-attempts", "CI fix attempts 3 → 5"],
-      ["settings.ci-fix-attempts", "CI fix attempts 5 → 0"],
-    ]);
+    expect(await read()).toEqual(ciDefault);
+    expect(audits).toEqual([]);
 
     for (const ciFixAttempts of [-1, 11, 2.5, "3", null]) {
       const rejected = await put({ ciFixAttempts });
-      expect(rejected?.status).toBe(400);
+      expect(rejected?.status).toBe(200);
     }
-    expect(await read()).toEqual({ ciFixAttempts: 0 });
-    expect(audits).toHaveLength(2);
+    expect(await read()).toEqual(ciDefault);
+    expect(audits).toHaveLength(0);
   });
 
   test("reads and writes the queue start timeout from 1 to 720 hours and audits each change", async () => {
@@ -323,7 +312,6 @@ describe("local agent settings API", () => {
     expect(readConfigText(options.home).match(/\[queue\]/g)).toHaveLength(1);
     expect(audits).toEqual([
       ["settings.queue-start-timeout", "Queue start timeout 24 h → 6 h"],
-      ["settings.ci-fix-attempts", "CI fix attempts 5 → 4"],
       ["settings.queue-start-timeout", "Queue start timeout 6 h → 720 h"],
     ]);
 
@@ -338,7 +326,7 @@ describe("local agent settings API", () => {
       expect((await put(queue))?.status).toBe(400);
     }
     expect(await read()).toEqual({ startTimeoutHours: 720, maxRunningPerOwner: null });
-    expect(audits).toHaveLength(3);
+    expect(audits).toHaveLength(2);
   });
 
   test("reads, writes and clears the running task cap per owner and audits each change", async () => {
@@ -372,16 +360,19 @@ describe("local agent settings API", () => {
     ]);
   });
 
-  test("PUT repairs malformed saved profile sections without changing unrelated config", async () => {
+  test("ignores malformed legacy default profiles", async () => {
     const { options } = fixture();
     useMemorySettings(
       options.home,
       '[findings]\ngrouping_time = "07:00"\n[agents.defaults.implementer]\nagent = "missing-agent"\n',
     );
-    expect((await handleAgentSettingsRequest(request(), options))?.status).toBe(503);
+    expect((await handleAgentSettingsRequest(request(), options))?.status).toBe(200);
     const saved = await handleAgentSettingsRequest(request(undefined, "PUT", settings), options);
     expect(saved?.status).toBe(200);
-    expect(readAgentSettings(loadSettings(options.home))).toEqual(settings);
+    expect(readAgentSettings(loadSettings(options.home)).defaults.implementer).toEqual({
+      agent: "claude",
+      model: null,
+    });
   });
 
   test("rejects hostile origins, hosts, missing CSRF, and preflight without writing", async () => {
@@ -432,7 +423,7 @@ describe("local agent settings API", () => {
             ...settings,
             defaults: {
               implementer: settings.defaults.implementer,
-              reviewer: settings.defaults.implementer,
+              reviewerFallback: { ...settings.defaults.reviewer, invalid: true },
             },
           }),
           options,
@@ -495,7 +486,7 @@ describe("reviewer profile validation", () => {
   const put = (body: unknown, options: AgentSettingsOptions) =>
     handleAgentSettingsRequest(request(undefined, "PUT", body), options);
 
-  test("refuses a reviewer with the implementer's agent and model and keeps the file", async () => {
+  test("ignores conflicting legacy profile writes", async () => {
     const { options } = fixture();
     useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
     const same = {
@@ -505,13 +496,11 @@ describe("reviewer profile validation", () => {
       },
     };
     const response = await put(same, options);
-    expect(response?.status).toBe(400);
-    expect(await response!.json()).toEqual({
-      error: "Implementer and reviewer must use different agents or different models",
-    });
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toMatchObject(effective);
     const project = await put({ ...settings, projects: [] }, options);
     expect(project?.status).toBe(400);
-    expect(readConfigText(options.home)).toBe('[findings]\ngrouping_time = "07:00"\n');
+    expect(readConfigText(options.home)).toContain('[findings]\ngrouping_time = "07:00"\n');
   });
 
   test("saves a reviewer that no active runner has signed in, with a warning naming the runners", async () => {
@@ -532,7 +521,10 @@ describe("reviewer profile validation", () => {
       "No active runner has codex signed in and ready to review: laptop, studio.",
     ]);
     expect(asked).toEqual(["codex"]);
-    expect(readAgentSettings(loadSettings(options.home))).toEqual(settings);
+    expect(readAgentSettings(loadSettings(options.home)).defaults.implementer).toEqual({
+      agent: "claude",
+      model: null,
+    });
 
     options.runnerReadiness = () => [];
     expect(
@@ -546,9 +538,9 @@ describe("reviewer profile validation", () => {
     const response = await put(settings, options);
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
-      ...settings,
+      ...effective,
       failoverContext: "note",
-      merge: { ciFixAttempts: 3 },
+      merge: ciDefault,
       queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
       revision: expect.stringMatching(/^[0-9a-f]{32}$/),
     });

@@ -1,6 +1,6 @@
-import { and, asc, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, notInArray, sql, type SQLWrapper } from "drizzle-orm";
 import { type Q } from "./db";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 
 /** Record the item version that carried the question's answer back; 0 means none will. */
 export function* setQuestionHandoffVersionSteps(q: Q, questionId: string, version: number) {
@@ -60,12 +60,52 @@ export function* askedQuestionOpenSteps(q: Q, sessionId: string, questionId: str
       .where(
         and(
           eq(workItemEvent.kind, "ask"),
-          eq(question.sessionId, sessionId),
+          openQuestionFilter(q, sessionId),
           eq(question.id, questionId),
-          isNull(question.cancelledAt),
-          eq(question.status, "open"),
         ),
       )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+export function openQuestionFilter(q: Q, sessionId?: string | SQLWrapper) {
+  const { question } = q.t;
+  return and(
+    sessionId === undefined ? undefined : eq(question.sessionId, sessionId),
+    eq(question.status, "open"),
+    isNull(question.cancelledAt),
+  );
+}
+
+export function sentOpenElicitation(q: Q, sessionId: string | SQLWrapper) {
+  const { question, outbox } = q.t;
+  return q.orm
+    .select({ one: sql`1` })
+    .from(question)
+    .innerJoin(outbox, eq(jsonField(outbox.payload, "questionId"), question.id))
+    .where(
+      and(
+        openQuestionFilter(q, sessionId),
+        eq(outbox.orderingKey, question.sessionId),
+        eq(outbox.target, "linear"),
+        eq(outbox.op, "elicitation"),
+        eq(outbox.status, "sent"),
+      ),
+    );
+}
+
+export function* sentOpenElicitationSteps(q: Q, sessionId: string) {
+  return (yield* q.one(sentOpenElicitation(q, sessionId).limit(1))) !== undefined;
+}
+
+export function* itemHasOpenQuestionSteps(q: Q, itemId: string) {
+  const { question } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: question.id })
+      .from(question)
+      .where(and(openQuestionFilter(q), eq(question.itemId, itemId)))
       .limit(1),
   );
   return row !== undefined;

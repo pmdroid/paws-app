@@ -1,14 +1,9 @@
-import type { TestCapacity, TestPermit } from "../db";
+import { testLaneWaitReason } from "../runner-protocol";
+import type { TestPermit } from "../db";
 
 export const TEST_LANE_ASK_MS = 2 * 60 * 60_000;
 export const TEST_LANE_POLL_MS = 5_000;
 export const TEST_LANE_ACTIVITY = "paws:test-lane";
-
-export function testLaneWaitReason(runner: string, oversize: TestCapacity | null = null): string {
-  const reason = `Closeout is waiting for the test lane on ${runner}.`;
-  if (!oversize) return reason;
-  return `${reason} This test check needs more than the runner's test capacity of ${oversize.cpus} CPUs and ${oversize.memoryGb} GB, so it runs alone once the lane is empty.`;
-}
 
 export async function waitForTestLane(input: {
   runner: string;

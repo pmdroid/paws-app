@@ -67,10 +67,10 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     env.githubAppId = app.appId;
     env.githubAppInstallationId = app.installationId;
   }
-  let file = emptyConfigFile();
+  let file = emptyConfigFile(env.defaults);
   let configError: string | null = null;
   try {
-    file = loadSettings(env.home);
+    file = loadSettings(env.home, env.defaults);
   } catch (error) {
     journalCaught(error, "runtime.loadRuntime.loadSettings", null);
     configError = error instanceof Error ? error.message : "Saved settings could not be parsed";

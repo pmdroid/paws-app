@@ -231,6 +231,7 @@ interface HostToolBridgeOptions {
   startWork?: StartWorkHook;
   publishArtifact?: PublishArtifactHook;
   closeoutProgress?: CloseoutProgressHook;
+  withTestPermit?: RunAgentOptions["withTestPermit"];
   artifactLimits?: ArtifactLimits;
   context: { itemId: string; runId: string; role: AgentRole; worktreePath?: string };
   closeout?: CloseoutSession;
@@ -361,6 +362,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     ? reused.session
     : worktreePath
       ? createCloseoutSession(worktreePath, {
+          withTestPermit: options.withTestPermit,
           policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
           signal: sessionAbort?.signal ?? closeoutSignal,
           probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,
@@ -435,9 +437,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
             options.reply ? "reply" : "",
             options.startWork ? "start_work" : "",
             closeout ? "list_checks" : "",
-            closeout ? "get_closeout" : "",
             closeout && allowCloseoutRun ? "run_check" : "",
-            closeout && allowCloseoutRun ? "run_closeout" : "",
             options.ciRerun ? "rerun_ci" : "",
             options.remember ? "remember" : "",
             options.recall ? "recall" : "",
@@ -458,12 +458,12 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
       ],
     },
     finish: () => handleFinish(bridge, finish),
-    /** The report that closes the turn. It reuses rule results `get_closeout` already has. */
+    /** The report that closes the turn. It reuses rule results `list_checks` already has. */
     async closeoutReport() {
       if (!closeout) return undefined;
       await closeout.settled();
       await Promise.all(checks.pending);
-      return closeout.report({ probes: true });
+      return closeout.report({ probes: true, finish: true });
     },
     checkResults(report) {
       if (checks.finished.length === 0) return undefined;
@@ -542,8 +542,8 @@ async function handleConnection(
     };
     id = parsed.id ?? 0;
     options.signal.throwIfAborted();
-    const listsChecks = parsed.tool === "list_checks" || parsed.tool === "get_closeout";
-    const runsCheck = parsed.tool === "run_check" || parsed.tool === "run_closeout";
+    const listsChecks = parsed.tool === "list_checks";
+    const runsCheck = parsed.tool === "run_check";
     if (runsCheck) delete finish.refusals;
     if (listsChecks || runsCheck) {
       options.onHookStart?.();

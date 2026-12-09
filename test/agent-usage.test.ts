@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { saveProviderUsageSteps, type Db } from "../src/db";
+import type { MetricsRecorder } from "../src/metrics";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import type { RunnerWork } from "../src/runner-work";
@@ -63,7 +64,8 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
       return { command, branch: "paws/item" };
     },
   } as unknown as RunnerWork;
-  const results = createRunnerResults({ store: db, work, now: () => 1_000 });
+  const incrementUsage = mock<MetricsRecorder["incrementCounter"]>(() => undefined);
+  const results = createRunnerResults({ store: db, work, now: () => 1_000, incrementUsage });
   function submit(next: RunnerCommand, extra: Partial<RunnerResult> = {}) {
     command = next;
     const generation = "generation" in next ? next.generation : 1;
@@ -86,7 +88,7 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
       },
     });
   }
-  return { db, submit };
+  return { db, submit, incrementUsage };
 }
 
 function usageRows(db: Db) {
@@ -104,7 +106,45 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
-  test("turn billing uses account auth and prefers result limits over a stored reading", async () => {
+  test("metrics count positive session deltas once per turn", async () => {
+    const { submit, incrementUsage } = await fixture(connect);
+    const first = {
+      usage: {
+        sessionId: "session",
+        tokens: {
+          input: 1_000,
+          output: 20,
+          total: 1_020,
+          thought: 5,
+          cachedRead: 200,
+          cachedWrite: 100,
+        },
+        cost: { amount: 0.1, currency: "USD" },
+      },
+    };
+    const second = usage(1_500, 20, 1_520, 0.15);
+    await submit(runCommand(1), first);
+    await submit(runCommand(2), second);
+    await submit(runCommand(2), second);
+    await submit(runCommand(3), { usage: { sessionId: "session" } });
+    await submit(runCommand(4), {
+      usage: { sessionId: "session", tokens: { input: 50, output: 0, total: 50 } },
+    });
+    const labels = { agent: "claude", model: "profile-model" };
+    expect(incrementUsage.mock.calls).toEqual([
+      ["agent.tokens", { ...labels, kind: "input" }, 1_000],
+      ["agent.tokens", { ...labels, kind: "output" }, 20],
+      ["agent.tokens", { ...labels, kind: "thought" }, 5],
+      ["agent.tokens", { ...labels, kind: "cached_read" }, 200],
+      ["agent.tokens", { ...labels, kind: "cached_write" }, 100],
+      ["agent.cost_micros", labels, 100_000],
+      ["agent.tokens", { ...labels, kind: "input" }, 500],
+      ["agent.cost_micros", labels, 50_000],
+      ["agent.tokens", { ...labels, kind: "input" }, 50],
+    ]);
+  });
+
+  test("turn billing uses account auth, extra usage, and the applicable limit reading", async () => {
     const { db, submit } = await fixture(connect);
     const account = { id: "account", workspaceId: "workspace", agent: "claude" };
     await seed(db, (q) =>
@@ -112,30 +152,36 @@ describePglite((connect) => {
         .insert(q.t.agentAccount)
         .values({ ...account, label: "Billing", createdAt: 0, updatedAt: 0 }),
     );
-    const setAuth = (auth: "api_key" | "subscription") =>
+    const setBilling = (auth: "api_key" | "subscription", extraUsage: number) =>
       seed(db, (q) =>
-        q.orm.update(q.t.agentAccount).set({ auth }).where(eq(q.t.agentAccount.id, account.id)),
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth, extraUsage })
+          .where(eq(q.t.agentAccount.id, account.id)),
       );
     const spent = { window: "weekly", usedPercent: 100, resetsAt: null };
     const available = { window: "5-hour", usedPercent: 99, resetsAt: null };
     const saveLimits = (limits: NonNullable<RunnerResult["agentLimits"]>, observedAt: number) =>
       db.transaction((q) => saveProviderUsageSteps(q, account, limits, observedAt));
     await submit(runCommand(1), { agentLimits: [spent] });
-    await setAuth("api_key");
+    await setBilling("api_key", 1);
     await submit(runCommand(2), { agentLimits: [spent] });
-    await setAuth("subscription");
+    await setBilling("subscription", 0);
+    await submit(runCommand(3), { agentLimits: [spent] });
+    await setBilling("subscription", 1);
     await saveLimits([available], 900);
-    await submit(runCommand(3), { agentLimits: [available, spent] });
-    await submit(runCommand(4));
+    await submit(runCommand(4), { agentLimits: [available, spent] });
+    await submit(runCommand(5));
     await saveLimits([spent], 901);
-    await submit(runCommand(5), { agentLimits: [available] });
-    await submit(runCommand(6));
-    await saveLimits([spent], 1_001);
+    await submit(runCommand(6), { agentLimits: [available] });
     await submit(runCommand(7));
+    await saveLimits([spent], 1_001);
+    await submit(runCommand(8));
 
     expect((await usageRows(db)).map((row) => row.billing)).toEqual([
       null,
       "pay_per_use",
+      "included",
       "extra_usage",
       "included",
       "included",

@@ -27,6 +27,7 @@ import {
   type Db,
 } from "../db";
 import { journal, journalCaught } from "../journal";
+import { incrementCounter } from "../metrics";
 import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
@@ -399,9 +400,7 @@ export function createRunnerHelpers(options: {
       command,
     });
     // Validate and sign first. Fencing and admission commit together, only on this runner.
-    yield* recordCommandAccountSteps(q, command, at, {
-      placed: !conversation && input.purpose !== "repository_summary",
-    });
+    yield* recordCommandAccountSteps(q, command, at);
     if (input.purpose !== "finding_groups" && !conversation)
       yield* yieldFindingGroupHelpersSteps(q, input.runnerId, at);
     yield* insertRunnerHelperSteps(q, {
@@ -495,7 +494,7 @@ export function createRunnerHelpers(options: {
             throw new Error("Runner helper result is immutable");
           return { duplicate: true };
         }
-        yield* recordAgentUsageSteps(q, {
+        yield* recordAgentUsageSteps(q, incrementCounter, {
           runId: command.conversation?.runId ?? null,
           generation: null,
           commandId: command.id,

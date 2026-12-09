@@ -247,7 +247,13 @@ describe("combined recovery scenarios", () => {
             base: { ref: "main" },
           },
           action: "submitted",
-          review: { id: 42, state: "changes_requested", body: "Fix it", user: { login: "lead" } },
+          review: {
+            id: 42,
+            state: "changes_requested",
+            body: "Fix it",
+            author_association: "MEMBER",
+            user: { login: "lead" },
+          },
         }),
       };
       expect(await acceptGitHubDelivery(w.db, delivery, w.now)).toBe(true);

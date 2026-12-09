@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { readMemberVmSizes, type EnvSource } from "../src/config";
 import { FakeClock } from "../src/core";
 import {
   consumeWorkspaceBootstrap,
@@ -11,10 +12,12 @@ import {
   listWorkspaceAudit,
   putVmProviderCheckSteps,
   putWorkspaceUser,
+  recordRunnerHostStatusSteps,
   syncWorkspaceMember,
 } from "../src/db";
 import {
   createMemberVmHttp,
+  createMemberVmProvisioning,
   findMemberVm,
   MEMBER_VM_POLL_MS,
   registerMemberVmJob,
@@ -47,7 +50,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(options: { size?: ExeDevVmSize } = {}) {
+async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-member-vm-http-"));
   roots.push(root);
   const clock = new FakeClock(Date.UTC(2026, 9, 25));
@@ -111,12 +114,24 @@ async function fixture(options: { size?: ExeDevVmSize } = {}) {
   });
   const loop = new JobLoop(db, clock, { leaseMs: 60_000 });
   const exeDev = createFakeExeDev();
+  const sizes = readMemberVmSizes(options.env ?? {});
+  if (options.size !== undefined) sizes["exe-dev"] = options.size;
   registerMemberVmJob(loop, {
-    provider: exeDev,
-    ...(options.size === undefined ? {} : { size: options.size }),
-    bootstrap,
-    mintEnrollment: (ref, request) =>
-      control.createEnrollment({ ...member, userId: ref.userId }, request),
+    provision: createMemberVmProvisioning({
+      readToken: () => null,
+      installer: () => null,
+      publicUrl: "https://paws.test",
+      latestRelease: async () => null,
+      runnerControl: async () => ({
+        port: 8788,
+        serverVersion: null,
+        mintEnrollment: (ref, request) =>
+          control.createEnrollment({ ...member, userId: ref.userId }, request),
+      }),
+      exeDev,
+      bootstrap,
+      sizes,
+    }),
     now: () => clock.now(),
   });
   let available = true;
@@ -193,6 +208,23 @@ const vmsOf = (body: Record<string, unknown>) =>
 const states = (vm: MemberVmView) => vm.steps.map((entry) => `${entry.step}:${entry.state}`);
 
 describe("member VM routes", () => {
+  test.each([
+    { env: {}, flags: "" },
+    {
+      env: { PAWS_MEMBER_VM_EXE_DEV_CPU: "4", PAWS_MEMBER_VM_EXE_DEV_MEMORY_GB: "8" },
+      flags: " --cpu=4 --memory=8GB",
+    },
+  ])("Create VM forwards exe.dev size flags '$flags'", async ({ env, flags }) => {
+    const f = await fixture({ env });
+    const { vm } = await f.create(f.member);
+    await f.drive((row) => row.step === "install" || row.failure !== null);
+    expect(f.exeDev.calls).toContainEqual({
+      operation: "createVm",
+      vm: vm.vmName,
+      command: `new --name=${vm.vmName}${flags}`,
+    });
+  });
+
   test("without an exe.dev token every route answers available false and starts nothing", async () => {
     const f = await fixture();
     f.setAvailable(false);
@@ -432,6 +464,20 @@ describe("member VM routes", () => {
 
     const health = await f.drive((row) => row.step === "health" || row.failure !== null);
     expect(health.failure).toBeNull();
+    const before = (await f.call(f.member, "GET")).body;
+    expect(vmOf(before).size).toBeNull();
+    expect(vmsOf(before)[0]?.size).toBeNull();
+    const gib = 1024 ** 3;
+    await f.db.run((q) =>
+      recordRunnerHostStatusSteps(
+        q,
+        health.runnerId!,
+        { cpuCount: 4, memoryTotalBytes: 8 * gib, diskTotalBytes: 49.75 * gib },
+        f.clock.now(),
+      ),
+    );
+    const size = { vcpus: 4, memoryGb: 8, diskGb: 50 };
+    expect(vmOf((await f.call(f.member, "GET")).body).size).toEqual(size);
     await seed(f.db, (q) =>
       q.orm
         .update(q.t.runner)
@@ -444,6 +490,7 @@ describe("member VM routes", () => {
     const [ready] = vmsOf(answer);
     if (ready === undefined) throw new Error("no ready VM");
     expect(ready.step).toBe("ready");
+    expect(ready.size).toEqual(size);
     expect(states(ready)).toEqual(["create:done", "install:done", "enroll:done", "health:done"]);
     for (const entry of ready.steps) expect(entry.elapsedMs).not.toBeNull();
 

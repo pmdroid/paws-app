@@ -1,4 +1,11 @@
-import { issueVmByIdSteps, setIssueVmRunnerSteps, type Db } from "../db";
+import {
+  issueVmByIdSteps,
+  markIssueVmPackagesSteps,
+  setIssueVmProvisionedSizeSteps,
+  setIssueVmRunnerSteps,
+  type Db,
+  type IssueVm,
+} from "../db";
 import { journalCaught } from "../journal";
 import {
   isProvisioningError,
@@ -7,9 +14,17 @@ import {
   type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
-import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
+import type { IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
 
-import { boatIssueVmSize, DEFAULT_ISSUE_VM } from "./resources";
+import {
+  DEFAULT_ISSUE_VM,
+  EXE_DEV_ISSUE_VM_LIMITS,
+  exeDevIssueVmSize,
+  ISSUE_VM_CATALOG,
+  IssueVmTooLargeError,
+  largestIssueVmSize,
+  requireIssueVmSize,
+} from "./resources";
 
 export type ProviderIssueVmCreate = {
   name: string;
@@ -18,6 +33,8 @@ export type ProviderIssueVmCreate = {
   size: ExeDevVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
+  recordPackages?: () => Promise<void>;
+  recordSize?: (size: NonNullable<IssueVm["provisionedSize"]>) => Promise<void>;
 };
 
 export type ProviderIssueVms = {
@@ -29,6 +46,8 @@ export type ProviderIssueVms = {
 
 export type IssueVmDriverOptions = {
   store: Db;
+  now?: () => number;
+  onPhase?: IssueVmPhaseObserver;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
   mintToken: (id: string) => Promise<string>;
@@ -59,18 +78,49 @@ export function createProviderIssueVmDriver(
     async create(id, call) {
       const spec =
         (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
+      const recordSize: NonNullable<ProviderIssueVmCreate["recordSize"]> = async (size) => {
+        call.signal.throwIfAborted();
+        await options.store.run((q) =>
+          setIssueVmProvisionedSizeSteps(q, { id, generation: call.generation, size }),
+        );
+      };
+      const selected =
+        provider === "exe-dev"
+          ? exeDevIssueVmSize(spec)
+          : provider === "boat"
+            ? requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec)
+            : null;
+      if (selected === undefined)
+        throw new IssueVmTooLargeError(spec, largestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS));
+      if (selected)
+        await recordSize({
+          vcpus: selected.vcpus,
+          memoryGb: selected.memoryGb,
+          diskGb: selected.diskGb,
+        });
+      const { vcpus, memoryGb, diskGb } = selected ?? spec;
       const runner = await vms.create({
         name: nameFor(id),
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
-        size:
-          provider === "boat"
-            ? boatIssueVmSize(spec)
-            : {
-                cpu: spec.vcpus,
-                memoryGb: spec.memoryGb,
-                ...(spec.diskGb === null ? {} : { diskGb: Math.ceil(spec.diskGb) }),
-              },
+        size: {
+          cpu: vcpus,
+          memoryGb,
+          ...(diskGb === null ? {} : { diskGb: Math.ceil(diskGb) }),
+        },
+        recordSize,
+        recordPackages: async () => {
+          call.signal.throwIfAborted();
+          const now = (options.now ?? Date.now)();
+          await options.store.transaction(function* (q) {
+            const itemId = yield* markIssueVmPackagesSteps(q, {
+              id,
+              generation: call.generation,
+              now,
+            });
+            if (itemId && options.onPhase) yield* options.onPhase(q, itemId, now);
+          });
+        },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         mintToken: () => options.mintToken(id),
       });

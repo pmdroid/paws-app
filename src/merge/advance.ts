@@ -2,7 +2,7 @@ import type { PolicyDigests } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEventSteps,
-  beginMergeCall,
+  beginMergeCallSteps,
   mergeStopRequestedSteps,
   carriedAcceptForSteps,
   closeoutPolicyDigestsSteps,
@@ -125,6 +125,7 @@ export type MergeResultPolicyError = { error: string; reference: string };
 export type PolicyRead = PolicyDigests | MainPolicyUnreadable | null;
 
 export type MergeCapabilities = OrderCapabilities & {
+  syncPullComments?(item: WorkItemRecord, published: MergePublication): Promise<boolean>;
   sleep?(ms: number): Promise<void>;
   runnerRebase?(
     item: WorkItemRecord,
@@ -151,8 +152,8 @@ export type MergeCapabilities = OrderCapabilities & {
     worktree: string,
     heads: { base: string; head: string },
   ): MergeResultPolicyError | undefined | Promise<MergeResultPolicyError | undefined>;
-  /** `[merge.repositories."owner/repo"] packages`, the package roots `overlap` compares by. */
-  packages(repository: string): string[];
+  /** `merge.packages` in the repository's `.agents/paws.yaml`, the package roots `overlap` compares by. */
+  packages(repository: string): Promise<string[]>;
   mirrorsOff?(): boolean;
   assertReady(item: WorkItemRecord): Promise<void>;
   /** Whether head S needs, and has, a person's risk approval in Paws. */
@@ -378,7 +379,7 @@ export async function advanceMerge(
     ...(mergeSettings.mainMoved === "overlap" || mergeSettings.mainMoved === "green"
       ? {
           overlap: {
-            packages: caps.packages(`${repository.owner}/${repository.repo}`),
+            packages: await caps.packages(`${repository.owner}/${repository.repo}`),
             anyFiles: mergeSettings.mainMoved === "green",
             ...(caps.mirrorsOff?.() ? { fromGitHub: true } : {}),
           },
@@ -431,8 +432,20 @@ export async function advanceMerge(
       const squashed = await squashPull(
         {
           ...lane,
+          ...(caps.syncPullComments
+            ? { beforeSquash: () => caps.syncPullComments!(item, published) }
+            : {}),
           beforeMergeCall: (expectedHead) =>
-            beginMergeCall(store, item.id, expectedHead, caps.now()),
+            store.transaction(function* (q) {
+              yield* voice.status(
+                q,
+                item,
+                "Merging",
+                `${item.id}:squash:${expectedHead}`,
+                "squash",
+              );
+              yield* beginMergeCallSteps(q, item.id, expectedHead, caps.now());
+            }),
         },
         { head, base: facts.base },
         published.summary,
@@ -566,17 +579,7 @@ export async function advanceMerge(
     await voice.flush();
     return { kind: "wait", reason: "ci", message: step.message, base: step.base, head: step.head };
   }
-  if (step.kind === "wait") {
-    await store.run((q) =>
-      voice.status(
-        q,
-        item,
-        step.message,
-        `${item.id}:merge-wait:${step.reason}:${step.head ?? ""}`,
-      ),
-    );
-    return step;
-  }
+  if (step.kind === "wait") return step;
   if (step.kind === "ask_conflict") {
     if (
       await askHelp(
@@ -623,6 +626,7 @@ export async function advanceMerge(
   if (turn.kind === "blocked" && turn.block === "ci_failed") {
     const { readiness, head } = turn.pull;
     const checks = readiness.failedChecks ?? [];
+    const roundChecks = readiness.outcome === "ci_failed" ? readiness.checks : undefined;
     if (
       step.kind === "return" &&
       (await sendBack(
@@ -633,7 +637,7 @@ export async function advanceMerge(
         {
           thought: (attempt) => ciFixRoundLine(checks, attempt, ciFixLimit),
           record: (q, _, attempt) =>
-            ciRoundSteps(q, merge, head, readiness.checks, "agent", ciFixLimit, attempt),
+            ciRoundSteps(q, merge, head, roundChecks, "agent", ciFixLimit, attempt),
           failedChecks: checks,
           pullNumber: pull.number,
         },
@@ -641,11 +645,11 @@ export async function advanceMerge(
     )
       return { kind: "returned" };
     if (await askHelp(merge, ciFixQuestion(checks, ciFixLimit, pull.url), "budget_spent")) {
-      await ciRoundAsync(merge, head, readiness.checks, "asked", ciFixLimit, null);
+      await ciRoundAsync(merge, head, roundChecks, "asked", ciFixLimit, null);
       await voice.flush();
       return { kind: "asked" };
     }
-    await ciRoundAsync(merge, head, readiness.checks, "failed", ciFixLimit, null);
+    await ciRoundAsync(merge, head, roundChecks, "failed", ciFixLimit, null);
   }
   // A person merged the pull request on GitHub during the turn, so the lane found it closed.
   const late = await mergedOutsideLane(store, item, caps);
@@ -662,9 +666,6 @@ export async function advanceMerge(
   }
   if (refusedForPendingCheck(result) && result?.head !== undefined) {
     const message = `GitHub refused the merge because a required check has not finished. Waiting for CI on ${result.head.slice(0, 7)}.`;
-    await store.run((q) =>
-      voice.status(q, item, message, `${item.id}:merge-wait:ci:${result.head ?? ""}`),
-    );
     return { kind: "wait", reason: "ci", message, head: result.head };
   }
   const denials = (head: string) => store.run((q) => countMergeDenialsSteps(q, item.id, head));

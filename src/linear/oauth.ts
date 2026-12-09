@@ -110,6 +110,7 @@ export async function createLinearAuth(options: {
   bootstrapAccessToken?: string | null;
   bootstrapRefreshToken?: string | null;
   isAuthorized?: () => Promise<boolean>;
+  onReconnect?: (error: Error) => void;
   fetch?: FetchLike;
   now?: () => number;
 }): Promise<LinearAuth> {
@@ -150,10 +151,16 @@ export async function createLinearAuth(options: {
     return pending;
   }
 
+  function reconnectError(message: string, cause?: unknown): LinearReconnectError {
+    const error = new LinearReconnectError(message, { cause });
+    options.onReconnect?.(error);
+    return error;
+  }
+
   async function refreshOnce(): Promise<string> {
     await assertAuthorized();
     if ((await readToken())?.refreshToken == null) {
-      throw new LinearReconnectError("Linear access token expired and no refresh token is stored");
+      throw reconnectError("Linear access token expired and no refresh token is stored");
     }
     const rotate = async (
       token: StoredLinearToken,
@@ -179,10 +186,14 @@ export async function createLinearAuth(options: {
       write: (q, token) => writeStoredTokenSteps(q, secretsDir, token),
       refresh: rotate,
     }).catch((error: unknown) => {
-      if (!refreshRefused(error)) throw error;
-      throw new LinearReconnectError(error instanceof Error ? error.message : String(error), {
-        cause: error,
-      });
+      const refusal = refreshRefusal(error);
+      if (!refusal) throw error;
+      throw reconnectError(
+        refusal instanceof LinearHttpError
+          ? `Integration token refresh failed (HTTP ${refusal.status}). Reconnect Linear in Paws.`
+          : refusal.message,
+        error,
+      );
     });
     await assertAuthorized();
     held = saved;
@@ -205,9 +216,7 @@ export async function createLinearAuth(options: {
       }
       if (current.refreshToken === null) {
         if (current.expiresAtMs > now()) return current.accessToken;
-        throw new LinearReconnectError(
-          "Linear access token expired and no refresh token is stored",
-        );
+        throw reconnectError("Linear access token expired and no refresh token is stored");
       }
       return refresh();
     },
@@ -232,14 +241,14 @@ export function linearNeedsReconnect(error: unknown): boolean {
   return false;
 }
 
-function refreshRefused(error: unknown): boolean {
+function refreshRefusal(error: unknown): CredentialUnusableError | LinearHttpError | null {
   for (let current = error; current instanceof Error; current = current.cause)
     if (
       current instanceof CredentialUnusableError ||
       (current instanceof LinearHttpError && (current.status === 400 || current.status === 401))
     )
-      return true;
-  return false;
+      return current;
+  return null;
 }
 
 export function* clearLinearRefreshSteps(q: Q): Steps<void> {

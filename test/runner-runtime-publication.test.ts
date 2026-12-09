@@ -6,11 +6,17 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setJournalSink } from "../src/journal";
+import { RunnerRequestError } from "../src/runner-daemon";
+import { RUNNER_TRANSCRIPT_CHUNK_BYTES } from "../src/runner-transcripts";
+import { waitFor } from "./wait-for";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 
@@ -45,7 +51,15 @@ const METADATA = {
   tokens: 1234,
 };
 
-async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?: boolean } = {}) {
+async function fixture(
+  options: {
+    crashAt?: CrashPoint;
+    moved?: boolean;
+    freeze?: boolean;
+    running?: boolean;
+    refuseTailAt?: number;
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-publication-"));
   const now = Date.now();
   let clock = 0;
@@ -124,6 +138,8 @@ async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?
   const reports: string[][] = [];
   const errors: string[] = [];
   const transcript = { uploaded: new Map<number, string>(), finished: [] as number[] };
+  const refused: number[] = [];
+  const seals: { offset: number; sizeBytes: number; sha256: string }[] = [];
   const hang = () => new Promise<never>(() => {});
   function crash(point: CrashPoint) {
     if (crashAt !== point) return;
@@ -246,12 +262,21 @@ async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?
         async uploadTranscript(_runId, chunk) {
           await gate();
           crash("transcript-upload");
+          const end = chunk.offset + Buffer.from(chunk.data, "base64").length;
+          if (
+            options.refuseTailAt === chunk.offset &&
+            end - chunk.offset < RUNNER_TRANSCRIPT_CHUNK_BYTES
+          ) {
+            refused.push(chunk.offset);
+            throw new RunnerRequestError(409);
+          }
           transcript.uploaded.set(chunk.offset, chunk.data);
-          return { offset: chunk.offset, duplicate: false };
+          return { offset: end, duplicate: false };
         },
         async finishTranscript(_runId, finish) {
           await gate();
           transcript.finished.push(finish.sizeBytes);
+          seals.push(finish);
           crash("transcript-seal");
           return { uri: "transcript" };
         },
@@ -271,16 +296,21 @@ async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?
       await Bun.sleep(1);
     }
   }
-  await settle(() => execution !== "");
+  await waitFor(async () => {
+    await tick();
+    return runtimes[0]!.status().active?.phase === "running";
+  });
   const directory = join(results.root, execution);
   copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
   chmodSync(join(directory, "candidate.bundle"), 0o640);
-  appendFileSync(
-    join(directory, "events.jsonl"),
-    `${JSON.stringify({ type: "progress", text: "finished the change" })}\n`,
-  );
+  if (!options.running)
+    appendFileSync(
+      join(directory, "events.jsonl"),
+      `${JSON.stringify({ type: "progress", text: "finished the change" })}\n`,
+    );
+  const resultPath = join(directory, options.running ? "pending-result.json" : "result.json");
   writeFileSync(
-    join(directory, "result.json"),
+    resultPath,
     JSON.stringify({
       executionId: execution,
       commandId: command.id,
@@ -296,7 +326,7 @@ async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?
       candidateSha,
     }),
   );
-  chmodSync(join(directory, "result.json"), 0o640);
+  chmodSync(resultPath, 0o640);
   const journal = <T>(read: (db: Database) => T) => {
     const db = new Database(join(root, "executions.db"), { readonly: true });
     try {
@@ -312,6 +342,16 @@ async function fixture(options: { crashAt?: CrashPoint; moved?: boolean; freeze?
     reports,
     errors,
     transcript,
+    refused,
+    seals,
+    finish: () => renameSync(resultPath, join(directory, "result.json")),
+    appendTranscript(size: number) {
+      const blank = JSON.stringify({ type: "progress", text: "" }) + "\n";
+      const line = blank.replace('""', `"${"x".repeat(512 - blank.length)}"`);
+      const bytes = line.repeat(size / 512);
+      appendFileSync(join(directory, "events.jsonl"), bytes);
+      return bytes;
+    },
     candidateSha,
     movedSha,
     baseSha,
@@ -534,3 +574,81 @@ test.skipIf(!linuxUser)(
   },
   30_000,
 );
+
+for (const refuseTail of [false, true]) {
+  test.skipIf(!linuxUser)(
+    refuseTail
+      ? "a refused live tail disables further tails for the execution"
+      : "the runner uploads live tails ten seconds after the last upload",
+    async () => {
+      const f = await fixture({ running: true, refuseTailAt: refuseTail ? 30 * 1024 : undefined });
+      const lines: string[] = [];
+      const restoreJournal = setJournalSink((line) => lines.push(line));
+      const pieces = () =>
+        [...f.transcript.uploaded].map(([offset, data]) => [
+          offset,
+          Buffer.byteLength(data, "base64"),
+        ]);
+      try {
+        let raw = f.appendTranscript(30 * 1024);
+        await f.tick();
+        expect(pieces()).toEqual([]);
+        f.advance(10_000);
+        await f.tick();
+        expect(pieces()).toEqual([[0, 30 * 1024]]);
+        raw += f.appendTranscript(2 * 1024);
+        f.advance(5_000);
+        await f.tick();
+        expect(pieces()).toEqual([[0, 30 * 1024]]);
+        expect(f.refused).toEqual([]);
+        f.advance(5_000);
+        await f.tick();
+
+        let offset = 30 * 1024;
+        const expected = [[0, offset]];
+        if (refuseTail) {
+          expect(f.refused).toEqual([offset]);
+          expect(pieces()).toEqual(expected);
+          f.advance(10_000);
+          await f.tick();
+          expect(f.refused).toEqual([offset]);
+          expect(
+            lines.filter((line) => line.includes("runner-runtime.drainTranscript.tailRefused")),
+          ).toHaveLength(1);
+        } else {
+          expected.push([offset, 2 * 1024]);
+          expect(pieces()).toEqual(expected);
+          offset += 2 * 1024;
+        }
+        const whole = RUNNER_TRANSCRIPT_CHUNK_BYTES;
+        raw += f.appendTranscript(whole);
+        await f.tick();
+        expected.push([offset, whole]);
+        expect(pieces()).toEqual(expected);
+
+        raw += f.appendTranscript(512);
+        f.finish();
+        await waitFor(async () => {
+          await f.tick();
+          return f.posted.length > 0;
+        });
+        expect(
+          Buffer.concat(
+            [...f.transcript.uploaded.values()].map((data) => Buffer.from(data, "base64")),
+          ).toString(),
+        ).toBe(raw);
+        expect(f.seals).toEqual([
+          expect.objectContaining({
+            offset: raw.length,
+            sizeBytes: raw.length,
+            sha256: createHash("sha256").update(raw).digest("hex"),
+          }),
+        ]);
+        expectRealOutcome(f.posted[0], f.candidateSha);
+      } finally {
+        restoreJournal();
+        await f.cleanup();
+      }
+    },
+  );
+}

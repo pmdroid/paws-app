@@ -1,6 +1,5 @@
-import { webhookIssue } from "./context";
 import { randomUUID } from "node:crypto";
-import { idleBackstopMs, listenForNotify, type Db } from "../db";
+import { idleBackstopMs, LINEAR_INTAKE_RETRY_MS, listenForNotify, type Db } from "../db";
 import { linearCommentOf } from "./comments";
 import { journal, journalCaught } from "../journal";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
@@ -30,8 +29,7 @@ export function wakeIntakeOnInsert(store: Db, queue: IntakeQueue): () => Promise
   return listenForNotify(store, "paws_inbox_ready", wake, "linear.intake", wake);
 }
 
-/** Wait after the 1st, 2nd, 3rd, 4th failed attempt, then the last entry from then on. */
-export const INTAKE_RETRY_MS = [30_000, 60_000, 120_000, 5 * 60_000, 10 * 60_000] as const;
+export const INTAKE_RETRY_MS = LINEAR_INTAKE_RETRY_MS;
 
 /** Wait before retrying an event that has failed `attempts` times. */
 export function intakeRetryMs(attempts: number): number {
@@ -68,6 +66,7 @@ export function createIntakeQueue(options: {
     attempts: number,
     signal: AbortSignal,
   ) => Promise<void | boolean>;
+  acknowledge?: (event: AcceptedLinearEvent, signal: AbortSignal) => Promise<void | boolean>;
   ledger?: LinearLedger;
   concurrency?: number;
   deadline?: (ms: number) => AbortSignal;
@@ -159,8 +158,13 @@ export function createIntakeQueue(options: {
     timer = null;
     const at = now();
     if (pausedUntil > at) return arm(pausedUntil - at);
-    while (intakes.size < concurrency) {
-      const queued = await store.claimNext({ owner, now: at, leaseMs });
+    for (;;) {
+      const acknowledge = intakes.size >= concurrency ? options.acknowledge : undefined;
+      if (intakes.size >= concurrency && (!acknowledge || arrivals.size >= concurrency)) break;
+      const queued = await store.claimNext(
+        { owner, now: at, leaseMs },
+        acknowledge ? true : undefined,
+      );
       if (queued === null) break;
       const hold = options.ledger?.admit("intake", "normal") ?? null;
       if (hold !== null) {
@@ -168,12 +172,12 @@ export function createIntakeQueue(options: {
         pausedUntil = at + hold.retryAfterMs;
         return arm(hold.retryAfterMs);
       }
-      start(queued);
+      start(queued, acknowledge);
     }
     arm(pollMs);
   };
 
-  const start = (queued: QueuedLinearEvent) => {
+  const start = (queued: QueuedLinearEvent, acknowledge?: typeof options.acknowledge) => {
     const event = queued.event;
     held(
       event.dedupeKey,
@@ -199,11 +203,15 @@ export function createIntakeQueue(options: {
             return;
           }
           const signal = deadline(INTAKE_DEADLINE_MS);
-          await untilAborted(
+          const current = (await store.get(event.dedupeKey)) ?? event;
+          const accepted = await untilAborted(
             signal,
-            options.deliver((await store.get(event.dedupeKey)) ?? event, queued.attempts, signal),
+            acknowledge
+              ? acknowledge(current, signal)
+              : options.deliver(current, queued.attempts, signal),
           );
-          await finish(event.dedupeKey).markHandled(event.dedupeKey);
+          if (!acknowledge || accepted === false)
+            await finish(event.dedupeKey).markHandled(event.dedupeKey);
         } catch (error) {
           outcome = "failed";
           journalCaught(error, "intake-queue.createIntakeQueue.deliver", null);
@@ -245,7 +253,7 @@ export function createIntakeQueue(options: {
           metrics.recordDuration("intake.duration", { outcome }, now() - started);
         }
       },
-      intakes,
+      acknowledge ? arrivals : intakes,
     );
   };
 
@@ -310,7 +318,10 @@ export function createLinearIntake(options: {
     enriched?: true,
   ) => Promise<void | boolean>;
   cancelWebhookIntake?: (sessionId: string) => Promise<void>;
-  beforeAcknowledgement?: (event: AcceptedLinearEvent) => Promise<boolean>;
+  beforeAcknowledgement?: (
+    event: AcceptedLinearEvent,
+    request?: TrackerRequestOptions,
+  ) => Promise<boolean>;
   beforeEvent?: (
     event: AcceptedLinearEvent,
     request?: TrackerRequestOptions,
@@ -347,10 +358,10 @@ export function createLinearIntake(options: {
     const existing = inflight.get(key);
     if (existing !== undefined) return existing;
     const early =
-      options.beforeAcknowledgement && webhookIssue(event) !== null && event.signal !== "stop";
+      options.beforeAcknowledgement && event.action === "created" && event.signal !== "stop";
     const checked = mode.phase === "intake" && mode.attempts === 0 && arrived.has(event.dedupeKey);
     if (mode.phase === "intake") arrived.delete(event.dedupeKey);
-    const request = checked ? undefined : initialActivityRequest(event);
+    const request = checked ? undefined : initialActivityRequest(event, signal);
     const reportProgress = progressReporter?.(event);
     const identifier = eventIssueIdentifier(event);
     const forIssue = <T>(task: () => T): T => (identifier ? linearItem(identifier, task) : task());
@@ -363,7 +374,8 @@ export function createLinearIntake(options: {
           return false;
         signal.throwIfAborted();
         request?.signal?.throwIfAborted();
-        if (early && !checked && !(await options.beforeAcknowledgement!(event))) return false;
+        if (early && !checked && !(await options.beforeAcknowledgement!(event, request)))
+          return false;
         if (tracker === null) {
           if (mode.phase === "arrive") return true;
           if (event.signal === "stop") {
@@ -375,8 +387,10 @@ export function createLinearIntake(options: {
           ? { ...tracker, postProgress: reportProgress }
           : tracker;
         if (mode.phase === "arrive" || (early && !checked)) {
-          await acknowledgeNewSession(acknowledger, event, undefined, request, {
+          const activityRequest = initialActivityRequest(event, signal);
+          await acknowledgeNewSession(acknowledger, event, undefined, activityRequest, {
             acknowledged,
+            now: options.now,
             signal,
           });
           if (mode.phase === "arrive") {
@@ -408,6 +422,7 @@ export function createLinearIntake(options: {
             acknowledged,
             signal,
             acknowledgedOnArrival: checked || Boolean(early),
+            now: options.now,
             reportFailure: mode.attempts === 0,
             sessionBusy: options.sessionBusy,
           },
@@ -437,6 +452,9 @@ export function createLinearIntake(options: {
   const queue = createIntakeQueue({
     store: options.store,
     arrive: (event) => run(event, { phase: "arrive", attempts: 0 }),
+    ...(options.beforeAcknowledgement && progressReporter
+      ? { acknowledge: (event, deadline) => run(event, { phase: "arrive", attempts: 0, deadline }) }
+      : {}),
     deliver: (event, attempts, deadline) => run(event, { phase: "intake", attempts, deadline }),
     ledger: options.ledger,
     concurrency: options.concurrency,
@@ -446,6 +464,7 @@ export function createLinearIntake(options: {
     now: options.now,
     log: options.log,
   });
+  if (options.beforeAcknowledgement) queue.arrive = queue.wake;
   return { onEvent, queue };
 }
 
@@ -467,9 +486,12 @@ async function guarded(site: string, run: () => Promise<unknown>): Promise<void>
   }
 }
 
-function initialActivityRequest(event: AcceptedLinearEvent): TrackerRequestOptions | undefined {
+function initialActivityRequest(
+  event: AcceptedLinearEvent,
+  signal: AbortSignal,
+): TrackerRequestOptions | undefined {
   return event.action === "created" && event.sessionId !== null && event.signal !== "stop"
-    ? { signal: AbortSignal.timeout(10_000) }
+    ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }
     : undefined;
 }
 

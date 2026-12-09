@@ -1,20 +1,24 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, test } from "bun:test";
 import { useMemorySettings } from "../src/config";
+import { FakeClock } from "../src/core";
 import {
   enqueueOutbox,
   listOutbox,
+  OutboxDispatcher,
   readSessionDone,
   recordCarriedAccept,
   recordItemPullRequest,
   saveSessionDone,
+  type NewOutbox,
   type Db,
   type SessionDoneSettings,
 } from "../src/db";
 import type { PullCi } from "../src/github";
 import { createFakeTracker } from "../src/linear";
-import { deliverLinearOutbox } from "../src/loop";
+import { askSteps, deliverLinearOutbox } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
+import { answerQuestionSteps, openQuestionSteps } from "../src/questions";
 import { handleMergeSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -98,6 +102,96 @@ async function responses(db: Db) {
     .map((row) => (row.payload as { kind: string; body: string }).body);
 }
 
+describe("Linear outbox during an elicitation", () => {
+  test("holds durable activities in order and lets elicitations and session updates through", async () => {
+    const db = await opened({ sessionDone: "settled" });
+    const tracker = createFakeTracker();
+    const clock = new FakeClock(OPENED + MINUTE);
+    const dispatcher = new OutboxDispatcher(db, clock, { progressIntervalMs: MINUTE });
+    dispatcher.setHandler((row, context) =>
+      deliverLinearOutbox(row, tracker, async () => {}, context, db),
+    );
+    const flush = async () => {
+      while ((await dispatcher.tick()).length) await dispatcher.idle();
+    };
+    const enqueue = (
+      op: string,
+      key: string,
+      payload: object,
+      delivery: NewOutbox["delivery"] = "ordered",
+    ) =>
+      enqueueOutbox(db, {
+        target: "linear",
+        op,
+        orderingKey: "session",
+        idempotencyKey: key,
+        payload: { sessionId: "session", ...payload },
+        now: clock.now(),
+        delivery,
+      });
+    await flush();
+    const { question } = await db.transaction((q) =>
+      askSteps(
+        q,
+        { itemId: "item", runId: null, sessionId: "session" },
+        "agent",
+        "First question",
+        {
+          now: clock.now(),
+          options: ["Approve", "Stop"],
+        },
+      ),
+    );
+    await flush();
+
+    await enqueue("activity", "pull-feedback:first", { kind: "thought", body: "First" });
+    await enqueue("activity", "pull-request-ready:item:0", { kind: "response", body: "PR ready" });
+    const keepalive = await enqueue(
+      "activity",
+      "closeout-keepalive:item",
+      { kind: "thought", body: "Still working", ephemeral: true },
+      "progress",
+    );
+    await enqueue("elicitation", "second", { body: "Second question", questionId: question.id });
+    const plan = [{ content: "Review", status: "inProgress" }] as const;
+    const externalUrls = [{ label: "PR", url: "https://github.com/acme/app/pull/7" }];
+    await enqueue("linear.session.plan", "plan", { plan });
+    await enqueue("linear.session.summary", "summary", { summary: "Review pending" });
+    await enqueue("linear.session.links", "links", { externalUrls });
+    await flush();
+    await enqueue(
+      "activity",
+      "command:stop:session:0",
+      { kind: "response", body: "Stopped" },
+      "stop",
+    );
+    await flush();
+    expect(tracker.progress.map(({ body }) => body)).toEqual([BODY, "Stopped"]);
+    expect(tracker.questions[1]?.body).toBe("Second question");
+    expect(tracker.sessionUpdates).toEqual([
+      { sessionId: "session", plan, summary: "Review pending" },
+      { sessionId: "session", externalUrls },
+    ]);
+    expect((await listOutbox(db, "session")).find(({ id }) => id === keepalive)?.status).toBe(
+      "dropped",
+    );
+    await db.transaction((q) =>
+      answerQuestionSteps(q, question.id, {
+        answer: "Approve",
+        answeredBy: "person",
+        now: clock.now(),
+      }),
+    );
+    await flush();
+    expect(tracker.progress.map(({ body }) => body)).toEqual([
+      BODY,
+      "Stopped",
+      "First",
+      "PR ready",
+    ]);
+  });
+});
+
 async function comment(db: Db, receivedAt: number) {
   await db.run(function* (q) {
     yield* q.exec(
@@ -114,6 +208,23 @@ async function comment(db: Db, receivedAt: number) {
 }
 
 describe("when Paws finishes the Linear session", () => {
+  test("skips PR-ready while the item has an open question and retries after the answer", async () => {
+    const db = await opened({ sessionDone: "settled" });
+    const question = await db.transaction((q) =>
+      openQuestionSteps(q, { itemId: "item", sessionId: "session", body: "Approve?" }),
+    );
+    expect(await finish(db, "green", OPENED + MINUTE)).toEqual([]);
+    expect(await responses(db)).toEqual([]);
+    await db.transaction((q) =>
+      answerQuestionSteps(q, question.id, {
+        answer: "Approve",
+        answeredBy: "person",
+      }),
+    );
+    await finish(db, "green", OPENED + MINUTE);
+    expect(await responses(db)).toEqual([`${BODY}\n\nCI is green and review rounds are done.`]);
+  });
+
   test("ci_green posts the ready response once the accepted head is green, not before", async () => {
     const db = await opened({ sessionDone: "ci_green" });
     expect(await finish(db, "pending", OPENED + MINUTE)).toEqual(["head-1"]);

@@ -50,9 +50,7 @@ const HOOK_TOOLS = new Set([
   "reply",
   "start_work",
   "list_checks",
-  "get_closeout",
   "run_check",
-  "run_closeout",
 ]);
 const READ_ONLY_KINDS = new Set(["read", "search", "think", "switch_mode"]);
 /** Claude names a tool of the `paws` MCP server `mcp__paws__<tool>` in its permission requests. */

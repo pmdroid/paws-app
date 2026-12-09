@@ -197,7 +197,7 @@ if [ "$target" = control-plane ]; then
   apt-get update
   package=paws-control-plane
   [ -z "$version" ] || package="paws-control-plane=$version"
-  apt-get install -y "$package"
+  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$package"
   printf '%s\n' "Installed paws-control-plane ${version}" \
     "Set the public URL and TLS paths in /etc/paws/control-plane.env, then run: sudo systemctl restart paws.service"
   exit 0
@@ -236,13 +236,13 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 # Package configuration can't install these itself: dpkg holds the lock while it runs.
 if [ "$docker_access" = grant ] && [ -n "$docker_engine" ]; then
-  apt-get install -y rootlesskit uidmap slirp4netns dbus-user-session
+  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold rootlesskit uidmap slirp4netns dbus-user-session
 fi
 package=paws-runner
 [ -z "$version" ] || package="paws-runner=$version"
 if [ -n "$docker_access" ]; then
-  apt-get install --reinstall -y "$package"
+  apt-get install --reinstall -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$package"
 else
-  apt-get install -y "$package"
+  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$package"
 fi
 printf '%s\n' "Installed paws-runner ${version}"

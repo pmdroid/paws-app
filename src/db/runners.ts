@@ -12,6 +12,7 @@ import {
   inArray,
   isNull,
   lte,
+  max,
   ne,
   or,
   sql,
@@ -38,6 +39,7 @@ import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from ".
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
+import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
 export type RunnerRecord = {
   id: string;
@@ -127,6 +129,7 @@ export type RunnerStrayProcess = {
 };
 
 type RunnerOverview = RunnerRecord & {
+  isolation: string;
   hasRunWork: boolean;
   /** The owner's display name, so the Runners page can say whose host it is. */
   ownerName: string | null;
@@ -390,11 +393,11 @@ export function* listRunnerOverviewSteps(
   const onRunner = eq(work.runnerId, runner.id);
   const commandOnRunner = eq(command.runnerId, runner.id);
   const helperOnRunner = eq(helper.runnerId, runner.id);
-  const least = sql`LEAST`;
   const rows = yield* q.all(
     q.orm
       .select({
         ...runnerColumns(q),
+        isolation: runner.isolation,
         hasRunWork: flag(
           or(
             exists(q.orm.select(one).from(work).where(onRunner)),
@@ -445,10 +448,7 @@ export function* listRunnerOverviewSteps(
           ),
         ),
         used: runnerSlotOccupancySql(sql`${runner.id}`, now),
-        // LEAST ignores a NULL where SQLite's MIN returns it, so a runner with no capacity row is
-        // decided before either runs.
-        total: sql<number>`CASE WHEN ${capacity.capacity} IS NULL THEN 1
-          ELSE ${least}(${capacity.capacity},COALESCE(${capacity.desired},16)) END`.mapWith(Number),
+        total: runnerSlotCapacitySql(runner.isolation, capacity.capacity, capacity.desired),
         applied: capacity.capacity,
         ceiling: capacity.ceiling,
         desired: capacity.desired,
@@ -472,6 +472,7 @@ export function* listRunnerOverviewSteps(
       hasRunWork: row.hasRunWork === 1,
       name: row.name,
       status: row.status,
+      isolation: row.isolation,
       fence: row.fence,
       metrics:
         row.reportedAt === null
@@ -720,13 +721,31 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
     issueVm.memberUserId === enrollment.userId &&
     issueVm.deletedAt === null &&
     !["deleted", "failed", "deleting"].includes(issueVm.state);
+  const { memberVm, memberVmEnrollment } = q.t;
+  const liveMemberVm = yield* q.one(
+    q.orm
+      .select({ id: memberVm.id })
+      .from(memberVmEnrollment)
+      .innerJoin(memberVm, eq(memberVm.id, memberVmEnrollment.memberVmId))
+      .where(
+        and(
+          eq(memberVmEnrollment.tokenHash, input.tokenHash),
+          eq(memberVm.workspaceId, enrollment.workspaceId),
+          eq(memberVm.userId, enrollment.userId),
+          isNull(memberVm.failure),
+          isNull(memberVm.deleteStep),
+          isNull(memberVm.deleteAt),
+        ),
+      )
+      .for("update", { of: memberVm }),
+  );
   yield* q.exec(
     q.orm.insert(runner).values({
       id: input.runnerId,
       workspaceId: enrollment.workspaceId,
       ownerUserId: enrollment.userId,
       name: input.name,
-      status: liveIssueVm ? "active" : "paused",
+      status: liveIssueVm || liveMemberVm ? "active" : "paused",
       isolation: liveIssueVm ? "issue_vm" : "none",
       createdAt: input.now,
     }),
@@ -752,7 +771,8 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   if (used.length !== 1) throw new Error("Runner enrollment is invalid or expired.");
   if (enrollment.issueVmId !== null)
     yield* setIssueVmRunnerSteps(q, { id: enrollment.issueVmId, runnerId: input.runnerId });
-  if (liveIssueVm) yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
+  if (liveIssueVm || liveMemberVm)
+    yield* bindSignedInAccountsToRunnerSteps(q, input.runnerId, input.now);
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
@@ -915,6 +935,22 @@ export function* runRunnerNameSteps(q: Q, runId: string) {
       .where(eq(runnerWork.runId, runId)),
   );
   return row?.name ?? null;
+}
+
+export function* runnerPausePeriodSteps(q: Q, runnerId: string) {
+  const { workspaceAccessAudit: audit } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: max(audit.id) })
+      .from(audit)
+      .where(
+        and(
+          eq(audit.subject, runnerId),
+          inArray(audit.action, ["runner.active", "runner.draining"]),
+        ),
+      ),
+  );
+  return row?.id ?? 0;
 }
 
 export function* runRunnerNamesSteps(q: Q, runIds: readonly string[]) {

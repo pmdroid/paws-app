@@ -1,4 +1,5 @@
 export { RUNNER_WORK_ROOT, runAgentSweep, startAgentSweep } from "./agent-sweep";
+export { repairRunnerOwnedAgentFiles } from "./repair-agent-home";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export {
   publishRunnerJob,

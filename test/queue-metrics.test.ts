@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { FakeClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, enqueueJob, enqueueOutbox, type Db } from "../src/db";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  enqueueJob,
+  enqueueOutbox,
+  saveProviderUsageSteps,
+  type Db,
+} from "../src/db";
 import { createMetricsRecorder, recordQueueDepths, type MetricsRecorder } from "../src/metrics";
 import { tempStore } from "./pglite";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
 
 const START = Date.UTC(2026, 10, 25, 10, 0, 0);
 let closers: (() => Promise<void>)[] = [];
@@ -88,7 +96,7 @@ describe("queue metrics", () => {
     expect(deliver?.sum).toBe(40);
   });
 
-  test("the gauge query reports depth and oldest age per queue and kind", async () => {
+  test("queue gauges record depth and oldest age even when the runner read throws", async () => {
     const db = await store();
     await enqueueJob(db, { queue: "report", now: START, runAt: START - 10_000 });
     await enqueueJob(db, { queue: "report", now: START, runAt: START - 4_000 });
@@ -102,7 +110,19 @@ describe("queue metrics", () => {
       now: START - 7_000,
     });
     const recorder = createMetricsRecorder({ now: () => START });
-    await recordQueueDepths(db, { recorder, now: START });
+    let runnerReads = 0;
+    const failingStore: Db = {
+      ...db,
+      run: async (body) => {
+        if (body.name === "sampleRunners") {
+          runnerReads++;
+          throw new Error("runner read failed");
+        }
+        return db.run(body);
+      },
+    };
+    await recordQueueDepths(failingStore, { recorder, now: START });
+    expect(runnerReads).toBe(1);
     const rows = recorder.drain(Number.POSITIVE_INFINITY);
     const gauges = (name: string) =>
       Object.fromEntries(
@@ -114,5 +134,65 @@ describe("queue metrics", () => {
     expect(gauges("job.oldest_age_ms")).toEqual({ report: 10_000, sweep: 1_000 });
     expect(gauges("outbox.depth")).toEqual({ progress: 1 });
     expect(gauges("outbox.oldest_age_ms")).toEqual({ progress: 7_000 });
+    expect(rows.find((row) => row.name === "intake.depth")?.gauge).toBe(0);
+  });
+
+  test("the queue job samples runner slots, liveness and enabled account windows", async () => {
+    const db = await store();
+    await withoutForeignKeys(db);
+    const runner = { workspaceId: "ws", createdAt: START, ownerUserId: "user", status: "active" };
+    const account = { workspaceId: "ws", createdAt: START, id: "acct", agent: "claude" };
+    const disabled = { ...account, id: "disabled" };
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runner).values([
+          { ...runner, id: "r1", name: "Astra", lastSeenAt: START - 30_000 },
+          { ...runner, id: "r2", name: "Boreas", lastSeenAt: START - 300_000 },
+        ]),
+      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "r1", capacity: 4 }),
+      (q) =>
+        q.orm.insert(q.t.runnerWork).values(
+          ["w1", "w2"].map((id) => ({
+            runId: id,
+            commandId: id,
+            runnerId: "r1",
+            workspaceId: "ws",
+            generation: 1,
+            runnerFence: 0,
+            leaseUntil: START + 60_000,
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.agentAccount).values([
+          { ...account, label: "private@example.test", updatedAt: START },
+          { ...disabled, label: "Disabled", updatedAt: START, enabled: 0 },
+        ]),
+    );
+    const limits = [
+      { window: "5-hour", usedPercent: 40, resetsAt: null },
+      { window: "weekly", usedPercent: 90, resetsAt: null },
+    ];
+    for (const enabledOrDisabled of [account, disabled])
+      await db.transaction((q) => saveProviderUsageSteps(q, enabledOrDisabled, limits, START));
+
+    const recorder = createMetricsRecorder({ now: () => START });
+    await recordQueueDepths(db, { recorder, now: START });
+    const samples = recorder.drain(Infinity);
+    const gauges = (name: string) =>
+      samples.filter((row) => row.name === name).map(({ labels, gauge }) => ({ labels, gauge }));
+    expect(
+      Object.fromEntries(
+        gauges("runner.online").map(({ labels, gauge }) => [labels.runner, gauge]),
+      ),
+    ).toEqual({ Astra: 1, Boreas: 0 });
+    expect(gauges("runner.slots.capacity")).toEqual([{ labels: { runner: "Astra" }, gauge: 4 }]);
+    expect(gauges("runner.slots.occupied")).toEqual([{ labels: { runner: "Astra" }, gauge: 2 }]);
+    expect(gauges("agent.account.used_percent")).toEqual(
+      limits.map(({ window, usedPercent }) => ({
+        labels: { agent: "claude", account: "acct", window },
+        gauge: usedPercent,
+      })),
+    );
   });
 });

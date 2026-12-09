@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, type RunnerEvent } from "../src/runner-protocol";
 
 type Paws = {
   coordinator: typeof import("../src/runner-coordinator");
@@ -228,6 +228,7 @@ export async function checkRunnerCompatibility(options: {
   root: string;
   unknownHostField?: string;
   refusedIssueVmField?: string;
+  pawsFirstPreDeploy?: boolean;
 }): Promise<CompatibilityReport> {
   const paws = await loadPaws(options.pawsTree);
   const runner = await loadRunner(options.runnerTree);
@@ -296,6 +297,16 @@ export async function checkRunnerCompatibility(options: {
   });
   let held: { bindingId: string; agent: "codex" }[] = [];
   const received: string[] = [];
+  const oauthFiles = (iat: number, exp: number) => {
+    const claims = Buffer.from(JSON.stringify({ iat, exp })).toString("base64url");
+    const tokens = { access_token: `e30.${claims}.test`, refresh_token: "fixture-refresh" };
+    return [
+      {
+        path: ".codex/auth.json",
+        data: Buffer.from(JSON.stringify({ tokens })).toString("base64"),
+      },
+    ];
+  };
   const sample = runner.daemon.createRunnerHostSampler({ workRoot: options.root });
   const daemon = runner.daemon.openRunnerDaemon({
     root: join(options.root, "runner"),
@@ -311,8 +322,11 @@ export async function checkRunnerCompatibility(options: {
         ...(options.unknownHostField ? { [options.unknownHostField]: null } : {}),
       }) as never,
     accountBindings: () => held,
+    refreshAgentCredential: async () => oauthFiles(now / 1000, now / 1000 + 3600),
     agentCredentials: {
-      write: (account) => void received.push(account.bindingId),
+      write: (account, _agent, files) => {
+        if (files.length) received.push(account.bindingId);
+      },
       busy: () => false,
       remove: () => {},
     },
@@ -328,7 +342,11 @@ export async function checkRunnerCompatibility(options: {
     const [bound] = await paws.db.runnerNamedBindings(db, paired.runnerId, workspace.id);
     assert(bound, "The fixture account is not bound to the runner.");
     held = [{ bindingId: bound.bindingId, agent: "codex" }];
-    const files = [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
+    const verifyRefresh =
+      typeof daemon.prepareCredentials === "function" && !options.pawsFirstPreDeploy;
+    const files = verifyRefresh
+      ? oauthFiles(now / 1000 - 3600, now / 1000 - 1)
+      : [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
     let written = "stale_version";
     for (let version = 1; written !== "written" && version <= 4; version++)
       written = await db.transaction((q) =>
@@ -366,17 +384,39 @@ export async function checkRunnerCompatibility(options: {
       agent: "codex",
     });
     const polled = await daemon.pollCommands();
+    const rejected = polled.rejected.map(String);
+    if (verifyRefresh && polled.commands.some((entry) => entry.id === command.commandId)) {
+      try {
+        await daemon.prepareCredentials(command.commandId);
+      } catch (error) {
+        rejected.push(`Leased credential refresh failed: ${error}`);
+      }
+    }
     const issueVmError = await daemon.issueVmHost([], [], ["01JVM00000000000000000000A"]).then(
       () => null,
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
     const eventSchema = runner.protocol.RunnerEventSchema as unknown as Schema;
-    const events = eventSamples(eventSchema) as { type: string }[];
+    const events = (eventSamples(eventSchema) as RunnerEvent[]).filter(
+      (event) =>
+        !(
+          options.pawsFirstPreDeploy &&
+          event.type === "closeout" &&
+          event.progress.type === "output"
+        ),
+    );
+    for (const event of events) {
+      if (event.type !== "closeout" || event.progress.type !== "output") continue;
+      const bytes = runner.protocol.CLOSEOUT_LIVE_OUTPUT_MAX_BYTES ?? 4_000;
+      event.progress.tail = "\x01".repeat(bytes);
+      event.progress.bytes = bytes;
+    }
     const eventTypes = eventSchema.def.options.flatMap(
       (option) => option.def.shape.type!.def.values as string[],
     );
     const eventRefusals: string[] = [];
     for (const [index, event] of events.entries()) {
+      if (options.pawsFirstPreDeploy && event.type === "test_permit") continue;
       const before = logged.length;
       const failure = await daemon
         .sendEvent(
@@ -405,7 +445,7 @@ export async function checkRunnerCompatibility(options: {
       refusals,
       heartbeatError,
       delivered: polled.commands.some((entry) => entry.id === command.commandId),
-      rejected: polled.rejected.map(String),
+      rejected,
       credentialDelivered: received.includes(bound.bindingId),
       issueVmError,
       issueVmBodies,
@@ -446,23 +486,31 @@ async function revision(ref: string) {
 async function main(args: string[]) {
   const { values } = parseArgs({
     args,
-    options: { "paws-ref": { type: "string" }, "runner-ref": { type: "string", default: "." } },
+    options: {
+      "paws-ref": { type: "string" },
+      "runner-ref": { type: "string", default: "." },
+      "paws-first": { type: "boolean" },
+    },
   });
   if (!values["paws-ref"]) {
-    console.error("Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>]");
+    console.error(
+      "Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>] [--paws-first]",
+    );
     return 2;
   }
   const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
   const pairs = [
     { paws: values["paws-ref"], runner: values["runner-ref"] },
     { paws: ".", runner: minimum },
+    ...(values["paws-first"] ? [{ paws: ".", runner: values["runner-ref"] }] : []),
   ];
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));
   let failed = false;
   try {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
-      const label = `runner ${revisions.runner} against Paws ${revisions.paws}`;
+      const pawsFirstPreDeploy = values["paws-first"] && index === 0;
+      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output and test permits)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
       const failures = compatibilityFailures(
@@ -470,6 +518,7 @@ async function main(args: string[]) {
           pawsTree: await checkout(pair.paws, dir, "paws"),
           runnerTree: await checkout(pair.runner, dir, "runner"),
           root: dir,
+          pawsFirstPreDeploy,
         }),
         revisions,
       );

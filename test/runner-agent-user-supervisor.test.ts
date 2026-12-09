@@ -94,7 +94,7 @@ function fakeSystemctl(fail?: string, exitsAtOnce = false, showFails = false) {
 function prepared(
   root: string,
   account?: Extract<RunnerJob["command"], { type: "probe" }>["account"],
-  type: "probe" | "login_check" = "probe",
+  type: "probe" | "login_check" | "checks" = "probe",
 ) {
   const spoolRoot = join(root, "spool");
   mkdirSync(spoolRoot, { mode: 0o750 });
@@ -103,7 +103,9 @@ function prepared(
   mkdirSync(resultsRoot, { mode: 0o770 });
   chmodSync(resultsRoot, 0o770);
   const spool = { root: spoolRoot, runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  publishRunnerJob(spool, {
+  const repositoryBundle = join(root, "fixture.bundle");
+  if (type === "checks") writeFileSync(repositoryBundle, "fixture", { mode: 0o600 });
+  const job: RunnerJob = {
     executionId: id,
     ...(account ? { credentials: { certificate: "fixture" } } : {}),
     command: {
@@ -114,10 +116,26 @@ function prepared(
       expiresAt: 2,
       ...(type === "probe"
         ? { type, profile: { agent: "codex" as const, model: null } }
-        : { type, agent: "codex" as const }),
+        : type === "login_check"
+          ? { type, agent: "codex" as const }
+          : {
+              type,
+              itemId: "item",
+              runId: "run",
+              generation: 1,
+              repository: {
+                owner: "fixture",
+                repo: "repository",
+                remoteUrl: "https://github.com/fixture/repository.git",
+                baseSha: "a".repeat(40),
+              },
+              closeoutRulesFirst: true,
+              rulecheckMode: "shadow",
+            }),
       ...(account ? { account } : {}),
     },
-  });
+  };
+  publishRunnerJob(spool, job, type === "checks" ? { repositoryBundle } : {});
   return {
     spool,
     results: {
@@ -267,6 +285,27 @@ test('"paws-agent" starts the unit with an environment file and stops it through
   supervisor.discard!(id);
   expect(existsSync(join(root, `${id}.log`))).toBe(false);
   supervisor.discard!(id);
+});
+
+test("standalone Closeout checks use the paws-agent execution unit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-checks-user-"));
+  roots.push(root);
+  const agentHome = join(root, "agent");
+  mkdirSync(agentHome, { mode: 0o700 });
+  const { fake, launched, supervisor } = setup("paws-agent", undefined, {
+    root,
+    agentHome,
+    jobs: prepared(root, undefined, "checks"),
+  });
+  expect(await supervisor.start(id)).toEqual({ alreadyAdmitted: false });
+  expect(launched).toEqual([]);
+  expect(fake.calls[0]).toEqual(["start", unit]);
+  const unitSpec = readFileSync(
+    new URL("../deploy/linux/paws-agent@.service", import.meta.url),
+    "utf8",
+  );
+  expect(unitSpec).toMatch(/^User=paws-agent$/m);
+  await supervisor.stop(id);
 });
 
 test("a failing systemctl start fails the run naming the setting, without a direct spawn", async () => {

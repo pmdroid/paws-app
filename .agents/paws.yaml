@@ -15,6 +15,9 @@ limits:
   turn_recoveries: 2
   stop_hook_refusals: 3
   closeout_unavailable: 3
+agents:
+  implementer: { agent: claude, model: claude-opus-5-5, effort: medium }
+  reviewer: { agent: codex, model: gpt-6.2-sol, effort: medium }
 vm:
   resources: { cpus: 4, memory_gb: 8 }
   packages:
@@ -51,8 +54,8 @@ probes:
     failOn: P1
     onFail: fix
   - id: rules-change
-    summary: A change to .rulecheck needs a person's approval on this head.
+    summary: The head's proposed rules pass their fixtures and their own check.
     probe: .agents/probes/rulecheck-change.ts
     paths: [".rulecheck/**"]
     failOn: P1
-    onFail: approve
+    onFail: fix

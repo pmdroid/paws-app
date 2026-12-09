@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createNoopLogger,
   createNoopMeter,
@@ -18,12 +19,18 @@ import {
 } from "@opentelemetry/sdk-logs";
 import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import { BatchSpanProcessor, RandomIdGenerator, TracerProvider } from "@opentelemetry/sdk-trace";
-import type { MetricMinuteRow } from "../db";
+import type { Db, MetricMinuteRow } from "../db";
 import { journal, journalCaught } from "../journal";
 import { incrementCounter } from "../metrics";
 import { OTLP_EXPORTERS, type ExporterConfig, type ExporterLoaders } from "./exporters";
 import { createMinuteProducer, type MinuteTotals } from "./minutes";
-import { DEFAULT_TELEMETRY_SETTINGS, type TelemetrySettings } from "./settings";
+import {
+  DEFAULT_TELEMETRY_SETTINGS,
+  parseTelemetrySettings,
+  readTelemetrySettings,
+  telemetryHeader,
+  type TelemetrySettings,
+} from "./settings";
 
 export type TelemetrySignal = "metrics" | "logs" | "traces";
 const SIGNALS: readonly TelemetrySignal[] = ["metrics", "logs", "traces"];
@@ -45,6 +52,7 @@ export type Telemetry = {
   exportMetricMinutes(rows: readonly MetricMinuteRow[]): void;
   startTrace(name: string, traceId: string, options: SpanOptions): Span;
   apply(settings: TelemetrySettings, headerValue: string | null): Promise<void>;
+  refresh(store: Db, home: string): Promise<void>;
   check(settings: TelemetrySettings, headerValue: string | null): Promise<TelemetryCheck>;
   status(): TelemetryStatus;
   flush(signal?: TelemetrySignal): Promise<boolean>;
@@ -61,6 +69,11 @@ export type TelemetryOptions = {
 };
 
 type Exporter = { export(items: unknown, done: (result: ExportResult) => void): void };
+
+function fingerprint(settings: TelemetrySettings, header: string | null): string {
+  const digest = header === null ? null : createHash("sha256").update(header).digest("hex");
+  return JSON.stringify([parseTelemetrySettings(settings), digest]);
+}
 
 function tracked<T extends object>(
   inner: T,
@@ -131,6 +144,8 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const minuteTotals: MinuteTotals = new Map();
   let loadError: string | null = null;
   let generation = 0;
+  let applied: string | undefined;
+  let refreshing = false;
   let pinnedTraceId: string | null = null;
   const randomIds = new RandomIdGenerator();
   const idGenerator = {
@@ -293,7 +308,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     return next;
   };
 
-  return {
+  const telemetry: Telemetry = {
     get metrics() {
       return active.meter;
     },
@@ -320,6 +335,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       }
     },
     async apply(settings, headerValue) {
+      applied = fingerprint(settings, headerValue);
       const mine = ++generation;
       active.close();
       active = off(settings);
@@ -335,6 +351,19 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         active = build(settings, headerValue, set);
       } catch (error) {
         loadError = `OTLP export could not start: ${message(error)}`;
+      }
+    },
+    async refresh(store, home) {
+      if (refreshing) return;
+      refreshing = true;
+      const before = generation;
+      try {
+        const settings = await readTelemetrySettings(store);
+        if (before !== generation) return;
+        const header = telemetryHeader.read(home);
+        if (fingerprint(settings, header) !== applied) await telemetry.apply(settings, header);
+      } finally {
+        refreshing = false;
       }
     },
     async check(settings, headerValue) {
@@ -384,4 +413,5 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       active = off(active.settings);
     },
   };
+  return telemetry;
 }

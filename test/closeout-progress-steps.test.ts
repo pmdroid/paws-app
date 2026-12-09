@@ -170,6 +170,8 @@ describePglite((open) => {
           preExisting: null,
           stdout: "one two",
           stderr: "err",
+          liveTail: null,
+          liveAt: null,
           output: null,
         },
       ]);

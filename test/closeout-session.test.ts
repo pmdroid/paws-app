@@ -3,11 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, test } from "bun:test";
-import {
-  createCloseoutSession,
-  POLICY_SCHEMA_SUMMARY,
-  workspacePolicyFiles,
-} from "../src/closeout-spec";
+import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { closeoutPrompt, implementPrompt } from "../src/loop/agents";
 
 const roots: string[] = [];
@@ -45,13 +41,9 @@ test("list_checks reports path matches and run_check runs the pending id", async
     review("src/**"),
   ]);
   const session = createCloseoutSession(root, local(root));
-  expect(JSON.parse(await session.report())).toEqual({
-    required: [],
-    pending: [],
-    blocked: null,
-    bypassed: false,
-    policy_schema: POLICY_SCHEMA_SUMMARY,
-  });
+  const policyOnly = JSON.parse(await session.report()) as Report;
+  expect(policyOnly.pending).toEqual(["prepare"]);
+  expect(policyOnly.required.map((item) => item.id)).toEqual(["prepare"]);
 
   writeFileSync(join(root, "docs", "note.md"), "note\n");
   const docs = JSON.parse(await session.report()) as Report;
@@ -560,13 +552,19 @@ function rulesFirstRepo(probeExit: number): { root: string; marks: string } {
       "-e",
       `require("node:fs").writeFileSync(${JSON.stringify(join(marks, "check"))}, "ran")`,
     ]),
-    "rules:",
-    "  - id: api-contract",
-    "    summary: No removed field.",
-    "    probe: .agents/probes/rule.ts",
-    "    failOn: P1",
-    "    onFail: approve",
   ]);
+  writeFileSync(
+    join(root, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
+      "  - id: api-contract",
+      "    summary: No removed field.",
+      "    probe: .agents/probes/rule.ts",
+      "    failOn: P1",
+      "    onFail: approve",
+    ].join("\n"),
+  );
   writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
   return { root, marks };
 }

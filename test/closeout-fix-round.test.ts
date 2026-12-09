@@ -131,14 +131,16 @@ function session(dir: string, focus: CloseoutFocus | undefined) {
   const closeout = createCloseoutSession(dir, {
     policy: async () => workspacePolicyFiles(dir),
     ...(focus ? { focus } : {}),
-    onProgress: (progress: CloseoutSessionEvent) =>
+    onProgress: (progress: CloseoutSessionEvent) => {
+      if (progress.type === "output") return;
       events.push({
         runId: "run",
         itemId: "acme-1",
         sequence: events.length + 1,
         at: 1_700_000_000_000,
         progress,
-      }),
+      });
+    },
   });
   return {
     report: async () =>

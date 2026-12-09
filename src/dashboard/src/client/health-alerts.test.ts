@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { emptyOverview } from "../live/overview";
 import { parseHealthAlerts, renderHealthAlerts, type HealthAlert } from "./health-alerts";
 import { createPageLoader } from "./page-loader";
+import { render, type RenderModel } from "./render";
 import { createResourceReader } from "./resource-reader";
 import { setSettingsAdmin } from "./settings-pages";
 
@@ -82,32 +83,63 @@ describe("health alerts banner", () => {
   });
 });
 
-describe("overview alerts loading", () => {
-  async function loadOverview(admin: boolean) {
-    setSettingsAdmin(admin);
-    const fetched: string[] = [];
-    globalThis.fetch = (async (input: string | URL | Request) => {
-      fetched.push(String(input));
-      return Response.json(ALERTS);
-    }) as unknown as typeof fetch;
-    const pages = createPageLoader({
-      reader: () => "reader",
-      signedIn: async () => true,
-      resources: createResourceReader(async () => Response.json(emptyOverview(new Date(NOW)))),
-    });
-    expect(await pages.load({ view: "overview" })).toBe("applied");
-    return { fetched, alerts: pages.data.alerts };
-  }
-
-  test("an admin's overview refresh reads the active alerts", async () => {
-    const { fetched, alerts } = await loadOverview(true);
-    expect(fetched).toEqual(["/api/alerts"]);
-    expect(alerts.map((alert) => alert.severity)).toEqual(["critical", "warning", "info"]);
+test("loading Overview as an admin never requests health alerts", async () => {
+  setSettingsAdmin(true);
+  const fetched: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    fetched.push(String(input));
+    return Response.json(ALERTS);
+  }) as unknown as typeof fetch;
+  const pages = createPageLoader({
+    reader: () => "reader",
+    signedIn: async () => true,
+    resources: createResourceReader(async () => Response.json(emptyOverview(new Date(NOW)))),
   });
+  expect(await pages.load({ view: "overview" })).toBe("applied");
+  expect(fetched).toEqual([]);
+});
 
-  test("a member never reads alerts and sees no banner", async () => {
-    const { fetched, alerts } = await loadOverview(false);
-    expect(fetched).toEqual([]);
-    expect(renderHealthAlerts(alerts, NOW)).toBe("");
-  });
+test("Overview keeps setup, push outages and intake notices without health alerts", () => {
+  const model = {
+    route: { view: "overview" as const },
+    phase: "ready" as const,
+    error: null,
+    engineUrl: null,
+    alerts: ALERTS,
+    setup: {
+      role: "admin",
+      github: true,
+      issueVms: false,
+      ownRunner: false,
+      agent: false,
+      delegated: false,
+    },
+    overview: {
+      ...emptyOverview(new Date(NOW)),
+      pushOutages: [
+        {
+          repository: "acme/paws",
+          since: NOW,
+          nextProbeAt: NOW,
+          lastError: "Push denied",
+          installationUrl: "https://github.com/settings/installations/22",
+        },
+      ],
+      intake: [
+        {
+          issue: "PAS-1",
+          title: "Waiting for intake",
+          receivedAt: NOW,
+          attempts: 0,
+          nextAttemptAt: null,
+          lastError: null,
+        },
+      ],
+    },
+  } satisfies RenderModel & { alerts: HealthAlert[] };
+  const { content } = render(model);
+  expect(content).not.toContain('class="health-alerts"');
+  expect(content).toContain("data-setup-checklist");
+  expect(content).toContain("Push outage on acme/paws");
+  expect(content).toContain("Intake: 1 waiting");
 });

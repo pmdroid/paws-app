@@ -99,22 +99,25 @@ Runners need version 0.1.102 or newer for these keys; Paws places work only on s
 
 ## Configure a repository in `.agents/paws.yaml`
 
-The optional `.agents/paws.yaml` file lets a repository configure agent profiles, VM requirements, Rulecheck mode and retry limits. Paws reads the file from trusted `main`. Changes to the file in a pull request take effect after they merge.
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
+
+```yaml
+version: 1
+```
+
+You can add settings for agent profiles, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1
 agents:
   implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: false }
   reviewer: { agent: claude, model: opus }
-  allowed: [claude, codex]
-  models: [opus, gpt-6.2-sol]
-  max_effort: high
 vm:
   resources: { cpus: 4, memory_gb: 8, disk_gb: 40 }
   max: { cpus: 8, memory_gb: 16 }
   pinned: { cpus: 4, memory_gb: 8 }
   packages: [libc6-dev, binutils, libstdc++-15-dev]
-rules:
+rulecheck:
   mode: enforce
 limits:
   ci_fix_attempts: 3
@@ -129,8 +132,8 @@ limits:
 - `description` is optional and accepts 1 to 2,000 characters after trimming. It takes precedence over saved and generated descriptions. To change it, edit the file on `main`.
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
 - `vm` is optional. Omit it to use the default VM settings.
-- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000.
-- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Each value takes precedence over its saved repository setting. Workspace limits still apply.
+- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev, InstaBox and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev, 20 GB on InstaBox and 10 GB on VM hosts. VM hosts support up to 500 GB and use their configured default when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
+- `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs and requests them automatically on runners assigned the repository's work in the last 30 days. Work can start before the packages finish installing. A runner can receive up to 200 distinct packages, with its admin list taking priority.
 
 Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
@@ -146,14 +149,31 @@ Every key in `limits` is optional and accepts a whole number.
 | `stop_hook_refusals`     | 1–10  | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                            |
 | `closeout_unavailable`   | 1–10  | Lets the turn end on the third unavailable answer at the same commit.                                                             |
 
-The repository VM settings API reports the source of each cap and pin. To change a field set in the file, edit it on `main`. A PUT that includes that field returns HTTP 409.
+Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-Set `rules.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. The value on `main` takes precedence over the saved repository mode and is read-only through the settings API. If the file omits the mode or is invalid, Paws uses the saved mode, or `shadow` if none is saved.
+Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
 
-Use the optional `agents` section to choose an `implementer`, a `reviewer`, or both. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. Set reviewer fallback in workspace Settings.
+The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
 
-Set `agents.allowed` to the agent names repository profiles may request and `agents.models` to their allowed model IDs or families, such as `opus`. The file is invalid if either profile requests an agent or model outside its allowlist. Set `agents.max_effort` to `low`, `medium`, `high`, `xhigh` or `max` to cap the effort of repository profiles.
+```yaml
+merge:
+  packages: [apps/*, packages/*]
+  parallel_files: [bun.lock]
+  high_risk_paths: [src/auth/**]
+  review_apps: [acme-review]
+  ignore_comment_bots: ["codecov[bot]"]
+  ignore_comment_markers: ["<!-- deploy preview -->"]
+  suggested_findings: next_turn
+```
 
-Each of these limits and the reviewer in the file takes precedence over its saved repository setting. The settings API reports the source of each value and returns HTTP 409 when a PUT includes a field set in the file.
+- `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
+- `parallel_files` lists exact paths, without globs, that the overlap check does not hold work for. Defaults to none.
+- `high_risk_paths` lists globs for high-risk files. Defaults to none.
+- `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose checks on the head Paws waits for before acting on review feedback. Defaults to none.
+- `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
+- `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
+- `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
 
-Issue preset labels take precedence over the repository implementer. Paws uses a repository profile when an eligible runner has a usable account and offers the model and effort. Otherwise Paws explains the fallback in the Linear session and uses the preset or workspace profile. Paws saves the effective profiles and the trusted `main` commit with the run.
+An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
+
+Repository profiles take precedence over Linear presets, service environment defaults and built-in defaults, in that order. Presets cover the implementer and reviewer only. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.

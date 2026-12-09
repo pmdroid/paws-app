@@ -84,7 +84,8 @@ export {
 export { refreshLinearNotificationContext } from "./linear-notification-context";
 
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
-export type { PullCommentFilter } from "./pull-comments";
+export { createItemCiQueue, ITEM_CI_DEADLINE_MS, recordItemCiDelivery } from "./item-ci";
+export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { LinearAccessRemovedError } from "./linear-task-access";
 export { authorizeLinearTask } from "./linear-task-access";
 export { restart, halt, askSteps } from "./operations";
@@ -145,3 +146,5 @@ export {
 export { repositoryAtPath } from "./repository-location";
 export { recordMissingProjectTeams } from "./project-teams";
 export { backfillRunProfiles } from "./run-profile-backfill";
+export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
+export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";

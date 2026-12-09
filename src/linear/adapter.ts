@@ -84,6 +84,10 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
   loadEpic(linearIssueId: string): Promise<EpicSnapshot>;
   listDeps(linearIssueId: string): Promise<readonly DependencyEdge[]>;
   listBlockers?(linearIssueIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
+  createIssueComment?(
+    input: { id: string; issueId: string; body: string },
+    options?: TrackerRequestOptions,
+  ): Promise<void>;
   postProgress(update: ProgressUpdate, options?: TrackerRequestOptions): Promise<void>;
   postProgressWithSession?(
     update: ProgressUpdate,

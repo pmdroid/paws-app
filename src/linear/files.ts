@@ -92,10 +92,11 @@ export function createLinearFileTransfer(options: {
       throw new Error("Linear fileUpload returned invalid upload headers");
     }
     signal.throwIfAborted();
+    const body = bytes as RequestInit["body"];
     const response = await fetchFile(
       fetchImpl,
       upload.uploadUrl,
-      { method: "PUT", headers, body: bytes, redirect: "error", signal },
+      { method: "PUT", headers, body, redirect: "error", signal },
       signal,
       "upload",
     );

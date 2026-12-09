@@ -7,7 +7,6 @@ import {
   type ExeDevTokenReader,
   type InstaBox,
   type InstaBoxPlan,
-  type ExeDevVmSize,
   type ProviderVm,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
@@ -15,8 +14,9 @@ import {
   createProviderIssueVmDriver,
   installFailureMessage,
   type IssueVmDriverOptions,
+  type ProviderIssueVmCreate,
 } from "./driver";
-import { issueVmAptCommand, smallestIssueVmSize } from "./resources";
+import { instaBoxIssueVmSizes, issueVmAptCommand, requireIssueVmSize } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const INSTABOX_BOOT_HOOK = "/usr/local/lib/instabox/data-init.d/50-paws-runner";
@@ -70,14 +70,7 @@ export type InstaBoxIssueVmOptions = {
   installMs?: number;
 };
 
-export type InstaBoxIssueVmCreate = {
-  name: string;
-  key: string;
-  snapshot: string | null;
-  size: ExeDevVmSize;
-  packages?: string[];
-  mintToken: () => Promise<string>;
-};
+export type InstaBoxIssueVmCreate = ProviderIssueVmCreate;
 
 export type InstaBoxIssueVm = EnrolledRunner & { name: string; id: string };
 
@@ -223,35 +216,37 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
       const plan = await instaBox.readPlan();
       const refusal = instaBoxPlanRefusal(plan);
       if (refusal !== null) throw refusal;
-      const size =
-        input.size.cpu === undefined && input.size.memoryGb === undefined
-          ? input.size
-          : smallestIssueVmSize(
-              plan.sizes.map((s) => [s.vcpus, s.memMiB / 1024, s.persistentDiskGiB]),
-              {
-                vcpus: input.size.cpu ?? 0,
-                memoryGb: input.size.memoryGb ?? 0,
-                diskGb: input.size.diskGb ?? null,
-                packages: [],
-              },
-            );
+      let size = input.size;
+      if (size.cpu !== undefined || size.memoryGb !== undefined) {
+        const selected = requireIssueVmSize(instaBoxIssueVmSizes(plan.sizes, size.diskGb ?? null), {
+          vcpus: size.cpu ?? 0,
+          memoryGb: size.memoryGb ?? 0,
+          diskGb: size.diskGb ?? null,
+          packages: [],
+        });
+        const { vcpus, memoryGb, diskGb } = selected;
+        await input.recordSize?.({ vcpus, memoryGb, diskGb });
+        size = { cpu: vcpus, memoryGb, ...(size.diskGb === undefined ? {} : { diskGb }) };
+      }
       const id = await createMachine({ ...input, size });
       await options.remember(input.name, id);
       await wake(input.name);
       await exec(input.name, INSTABOX_PREPARE_COMMAND, "Preparing the machine for the runner");
-      if (input.packages?.length)
+      if (input.packages?.length) {
+        await input.recordPackages?.();
         await exec(
           input.name,
           issueVmAptCommand(input.packages),
           "Installing issue VM packages",
           300_000,
         );
+      }
       await install(input.name, await input.mintToken());
       await exec(input.name, `sudo ${INSTABOX_BOOT_HOOK}`, "The boot step");
       await bootstrap.stageToken(input.name, await input.mintToken());
       await bootstrap.joinTailnet(input.name);
       const enrolled = await bootstrap.enroll(input.name);
-      await bootstrap.startRunner(input.name);
+      await bootstrap.startRunner(input.name, "issue-vm");
       return { name: input.name, id, ...enrolled };
     },
 

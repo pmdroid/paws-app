@@ -1,10 +1,14 @@
 import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
-import { join } from "node:path";
+import type { RunFileObjects } from "../run-files";
+import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
+  CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
+  RunnerCredentialRefreshRequestSchema,
+  RunnerCredentialRefreshReturnSchema,
   RunnerHostStatusSchema,
   RunnerFilesystemsSchema,
   RunnerReleaseVersionSchema,
@@ -24,6 +28,8 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
+// JSON can encode one output byte as a six-byte escape.
+const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
   upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
@@ -69,7 +75,11 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
 /** `skillsRoot` holds registered bundles at `<name>/<version>/skill.tar.gz`. */
 export function createRunnerWorkHttp(
   work: RunnerWork,
-  options: { skillsRoot?: string; log?: (line: string) => void } = {},
+  options: {
+    skillsRoot?: string;
+    skillObjects?: RunFileObjects;
+    log?: (line: string) => void;
+  } = {},
 ) {
   const warned = new Set<string>();
   const log = options.log ?? console.warn;
@@ -81,6 +91,7 @@ export function createRunnerWorkHttp(
           commands: await work.commands(runnerId, {
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             reviewFallback: searchParams.get("reviewFallback") === "1",
+            testRetries: searchParams.get("testRetries") === "1",
           }),
         });
       if (path === "/v1/heartbeat" && request.method === "POST") {
@@ -133,6 +144,18 @@ export function createRunnerWorkHttp(
         );
         return jsonResponse(await work.currentCredential(runnerId, input.accountId));
       }
+      if (path === "/v1/agent-credentials/refresh" && request.method === "POST") {
+        const input = RunnerCredentialRefreshRequestSchema.parse(
+          await readBoundedJson(request, WORK_BODY_LIMIT),
+        );
+        return jsonResponse(await work.refreshCredential(runnerId, input));
+      }
+      if (path === "/v1/agent-credentials/refresh-result" && request.method === "POST") {
+        const input = RunnerCredentialRefreshReturnSchema.parse(
+          await readBoundedJson(request, 1_310_720),
+        );
+        return jsonResponse({ result: await work.finishCredentialRefresh(runnerId, input) });
+      }
       if (path === "/v1/agent-credentials" && request.method === "POST") {
         const upload = RunnerAgentCredentialUploadSchema.parse(
           await readBoundedJson(request, 1_310_720),
@@ -145,9 +168,10 @@ export function createRunnerWorkHttp(
           runnerId,
           RunnerSkillSchema.shape.name.parse(decodeURIComponent(download[1]!)),
           RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
+          options.skillObjects !== undefined,
         );
-        const file = Bun.file(join(options.skillsRoot, skill.name, skill.version, "skill.tar.gz"));
-        if (!(await file.exists())) return jsonResponse({ error: "Skill bundle is missing." }, 404);
+        const file = await readSkillBundle(options.skillsRoot, skill, options.skillObjects);
+        if (file === null) return jsonResponse({ error: "Skill bundle is missing." }, 404);
         return new Response(file, {
           headers: { "content-type": "application/gzip", "cache-control": "no-store" },
         });
@@ -173,7 +197,7 @@ export function createRunnerWorkHttp(
         const authorization = request.headers.get("authorization");
         if (!authorization || !/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization))
           return jsonResponse({ error: "A run grant is required." }, 403);
-        const input = event.parse(await readBoundedJson(request, 1_048_576));
+        const input = event.parse(await readBoundedJson(request, EVENT_BODY_LIMIT));
         return jsonResponse(
           await work.event({ ...input, runnerId, token: authorization.slice(7) }),
         );

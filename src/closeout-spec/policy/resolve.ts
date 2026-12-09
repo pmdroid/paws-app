@@ -13,10 +13,9 @@ import {
   sha256Text,
   sortPolicyFiles,
 } from "./canonical";
-import { decodeUtf8, isRecord, parsePolicy } from "./document";
+import { decodeUtf8, isRecord, parsePolicy, parseProbe } from "./document";
 import { checkPathPatterns, isSlug, repoPath } from "./paths";
 import type {
-  DecisionWarning,
   PolicyFile,
   PolicyRule,
   ResolvedCommand,
@@ -85,7 +84,6 @@ export type TreePolicy = {
   rerun?: RerunPolicy;
   /** Keys the parser does not know, as `<file>:<JSON pointer>`. They were left out of the policy. */
   unknownKeys: string[];
-  warnings: DecisionWarning[];
 };
 
 export type TreeLoad =
@@ -138,10 +136,17 @@ function loadTree(tree: PolicyTree): TreeLoad {
     probeFiles: new Map(),
     ids: new Set<string>(),
     unknownKeys: [],
-    warnings: [],
   };
-  const walked = walk(state, PUBLIC_POLICY_PATH, "", [], repository.probes);
+  const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
   if (walked !== undefined) return { ok: false, message: walked };
+  for (const [index, raw] of (repository.probes ?? []).entries()) {
+    const probe = parseProbe(raw, index, state.unknownKeys);
+    if (typeof probe === "string")
+      return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${probe}` };
+    const rule = resolveRule(state, probe);
+    if (typeof rule === "string") return { ok: false, message: rule };
+    state.rules.push(rule);
+  }
   const rerun = checkRerun(state);
   if (rerun !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${rerun}` };
   const skills = hashSkills(state);
@@ -175,7 +180,6 @@ function loadTree(tree: PolicyTree): TreeLoad {
     rules: state.rules,
     files,
     unknownKeys: state.unknownKeys,
-    warnings: state.warnings,
   };
   if (state.retry !== undefined) policy.retry = state.retry;
   if (state.rerun !== undefined) policy.rerun = state.rerun;
@@ -201,7 +205,6 @@ type WalkState = {
   seenFiles: Set<string>;
   ids: Set<string>;
   unknownKeys: string[];
-  warnings: DecisionWarning[];
 };
 
 function walk(
@@ -209,7 +212,6 @@ function walk(
   path: string,
   prefix: string,
   stack: readonly string[],
-  probes?: RepositoryProbe[],
 ): string | undefined {
   const safe = repoPath(path);
   if (safe === undefined) return `import path is not repository-relative: ${path}`;
@@ -219,25 +221,9 @@ function walk(
   if (read.status === "error") return `${safe}: ${read.message}`;
   const text = decodeUtf8(read.bytes);
   if (text === undefined) return `${safe}: could not read the policy file`;
-  const parsed = parsePolicy(text, probes);
-  if (!parsed.ok) {
-    if (probes !== undefined && parsed.message.startsWith("/rules"))
-      return `${REPOSITORY_CONFIG_PATH}: ${parsed.message.replace(/^\/rules/, "/probes")}`;
-    return `${safe}: ${parsed.message}`;
-  }
-  for (const key of parsed.unknownKeys) {
-    state.unknownKeys.push(
-      probes !== undefined && key.startsWith("/rules/")
-        ? `${REPOSITORY_CONFIG_PATH}:${key.replace(/^\/rules/, "/probes")}`
-        : `${safe}:${key}`,
-    );
-  }
-  if (parsed.replacedRules) {
-    state.warnings.push({
-      code: "closeout-rules-overridden",
-      message: `probes in ${REPOSITORY_CONFIG_PATH} override rules in ${PUBLIC_POLICY_PATH}.`,
-    });
-  }
+  const parsed = parsePolicy(text);
+  if (!parsed.ok) return `${safe}: ${parsed.message}`;
+  for (const key of parsed.unknownKeys) state.unknownKeys.push(`${safe}:${key}`);
   const document = parsed.document;
   if (prefix.length > 0 && document.retry !== undefined) {
     return "retry is only allowed on the entry policy";
@@ -249,9 +235,6 @@ function walk(
   if (prefix.length === 0) state.rerun = document.rerun;
   if (prefix.length > 0 && document.setup !== undefined && document.setup.length > 0) {
     return "setup is only allowed on the entry policy";
-  }
-  if (prefix.length > 0 && document.rules !== undefined && document.rules.length > 0) {
-    return "rules is only allowed on the entry policy";
   }
   if (!state.seenFiles.has(safe)) {
     state.seenFiles.add(safe);
@@ -314,6 +297,8 @@ function walk(
       if (raw.select !== undefined) {
         const fullOn = checkPathPatterns(raw.select.full_on ?? []);
         if (!fullOn.ok) return fullOn.message;
+        const ciOnly = checkPathPatterns(raw.select.ci_only ?? []);
+        if (!ciOnly.ok) return `select.ci_only: ${ciOnly.message}`;
         item.select = raw.select;
       }
       if (raw.dir !== undefined) item.dir = raw.dir;
@@ -386,11 +371,6 @@ function walk(
     if (except.paths.length > 0) item.except = except.paths;
     if (raw.recheck === true) item.recheck = true;
     state.items.push(item);
-  }
-  for (const raw of document.rules ?? []) {
-    const rule = resolveRule(state, raw);
-    if (typeof rule === "string") return rule;
-    state.rules.push(rule);
   }
   return undefined;
 }
@@ -603,7 +583,7 @@ function listSkillFiles(root: string, skillFile: string): TreeList {
 export function enqueuePolicyPaths(
   value: unknown,
   pending: string[],
-  probes?: Set<string>,
+  probes: Set<string>,
   repositoryProbes?: RepositoryProbe[],
 ): void {
   if (!isRecord(value)) return;
@@ -617,12 +597,9 @@ export function enqueuePolicyPaths(
       if (isRecord(item) && typeof item.skill === "string") pending.push(item.skill);
     }
   }
-  const rules = repositoryProbes ?? value.rules;
-  if (Array.isArray(rules)) {
-    for (const rule of rules) {
-      if (!isRecord(rule) || typeof rule.probe !== "string") continue;
-      pending.push(rule.probe);
-      probes?.add(rule.probe);
-    }
+  for (const { probe } of repositoryProbes ?? []) {
+    if (typeof probe !== "string") continue;
+    pending.push(probe);
+    probes.add(probe);
   }
 }

@@ -26,10 +26,11 @@ afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("rules in the Closeout policy", () => {
+describe("repository probes", () => {
   test("parsing and resolving accept rules with their defaults", async () => {
     const git = createFakeGitReader({
-      [PUBLIC_POLICY_PATH]: policy(
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: probes(
         rule("api-contract", PROBE, ['paths: ["src/server/**"]', "failOn: P1", "onFail: approve"]),
         rule("loop-owns-restart", ".agents/probes/loop.ts", [
           "failOn: P0",
@@ -64,6 +65,7 @@ describe("rules in the Closeout policy", () => {
     expect(loaded.items).toEqual([]);
     expect(loaded.files.map((file) => file.path)).toEqual([
       PUBLIC_POLICY_PATH,
+      PAWS,
       ".agents/probes/api-contract.ts",
       ".agents/probes/loop.ts",
     ]);
@@ -71,7 +73,8 @@ describe("rules in the Closeout policy", () => {
 
   test("changing a probe's bytes changes the digest", async () => {
     const git = createFakeGitReader({
-      [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1"])),
       [PROBE]: "process.exit(0);\n",
     });
     const repo = tempDir();
@@ -84,7 +87,8 @@ describe("rules in the Closeout policy", () => {
   test("the worktree copy of a probe is not the digested file", async () => {
     const committed = "committed probe\n";
     const git = createFakeGitReader({
-      [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1"])),
       [PROBE]: committed,
     });
     const repo = tempDir();
@@ -92,8 +96,8 @@ describe("rules in the Closeout policy", () => {
     writeFile(repo, PROBE, "process.exit(0); // edited on the branch\n");
     writeFile(
       repo,
-      PUBLIC_POLICY_PATH,
-      policy(
+      PAWS,
+      probes(
         rule("api-contract", PROBE, ["failOn: P3"]),
         rule("branch-rule", PROBE, ["failOn: P1"]),
       ),
@@ -120,7 +124,8 @@ describe("rules in the Closeout policy", () => {
   test("a duplicate id is rejected, against another rule or a check", async () => {
     expectBlocked(
       await origin({
-        [PUBLIC_POLICY_PATH]: policy(
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: probes(
           rule("api-contract", PROBE, ["failOn: P1"]),
           rule("api-contract", PROBE, ["failOn: P2"]),
         ),
@@ -130,7 +135,8 @@ describe("rules in the Closeout policy", () => {
     );
     expectBlocked(
       await origin({
-        [PUBLIC_POLICY_PATH]: `${policy(rule("lint", PROBE, ["failOn: P1"]))}items:\n  - id: lint\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n`,
+        [PAWS]: pawsProbes("failOn: P1").replace("api-contract", "lint"),
+        [PUBLIC_POLICY_PATH]: `${BARE_POLICY}items:\n  - id: lint\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n`,
         [PROBE]: "probe\n",
       }),
       "duplicate requirement id lint",
@@ -139,11 +145,15 @@ describe("rules in the Closeout policy", () => {
 
   test("a missing probe is rejected", async () => {
     expectBlocked(
-      await origin({ [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])) }),
+      await origin({
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1"])),
+      }),
       `probe is missing: ${PROBE}`,
     );
     const root = tempDir();
-    writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
+    writeFile(root, PUBLIC_POLICY_PATH, BARE_POLICY);
+    writeFile(root, PAWS, probes(rule("api-contract", PROBE, ["failOn: P1"])));
     mkdirSync(join(root, PROBE), { recursive: true });
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
@@ -153,9 +163,8 @@ describe("rules in the Closeout policy", () => {
 
   test("an unknown field is left out; missing fields and bad values are rejected", async () => {
     const unknown = await origin({
-      [PUBLIC_POLICY_PATH]: policy(
-        rule("api-contract", PROBE, ["failOn: P1", "timeoutSeconds: 30"]),
-      ),
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1", "timeoutSeconds: 30"])),
       [PROBE]: "probe\n",
     });
     expect(unknown.ok).toBe(true);
@@ -164,55 +173,57 @@ describe("rules in the Closeout policy", () => {
     const cases: [string[], string][] = [
       [
         ["failOn: P1", "onFail: ignore"],
-        "/rules/0/onFail must be equal to one of the allowed values",
+        "/probes/0/onFail must be equal to one of the allowed values",
       ],
-      [["failOn: P4"], "/rules/0/failOn must be equal to one of the allowed values"],
-      [[], "/rules/0 must have required property 'failOn'"],
-      [["failOn: P1", "exec: []"], "/rules/0/exec must NOT have fewer than 1 items"],
+      [["failOn: P4"], "/probes/0/failOn must be equal to one of the allowed values"],
+      [[], "/probes/0 must have required property 'failOn'"],
+      [["failOn: P1", "exec: []"], "/probes/0/exec must NOT have fewer than 1 items"],
     ];
     for (const [fields, message] of cases) {
       const result = await origin({
-        [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, fields)),
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: probes(rule("api-contract", PROBE, fields)),
         [PROBE]: "probe\n",
       });
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.message).toContain(message);
     }
     const multiline = await origin({
-      [PUBLIC_POLICY_PATH]: `specVersion: "0.1"\nrules:\n  - id: api-contract\n    probe: ${PROBE}\n    summary: "two\\nlines"\n    failOn: P1\n`,
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: `version: 1\nprobes:\n  - id: api-contract\n    probe: ${PROBE}\n    summary: "two\\nlines"\n    failOn: P1\n`,
       [PROBE]: "probe\n",
     });
     expect(multiline.ok).toBe(false);
-    if (!multiline.ok) expect(multiline.message).toContain("/rules/0/summary must match pattern");
+    if (!multiline.ok) expect(multiline.message).toContain("/probes/0/summary must match pattern");
   });
 
-  test("rules are only allowed on the entry policy", async () => {
+  test("an imported policy rejects legacy rules", async () => {
     expectBlocked(
       await origin({
         [PUBLIC_POLICY_PATH]:
           'specVersion: "0.1"\nimports:\n  - path: .agents/shared.yaml\n    as: shared\n',
-        ".agents/shared.yaml": policy(rule("api-contract", PROBE, ["failOn: P1"])),
+        ".agents/shared.yaml": BARE_POLICY + "rules: []\n",
         [PROBE]: "probe\n",
       }),
-      "rules is only allowed on the entry policy",
+      ".agents/shared.yaml: Move 'rules:' to 'probes:' in .agents/paws.yaml.",
     );
   });
 
   test("a probe path that escapes the policy root is rejected", async () => {
     for (const probe of ["../outside.ts", "/etc/passwd", "~/probe.ts", ".agents/../../x.ts"]) {
       expectBlocked(
-        await origin({ [PUBLIC_POLICY_PATH]: policy(rule("api-contract", probe, ["failOn: P1"])) }),
+        await origin({
+          [PUBLIC_POLICY_PATH]: BARE_POLICY,
+          [PAWS]: probes(rule("api-contract", probe, ["failOn: P1"])),
+        }),
         `probe path is not repository-relative: ${probe}`,
       );
     }
     const parent = tempDir();
     const root = join(parent, "policy");
     writeFile(parent, "outside.ts", "outside\n");
-    writeFile(
-      root,
-      PUBLIC_POLICY_PATH,
-      policy(rule("api-contract", "../outside.ts", ["failOn: P1"])),
-    );
+    writeFile(root, PUBLIC_POLICY_PATH, BARE_POLICY);
+    writeFile(root, PAWS, probes(rule("api-contract", "../outside.ts", ["failOn: P1"])));
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
       message: "probe path is not repository-relative: ../outside.ts",
@@ -221,7 +232,8 @@ describe("rules in the Closeout policy", () => {
 
   test("a symlinked probe is rejected in git and on disk", async () => {
     const git = createFakeGitReader({
-      [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
+      [PUBLIC_POLICY_PATH]: BARE_POLICY,
+      [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1"])),
     });
     git.put(PROBE, "../../outside.ts", "120000");
     expectBlocked(await loadPolicy({ repo: tempDir(), git }), `probe is a symlink: ${PROBE}`);
@@ -229,7 +241,8 @@ describe("rules in the Closeout policy", () => {
     const parent = tempDir();
     const root = join(parent, "policy");
     writeFile(parent, "outside.ts", "outside\n");
-    writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
+    writeFile(root, PUBLIC_POLICY_PATH, BARE_POLICY);
+    writeFile(root, PAWS, probes(rule("api-contract", PROBE, ["failOn: P1"])));
     mkdirSync(join(root, ".agents", "probes"), { recursive: true });
     symlinkSync(join(parent, "outside.ts"), join(root, PROBE));
     expect(workspacePolicyFiles(root)).toEqual({
@@ -238,7 +251,8 @@ describe("rules in the Closeout policy", () => {
     });
 
     const linkedDir = join(parent, "linked");
-    writeFile(linkedDir, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
+    writeFile(linkedDir, PUBLIC_POLICY_PATH, BARE_POLICY);
+    writeFile(linkedDir, PAWS, probes(rule("api-contract", PROBE, ["failOn: P1"])));
     mkdirSync(join(parent, "elsewhere"));
     writeFile(parent, "elsewhere/api-contract.ts", "outside\n");
     symlinkSync(join(parent, "elsewhere"), join(linkedDir, ".agents", "probes"));
@@ -252,13 +266,15 @@ describe("rules in the Closeout policy", () => {
     const large = "x".repeat(POLICY_MAX_BYTES + 1);
     expectBlocked(
       await origin({
-        [PUBLIC_POLICY_PATH]: policy(rule("api-contract", PROBE, ["failOn: P1"])),
+        [PUBLIC_POLICY_PATH]: BARE_POLICY,
+        [PAWS]: probes(rule("api-contract", PROBE, ["failOn: P1"])),
         [PROBE]: large,
       }),
       `probe is larger than ${POLICY_MAX_BYTES} bytes: ${PROBE}`,
     );
     const root = tempDir();
-    writeFile(root, PUBLIC_POLICY_PATH, policy(rule("api-contract", PROBE, ["failOn: P1"])));
+    writeFile(root, PUBLIC_POLICY_PATH, BARE_POLICY);
+    writeFile(root, PAWS, probes(rule("api-contract", PROBE, ["failOn: P1"])));
     writeFile(root, PROBE, large);
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
@@ -270,10 +286,11 @@ describe("rules in the Closeout policy", () => {
 describe("get_closeout lists rules", () => {
   test("only rules whose paths match the change, with their summaries", async () => {
     const policyDir = tempDir();
+    writeFile(policyDir, PUBLIC_POLICY_PATH, BARE_POLICY);
     writeFile(
       policyDir,
-      PUBLIC_POLICY_PATH,
-      policy(
+      PAWS,
+      probes(
         rule("api-contract", PROBE, ['paths: ["src/server/**"]', "failOn: P1"]),
         rule("migrations-append-only", ".agents/probes/migrations.ts", [
           'paths: ["src/db/**"]',
@@ -346,34 +363,15 @@ describe("probes in repository config", () => {
     ]);
   });
 
-  test("an explicit probes array overrides legacy rules and returns a warning", async () => {
-    const legacy = policy(rule("legacy", ".agents/probes/legacy.ts", ["failOn: P4"]));
-    for (const [config, expected] of [
-      [pawsProbes("failOn: P1"), ["api-contract"]],
-      ["version: 1\nprobes: []\n", []],
-    ] as const) {
-      const result = await origin({
-        [PUBLIC_POLICY_PATH]: legacy,
-        [PAWS]: config,
-        [PROBE]: "process.exit(0);\n",
-      });
-      expect(present(result).rules?.map(({ id }) => id)).toEqual([...expected]);
-      if (result.ok)
-        expect(result.warnings.map(({ code }) => code)).toEqual(["closeout-rules-overridden"]);
-    }
-  });
-
-  test("repository config without probes preserves legacy rules and their digest", async () => {
-    const git = createFakeGitReader({
-      [PUBLIC_POLICY_PATH]: policy(rule("legacy", PROBE, ["failOn: P1"])),
-      [PROBE]: "process.exit(0);\n",
-    });
-    const input = { repo: tempDir(), git };
-    const legacy = await loadPolicy(input);
-    git.put(PAWS, "version: 1\nvm:\n  packages: [bun]\n");
-    expect(await loadPolicy(input)).toEqual(legacy);
-    git.put(PAWS, "version: 1\ncloseout: { test: local }\n");
-    expect(await loadPolicy(input)).toEqual(legacy);
+  test("legacy rules are rejected even when probes are configured", async () => {
+    const legacy = BARE_POLICY + "rules: []\n";
+    const files = { [PUBLIC_POLICY_PATH]: legacy, [PAWS]: pawsProbes("failOn: P1") };
+    const message = `${PUBLIC_POLICY_PATH}: Move 'rules:' to 'probes:' in ${PAWS}.`;
+    expectBlocked(await origin({ [PUBLIC_POLICY_PATH]: legacy }), message);
+    expectBlocked(await origin(files), message);
+    const root = tempDir();
+    for (const [path, content] of Object.entries(files)) writeFile(root, path, content);
+    expect(workspacePolicyFiles(root)).toEqual({ ok: false, message });
   });
 
   test("the digest tracks probe definitions and scripts across both policy sources", async () => {
@@ -429,8 +427,8 @@ function pawsProbes(...fields: string[]): string {
   return `version: 1\nprobes:\n${rule("api-contract", PROBE, fields)}\n`;
 }
 
-function policy(...rules: string[]): string {
-  return `specVersion: "0.1"\nrules:\n${rules.join("\n")}\n`;
+function probes(...rules: string[]): string {
+  return `version: 1\nprobes:\n${rules.join("\n")}\n`;
 }
 
 function rule(id: string, probe: string, fields: string[]): string {

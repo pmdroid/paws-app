@@ -12,7 +12,7 @@ test("remote transcripts preserve full output outside SQLite with immutable scop
       expect(passed).toBe(true);
       observations.push(name);
     });
-    expect(observations).toHaveLength(7);
+    expect(observations).toHaveLength(8);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

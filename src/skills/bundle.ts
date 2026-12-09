@@ -1,6 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { journalCaught } from "../journal";
+import { missingRunFileObject, S3_OBJECT_PREFIXES, type RunFileObjects } from "../run-files";
 import { withTarModes } from "../runner-protocol";
 
 export type SkillFile = Uint8Array & { executable?: true };
@@ -13,6 +15,8 @@ export function skillFile(bytes: Uint8Array, mode: number): SkillFile {
 }
 
 export type SkillBundle = { path: string; sha256: string; sizeBytes: number };
+type BundleId = { name: string; version: string };
+type Durable = { objects: RunFileObjects; workspaceId: string };
 
 /** Bundles over this are refused, and so are sources whose files add up to more. */
 export const SKILL_BUNDLE_LIMIT = 50 * 1024 * 1024;
@@ -136,7 +140,7 @@ export function skillContentHash(files: SkillFiles): string {
  */
 export async function writeSkillBundle(
   files: SkillFiles,
-  options: { root: string; name: string; version: string; limit?: number },
+  options: BundleId & { root: string; limit?: number; durable?: Durable },
 ): Promise<SkillBundle> {
   const limit = options.limit ?? SKILL_BUNDLE_LIMIT;
   if (!files.has("SKILL.md"))
@@ -156,12 +160,33 @@ export async function writeSkillBundle(
     if (files.get(path)!.executable) executables.set(path, 0o755);
   }
   const tar = await new Bun.Archive(entries).bytes();
-  const bytes = Bun.gzipSync(withTarModes(tar, executables));
+  const bytes = Bun.gzipSync(withTarModes(tar, executables, options.durable !== undefined));
   if (bytes.byteLength > limit) throw tooLarge(limit);
-  const dir = join(options.root, options.name, options.version);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, SKILL_BUNDLE_FILE);
-  const partial = `${path}.${process.pid}.partial`;
+  const path = skillBundlePath(options.root, options);
+  if (options.durable)
+    await options.durable.objects.write(
+      skillBundleKey(options.durable.workspaceId, options),
+      bytes,
+    );
+  await writeLocalBundle(path, bytes);
+  return { path, sha256: digest(bytes), sizeBytes: bytes.byteLength };
+}
+
+export function skillBundleKey(workspaceId: string, skill: BundleId) {
+  return `${S3_OBJECT_PREFIXES.skills}/${skillBundleObjectPath(workspaceId, skill)}`;
+}
+
+function skillBundleObjectPath(workspaceId: string, skill: BundleId) {
+  return `${workspaceId}/${skill.name}/${skill.version}/${SKILL_BUNDLE_FILE}`;
+}
+
+export function skillBundlePath(root: string, skill: BundleId) {
+  return join(root, skill.name, skill.version, SKILL_BUNDLE_FILE);
+}
+
+async function writeLocalBundle(path: string, bytes: Uint8Array) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const partial = `${path}.${randomUUID()}.partial`;
   try {
     await Bun.write(partial, bytes);
     renameSync(partial, path);
@@ -169,11 +194,53 @@ export async function writeSkillBundle(
     rmSync(partial, { force: true });
     throw error;
   }
-  return {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    sizeBytes: bytes.byteLength,
-  };
+}
+
+export function digest(bytes: Uint8Array) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export async function readStoredBundle(
+  objects: RunFileObjects,
+  workspaceId: string,
+  skill: BundleId & { sha256: string },
+) {
+  const read = (key: string) =>
+    objects.read(key).catch((error: unknown) => {
+      if (missingRunFileObject(error)) return null;
+      throw error;
+    });
+  let key = skillBundleKey(workspaceId, skill);
+  let bytes = await read(key);
+  if (bytes === null) {
+    key = `skills/${skillBundleObjectPath(workspaceId, skill)}`;
+    bytes = await read(key);
+  }
+  if (!bytes || digest(bytes) === skill.sha256) return bytes;
+  journalCaught(`Skill bundle checksum mismatch: ${key}`, "skills.readStoredBundle");
+  return null;
+}
+
+export async function readSkillBundle(
+  root: string,
+  skill: BundleId & { sha256: string; workspaceId: string },
+  objects?: RunFileObjects,
+) {
+  const path = skillBundlePath(root, skill);
+  const local = Bun.file(path);
+  if (await local.exists()) {
+    if (!objects) return local;
+    const bytes = await local.bytes();
+    if (digest(bytes) === skill.sha256) return bytes;
+  }
+  if (!objects) return null;
+  const bytes = await readStoredBundle(objects, skill.workspaceId, skill);
+  if (bytes) {
+    await writeLocalBundle(path, bytes).catch((error: unknown) =>
+      journalCaught(error, "skills.readSkillBundle.cache", null),
+    );
+  }
+  return bytes && new Uint8Array(bytes);
 }
 
 export function tooLarge(limit: number): SkillError {

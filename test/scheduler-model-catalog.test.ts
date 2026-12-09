@@ -1,6 +1,7 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
 import { createRunnerModels } from "../src/runner-models";
 import { itemOwnerScopeSteps } from "../src/runner-placement";

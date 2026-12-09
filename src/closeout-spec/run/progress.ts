@@ -57,6 +57,9 @@ export type CloseoutProgressStep = {
 };
 
 export interface CloseoutProgress {
+  previousFailedTests?(
+    identity: CloseoutProgressIdentity,
+  ): Promise<ReadonlyMap<string, { attempt: number; failures: StoredFailedTests }>>;
   begin(identity: CloseoutProgressIdentity): Promise<void>;
   step(identity: CloseoutProgressIdentity, step: CloseoutProgressStep): Promise<void>;
   output(

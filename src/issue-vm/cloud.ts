@@ -1,8 +1,10 @@
+import { configFromSections, issueVmSettings } from "../config";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   markIssueVmTokenMintedSteps,
+  readSettingSectionsSteps,
   setIssueVmProviderIdSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -13,7 +15,6 @@ import type {
   BootstrapClock,
   ExeDev,
   ExeDevBootstrap,
-  ExeDevVmSize,
   InstaBox,
   ProviderVm,
 } from "../provisioning";
@@ -22,7 +23,7 @@ import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
 import { createExeDevIssueVms } from "./exe-dev";
 import { createProviderIssueVmDriver } from "./driver";
 import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
-import type { IssueVmDriver } from "./lifecycle";
+import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { createStartQueue } from "./start-queue";
 
@@ -33,12 +34,12 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 export type CloudIssueVmDriverOptions = {
   store: Db;
   exeDev: ExeDev;
-  exeDevSize: () => ExeDevVmSize;
   boat: BoatProvider;
   instaBox: Omit<InstaBox, "listVms" | "listSizes">;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
   now?: () => number;
+  onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
 };
 
@@ -56,7 +57,7 @@ function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
     joinTailnet: async (vm) => (await load()).joinTailnet(vm),
     enroll: async (vm) => (await load()).enroll(vm),
-    startRunner: async (vm) => (await load()).startRunner(vm),
+    startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
   };
 }
@@ -74,7 +75,14 @@ export function createCloudIssueVmDrivers(
   async function remember(name: string, providerVmId: string) {
     const id = NAME.exec(name)?.[1];
     if (id === undefined) throw new Error(`${name} is not an issue VM name`);
-    await store.run((q) => setIssueVmProviderIdSteps(q, { id: id.toUpperCase(), providerVmId }));
+    await store.transaction(function* (q) {
+      const vmId = id.toUpperCase();
+      yield* setIssueVmProviderIdSteps(q, { id: vmId, providerVmId });
+      if (options.onPhase) {
+        const vm = yield* issueVmByIdSteps(q, vmId);
+        if (vm) yield* options.onPhase(q, vm.itemId, now());
+      }
+    });
   }
 
   async function snapshot(provider: PricedIssueVmProvider, id: string) {
@@ -106,6 +114,7 @@ export function createCloudIssueVmDrivers(
         issueVmId: id,
       });
       yield* markIssueVmTokenMintedSteps(q, { id, now: at });
+      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
     });
     return token;
   }
@@ -118,10 +127,11 @@ export function createCloudIssueVmDrivers(
     getVm,
     snapshot: (id: string) => snapshot(provider, id),
     mintToken,
+    now,
+    onPhase: options.onPhase,
   });
 
   const vms = (provider: PricedIssueVmProvider) => ({
-    bootstrap: lazyBootstrap(() => options.bootstrap(provider)),
     queue,
     readToken: () => options.readToken(provider),
     remember,
@@ -137,29 +147,39 @@ export function createCloudIssueVmDrivers(
   });
 
   return {
-    "exe-dev": checked(
+    "exe-dev": createProviderIssueVmDriver(
       "exe-dev",
-      createProviderIssueVmDriver(
-        "exe-dev",
-        createExeDevIssueVms({
-          exeDev: options.exeDev,
-          size: options.exeDevSize,
-          ...vms("exe-dev"),
-        }),
-        shared("exe-dev", (name) => options.exeDev.getVm(name)),
-      ),
+      createExeDevIssueVms({
+        ...vms("exe-dev"),
+        exeDev: options.exeDev,
+        loadBootstrap: () => options.bootstrap("exe-dev"),
+        useImage: () =>
+          store.run(function* (q) {
+            const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
+            return issueVmSettings(configFromSections(sections).issueVm).exeDevImage;
+          }),
+      }),
+      shared("exe-dev", (name) => options.exeDev.getVm(name)),
     ),
     boat: checked(
       "boat",
       createBoatIssueVmDriver(
-        createBoatIssueVms({ boat: options.boat, ...vms("boat") }),
+        createBoatIssueVms({
+          boat: options.boat,
+          bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
+          ...vms("boat"),
+        }),
         shared("boat", (name) => options.boat.getVm(name)),
       ),
     ),
     instabox: checked(
       "instabox",
       createInstaBoxIssueVmDriver(
-        createInstaBoxIssueVms({ instaBox: options.instaBox, ...vms("instabox") }),
+        createInstaBoxIssueVms({
+          instaBox: options.instaBox,
+          bootstrap: lazyBootstrap(() => options.bootstrap("instabox")),
+          ...vms("instabox"),
+        }),
         shared("instabox", (name) => options.instaBox.getVm(name)),
       ),
     ),

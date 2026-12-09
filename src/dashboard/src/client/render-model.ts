@@ -7,10 +7,10 @@ import type {
   OverviewResponse,
   QuestionDetailResponse,
   QuestionListResponse,
+  SetupResponse,
 } from "../contract";
 import type { CloseoutView } from "./closeout";
 import type { MediaInfo } from "./evidence";
-import type { HealthAlert } from "./health-alerts";
 import type { LaneFilter } from "./merge-queue";
 import { esc } from "./format";
 import { PAGES } from "./navigation";
@@ -20,8 +20,8 @@ export interface RenderModel {
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;
+  setup?: SetupResponse | null;
   overviewSelection?: string;
-  alerts?: readonly HealthAlert[];
   mergeQueue?: MergeQueueResponse | null;
   mergeLanes?: { filter: LaneFilter; userId: string | null; query?: string };
   issues?: IssueListResponse | null;

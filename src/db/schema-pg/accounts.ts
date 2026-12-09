@@ -182,5 +182,12 @@ export const agentAccountCredential = pgTable("agent_account_credential", {
   ciphertext: text().notNull(),
   version: bigint({ mode: "number" }).notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  refreshLease: jsonb("refresh_lease").$type<{
+    id: string;
+    runnerId: string;
+    commandId: string;
+    version: number;
+    expiresAt: number;
+  }>(),
   runnerId: text("runner_id").references(() => runner.id),
 });

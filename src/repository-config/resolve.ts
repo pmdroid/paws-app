@@ -1,14 +1,9 @@
-import { profileSchema } from "../config";
+import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
 type RuleMode = NonNullable<RepositoryRulecheck["mode"]>;
-type SettingSource = "paws.yaml" | "dashboard" | "default";
-
-export function resolveRepositoryDescription(config?: RepositoryConfig) {
-  const text = config?.description;
-  return text === undefined ? undefined : { text, source: "paws.yaml" as const, updatedAt: null };
-}
+type SettingSource = "paws.yaml" | "default";
 
 export async function repositoryDescriptionLine(
   repository: string,
@@ -19,70 +14,42 @@ export async function repositoryDescriptionLine(
   return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
 }
 
-function resolve<T>(
-  file: T | undefined,
-  saved: T | null | undefined,
-  fallback: T,
-): { value: T; source: SettingSource } {
+function resolve<T>(file: T | undefined, fallback: T): { value: T; source: SettingSource } {
   return {
-    value: file ?? saved ?? fallback,
-    source: file !== undefined ? "paws.yaml" : saved != null ? "dashboard" : "default",
+    value: file ?? fallback,
+    source: file !== undefined ? "paws.yaml" : "default",
   };
 }
 
-export function resolveRepositoryVmSettings(
-  file: RepositoryVm & { error?: string },
-  saved?: Record<"maxCpus" | "maxMemoryGb" | "pinnedCpus" | "pinnedMemoryGb", number | null>,
-) {
+export function resolveRepositoryVmSettings(file: RepositoryVm & { error?: string }) {
   const vm = file.error === undefined ? file : undefined;
-  const maxCpus = resolve(vm?.max?.cpus, saved?.maxCpus, null);
-  const maxMemoryGb = resolve(vm?.max?.memory_gb, saved?.maxMemoryGb, null);
-  const pinnedCpus = resolve(vm?.pinned?.cpus, saved?.pinnedCpus, null);
-  const pinnedMemoryGb = resolve(vm?.pinned?.memory_gb, saved?.pinnedMemoryGb, null);
   return {
-    values: {
-      maxCpus: maxCpus.value,
-      maxMemoryGb: maxMemoryGb.value,
-      pinnedCpus: pinnedCpus.value,
-      pinnedMemoryGb: pinnedMemoryGb.value,
-    },
-    source: {
-      maxCpus: maxCpus.source,
-      maxMemoryGb: maxMemoryGb.source,
-      pinnedCpus: pinnedCpus.source,
-      pinnedMemoryGb: pinnedMemoryGb.source,
-    },
+    maxCpus: vm?.max?.cpus ?? null,
+    maxMemoryGb: vm?.max?.memory_gb ?? null,
+    pinnedCpus: vm?.pinned?.cpus ?? null,
+    pinnedMemoryGb: vm?.pinned?.memory_gb ?? null,
   };
 }
 
-const forEachAgent = <T>(value: T | undefined): Record<string, T> | undefined =>
-  value === undefined
-    ? undefined
-    : Object.fromEntries(profileSchema.shape.agent.options.map((agent) => [agent, value]));
-
-export function resolveRepositorySettings(
-  file: RepositoryConfig | undefined,
-  stored: { ruleMode?: RuleMode } = {},
-) {
+export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
   const config = file?.error === undefined ? file : undefined;
-  const agents = config?.agents;
   return {
-    ruleMode: resolve<RuleMode>(
-      config?.rulecheck?.mode ?? config?.rules?.mode,
-      stored.ruleMode,
-      "shadow",
-    ),
-    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, undefined, "runner"),
-    agents: {
-      allowedAgents: agents?.allowed ?? null,
-      allowedModels: forEachAgent(agents?.models) ?? null,
-      maxEffort: forEachAgent(agents?.max_effort) ?? null,
-      reviewer: agents?.reviewer ?? null,
-    },
+    ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, "shadow"),
+    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, "runner"),
+    agents: { reviewer: config?.agents?.reviewer ?? null },
   };
 }
 
-export type RepositoryAgentLimits = Omit<
-  ReturnType<typeof resolveRepositorySettings>["agents"],
-  "reviewer"
->;
+/** The repository's `merge` section from `.agents/paws.yaml`, with defaults for omitted keys. */
+export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
+  const merge = file?.error === undefined ? file?.merge : undefined;
+  return {
+    packages: merge?.packages ?? [],
+    parallelFiles: merge?.parallelFiles ?? [],
+    highRiskPaths: merge?.highRiskPaths ?? [],
+    reviewApps: merge?.reviewApps ?? [],
+    ignoreCommentBots: merge?.ignoreCommentBots ?? [...DEFAULT_IGNORED_COMMENT_BOTS],
+    ignoreCommentMarkers: merge?.ignoreCommentMarkers ?? [],
+    suggestedFindings: merge?.suggestedFindings ?? ("next_turn" as const),
+  };
+}

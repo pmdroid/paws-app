@@ -3,11 +3,17 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { runDir, type RunAgentOptions, type RunAgentResult, type AcpEvent } from "../acp";
 import { RunnerHelperBusyError, type RunnerHelpers } from "../runner-helpers";
-import type { PlacementAccount, PlacementCandidate, RunnerPlacement } from "../runner-placement";
+import {
+  isInRunnerScope,
+  type PlacementAccount,
+  type PlacementCandidate,
+  type RunnerPlacement,
+} from "../runner-placement";
 import { ZodError } from "zod";
 import {
   RunnerCommandRejectedError,
   RunnerSlotsBusyError,
+  RunnerUnavailableError,
   systemClock,
   UserFacingError,
 } from "../core";
@@ -41,12 +47,10 @@ const HELD_JOURNAL_INTERVAL_MS = 5 * 60_000;
 export const HELPER_LANE_BUSY =
   "Queued: the runner's helper lane is busy. Paws retries when it frees.";
 
-/** Each runner's reasons, by runner name, so a failure says why every runner refused. */
-function noRunnerMessage(agent: string, reasons: ReadonlyMap<string, ReadonlySet<string>>): string {
-  const named = reasons.size
-    ? `: ${[...reasons].map(([runner, why]) => `${runner}: ${[...why].join(", ")}`).join("; ")}.`
-    : ".";
-  return `No paired runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
+export function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
+  const named = details.length ? `: ${details.join("; ")}.` : ".";
+  const message = `No paired runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
+  return new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
 }
 
 export function commandRejected(kind: string, error: ZodError): RunnerCommandRejectedError {
@@ -94,6 +98,8 @@ export function createRemoteSessionAgentRunner(options: {
       sessionId: string,
       purpose: HelperCommand["purpose"],
       onLaneWait?: (waiting: boolean) => Promise<void>,
+      itemId?: string,
+      requiredRunnerId?: string,
     ) {
       const attempt = async (
         input: RunAgentOptions,
@@ -128,6 +134,7 @@ export function createRemoteSessionAgentRunner(options: {
         let slotBusy = false;
         const request = {
           sessionId,
+          itemId,
           ...(purpose === "finding_groups" ? { findingGroups: true } : {}),
           profile,
           role: input.role,
@@ -145,7 +152,11 @@ export function createRemoteSessionAgentRunner(options: {
             purpose === "classify" || purpose === "select_repository"
               ? await store.run((q) => options.helpers.openSteps(q, sessionId))
               : null;
-          if (open?.purpose === purpose && open.prompt === input.prompt) {
+          if (
+            open?.purpose === purpose &&
+            open.prompt === input.prompt &&
+            (!requiredRunnerId || open.runnerId === requiredRunnerId)
+          ) {
             command = open;
             placed = open.account ? { ...open.account, named: true } : undefined;
             break;
@@ -162,8 +173,11 @@ export function createRemoteSessionAgentRunner(options: {
                   ...request,
                   onRejected: (refusal) => {
                     const { runnerId, code, until } = refusal;
-                    // Other people's runners are not this task's to name.
-                    if (code === "not_yours") return;
+                    if (
+                      (requiredRunnerId && runnerId !== requiredRunnerId) ||
+                      !isInRunnerScope(refusal.eligibilityReason)
+                    )
+                      return;
                     note(runnerId, refusal.detail.replaceAll("-", " "));
                     if (code === "upgrading" || isBusyRefusal(refusal)) {
                       slotBusy = true;
@@ -194,6 +208,7 @@ export function createRemoteSessionAgentRunner(options: {
               held.add(runnerId);
           for (const runner of runners) {
             if (
+              (requiredRunnerId !== undefined && runner.id !== requiredRunnerId) ||
               excluded.includes(runner.id) ||
               (runner.account && excluded.includes(runner.account.bindingId))
             )
@@ -235,6 +250,7 @@ export function createRemoteSessionAgentRunner(options: {
                     commandId: dispatched.id,
                     runnerId: runner.id,
                     sessionId,
+                    itemId,
                     profile,
                     ...(runner.account ? { account: runner.account } : {}),
                     role: input.role,
@@ -285,7 +301,10 @@ export function createRemoteSessionAgentRunner(options: {
               const name = (await store.run((q) => getRunnerSteps(q, runnerId)))?.name ?? runnerId;
               named.set(name, new Set([...(named.get(name) ?? []), ...why]));
             }
-            throw new UserFacingError(noRunnerMessage(profile.agent, named));
+            throw noRunnerError(
+              profile.agent,
+              [...named].map(([runner, why]) => `${runner}: ${[...why].join(", ")}`),
+            );
           }
           await delay(options.pollIntervalMs ?? 250, undefined, { signal: input.signal });
         }

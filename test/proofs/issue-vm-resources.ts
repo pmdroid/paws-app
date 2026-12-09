@@ -1,6 +1,5 @@
 import { createFakeGitReader } from "../../src/closeout-spec/policy";
 import {
-  changeRepositoryVmSettingSteps,
   insertIssueVmGrantSteps,
   listItemHolds,
   type Q,
@@ -73,7 +72,7 @@ export default {
         now: NOW,
       }),
     );
-    const repo = createFakeRepositoryConfigReader({ [REPOSITORY]: "version: 2\n" });
+    const repo = createFakeRepositoryConfigReader();
     const driver = createFakeIssueVmDriver();
     const pass = async (read?: () => RepositoryVm | undefined, readOnly?: string) => {
       const { vm: file } = await repo.read(REPOSITORY);
@@ -95,16 +94,6 @@ export default {
     const spec = async (id: string) =>
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
         ?.spec;
-    const configure = (pinnedCpus: number | null, pinnedMemoryGb: number | null, maxCpus = 4) =>
-      db.run((q) =>
-        changeRepositoryVmSettingSteps(q, {
-          workspaceId: workspace.id,
-          repository: REPOSITORY,
-          now: NOW,
-          updatedBy: userId,
-          change: () => ({ maxCpus, maxMemoryGb: 8, pinnedCpus, pinnedMemoryGb }),
-        }),
-      );
     await queue("default");
     repo.files.set(REPOSITORY, "version: 1\nvm:\n  resources: {cpus: 24, memory_gb: 32}\n");
     await pass();
@@ -182,26 +171,15 @@ export default {
       !!size && size.vcpus === 4 && size.memoryGb === 16 && size.diskGb === 45,
       size,
     );
-    await configure(null, null);
-    await queue("held");
+    repo.files.delete(REPOSITORY);
+    await queue("missing-config");
     await pass();
-    const reason = (await listItemHolds(db)).find((entry) => entry.itemId === "held")?.blockers[0];
+    const missingConfig = await spec("missing-config");
     proof.expect(
-      "an over-cap request is held without allocating a VM",
-      (await spec("held")) === undefined &&
-        reason ===
-          "VM request 3/14 exceeds this repository's cap 4/8; raise the cap in Settings › Repositories",
-      reason,
+      "a missing paws.yaml gives 4 vCPU and 8 GB",
+      missingConfig?.vcpus === 4 && missingConfig.memoryGb === 8,
+      missingConfig,
     );
-    await configure(2, 4);
-    await pass();
-    const pinned = await spec("held");
-    proof.expect(
-      "the 2/4 pin releases the hold and sets the size",
-      pinned?.vcpus === 2 && pinned.memoryGb === 4,
-      pinned,
-    );
-    await configure(null, null, 8);
     repo.files.set(
       REPOSITORY,
       "version: 1\nvm:\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
@@ -210,7 +188,7 @@ export default {
     await pass();
     const capped = await spec("file-settings");
     proof.expect(
-      "the file caps a 4 vCPU request at 2 despite the saved cap of 8, and pins memory to 4 GB",
+      "paws.yaml caps a 4 vCPU request at 2 and pins memory to 4 GB",
       capped?.vcpus === 2 && capped.memoryGb === 4,
       capped,
     );

@@ -34,6 +34,9 @@ export type BootstrapStep =
   | "token"
   | "enroll"
   | "reset"
+  | "issue-vm-marker"
+  | "account-homes-tmpfs"
+  | "credential-store"
   | "start";
 
 export class BootstrapError extends Error {
@@ -127,6 +130,7 @@ export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
 export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
 export type ExeDevBootstrap = {
+  readonly runnerVersion?: string;
   /** Stage the installer, mise, config and token, then run the install as a transient unit. */
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
   /** Read the unit's state and confirm the installed runner, config and mise are the pinned ones. */
@@ -145,7 +149,7 @@ export type ExeDevBootstrap = {
   /** Enroll the runner with the staged token, then delete the token file whatever the outcome. */
   enroll(vm: string): Promise<EnrolledRunner>;
   /** Enable and start the runner service. */
-  startRunner(vm: string): Promise<void>;
+  startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
 };
 
@@ -154,6 +158,7 @@ export const BOOTSTRAP_UNIT = "paws-bootstrap-install.service";
 export const BOOTSTRAP_TOKEN_FILE = `${BOOTSTRAP_STAGE_DIR}/enrollment-token`;
 export const BOOTSTRAP_TOKEN_KEY = `${BOOTSTRAP_STAGE_DIR}/token-key.pem`;
 export const RUNNER_CONFIG_PATH = "/etc/paws-runner/config.json";
+const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
 export const BOOTSTRAP_TAILNET_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
 export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/tailscale-authkey`;
@@ -197,6 +202,8 @@ const TAILNET_REACH_TIMEOUT_MS = 240_000;
 const RESOLVED_SETUP_TIMEOUT_MS = 300_000;
 const EXE_DEV_RESOLVER = "169.254.169.254";
 const RESOLVED_UPSTREAM_CONF = "/etc/systemd/resolved.conf.d/paws-upstream.conf";
+export const APT_DPKG_OPTIONS =
+  "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
 const Enrolled = z.strictObject({
   paired: z.literal(true),
@@ -343,6 +350,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
   }
 
   return {
+    runnerVersion: pinned.runnerVersion,
     async startInstall(vm, token) {
       checkVm("install", vm);
       checkToken("install", token);
@@ -469,8 +477,29 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
       return { runnerId: parsed.runnerId, workspaceId: parsed.workspaceId };
     },
 
-    async startRunner(vm) {
+    async startRunner(vm, mode) {
       checkVm("start", vm);
+      if (mode === "issue-vm") {
+        const marker = await exec(
+          "issue-vm-marker",
+          vm,
+          `sudo install -D -o root -g root -m 0644 /dev/null ${ISSUE_VM_MARKER} && sudo test -f ${ISSUE_VM_MARKER}`,
+        );
+        if (marker.exitCode !== 0)
+          throw failure("issue-vm-marker", vm, `could not create ${ISSUE_VM_MARKER}`, marker);
+        const step = "account-homes-tmpfs";
+        const mounted = await exec(step, vm, ACCOUNT_HOMES_TMPFS_COMMAND);
+        if (mounted.exitCode !== 0)
+          throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
+        const credentials = await exec("credential-store", vm, CREDENTIAL_STORE_COMMAND);
+        if (credentials.exitCode !== 0)
+          throw failure(
+            "credential-store",
+            vm,
+            "could not prepare the runner credential store",
+            credentials,
+          );
+      }
       const result = await detached(
         "start",
         "runner-start",
@@ -713,7 +742,29 @@ const START_INSTALL_COMMAND = [
   `sudo systemd-run --unit=${BOOTSTRAP_UNIT} --description='Paws runner bootstrap' --property=RemainAfterExit=yes /bin/sh ${BOOTSTRAP_STAGE_DIR}/run.sh`,
 ].join("; ");
 
+const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
+  [
+    "set -eu",
+    "homes=/var/lib/paws-agent/.paws-accounts",
+    "uid=$(id -u paws-runner)",
+    "gid=$(id -g paws-agent)",
+    '[ ! -L "$homes" ]',
+    'mkdir -p "$homes"',
+    'entry="tmpfs $homes tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=$uid,gid=$gid 0 0"',
+    'if ! grep -Fxq -- "$entry" /etc/fstab; then',
+    `  printf '%s\\n' "$entry" >> /etc/fstab`,
+    "fi",
+    'if ! mountpoint -q -- "$homes"; then mount -- "$homes"; fi',
+    'findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null',
+    '[ "$(stat -c %u:%g:%a -- "$homes")" = "$uid:$gid:770" ]',
+  ].join("\n"),
+)}`;
 const START_RUNNER_COMMAND = `sudo systemctl enable --now ${RUNNER_SERVICE}`;
+const CREDENTIAL_STORE_COMMAND = [
+  "sudo install -d -m 0700 -o paws-runner -g paws-runner /run/paws-runner/credentials",
+  `sudo install -d -m 0755 /etc/systemd/system/${RUNNER_SERVICE}.d`,
+  `printf '%s\\n' '[Service]' 'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no' | sudo tee /etc/systemd/system/${RUNNER_SERVICE}.d/credentials.conf >/dev/null`,
+].join(" && ");
 
 const RESET_IDENTITY_COMMAND = [
   `sudo systemctl stop ${RUNNER_SERVICE}`,
@@ -751,13 +802,19 @@ const TAILNET_KEY_COMMAND = keyCommand(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_
 const OAEP =
   "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256";
 
+function decryptInto(key: string, file: string, ciphertext: string): string {
+  const part = `${file}.part`;
+  const script = `set -o pipefail; umask 077; rm -f ${part} && base64 -d | openssl pkeyutl -decrypt -inkey ${key} ${OAEP} > ${part} && mv -f ${part} ${file}`;
+  return `printf '%s' ${shellQuote(ciphertext)} | sudo bash -c ${shellQuote(script)}`;
+}
+
 /**
  * Decrypt the token on the VM straight into its root-owned mode 0600 file, drop the key, and fail
  * when the file came out empty (a pipeline's status is only its last command's).
  */
 function tokenCommand(ciphertext: string): string {
   return [
-    `printf '%s' ${shellQuote(ciphertext)} | base64 -d | sudo openssl pkeyutl -decrypt -inkey ${BOOTSTRAP_TOKEN_KEY} ${OAEP} | sudo install -o root -g root -m 0600 /dev/stdin ${BOOTSTRAP_TOKEN_FILE}`,
+    decryptInto(BOOTSTRAP_TOKEN_KEY, BOOTSTRAP_TOKEN_FILE, ciphertext),
     `sudo rm -f ${BOOTSTRAP_TOKEN_KEY}`,
     `sudo test -s ${BOOTSTRAP_TOKEN_FILE}`,
   ].join(" && ");
@@ -770,7 +827,7 @@ function tokenCommand(ciphertext: string): string {
 function joinCommand(vm: string, ciphertext: string): string {
   return [
     [
-      `printf '%s' ${shellQuote(ciphertext)} | base64 -d | sudo openssl pkeyutl -decrypt -inkey ${BOOTSTRAP_TAILNET_KEY} ${OAEP} | sudo install -o root -g root -m 0600 /dev/stdin ${BOOTSTRAP_AUTHKEY_FILE}`,
+      decryptInto(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
       `sudo rm -f ${BOOTSTRAP_TAILNET_KEY}`,
       `sudo test -s ${BOOTSTRAP_AUTHKEY_FILE}`,
       `sudo ${TAILSCALE_BINARY} up --auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname=${shellQuote(vm)} --timeout=120s`,
@@ -860,7 +917,13 @@ const RESOLVED_SETUP_COMMAND = `sudo sh -c ${shellQuote(
     "changed=0",
     `conf=$(printf '[Resolve]\\nDNS=%s\\n' ${EXE_DEV_RESOLVER})`,
     `if [ "$(cat ${RESOLVED_UPSTREAM_CONF} 2>/dev/null)" != "$conf" ]; then install -d -o root -g root -m 0755 /etc/systemd/resolved.conf.d; printf '%s\\n' "$conf" > ${RESOLVED_UPSTREAM_CONF}; chmod 0644 ${RESOLVED_UPSTREAM_CONF}; changed=1; fi`,
-    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y systemd-resolved; changed=1; fi`,
+    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then
+  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y ${APT_DPKG_OPTIONS} systemd-resolved
+  changed=1
+fi`,
     "systemctl enable --now systemd-resolved.service",
     `if [ "$(readlink /etc/resolv.conf)" != ../run/systemd/resolve/stub-resolv.conf ]; then ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf; changed=1; fi`,
     `if [ "$changed" = 1 ]; then systemctl restart systemd-resolved.service; if systemctl is-active --quiet ${TAILSCALED_SERVICE}; then systemctl restart ${TAILSCALED_SERVICE}; fi; fi`,
@@ -947,25 +1010,46 @@ function runScript(pinned: Pinned): string {
   return [
     "#!/bin/sh",
     "set -eu",
+    "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true",
     `stage=${BOOTSTRAP_STAGE_DIR}`,
     `rm -f "$stage/${INSTALL_ERROR_FILE}"`,
     `fail() { printf '%s\\n' "$1" | tr '\\n' ' ' > "$stage/${INSTALL_ERROR_FILE}"; printf '%s\\n' "$1" >&2; exit 1; }`,
     "if ! command -v dockerd >/dev/null 2>&1; then",
     "  export DEBIAN_FRONTEND=noninteractive",
-    "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
+    `  { apt-get update && apt-get install -y ${APT_DPKG_OPTIONS} docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'`,
     "fi",
-    `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner ${shellQuote(pinned.runnerVersion)}`,
+    "if ! docker compose version >/dev/null 2>&1; then",
+    "  export DEBIAN_FRONTEND=noninteractive",
+    "  apt-get update || true",
+    `  apt-get install -y ${APT_DPKG_OPTIONS} docker-compose-v2 ||`,
+    `    apt-get install -y ${APT_DPKG_OPTIONS} docker-compose || true`,
+    "  if ! docker compose version >/dev/null 2>&1; then",
+    "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
+    "  fi",
+    "fi",
+    `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${pinned.runnerVersion}' ]; then`,
+    "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+    "else",
+    'installer_log=$(mktemp "$stage/installer.XXXXXX")',
+    `trap 'rm -f "$installer_log"' EXIT`,
+    `installer_output() { awk -v file="${BOOTSTRAP_TOKEN_FILE}" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
+    `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner ${shellQuote(pinned.runnerVersion)} > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
+    "installer_output",
+    'rm -f "$installer_log"',
+    "fi",
     "tries=0",
     `until detail=$(runuser -u paws-agent -- docker ${docker} info 2>&1 >/dev/null); do`,
     "  tries=$((tries + 1))",
     `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at ${AGENT_DOCKER_SOCKET} ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
     "  sleep 1",
     "done",
+    `if [ ! -x ${BOOTSTRAP_MISE_PATH} ] || ! printf '%s  %s\\n' ${shellQuote(sha256)} ${BOOTSTRAP_MISE_PATH} | sha256sum --strict --check --status; then`,
     "mise=$(mktemp)",
     `trap 'rm -f "$mise"' EXIT`,
     `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$mise" ${shellQuote(url)}`,
     `printf '%s  %s\\n' ${shellQuote(sha256)} "$mise" | sha256sum --strict --check -`,
     `install -o root -g root -m 0755 "$mise" ${BOOTSTRAP_MISE_PATH}`,
+    "fi",
     "install -d -o root -g root -m 0755 /etc/paws-runner",
     `install -o root -g paws-runner -m 0640 "$stage/config.json" ${RUNNER_CONFIG_PATH}`,
     "",
@@ -977,8 +1061,11 @@ function runScript(pinned: Pinned): string {
  * config over the installed one when an earlier attempt installed it.
  */
 function stageCommand(pinned: Pinned): string {
-  const write = (format: string, content: string, mode: string, name: string) =>
-    `printf '${format}' ${shellQuote(content)} | sudo install -o root -g root -m ${mode} /dev/stdin ${BOOTSTRAP_STAGE_DIR}/${name}`;
+  const write = (format: string, content: string, mode: string, name: string) => {
+    const file = `${BOOTSTRAP_STAGE_DIR}/${name}`;
+    const script = `umask 077; rm -f ${file}.part && cat > ${file}.part && chmod ${mode} ${file}.part && mv -f ${file}.part ${file}`;
+    return `printf '${format}' ${shellQuote(content)} | sudo bash -c ${shellQuote(script)}`;
+  };
   return [
     `sudo install -d -o root -g root -m 0700 ${BOOTSTRAP_STAGE_DIR}`,
     write("%s", pinned.installer, "0700", "install.sh"),

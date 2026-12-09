@@ -1,0 +1,136 @@
+import { FakeClock, JOB_KIND } from "../../src/core";
+import { eq } from "drizzle-orm";
+import {
+  endPolicyOutageSteps,
+  getPolicyOutage,
+  listJobs,
+  recordPolicyOutageSteps,
+} from "../../src/db";
+import { ACME, ACME_B, type Proof } from "./harness";
+import { widgetAgent } from "./fixtures/widget-agent";
+
+const clock = new FakeClock(Date.now());
+
+export default {
+  covers: ["src/github/git-reader.ts", "src/loop/orchestrator.ts"],
+  summary: "A GitHub policy read failure retries without a push to main.",
+  clock,
+  secondIssue: true,
+  noCi: true,
+  restoreCandidateCommits: true,
+  agent: widgetAgent,
+  async run(proof) {
+    const request = proof.github.client.request.bind(proof.github.client);
+    let status = 500;
+    let reads = 0;
+    const shortLimit = Promise.withResolvers<{
+      status: number;
+      body: object;
+      retryAfterMs: number;
+    }>();
+    const shortRead = Promise.withResolvers<void>();
+    proof.github.client.request = (input) => {
+      if (!input.path.includes("/git/trees/") || !status) return request(input);
+      if (++reads === 3 && status === 429) {
+        shortRead.resolve();
+        return shortLimit.promise;
+      }
+      return Promise.resolve({
+        status,
+        body: {},
+        retryAfterMs: status === 429 ? 60_000 : undefined,
+      });
+    };
+    await proof.delegate();
+    const outage = () => getPolicyOutage(proof.store, ACME.repository);
+    const pending = async () =>
+      (await listJobs(proof.store)).find(
+        (job) =>
+          job.queue === JOB_KIND.start && job.status === "pending" && job.runAt > clock.now(),
+      );
+    const parked = () =>
+      proof.waitFor("startup schedules a retry", async () => !!(await pending()));
+    const retryMessage = `Couldn't read ${ACME.repository}'s Closeout policy from GitHub (HTTP 500); retrying.`;
+    await parked();
+    await proof.flushLinear();
+    proof.expect(
+      "a single 500 leaves the issue queued with a retry message and no outage",
+      (await proof.itemState()) === "queued" &&
+        (await outage()) === null &&
+        (await pending())?.runAt === clock.now() + 15_000 &&
+        proof.linear.progress.some(({ body }) => body === retryMessage),
+    );
+    status = 0;
+    clock.advance(15_000);
+    proof.expect(
+      "the first issue starts on retry with no outage",
+      (await proof.waitFor("first issue starts", () => proof.launches.length === 1)) &&
+        (await outage()) === null,
+    );
+    await proof.cancelInLinear();
+    await proof.waitFor("first issue stops", async () => (await proof.itemState()) === "cancelled");
+    status = 500;
+    await proof.delegate(ACME_B);
+    await parked();
+    const start = (await pending())!;
+    const repository = ACME.repository;
+    const path = ".agents/closeout.yaml";
+    await proof.store.transaction((q) =>
+      recordPolicyOutageSteps(q, {
+        repository,
+        error: "could not read the policy file",
+        policyPath: path,
+        main: "",
+        changedBy: null,
+        now: clock.now(),
+      }),
+    );
+    clock.advance(1_000);
+    status = 429;
+    const earlier = proof.checkPolicyBlocks();
+    await shortRead.promise;
+    await proof.checkPolicyBlocks();
+    shortLimit.resolve({ status: 429, body: {}, retryAfterMs: 5_000 });
+    await earlier;
+    await proof.store.transaction((q) => endPolicyOutageSteps(q, repository));
+    clock.advance(14_000);
+    status = 500;
+    proof.expect(
+      "a fresh 429 extends the earlier 500 deadline without spending a job attempt",
+      (await parked()) &&
+        reads === 4 &&
+        (await pending())?.runAt === clock.now() + 46_000 &&
+        (await pending())?.attempts === start.attempts,
+    );
+    await proof.store.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ maxAttempts: 2 }).where(eq(q.t.job.id, start.id))),
+    );
+    clock.advance(46_000);
+    await proof.waitFor(
+      "the second issue exhausts its start job",
+      async () => (await proof.itemState(ACME_B)) === "failed",
+    );
+    await proof.dispatch();
+    proof.expect(
+      "an exhausted start job fails the item and admission creates no replacement",
+      (await proof.itemState(ACME_B)) === "failed" &&
+        (await listJobs(proof.store)).filter((job) => job.queue === JOB_KIND.start).length === 2 &&
+        (await outage()) === null,
+    );
+    clock.advance(30 * 60_000);
+    await proof.checkPolicyBlocks();
+    proof.expect(
+      "the periodic policy check alerts after 31 minutes without opening a question",
+      (await outage())?.error === "GitHub has not answered for 30 min (HTTP 500)" &&
+        proof.linear.elicitationInputs.length === 0,
+      await outage(),
+    );
+    status = 0;
+    clock.advance(120_000);
+    await proof.checkPolicyBlocks();
+    proof.expect(
+      "the next policy check clears the outage without a push",
+      (await outage()) === null,
+    );
+  },
+} satisfies Proof;

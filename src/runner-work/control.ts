@@ -1,13 +1,18 @@
+import { randomUUID, type KeyObject } from "node:crypto";
+import type { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
+import { RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import {
   readAgentAuthSteps,
   activeAccountRunnerWorkSteps,
+  setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
   acknowledgeRunnerCommandSteps,
   assignRunnerWorkSteps,
   applyWorkItemEventSteps,
   availableRunnerIdentitySteps,
+  firstWorkspaceIdSteps,
   confirmRunnerWorkSteps,
   confirmRunnerWorkTeardownSteps,
   deleteRunnerWorkGrantsSteps,
@@ -56,6 +61,7 @@ import {
   runnerCommandEnvelopeSteps,
   runnerFinishedRunsSteps,
   runnerHasCapacitySteps,
+  runnerSlotsHeldBetweenCommandsSteps,
   runnerLeaseCutoff,
   runnerLeaseLive,
   runnerResultForCommandSteps,
@@ -79,6 +85,7 @@ import {
   type RunnerHostSample,
   currentRunnerCertificatePemSteps,
   getAgentAccountSteps,
+  runnerHostVersionSteps,
   runnerSignInsOnDiskSteps,
 } from "../db";
 import {
@@ -87,7 +94,6 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { journal, journalCaught } from "../journal";
-import type { KeyObject } from "node:crypto";
 import {
   executionAuthorityUntil,
   RUNNER_LEASE_GRACE_MS,
@@ -112,6 +118,13 @@ import {
   type SignedRunnerCommand,
   withoutJournalTime,
   accessCredentialFiles,
+  rotatingRunnerCredential,
+  MINIMUM_RUNNER_VERSION,
+  runnerReleaseAtLeast,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  RunnerAgentCredentialFilesSchema,
+  type RunnerCredentialRefreshRequestSchema,
+  type RunnerCredentialRefreshReturnSchema,
   agentCredentialContext,
   runnerCommandAccount,
   sealForRunner,
@@ -164,6 +177,7 @@ export function createRunnerWork(options: {
   eventKey: Buffer;
   secretsDir?: string;
   readRepositoryVm?: ReadRepositoryVm;
+  onFirstHeartbeat?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
   const { store } = options;
@@ -450,11 +464,7 @@ export function createRunnerWork(options: {
       privateKey: options.privateKey,
       command,
     });
-    yield* q.transaction((savepoint) =>
-      recordCommandAccountSteps(savepoint, command, now(), {
-        placed: command.type === "run" || command.type === "review" || command.type === "task",
-      }),
-    );
+    yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     yield* insertRunnerCommandSteps(q, {
       id: command.id,
       runnerId: command.runnerId,
@@ -489,12 +499,14 @@ export function createRunnerWork(options: {
       command.expiresAt <= at
     )
       throw new Error("Runner is not accepting this assignment.");
-    if (
-      command.type !== "checks" &&
-      !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId))
-    ) {
+    const held =
+      command.type === "checks"
+        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
+        : 0;
+    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
+      if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
     }
     let item;
@@ -670,7 +682,11 @@ export function createRunnerWork(options: {
     },
     async commands(
       runnerId: string,
-      supports: { closeoutStopLimits?: boolean; reviewFallback?: boolean } = {},
+      supports: {
+        closeoutStopLimits?: boolean;
+        reviewFallback?: boolean;
+        testRetries?: boolean;
+      } = {},
     ): Promise<SignedRunnerCommand[]> {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
@@ -713,7 +729,10 @@ export function createRunnerWork(options: {
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
             const omitFallback =
               payload.type === "review" && payload.fallback && !supports.reviewFallback;
-            if (omitStopLimits || omitFallback) {
+            const omitTestRetries =
+              payload.type === "checks" && payload.testRetries && !supports.testRetries;
+            if (omitStopLimits || omitFallback || omitTestRetries) {
+              if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
               if (omitFallback) delete payload.fallback;
               signed.push(
@@ -749,6 +768,10 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         const onDisk = yield* runnerSignInsOnDiskSteps(q, runnerId);
+        const supportsRefresh = runnerReleaseAtLeast(
+          yield* runnerHostVersionSteps(q, runnerId),
+          MINIMUM_RUNNER_VERSION,
+        );
         const sent: SignedRunnerCommand[] = [];
         for (const envelope of envelopes) {
           const command = JSON.parse(
@@ -759,7 +782,10 @@ export function createRunnerWork(options: {
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
-          const central = named && (yield* readAgentAuthSteps(q, named.account.accountId));
+          const central =
+            named &&
+            named.agent !== "claude" &&
+            (yield* readAgentAuthSteps(q, named.account.accountId));
           if (central && !pem) throw new RunnerWorkFencedError();
           if (!named || !pem || stored?.agent !== named.agent || stored.blob === null) {
             sent.push(envelope);
@@ -769,11 +795,13 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            sealed = sealForRunner(
-              pem,
-              central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob,
-              context,
-            );
+            const blob = central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob;
+            if (
+              !supportsRefresh &&
+              rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
+            )
+              continue;
+            sealed = sealForRunner(pem, blob, context);
           } catch (error) {
             const accountId = named.account.accountId;
             const last = unsealableJournaledAt.get(accountId);
@@ -796,10 +824,11 @@ export function createRunnerWork(options: {
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable");
       return store.run(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
-        yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
+        const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
         if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
           throw new RunnerWorkFencedError();
-        if (!(yield* readAgentAuthSteps(q, accountId))) throw new RunnerWorkFencedError();
+        if (account.agent === "claude" || !(yield* readAgentAuthSteps(q, accountId)))
+          throw new RunnerWorkFencedError();
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
@@ -814,6 +843,99 @@ export function createRunnerWork(options: {
         };
       });
     },
+    refreshCredential(
+      runnerId: string,
+      input: z.infer<typeof RunnerCredentialRefreshRequestSchema>,
+    ) {
+      const { secretsDir } = options;
+      if (!secretsDir) throw new RunnerWorkFencedError();
+      return store.transaction(function* (q) {
+        const { accountId, commandId, afterVersion } = input;
+        yield* runnerSteps(q, runnerId);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const at = now();
+        if (
+          !stored?.blob ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId)) ||
+          (yield* runnerSignInsOnDiskSteps(q, runnerId)) ||
+          (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
+        )
+          throw new RunnerWorkFencedError();
+        const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+        const oauth = rotatingRunnerCredential(files);
+        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
+        if (!pem) throw new RunnerWorkFencedError();
+        const reply = (view: RunnerAgentCredentialFiles) => ({
+          version: stored.version,
+          sealed: sealForRunner(
+            pem,
+            JSON.stringify(view),
+            agentCredentialContext(commandId, accountId, stored.version),
+          ),
+        });
+        if (afterVersion !== undefined && stored.version <= afterVersion)
+          return { state: "wait" as const };
+        if (!oauth || (oauth.access && (oauth.expiresAt ?? 0) > at + 60_000))
+          return { state: "ready" as const, ...reply(oauth?.accessFiles() ?? files) };
+        if (afterVersion !== undefined || (stored.refreshLease?.expiresAt ?? 0) > at)
+          return { state: "wait" as const };
+        const leaseId = randomUUID();
+        yield* setAgentCredentialRefreshLeaseSteps(q, accountId, {
+          id: leaseId,
+          runnerId,
+          commandId,
+          version: stored.version,
+          expiresAt: at + RUNNER_CREDENTIAL_REFRESH_MS,
+        });
+        return { state: "refresh" as const, leaseId, ...reply(files) };
+      });
+    },
+    finishCredentialRefresh(
+      runnerId: string,
+      input: z.infer<typeof RunnerCredentialRefreshReturnSchema>,
+    ) {
+      const { secretsDir } = options;
+      if (!secretsDir) throw new RunnerWorkFencedError();
+      return store.transaction(function* (q) {
+        const { accountId, commandId, leaseId, files } = input;
+        yield* runnerSteps(q, runnerId);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const lease = stored?.refreshLease;
+        const at = now();
+        if (
+          !stored?.blob ||
+          lease?.id !== leaseId ||
+          lease.runnerId !== runnerId ||
+          lease.commandId !== commandId ||
+          lease.version !== stored.version ||
+          lease.expiresAt <= at ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId))
+        )
+          throw new RunnerWorkFencedError();
+        const old = rotatingRunnerCredential(
+          RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
+        );
+        const fresh = rotatingRunnerCredential(files);
+        if (
+          !old ||
+          fresh?.agent !== stored.agent ||
+          !fresh.access ||
+          fresh.access === old.access ||
+          (fresh.expiresAt ?? 0) <= at ||
+          fresh.issuedAt === null ||
+          (old.issuedAt !== null && fresh.issuedAt <= old.issuedAt)
+        )
+          throw new RunnerWorkFencedError();
+        return yield* writeAgentCredentialSteps(q, secretsDir, {
+          accountId,
+          runnerId,
+          version: stored.version + 1,
+          blob: JSON.stringify(files),
+          now: at,
+          auth: "subscription",
+        });
+      });
+    },
     storeCredential(
       runnerId: string,
       input: { accountId: string; version: number; files: RunnerAgentCredentialFiles },
@@ -822,8 +944,25 @@ export function createRunnerWork(options: {
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable.");
       return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
-        yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
-        if (yield* readAgentAuthSteps(q, input.accountId)) throw new RunnerWorkFencedError();
+        const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
+        if (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
+          throw new RunnerWorkFencedError();
+        const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
+        if ((current?.refreshLease?.expiresAt ?? 0) > now()) return "stale_version";
+        if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
+          const saved = rotatingRunnerCredential(
+            RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
+          );
+          const incoming = rotatingRunnerCredential(input.files);
+          if (
+            saved?.issuedAt != null &&
+            input.version > current.version &&
+            (incoming?.agent !== saved.agent ||
+              incoming.issuedAt === null ||
+              incoming.issuedAt <= saved.issuedAt)
+          )
+            return "stale_version";
+        }
         const blob = JSON.stringify(input.files);
         const result = yield* writeAgentCredentialSteps(q, secretsDir, {
           accountId: input.accountId,
@@ -890,8 +1029,8 @@ export function createRunnerWork(options: {
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
         const at = now();
-        const reconnected =
-          ((yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? 0) <= at - 60_000;
+        const lastSeenAt = (yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? null;
+        const reconnected = (lastSeenAt ?? 0) <= at - 60_000;
         const capacityRecorded = yield* recordRunnerCapacityWakingSteps(
           q,
           runnerId,
@@ -911,7 +1050,7 @@ export function createRunnerWork(options: {
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (packageStates) yield* recordRunnerPackageStatesSteps(q, runnerId, packageStates, at);
-        const packageRequest = yield* runnerPackageRequestSteps(q, runnerId, at);
+        const packageRepositories = yield* runnerPackageRequestSteps(q, runnerId, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1003,26 +1142,28 @@ export function createRunnerWork(options: {
           ...(liveAfter === undefined ? {} : { observedAt: at }),
           ...(terminated === undefined ? {} : { terminated: [...terminated] }),
           ...(offlineCredit === undefined ? {} : offlineCredit),
-          ...(concurrency === undefined ? {} : { concurrency }),
+          ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
-          packageRequest,
+          packageRepositories,
+          firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
       if (woke) emitJobReady(store);
-      const { packageRequest, ...heartbeat } = reply;
-      if (!packageRequest) return heartbeat;
-      const { packages: adminPackages, repositories: recentRepositories } = packageRequest;
+      const { packageRepositories, firstHeartbeat, ...heartbeat } = reply;
+      if (firstHeartbeat && accounts)
+        await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
+          journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
+        });
+      if (packageRepositories === undefined) return heartbeat;
       const readVm = options.readRepositoryVm;
-      if (!readVm) return adminPackages ? { ...heartbeat, packages: adminPackages } : heartbeat;
-      const deadline = recentRepositories.length
-        ? delay(1_000, undefined, { ref: false })
-        : undefined;
+      if (!readVm || packageRepositories.length === 0) return { ...heartbeat, packages: [] };
+      const deadline = delay(1_000, undefined, { ref: false });
       const repositoryPackages = await Promise.all(
-        recentRepositories.map(async (repository) => {
+        packageRepositories.map(async (repository) => {
           try {
-            const vm = await Promise.race([repositoryVm(readVm, repository), deadline!]);
+            const vm = await Promise.race([repositoryVm(readVm, repository), deadline]);
             return vm && !vm.error ? vm.packages : [];
           } catch (error) {
             journalCaught(error, "control.heartbeat.readRepositoryVm", null);
@@ -1030,16 +1171,18 @@ export function createRunnerWork(options: {
           }
         }),
       );
-      const packages = [...new Set([...(adminPackages ?? []), ...repositoryPackages.flat()])];
+      const packages = [...new Set(repositoryPackages.flat())];
       return { ...heartbeat, packages: packages.slice(0, MAX_RUNNER_PACKAGES) };
     },
     /** The registered bundle a runner may download: only the current pin of a skill that is not removed. */
-    skillBundle(runnerId: string, name: string, version: string): Promise<RunnerSkill> {
+    skillBundle(runnerId: string, name: string, version: string, durable = false) {
       return store.run(function* (q) {
-        yield* runnerSteps(q, runnerId);
+        const { workspaceId } = yield* runnerSteps(q, runnerId);
+        if (durable && workspaceId !== (yield* firstWorkspaceIdSteps(q)))
+          throw new Error("Skill bundle is not registered.");
         const skill = (yield* skillManifestSteps(q)).find((entry) => entry.name === name);
         if (!skill || skill.version !== version) throw new Error("Skill bundle is not registered.");
-        return skill;
+        return { ...skill, workspaceId };
       });
     },
     issueGrant(input: { runnerId: string; runId: string; commandId: string; generation: number }) {
@@ -1087,6 +1230,8 @@ export function createRunnerWork(options: {
             (command.purpose !== "artifact" && input.event.type === "artifact"))
         )
           throw new Error("Response task event is not authorized");
+        if (input.event.type === "test_permit" && command.type !== "run")
+          throw new Error("Test permit requests belong to agent runs.");
         if (saved) {
           if ((saved.payloadSha256 ?? payloadSha256(saved.payload)) !== payloadSha256(event))
             throw new Error("Event replay changed its payload.");

@@ -114,6 +114,7 @@ export type TestSelect = {
   runner: "bun" | "vitest" | "jest" | "go" | "cargo" | "nextest" | "pytest";
   always?: string[];
   full_on?: string[];
+  ci_only?: string[];
   max_selected?: number;
   over_max?: "full" | "direct";
   package_roots?: string[];
@@ -244,8 +245,6 @@ export type PolicyDocument = {
   /** At most 128 items. */
   items?: PolicyItem[];
   setup?: PolicySetupStep[];
-  /** Entry policy only. */
-  rules?: PolicyRule[];
 };
 
 /** One file that contributes to the policy digest. `sha256` is 64 lowercase hex characters. */
@@ -522,6 +521,8 @@ export type PolicyLoadResult =
       source: "repo";
       message: string;
       main?: string;
+      kind: "not_found" | "invalid" | "unavailable";
+      retryAfterMs?: number;
     };
 
 export type Finding = {

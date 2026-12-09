@@ -38,6 +38,7 @@ import {
   reviewRoundFindings,
   reviewRequirements,
   decision as decide,
+  rulecheckPasses,
   run,
   scrubText,
   type CloseoutProgress,
@@ -102,6 +103,7 @@ export type Evaluation = {
 export type GateInput = {
   ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
+  rulecheckItemUrl?: string;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
@@ -190,6 +192,7 @@ function observe(progress: CloseoutProgress, running: RunningSteps): CloseoutPro
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       liveIdentity.set(progress, identity);
       return progress.begin(identity);
@@ -729,7 +732,7 @@ async function repairFeedback(
     }
   }
   const check = evaluation.rulecheck;
-  if (check?.mode === "enforce" && check.outcome === "findings") {
+  if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
     parts.push(
       ...check.findings.map(
         ({ path: file, line, column, ruleId, remediation }) =>
@@ -771,6 +774,7 @@ async function startParallelReviews(
       }),
     );
   } catch (caughtError3) {
+    if (isTransient(caughtError3)) throw caughtError3;
     journalCaught(caughtError3, "run.startParallelReviews.decide", input.taskId);
     return undefined;
   }
@@ -799,6 +803,7 @@ function withoutReviewPlan(
   reviews: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
+    previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
       if (step.kind === "review" && reviews.some((item) => item.id === step.id)) return;
@@ -1104,6 +1109,8 @@ function findingText(review: ReviewFindings): string | null {
 
 function rulecheckSummary(check: RulecheckEvaluation): string {
   const count = check.findings.length + (check.findingsOmitted ?? 0);
+  if (check.mode === "enforce" && check.baselineAllowed)
+    return `rulecheck: ${count} findings allowed by new baseline entries (high-risk approval before merge)`;
   const mode = check.mode === "shadow" ? "monitor" : "fail";
   const reason = check.outcome === "unjudged" ? ` — unjudged: ${check.reason ?? "no verdict"}` : "";
   return `rulecheck: ${count} findings (${mode})${reason}`;
@@ -1133,12 +1140,11 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
       items: decision.items.concat({
         id: "rulecheck",
         kind: "rulecheck",
-        state:
-          rulecheck.mode === "shadow" || rulecheck.outcome === "clean"
-            ? "passed"
-            : rulecheck.outcome === "findings"
-              ? "failed"
-              : "missing",
+        state: rulecheckPasses(rulecheck, rulecheck.mode)
+          ? "passed"
+          : rulecheck.outcome === "findings"
+            ? "failed"
+            : "missing",
         message: rulecheckSummary(rulecheck),
       }),
     },
@@ -1147,7 +1153,7 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
 
 function rejectedByRulecheck(input: EvaluateInput): Evaluation | undefined {
   const check = input.rulecheck;
-  if (check?.mode !== "enforce" || check.outcome === "clean") return undefined;
+  if (!check || rulecheckPasses(check, check.mode)) return undefined;
   const decision = check.outcome === "findings" ? "rejected" : "blocked";
   return recordRulecheck(
     input,
@@ -1182,12 +1188,16 @@ function finish(
 ): Evaluation {
   const exitCode = exitOf(decision.decision);
   if (decision.base !== requestedBase || decision.head !== requestedHead) {
-    return failure(
-      "blocked",
-      exitCode,
-      "decision commit ids do not match the candidate",
-      requestedHead,
-    );
+    const reason = decision.message ? ` (${scrub(decision.message)})` : "";
+    return {
+      ...failure(
+        "blocked",
+        exitCode,
+        `decision commit ids do not match the candidate: decision base ${decision.base || "none"} head ${decision.head || "none"}, asked base ${requestedBase} head ${requestedHead}${reason}`,
+        requestedHead,
+      ),
+      decision,
+    };
   }
   if (decision.items.some((item) => item.state === "exhausted")) {
     return { outcome: "exhausted", exitCode, decision, reviewFindings, head: requestedHead };
@@ -1360,6 +1370,8 @@ async function finalResult(
       evaluations,
       exitCode: evaluation?.exitCode ?? null,
       decision,
+      rulecheck: outcome === "accepted" ? evaluation?.rulecheck : undefined,
+      rulecheckItemUrl: input.rulecheckItemUrl,
     }),
   ];
   if (evaluation?.bypasses?.length) summaryParts.push(bypassSummary(evaluation.bypasses));

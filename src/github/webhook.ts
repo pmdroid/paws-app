@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
+
+const readBody = createBodyReader({ slots: 16, maxBufferedBytes: 64 * 1024 * 1024 });
 
 export type SignatureCheck =
   | { ok: true }
@@ -9,9 +11,15 @@ export type SignatureCheck =
       reason: "missing_signature" | "missing_secret" | "invalid_signature";
     };
 
+export type GitHubDelivery = { deliveryId: string; event: string; payload: string; body?: unknown };
+
 export type GitHubWebhook = {
-  accept: (delivery: { deliveryId: string; event: string; payload: string }) => Promise<unknown>;
+  accept: (delivery: GitHubDelivery) => Promise<unknown>;
 };
+
+export function deliveryBody(delivery: GitHubDelivery): unknown {
+  return delivery.body !== undefined ? delivery.body : JSON.parse(delivery.payload);
+}
 
 export function checkGitHubSignature(input: {
   signature: string | null;
@@ -28,10 +36,15 @@ export function checkGitHubSignature(input: {
     : { ok: false, reason: "invalid_signature" };
 }
 
+export function hasGitHubSignatureFormat(signature: string | null): signature is string {
+  return signature !== null && /^sha256=[a-f0-9]{64}$/.test(signature);
+}
+
 export async function handleGitHubWebhook(
   request: Request,
   secret: string | null | readonly string[],
   inbox?: GitHubWebhook,
+  refreshSecrets?: () => Promise<readonly string[]>,
 ): Promise<Response> {
   const secrets = (typeof secret === "string" ? [secret] : (secret ?? [])).filter(Boolean);
   const signature = request.headers.get("x-hub-signature-256");
@@ -41,26 +54,35 @@ export async function handleGitHubWebhook(
       { status: 401 },
     );
   }
-  if (!/^sha256=[a-f0-9]{64}$/.test(signature))
+  if (!hasGitHubSignatureFormat(signature))
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
-  const body = await readWebhookBody(request, 25 * 1024 * 1024);
+  const body = await readBody(request, 25 * 1024 * 1024);
   if (body instanceof Response) return body;
-  if (!secrets.some((key) => checkGitHubSignature({ signature, secret: key, body }).ok))
-    return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
+  const verifies = (key: string) => checkGitHubSignature({ signature, secret: key, body }).ok;
+  let verified = secrets.some(verifies);
+  if (!verified && refreshSecrets) {
+    try {
+      verified = (await refreshSecrets()).some(verifies);
+    } catch (error) {
+      journalCaught(error, "webhook.handleGitHubWebhook.refreshSecrets", null);
+    }
+  }
+  if (!verified) return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
   const deliveryId = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");
   if (!deliveryId || !event)
     return Response.json({ ok: false, reason: "missing_delivery" }, { status: 400 });
   const payload = Buffer.from(body).toString("utf8");
+  let parsed: unknown;
   try {
-    JSON.parse(payload);
+    parsed = JSON.parse(payload);
   } catch (caughtError1) {
     journalCaught(caughtError1, "webhook.handleGitHubWebhook.parse", null);
     return Response.json({ ok: false, reason: "invalid_payload" }, { status: 400 });
   }
   if (!inbox) return Response.json({ ok: false, reason: "inbox_unavailable" }, { status: 503 });
   try {
-    await inbox.accept({ deliveryId, event, payload });
+    await inbox.accept({ deliveryId, event, payload, body: parsed });
   } catch (caughtError2) {
     journalCaught(caughtError2, "webhook.handleGitHubWebhook.accept", null);
     return Response.json({ ok: false, reason: "inbox_unavailable" }, { status: 503 });

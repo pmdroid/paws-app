@@ -1,10 +1,11 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import {
   FakeClock,
   IDENTITY_REJECTION,

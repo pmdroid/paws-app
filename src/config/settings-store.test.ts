@@ -30,7 +30,6 @@ const WRITER_SECTIONS = [
   "agents.presets.fast.reviewer",
   "merge",
   "merge.projects.abc",
-  `merge.repositories.${PROJECT}`,
   "queue",
   "time_limits",
   `checkout.projects.${PROJECT}`,
@@ -136,7 +135,7 @@ test("memory settings seed loadSettings with no file on disk and keep a save", a
   const home = join(tmpdir(), `paws-memory-${crypto.randomUUID()}`);
   const settings = useMemorySettings(home, '[agents]\nimplementer = "codex"\n');
   cleanups.push(() => settings.release());
-  expect(loadSettings(home).agents.implementer).toBe("codex");
+  expect(loadSettings(home).agents.implementer).toBe("claude");
   await saveSettingsSection(home, "queue", { start_timeout_hours: 12 });
   expect(readSettingSections(home)).toEqual({
     agents: { implementer: "codex" },

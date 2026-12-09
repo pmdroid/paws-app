@@ -1,3 +1,5 @@
+import { createEvidenceStore } from "../../src/evidence";
+import { useFixtureSettings } from "../fixture-agent-defaults";
 import {
   createCloseoutGate,
   type CloseoutGate,
@@ -20,7 +22,13 @@ import {
   type Db,
   type Q,
 } from "../../src/db";
-import { ensureLayout, pawsPaths, useMemorySettings } from "../../src/config";
+import {
+  ensureLayout,
+  loadDeploymentDefaults,
+  pawsPaths,
+  useMemorySettings,
+  type EnvSource,
+} from "../../src/config";
 import { count as countRows, inArray, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { createFakeTracker, type AcceptedLinearEvent, type FakeTracker } from "../../src/linear";
@@ -292,6 +300,13 @@ function fixtureGitHub(input: {
           ).toString("base64"),
         },
       };
+    const range = /\/compare\/main\.\.\.([a-f0-9]{40})\?per_page=1$/.exec(path);
+    if (method === "GET" && range) {
+      const head = range[1]!;
+      const base = await git("-C", input.origin, "merge-base", "main", head);
+      const ahead = await git("-C", input.origin, "rev-list", "--count", `main..${head}`);
+      return { status: 200, body: { merge_base_commit: { sha: base }, ahead_by: Number(ahead) } };
+    }
     const compare = /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})/.exec(path);
     if (method === "GET" && compare) {
       const repositoryPath = input.origin;
@@ -512,6 +527,8 @@ export type ProofContext = {
   /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
   checkPolicyBlocks(): Promise<void>;
+  dispatch(): Promise<void>;
+  deliverGitHub(event: string, body: unknown): Promise<boolean>;
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -519,7 +536,7 @@ export type ProofContext = {
   heldWork(): Promise<{ activeRuns: number; reservations: number; runningJobs: number }>;
   ageCandidate(): Promise<boolean>;
   delegate(issue?: ProofIssue): Promise<void>;
-  answerInLinear(answer: string, issue?: ProofIssue): Promise<void>;
+  answerInLinear(answer: string, issue?: ProofIssue, actorId?: string): Promise<void>;
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
   restart(): Promise<void>;
   stopInLinear(): Promise<void>;
@@ -545,11 +562,15 @@ export type Proof = {
   noCommitsAhead?: boolean;
   /** `.agents/closeout.yaml` for this scenario, instead of the default. */
   policy?: string | null;
+  repositoryConfig?: null;
   /** Appended to the scenario's saved settings. */
   config?: string;
+  env?: EnvSource;
   publicUrl?: string;
   forbidRepos?: boolean;
+  restoreCandidateCommits?: boolean;
   files?: Record<string, string>;
+  evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
   reviewer?: CodexReviewer;
   clock?: Clock;
   linearSessionDetail?: OrchestratorOptions["linearSessionDetail"];
@@ -564,6 +585,9 @@ export type Proof = {
   repositoryProfile?: OrchestratorOptions["repositoryProfile"];
   itemRunners?: OrchestratorOptions["itemRunners"];
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
+  runnerSetup?: (
+    db: Db,
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
   conversations?: OrchestratorOptions["conversations"];
   linearProject?: { id: string; name: string };
   delegatePayload?: Record<string, unknown>;
@@ -592,7 +616,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  useMemorySettings(pawsRoot, `[agents]\nimplementer = "claude"\n${proof.config ?? ""}`);
+  if (proof.env) useMemorySettings(pawsRoot, proof.config, loadDeploymentDefaults(proof.env));
+  else useFixtureSettings(pawsRoot, proof.config ?? "");
   const repos = join(pawsRoot, "repos");
   const reposEvents: string[] = [];
   const reposWatch = proof.forbidRepos
@@ -606,6 +631,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   mkdirSync(join(seed, ".agents"), { recursive: true });
   if (proof.policy !== null)
     writeFileSync(join(seed, ".agents/closeout.yaml"), proof.policy ?? defaultPolicy);
+  if (proof.repositoryConfig !== null)
+    writeFileSync(join(seed, ".agents/paws.yaml"), "version: 1\n");
   for (const [file, content] of Object.entries(proof.files ?? {})) {
     mkdirSync(join(seed, file, ".."), { recursive: true });
     writeFileSync(join(seed, file), content);
@@ -659,7 +686,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     });
   let database = await open();
   let db = database.store;
-  if (proof.forbidRepos)
+  const mirrorsOff = proof.forbidRepos || proof.restoreCandidateCommits;
+  if (mirrorsOff)
     useGitReader(
       createGitHubGitReader({
         locate: async (path) => {
@@ -698,6 +726,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,
+      ...proof.runnerSetup?.(db),
       ...(proof.conversations
         ? { conversations: proof.conversations, linearComments: { appUserId: null } }
         : {}),
@@ -707,6 +736,16 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       pawsRoot,
       home: process.env.HOME,
       tracker: linear,
+      ...(proof.evidenceUploads && proof.publicUrl
+        ? {
+            files: proof.evidenceUploads,
+            evidence: {
+              publicUrl: proof.publicUrl,
+              root: join(pawsRoot, "evidence"),
+              store: createEvidenceStore({ store: db, root: join(pawsRoot, "evidence") }),
+            },
+          }
+        : {}),
       repositories: [
         { owner, repo, remoteUrl: bare },
         ...(proof.secondRepository
@@ -732,7 +771,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         return defaultGitExec()(args, options);
       },
       publicUrl: proof.publicUrl,
-      githubMirrors: proof.forbidRepos ? false : undefined,
+      githubMirrors: mirrorsOff ? false : undefined,
+      ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
       ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
@@ -832,6 +872,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
+    dispatch: () => orchestrator.reconcileExecution(),
+    deliverGitHub: deliver,
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {
@@ -882,13 +924,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         issue,
       );
     },
-    async answerInLinear(answer, issue = ACME) {
+    async answerInLinear(answer, issue = ACME, actorId = "acme-user") {
       act(`Answer the question in the ${issue.identifier} agent session: ${answer}`);
       await event(
         "prompted",
         {
           activityId: `proof-answer-${actions.length}`,
-          actorId: "acme-user",
+          actorId,
           body: answer,
         },
         issue,
@@ -967,7 +1009,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   } finally {
     await orchestrator.shutdown();
     await outbox.idle();
-    if (proof.forbidRepos) useGitReader(null);
+    if (mirrorsOff) useGitReader(null);
   }
   await Bun.sleep(50);
   reposWatch?.close();

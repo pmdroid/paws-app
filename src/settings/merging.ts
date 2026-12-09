@@ -1,9 +1,8 @@
+import { ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import {
   DEFAULT_COMMENT_WAIT,
-  DEFAULT_IGNORED_COMMENT_BOTS,
-  ignoredCommentMarkers,
   DEFAULT_CONFLICT_PRONE_AFTER,
   DEFAULT_CONFLICT_PRONE_DAYS,
   loadSettings,
@@ -12,17 +11,15 @@ import {
   MAX_MERGE_PARALLEL,
   MERGE_NO_PROJECT,
   parseCommentWait,
-  parseHighRiskPathSettings,
-  parseIgnoredCommentSettings,
   parseMergeLanes,
   parseMergePolicy,
-  parseParallelFileSettings,
   readMergeSettings,
+  loadDeploymentDefaults,
+  readSettingsDefaults,
   storedMerge,
   writeMergePolicy,
   type CommentWait,
   type CommentWaitInput,
-  type IgnoredComments,
   type MergeChoice,
   type MergeLaneSplit,
   type MergeNoProject,
@@ -38,6 +35,7 @@ import {
   type Db,
   type SessionDoneSettings,
 } from "../db";
+import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
@@ -61,15 +59,9 @@ export type MergeSettingsOptions = {
    * a dashboard link a person can open, so a Paws without an https public URL keeps it off.
    */
   riskGate?: { on: boolean; reason?: string };
-  /** Repositories Paws can access, `owner/repo`, listed under High-risk paths. */
-  repos?: string[];
-  /**
-   * The repository's `.paws/high-risk-paths` on the last fetched `origin/main` of its local
-   * mirror, without a network call. Null when Paws has no local copy yet.
-   */
-  highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
   /** The files with at least `conflicts` merge-queue conflicts in the last `days` days, shown read-only. */
   hotFiles?: (rule: { conflicts: number; days: number }) => Promise<HotFileView[]>;
+  readRepositoryConfig?: RepositoryConfigReader;
   /** Current overlap holds: `held` waits for `holder` to merge because both change `files`. */
   overlapHolds?: () => Promise<OverlapHoldView[]>;
 };
@@ -87,25 +79,7 @@ export type HotFileView = {
   held?: boolean;
 };
 
-/** `paths` is null when the commit has no `.paws/high-risk-paths`. */
-export type HighRiskFile = { commit: string; paths: string[] | null };
-
-/**
- * One repository under Settings › Merging › High-risk paths: the globs Paws settings give it and,
- * read-only, the globs its own file adds.
- */
-export type HighRiskRepositoryView = {
-  repository: string;
-  paths: string[];
-  file:
-    | { state: "present"; commit: string; paths: string[] }
-    | { state: "missing"; commit: string }
-    | { state: "unavailable"; reason: string };
-};
-
-type IgnoredCommentsView = IgnoredComments & { repository: string };
-
-export const MERGE_SETTINGS_PATH = "/api/settings/merging";
+const MERGE_SETTINGS_PATH = "/api/settings/merging";
 
 const ORDER_NAMES: Record<MergeChoice["order"], string> = {
   queue: "Merge queue",
@@ -144,7 +118,8 @@ export async function handleMergeSettingsRequest(
     }
     return json({
       default: policy.default,
-      ...repositorySettingsView(policy),
+      ...ciFixSettingsView(policy.ciFixAttempts),
+      projects: projectLanesView(policy),
       ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
@@ -154,16 +129,9 @@ export async function handleMergeSettingsRequest(
       conflictProneAfter: policy.conflictProneAfter,
       conflictProneDays: policy.conflictProneDays,
       commentWait: policy.commentWait,
-      highRiskPaths: highRiskPathsView(policy),
       ...(options.riskGate ? { riskGate: options.riskGate } : {}),
-      highRiskRepositories: await highRiskRepositoriesView(
-        pathsByRepository(highRiskPathsView(policy)),
-        options,
-      ),
-      ignoredComments: ignoredCommentsView(policy, options),
       ...(options.githubQueues ? await githubQueueView(options.githubQueues) : {}),
       ...(options.upToDateRules ? await upToDateRuleView(options.upToDateRules) : {}),
-      parallelFiles: parallelFilesView(policy),
       ...(options.hotFiles
         ? await hotFileView(
             () =>
@@ -172,7 +140,7 @@ export async function handleMergeSettingsRequest(
                 days: policy.conflictProneDays,
               }),
             options.overlapHolds,
-            parallelFilesView(policy),
+            options.readRepositoryConfig,
           )
         : {}),
     });
@@ -190,13 +158,9 @@ export async function handleMergeSettingsRequest(
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
   let policy: MergePolicy;
-  // Optional, so a page that does not show High-risk paths or the comment wait keeps them.
-  let highRiskPaths: Record<string, string[]> | undefined;
   let commentWait: CommentWaitInput | undefined;
   let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
-  let ignoredComments: Record<string, IgnoredComments> | undefined;
-  let parallelFiles: Record<string, string[]> | undefined;
   let lanes: MergeLaneSplit[] | undefined;
   let noProject: MergeNoProject | undefined;
   let parallel: number | undefined;
@@ -206,11 +170,6 @@ export async function handleMergeSettingsRequest(
     if (isRecord(body) && ("sessionDone" in body || "sessionQuietMinutes" in body)) {
       const { sessionDone, sessionQuietMinutes, ...rest } = body;
       session = { sessionDone, sessionQuietMinutes };
-      body = rest;
-    }
-    if (isRecord(body) && "parallelFiles" in body) {
-      const { parallelFiles: files, ...rest } = body;
-      parallelFiles = parseParallelFileSettings(files);
       body = rest;
     }
     if (isRecord(body) && "parallel" in body) {
@@ -248,28 +207,6 @@ export async function handleMergeSettingsRequest(
       noProject = choice as MergeNoProject;
       body = rest;
     }
-    if (isRecord(body) && "ignoredComments" in body) {
-      const { ignoredComments: lists, ...rest } = body;
-      try {
-        ignoredComments = parseIgnoredCommentSettings(lists);
-      } catch (error) {
-        journalCaught(error, "merging.handleMergeSettingsRequest.parseIgnoredComments", null);
-        const field = (error as { field?: unknown }).field;
-        return json(
-          {
-            error: error instanceof Error ? error.message : "Invalid ignored PR comments",
-            ...(typeof field === "string" ? { field } : {}),
-          },
-          400,
-        );
-      }
-      body = rest;
-    }
-    if (isRecord(body) && "highRiskPaths" in body) {
-      const { highRiskPaths: paths, ...rest } = body;
-      highRiskPaths = parseHighRiskPathSettings(paths);
-      body = rest;
-    }
     if (isRecord(body) && "commentWait" in body) {
       const { commentWait: wait, ...rest } = body;
       commentWait = parseCommentWait(wait);
@@ -285,6 +222,10 @@ export async function handleMergeSettingsRequest(
       const { overlapHold: enabled, ...rest } = body;
       if (typeof enabled !== "boolean") throw new Error("overlapHold must be a boolean");
       overlapHold = enabled;
+      body = rest;
+    }
+    if (isRecord(body)) {
+      const { ciFixAttempts: _ciFixAttempts, source: _source, ...rest } = body;
       body = rest;
     }
     policy = parseMergePolicy(body);
@@ -353,10 +294,7 @@ export async function handleMergeSettingsRequest(
         ...(parallel === undefined ? {} : { parallel }),
         ...conflictProne,
       },
-      highRiskPaths,
       commentWait,
-      ignoredComments,
-      parallelFiles,
     );
   } catch (caughtError6) {
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
@@ -444,35 +382,19 @@ export async function handleMergeSettingsRequest(
       "settings.merging",
       `Review check wait: ${waitBefore.reviewWaitMaxSeconds}s at most → ${waitAfter.reviewWaitMaxSeconds}s at most`,
     );
-  const saved =
-    highRiskPaths ??
-    Object.fromEntries(highRiskPathsView(before).map((entry) => [entry.repository, entry.paths]));
-  for (const change of highRiskPathChanges(before, saved))
-    await options.audit?.("settings.merging", change);
   let after: MergeSettings | null = null;
   try {
     after = readMergeSettings(loadSettings(options.home));
   } catch (caughtError) {
     journalCaught(caughtError, "merging.handleMergeSettingsRequest.readSaved", null);
   }
-  const ignoredAfter = after ? ignoredCommentsView(after, options) : [];
-  const parallelAfter = parallelFilesView(after);
-  const listed = (entries: typeof parallelAfter) =>
-    entries.map((entry) => `${entry.repository} ${entry.paths.join(", ")}`).join("; ") || "none";
-  if (parallelFiles !== undefined && listed(parallelFilesView(before)) !== listed(parallelAfter))
-    await options.audit?.(
-      "settings.merging",
-      `Conflict-prone files not held: ${listed(parallelFilesView(before))} → ${listed(parallelAfter)}`,
-    );
-  if (ignoredComments !== undefined)
-    for (const change of ignoredCommentChanges(
-      before ? ignoredCommentsView(before, options) : [],
-      ignoredAfter,
-    ))
-      await options.audit?.("settings.merging", change);
   return json({
     default: policy.default,
-    ...repositorySettingsView(after),
+    ...ciFixSettingsView(
+      after?.ciFixAttempts ??
+        (readSettingsDefaults(options.home) ?? loadDeploymentDefaults()).ciFixAttempts,
+    ),
+    projects: projectLanesView(after),
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
@@ -483,150 +405,7 @@ export async function handleMergeSettingsRequest(
       after?.conflictProneAfter ?? conflictProne.conflictProneAfter ?? afterBefore,
     conflictProneDays: after?.conflictProneDays ?? conflictProne.conflictProneDays ?? daysBefore,
     commentWait: waitAfter,
-    highRiskPaths: Object.entries(saved)
-      .filter(([, paths]) => paths.length > 0)
-      .map(([repository, paths]) => ({ repository, paths })),
-    highRiskRepositories: await highRiskRepositoriesView(saved, options),
-    ignoredComments: ignoredAfter,
-    parallelFiles: parallelAfter,
   });
-}
-
-function parallelFilesView(
-  settings: MergeSettings | null,
-): { repository: string; paths: string[] }[] {
-  return Object.entries(settings?.repositories ?? {})
-    .filter(([, value]) => value.parallelFiles?.length)
-    .map(([repository, value]) => ({ repository, paths: value.parallelFiles! }));
-}
-
-function pathsByRepository(
-  entries: readonly { repository: string; paths: string[] }[],
-): Record<string, string[]> {
-  return Object.fromEntries(entries.map((entry) => [entry.repository, entry.paths]));
-}
-
-/**
- * Every repository Paws can access and every repository with settings globs, each with its
- * `.paws/high-risk-paths` read from the local mirror.
- */
-async function highRiskRepositoriesView(
-  settings: Record<string, string[]>,
-  options: MergeSettingsOptions,
-): Promise<HighRiskRepositoryView[]> {
-  const paths = new Map(
-    Object.entries(settings).map(([repository, globs]) => [repository.toLowerCase(), globs]),
-  );
-  return Promise.all(
-    repositoryNames(Object.keys(settings), options).map(async (repository) => ({
-      repository,
-      paths: paths.get(repository.toLowerCase()) ?? [],
-      file: await highRiskFileView(repository, options.highRiskFile),
-    })),
-  );
-}
-
-function repositoryNames(withSettings: readonly string[], options: MergeSettingsOptions): string[] {
-  const names = new Map<string, string>();
-  for (const repository of [...withSettings, ...(options.repos ?? [])])
-    if (!names.has(repository.toLowerCase())) names.set(repository.toLowerCase(), repository);
-  return [...names.values()].sort((left, right) => left.localeCompare(right));
-}
-
-function ignoredCommentsView(
-  settings: MergeSettings,
-  options: MergeSettingsOptions,
-): IgnoredCommentsView[] {
-  const configured = new Map(
-    Object.entries(settings.repositories).map(([name, value]) => [name.toLowerCase(), value]),
-  );
-  const withLists = Object.entries(settings.repositories)
-    .filter(([, value]) => value.ignoreCommentBots || value.ignoreCommentMarkers)
-    .map(([name]) => name);
-  return repositoryNames(withLists, options).map((repository) => ({
-    repository,
-    ignoreCommentBots: configured.get(repository.toLowerCase())?.ignoreCommentBots ?? [
-      ...DEFAULT_IGNORED_COMMENT_BOTS,
-    ],
-    ignoreCommentMarkers: ignoredCommentMarkers(settings, repository),
-  }));
-}
-
-function ignoredCommentChanges(
-  before: readonly IgnoredCommentsView[],
-  after: readonly IgnoredCommentsView[],
-): string[] {
-  const old = new Map(before.map((entry) => [entry.repository.toLowerCase(), entry]));
-  const changes: string[] = [];
-  for (const entry of after) {
-    const previous = old.get(entry.repository.toLowerCase());
-    for (const [key, title] of [
-      ["ignoreCommentBots", "Ignored comment bots"],
-      ["ignoreCommentMarkers", "Ignored comment markers"],
-    ] as const) {
-      const from = previous?.[key] ?? [];
-      if (from.join("\n") === entry[key].join("\n")) continue;
-      changes.push(
-        `${title} for ${entry.repository}: ${from.join(", ") || "none"} → ${entry[key].join(", ") || "none"}`,
-      );
-    }
-  }
-  return changes;
-}
-
-async function highRiskFileView(
-  repository: string,
-  read: MergeSettingsOptions["highRiskFile"],
-): Promise<HighRiskRepositoryView["file"]> {
-  if (!read) return { state: "unavailable", reason: "Paws does not read repository files here." };
-  try {
-    const file = await read(repository);
-    if (file === null)
-      return {
-        state: "unavailable",
-        reason: "Paws has no copy of this repository yet. It reads the file once it clones it.",
-      };
-    return file.paths === null
-      ? { state: "missing", commit: file.commit }
-      : { state: "present", commit: file.commit, paths: file.paths };
-  } catch (caughtError) {
-    journalCaught(caughtError, "merging.highRiskFileView.read", null);
-    return { state: "unavailable", reason: "Paws could not read .paws/high-risk-paths." };
-  }
-}
-
-/** Settings › Merging › High-risk paths: each repository with globs. */
-function highRiskPathsView(
-  settings: MergeSettings | null,
-): { repository: string; paths: string[] }[] {
-  return Object.entries(settings?.repositories ?? {})
-    .filter(([, value]) => value.highRiskPaths?.length)
-    .map(([repository, value]) => ({ repository, paths: value.highRiskPaths! }));
-}
-
-/** One line per repository whose high-risk paths changed, for the audit history. */
-function highRiskPathChanges(
-  before: MergeSettings | null,
-  after: Record<string, string[]>,
-): string[] {
-  const old = new Map(
-    highRiskPathsView(before).map((entry) => [entry.repository.toLowerCase(), entry]),
-  );
-  const changes: string[] = [];
-  const seen = new Set<string>();
-  for (const [repository, paths] of Object.entries(after)) {
-    const key = repository.toLowerCase();
-    seen.add(key);
-    const previous = old.get(key)?.paths ?? [];
-    if (previous.join("\n") === paths.join("\n")) continue;
-    changes.push(
-      `High-risk paths for ${repository}: ${previous.join(", ") || "none"} → ${paths.join(", ") || "none"}`,
-    );
-  }
-  for (const [key, entry] of old)
-    if (!seen.has(key))
-      changes.push(`High-risk paths for ${entry.repository}: ${entry.paths.join(", ")} → none`);
-  return changes;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -660,7 +439,7 @@ async function upToDateRuleView(
 async function hotFileView(
   read: () => Promise<HotFileView[]>,
   readHolds: (() => Promise<OverlapHoldView[]>) | undefined,
-  parallel: readonly { repository: string; paths: string[] }[],
+  readRepositoryConfig: RepositoryConfigReader | undefined,
 ): Promise<{ hotFiles?: HotFileView[] }> {
   let files: HotFileView[];
   try {
@@ -669,11 +448,20 @@ async function hotFileView(
     journalCaught(caughtError, "merging.hotFileView.read", null);
     return {};
   }
-  const listed = new Set(files.map((file) => `${file.repository.toLowerCase()}\0${file.path}`));
-  for (const entry of parallel)
-    for (const path of entry.paths)
-      if (!listed.has(`${entry.repository.toLowerCase()}\0${path}`))
-        files.push({ repository: entry.repository, path, conflicts: 0, items: [] });
+  const repositories = new Map(
+    files.map(({ repository }) => [repository.toLowerCase(), repository]),
+  );
+  const exemptions = new Map(
+    await Promise.all(
+      [...repositories].map(async ([key, repository]) => {
+        const file = await readRepositoryConfig?.(repository).catch((error: unknown) => {
+          journalCaught(error, "merging.hotFileView.readRepositoryConfig", null);
+          return undefined;
+        });
+        return [key, resolveRepositoryMergeSettings(file).parallelFiles] as const;
+      }),
+    ),
+  );
   const holds = await (readHolds?.() ?? Promise.resolve([])).catch((caughtError) => {
     journalCaught(caughtError, "merging.hotFileView.readHolds", null);
     return [];
@@ -682,11 +470,7 @@ async function hotFileView(
     hotFiles: files.map((source) => {
       const file = {
         ...source,
-        held: !parallel.some(
-          (entry) =>
-            entry.repository.toLowerCase() === source.repository.toLowerCase() &&
-            entry.paths.includes(source.path),
-        ),
+        held: !exemptions.get(source.repository.toLowerCase())?.includes(source.path),
       };
       const named = holds
         .filter(
@@ -720,22 +504,8 @@ export function mergeChanges(
   return changes;
 }
 
-function repositorySettingsView(settings: MergeSettings | null) {
-  return {
-    repositories: Object.fromEntries(
-      Object.entries(settings?.repositories ?? {}).map(([name, value]) => [
-        name,
-        {
-          packages: value.packages,
-          ...(value.reviewApps === undefined ? {} : { reviewApps: value.reviewApps }),
-          ...(value.suggestedFindings === undefined
-            ? {}
-            : { suggestedFindings: value.suggestedFindings !== "off" }),
-        },
-      ]),
-    ),
-    projects: Object.fromEntries(
-      Object.entries(settings?.projectLanes ?? {}).map(([id, lane]) => [id, { lane }]),
-    ),
-  };
+function projectLanesView(settings: MergeSettings | null) {
+  return Object.fromEntries(
+    Object.entries(settings?.projectLanes ?? {}).map(([id, lane]) => [id, { lane }]),
+  );
 }

@@ -3,7 +3,7 @@ import type { MetricsRecorder } from "../metrics";
 
 const ROUTES = `
 /dashboard /dashboard/:page /dashboard/runs/:id/transcript /dashboard/assets/:file / /status
-/status/:page /evidence/:id /api/overview /api/issues /api/issues/:id
+/status/:page /evidence/:id /api/overview /api/setup /api/issues /api/issues/:id
 /api/issues/:id/attempts/:attempt/checks/:check/log /api/questions /api/questions/:id
 /api/merge-queue /api/evidence /api/evidence/:id/metadata /api/evidence/:id /api/evidence/*
 /api/notebooks /api/notebooks/:kind/:id /api/notebooks/:kind/:id/edits
@@ -16,7 +16,6 @@ const ROUTES = `
 /api/settings/linear-session
 /api/settings/model-prices /api/settings/runner-prices /api/settings/cost-export /api/settings/cost-export/check /api/settings/cost-export/run /api/settings/cost-export/runs /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary
-/api/settings/repository-descriptions /api/settings/repository-vm /api/settings/repository-rules
 /api/settings/runner-packages /api/settings/issue-vm/members
 /api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
 /api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client

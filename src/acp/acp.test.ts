@@ -10,7 +10,7 @@ import { executeItem } from "./executor";
 import { probeAgentProfile } from "./probe";
 import { checkOwnLogin, runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
-import { useMemorySettings } from "../config";
+import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import { setJournalSink } from "../journal";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
@@ -296,10 +296,9 @@ test.each([
   expect(trace.askTeam).toEqual({ ok: true, text: "yes" });
   expect(trace.tools).toEqual([
     "ask_team",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.mcpServers[0]?.name).toBe("paws");
   expect(trace.methods).not.toContain("authenticate");
@@ -466,10 +465,9 @@ test("publish_artifact publishes a snapshot through MCP without an ask_team hook
   const trace = await readResult(files.resultPath);
   expect(trace.tools).toEqual([
     "publish_artifact",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.artifact).toEqual({
     ok: true,
@@ -630,10 +628,9 @@ test("update_plan replaces the working checklist through the host tool", async (
   const trace = await readResult(files.resultPath);
   expect(trace.tools).toEqual([
     "update_plan",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.plan).toEqual({ ok: true, text: "Plan updated." });
   expect(plans).toEqual([
@@ -709,10 +706,9 @@ test("post_update posts once and answers a second call within a minute with the 
   const trace = await readResult(files.resultPath);
   expect(trace.tools).toEqual([
     "post_update",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.updates).toEqual([
     { ok: true, text: "Posted." },
@@ -756,10 +752,9 @@ test("reply posts the trimmed text through its hook and refuses empty text", asy
   const trace = await readResult(files.resultPath);
   expect(trace.tools).toEqual([
     "reply",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.updates).toEqual([
     { ok: true, text: "Posted in the Linear conversation." },
@@ -812,10 +807,9 @@ test("ask_team and publish_artifact share one MCP server", async () => {
   expect(trace.tools).toEqual([
     "ask_team",
     "publish_artifact",
+
     "list_checks",
-    "get_closeout",
     "run_check",
-    "run_closeout",
   ]);
   expect(trace.askTeam?.text).toBe("yes");
   expect(trace.artifact?.ok).toBe(true);
@@ -921,10 +915,7 @@ test("a read-only run starts the tool bridge for the tools Paws defined", async 
   ).toEqual([{ name: "linear_issue", description: "Read an issue.", inputSchema: {} }]);
 });
 
-test.each([
-  ["list_checks", "run_check"],
-  ["get_closeout", "run_closeout"],
-] as const)("%s lists the pending check and %s runs it", async (list, run) => {
+test("list_checks lists the pending check, run_check runs it, and old names are unknown", async () => {
   const layout = await layoutRepo();
   await mkdir(join(layout.worktree, ".agents"), { recursive: true });
   await writeFile(
@@ -942,9 +933,11 @@ test.each([
   );
   const files = await writeScript(layout.root, {
     steps: [
-      { type: list },
-      { type: run, id: "check", model: "unused" },
-      { type: list },
+      { type: "list_checks" },
+      { type: "run_check", id: "check", model: "unused" },
+      { type: "list_checks" },
+      { type: "host_tool", name: "get_closeout", arguments: {} },
+      { type: "host_tool", name: "run_closeout", arguments: { id: "check" } },
       { type: "end" },
     ],
   });
@@ -963,12 +956,10 @@ test.each([
     updatePlan: { update: async () => undefined },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual([
-    "update_plan",
-    "list_checks",
-    "get_closeout",
-    "run_check",
-    "run_closeout",
+  expect(trace.tools).toEqual(["update_plan", "list_checks", "run_check"]);
+  expect(trace.hostTools).toEqual([
+    { name: "get_closeout", ok: false, error: "unknown tool get_closeout" },
+    { name: "run_closeout", ok: false, error: "unknown tool run_closeout" },
   ]);
   const first = JSON.parse(trace.closeouts?.[0] ?? "{}") as { pending?: string[] };
   const second = JSON.parse(trace.closeouts?.[2] ?? "{}") as {
@@ -1035,7 +1026,7 @@ test("list_checks lists a failed review's blocking findings under it", async () 
   expect(review?.findings?.[0]).toContain("the handler reads the user before the check");
 });
 
-test("a read-only session offers both listing names and neither execution name", async () => {
+test("a read-only session offers list_checks without run_check", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, {
     steps: [{ type: "list_checks" }, { type: "end" }],
@@ -1056,7 +1047,7 @@ test("a read-only session offers both listing names and neither execution name",
     askTeam: { ask: async () => ({ answer: "yes" }) },
   });
   const trace = await readResult(files.resultPath);
-  expect(trace.tools).toEqual(["ask_team", "list_checks", "get_closeout"]);
+  expect(trace.tools).toEqual(["ask_team", "list_checks"]);
 });
 
 test("run_check refuses a command the terminal guard denies", async () => {
@@ -2537,8 +2528,8 @@ for (const agent of ["claude", "codex", "grok"] as const) {
     const stop: FakeStep =
       agent === "grok" ? { type: "closeout_stop" } : { type: "closeout_stop", scriptPath };
     const steps: FakeStep[] = [];
+    const tool = "list_checks";
     for (let attempt = 0; attempt < 3; attempt++) {
-      const tool = attempt % 2 === 0 ? "list_checks" : "get_closeout";
       steps.push(
         stop,
         {
@@ -2869,7 +2860,11 @@ test("a read-only session does not install a closeout stop hook", async () => {
 });
 
 function writeGrokConfig(pawsRoot: string): void {
-  useMemorySettings(pawsRoot, `[agents]\nimplementer = "grok"\n`);
+  useMemorySettings(
+    pawsRoot,
+    undefined,
+    loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" }),
+  );
 }
 
 async function writeScript(
@@ -3088,7 +3083,13 @@ test("turn-end Closeout marks agent state as closeout and evaluates unprobed rul
       'specVersion: "0.1"',
       "items:",
       '  - { id: check, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }',
-      "rules:",
+    ].join("\n"),
+  );
+  await writeFile(
+    join(layout.worktree, ".agents", "paws.yaml"),
+    [
+      "version: 1",
+      "probes:",
       "  - { id: ok-rule, summary: Rule passes, probe: .agents/probes/ok.ts, failOn: P1 }",
       "",
     ].join("\n"),

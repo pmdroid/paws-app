@@ -47,17 +47,18 @@ export function parseHealthAlerts(input: unknown): HealthAlert[] {
   });
 }
 
-export async function readHealthAlerts(): Promise<HealthAlert[]> {
+export async function readHealthAlerts(): Promise<HealthAlert[] | null> {
   try {
     const response = await fetch(ALERTS_API_PATH, {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
-    if (!response.ok) return [];
-    return parseHealthAlerts(await response.json());
+    if (!response.ok) return null;
+    const body: unknown = await response.json();
+    return Array.isArray(body) ? parseHealthAlerts(body) : null;
   } catch (caught) {
     journalCaught(caught, "healthAlerts.read", null);
-    return [];
+    return null;
   }
 }
 

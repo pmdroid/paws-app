@@ -5,7 +5,7 @@ import { runnerCheckout } from "../helpers";
 import stop from "./closeout-rulecheck-stop";
 import type { Proof } from "./harness";
 
-const shadow = "version: 1\nrules: { mode: shadow }\n";
+const shadow = "version: 1\nrulecheck: { mode: shadow }\n";
 
 async function runner(input: RunAgentOptions): Promise<RunAgentResult> {
   if (!input.checksCommand) {
@@ -38,7 +38,7 @@ export default {
   summary:
     "Agent turns and Closeout enforce Rulecheck from main even when the candidate requests shadow mode.",
   files: {
-    ".agents/paws.yaml": "version: 1\nrules: { mode: enforce }\n",
+    ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
     ".rulecheck/rules/test.rule.ts": "export {};\n",
   },
   remoteExecution: (db) => ({

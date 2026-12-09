@@ -3,10 +3,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
+  claimNextJob,
   finishCloseoutProgress,
   markCloseoutAccepted,
   completeMergedItem,
   enqueueJob,
+  getJob,
   getConfirmedRemoteMerge,
   getWorkItem,
   listJobs,
@@ -23,6 +25,7 @@ import {
   type MergeHarnessPg,
 } from "./advance-harness";
 import { REBASE_CONFLICT_INSTRUCTION, REBASE_CONFLICT_THOUGHT } from "./orders";
+import { parkMerge } from "./wait";
 import { tempStore } from "../../test/pglite";
 
 let harness: MergeHarnessPg | undefined;
@@ -123,6 +126,92 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
     h.state.ci = () => undefined;
     expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
     expect(h.verified).toEqual([]);
+  });
+
+  test("parking refreshes the CI snapshot and removes it on rebase and review", async () => {
+    const h = await start({ settings: { mainMoved: "ci" } });
+    const itemId = "ENG-1";
+    const item = await h.addItem(itemId);
+    const startedAt = "2026-12-08T17:00:00Z";
+    const completedAt = "2026-12-08T17:02:00Z";
+    const url = "https://ci.example/checks";
+    const required = ["build", "graphql", "lint", "test-1", "test-2", "types"];
+    h.state.required = required;
+    const green = (name: string) => ({ name, conclusion: "SUCCESS", startedAt, completedAt });
+    h.state.ci = () => [
+      { name: "audit", status: "QUEUED", detailsUrl: url },
+      green("types"),
+      { name: "test-2", status: "IN_PROGRESS", startedAt },
+      green("lint"),
+      green("graphql"),
+      { name: "test-1", status: "IN_PROGRESS", startedAt },
+      green("build"),
+    ];
+    const jobId = await enqueueJob(h.db, {
+      queue: JOB_KIND.merge,
+      payload: { itemId, head: item.accepted, summary: "Closeout accepted." },
+      now: h.clock.now(),
+    });
+    const pass = async (reason: "ci" | "review" = "ci") => {
+      const job = (await claimNextJob(h.db, { now: h.clock.now(), queues: [JOB_KIND.merge] }))!;
+      expect(job.id).toBe(jobId);
+      const step = await h.pass(itemId, job.payload as Record<string, unknown>);
+      expect(step).toMatchObject({ kind: "wait", reason });
+      if (step.kind !== "wait") throw new Error(`Expected a wait, got ${step.kind}`);
+      expect(await parkMerge(h.db, job, h.clock.now(), step)).toBe("parked");
+      const parked = (await getJob(h.db, jobId))!;
+      h.clock.advance(parked.runAt - h.clock.now());
+      return parked.payload;
+    };
+    const snapshot = [...required, "audit"].map((name) => {
+      const state = name === "audit" ? "queued" : name.startsWith("test-") ? "running" : "passed";
+      return {
+        name,
+        state,
+        required: name !== "audit",
+        url: name === "audit" ? url : null,
+        startedAt: name === "audit" ? null : startedAt,
+        completedAt: state === "passed" ? completedAt : null,
+      };
+    });
+    expect(await pass()).toMatchObject({ ciWaitHead: item.accepted, ciWaitChecks: snapshot });
+    const firstRead = h.state.ci;
+    h.state.ci = (head) =>
+      firstRead(head)?.map((check) => (check?.name === "test-1" ? green("test-1") : check));
+    snapshot[3] = { ...snapshot[3]!, state: "passed", completedAt };
+    expect(await pass()).toMatchObject({ ciWaitChecks: snapshot });
+
+    await h.moveMain("side.txt", "side\n");
+    const rebased = await pass();
+    const head = await h.remoteHead(itemId);
+    expect(head).not.toBe(item.accepted);
+    expect(rebased).toMatchObject({ ciWaitHead: head });
+    expect(rebased).not.toHaveProperty("ciWaitChecks");
+
+    const optional = Array.from({ length: 60 }, (_, i) => `extra-${String(i).padStart(2, "0")}`);
+    h.state.required = ["test-2"];
+    h.state.ci = () => [
+      ...optional.toReversed().map(green),
+      { name: "test-2", status: "QUEUED", startedAt },
+    ];
+    expect(await pass()).toMatchObject({
+      ciWaitHead: head,
+      ciWaitChecks: [
+        { name: "test-2", state: "queued", required: true },
+        ...optional.slice(0, 59).map((name) => ({ name, state: "passed", required: false })),
+      ],
+    });
+    await recordPullReview(h.db, {
+      reviewId: 41,
+      itemId,
+      state: "changes_requested",
+      pullNumber: item.pull,
+      head,
+      reviewer: "rev",
+      body: "Please rename it.",
+      receivedAt: h.clock.now(),
+    });
+    expect(await pass("review")).not.toHaveProperty("ciWaitChecks");
   });
 
   test("main moved: the lane rebases, pushes and sends the new head to Closeout without merging", async () => {

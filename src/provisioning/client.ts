@@ -170,9 +170,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
   return {
     id: "exe-dev",
 
-    async createVm(name, size) {
+    async createVm(name, size, request) {
       const vm = assertVmName("createVm", name);
-      const command = newVmCommand(vm, size);
+      const command = newVmCommand(vm, size, request?.image);
       try {
         const { status, text } = await call(
           "createVm",
@@ -302,7 +302,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         "application/x-ndjson",
         ms,
       );
-      return parseExec(vm, status, contentType, text);
+      return parseExec(vm, status, contentType, text, options.readToken);
     },
   };
 }
@@ -578,12 +578,34 @@ function isLabel(value: unknown): value is string | null {
   return value === null || (typeof value === "string" && LABEL.test(value));
 }
 
-function parseExec(
+async function parseExec(
   vm: string,
   status: number,
   contentType: string | null,
   text: string,
-): ExeDevExecResult {
+  readToken: ExeDevTokenReader,
+): Promise<ExeDevExecResult> {
+  const body = parseJson(text, false);
+  if (
+    isRecord(body) &&
+    typeof body["error"] === "string" &&
+    !("stdout" in body || "stderr" in body || "exit_code" in body)
+  ) {
+    const error = body["error"];
+    const token = await quietToken(readToken);
+    const code = body["code"];
+    const label =
+      typeof code === "string" && KEY.test(code) && (!token?.trim() || !code.includes(token.trim()))
+        ? `, ${code}`
+        : "";
+    throw new ProvisioningError(
+      "execVm",
+      codeFor(status, error),
+      `exe.dev refused execVm on ${vm} (HTTP ${status}${label}): ${exeDevSaid(error, token)}`,
+      status,
+      error,
+    );
+  }
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let exitCode: number | null = null;
@@ -624,8 +646,9 @@ function parseExec(
       throw new ProvisioningError(
         "execVm",
         codeFor(status, value),
-        `exe.dev execVm on ${vm} ended without an exit status.`,
+        `exe.dev execVm on ${vm} ended without an exit status: ${exeDevSaid(value, await quietToken(readToken))}`,
         status,
+        value,
       );
     } else {
       throw unexpected(`${at} has the unknown key ${keyList(keys)}.`);
@@ -714,11 +737,11 @@ function invalid(operation: ProvisioningOperation, vm: string, status: number): 
   );
 }
 
-function parseJson(text: string): unknown {
+function parseJson(text: string, reportFailure = true): unknown {
   try {
     return JSON.parse(text);
   } catch (caughtError5) {
-    journalCaught(caughtError5, "client.parseJson.parse", null);
+    if (reportFailure) journalCaught(caughtError5, "client.parseJson.parse", null);
     return undefined;
   }
 }

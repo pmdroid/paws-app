@@ -1,8 +1,10 @@
+import { useFixtureSettings } from "../fixture-agent-defaults";
+import { writeAgentSettings } from "../fixture-agent-defaults";
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { systemClock, WORK_ITEM_STATES } from "../../src/core";
-import { useMemorySettings, writeAgentSettings, type AgentSettings } from "../../src/config";
+import { type AgentSettings } from "../../src/config";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -97,7 +99,7 @@ async function scenario(
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  useMemorySettings(pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
+  useFixtureSettings(pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
   if (settings) await writeAgentSettings(pawsRoot, settings);
   await git("init", "--bare", "-b", "main", bare);
   await git("clone", bare, seed);
@@ -414,7 +416,14 @@ async function scenario(
 }
 
 try {
-  const fresh = await startPaws({ PAWS_HOME: process.env.PAWS_HOME, PAWS_PORT: "0" });
+  const fresh = await startPaws({
+    PAWS_HOME: process.env.PAWS_HOME,
+    PAWS_PORT: "0",
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
+    PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
+    PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
+    PAWS_DEFAULT_CI_FIX_ATTEMPTS: "4",
+  });
   try {
     const origin = `http://127.0.0.1:${fresh.server.port}`;
     const rootResponse = await fetch(origin);
@@ -427,7 +436,7 @@ try {
     const page = await fetch(`${origin}/dashboard`);
     const pageText = await page.text();
     const agentSettingsResponse = await fetch(`${origin}/api/settings/agents`);
-    const agentSettings: unknown = await agentSettingsResponse.json();
+    const { defaults, merge } = (await agentSettingsResponse.json()) as Record<string, unknown>;
     const webhook = await fetch(`${origin}/webhooks/linear`, { method: "POST", body: "{}" });
     save("fresh.json", {
       rootStatus: rootResponse.status,
@@ -447,16 +456,26 @@ try {
     );
     observe("documented root URL opens the dashboard", rootResponse.ok, rootResponse.status);
     observe(
-      "fresh instance exposes local agent settings with vendor defaults",
+      "fresh instance exposes the environment defaults through agent settings",
       agentSettingsResponse.ok &&
-        JSON.stringify(agentSettings) ===
-          JSON.stringify({
-            defaults: {
-              implementer: { agent: "claude", model: null },
-              reviewer: { agent: "codex", model: null },
-            },
-          }),
-      agentSettings,
+        Bun.deepEquals(defaults, {
+          implementer: {
+            agent: "claude",
+            model: "opus",
+            effort: "medium",
+            source: { variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
+          },
+          reviewer: {
+            agent: "codex",
+            model: null,
+            source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" },
+          },
+        }) &&
+        Bun.deepEquals(merge, {
+          ciFixAttempts: 4,
+          source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+        }),
+      { defaults, merge },
     );
   } finally {
     await fresh.stop();

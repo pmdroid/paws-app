@@ -1,4 +1,5 @@
 import { journalCaught } from "../journal";
+import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
@@ -18,6 +19,8 @@ import {
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
+  releaseTestPermitSteps,
+  type Steps,
   type Q,
   type Db,
 } from "../db";
@@ -53,12 +56,18 @@ const QUESTION_TYPES: readonly string[] = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
+  "test_permit",
   "remember",
   "recall",
   "tool",
 ];
 
-export function createRunnerResults(options: { store: Db; work: RunnerWork; now?: () => number }) {
+export function createRunnerResults(options: {
+  store: Db;
+  work: RunnerWork;
+  now?: () => number;
+  incrementUsage?: MetricsRecorder["incrementCounter"];
+}) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
   function* currentSteps(q: Q, runId: string, generation: number, commandId?: string) {
@@ -146,6 +155,7 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
           payload,
           receivedAt: at,
         });
+        if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
         if (command.type !== "checks") {
           if (result.agentLimits) {
             yield* recordRunnerAgentUsageSteps(q, {
@@ -155,7 +165,7 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
               observedAt: at,
             });
           }
-          yield* recordAgentUsageSteps(q, {
+          yield* recordAgentUsageSteps(q, options.incrementUsage ?? incrementCounter, {
             runId: input.runId,
             generation: input.generation,
             commandId: command.id,
@@ -205,12 +215,17 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
       });
     },
     async answer(
-      input: { runId: string; generation: number; sequence: number; answer: string },
+      input: {
+        runId: string;
+        generation: number;
+        sequence: number;
+        answer: string | ((q: Q) => Steps<string>);
+      },
       db = store,
     ) {
       integer.parse(input.generation);
       integer.parse(input.sequence);
-      const answer = z.string().min(1).max(65536).parse(input.answer);
+
       await db.transaction(function* (q) {
         yield* currentSteps(q, input.runId, input.generation);
         const question = yield* storedRunnerEventSteps(q, input, input.sequence);
@@ -219,9 +234,15 @@ export function createRunnerResults(options: { store: Db; work: RunnerWork; now?
           throw new Error("Runner question is unavailable.");
         const existing = yield* storedRunnerAnswerSteps(q, input, input.sequence);
         if (existing !== null) {
-          if (existing !== answer) throw new Error("Runner answer is immutable.");
+          if (typeof input.answer === "string" && existing !== input.answer)
+            throw new Error("Runner answer is immutable.");
           return;
         }
+        const answer = z
+          .string()
+          .min(1)
+          .max(65536)
+          .parse(typeof input.answer === "string" ? input.answer : yield* input.answer(q));
         yield* insertRunnerQuestionAnswerSteps(
           q,
           {

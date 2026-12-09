@@ -65,7 +65,6 @@ test("except requires paths on every scoped policy entry", () => {
     "items:\n  - id: preview\n    kind: preview\n    gate: beforePR\n    approval: human",
     "items:\n  - id: review\n    kind: review\n    gate: beforePR\n    skill: .agents/skills/review/SKILL.md\n    independence: { differentSession: true, differentModel: false }\n    failOn: P1",
     'setup:\n  - id: install\n    exec: ["true"]\n    timeoutSeconds: 30',
-    "rules:\n  - id: rule\n    probe: .agents/probe.ts\n    summary: Check rule\n    failOn: P1",
   ];
   for (const entry of entries) {
     const document = `specVersion: "0.1"\n${entry}\n    except: ["**/*.test.ts"]\n`;

@@ -19,6 +19,7 @@ import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 export const BOAT_PREPARE_COMMAND = [
+  "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
   "sudo chown root:root /opt",
   "sudo systemctl --global mask wireplumber.service pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket",
   "{ sudo pkill -x wireplumber; sudo pkill -x pipewire-pulse; sudo pkill -x pipewire; true; }",
@@ -187,7 +188,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       await bootstrap.stageToken(input.name, await input.mintToken());
       await bootstrap.joinTailnet(input.name);
       const enrolled = await bootstrap.enroll(input.name);
-      await bootstrap.startRunner(input.name);
+      await bootstrap.startRunner(input.name, "issue-vm");
       return { name: input.name, id: created.id, ...enrolled };
     },
 

@@ -22,6 +22,7 @@ import type { AgentCloseoutEvent } from "../src/db";
 import { reusableRulecheck, withRulecheck } from "../src/loop/incomplete-report";
 import { turnPasses } from "../src/loop/turn-passes";
 import * as probes from "../src/closeout-spec/run/probe";
+import { runRulecheck } from "../src/closeout-spec/run/rulecheck";
 import { ulid } from "../src/core";
 import { RunnerJobSchema } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -83,13 +84,14 @@ exit ${exit}
     chmodSync(join(dir, "rulecheck"), 0o755);
     return dir;
   };
-  const report = async (options: { mise?: string[]; system?: string }) => {
+  const report = async (options: { mise?: string[]; system?: string; bundled?: string }) => {
     const gitDir = dirname(Bun.which("git")!);
     const session = createCloseoutSession(repo, {
       policy: async () => workspacePolicyFiles(repo),
       builtinRulecheck: true,
       runtimeBinPaths: options.mise,
       basePath: [options.system ?? join(root, "none"), gitDir, "/bin"].join(delimiter),
+      ...(options.bundled ? { rulecheckFallbackPath: options.bundled } : {}),
     });
     return JSON.parse(await session.runRemaining("shadow"));
   };
@@ -120,14 +122,16 @@ function agentSession(
     policy: async () => ({ ...workspacePolicyFiles(repo), rulecheckMode }),
     probeChecks: true,
     basePath: [system, dirname(Bun.which("git")!), "/bin", join(root, "none")].join(delimiter),
-    onProgress: (progress) =>
+    onProgress: (progress) => {
+      if (progress.type === "output") return;
       events.push({
         runId: "run",
         itemId: "item",
         sequence: events.length,
         at: Date.now(),
         progress,
-      }),
+      });
+    },
   });
   const listed = async () =>
     (JSON.parse(await session.report()).required as { id: string }[]).map(({ id }) => id);
@@ -140,6 +144,42 @@ function commitChange(git: (...args: string[]) => string, repo: string) {
   git("commit", "-m", "change");
   return [git("rev-parse", "origin/main"), git("rev-parse", "HEAD")] as const;
 }
+
+test("Rulecheck skips the base before spawning and runs once the head changes", async () => {
+  const { root, repo, git, bin } = setup("base-rule");
+  const base = git("rev-parse", "HEAD");
+  const system = bin("system", "0.2.1", 1, FINDINGS);
+  const marker = join(root, "spawned");
+  const executable = join(system, "rulecheck");
+  const script = readFileSync(executable, "utf8").replace(
+    "#!/bin/sh\n",
+    `#!/bin/sh\ntouch "${marker}"\n`,
+  );
+  writeFileSync(executable, script);
+  const basePath = [system, dirname(Bun.which("git")!), "/bin"].join(delimiter);
+  expect(await runRulecheck({ repo, head: base, base, env: { PATH: basePath } })).toBeUndefined();
+  expect(existsSync(marker)).toBe(false);
+
+  const checks = createCloseoutSession(repo, {
+    policy: async () => workspacePolicyFiles(repo),
+    builtinRulecheck: true,
+    basePath,
+  });
+  expect(JSON.parse(await checks.report()).rulecheck).toBeUndefined();
+  const finished = JSON.parse(await checks.runRemaining("enforce"));
+  expect(finished.rulecheck).toBeUndefined();
+  expect(finished.pending).toEqual([]);
+  expect(finished.blocked).toBeNull();
+
+  const agent = agentSession(repo, system, root);
+  expect(await agent.listed()).not.toContain("rulecheck");
+  expect(await agent.session.run("rulecheck")).toBe("Head is the base; nothing to check");
+  expect(existsSync(marker)).toBe(false);
+  commitChange(git, repo);
+  expect(await agent.listed()).toContain("rulecheck");
+  expect(JSON.parse(await checks.report()).rulecheck?.outcome).toBe("findings");
+  expect(existsSync(marker)).toBe(true);
+});
 
 test.each([
   { mode: "enforce", exit: 0, outcome: "clean" },
@@ -185,21 +225,74 @@ test.each([
   else expect(order()).toEqual([expect.stringContaining("rulecheck base-rule check")]);
 });
 
+test.each([
+  { baseline: '{"allowed":2}', remaining: [], exit: 0, mode: "enforce", runs: 2 },
+  {
+    baseline: '{"allowed":1}',
+    remaining: JSON.parse(FINDINGS).findings.slice(1),
+    exit: 1,
+    mode: "enforce",
+    runs: 2,
+  },
+  { baseline: "{", remaining: [], exit: 0, mode: "enforce", runs: 1 },
+  { baseline: "{}", remaining: [], exit: 2, mode: "enforce", runs: 2 },
+  { baseline: '{"allowed":2}', remaining: [], exit: 0, mode: "shadow", runs: 1 },
+] as const)("Rulecheck in $mode mode with head baseline $baseline", async (scenario) => {
+  const { root, repo, git, bin, order } = setup("base-rule");
+  const baseline = ".rulecheck/baseline.json";
+  writeFileSync(join(repo, baseline), '{"allowed":0}');
+  git("add", baseline);
+  git("commit", "-m", "Main baseline");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(repo, baseline), scenario.baseline);
+  writeFileSync(join(repo, ".rulecheck/rules/rule"), "head-rule");
+  const [base, head] = commitChange(git, repo);
+  const system = bin("system", "0.2.1", 1, FINDINGS);
+  const executable = join(system, "rulecheck");
+  writeFileSync(
+    executable,
+    readFileSync(executable, "utf8").replace(
+      `echo '${FINDINGS}'`,
+      `[ "$(cat "$7")" = '${scenario.baseline}' ] && {
+  echo '${JSON.stringify({ findings: scenario.remaining })}'
+  exit ${scenario.exit}
+}
+echo '${FINDINGS}'`,
+    ),
+  );
+  const { session, events } = agentSession(repo, system, root, scenario.mode);
+  const answer = await session.run("rulecheck");
+  const allowed = scenario.mode === "enforce" && scenario.exit === 0 && scenario.runs === 2;
+  expect(answer).toStartWith(
+    allowed || scenario.mode === "shadow" ? "rulecheck passed." : "rulecheck failed (exit 1).",
+  );
+  expect(answer).toContain("src/a.ts:3:1 R: Use waitFor.");
+  expect(order()).toHaveLength(scenario.runs);
+  expect(order().every((line) => line.startsWith("rulecheck base-rule check"))).toBe(true);
+  expect(order()[0]).toEndWith("--baseline .rulecheck/baseline.json");
+  const pass = await trustedRulecheckPass(repo, turnPasses(events), base, head);
+  expect(pass && reusableRulecheck(pass.stdout, scenario.mode)).toEqual(
+    allowed || scenario.mode === "shadow"
+      ? expect.objectContaining({ outcome: "findings", findings: JSON.parse(FINDINGS).findings })
+      : undefined,
+  );
+});
+
 test.each(["command", "probe"] as const)("policy %s named rulecheck", async (kind) => {
   const { root, repo, git, bin, order } = setup("base-rule");
   const path = join(repo, ".agents", "closeout.yaml");
   const policy = readFileSync(path, "utf8").replace("echo test", "echo policy");
   mkdirSync(join(repo, ".agents", "probes"));
   writeFileSync(join(repo, ".agents", "probes", "rule.ts"), "");
-  writeFileSync(
-    path,
-    kind === "command"
-      ? policy.replace("id: test", "id: rulecheck")
-      : policy +
-          `rules:
+  writeFileSync(path, kind === "command" ? policy.replace("id: test", "id: rulecheck") : policy);
+  if (kind === "probe")
+    writeFileSync(
+      join(repo, ".agents", "paws.yaml"),
+      `version: 1
+probes:
   - { id: rulecheck, summary: Probe, probe: .agents/probes/rule.ts, exec: [${JSON.stringify(process.execPath)}], failOn: P1, onFail: approve }
 `,
-  );
+    );
   git("add", "-A");
   git("commit", "-m", "trusted policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -267,7 +360,8 @@ test("exit 1 gives the parsed findings; the base's rules and baseline are used",
 });
 
 test("exit 2 is unjudged with the stderr tail", async () => {
-  const { bin, report } = setup("base-rule");
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
   const system = bin("system", "0.2.1", 2);
   const path = join(system, "rulecheck");
   const script = readFileSync(path, "utf8");
@@ -289,26 +383,40 @@ test("exit 2 is unjudged with the stderr tail", async () => {
 });
 
 test("the checkout's mise bin path comes before the system PATH", async () => {
-  const { bin, report } = setup("base-rule");
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
   const system = bin("system", "0.1.0");
   expect((await report({ system })).rulecheck.version).toBe("0.1.0");
   const mise = bin("mise", "0.2.1");
   expect((await report({ system, mise: [mise] })).rulecheck.version).toBe("0.2.1");
 });
 
+test("the runner's bundled Rulecheck runs when the checkout pins none", async () => {
+  const { git, repo, bin, report } = setup("base-rule");
+  commitChange(git, repo);
+  const bundled = bin("bundled", "0.2.2");
+  expect((await report({ bundled })).rulecheck.version).toBe("0.2.2");
+  const mise = bin("mise", "0.2.1");
+  expect((await report({ bundled, mise: [mise] })).rulecheck.version).toBe("0.2.1");
+});
+
 test("no Rulecheck anywhere says it isn't installed", async () => {
-  const { report } = setup("base-rule");
+  const { git, repo, report } = setup("base-rule");
+  commitChange(git, repo);
   const result = await report({});
   expect(result.rulecheck.outcome).toBe("unjudged");
-  expect(result.rulecheck.reason).toBe("Rulecheck isn't installed; pin it in mise.toml");
+  expect(result.rulecheck.reason).toBe(
+    "Rulecheck isn't installed on this runner; update the runner or pin it in mise.toml",
+  );
   expect(result.rulecheck.version).toBeNull();
 });
 
 test("the final report includes Rulecheck even without a policy", async () => {
-  const { bin, report, git } = setup("base-rule");
+  const { bin, report, git, repo } = setup("base-rule");
   git("rm", ".agents/closeout.yaml");
   git("commit", "-m", "remove policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
+  commitChange(git, repo);
   const result = await report({ system: bin("system", "0.2.1") });
   expect(result.required).toEqual([]);
   expect(result.rulecheck.outcome).toBe("clean");
@@ -341,8 +449,8 @@ test('a runner work turn with closeoutChecks "full" keeps the Stop hook and tool
     JSON.stringify({
       model: "fixture-model",
       steps: [
-        { type: "get_closeout" },
-        { type: "run_closeout", id: "test" },
+        { type: "list_checks" },
+        { type: "run_check", id: "test" },
         stop,
         stop,
         { type: "end" },

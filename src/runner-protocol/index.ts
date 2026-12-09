@@ -76,6 +76,10 @@ export {
 } from "./github-read";
 
 export {
+  CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  RunnerTestPermitEventSchema,
+  RunnerTestPermitAnswerSchema,
+  testLaneWaitReason,
   RECALL_LIMITS,
   REMEMBER_LIMITS,
   RunnerEventSchema,
@@ -194,11 +198,7 @@ export {
   type RunnerInstalledAgent,
 } from "./agents";
 
-export {
-  MINIMUM_RUNNER_VERSION,
-  REVIEW_COMMAND_OAUTH_RUNNER_VERSION,
-  type RunnerVersion,
-} from "./versions";
+export { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
 export {
   CONTROL_PLANE_PROTOCOL_LEVEL,
   takeRejectedFields,
@@ -239,6 +239,12 @@ export {
   claudeTokenHealth,
   RunnerAgentCredentialReceiptSchema,
   RunnerAgentCredentialUploadSchema,
+  RunnerCredentialRefreshRequestSchema,
+  RunnerCredentialRefreshReturnSchema,
+  RunnerCredentialRefreshReplySchema,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
+  rotatingRunnerCredential,
   agentCredentialContext,
   agentCredentialReturnContext,
   agentCredentialDigest,

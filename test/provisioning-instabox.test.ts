@@ -226,7 +226,11 @@ describe("InstaBox client", () => {
   });
   test("create from a snapshot sends snapshotId instead of the template", async () => {
     const { box, sent } = client(() => json(202, { machineId: ID }));
-    await box.createVm("ada-paws", { cpu: 4, memoryGb: 8 }, { key: "row-2", from: "snap_abc-1" });
+    await box.createVm(
+      "ada-paws",
+      { cpu: 4, memoryGb: 8, diskGb: 40 },
+      { key: "row-2", from: "snap_abc-1" },
+    );
     expect(sent[0]!.body).toEqual({
       name: "ada-paws",
       snapshotId: "snap_abc-1",
@@ -234,6 +238,7 @@ describe("InstaBox client", () => {
       maxRunMinutes: -1,
       vcpus: 4,
       memMiB: 8192,
+      persistentDiskGiB: 40,
     });
   });
 

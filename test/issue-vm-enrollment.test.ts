@@ -14,7 +14,11 @@ import {
   type Db,
 } from "../src/db";
 import { issueVmPlacementSteps, markIssueVmAwakeSteps, recordIssueVmSteps } from "../src/issue-vm";
-import { bindingReadinessSteps, createRunnerPlacement } from "../src/runner-placement";
+import {
+  bindingReadinessSteps,
+  createRunnerPlacement,
+  type PlacementRefusal,
+} from "../src/runner-placement";
 import {
   MINIMUM_RUNNER_VERSION,
   RUNNER_ACCOUNT_PROTOCOL,
@@ -154,7 +158,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
   );
   expect(waitingOffline).toEqual({ wait: "Waiting for its issue VM runner to come online" });
 
-  // Once the VM runner heartbeats and reports memory-only account protocol, placement selects it.
+  const liveBindings = [{ bindingId: bindings[0]!.id, agent: "claude" as const }];
   await db.transaction(function* (q) {
     yield* noteRunnerSeenSteps(q, runnerId, NOW + 4);
     yield* recordRunnerHostStatusSteps(
@@ -167,7 +171,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     yield* recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
-      { protocol: RUNNER_ACCOUNT_PROTOCOL, bindings: [] },
+      { protocol: RUNNER_ACCOUNT_PROTOCOL, bindings: liveBindings },
       NOW + 4,
     );
   });
@@ -191,21 +195,29 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       bindingReadinessSteps(q, { bindingId: bindings[0]!.id, now: NOW + 5, runnerCapacity: false }),
     ),
   ).toEqual({ ready: false, reason: "sign-ins-on-disk", until: null });
+  const refusals: PlacementRefusal[] = [];
   expect(
     await placement.candidates({
       itemId: "PAS-1",
       profile: { agent: "claude", model: "opus" },
       role: "implementer",
       purpose: "work",
+      onRejected: (refusal) => refusals.push(refusal),
     }),
   ).toEqual([]);
+  expect(refusals.find((refusal) => refusal.runnerId === runnerId)).toEqual({
+    runnerId,
+    code: "other",
+    detail: "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs",
+    eligibilityReason: "sign-ins-on-disk",
+  });
 
   // With memory-only account protocol reported, placement selects the issue VM runner with Claude bound.
   await db.transaction((q) =>
     recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
-      { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: [] },
+      { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: liveBindings },
       NOW + 6,
     ),
   );

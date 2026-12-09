@@ -10,7 +10,25 @@ export type GitBlob = {
   size?: number;
 };
 
-export type GitFailure = { ok: false; stderr: string };
+export type PolicyReadError = {
+  kind?: "not_found" | "invalid" | "unavailable";
+  retryAfterMs?: number;
+};
+
+export type GitFailure = { ok: false; stderr: string } & PolicyReadError;
+
+export class PolicyReadUnavailable extends Error {
+  override readonly name = "PolicyFetchError";
+
+  constructor(
+    message: string,
+    readonly retryAfterMs?: number,
+    readonly path = ".agents/closeout.yaml",
+    readonly cached = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Git reads the loader is allowed to perform. The loader does not invoke git
@@ -19,6 +37,8 @@ export type GitFailure = { ok: false; stderr: string };
  * `fetchOriginMain` is the fetch of `refs/heads/main` from `origin`.
  * `lsRemoteOriginMain` is the second answer from `git ls-remote origin refs/heads/main`.
  */
+export type CommitLookup = { sha: string } | { sha: null; outcome: string; repository?: string };
+
 export type GitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | GitFailure>;
   lsRemoteOriginMain(repo: string): Promise<{ ok: true; stdout: string } | GitFailure>;
@@ -28,13 +48,19 @@ export type GitReader = {
     prefix: string,
   ): Promise<{ ok: true; blobs: GitBlob[] } | GitFailure>;
   readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | GitFailure>;
-  fill?(repo: string): Promise<boolean>;
+  fill?(repo: string): Promise<boolean | GitFailure>;
   mainCommit?(repo: string): string | undefined;
+  resolveCommit?(repo: string, rev: string): Promise<CommitLookup>;
   changedPaths?(
     repo: string,
     base: string,
     head: string,
   ): Promise<{ ok: true; paths: string[] } | GitFailure | null>;
+  compare?(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<{ ok: true; status: string } | GitFailure>;
   mergeView?(
     repo: string,
     main: string,

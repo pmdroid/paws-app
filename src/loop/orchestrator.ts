@@ -1,7 +1,15 @@
-import { capacityWaitReadySteps } from "../runner-placement";
+import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
+import { issueVmAllowanceSteps } from "../issue-vm";
+import {
+  capacityWaitReadySteps,
+  itemOwnerScopeSteps,
+  type RunnerPlacement,
+} from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
+  readDelegatedIntakeSteps,
+  hotFilesSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
   getTaskLinearReadSteps,
@@ -68,7 +76,7 @@ import {
   markLinearActivitiesListedSteps,
   pausedStoppedSessionItemSteps,
   recentRepositoryNamesSteps,
-  recordAgentCloseoutSteps,
+  recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
   jobStatusByKey,
   restart,
@@ -81,7 +89,7 @@ import {
 } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
-import { nudgeJobRunAtSteps, parkLeasedJobSteps } from "../db";
+import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
 import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
@@ -101,9 +109,9 @@ import {
   runOwnerSteps,
   workItemStatesSteps,
 } from "../db";
-import { dashboardUrl } from "../dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
-import { pullRequestReadyResponse } from "./pull-request-response";
+import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
 import { readTurnSummary, transcriptOffset } from "./turn-summary";
 import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
 import {
@@ -147,6 +155,9 @@ import {
   type RestartHandoff,
   activateLinearItemSteps,
   answeredItemQuestionSteps,
+  itemQuestionStatusSteps,
+  missingModelOptions,
+  runnerRejectionsLine,
   lastSuccessfulImplementationSteps,
   workspaceAgentRunnersSteps,
   latestModelCatalogSteps,
@@ -205,6 +216,9 @@ import {
   runAgent,
   createWorktree,
   ensureBareMirror,
+  ensureCandidateCommits,
+  mergeBaseOf,
+  type MergeBase,
   ensureCandidateRef,
   removeCandidateRef,
   restoreCandidateRef,
@@ -216,15 +230,11 @@ import {
 import {
   DEFAULT_COMMENT_WAIT,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
-  highRiskPaths,
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
   mergeLaneKey,
-  parallelFiles,
   readMergeSettings,
-  repositoryPackages,
-  reviewApps,
   readQueueSettings,
   readAgentSettings,
   resolveAgentProfiles,
@@ -232,7 +242,6 @@ import {
   type AgentSettings,
   isImplementer,
   resolveBriefTemplate,
-  suggestedFindingsMode,
   type AgentLabelProblem,
   type AgentProfile,
   type AgentProfiles,
@@ -241,8 +250,9 @@ import {
 } from "../config";
 import {
   readMirrorRepositoryConfig,
+  REPOSITORY_CONFIG_PATH,
+  resolveRepositoryMergeSettings,
   resolveRepositorySettings,
-  type RepositoryAgentLimits,
   type RepositoryConfig,
   type RepositoryConfigReader,
 } from "../repository-config";
@@ -255,6 +265,7 @@ import {
   awaitsVisualReview,
   createCloseoutGate,
   formatStoredPullRequestCloseout,
+  formatRulecheckFindings,
   PolicyFetchError,
   bypassable,
   readReviewRounds,
@@ -263,7 +274,7 @@ import {
   snapshotRetryBaseline,
   storedReviewFindings,
   loggedSessionCloseout,
-  readSessionCloseout,
+  readTaskSessionCloseout,
   sessionCloseoutPath,
   sessionCloseoutResult,
   writeSessionCloseout,
@@ -285,10 +296,12 @@ import {
   fixChangedPaths,
   samePatch,
   reviewRequirements,
+  PolicyReadUnavailable,
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
   RULECHECK_REUSED,
+  rulecheckPasses,
   type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
@@ -307,6 +320,7 @@ import {
   type TurnPass,
   broadTestCheck,
   candidatePolicyDigests,
+  diskMirrorMain,
   readMainPolicy,
   ciMappings,
   ciPattern,
@@ -356,6 +370,7 @@ import {
   queueLine,
   systemClock,
   parseLinearCommand,
+  errorSummary,
   isHostDiskFull,
   isTransient,
   isTransientGitError,
@@ -373,9 +388,11 @@ import {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  RunnerModelUnavailable,
   StaleQuestionOwner,
   ReviewerModelConflict,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   SavedWorkRewritten,
   type RunnerRepositoryRefusal,
@@ -392,6 +409,7 @@ import {
   syncSteps,
   applyLinearCommand,
   getLinearSessionAccessSteps,
+  linearOutboxRetryAfterSteps,
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
@@ -426,6 +444,7 @@ import {
   getLinearTurnGenerationSteps,
   getTaskModeGenerationSteps,
   hasLiveJobSteps,
+  hasOpenAgentCloseoutSteps,
   itemContinuedSteps,
   latestRestartEventSteps,
   listAgentCloseoutSteps,
@@ -479,12 +498,14 @@ import {
   type OutboxRow,
   type PullFeedbackWait,
   type ReviewCheckWait,
+  delegationWorkspaceIdSteps,
   type WorkItemRecord,
   type RunnerCapacityWaitState,
   PULL_REVIEW_CHECK_MAX_WAIT_MS,
   type CloseoutFaults,
   releaseReviewerFaultHoldsSteps,
   enqueueRunnerSetupCheckSteps,
+  type RunnerSetupHold,
   holdForRunnerSetupSteps as storeRunnerSetupHoldSteps,
   markRunnerSetupNotifiedSteps,
   runnerAgentName,
@@ -496,6 +517,10 @@ import {
   cancelItemPendingJobsSteps,
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
+  ownerHasSignedInAgentAccountSteps,
+  hasLiveIssueVm,
+  latestItemIssueVmSteps,
+  workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
   listItemIdsSteps,
@@ -504,7 +529,6 @@ import {
   afterCommit,
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
-  repositoryRuleModesSteps,
   acceptLinearStopSteps,
   advanceLinearSessionGenerationSteps,
   applyLinearCommandSteps,
@@ -559,6 +583,7 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  trackReadinessReads,
   candidateCiResult,
   type CiRerunTarget,
   CI_TEST_SHARDS,
@@ -644,6 +669,7 @@ import type {
 } from "../linear";
 import {
   FIRST_ACTIVITY_BODY,
+  sessionCreatedAt,
   LinearIntakePendingError,
   LinearIntakeRefusedError,
   LinearRateLimitError,
@@ -708,6 +734,7 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
+import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
   askAboutSlowCi,
@@ -720,7 +747,12 @@ import {
   waitForGitHubRateLimit,
   waitForRunnerSlot,
 } from "./merge-jobs";
-import { handlePullComments } from "./pull-comments";
+import {
+  handlePullComments,
+  preparePullCommentSync,
+  repositoryCommentFilter,
+  type PullCommentFilter,
+} from "./pull-comments";
 import { pullRequestScreenshots } from "./pull-screenshots";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -747,6 +779,7 @@ import {
   isPawsComment,
   postReviewReplies,
   withoutPawsComments,
+  withoutUntrustedComments,
 } from "./review-replies";
 import {
   deliverGitHubOutbox,
@@ -821,6 +854,7 @@ import {
   rewrittenSummary,
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
+import { saveMirrorPolicySummary } from "./closeout-policy-summary";
 import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
 import {
   candidateGrowth,
@@ -829,7 +863,11 @@ import {
   narrowBackHandoff,
   type CandidateSize,
 } from "./narrow-back";
-import { createDbCloseoutProgress, publishingCloseoutProgress } from "./closeout-progress";
+import {
+  createDbCloseoutProgress,
+  publishingCloseoutProgress,
+  sessionTestRetries,
+} from "./closeout-progress";
 import { itemPathId, taskBranchKey, worktreeBranch, worktreeStartRef } from "./sources";
 import {
   createAcpCodexReviewer,
@@ -853,6 +891,7 @@ import {
 } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
 import { recordLinearSessionEventSteps, sessionTaskKey } from "./linear-routing";
+import { stoppedBeforeAcknowledgementSteps } from "./linear-administration";
 import {
   createEvidenceArtifactPublisher,
   enqueueEvidenceCard,
@@ -861,11 +900,12 @@ import {
   createLinearArtifactPublisher,
   publishedEvidence,
   publishedEvidenceSteps,
+  pullRequestEvidenceIdsSteps,
   type EvidenceSink,
 } from "./artifacts";
 import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
-import { classifyTask } from "./task-classifier";
+import { classifyTask, helperProfile } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { PLAN_PROMPT, parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
@@ -887,7 +927,11 @@ import {
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
-import { policyBlockedRepositories, retryPolicyBlocks } from "./policy-block";
+import {
+  POLICY_BLOCK_CHECK_MS,
+  policyBlockedRepositories,
+  retryPolicyBlocks,
+} from "./policy-block";
 import { classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
 import {
   askRiskApproval,
@@ -905,6 +949,8 @@ import {
   KEEP_WAITING,
   MOVE_TO_ANOTHER_RUNNER,
   REVIEWER_MODEL_REASON,
+  missingModelReason,
+  applyModelAnswersSteps,
   reviewerModelAlternatives,
   type ReviewerRunner,
   waitForRunner,
@@ -1021,6 +1067,7 @@ export type OrchestratorOptions = {
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
   appLogin?: (repository: string) => string | null;
+  commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy | undefined>;
   pullRequestMember?: (item: WorkItemRecord) => Promise<PullRequestMember | null>;
@@ -1036,8 +1083,13 @@ export type OrchestratorOptions = {
       sessionId: string,
       purpose: "classify" | "select_repository",
       onLaneWait?: (waiting: boolean) => Promise<void>,
+      itemId?: string,
+      runnerId?: string,
     ): typeof runAgent;
-    agentForItem(itemId: string): (options: RunAgentOptions) => Promise<RunAgentResult>;
+    agentForItem(
+      itemId: string,
+      onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,
+    ): (options: RunAgentOptions) => Promise<RunAgentResult>;
     /**
      * Whether the runners the item ran on report all of its commands gone since `since`, so a
      * conversation blocked on their cleanup can continue. SQLite only.
@@ -1060,7 +1112,12 @@ export type OrchestratorOptions = {
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.
    */
-  ownerHasRunner?: (q: Q, itemId: string, agent: string, now: number) => Steps<boolean | null>;
+  ownerHasRunner?: (
+    q: Q,
+    itemId: string,
+    agent: string,
+    now: number,
+  ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig?: RepositoryConfigReader;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
@@ -1069,29 +1126,36 @@ export type OrchestratorOptions = {
     role: ProfileRole,
     profile: AgentProfile,
     repository?: RepositoryBinding,
-    limits?: RepositoryAgentLimits,
     allowed?: AgentSettings["allowed"],
   ) => Steps<AgentProfile | string>;
   modelCatalogs?: (q: Q, itemId: string) => Steps<readonly ProfileModelCatalog[] | null>;
   itemRunners?: (
     q: Q,
     itemId: string,
-    profile: { agent: string; model?: string | null },
+    profile: { agent: string; model?: string | null; role?: ProfileRole },
     now: number,
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdicts | null>;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
+  intakePlacement?: Pick<RunnerPlacement, "previewSteps">;
+  issueVmProvidersAvailable?: () => boolean;
   issueVm?: (
     q: Q,
     itemId: string,
     now: number,
-    options?: { create?: boolean },
+    options?: { create?: boolean; repository?: RepositoryBinding | null; probeAgent?: string },
   ) => Steps<IssueVmPlacement | null>;
   /**
    * Why the item's owner has no runner they may use for this agent, for the runner-setup hold
    * and its thought. Null when a runner is usable or only offline. SQLite only.
    */
   runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
+  ownRunnerFree?: (
+    q: Q,
+    itemId: string,
+    profile: { agent: string; model?: string | null },
+    now: number,
+  ) => Steps<boolean>;
   repositoryRefusals?: (
     itemId: string,
     now: number,
@@ -1286,8 +1350,7 @@ export class Orchestrator {
       home: options.home,
       launch: (input) => this.launchAgent(input),
       agentForSession: options.remoteExecution
-        ? (sessionId, onLaneWait) =>
-            options.remoteExecution!.agentForSession(sessionId, "classify", onLaneWait)
+        ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
     });
@@ -1381,11 +1444,23 @@ export class Orchestrator {
     if (event.action === "prompted" && (await this.commentAlreadyHandedOff(event))) return;
     if (!enriched) await this.taskAccess()?.assertOpenIssue(event);
     let turnEventKey = event.dedupeKey;
+    const prompt =
+      event.action === "prompted" && event.sessionId && event.body?.trim()
+        ? { sessionId: event.sessionId, body: event.body.trim() }
+        : null;
+    const openQuestion = prompt
+      ? await this.store.run((q) => findOpenQuestionSteps(q, prompt.sessionId))
+      : null;
     if (
       event.action === "prompted" &&
       event.sessionId &&
       event.body !== null &&
-      (!(await this.store.run((q) => findOpenQuestionSteps(q, event.sessionId!))) ||
+      openQuestion?.kind !== "link" &&
+      !(
+        prompt &&
+        (await this.store.run((q) => closedLinearChoiceSteps(q, prompt.sessionId, prompt.body)))
+      ) &&
+      (!openQuestion ||
         (await this.store.run((q) => this.hasPublishedPullRequestSteps(q, event.sessionId!))) ||
         (await this.sessionPaused(event.sessionId)))
     ) {
@@ -1719,7 +1794,21 @@ export class Orchestrator {
         }
         const turn = await this.recordTurn(event);
         if (turn?.state !== "pending") return;
-        event = { ...event, dedupeKey: turn.eventKey, body: turn.body, payload: turn.payload };
+        event = {
+          ...event,
+          dedupeKey: turn.eventKey,
+          body: turn.body,
+          payload: turn.payload,
+          actorId: turn.actorId,
+        };
+        if (
+          await answerLinearLinkAsk(this.store, event, question, this.now(), (input) =>
+            this.decideLinkAsk(input),
+          )
+        ) {
+          await this.flush();
+          return;
+        }
       }
       if (!question && event.sessionId) {
         await this.resumeLinearSession(event.sessionId);
@@ -1828,21 +1917,24 @@ export class Orchestrator {
     const generation = sessionId
       ? this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId))
       : undefined;
-    return async (update, request) =>
-      this.enqueueSessionProgress(
+    return async (update, request) => {
+      const initial =
+        event.action === "created" &&
+        update.kind === "thought" &&
+        update.body.startsWith(FIRST_ACTIVITY_BODY);
+      return this.enqueueSessionProgress(
         update,
-        `ack:${event.dedupeKey}:${update.kind}${update.kind === "thought" && update.body !== FIRST_ACTIVITY_BODY ? ":pending" : ""}`,
+        `ack:${event.dedupeKey}:${update.kind}${update.kind === "thought" && !initial ? ":pending" : ""}`,
         (sessionId
           ? await this.store.run((q) =>
               getLinearTurnGenerationSteps(q, sessionId, event.dedupeKey, event.activityId),
             )
           : null) ?? (await generation),
         request,
-        event.action === "created" &&
-          update.kind === "thought" &&
-          update.body === FIRST_ACTIVITY_BODY,
-        webhookAcknowledgement ? event : undefined,
+        initial,
+        initial && webhookAcknowledgement ? event : undefined,
       );
+    };
   }
 
   private async startPost(id: number): Promise<void> {
@@ -1869,7 +1961,7 @@ export class Orchestrator {
     webhook?: AcceptedLinearEvent,
   ): Promise<void> {
     const issue = initialActivity && webhook ? webhookIssue(webhook) : null;
-    const webhookAcknowledgement = issue !== null;
+    const webhookAcknowledgement = webhook !== undefined;
     request?.signal?.throwIfAborted();
     const linearIdentifier = currentLinearCaller().item;
     const now = this.now();
@@ -1922,6 +2014,7 @@ export class Orchestrator {
           ...(webhookAcknowledgement
             ? {
                 webhookAcknowledgement: true,
+                acknowledgementCreatedAt: sessionCreatedAt(webhook!),
                 session: {
                   sessionId: update.sessionId,
                   plan: [{ content: "Reading the issue from Linear", status: "inProgress" }],
@@ -1975,13 +2068,66 @@ export class Orchestrator {
       if (
         webhookAcknowledgement &&
         (await this.store.run((q) => getOutboxSteps(q, id)))?.status !== "sent"
-      )
+      ) {
+        const retryAfter = await this.store.run((q) => linearOutboxRetryAfterSteps(q, this.now()));
+        if (retryAfter > 0) throw new LinearRateLimitError(retryAfter);
         throw new Error("Linear acknowledgement has not been delivered.");
+      }
 
       request?.signal?.throwIfAborted();
     } finally {
       if (this.activityRequests.get(id) === request?.signal) this.activityRequests.delete(id);
     }
+  }
+
+  private async needsIssueVmForIntake(sessionId: string) {
+    const preview = this.options.intakePlacement?.previewSteps;
+    if (!preview) return false;
+    const profile = helperProfile(
+      resolveAgentProfiles(loadSettings(this.options.pawsRoot)).implementer,
+    );
+    return this.store.run(
+      function* (this: Orchestrator, q: Q) {
+        const session = yield* getLinearSessionSteps(q, sessionId);
+        if (!session?.organizationId) return false;
+        const workspace = yield* workspaceForOrganizationSteps(q, session.organizationId);
+        const actor =
+          (this.options.linearIntakeActor
+            ? yield* this.options.linearIntakeActor(q, sessionId)
+            : undefined) ?? session.creatorId;
+        const memberUserId = actor ? yield* workspaceUserIdForLinearUserSteps(q, actor) : null;
+        if (!workspace || !memberUserId) return false;
+        let waiting = false;
+        const candidates = yield* preview(q, {
+          sessionId,
+          purpose: "helper",
+          role: "implementer",
+          profile,
+          onRejected({ code, until }) {
+            waiting ||=
+              code === "no_free_capacity" ||
+              code === "account_concurrency_limit" ||
+              code === "upgrading" ||
+              until !== undefined;
+          },
+        });
+        if (candidates.length || waiting) return false;
+        if (
+          this.options.issueVm &&
+          this.options.issueVmProvidersAvailable?.() !== false &&
+          (yield* issueVmAllowanceSteps(q, {
+            workspaceId: workspace.id,
+            memberUserId,
+            at: this.now(),
+          })) > 0
+        )
+          return true;
+        throw new LinearIntakeRefusedError(
+          "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
+          { response: true },
+        );
+      }.bind(this),
+    );
   }
 
   async intakeLinearTask(
@@ -2052,7 +2198,22 @@ export class Orchestrator {
       listDeps,
       loadEpic: async (id: string) => authorizeSnapshot(await progressTracker.loadEpic(id)),
     };
-    const deferred = !savedRequest && (await this.options.remoteExecution?.slotFree?.()) === false;
+    const alreadyAccepted =
+      this.options.intakePlacement &&
+      taskKey &&
+      (await this.store.run((q) => readDelegatedIntakeSteps(q, issueId, taskKey!)));
+    const issueVmIntake = Boolean(
+      this.options.linearTaskModes &&
+      !alreadyAccepted &&
+      !savedRequest &&
+      sessionId &&
+      taskKey &&
+      (await this.needsIssueVmForIntake(sessionId)),
+    );
+    const deferred =
+      alreadyAccepted ||
+      issueVmIntake ||
+      (!savedRequest && (await this.options.remoteExecution?.slotFree?.()) === false);
     const snapshot =
       this.options.linearTaskModes && sessionId && taskKey && !deferred
         ? await authorizeSnapshot(await tracker.loadEpic(issueId))
@@ -2161,7 +2322,13 @@ export class Orchestrator {
             });
       },
       ...(taskKey ? { taskKey } : {}),
-      ...(classification && classification.mode !== "code" ? { singleIssue: true } : {}),
+      issueVmIntake:
+        issueVmIntake ||
+        Boolean(
+          redirect &&
+          (await this.store.run((q) => getWorkItemSteps(q, redirect.itemId)))?.brief?.issueVmIntake,
+        ),
+      singleIssue: issueVmIntake || Boolean(classification && classification.mode !== "code"),
       adoptParent: this.options.adoptLinearParent,
     });
     if (!(await isCurrent())) throw new Error("The Linear request changed during intake");
@@ -2436,7 +2603,7 @@ export class Orchestrator {
     jobs.register(JOB_KIND.start, async (job, context) => {
       if (await this.waitingForConversation(job, context)) return;
       if (await this.waitingForRunnerSlot(job)) return;
-      await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
+      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
@@ -2445,7 +2612,7 @@ export class Orchestrator {
       if (await this.waitingForRunnerSlot(job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
       await this.announceFixRound(job);
-      await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
+      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
       await this.finishFixRound(job);
     });
@@ -2497,7 +2664,7 @@ export class Orchestrator {
         )
           return;
         try {
-          await this.runLeasedJob(job, context, () =>
+          const settled = await this.runLeasedJob(job, context, () =>
             this.runOwnedJob(job.payload, () =>
               this.reverify(job.payload, job.id, async () => {
                 const owned = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -2510,7 +2677,7 @@ export class Orchestrator {
               }),
             ),
           );
-          await this.settleVerifying(job, context);
+          if (settled) await this.settleVerifying(job, context);
         } catch (error) {
           if (error instanceof VerificationHeld && (await context.isCurrent())) {
             const held =
@@ -2525,7 +2692,7 @@ export class Orchestrator {
           if (
             (await context.isCurrent()) &&
             ((await this.askRecoveryBudget(item.id, error)) ||
-              (await this.askReviewerModel(item.id, error)))
+              (await this.askAboutModel(item.id, error)))
           )
             return;
           const wait = await this.nextRunnerWait(job, error);
@@ -2816,7 +2983,7 @@ export class Orchestrator {
           prNumber: pullNumber,
           ...this.gitHubCredentials(github),
         });
-        return withoutPawsComments(threads, this.appLogin(repository));
+        return withoutUntrustedComments(withoutPawsComments(threads, this.appLogin(repository)));
       },
       pullHead: async (item, pullNumber) => {
         const repository = await this.repositoryForItem(item);
@@ -2901,18 +3068,7 @@ export class Orchestrator {
         });
         const maxMs = this.feedbackWait().reviewMaxMs ?? PULL_REVIEW_CHECK_MAX_WAIT_MS;
         if (!pull) return { head: null, pending: null, until: since + maxMs };
-        let configured: string[] = [];
-        try {
-          configured = reviewApps(this.readMergePolicy(), `${repository.owner}/${repository.repo}`);
-        } catch (error) {
-          journalCaught(
-            error,
-            "orchestrator.pullFeedbackCapabilities.reviewApps",
-            item.id,
-            undefined,
-            this.options.journal,
-          );
-        }
+        const configured = (await this.repositoryMerge(item.id, repository)).reviewApps;
         return readReviewChecks(this.store, {
           owner: repository.owner,
           repo: repository.repo,
@@ -2979,7 +3135,7 @@ export class Orchestrator {
     await this.runLeasedJob(job, context, async () => {
       try {
         await this.runOwnedJob(job.payload, async () => {
-          const step = await githubCaller("merge", () => this.merge(job.payload, job.id));
+          const step = await githubCaller("merge", () => this.merge(job));
           if (step.kind === "wait") onWait(step);
           else await this.settleMerge(job.payload, step);
         });
@@ -3117,7 +3273,6 @@ export class Orchestrator {
       if (
         message.op === "activity" &&
         message.delivery === "critical" &&
-        readString(message.payload, "body") === FIRST_ACTIVITY_BODY &&
         (message.payload as { webhookAcknowledgement?: boolean }).webhookAcknowledgement === true
       ) {
         if (
@@ -3144,6 +3299,8 @@ export class Orchestrator {
       this.store,
       files && storage ? { files, ...storage } : undefined,
       this.options.linearSessionDetail,
+      this.options.evidence?.publicUrl,
+      this.now(),
     );
   }
 
@@ -3153,6 +3310,7 @@ export class Orchestrator {
     try {
       await this.executeQueued(job);
     } catch (error) {
+      if (error instanceof PolicyReadUnavailable) throw error;
       const itemId = readString(job.payload, "itemId");
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (
@@ -3241,7 +3399,18 @@ export class Orchestrator {
         (await this.requeueForModel(item, job, STARTUP_RESUMED, retryCount(job.payload)))
       )
         return;
-      if (capacityWaitIn(error)?.modelWait && (await this.requeueForModel(item, job))) {
+      if (await this.askAboutModel(item.id, error)) return;
+      const capacityWait = capacityWaitIn(error);
+      if (
+        capacityWait?.modelWait &&
+        (await this.requeueForModel(
+          item,
+          job,
+          undefined,
+          undefined,
+          await this.nextRunnerWait(job, error),
+        ))
+      ) {
         journalCaught(
           error,
           "orchestrator.executeRetried.executeQueued",
@@ -3288,6 +3457,7 @@ export class Orchestrator {
         return;
       }
       if (item.state === "queued") {
+        if (await this.askAboutUnchangingError(item, error)) return;
         const now = this.now();
         if (item.currentRunId)
           await this.store.transaction(function* (q) {
@@ -3330,7 +3500,6 @@ export class Orchestrator {
         );
         return;
       }
-      if (await this.askReviewerModel(item.id, error)) return;
       const wait = await this.nextRunnerWait(job, error);
       if (wait) {
         // Settle the attempt before the park. The parked interval is waiting, not a lease expiry,
@@ -3356,8 +3525,7 @@ export class Orchestrator {
         );
         return;
       }
-      const unchanging = unchangingErrorQuestion(error, item.linearIdentifier);
-      if (unchanging && (await this.askUnchangingError(item, unchanging))) {
+      if (await this.askAboutUnchangingError(item, error)) {
         journalCaught(
           error,
           "orchestrator.executeRetried.executeQueued",
@@ -3417,7 +3585,7 @@ export class Orchestrator {
           handoff: readString(job.payload, "handoff"),
           message: diskFull ? null : retryNote(message, delayMs),
           now: this.now(),
-          ...(diskFull ? { lastError: message } : {}),
+          ...(diskFull ? { lastError: errorSummary(error) } : {}),
         });
 
         journalCaught(
@@ -3489,6 +3657,7 @@ export class Orchestrator {
     job: Job,
     body = "Retry once a runner offers the selected model.",
     retry?: number,
+    capacityWait?: RunnerCapacityWaitState | null,
   ): Promise<boolean> {
     const now = this.now();
     const handoff = readString(job.payload, "handoff");
@@ -3525,7 +3694,9 @@ export class Orchestrator {
           reason: "follow_up",
           body: handoff ?? body,
           now,
-          ...(carried ? { carried } : {}),
+          ...(capacityWait || carried
+            ? { carried: { ...carried, ...(capacityWait && { capacityWait }) } }
+            : {}),
         })) !== null
       );
     });
@@ -3580,11 +3751,13 @@ export class Orchestrator {
   ): Steps<void> {
     const hold = yield* storeRunnerSetupHoldSteps(q, {
       itemId: current.id,
-      ownerUserId: yield* itemOwnerUserIdSteps(q, current.id),
+      ownerUserId:
+        (yield* itemOwnerUserIdSteps(q, current.id)) ??
+        (yield* itemOwnerScopeSteps(q, current.id))?.ownerUserId ??
+        null,
       reason: need.reason,
-      ...(need.reason === "agent-not-signed-in"
-        ? { runnerId: need.runnerId, agent: need.agent }
-        : {}),
+      ...(need.reason === "no-runner" ? {} : { agent: need.agent }),
+      ...(need.reason === "agent-not-signed-in" ? { runnerId: need.runnerId } : {}),
       runId,
       now,
     });
@@ -3599,8 +3772,12 @@ export class Orchestrator {
         target: OUTBOX_ACTIVITY.target,
         op: OUTBOX_ACTIVITY.op,
         orderingKey: sessionId,
-        idempotencyKey: `runner-setup:${current.id}:${need.reason}:${need.reason === "agent-not-signed-in" ? `${need.runnerId}:${need.agent}` : ""}`,
-        payload: { sessionId, kind: "thought", body: this.runnerSetupLine(need) },
+        idempotencyKey: `runner-setup:${current.id}:${need.reason}:${hold.runnerId ? `${hold.runnerId}:` : ""}${hold.agent ?? ""}:${hold.since}`,
+        payload: {
+          sessionId,
+          kind: "thought",
+          body: yield* this.runnerSetupLineSteps(q, hold, need),
+        },
         now,
       });
     yield* markRunnerSetupNotifiedSteps(q, current.id, now);
@@ -3624,35 +3801,41 @@ export class Orchestrator {
       if (!item || item.state !== "queued" || item.cancelRequested) continue;
       const agent = hold.agent ?? (await this.implementerAgent(item, config));
       const runner = await eligibleRunner(item.id, agent, now);
-      if (!runner) continue;
-      resumed =
-        (await this.store.transaction((q) =>
-          this.resumeRunnerSetupSteps(q, item.id, hold.since, runner.name, now),
-        )) || resumed;
+      if (!runner && hold.reason !== "no-agent-account") continue;
+      const released = await this.store.transaction((q) =>
+        this.resumeRunnerSetupSteps(q, hold, agent, runner?.name, now),
+      );
+      resumed = released || resumed;
     }
     if (resumed) await this.dispatch();
   }
 
   private *resumeRunnerSetupSteps(
     q: Q,
-    itemId: string,
-    since: number,
-    runnerName: string,
+    hold: RunnerSetupHold,
+    agent: string,
+    runnerName: string | undefined,
     now: number,
   ): Steps<boolean> {
-    const current = yield* getWorkItemSteps(q, itemId);
+    const current = yield* getWorkItemSteps(q, hold.itemId);
     if (!current || current.state !== "queued" || current.cancelRequested) return false;
+    if (hold.reason === "no-agent-account") {
+      const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
+      if (!scope?.workspaceId || !hold.ownerUserId) return false;
+      const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
+      if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
+    }
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(
-      `item ${current.linearIdentifier} resumed: runner setup (${runnerName})`,
+      `item ${current.linearIdentifier} resumed: runner setup (${runnerName ?? agent})`,
     );
     const sessionId = this.activitySession(current);
-    if (sessionId !== null)
+    if (sessionId !== null && runnerName !== undefined)
       yield* enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
         op: OUTBOX_ACTIVITY.op,
         orderingKey: sessionId,
-        idempotencyKey: `runner-setup-resume:${current.id}:${since}`,
+        idempotencyKey: `runner-setup-resume:${current.id}:${hold.since}`,
         payload: {
           sessionId,
           itemId: current.id,
@@ -3695,6 +3878,19 @@ export class Orchestrator {
     return item !== null && this.askUnchangingError(item, budget, RECOVERY_BUDGET_REASON);
   }
 
+  private async askAboutUnchangingError(item: WorkItemRecord, error: unknown): Promise<boolean> {
+    if (!unchangingErrorQuestion(error, item.linearIdentifier)) return false;
+    const owner = await this.store.run(function* (q) {
+      const scope = yield* itemOwnerScopeSteps(q, item.id);
+      if (scope)
+        return (yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId))?.name;
+    });
+    return this.askUnchangingError(
+      item,
+      unchangingErrorQuestion(error, item.linearIdentifier, owner)!,
+    );
+  }
+
   private async askUnchangingError(
     item: WorkItemRecord,
     fault: string | NonNullable<ReturnType<typeof recoveryBudgetIn>>,
@@ -3714,7 +3910,7 @@ export class Orchestrator {
         !current ||
         !sessionId ||
         current.cancelRequested ||
-        (!["running", "verifying", "recovering"].includes(current.state) &&
+        (!["queued", "running", "verifying", "recovering"].includes(current.state) &&
           !(typeof fault !== "string" && current.state === "merge_queue"))
       )
         return false;
@@ -3840,11 +4036,23 @@ export class Orchestrator {
     if (answered) await this.dispatch();
   }
 
-  private runnerSetupLine(need: RunnerSetupNeed): string {
-    const url = this.options.runnersUrl ?? dashboardUrl("http://127.0.0.1:8787", "/runners");
-    return need.reason === "no-runner"
-      ? `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`
-      : `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+  private *runnerSetupLineSteps(q: Q, hold: RunnerSetupHold, need: RunnerSetupNeed): Steps<string> {
+    const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
+    if (need.reason === "no-agent-account") {
+      const url = dashboardUrl(origin, "/settings/agent-accounts");
+      const role = need.forReviews ? " for reviews" : "";
+      return `You haven't signed in a ${runnerAgentName(need.agent)} account${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+    }
+    if (need.reason === "agent-not-signed-in")
+      return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+    const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
+    const member = scope
+      ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
+      : null;
+    if (member?.role !== "admin")
+      return "No runner or issue VM is available to you yet. Ask a workspace admin to set up issue VMs. I'll start as soon as one is available.";
+    const url = dashboardUrl(origin, "/workspace/issue-vms");
+    return `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`;
   }
 
   private async nextRunnerWait(job: Job, caught: unknown): Promise<RunnerCapacityWaitState | null> {
@@ -3855,11 +4063,13 @@ export class Orchestrator {
     // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
     // its clock starts when the runners stop being offered.
     const waited = previous && previous.runnerIds.length > 0 === busy ? previous : null;
-    if (!busy && waited && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) return null;
+    if (!busy && !error.modelWait && waited && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS)
+      return null;
     return {
       since: waited?.since ?? this.now(),
       attempt: waited ? waited.attempt + 1 : 0,
       runnerIds: error.runnerIds,
+      ...(error.modelProbe ? { modelProbe: error.modelProbe } : {}),
       ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
       online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
       ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
@@ -4085,7 +4295,14 @@ export class Orchestrator {
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
     if (item === null || (item.state !== "queued" && item.state !== "running")) return;
 
-    {
+    const issueVmWait = "Wait for the repository's issue VM.";
+    const { issueVm } = this.options;
+    const placeIssueVm =
+      issueVm && !readString(payload, "admissionRunnerId")
+        ? (current: WorkItemRecord, ownFirst = false) =>
+            this.prepareIssueVm(current, issueVm, ownFirst)
+        : undefined;
+    try {
       const handoff = readString(payload, "handoff") ?? undefined;
       const freshRun = (current: WorkItemRecord) =>
         readBoolean(payload, "freshRun") === true &&
@@ -4097,27 +4314,18 @@ export class Orchestrator {
           return;
         const mode = await this.store.run((q) => getTaskModeSteps(q, loaded.id));
         if (isResponseTaskMode(mode)) {
+          if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
+            if (!(await this.selectRepository(item, "read"))) return;
+            if (!(await this.queuedRepositoryConfigReady(item))) return;
+          }
           if (!this.options.remoteExecution?.dispatchOnAssignment) {
             item = await this.beginQueuedItem(item);
             if (!item) return;
           }
-          if (
-            (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) &&
-            !(await this.selectRepository(item, "read"))
-          )
-            return;
           await this.runResponse(item, mode, handoff, freshRun(item));
           return;
         }
       }
-      const { issueVm } = this.options;
-      const at = this.now();
-      const prepareVm = await this.store.transaction(function* (q) {
-        // The scheduler placed it on a runner: no issue VM for this start.
-        if (readString(payload, "admissionRunnerId")) return null;
-        if (!issueVm || (yield* getWorkItemRepositorySteps(q, itemId))) return null;
-        return yield* issueVm(q, itemId, at);
-      });
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
         const github = repository && this.githubForRepository(repository);
@@ -4150,12 +4358,15 @@ export class Orchestrator {
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
         return;
       }
+      if (!(await this.queuedRepositoryConfigReady(item))) return;
+      const prepared = await placeIssueVm?.(item, true);
+      if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
         item = await this.beginQueuedItem(item);
         if (!item) return;
       }
-      if (prepareVm && !("runnerId" in prepareVm)) {
-        await this.requeueForModel(item, job, "Wait for the repository's issue VM.");
+      if (prepared && !("runnerId" in prepared)) {
+        await this.requeueForModel(item, job, issueVmWait);
         return;
       }
       const now = this.now();
@@ -4175,7 +4386,117 @@ export class Orchestrator {
         return undefined;
       });
       await this.runItem(item, handoff, freshRun(item));
+    } catch (error) {
+      if (
+        !(
+          error instanceof RunnerUnavailableError ||
+          (error instanceof Error && error.cause instanceof RunnerUnavailableError)
+        ) ||
+        !placeIssueVm ||
+        !item
+      )
+        throw error;
+      await this.assertJobCurrent(itemId);
+      let fallback = await placeIssueVm(item);
+      if (fallback && "prepare" in fallback) {
+        if (!(await this.selectRepository(item))) return;
+        await this.assertJobCurrent(itemId);
+        fallback = await placeIssueVm(item);
+      }
+      if (fallback === false) return;
+      if (
+        !fallback ||
+        ("runnerId" in fallback && unchangingErrorQuestion(error, item.linearIdentifier))
+      )
+        throw error;
+      await this.settleItemAwake(itemId);
+      if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
+  }
+
+  private async prepareIssueVm(
+    item: WorkItemRecord,
+    issueVm: NonNullable<OrchestratorOptions["issueVm"]>,
+    ownFirst = false,
+  ) {
+    const config = loadSettings(this.options.pawsRoot);
+    if (
+      ((this.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
+        this.repositoryAdmissions.get(item.id)?.version !== item.version) ||
+      (this.hasAdmissionPresets(config) &&
+        !(await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item))))
+    )
+      await this.readRepositoryAdmission(item);
+    const now = this.now();
+    if (ownFirst && (await this.ownRunnerFree(item, config, now))) return null;
+    const prepared = await this.store.transaction(
+      function* (this: Orchestrator, q: Q) {
+        if (!hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) {
+          const profiles = yield* this.admissionProfilesSteps(q, item, config);
+          if (!profiles) return null;
+          const missing = yield* this.missingAgentAccountSteps(q, item.id, profiles);
+          if (missing) return (yield* issueVm(q, item.id, now, { create: false })) && missing;
+        }
+        return yield* this.placeAndReportIssueVmSteps(q, item.id);
+      }.bind(this),
+    );
+    if (prepared && "reason" in prepared) {
+      await this.settleItemAwake(item.id);
+      await this.noteRunnerSetup([item.id], config, new Map([[item.id, prepared]]));
+      return false;
+    }
+    return prepared;
+  }
+
+  private async ownRunnerFree(
+    item: WorkItemRecord,
+    config: ReturnType<typeof loadSettings>,
+    now: number,
+  ): Promise<boolean> {
+    const { ownRunnerFree } = this.options;
+    if (!ownRunnerFree) return false;
+    return this.store
+      .run(
+        function* (this: Orchestrator, q: Q) {
+          if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) return false;
+          const profiles = yield* this.admissionProfilesSteps(q, item, config);
+          return profiles ? yield* ownRunnerFree(q, item.id, profiles.implementer, now) : false;
+        }.bind(this),
+      )
+      .catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.ownRunnerFree",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        return false;
+      });
+  }
+
+  private *placeAndReportIssueVmSteps(
+    q: Q,
+    itemId: string,
+    options?: { create?: boolean },
+  ): Steps<IssueVmPlacement | null> {
+    const now = this.now();
+    const item = yield* getWorkItemSteps(q, itemId);
+    const probeAgent =
+      item && options?.create !== false && !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
+        ? (yield* this.admissionProfilesSteps(q, item, loadSettings(this.options.pawsRoot)))
+            ?.implementer.agent
+        : undefined;
+    const placement = yield* this.options.issueVm!(q, itemId, now, {
+      probeAgent,
+      ...options,
+      ...(item?.brief?.issueVmIntake
+        ? { repository: this.repositoryAdmissions.get(itemId)?.repository ?? null }
+        : {}),
+    });
+    if (placement && options?.create !== false)
+      yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
+    return placement;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
@@ -4188,15 +4509,202 @@ export class Orchestrator {
     });
   }
 
+  private readonly policyReadRetries = new Map<
+    string,
+    {
+      binding: RepositoryBinding;
+      since: number;
+      count: number;
+      at: number;
+      rateLimitedUntil: number;
+      error: PolicyReadUnavailable;
+      probe?: boolean;
+    }
+  >();
+
+  private pendingPolicyRead(key: string) {
+    const retry = this.policyReadRetries.get(key);
+    if (retry && !retry.probe && this.now() > retry.at + POLICY_BLOCK_CHECK_MS) {
+      this.policyReadRetries.delete(key);
+      return undefined;
+    }
+    return retry;
+  }
+
+  private waitForPolicyRead(key: string, rateLimitOnly = false) {
+    const retry = this.policyReadRetries.get(key);
+    if (retry && this.now() < (rateLimitOnly ? retry.rateLimitedUntil : retry.at))
+      throw new PolicyReadUnavailable(retry.error.message, undefined, retry.error.path, true);
+  }
+
+  private async recordPolicyReadFailure(
+    binding: RepositoryBinding,
+    error: PolicyReadUnavailable,
+    probe = false,
+  ) {
+    const repository = `${binding.owner}/${binding.repo}`;
+    const key = `${repository}/${error.path}`;
+    const prior = this.pendingPolicyRead(key);
+    const now = this.now();
+    const since = prior?.since ?? now;
+    const pending = prior && now < prior.at;
+    const count = pending ? prior.count : (prior?.count ?? 0) + 1;
+    const rateLimitedUntil = Math.max(
+      prior?.rateLimitedUntil ?? 0,
+      now + (error.retryAfterMs ?? 0),
+    );
+    const at = Math.max(
+      rateLimitedUntil,
+      pending ? prior.at : now + Math.min(120_000, 15_000 * 2 ** (count - 1)),
+    );
+    const retry = {
+      binding,
+      since,
+      count,
+      at,
+      rateLimitedUntil,
+      error,
+      probe: probe || prior?.probe,
+    };
+    this.policyReadRetries.set(key, retry);
+    if (now - since >= 30 * 60_000)
+      await holdForPolicyOutage(this.store, {
+        repository,
+        unreadable: {
+          path: error.path,
+          main: "",
+          commit: null,
+          message: `GitHub has not answered for 30 min (${error.message})`,
+        },
+        now,
+      });
+    return retry;
+  }
+
+  private async retryPolicyRead(
+    job: Job,
+    context: JobContext,
+    item: WorkItemRecord,
+    error: PolicyReadUnavailable,
+  ) {
+    if (item.cancelRequested || this.shuttingDown || !(await context.isCurrent())) return false;
+    const binding = await this.repositoryForItem(item);
+    if (!binding) return false;
+    const repository = `${binding.owner}/${binding.repo}`;
+    const now = this.now();
+    const attempts = error.cached ? job.attempts - 1 : job.attempts;
+    const exhausted = attempts >= job.maxAttempts;
+    const retry = error.cached
+      ? this.policyReadRetries.get(`${repository}/${error.path}`)
+      : await this.recordPolicyReadFailure(binding, error, exhausted);
+    const at = retry?.at ?? now;
+    const label = error.path === REPOSITORY_CONFIG_PATH ? `\`${error.path}\`` : "Closeout policy";
+    const message = `Couldn't read ${repository}'s ${label} from GitHub (${error.message})`;
+    if (exhausted) {
+      if (await context.isCurrent())
+        await this.fail(item, "run_error", `Stopped after ${attempts} attempts. ${message}.`);
+      return false;
+    }
+    const waiting = `${message}; retrying.`;
+    await this.post(
+      item,
+      "thought",
+      waiting,
+      `${item.id}:policy-read:${error.path}:${retry?.since ?? now}`,
+    );
+    if (
+      (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
+      (item.state === "running" && job.queue === JOB_KIND.start)
+    ) {
+      await this.settleItemAwake(item.id);
+      await deferWorkItem(this.store, item, {
+        retry: 0,
+        delayMs: Math.max(0, at - now),
+        maxAttempts: job.maxAttempts - attempts,
+        handoff: null,
+        message: null,
+        now,
+      });
+      return true;
+    }
+    return this.store.run((q) =>
+      retryLeasedJobSteps(q, job, at, waiting, attempts, {
+        ...(job.payload as Record<string, unknown>),
+        policyReadRetry: true,
+      }),
+    );
+  }
+
   private async startPolicyReady(item: WorkItemRecord): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const signal = (await this.signalForItem(item.id)) ?? AbortSignal.timeout(120_000);
+    const name = `${repository.owner}/${repository.repo}`;
+    this.waitForPolicyRead(`${name}/.agents/closeout.yaml`);
     const policy = await this.readRepositoryMainPolicy(repository, item, signal);
-    if (!("ok" in policy)) return true;
+    if ("ok" in policy && policy.kind === "unavailable")
+      throw new PolicyReadUnavailable(policy.message, policy.retryAfterMs);
+    this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
+    if (!("ok" in policy)) {
+      await policyLoads(this.store, name, this.now());
+      return true;
+    }
     await holdForPolicyOutage(this.store, {
-      repository: `${repository.owner}/${repository.repo}`,
+      repository: name,
       unreadable: policy,
+      now: this.now(),
+    });
+    return false;
+  }
+
+  private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
+    if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return true;
+    const name = `${repository.owner}/${repository.repo}`;
+    const key = `${name}/${REPOSITORY_CONFIG_PATH}`;
+    this.waitForPolicyRead(key);
+    const admission = this.repositoryAdmissions.get(item.id);
+    const file =
+      admission?.file &&
+      (admission.file.kind !== "unavailable" || !this.policyReadRetries.has(key)) &&
+      admission.repository &&
+      sameRepository(admission.repository, repository) &&
+      admission.expires > this.now()
+        ? admission.file
+        : await this.readRepositoryFile(item.id, repository);
+    if (file.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    this.policyReadRetries.delete(key);
+    if (!(await this.repositoryConfigReady(item, repository, file))) return false;
+    await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
+    this.repositoryAdmissions.set(item.id, {
+      version: item.version,
+      repository,
+      file,
+      expires: this.now() + 60_000,
+    });
+    return true;
+  }
+
+  private async repositoryConfigReady(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    file: RepositoryConfig,
+  ): Promise<boolean> {
+    if (file.kind === "unavailable" || (!file.missing && !file.error)) return true;
+    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+    if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
+      return false;
+    await holdForPolicyOutage(this.store, {
+      item: current,
+      repository: `${repository.owner}/${repository.repo}`,
+      unreadable: {
+        path: REPOSITORY_CONFIG_PATH,
+        message: file.error ?? `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`,
+        main: file.mainCommit ?? "",
+        commit: null,
+      },
       now: this.now(),
     });
     return false;
@@ -4214,6 +4722,8 @@ export class Orchestrator {
         locate: () => ({ ...repository, client: github.client, ...this.gitHubCredentials(github) }),
       });
       const main = await reader.fetchOriginMain(path);
+      if (!main.ok && main.kind === "unavailable")
+        throw new PolicyReadUnavailable(main.stderr, main.retryAfterMs);
       if (!main.ok) throw new Error(main.stderr);
       return readMainPolicy(path, main.commit, reader);
     }
@@ -4226,14 +4736,52 @@ export class Orchestrator {
       });
       return readMainPolicy(path, main);
     }
+    const readAt = this.now();
     await ensureBareMirror({
       ...repository,
       pawsRoot: this.options.pawsRoot,
       networkGit:
         item && signal ? await this.repositoryGit(item, repository, signal, "read") : undefined,
     });
-    const main = await git(["-C", path, "rev-parse", "refs/remotes/origin/main"]);
-    return readMainPolicy(path, main.trim());
+    const main = (await git(["-C", path, "rev-parse", "refs/remotes/origin/main"])).trim();
+    if (item) await this.recordMirrorPolicy(item, repository, path, main, readAt);
+    return readMainPolicy(path, main);
+  }
+
+  private async recordMirrorPolicy(
+    item: WorkItemRecord | string,
+    repository: Pick<RepositoryBinding, "owner" | "repo">,
+    path: string,
+    commit: string,
+    readAt: number,
+    refresh = true,
+  ) {
+    try {
+      const workspaceId = await this.store.run(function* (q) {
+        const record = typeof item === "string" ? yield* getWorkItemSteps(q, item) : item;
+        return record && (yield* delegationWorkspaceIdSteps(q, record.delegationId));
+      });
+      if (!workspaceId) return;
+      if (!refresh) {
+        const main = await diskMirrorMain(path);
+        if (!main.ok || main.commit !== commit) return;
+      }
+      await saveMirrorPolicySummary(
+        this.store,
+        workspaceId,
+        `${repository.owner}/${repository.repo}`,
+        path,
+        commit,
+        readAt,
+        refresh,
+      );
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.recordMirrorPolicy",
+        typeof item === "string" ? item : item.id,
+      );
+    }
   }
 
   private helperRunner(
@@ -4242,11 +4790,22 @@ export class Orchestrator {
   ): typeof runAgent | undefined {
     if (!this.options.remoteExecution) return undefined;
     if (!item.sessionKey) throw new Error("Remote helper requires a Linear session");
-    return this.options.remoteExecution.agentForSession(
-      item.sessionKey,
-      purpose,
-      this.helperLaneWait(item.id),
-    );
+    const { remoteExecution } = this.options;
+    const sessionId = item.sessionKey;
+    return async (input) => {
+      const vm = item.brief?.issueVmIntake
+        ? await this.store.run((q) => latestItemIssueVmSteps(q, item.id))
+        : null;
+      if (item.brief?.issueVmIntake && (vm?.state !== "awake" || vm.operation || !vm.runnerId))
+        throw new RunnerUnavailableError("Waiting for its issue VM to be created");
+      return remoteExecution.agentForSession(
+        sessionId,
+        purpose,
+        this.helperLaneWait(item.id),
+        item.id,
+        vm?.runnerId ?? undefined,
+      )(input);
+    };
   }
 
   /** Time a helper spends held back by a busy helper lane counts as waiting, not work. */
@@ -4332,6 +4891,19 @@ export class Orchestrator {
       ? await this.store.run((q) => getTaskClassificationSteps(q, taskKey))
       : null;
     const delegatedIssueId = await this.delegationIssueId(item);
+    const deferredSnapshot =
+      item.brief?.issueVmIntake &&
+      !saved &&
+      delegatedIssueId &&
+      (!classification || (classification.mode === "code" && !classification.redirect))
+        ? await this.tracker!.loadEpic(delegatedIssueId)
+        : null;
+    if (deferredSnapshot && sessionKey && this.options.linearIntakeScope)
+      deferredSnapshot.subIssues = (
+        await this.store.run((q) =>
+          this.options.linearIntakeScope!(q, sessionKey, deferredSnapshot),
+        )
+      ).subIssues;
     if (!saved && !classification && taskKey && sessionKey && delegatedIssueId) {
       if (await this.hasOpenPawsPull(item)) {
         if ((await this.stopped(item.id)) || (await sessionGeneration(sessionKey)) !== generation)
@@ -4342,14 +4914,17 @@ export class Orchestrator {
         return true;
       }
       const config = loadSettings(this.options.pawsRoot);
+      const profiles = this.repositoryAdmissions.has(item.id)
+        ? await this.store.run((q) => this.admissionProfilesSteps(q, item, config))
+        : undefined;
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
-        profile: this.repositoryAdmissions.has(item.id)
-          ? await this.store.run((q) => this.admissionProfileSteps(q, item, config))
-          : undefined,
-        helper: await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
-        onLaneWait: this.helperLaneWait(item.id),
+        profile: profiles?.implementer,
+        helper: profiles
+          ? profiles.helper
+          : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
+        agentRunner: this.helperRunner(item, "classify"),
         request: async (signal) =>
           this.classificationRequest(
             sessionKey,
@@ -4360,15 +4935,27 @@ export class Orchestrator {
                   title: item.brief.issue.title,
                   description: item.brief.issue.description,
                   acceptanceCriteria: item.brief.issue.acceptanceCriteria,
-                  subIssues: [],
+                  subIssues: deferredSnapshot?.subIssues ?? [],
                 }
               : await this.tracker!.loadEpic(delegatedIssueId),
             signal,
           ),
       });
     }
+    if (
+      taskKey &&
+      classification?.mode === "code" &&
+      deferredSnapshot?.subIssues.some(
+        (child) => !["completed", "canceled"].includes(child.stateType ?? ""),
+      )
+    ) {
+      await this.store.transaction((q) =>
+        resolveTaskClassificationSteps(q, { taskKey, itemId: item.id, context: "" }),
+      );
+      classification = await this.store.run((q) => getTaskClassificationSteps(q, taskKey));
+    }
     if (taskKey && classification?.mode === "code" && classification.redirect) {
-      await this.intakeLinearTask((await this.delegationIssueId(item))!, item.sessionKey, taskKey);
+      await this.intakeLinearTask(delegatedIssueId!, item.sessionKey, taskKey);
       await this.dispatch();
       return false;
     }
@@ -4940,7 +5527,8 @@ export class Orchestrator {
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
         )
           return;
-        if (isGitHubWorkspaceFault(error)) throw error;
+        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.linearIdentifier))
+          throw error;
         if (
           repositoryRefusedIn(error) ||
           usageResetAt(error) !== null ||
@@ -5024,6 +5612,8 @@ export class Orchestrator {
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
       });
+      if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
+        await this.settleItemAwake(item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
       await this.assertJobCurrent(item.id);
@@ -5233,6 +5823,9 @@ export class Orchestrator {
           pullRequestDraftKey(await this.savedDraft(item.id)),
         );
       else await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
+      await this.pushCloseoutEvidence(item).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.pushCloseoutEvidence.turnEnded", item.id),
+      );
       const suggestionJob = await suggestionTurnRunning(this.store, item.id);
       if (
         suggestionJob !== null &&
@@ -5277,7 +5870,7 @@ export class Orchestrator {
         deferred = true;
         throw error;
       }
-      const githubFault = isGitHubWorkspaceFault(error);
+      const githubFault = isGitHubWorkspaceFault(error) || error instanceof PolicyReadUnavailable;
       if (
         !githubFault &&
         starting &&
@@ -5328,8 +5921,7 @@ export class Orchestrator {
           capacityWaiting = capacityWaitIn(error) !== null;
           throw error;
         } else {
-          const unchanging = unchangingErrorQuestion(error, current.linearIdentifier);
-          if (!unchanging || !(await this.askUnchangingError(current, unchanging)))
+          if (!(await this.askAboutUnchangingError(current, error)))
             await this.fail(current, "run_error", message, error);
         }
       }
@@ -5572,16 +6164,21 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
+          rulecheckParagraph:
+            verdict.result?.head === acceptedHead
+              ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
+              : undefined,
           now: this.now(),
           ...(options.reverifyJobId !== undefined ? { reverifyJobId: options.reverifyJobId } : {}),
         });
+        const resolve = this.candidateMergeBase(item, worktree);
         if (mergeJob !== null)
           await settleReviewEscapes(this.store, {
             itemId: item.id,
             fixHead: acceptedHead,
             base,
             now: this.now(),
-            read: readFixDiff((args) => git(args), worktree),
+            read: readFixDiff(git, worktree, resolve),
           }).catch((error: unknown) =>
             journalCaught(
               error,
@@ -5592,14 +6189,15 @@ export class Orchestrator {
             ),
           );
         if (mergeJob !== null)
-          await this.recordFindings(item, worktree, base, acceptedHead).catch((error: unknown) =>
-            journalCaught(
-              error,
-              "orchestrator.evaluateHead.recordFindings",
-              item.id,
-              undefined,
-              this.options.journal,
-            ),
+          await this.recordFindings(item, worktree, base, acceptedHead, resolve).catch(
+            (error: unknown) =>
+              journalCaught(
+                error,
+                "orchestrator.evaluateHead.recordFindings",
+                item.id,
+                undefined,
+                this.options.journal,
+              ),
           );
         return;
       }
@@ -5724,8 +6322,10 @@ export class Orchestrator {
   }
 
   private async askEmptyAtBase(item: WorkItemRecord, base: string, head: string): Promise<boolean> {
-    const saved = readSessionCloseout(sessionCloseoutPath(this.options.pawsRoot, itemPathId(item)));
-    if (base !== head || saved?.head !== head || !listsNoChecks(saved.report)) return false;
+    if (base !== head) return false;
+    await this.pullCloseoutEvidence(item);
+    const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
+    if (saved?.head !== head || !listsNoChecks(saved.report)) return false;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return true;
     await this.askNothingToPublish(
@@ -5745,7 +6345,9 @@ export class Orchestrator {
     worktree: string,
     base: string,
     head: string,
+    resolve: MergeBase,
   ): Promise<void> {
+    const fork = await resolve(base, head);
     const changed = await git([
       "-C",
       worktree,
@@ -5753,7 +6355,7 @@ export class Orchestrator {
       "--no-renames",
       "--name-only",
       "-z",
-      `${base}...${head}`,
+      `${fork}..${head}`,
     ]);
     await recordAcceptedFindings(this.store, {
       itemId: item.id,
@@ -5948,6 +6550,44 @@ export class Orchestrator {
     return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
   }
 
+  private candidateMergeBase(item: WorkItemRecord, repo: string): MergeBase {
+    const bases = new Map<string, Promise<string>>();
+    const fallback = async (a: string, b: string) => {
+      if (!this.storedCandidates()) throw new Error(`No local merge base for ${a} and ${b}`);
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github)
+        throw new Error(`GitHub comparison unavailable for ${a} and ${b}`);
+      const target = { ...repository, client: github.client, ...this.gitHubCredentials(github) };
+      const view = await createGitHubGitReader({ locate: () => target }).compare(repo, a, b);
+      if (!view.ok) throw new Error(`GitHub comparison failed for ${a} and ${b}`);
+      await this.restoreCandidateCommits(item, repository, [a, b, view.mergeBase]);
+      return view.mergeBase;
+    };
+    return (a, b) => {
+      const key = `${a} ${b}`;
+      const pending = bases.get(key) ?? mergeBaseOf(repo, a, b, fallback);
+      bases.set(key, pending);
+      return pending;
+    };
+  }
+
+  private async restoreCandidateCommits(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    commits: readonly string[],
+  ): Promise<void> {
+    const signal = (await this.signalForItem(item.id)) ?? new AbortController().signal;
+    const networkGit = await this.repositoryGit(item, repository, signal, "read");
+    if (!networkGit) return;
+    await ensureCandidateCommits({
+      ...repository,
+      pawsRoot: this.options.pawsRoot,
+      commits,
+      networkGit,
+    });
+  }
+
   private async checkAttribution(
     item: WorkItemRecord,
     tree: string,
@@ -6021,6 +6661,10 @@ export class Orchestrator {
               : {}),
           }
         : undefined;
+    if (this.storedCandidates() && repository)
+      await this.restoreCandidateCommits(item, repository, [base, head]).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
+      );
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
@@ -6051,7 +6695,7 @@ export class Orchestrator {
       };
     const sessionPath = sessionCloseoutPath(this.options.pawsRoot, itemPathId(item));
     const savedReport = async (commit: string, argv: readonly string[] = []) => {
-      const saved = readSessionCloseout(sessionPath);
+      const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
       if (saved?.head !== commit) return undefined;
       if (
         usesPullRequestDraft(argv) &&
@@ -6062,6 +6706,7 @@ export class Orchestrator {
     };
     const recovery = await recoveryOptions(this.store, item.id);
     if (heldCheck !== undefined) {
+      await this.pullCloseoutEvidence(item);
       const baseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
       recovery.retryBaseline = [
         ...recovery.retryBaseline,
@@ -6070,21 +6715,36 @@ export class Orchestrator {
     }
     let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
     let stoppedOnRule: string | undefined;
-    const rulecheckScheduled = mirror && (await hasRulecheckRules(mirror.path, base));
+    const rulecheckScheduled =
+      head !== base && mirror && (await hasRulecheckRules(mirror.path, base));
     const repoSettings = repository
       ? await this.repositorySettings(item.id, repository)
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
+    await this.pullCloseoutEvidence(item, true);
+    const previous = this.options.remoteExecution
+      ? await this.store.run((q) => getCloseoutProgressSteps(q, item.id, head))
+      : null;
+    const priorReport =
+      previous?.finishedAt != null && previous.base === base ? await savedReport(head) : undefined;
+    const testRetries = priorReport && previous ? sessionTestRetries(priorReport, previous) : [];
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
+    let loggedRunnerFallback = false;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
+        if (decide && !loggedRunnerFallback) {
+          (this.options.journal ?? journal)(
+            `${item.linearIdentifier}: no recorded Closeout results at ${commit}, running checks again`,
+          );
+          loggedRunnerFallback = true;
+        }
         const probes =
           commit === head && checkoutExclusions.length === 0
             ? (carriedProbes ??= trustedProbePassIds(
@@ -6107,6 +6767,7 @@ export class Orchestrator {
             head: commit,
             verified: head,
             stepId,
+            ...(commit === head && testRetries.length ? { testRetries } : {}),
             sessionPath,
             policy,
             assertCurrent,
@@ -6116,7 +6777,7 @@ export class Orchestrator {
               laneWaits.set(stepKey, (laneWaits.get(stepKey) ?? 0) + elapsed);
             },
             rulesFirst,
-            rulecheckScheduled,
+            rulecheckScheduled: rulecheckScheduled && commit !== base,
             rulecheckMode,
             ...(heldCheck === undefined || reverifyJobId === undefined
               ? {}
@@ -6148,6 +6809,10 @@ export class Orchestrator {
             const commit = request.expectedHead;
             if (
               heldCheck !== undefined ||
+              (commit === head &&
+                previous?.steps.some(
+                  (step) => step.id === request.itemId && step.state === "failed",
+                )) ||
               !sessionCloseoutResult(await savedReport(commit, request.argv), request)
             ) {
               const reason = await runnerResults(commit, request.itemId);
@@ -6273,6 +6938,7 @@ export class Orchestrator {
       },
       reportDir,
       pawsHome: this.options.pawsRoot,
+      rulecheckItemUrl: this.rulecheckItemUrl(item),
       ...recovery,
       progress,
     });
@@ -6284,13 +6950,17 @@ export class Orchestrator {
       baseSha: base,
       headSha: head,
     };
-    await this.pullCloseoutEvidence(item, true);
     const stopKeepalive =
       live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
     try {
       let rulecheck: GateResult["rulecheck"];
+      const recordedReport =
+        decide && this.options.remoteExecution ? await savedReport(head) : undefined;
+      let decideFromReport = decide && (!this.options.remoteExecution || Boolean(recordedReport));
       if (rulecheckScheduled && repository) {
-        const reason = await runnerResults(head);
+        const recordedRulecheck = recordedReport ? readRulecheckResult(recordedReport) : undefined;
+        decideFromReport &&= recordedRulecheck !== undefined;
+        const reason = recordedRulecheck ? undefined : await runnerResults(head);
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {
@@ -6307,15 +6977,27 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
-        const saved = readSessionCloseout(sessionPath);
-        const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
+        const latestReport = recordedRulecheck ? undefined : await savedReport(head);
+        const result =
+          recordedRulecheck ?? (latestReport ? readRulecheckResult(latestReport) : undefined);
         rulecheck = {
           ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
           mode: rulecheckMode,
         };
       }
       const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
-      const verdict = await gate[decide ? "decide" : "run"](evaluated);
+      if (repository)
+        this.waitForPolicyRead(
+          `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,
+          true,
+        );
+      const verdict = await gate[decideFromReport ? "decide" : "run"](evaluated);
+      if (decideFromReport && this.options.remoteExecution) await assertCurrent();
+      if (repository && verdict.result?.decision?.policy.digest) {
+        const name = `${repository.owner}/${repository.repo}`;
+        this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
+        await policyLoads(this.store, name, this.now());
+      }
       if (stoppedOnRule === undefined) return verdict;
       const decided = await gate.decide(evaluated);
       const ruleFailed = decided.result?.decision?.items.some(
@@ -6363,6 +7045,7 @@ export class Orchestrator {
       since?: CiSince;
       rulesFirst: boolean;
       probeJobId?: number;
+      testRetries?: NonNullable<RunAgentOptions["checksCommand"]>["testRetries"];
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
       rulecheck?: RulecheckResult;
@@ -6390,7 +7073,10 @@ export class Orchestrator {
           itemId: itemPathId(item),
           runId: checksRunId,
           prompt: "",
-          checksCommand: { rulecheckMode: input.rulecheckMode },
+          checksCommand: {
+            rulecheckMode: input.rulecheckMode,
+            ...(input.testRetries ? { testRetries: input.testRetries } : {}),
+          },
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
@@ -6443,9 +7129,7 @@ export class Orchestrator {
           ? readRulecheckResult(result.closeoutReport)
           : undefined;
         const rulecheckStopped =
-          input.rulecheckMode === "enforce" &&
-          rulecheckResult !== undefined &&
-          rulecheckResult.outcome !== "clean";
+          rulecheckResult !== undefined && !rulecheckPasses(rulecheckResult, input.rulecheckMode);
         if (at !== head) {
           if (!stored)
             await git(
@@ -6812,13 +7496,26 @@ export class Orchestrator {
       () => null,
       (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
     );
-    if (conflict) return (await this.askReviewerModel(item.id, conflict)) ? "asked" : null;
+    if (conflict) return (await this.askAboutModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
     const [codes, reasons]: [string[], string[]] = [[], []];
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
-      const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
+      const verdicts = await this.store.run((q) =>
+        itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
+      );
       if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
+      const alternatives = missingModelOptions(verdicts.runners);
+      if (
+        profile === reviewer &&
+        alternatives &&
+        profile.model &&
+        (await this.askAboutModel(
+          item.id,
+          new RunnerModelUnavailable("reviewer", profile.agent, profile.model, alternatives, []),
+        ))
+      )
+        return "asked";
       if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
       reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
@@ -6841,7 +7538,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return "asked";
     }
-    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer: no runner can take it (${reasons.join("; ")}). Waiting won't change this. Fix it and choose Retry, or stop.`;
+    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
     return (await this.askUnchangingError(item, body))
       ? "asked"
       : (codes[0] as PlacementRefusalCode);
@@ -6878,8 +7575,58 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return stamped ? { ...job, payload: next } : job;
   }
 
-  private async askReviewerModel(itemId: string, error: unknown): Promise<boolean> {
+  private *askMissingModelSteps(
+    q: Q,
+    item: WorkItemRecord,
+    { role, agent, model, alternatives }: RunnerModelUnavailable,
+  ): Steps<boolean> {
+    const sessionId = this.activitySession(item);
+    if (
+      !sessionId ||
+      item.cancelRequested ||
+      !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state)
+    )
+      return false;
+    const reason = missingModelReason(role, agent, model);
+    const status = yield* itemQuestionStatusSteps(q, item.id, reason);
+    if (status) return status === "open" || status === "queued";
+    const implemented =
+      role === "reviewer" ? (yield* lastSuccessfulImplementationSteps(q, item.id))?.model : null;
+    const allowed = loadSettings(this.options.pawsRoot).agentSettings?.allowed;
+    const options = alternatives
+      .filter(
+        (id) =>
+          [...id].length <= 80 &&
+          ![implemented, "auto", "default"].includes(id) &&
+          workspaceProfileAllowed({ agent: agent as AgentProfile["agent"], model: id }, allowed),
+      )
+      .slice(0, 8);
+    yield* askSteps(
+      q,
+      { itemId: item.id, runId: item.currentRunId, sessionId, version: item.version },
+      "runner-wait",
+      `No runner offers ${agent} ${model} for this repository. Pick another model or sign in with an account that offers it.`,
+      {
+        options: options.length ? options : ["Retry"],
+        reason,
+        now: this.now(),
+      },
+    );
+    return true;
+  }
+
+  private async askAboutModel(itemId: string, error: unknown): Promise<boolean> {
     const conflict = capacityWaitIn(error);
+    if (conflict instanceof RunnerModelUnavailable) {
+      const asked = await this.store.transaction(
+        function* (this: Orchestrator, q: Q) {
+          const item = yield* getWorkItemSteps(q, itemId, true);
+          return item ? yield* this.askMissingModelSteps(q, item, conflict) : false;
+        }.bind(this),
+      );
+      if (asked) await this.flush();
+      return asked;
+    }
     if (!(conflict instanceof ReviewerModelConflict)) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     const sessionId = item && this.activitySession(item);
@@ -7266,23 +8013,48 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       fix: FixRound;
       unfinishedCloseout?: string;
       narrow?: boolean;
+      rulecheckThought?: { head: string; body: string };
     },
   ): Steps<boolean> {
     const latest = yield* getWorkItemSteps(q, itemId);
     if (latest?.version !== version) return false;
+    const sessionId = this.activitySession(latest);
+    const thought =
+      input.rulecheckThought && sessionId && (yield* this.canReportProgressSteps(q, itemId))
+        ? input.rulecheckThought
+        : undefined;
     const restarted = yield* restartWithFeedbackSteps(q, latest, {
       reason: "findings",
       ...(input.narrow ? { jobKey: `${narrowKey(itemId)}${latest.version}` } : {}),
       lead: [input.lead],
       reads: input.reads,
       fixRoundLimit: input.limit,
-      sessionId: this.activitySession(latest),
+      sessionId,
       now: this.now(),
       limit: input.attempts,
       fix: input.fix,
       ...(input.unfinishedCloseout ? { unfinishedCloseout: input.unfinishedCloseout } : {}),
     });
+    if (restarted?.armed && thought && sessionId)
+      yield* enqueueOutboxOnceSteps(q, {
+        ...OUTBOX_ACTIVITY,
+        orderingKey: sessionId,
+        idempotencyKey: `${itemId}:rulecheck-findings:${thought.head}`,
+        payload: {
+          sessionId,
+          itemId,
+          issueId: latest.linearIssueId,
+          kind: "thought",
+          body: thought.body,
+        },
+        now: this.now(),
+      });
     return restarted?.armed ?? false;
+  }
+
+  private rulecheckItemUrl(item: WorkItemRecord): string {
+    const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl;
+    return pawsIssueUrl(publicUrl, item) ?? dashboardIssuePath(item.linearIdentifier ?? item.id);
   }
 
   private *restartWithStoredFeedbackSteps(
@@ -7340,6 +8112,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         check.state !== "passed" && (check.state !== "skipped" || check.message === "setup failed"),
     );
     const only = remaining.length === 1 ? remaining[0] : undefined;
+    const runnerSetupMissing = (check: { kind: string; state: string }) =>
+      this.options.remoteExecution !== undefined &&
+      check.kind === "setup" &&
+      check.state === "missing";
     const decision = result?.decision;
     const unfinished =
       fromTurn &&
@@ -7349,6 +8125,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       result?.outcome !== "invalid" &&
       decision?.policy.digest &&
       only &&
+      !runnerSetupMissing(only) &&
       (only.state === "missing" ||
         (only.kind === "evidence" && only.state === "failed" && only.attempt === undefined))
         ? JSON.stringify([decision.base, decision.head, decision.policy.digest, only])
@@ -7406,6 +8183,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
+      const rulecheck = result?.rulecheck;
+      const findings =
+        rulecheck?.mode === "enforce" &&
+        free.some((check) => check.kind === "rulecheck" && check.state === "failed")
+          ? formatRulecheckFindings(rulecheck, this.rulecheckItemUrl(item))
+          : undefined;
       await this.assertJobCurrent(item.id);
       const armed = await this.store.transaction((q) =>
         this.restartForFindingsSteps(q, item.id, current.version, {
@@ -7414,6 +8197,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           reads,
           limit,
           attempts: fixAttemptLimit(limit, rounds + 1, result?.fixesLeft ?? null),
+          ...(findings?.count && result
+            ? {
+                rulecheckThought: {
+                  head: result.head,
+                  body: [
+                    `Rulecheck found ${findings.count} issues; the agent is fixing them:`,
+                    ...findings.lines,
+                  ].join("\n"),
+                },
+              }
+            : {}),
           ...(unfinished ? { unfinishedCloseout: unfinished } : {}),
           fix: {
             triggers: {
@@ -7465,7 +8259,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           )
           .map((check) => check.id) ?? [],
       retryBaseline,
-      summary,
+      summary: [
+        summary,
+        ...checks
+          .filter(runnerSetupMissing)
+          .map(
+            (check) =>
+              `Setup step ${check.id} has no record from the runner's checks: it did not run there, or its record did not reach Paws. Another agent turn can't fix that; retry Closeout once the runner has the current release.`,
+          ),
+      ].join("\n\n"),
     };
     // Only held rules failed: ask about them, whatever fix rounds are left; none is used.
     const rules =
@@ -7630,13 +8432,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ).rounds
         .map((round) => round.head)
         .filter((round) => round !== head);
-      const sizes = await this.candidateSizes(item, base, [...earlier, head]);
+      const repo = (await this.itemHead(item)).repo;
+      const resolve = this.candidateMergeBase(item, repo);
+      const sizes = await this.candidateSizes(item, base, [...earlier, head], repo, resolve);
       if (sizes.at(-1)?.head !== head) return null;
       const growth = candidateGrowth(sizes, limit);
       if (growth === null) return null;
-      const repo = (await this.itemHead(item)).repo;
       return {
-        handoff: await narrowBackHandoff((args) => git(args), { repo, base, growth, findings }),
+        handoff: await narrowBackHandoff(git, { repo, base, growth, findings }, resolve),
         head,
         line: growthLine(growth),
       };
@@ -7650,13 +8453,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     base: string,
     heads: readonly string[],
+    repo?: string,
+    resolve?: MergeBase,
   ): Promise<CandidateSize[]> {
     if (base === "") return [];
-    const repo = (await this.itemHead(item)).repo;
+    repo ??= (await this.itemHead(item)).repo;
+    resolve ??= this.candidateMergeBase(item, repo);
     const sizes: CandidateSize[] = [];
     for (const head of heads) {
       try {
-        sizes.push(await candidateSize((args) => git(args), repo, base, head));
+        sizes.push(await candidateSize(git, repo, base, head, resolve));
       } catch (caught) {
         journalCaught(
           caught,
@@ -7991,9 +8797,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { ...settings, policyDigest, policyPaths, policyFiles };
   }
 
-  private async merge(payload: unknown, jobId: number): Promise<MergeStep> {
-    const itemId = readString(payload, "itemId");
+  private async merge(job: Job): Promise<MergeStep> {
+    const itemId = readString(job.payload, "itemId");
     if (itemId === null) return { kind: "obsolete" };
+    const { id: jobId, payload } = job as Job & { payload: Record<string, unknown> };
+    const { ciWaitNextReadAt, ciWaitReadAt, ciWaitReadHead, ciWaitReread } = payload;
+    const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
+    const reason = woke ? "wake" : ciWaitNextReadAt && !ciWaitReread ? "backstop" : "reread";
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
@@ -8002,12 +8812,37 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
     };
-    return advanceMerge(
+    const markRead = (head: string) => {
+      const readReason = job.payload === payload ? reason : "reread";
+      job.payload = { ...payload, ciWaitReadHead: head, ciWaitReadAt: this.now() };
+      return readReason;
+    };
+    const advance = advanceMerge.bind(
+      null,
       this.store,
       { itemId, payload, jobId },
       {
         ...this.orderCapabilities(itemId),
-        publish: (item) => this.publishForMerge(item, run),
+        syncPullComments: async (item, { repository, github, pull: { number }, signal }) => {
+          const record = await this.pullCommentSync(item, repository, github, number, signal);
+          const added = record !== null && (await this.store.transaction(record));
+          if (added) emitJobReady(this.store);
+          return added;
+        },
+        publish: async (item) => {
+          const published = await this.publishForMerge(item, run);
+          if (
+            "kind" in published ||
+            !woke ||
+            published.head !== ciWaitReadHead ||
+            typeof ciWaitReadAt !== "number"
+          )
+            return published;
+          const debounceUntil = ciWaitReadAt + 60_000;
+          return this.now() < debounceUntil
+            ? { kind: "wait", reason: "ci", message: "Waiting to read CI again.", debounceUntil }
+            : published;
+        },
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
         settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
@@ -8021,13 +8856,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             publicUrl: this.options.publicUrl ?? null,
           }),
         policyLoads: async (repository) => {
+          this.policyReadRetries.delete(`${repository}/.agents/closeout.yaml`);
           await policyLoads(this.store, repository, this.now());
         },
         mergeResultPolicy: async (_, worktree, heads) => {
           const error = await trustedMergeResultPolicyError(worktree, heads.base, heads.head);
           return error === undefined ? undefined : { error, reference: POLICY_SCHEMA_SUMMARY };
         },
-        packages: (repository) => this.repositoryPackages(repository),
+        packages: async (repository) => (await this.repositoryMerge(itemId, repository)).packages,
         mirrorsOff: () => this.mirrorsOff(),
         assertReady: (item) =>
           this.assertPublicationReady(item, "merge", run.signal!, run.publicationCandidate),
@@ -8077,6 +8913,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         completed: () => this.dispatch(),
       },
     );
+    const step = await trackReadinessReads(markRead, advance);
+    if (step.kind === "wait" && step.debounceUntil === undefined)
+      await this.store.transaction(
+        function* (this: Orchestrator, q: Q) {
+          const item = yield* getWorkItemSteps(q, itemId);
+          if (item?.state === "merge_queue")
+            yield* this.statusAfterPullRequestSteps(q, item, step.message, step.reason);
+        }.bind(this),
+      );
+    return step;
   }
 
   private async rerunCi(
@@ -8484,6 +9330,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
+    const sessionId = this.activitySession(item);
+    const uploads = Boolean(this.options.files && this.evidenceStorage());
+    const includeProof = Boolean(this.options.evidence?.publicUrl);
     await this.post(
       item,
       sessionDone === "pull_request" ? "response" : "thought",
@@ -8494,6 +9343,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         risk,
         openLine,
         filed,
+        rulecheckParagraph:
+          published.head === readString(run.payload, "head")
+            ? (readString(run.payload, "rulecheckParagraph") ?? undefined)
+            : undefined,
         summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
           ?.resultBody,
         riskApproval: async () =>
@@ -8501,7 +9354,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
-      {},
+      function* (q) {
+        if (!sessionId || !includeProof) return {};
+        const proof = yield* pullRequestEvidenceIdsSteps(q, {
+          itemId: item.id,
+          head: published.head,
+          sessionId,
+          uploads,
+          now: now(),
+        });
+        return proof.length ? { proof } : {};
+      },
       "ordered",
     );
     await this.attachEvidence(item, published.head);
@@ -8511,7 +9374,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     else await sessionProgress?.reach("merging");
     await this.flush(live.controller.signal);
     if (
-      this.suggestedFindingsMode(repositoryName) === "own_turn" &&
+      (await this.repositoryMerge(item.id, repository)).suggestedFindings === "own_turn" &&
       (await startSuggestionTurn(this.store, {
         itemId: item.id,
         head: published.head,
@@ -8595,10 +9458,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       base,
       changed,
       ...(fileGlobs ? { fileGlobs } : {}),
-      settingsGlobs: highRiskPaths(
-        readMergeSettings(loadSettings(this.options.pawsRoot)),
-        `${repository.owner}/${repository.repo}`,
-      ),
+      settingsGlobs: (await this.repositoryMerge(item.id, repository)).highRiskPaths,
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -8704,7 +9564,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   /**
    * The files the fix from the approved head to the published head changed, and which of them
-   * are high-risk against the repository's settings globs and `.paws/high-risk-paths` at main's
+   * are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths` at
    * `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
    * it, or when git cannot read it, so the head asks again rather than carrying over.
    */
@@ -8717,15 +9577,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     try {
       const changed = await fixChangedPaths(published.worktree, approved, published.head, base);
       if (changed === null) return null;
-      const { owner, repo } = published.repository;
       const risk = await classifyPathsRisk({
         git: (args) => git(["-C", published.worktree, ...args]),
         base,
         changed,
-        settingsGlobs: highRiskPaths(
-          readMergeSettings(loadSettings(this.options.pawsRoot)),
-          `${owner}/${repo}`,
-        ),
+        settingsGlobs: (await this.repositoryMerge(item.id, published.repository)).highRiskPaths,
       });
       return { changed, paths: risk.paths };
     } catch (error) {
@@ -8746,7 +9602,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (!repository) return null;
     const file = await this.readRepositoryFile(item.id, repository);
-    const { closeoutTest } = resolveRepositorySettings(file, {});
+    const { closeoutTest } = resolveRepositorySettings(file);
     if (closeoutTest.value === "runner") {
       if (worktree !== undefined && !this.notedRunnerTests.has(item.id)) {
         this.notedRunnerTests.add(item.id);
@@ -9043,18 +9899,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ),
       voice: {
         thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
-        status: (q, item, body) => this.statusAfterPullRequestSteps(q, item, body),
+        status: (q, item, body, _key, reason) =>
+          this.statusAfterPullRequestSteps(q, item, body, reason),
         afterPullRequest: (item, body, key) => this.postAfterPullRequest(item, body, key),
         flush: () => this.flush(),
       },
     };
   }
 
-  private *statusAfterPullRequestSteps(q: Q, item: WorkItemRecord, body: string): Steps<void> {
+  private *statusAfterPullRequestSteps(
+    q: Q,
+    item: WorkItemRecord,
+    body: string,
+    reason?: MergeWait["reason"] | "squash",
+  ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
     const progress = yield* this.sessionProgressSteps(q, item);
-    if (progress) yield* progress.mergeStatus(q, body);
+    if (progress) yield* progress.mergeStatus(q, body, reason);
     void this.flush().catch((caughtError10) => {
       journalCaught(
         caughtError10,
@@ -9106,30 +9968,46 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.options.appLogin?.(`${repository.owner}/${repository.repo}`) ?? null;
   }
 
-  private repositoryPackages(repository: string): string[] {
+  /**
+   * `merge.parallel_files` for each repository with a conflict-prone file, read before dispatch so
+   * its transaction never waits on a repository read. Keyed by lowercased `owner/repo`.
+   */
+  private async hotParallelFiles(merge: MergeSettings): Promise<Map<string, readonly string[]>> {
     try {
-      return repositoryPackages(readMergeSettings(loadSettings(this.options.pawsRoot)), repository);
-    } catch (caughtError) {
-      journalCaught(
-        caughtError,
-        "orchestrator.repositoryPackages",
-        null,
-        undefined,
-        this.options.journal,
+      const rule = { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays };
+      const files = await this.store.run((q) => hotFilesSteps(q, this.now(), rule));
+      const names = new Map(files.map((file) => [file.repository.toLowerCase(), file.repository]));
+      return new Map(
+        await Promise.all(
+          [...names].map(
+            async ([key, name]) =>
+              [key, (await this.repositoryMerge(null, name)).parallelFiles] as const,
+          ),
+        ),
       );
-      return [];
+    } catch (error) {
+      journalCaught(error, "orchestrator.hotParallelFiles", null, undefined, this.options.journal);
+      return new Map();
     }
+  }
+
+  /** The repository's `merge` section of `.agents/paws.yaml` on main; defaults when unreadable. */
+  private async repositoryMerge(
+    itemId: string | null,
+    repository: string | { owner: string; repo: string },
+  ) {
+    const [owner = "", repo = ""] =
+      typeof repository === "string" ? repository.split("/") : [repository.owner, repository.repo];
+    return resolveRepositoryMergeSettings(await this.readRepositoryFile(itemId, { owner, repo }));
   }
 
   private *ciFixLimitSteps(q: Q, item: WorkItemRecord): Steps<number> {
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     const limit = repository
-      ? yield* q.one(this.readRepositoryFile(item.id, repository).then((file) => [file.limits]))
+      ? yield* q.one(this.readRepositoryFile(item.id, repository, q).then((file) => [file.limits]))
       : undefined;
     if (limit?.ci_fix_attempts !== undefined) return limit.ci_fix_attempts;
-    const settings = loadSettings(this.options.pawsRoot);
-    if (settings.ciFixAttempts !== undefined) return readMergeSettings(settings).ciFixAttempts;
-    return yield* this.fixRoundLimitSteps(q, item);
+    return this.readMergePolicy().ciFixAttempts;
   }
 
   private fixRoundLimit(item: WorkItemRecord): Promise<number> {
@@ -9177,21 +10055,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private suggestedFindingsMode(repository: string) {
-    try {
-      return suggestedFindingsMode(this.readMergePolicy(), repository);
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.suggestedFindingsMode",
-        null,
-        undefined,
-        this.options.journal,
-      );
-      return "next_turn";
-    }
-  }
-
   private async fixCommit(repo: string, itemId: string, head: string): Promise<string | null> {
     const accepted =
       (await this.store.run((q) => getWorkItemSteps(q, itemId)))?.acceptedHead ?? null;
@@ -9206,7 +10069,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     repository: RepositoryBinding,
   ): Promise<string> {
-    if (this.suggestedFindingsMode(`${repository.owner}/${repository.repo}`) === "off") return "";
+    if ((await this.repositoryMerge(item.id, repository)).suggestedFindings === "off") return "";
     await this.pullCloseoutEvidence(item);
     const findings = undecidedSuggestions(
       await acceptedSuggestions(this.store, item, this.options.pawsRoot).catch((error: unknown) => {
@@ -9659,7 +10522,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       return this.answerVisualReview(open, review, event.dedupeKey, answer, answeredBy);
     }
-    // A reply never decides a link ask: it goes to the agent as guidance.
     if (open.kind === "link") {
       // On a visual review or a risk approval the reply requests changes, so only the delegator
       // or the lead may send it.
@@ -9832,6 +10694,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return false;
       const items = yield* itemsForSessionSteps(q, sessionId);
       if (items.length === 0) yield* stopSessionParentDelegationSteps(q, sessionId, requestedAt);
+      const cancelReason = yield* stoppedBeforeAcknowledgementSteps(
+        q,
+        sessionId,
+        items,
+        requestedAt,
+      );
       if (items.length === 0)
         yield* enqueueOutboxOnceSteps(q, {
           target: "linear",
@@ -9851,7 +10719,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       for (const item of items) {
         if (isTerminalWorkItemState(item.state)) continue;
         const command: LinearCommand = {
-          type: "stop",
+          type: cancelReason === undefined ? "stop" : "cancel",
           itemId: item.id,
           source: "linear",
           requestedAt,
@@ -9861,7 +10729,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           command,
           undefined,
           undefined,
-          options,
+          { ...options, cancelReason },
           self,
           notifications,
         );
@@ -10287,19 +11155,59 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async checkPolicyBlocks(): Promise<void> {
-    for (const { repository, questionId } of await this.store.run(listPolicyOutagesSteps)) {
+    const outages = new Map(
+      (await this.store.run(listPolicyOutagesSteps)).map((row) => [
+        `${row.repository}/${row.path}`,
+        row,
+      ]),
+    );
+    const keys = new Set([...outages.keys(), ...this.policyReadRetries.keys()]);
+    for (const key of keys) {
+      const outage = outages.get(key);
+      const retry = this.pendingPolicyRead(key);
+      if (!outage && !retry?.probe) continue;
+      const path = outage?.path ?? retry!.error.path;
+      const waitUntil = path === REPOSITORY_CONFIG_PATH ? retry?.at : retry?.rateLimitedUntil;
+      if (waitUntil !== undefined && this.now() < waitUntil) continue;
+      const repository = outage?.repository ?? `${retry!.binding.owner}/${retry!.binding.repo}`;
+      const binding =
+        retry?.binding ?? (await this.store.run((q) => policyOutageBindingSteps(q, repository)));
       try {
-        const binding = await this.store.run((q) => policyOutageBindingSteps(q, repository));
+        if (path === REPOSITORY_CONFIG_PATH) {
+          const [owner, repo] = repository.split("/") as [string, string];
+          const file = await this.readRepositoryFile(null, { owner, repo });
+          if (!file.missing && !file.error) {
+            for (const [id, entry] of this.repositoryAdmissions) {
+              const admitted = entry.repository;
+              if (admitted && `${admitted.owner}/${admitted.repo}` === repository)
+                this.repositoryAdmissions.delete(id);
+            }
+            this.policyReadRetries.delete(key);
+            await policyLoads(this.store, repository, this.now(), path);
+          } else if (file.kind === "unavailable") {
+            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, path);
+          } else this.policyReadRetries.delete(key);
+          continue;
+        }
         if (!binding) continue;
         const policy = await this.readRepositoryMainPolicy(binding);
-        if (!("ok" in policy)) await policyLoads(this.store, repository, this.now());
-        else if (!questionId)
-          await holdForPolicyOutage(this.store, {
-            repository,
-            unreadable: policy,
-            now: this.now(),
-          });
+        if (!("ok" in policy)) {
+          this.policyReadRetries.delete(key);
+          await policyLoads(this.store, repository, this.now());
+        } else if (policy.kind === "unavailable") {
+          throw new PolicyReadUnavailable(policy.message, policy.retryAfterMs);
+        } else {
+          this.policyReadRetries.delete(key);
+          if (!outage?.questionId)
+            await holdForPolicyOutage(this.store, {
+              repository,
+              unreadable: policy,
+              now: this.now(),
+            });
+        }
       } catch (error) {
+        if (binding && error instanceof PolicyReadUnavailable)
+          await this.recordPolicyReadFailure(binding, error, true);
         journalCaught(
           error,
           "orchestrator.checkPolicyOutages",
@@ -10416,14 +11324,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async dispatch(): Promise<void> {
-    const { ownerHasRunner, itemRunners } = this.options;
+    const { ownerHasRunner, itemRunners, issueVm } = this.options;
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;
     try {
       await this.reconcileWaitingProfiles();
       const loaded = loadSettings(this.options.pawsRoot);
       merge = readMergeSettings(loaded);
-      if (ownerHasRunner || this.options.itemRunners) config = loaded;
+      if (ownerHasRunner || itemRunners || issueVm) config = loaded;
     } catch (caughtError15) {
       journalCaught(
         caughtError15,
@@ -10436,6 +11344,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
+    const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
+    const missingAccounts = new Map<string, MissingAgentAccount>();
+    const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
     await dispatch(this.store, {
       ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
@@ -10443,41 +11354,68 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
       sessionFor: (q, itemId) => this.itemSessionSteps(q, itemId),
+      admissionRepository: (itemId, version) => {
+        const entry = this.repositoryAdmissions.get(itemId);
+        return entry?.version === version ? (entry.repository ?? undefined) : undefined;
+      },
       ...(await this.options.scheduling?.()),
       ...(merge
         ? {
-            parallelFiles: (repository: string) => parallelFiles(merge, repository),
+            parallelFiles: (repository: string) => parallel.get(repository.toLowerCase()) ?? [],
             overlapHold: merge.overlapHold,
             conflictProne: { conflicts: merge.conflictProneAfter, days: merge.conflictProneDays },
           }
         : {}),
-      ...(this.options.issueVm
+      ...(issueVm && config
         ? {
-            issueVm: (q: Q, itemId: string, opts?: { create?: boolean }) =>
-              this.options.issueVm!(q, itemId, this.now(), opts),
+            issueVm: function* (
+              this: Orchestrator,
+              q: Q,
+              itemId: string,
+              opts?: { create?: boolean },
+            ) {
+              const item = yield* getWorkItemSteps(q, itemId);
+              if (!item) return null;
+              const now = this.now();
+              if (
+                (this.repositoryAdmission(q, item) === undefined ||
+                  (this.hasAdmissionPresets(config) &&
+                    !(yield* this.keptAdmissionLabelsSteps(q, item)))) &&
+                !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
+              )
+                return yield* issueVm(q, itemId, now, { create: false });
+              return yield* this.placeAndReportIssueVmSteps(q, itemId, opts);
+            }.bind(this),
           }
         : {}),
       onWaiting: (itemIds) => this.noteQueued(itemIds),
       onWaits: async (waits) => {
-        await this.noteWaits(waits);
+        await this.noteWaits(waits, modelVerdicts);
         await this.finishOpenedSessions();
       },
       ...(itemRunners
         ? {
             itemRunners: (q: Q, itemId: string) =>
-              this.itemRunnersSteps(q, itemId, itemRunners, config),
+              this.itemRunnersSteps(q, itemId, itemRunners, config, modelVerdicts),
             waitingFor: queueWaitingFor,
           }
         : {}),
-      ...(ownerHasRunner && config
+      ...((ownerHasRunner || issueVm) && config
         ? {
-            ownerHasRunner: (q: Q, itemId: string) =>
-              this.ownerHasRunnerSteps(q, itemId, ownerHasRunner, config),
+            ownerHasRunner: function* (this: Orchestrator, q: Q, itemId: string) {
+              const readiness = yield* this.ownerHasRunnerSteps(q, itemId, config);
+              if (readiness && typeof readiness === "object") {
+                missingAccounts.set(itemId, readiness);
+                return readiness.reason;
+              }
+              missingAccounts.delete(itemId);
+              return readiness;
+            }.bind(this),
             onRunnerSetup: async (itemIds: readonly string[]) => {
               const ready: string[] = [];
               for (const id of itemIds)
                 if (!(await this.awaitsAdmissionLabels(id, config))) ready.push(id);
-              await this.noteRunnerSetup(ready, (item) => this.implementerAgent(item, config));
+              await this.noteRunnerSetup(ready, config, missingAccounts);
             },
             ...(this.options.onRunnerHostRefusals
               ? { onRunnerHostRefusals: this.options.onRunnerHostRefusals }
@@ -10535,7 +11473,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return null;
     });
-    const file = repository ? await this.readRepositoryFile(item.id, repository) : undefined;
+    let file: RepositoryConfig | undefined;
+    if (repository) {
+      const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+      const retry = this.pendingPolicyRead(key);
+      if (!retry || this.now() >= retry.at) {
+        file = await this.readRepositoryFile(item.id, repository);
+        if (file.kind === "unavailable")
+          await this.recordPolicyReadFailure(
+            repository,
+            new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH),
+          );
+        else {
+          if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
+          if (await this.repositoryConfigReady(item, repository, file))
+            await policyLoads(
+              this.store,
+              `${repository.owner}/${repository.repo}`,
+              this.now(),
+              REPOSITORY_CONFIG_PATH,
+            );
+        }
+      }
+    }
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const labels = await this.readProfileLabels(
       item,
@@ -10553,58 +11513,49 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async implementerAgent(item: WorkItemRecord, config: ReturnType<typeof loadSettings>) {
     return (
-      (await this.store.run((q) => this.admissionProfileSteps(q, item, config)))?.agent ??
-      resolveAgentProfiles(config).implementer.agent
+      (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
+        .agent ?? resolveAgentProfiles(config).implementer.agent
     );
   }
 
-  private *admissionProfileSteps(
+  private *admissionProfilesSteps(
     q: Q,
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
-  ): Steps<AgentProfile | undefined> {
+  ): Steps<AgentProfiles | undefined> {
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
-    if (recoveryAgent && isImplementer(recoveryAgent)) return { agent: recoveryAgent, model: null };
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
       current && (current.status === "active" || current.status === "ended")
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
     const allowed = config.agentSettings?.allowed;
-    if (
-      saved?.sources?.implementer === "override" ||
-      (saved?.sources?.implementer === "repository" &&
-        workspaceProfileAllowed(saved.profiles.implementer, allowed))
-    )
-      return saved.profiles.implementer;
     const entry =
       item.state === "queued"
         ? this.repositoryAdmission(q, item)
         : this.repositoryAdmissions.get(item.id);
-    if (
-      entry === undefined &&
-      item.state === "queued" &&
-      this.options.readRepositoryConfig &&
-      this.options.itemRunners
-    )
-      return undefined;
+    if (item.state === "queued" && entry === undefined) return undefined;
     const labels = yield* this.knownProfileLabelsSteps(q, item);
-    if (entry?.file?.agents || allowed)
-      return (yield* this.selectRunProfileSteps(
-        q,
-        item.id,
-        config,
-        labels,
-        entry?.file,
-        undefined,
-        entry?.repository ?? undefined,
-      )).profiles.implementer;
-    const requested = resolveAgentProfiles(config, labels).implementer;
-    const catalogs =
-      requested.model && this.options.modelCatalogs
-        ? yield* this.options.modelCatalogs(q, item.id)
-        : null;
-    return resolveProfileModel(requested, catalogs ?? [], "implementer", saved);
+    const { profiles } = yield* this.selectRunProfileSteps(
+      q,
+      item.id,
+      config,
+      labels,
+      entry?.file,
+      saved ?? undefined,
+      entry?.repository ?? undefined,
+    );
+    for (const role of ["implementer", "reviewer"] as const) {
+      if (
+        saved?.sources?.[role] === "override" ||
+        (saved?.sources?.[role] === "repository" &&
+          workspaceProfileAllowed(saved.profiles[role], allowed))
+      )
+        profiles[role] = saved.profiles[role];
+    }
+    if (recoveryAgent && isImplementer(recoveryAgent))
+      profiles.implementer = { agent: recoveryAgent, model: null };
+    return yield* applyModelAnswersSteps(q, item.id, profiles);
   }
 
   private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -10617,31 +11568,80 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     itemRunners: NonNullable<OrchestratorOptions["itemRunners"]>,
     config: ReturnType<typeof loadSettings> | null,
+    modelVerdicts: Map<string, ItemRunnerVerdicts>,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
-    if (!item || !config) return null;
-    const profile = yield* this.admissionProfileSteps(q, item, config);
-    return profile
-      ? yield* itemRunners(
-          q,
-          itemId,
-          profile,
-          this.now(),
-          this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
-        )
-      : null;
+    if (!item || !config || item.brief?.issueVmIntake) return null;
+    const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
+    if (!profile) return null;
+    const verdicts = yield* itemRunners(
+      q,
+      itemId,
+      profile,
+      this.now(),
+      this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
+    );
+    if (profile.model && verdicts) {
+      const status = yield* itemQuestionStatusSteps(
+        q,
+        item.id,
+        missingModelReason("implementer", profile.agent, profile.model),
+      );
+      if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
+      if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
+        modelVerdicts.set(itemId, verdicts);
+    }
+    if (!verdicts || !this.options.issueVm) return verdicts;
+    const scope = yield* itemOwnerScopeSteps(q, itemId);
+    if (!scope) return verdicts;
+    const vmOwner = { workspaceId: scope.workspaceId, memberUserId: scope.ownerUserId };
+    if ((yield* issueVmAllowanceSteps(q, { ...vmOwner, at: this.now() })) !== 0) return verdicts;
+    if (!verdicts.noOwnRunner) return { ...verdicts, issueVmsOff: true };
+    const member = yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId);
+    const text = `No runner can take this issue: ${member?.name ?? "Its owner"} has no runner and issue VMs are off.`;
+    return { ...verdicts, issueVmsOff: true, runnerHold: { text } };
   }
 
   private *ownerHasRunnerSteps(
     q: Q,
     itemId: string,
-    ownerHasRunner: NonNullable<OrchestratorOptions["ownerHasRunner"]>,
     config: ReturnType<typeof loadSettings>,
-  ): Steps<boolean | null> {
+  ): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return null;
-    const profile = yield* this.admissionProfileSteps(q, item, config);
-    return profile ? yield* ownerHasRunner(q, itemId, profile.agent, this.now()) : null;
+    if (this.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))
+      return true;
+    const profiles = yield* this.admissionProfilesSteps(q, item, config);
+    if (!profiles) return null;
+    if (this.options.issueVm) {
+      const missing = yield* this.missingAgentAccountSteps(q, itemId, profiles);
+      if (missing) return missing;
+    }
+    const readiness = this.options.ownerHasRunner?.(
+      q,
+      itemId,
+      profiles.implementer.agent,
+      this.now(),
+    );
+    return readiness ? yield* readiness : null;
+  }
+
+  private *missingAgentAccountSteps(
+    q: Q,
+    itemId: string,
+    profiles: AgentProfiles,
+  ): Steps<MissingAgentAccount | null> {
+    const owner = yield* itemOwnerScopeSteps(q, itemId);
+    if (!owner) return null;
+    const { implementer, reviewer } = profiles;
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, implementer.agent)))
+      return { reason: "no-agent-account", agent: implementer.agent };
+    if (
+      reviewer.agent !== implementer.agent &&
+      !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))
+    )
+      return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
+    return null;
   }
 
   /** The labels read for this queue entry, or else the ones the last run used. */
@@ -10661,6 +11661,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
   }
 
+  private hasAdmissionPresets(config: ReturnType<typeof loadSettings>): boolean {
+    return Boolean(
+      this.tracker?.issueRepositoryHints &&
+      Object.keys(readAgentSettings(config).presets ?? {}).length,
+    );
+  }
+
   /**
    * Admission is synchronous and picks the agent before a run exists. An item about to be held
    * for a runner may carry a label that names an agent its owner can use, so its labels are read
@@ -10676,8 +11683,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (this.admissionLabelReads.has(itemId)) return true;
     if (
       !item ||
-      !this.tracker?.issueRepositoryHints ||
-      Object.keys(readAgentSettings(config).presets ?? {}).length === 0 ||
+      !this.hasAdmissionPresets(config) ||
       (await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item)))
     )
       return false;
@@ -10715,15 +11721,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
    */
   private async noteRunnerSetup(
     itemIds: readonly string[],
-    agentFor: (item: WorkItemRecord) => Promise<string>,
+    config: ReturnType<typeof loadSettings>,
+    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
   ): Promise<void> {
     const now = this.now();
     for (const id of itemIds) {
       const item = await this.store.run((q) => getWorkItemSteps(q, id));
-      if (!item || item.state !== "queued" || item.cancelRequested) continue;
+      if (!item || item.cancelRequested) continue;
+      const missing = missingAccounts.get(id);
+      if (missing && item.state === "running") {
+        await this.holdForRunnerSetup(item, missing);
+        continue;
+      }
+      if (item.state !== "queued") continue;
       await clearQueueWait(this.store, item.id);
       const need =
-        (await this.options.runnerSetupNeed?.(item.id, await agentFor(item), now)) ?? null;
+        missing ??
+        (await this.options.runnerSetupNeed?.(
+          item.id,
+          await this.implementerAgent(item, config),
+          now,
+        ));
       if (need) {
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
@@ -10749,21 +11767,51 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  private async noteWaits(waits: readonly ItemWait[]): Promise<void> {
+  private async noteWaits(
+    waits: readonly ItemWait[],
+    modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+  ): Promise<void> {
     const current = new Set(waits.map((wait) => wait.itemId));
     for (const itemId of this.waitFaces.keys())
       if (!current.has(itemId)) this.waitFaces.delete(itemId);
-    for (const wait of waits) await this.store.transaction((q) => this.noteWaitSteps(q, wait));
+    for (const wait of waits)
+      await this.store.transaction((q) =>
+        this.noteWaitSteps(q, wait, modelVerdicts?.get(wait.itemId)),
+      );
   }
 
-  private *noteWaitSteps(q: Q, given: ItemWait): Steps<void> {
+  private *noteWaitSteps(q: Q, given: ItemWait, verdicts?: ItemRunnerVerdicts): Steps<void> {
     const wait = sortedWait(given);
     const round =
       wait.kind === "runner" && wait.restart ? yield* fixRoundsSteps(q, wait.itemId) : 0;
     const face = JSON.stringify([wait, round]);
     if (this.waitFaces.get(wait.itemId) === face) return;
-    const item = yield* getWorkItemSteps(q, wait.itemId);
+    const item = yield* getWorkItemSteps(
+      q,
+      wait.itemId,
+      wait.kind === "runner" && !!verdicts?.model,
+    );
     if (!item || item.version !== wait.version || item.sessionKey !== wait.sessionId) return;
+    if (wait.kind === "runner" && verdicts?.model) {
+      if (verdicts.awaitingModelAnswer) return;
+      const options = missingModelOptions(verdicts.runners);
+      if (
+        options &&
+        (yield* this.askMissingModelSteps(
+          q,
+          item,
+          new RunnerModelUnavailable("implementer", verdicts.agent, verdicts.model, options, []),
+        ))
+      )
+        return;
+    }
+    if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
+      yield* this.postSteps(q, item, "thought", wait.noRunner, wait.reminderKey, {
+        deduplicateThought: false,
+      });
+      this.waitFaces.set(wait.itemId, face);
+      return;
+    }
     const mode = yield* getTaskModeSteps(q, item.id);
     const progress = yield* this.sessionProgressSteps(
       q,
@@ -10774,12 +11822,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const name = item.linearIdentifier;
     if (wait.kind === "blocked") {
       const blockers = wait.blockers.length ? wait.blockers.join(", ") : "a blocking issue";
-      yield* progress.wait(q, `Wait for ${blockers}`, `${name}: waiting for ${blockers}`, true);
+      yield* progress.wait(q, `Waiting for ${blockers}`, `${name}: waiting for ${blockers}`, true);
     } else if (wait.kind === "overlap") {
+      const reason = overlapLine(wait.blocker, wait.files, wait.start);
       yield* progress.wait(
         q,
-        `Wait for ${wait.blocker} to merge`,
-        `${name} held: ${overlapLine(wait.blocker, wait.files, wait.start)}`,
+        reason.charAt(0).toUpperCase() + reason.slice(1),
+        `${name} held: ${reason}`,
         true,
       );
     } else if (wait.kind === "runner" && wait.restart) {
@@ -10912,7 +11961,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         implementer: { agent: recoveryAgent, model: null },
       };
       selection.sources = {
-        reviewer: selection.sources?.reviewer ?? "workspace",
+        reviewer: "workspace",
+        ...selection.sources,
         implementer: "override",
       };
     }
@@ -10970,15 +12020,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: RepositoryBinding,
     file?: RepositoryConfig,
   ) {
-    const storedMode = await this.store.run(function* (q) {
-      const scope = yield* itemOwnerScopeRowSteps(q, itemId);
-      if (!scope?.workspaceId) return undefined;
-      const modes = yield* repositoryRuleModesSteps(q, scope.workspaceId);
-      return modes.get(`${repository.owner}/${repository.repo}`.toLowerCase());
-    });
-    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)), {
-      ruleMode: storedMode,
-    });
+    return resolveRepositorySettings(file ?? (await this.readRepositoryFile(itemId, repository)));
   }
 
   private async repositoryLimits(itemId: string) {
@@ -10987,13 +12029,31 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async readRepositoryFile(
-    itemId: string,
-    repository: RepositoryBinding,
+    itemId: string | null,
+    repository: Pick<RepositoryBinding, "owner" | "repo">,
+    q?: Q,
   ): Promise<RepositoryConfig> {
+    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    const retry = this.pendingPolicyRead(key);
+    if (retry && this.now() < retry.at)
+      return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
     try {
-      return await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(
-        mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
-      );
+      const readAt = this.now();
+      const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
+      const file = await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(path);
+      const commit = file.mainCommit;
+      if (itemId && commit) {
+        const record = () =>
+          this.recordMirrorPolicy(itemId, repository, path, commit, readAt, false);
+        if (q)
+          afterCommit(q, () => {
+            void record().catch((error: unknown) =>
+              journalCaught(error, "orchestrator.recordMirrorPolicy", itemId),
+            );
+          });
+        else await record();
+      }
+      return file;
     } catch (error) {
       journalCaught(
         error,
@@ -11038,7 +12098,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     binding?: RepositoryBinding,
     keepRepository = false,
   ): Steps<ProfileSnapshot> {
-    const { agents: limits } = resolveRepositorySettings(repository);
     const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
@@ -11058,13 +12117,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       sources[role] = "workspace";
     };
     const check = (role: ProfileRole, profile: AgentProfile) =>
-      this.options.repositoryProfile?.(q, itemId, role, profile, binding, limits, allowed);
+      this.options.repositoryProfile?.(q, itemId, role, profile, binding, allowed);
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
-    const requests = {
-      implementer: preset ? undefined : repository?.agents?.implementer,
-      reviewer: limits.reviewer,
-    };
+    const requests = (repository?.error === undefined ? repository?.agents : undefined) ?? {};
+    for (const [role, profile] of [
+      ["reviewerFallback", requests.reviewer_fallback],
+      ["helper", requests.helper],
+    ] as const) {
+      const repositoryProfile =
+        role === "reviewerFallback" && profile && !workspaceProfileAllowed(profile, allowed)
+          ? undefined
+          : profile;
+      const chosen = repositoryProfile ?? defaults[role];
+      if (!chosen) continue;
+      requested[role] = chosen;
+      sources[role] = repositoryProfile ? "repository" : "environment";
+    }
     if (!problems) {
       for (const role of roles) {
         const labelProfile = requested[role];
@@ -11099,6 +12168,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
     if (!problems) {
+      const overridden: string[] = [];
       const base = selection.profiles;
       if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
         if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
@@ -11113,13 +12183,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
-          if (!keepRepository && profile?.effort && chosen.effort !== profile.effort)
-            thoughts.push(
-              `\`.agents/paws.yaml\` ${role} effort was clamped to ${chosen.effort} for this repository.`,
-            );
           selection.profiles[role] = chosen;
           sources[role] = "repository";
           delete selection.requestedModels?.[role];
+          if (preset) overridden.push(`${role} ${profileDescription(chosen)}`);
         } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
           const reason =
@@ -11131,11 +12198,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           );
         }
       }
+      if (overridden.length)
+        thoughts.push(
+          `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
+        );
     }
     const { reviewer, reviewerFallback } = selection.profiles;
     if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;
       delete selection.requestedModels?.reviewerFallback;
+      delete sources.reviewerFallback;
     }
     return {
       ...selection,
@@ -11373,11 +12445,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private agentCloseoutHook(item: WorkItemRecord, runId: string): CloseoutProgressHook {
     return {
       record: async (progress) => {
+        if (progress.type === "output") return;
         if (await this.stopped(item.id)) return;
         const stored = await this.storedAgentCloseout(item.id, progress);
-        await this.store.transaction((q) =>
-          recordAgentCloseoutSteps(q, runId, item.id, stored, this.now()),
-        );
+        const clock = this.options.clock ?? systemClock;
+        await recordAgentCloseout(this.store, runId, item.id, stored, clock.now(), clock.mono());
         await this.refreshCloseout(item.id);
       },
     };
@@ -11423,18 +12495,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (progress.head !== head) return;
         if (progress.type === "finished") await finished?.(progress.id);
         const activity = this.checksActivity.get(item.id);
-        if (activity) {
+        if (activity && progress.type !== "output") {
           activity.since = this.now();
-          if (progress.type !== "report") {
-            if (progress.type === "started") activity.commands.add(progress.id);
-            else activity.commands.delete(progress.id);
-          }
+          if (progress.type === "started") activity.commands.add(progress.id);
+          if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
         await this.store.transaction((q) =>
           applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
         );
-        await this.refreshCloseout(item.id);
+        if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };
   }
@@ -11568,14 +12638,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     kind: "thought" | "action" | "response" | "error",
     body: string,
     key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+    details: Deferred<ActivityDetails> = {},
     delivery?: "critical" | "ordered",
   ): Promise<number | undefined> {
     const jobCurrentSteps = (q: Q) => this.jobCurrentSteps(q, item.id);
-    const postSteps = (q: Q) => this.postSteps(q, item, kind, body, key, details, delivery);
+    const postSteps = (q: Q, resolved: ActivityDetails) =>
+      this.postSteps(q, item, kind, body, key, resolved, delivery);
     return this.queuePost(item.id, function* (q) {
       if (!(yield* jobCurrentSteps(q))) return undefined;
-      return yield* postSteps(q);
+      return yield* postSteps(q, yield* deferredSteps(q, details));
     });
   }
 
@@ -11749,7 +12820,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     kind: "thought" | "action" | "response" | "error",
     body: string,
     postKey: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+    details: ActivityDetails = {},
     delivery?: "critical" | "ordered",
   ): Steps<number | undefined> {
     const key = yield* deferredSteps(q, postKey);
@@ -11764,7 +12835,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(yield* this.canReportProgressSteps(
         q,
         item.id,
-        key === `${item.id}:repository`,
+        key === `${item.id}:repository` ||
+          key.startsWith("paused-runner:") ||
+          key.startsWith(`${item.id}:policy-read:`),
         closeout,
       )) &&
       (kind === "thought" ||
@@ -11774,13 +12847,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(kind === "thought" && key.startsWith("pull-request-opened:"))
     )
       return;
+    const { deduplicateThought, ...activity } = details;
     return yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: key,
       delivery,
-      payload: { ...details, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
+      deduplicateThought,
+      payload: { ...activity, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
       now: this.now(),
     });
   }
@@ -11826,7 +12901,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *canReportProgressSteps(
     q: Q,
     itemId: string,
-    repositorySelection = false,
+    whileQueued = false,
     closeoutKeepalive = false,
   ): Steps<boolean> {
     if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
@@ -11834,7 +12909,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (item === null || item.cancelRequested) return false;
     if (
       !["running", "verifying", "merge_queue"].includes(item.state) &&
-      !(repositorySelection && item.state === "queued")
+      !(whileQueued && item.state === "queued")
     )
       return false;
     const sessionId = this.activitySession(item);
@@ -11914,7 +12989,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private remoteAgentForItem(itemId: string) {
-    const runner = this.options.remoteExecution?.agentForItem(itemId);
+    const postPreparing = (q: Q, runId: string, runnerName: string) =>
+      this.postPreparingSteps(q, itemId, runId, runnerName);
+    const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);
@@ -11952,6 +13029,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
+  private *postPreparingSteps(
+    q: Q,
+    itemId: string,
+    runId: string,
+    runnerName: string,
+  ): Steps<void> {
+    const item = yield* getWorkItemSteps(q, itemId);
+    if (item?.currentRunId !== runId) return;
+    yield* this.postSteps(
+      q,
+      item,
+      "thought",
+      `Preparing the checkout and runtimes on ${runnerName}.`,
+      `preparing:${itemId}:${runId}`,
+      { deduplicateThought: false },
+      "ordered",
+    );
+  }
+
   private async mergeTurnTaken(itemId: string): Promise<boolean> {
     const held = this.jobContexts.get(itemId);
     if (!held) {
@@ -11981,9 +13077,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     job: Job,
     context: JobContext,
     operation: () => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const itemId = readString(job.payload, "itemId");
-    if (!itemId) return;
+    if (!itemId) return false;
     if (this.jobContexts.has(itemId)) throw new Error("Task already has an owned job operation");
     if (!(await context.isCurrent())) throw context.signal.reason;
     this.jobContexts.set(itemId, context);
@@ -11993,6 +13089,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.loadProjectOverview(itemId, context.signal);
       await operation();
       if (!(await context.isCurrent())) throw context.signal.reason;
+      if (this.shuttingDown && (await this.stillQueued(itemId))) throw new PawsShutdown();
+      return true;
+    } catch (error) {
+      if (error instanceof PolicyReadUnavailable) {
+        const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+        if (item && (await this.retryPolicyRead(job, context, item, error))) return false;
+      }
+      throw error;
     } finally {
       if (this.jobContexts.get(itemId) === context) {
         this.jobContexts.delete(itemId);
@@ -12000,6 +13104,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.releaseTurnWaiters(itemId);
       }
     }
+  }
+
+  private async stillQueued(itemId: string): Promise<boolean> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    return item?.state === "queued" && !item.cancelRequested;
   }
 
   private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
@@ -12325,15 +13434,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
         if (!turns.length) return;
       }
-      const result = await this.intakeLinearTask(
-        session.issueId,
-        sessionId,
-        `turn:${turns[0]!.eventKey}`,
-        { followupBodies: turns.map((turn) => turn.body), conversation },
-      );
+      const keys = turns.map((turn) => turn.eventKey);
+      const result = await this.intakeLinearTask(session.issueId, sessionId, `turn:${keys[0]}`, {
+        followupBodies: turns.map((turn) => turn.body),
+        conversation,
+      }).catch(async (error: unknown) => {
+        if (!(error instanceof LinearIntakeRefusedError) || !error.response) throw error;
+        await this.enqueueSessionProgress(
+          { sessionId, kind: "response", body: error.message },
+          `intake-refused:${keys[0]}`,
+          session.generation,
+        );
+        await this.store.transaction((q) => discardLinearTurnsSteps(q, sessionId, keys));
+        await this.flush();
+        return null;
+      });
+      if (!result) return;
       if (!result.ok) throw new Error("Follow-up task intake failed");
       if (result.items.length === 0) {
-        const keys = turns.map((turn) => turn.eventKey);
         const now = () => this.now();
         await this.store.transaction(function* (q) {
           yield* discardLinearTurnsSteps(q, sessionId, keys);
@@ -12395,6 +13513,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const before = await this.store.run((q) => getWorkItemSteps(q, item.id));
     const branchHead =
       (await this.store.run((q) => getItemBranchStateSteps(q, item.id)))?.head ?? null;
+    const opened = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+    const repository = opened && (await this.repositoryForItem(item));
+    const github = repository && this.githubForRepository(repository);
+    const record =
+      repository && github && opened
+        ? await this.pullCommentSync(item, repository, github, opened.pullNumber)
+        : null;
     const ci = rebase ? null : await this.followUpCi(item);
     await this.pullCloseoutEvidence(item);
     const retryBaseline = await snapshotRetryBaseline(itemPathId(item), this.options.pawsRoot);
@@ -12403,6 +13528,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const now = this.now();
     const caps = this.options.caps;
     const timeLimits = () => this.timeLimits();
+    const restartWithFeedback = this.restartWithStoredFeedbackSteps.bind(this);
     const restarted = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, target.id);
       if (
@@ -12429,9 +13555,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 "the task changed while Paws read it",
               ).section
             : ci.section;
-      const handoff = durableReplies
-        ? (context ?? "")
-        : [...pending.map((turn) => turn.body), ...(context ? [context] : [])].join("\n\n");
+      const repo = repository && `${repository.owner}/${repository.repo}`;
+      const handoff = [
+        ...(rebase ? [REBASE_CONFLICT_INSTRUCTION] : []),
+        ...(durableReplies ? [] : pending.map((turn) => turn.body)),
+        context,
+        repo &&
+          pull &&
+          `Read comments on ${repo}#${pull.pullNumber} with \`gh pr view --comments\` and \`gh api repos/${repo}/pulls/${pull.pullNumber}/comments\`.`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       if (current.state === "paused") yield* cancelItemQuestionsSteps(q, current.id, now);
       if (target.cancelRequested || target.state === "failed")
         yield* clearItemRecoverySteps(q, target.id);
@@ -12443,9 +13577,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         limits: timeLimits(),
         now,
       });
-      const restartedJob = yield* restartSteps(q, (yield* getWorkItemSteps(q, target.id))!, {
+      const added = record && (yield* record(q));
+      const restartTurn = added ? restartWithFeedback : restartSteps;
+      const restartedJob = yield* restartTurn(q, (yield* getWorkItemSteps(q, target.id))!, {
         reason: rebase ? "conflict" : "follow_up",
-        body: rebase ? `${REBASE_CONFLICT_INSTRUCTION}\n\n${handoff}` : handoff,
+        body: handoff,
         jobKey,
         now,
       });
@@ -12481,6 +13617,35 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       `linear-turns:${item.id}:${(await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId)))[0]?.eventKey ?? ""}`,
     );
     return true;
+  }
+
+  private pullCommentSync(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    github: GitHubBinding,
+    number: number,
+    signal?: AbortSignal,
+  ) {
+    const timeout = AbortSignal.timeout(10_000);
+    return preparePullCommentSync(
+      item,
+      {
+        ...repository,
+        client: github.client,
+        ...this.gitHubCredentials(github),
+        number,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      },
+      this.options.commentFilter ?? {
+        appId: async () => github.appId,
+        appLogin: (name) => this.options.appLogin?.(name) ?? null,
+        ignoredComments: repositoryCommentFilter(() =>
+          this.readRepositoryFile(item.id, repository),
+        ),
+        commentWait: () => this.feedbackWait(),
+      },
+      () => this.now(),
+    );
   }
 
   private async followUpCi(item: WorkItemRecord): Promise<FollowUpCi | null> {
@@ -13969,9 +15134,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     allowed?: AgentSettings["allowed"],
   ): Steps<ProfileSelection> {
     const { modelCatalogs } = this.options;
-    if (!modelCatalogs || !Object.values(requested).some((profile) => profile.model))
-      return { profiles: requested, requestedModels: undefined };
-    const catalogs = (yield* modelCatalogs(q, itemId)) ?? [];
+    const catalogs = (modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
     for (const role of ["implementer", "reviewer", "reviewerFallback", "helper"] as const) {
@@ -14122,22 +15285,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async profileSnapshot(runId: string): Promise<AgentProfiles> {
-    const profiles = await this.storedProfiles(runId);
-    const answer = await this.store.run(function* (q) {
+    const stored = await this.storedProfiles(runId);
+    return this.store.run(function* (q) {
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
-      return itemId ? yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON) : null;
+      if (!itemId) return stored;
+      const profiles = { ...stored };
+      const answer = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
+      const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
+      if (model) {
+        const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
+        profiles.reviewer = { ...same, agent, model };
+        if (profiles.reviewerFallback?.agent === agent) delete profiles.reviewerFallback;
+      }
+      return yield* applyModelAnswersSteps(q, itemId, profiles);
     });
-    const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
-    if (!model) return profiles;
-    const { reviewerFallback, ...rest } = profiles;
-    const kept = reviewerFallback?.agent === agent ? rest : profiles;
-    const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
-    return { ...kept, reviewer: { ...same, agent, model } };
   }
 
   private async storedProfiles(runId: string): Promise<AgentProfiles> {
     const saved = await this.readProfileSnapshot(runId);
-    if (saved) return saved.profiles;
+    if (saved) return this.withReviewerModels(runId, saved);
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
     const run = this.options.modelCatalogs
       ? await this.store.run((q) => getRunSteps(q, runId))
@@ -14154,6 +15320,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
     });
     return kept?.profiles ?? selection.profiles;
+  }
+
+  private async withReviewerModels(runId: string, saved: ProfileSnapshot): Promise<AgentProfiles> {
+    const roles = (["reviewer", "reviewerFallback"] as const).filter(
+      (role) => saved.profiles[role] && saved.profiles[role].model === null,
+    );
+    if (!roles.length) return saved.profiles;
+    const { modelCatalogs } = this.options;
+    const catalogs = await this.store.run(function* (q) {
+      const itemId = (yield* getRunSteps(q, runId))?.itemId;
+      return (itemId && modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
+    });
+    const profiles = { ...saved.profiles };
+    for (const role of roles) profiles[role] = resolveProfileModel(profiles[role]!, catalogs, role);
+    if (Bun.deepEquals(profiles, saved.profiles)) return saved.profiles;
+    await this.saveProfileSnapshot(runId, { ...saved, profiles });
+    return profiles;
   }
 
   private async saveCandidate(runId: string, candidate: AgentIdentity): Promise<void> {
@@ -14947,8 +16130,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : savedAnswer
             ? repositoryAnswer(savedAnswer.answer, savedAnswer.candidates)
             : null;
-      if (!selected && savedAnswer) {
-        const offered = savedAnswer.candidates.filter((previous) =>
+      const inferFromIssue =
+        !savedAnswer &&
+        item.brief?.issueVmIntake &&
+        candidates.length > 1 &&
+        !(await this.repositoryBeforeSelection(item));
+      if (!selected && (savedAnswer || inferFromIssue)) {
+        const original = savedAnswer?.candidates ?? candidates;
+        const offered = original.filter((previous) =>
           candidates.some(
             (candidate) =>
               previous.owner === candidate.owner &&
@@ -14958,9 +16147,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
         const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
         selected = await interpretRepositoryAnswer({
-          answer: savedAnswer.answer,
+          answer: savedAnswer?.answer ?? (await this.workContext(item)).slice(0, 16_000),
+          issueContext: inferFromIssue === true,
           candidates: offered,
-          offered: savedAnswer.candidates,
+          offered: original,
           itemId: item.id,
           pawsRoot: this.options.pawsRoot,
           home: this.options.home,
@@ -15352,6 +16542,11 @@ type LiveOperation = {
   finish(): void;
 };
 
+type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
+  deduplicateThought?: boolean;
+  proof?: readonly string[];
+};
+
 type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
@@ -15474,12 +16669,14 @@ function brokenRuleOf(report: string | undefined): string | undefined {
 
 /** The issue labels kept with the task's merge settings when it started. */
 type ProfileRole = "implementer" | "reviewer";
+type MissingAgentAccount = Extract<RunnerSetupNeed, { reason: "no-agent-account" }>;
 type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 /** What a run saved about its agents, in `run_profile`. */
 type ProfileModelCatalog = {
   agent: AgentModelCatalog["agent"];
   models: readonly { id: string }[];
+  defaultModel?: string | null;
 };
 
 type ProfileSelection = {
@@ -15494,7 +16691,11 @@ function resolveProfileModel(
   snapshot?: ProfileSelection | null,
   allowed?: AgentSettings["allowed"],
 ): AgentProfile {
-  if (profile.model === null) return profile;
+  if (profile.model === null) {
+    if (role !== "reviewer" && role !== "reviewerFallback") return profile;
+    const model = defaultModel(profile.agent, catalogs);
+    return model ? { ...profile, model } : profile;
+  }
   const saved = snapshot?.profiles[role];
   if (
     saved?.agent === profile.agent &&
@@ -15507,6 +16708,21 @@ function resolveProfileModel(
   return eligible ? { ...profile, model: resolveModelFamily(profile.model, eligible) } : profile;
 }
 
+function defaultModel(
+  agent: AgentProfile["agent"],
+  catalogs: readonly ProfileModelCatalog[],
+): string | null {
+  if (agent !== "claude" && agent !== "codex") return null;
+  const catalog = catalogs.find((entry) => entry.agent === agent);
+  const concrete = (id: string | null | undefined) =>
+    id && !["default", "auto"].includes(id) ? id : null;
+  return (
+    concrete(catalog?.defaultModel) ??
+    catalog?.models.map(({ id }) => concrete(id)).find(Boolean) ??
+    null
+  );
+}
+
 function profileDescription(profile: AgentProfile): string {
   return [profile.agent, profile.model ?? "(default model)", profile.effort]
     .filter(Boolean)
@@ -15514,7 +16730,8 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override">;
+  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override"> &
+    Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;

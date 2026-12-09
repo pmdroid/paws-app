@@ -15,8 +15,7 @@ export function createFakeRepositoryConfigReader(
     files: new Map(Object.entries(files)),
     read: async (repo): Promise<RepositoryConfig> => {
       fake.calls.push(repo);
-      const text = fake.files.get(repo);
-      return text === undefined ? { vm: { packages: [] } } : parseRepositoryConfig(text);
+      return parseRepositoryConfig(fake.files.get(repo) ?? "version: 1");
     },
   };
   return fake;

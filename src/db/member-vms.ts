@@ -22,6 +22,12 @@ export type MemberVmStep = (typeof MEMBER_VM_STEPS)[number];
 
 export type MemberVmProvider = "exe-dev" | "boat" | "instabox";
 
+export type MemberVmReportedSize = {
+  vcpus: number | null;
+  memoryGb: number | null;
+  diskGb: number | null;
+};
+
 export type MemberVm = {
   id: string;
   workspaceId: string;
@@ -119,6 +125,34 @@ export function* workspaceMemberVmsSteps(q: Q, workspaceId: string) {
       .orderBy(m.createdAt, m.id),
   );
   return rows as MemberVm[];
+}
+
+export function* memberVmReportedSizesSteps(q: Q, workspaceId: string, ids: string[]) {
+  if (ids.length === 0) return new Map<string, MemberVmReportedSize>();
+  const { memberVm: m, runnerHostStatus: host } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: m.id,
+        vcpus: host.cpuCount,
+        memoryBytes: host.memoryTotalBytes,
+        diskBytes: host.diskTotalBytes,
+      })
+      .from(m)
+      .innerJoin(host, eq(m.runnerId, host.runnerId))
+      .where(and(eq(m.workspaceId, workspaceId), inArray(m.id, ids))),
+  );
+  const gib = 1024 ** 3;
+  return new Map<string, MemberVmReportedSize>(
+    rows.map(({ id, vcpus, memoryBytes, diskBytes }) => [
+      id,
+      {
+        vcpus,
+        memoryGb: memoryBytes === null ? null : Math.round(memoryBytes / gib),
+        diskGb: diskBytes === null ? null : Math.round(diskBytes / gib),
+      },
+    ]),
+  );
 }
 
 export function* memberVmNameTakenSteps(q: Q, name: string) {

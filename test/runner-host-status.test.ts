@@ -21,6 +21,9 @@ import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
 import { filesystemAlmostFull } from "../src/runner-protocol";
+import { setJournalSink } from "../src/journal";
+import { createFakeRunFileObjects } from "../src/run-files";
+import { addSkill, fakeSkillResolver, repairSkillBundles } from "../src/skills";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   issueWorkspaceBootstrap,
@@ -43,7 +46,7 @@ function temporary() {
   return root;
 }
 
-async function fixture() {
+async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects>) {
   const root = temporary();
   const { db, close } = await tempStore();
   open.push(close);
@@ -95,12 +98,14 @@ async function fixture() {
     now: () => now,
   });
   const skillsRoot = join(root, "skills");
-  const http = createRunnerWorkHttp(work, { skillsRoot });
+  const http = createRunnerWorkHttp(work, { skillsRoot, skillObjects });
   const browser = createRunnerHttp(control, { latestRunnerVersion: async () => "2.4.0" });
   return {
     db,
     runnerId,
+    workspaceId: workspace.id,
     skillsRoot,
+    userId,
     fetch: (path: string) => http(new Request(`https://runner.invalid${path}`), runnerId),
     heartbeat: (body: unknown) =>
       http(
@@ -316,6 +321,75 @@ test("a runner with a pending command or open work is not idle", async () => {
   expect((await runner.list()).runners[0]!.idle).toBe(true);
 });
 
+test("durable skills recover an empty cache and refuse corrupt or cross-workspace downloads", async () => {
+  const objects = createFakeRunFileObjects();
+  const runner = await fixture(objects);
+  const registry = {
+    store: runner.db,
+    root: runner.skillsRoot,
+    resolver: fakeSkillResolver(),
+    now: 1,
+    objects,
+  };
+  const skill = await addSkill(registry, { kind: "npm", package: "fake" });
+  const url = `/v1/skills/${skill.name}/${skill.version}`;
+  const legacyKey = `skills/${runner.workspaceId}/${skill.name}/${skill.version}/skill.tar.gz`;
+  const key = `paws/${legacyKey}`;
+  const path = join(runner.skillsRoot, skill.name, skill.version, "skill.tar.gz");
+  const original = await Bun.file(path).bytes();
+  expect(objects.writes).toEqual([key]);
+  expect(await objects.read(key)).toEqual(original);
+  rmSync(path);
+  const response = (await runner.fetch(url))!;
+  expect(response.status).toBe(200);
+  expect(await response.bytes()).toEqual(original);
+  expect(await Bun.file(path).bytes()).toEqual(original);
+
+  rmSync(path);
+  objects.objects.set(legacyKey, original);
+  objects.objects.delete(key);
+  const legacyResponse = (await runner.fetch(url))!;
+  expect(legacyResponse.status).toBe(200);
+  expect(await legacyResponse.bytes()).toEqual(original);
+  expect(objects.writes).toEqual([key]);
+
+  rmSync(path);
+  await objects.write(key, new Uint8Array([0]));
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    expect((await runner.fetch(url))!.status).toBe(404);
+    expect(lines.join("\n")).toContain("Skill bundle checksum mismatch");
+    expect(await Bun.file(path).exists()).toBe(false);
+  } finally {
+    restore();
+  }
+  const legacy = await addSkill(
+    { ...registry, objects: undefined },
+    { kind: "npm", package: "legacy" },
+    { name: "legacy" },
+  );
+  rmSync(join(runner.skillsRoot, "legacy"), { recursive: true });
+  expect(await repairSkillBundles(registry, [legacy])).toEqual([]);
+  expect((await runner.fetch(`/v1/skills/legacy/${legacy.version}`))!.status).toBe(200);
+  const bootstrap = await issueWorkspaceBootstrap(runner.db, "other", runner.now());
+  const other = await consumeWorkspaceBootstrap(runner.db, {
+    id: "ZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    organizationId: "other",
+    name: "Other",
+    userId: runner.userId,
+    tokenHash: workspaceTokenHash(bootstrap),
+    now: runner.now(),
+  });
+  await seed(runner.db, (q) =>
+    q.orm
+      .update(q.t.runner)
+      .set({ workspaceId: other.id })
+      .where(eq(q.t.runner.id, runner.runnerId)),
+  );
+  expect((await runner.fetch(url))!.status).toBe(403);
+});
+
 test("the host sampler reads /proc, statfs, os-release and the release path", () => {
   const root = temporary();
   const proc = join(root, "proc");
@@ -525,6 +599,8 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
   expect((await runner.fetch("/v1/skills/impeccable/2.4.0"))!.status).toBe(403);
   expect((await runner.fetch("/v1/skills/gone/1.0.0"))!.status).toBe(403);
   expect((await runner.fetch("/v1/skills/..%2Fimpeccable/2.4.1"))!.status).toBe(403);
+  rmSync(join(runner.skillsRoot, "impeccable"), { recursive: true });
+  expect((await runner.fetch("/v1/skills/impeccable/2.4.1"))!.status).toBe(404);
 });
 
 test("the host sampler reports processes of the runner user outside the runner's tree", () => {

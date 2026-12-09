@@ -1,5 +1,5 @@
-export { loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
-export type { EnvSource, PawsEnv } from "./env";
+export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
+export type { DeploymentDefaults, EnvSource, PawsEnv } from "./env";
 export {
   agentReadAllowed,
   configSettingsSections,
@@ -14,13 +14,14 @@ export {
   saveSettingsSections,
   configFromSections,
   writeFindingsGroupingTime,
-  updateVmSizes,
+  updateMemberVmProvidersOff,
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
 export type { AgentsConfig, SettingsSectionName, ImplementerName, PawsConfigFile } from "./file";
 export {
   readSettingSections,
+  readSettingsDefaults,
   SETTINGS_SECTIONS,
   settingsSectionsOf,
   useMemorySettings,
@@ -36,17 +37,15 @@ export {
   writeGitHubAccess,
 } from "./github-access";
 export {
-  BOAT_SIZES,
   checkMemberVmSize,
-  checkVmSizeIn,
   isMemberVmPool,
   MEMBER_VM_PROVIDERS,
   memberVmProvider,
-  parseMemberVmSettings,
   memberVmSection,
-  vmSizeFor,
+  parseMemberVmSettings,
 } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
+export { readMemberVmSizes } from "./member-vm-env";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";
@@ -83,10 +82,12 @@ export type { EnvSettingField, EnvSettingGroup, SettingSource } from "./env-sett
 export type { GitHubAppCredentials } from "./github-app";
 
 export {
+  BUNDLED_AGENT_EFFORTS,
   parseAgentSettings,
   modelMatches,
   workspaceProfileAllowed,
   readAgentSettings,
+  ignoredAgentDefaults,
   resolveAgentProfiles,
   repositoryAgentProfileSchema,
   profileSchema,
@@ -102,37 +103,24 @@ export {
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
   DEFAULT_COMMENT_WAIT,
-  DEFAULT_IGNORED_COMMENT_BOTS,
   DEFAULT_MERGE_CHOICE,
-  ignoredCommentBots,
-  reviewApps,
-  ignoredCommentMarkers,
   MAIN_MOVED,
   MAX_CI_FIX_ATTEMPTS,
   MAX_MERGE_PARALLEL,
   MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
-  highRiskPaths,
   parseCommentWait,
-  parseHighRiskPathSettings,
-  parseIgnoredCommentSettings,
   parseMergePolicy,
   parseMergeLanes,
-  parseMergeSettings,
-  parallelFiles,
-  parseParallelFileSettings,
   mergeLaneKey,
   readMergeSettings,
-  repositoryPackages,
   storedMerge,
-  suggestedFindingsMode,
   writeMergePolicy,
 } from "./merge";
 export type {
   CommentWait,
   CommentWaitInput,
-  IgnoredComments,
   MainMoved,
   MergeChoice,
   MergeLane,
@@ -140,10 +128,8 @@ export type {
   MergeNoProject,
   MergeOrder,
   MergePolicy,
-  MergeRepositories,
   MergeSettings,
   StoredMerge,
-  SuggestedFindingsMode,
 } from "./merge";
 
 export {

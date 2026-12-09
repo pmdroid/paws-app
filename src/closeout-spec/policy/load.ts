@@ -9,7 +9,7 @@ import type {
   ResolvedPolicyPresent,
 } from "../types";
 import { decodeUtf8, tryParseYamlValue } from "./document";
-import type { GitBlob, GitReader } from "./git";
+import type { GitBlob, GitReader, PolicyReadError } from "./git";
 import { repoPath } from "./paths";
 import {
   enqueuePolicyPaths,
@@ -41,15 +41,17 @@ export type LoadPolicyInput = {
  */
 export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutcome> {
   const confirmed = await confirmedOriginMain(input);
-  if (!confirmed.ok) return blocked("repo", confirmed.message);
+  if (!confirmed.ok) return blocked("repo", confirmed.message, confirmed);
   const staged = await filled(input, () => materialize(input.git, input.repo, confirmed.commit));
   if (!staged.ok)
-    return staged.message === UNREAD_POLICY
-      ? blocked("repo", staged.message)
-      : { ok: false, source: "repo", message: staged.message, main: confirmed.commit };
+    return blocked(
+      "repo",
+      staged.message,
+      staged,
+      staged.message === UNREAD_POLICY && !staged.kind ? undefined : confirmed.commit,
+    );
   const loaded = loadMemoryPolicy(staged.files);
-  if (!loaded.ok)
-    return { ok: false, source: "repo", message: loaded.message, main: confirmed.commit };
+  if (!loaded.ok) return blocked("repo", loaded.message, {}, confirmed.commit);
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
   return {
     ok: true,
@@ -84,7 +86,8 @@ export type PolicyFilesLoad =
 
 export async function loadPolicyFiles(input: LoadPolicyInput): Promise<PolicyFilesLoad> {
   const staged = await originMainFiles(input);
-  if (!staged.ok) return staged;
+  if (!staged.ok)
+    return { ...staged, ...(staged.kind === "unavailable" ? { unavailable: true } : {}) };
   const loaded = loadMemoryPolicy(staged.files);
   if (!loaded.ok) return loaded;
   if (loaded.absent) return { ok: true, absent: true };
@@ -183,9 +186,7 @@ export async function loadCommitPolicy(
   return { ok: true, policy: loaded.absent ? null : loaded.policy };
 }
 
-async function originMainFiles(
-  input: LoadPolicyInput,
-): Promise<{ ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string }> {
+async function originMainFiles(input: LoadPolicyInput) {
   const confirmed = await confirmedOriginMain(input);
   if (!confirmed.ok) return confirmed;
   return filled(input, () => materialize(input.git, input.repo, confirmed.commit));
@@ -194,20 +195,35 @@ async function originMainFiles(
 export async function filled<T extends { ok: boolean }>(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   read: () => Promise<T>,
-): Promise<T> {
+): Promise<T & PolicyReadError> {
   for (;;) {
     const result = await read();
-    if (result.ok || !(await input.git.fill?.(input.repo))) return result;
+    if (result.ok) return result;
+    const fill = await input.git.fill?.(input.repo);
+    if (!fill) return result;
+    if (fill !== true)
+      return {
+        ...result,
+        kind: fill.kind,
+        retryAfterMs: fill.retryAfterMs,
+        ...(fill.kind === "unavailable" ? { message: fill.stderr, stderr: fill.stderr } : {}),
+      };
   }
 }
 
 /** The `origin/main` commit when the fetch and `ls-remote` name the same one. */
 export async function confirmedOriginMain(
   input: Pick<LoadPolicyInput, "repo" | "git">,
-): Promise<{ ok: true; commit: string } | { ok: false; message: string }> {
+): Promise<{ ok: true; commit: string } | ({ ok: false; message: string } & PolicyReadError)> {
   for (let attempt = 1; ; attempt++) {
     const fetched = await input.git.fetchOriginMain(input.repo);
-    if (!fetched.ok) return { ok: false, message: unavailable(fetched.stderr) };
+    if (!fetched.ok)
+      return {
+        ok: false,
+        kind: fetched.kind,
+        retryAfterMs: fetched.retryAfterMs,
+        message: fetched.kind === "unavailable" ? fetched.stderr : unavailable(fetched.stderr),
+      };
     const commit = fetched.commit.trim().toLowerCase();
     if (!isSha(commit)) return { ok: false, message: "origin/main is unavailable" };
     const listed = await input.git.lsRemoteOriginMain(input.repo);
@@ -251,7 +267,7 @@ function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
 
 function policyWarnings(policy: TreePolicy): DecisionWarning[] {
   const warning = unknownKeysWarning(policy);
-  return warning === undefined ? policy.warnings : [...policy.warnings, warning];
+  return warning === undefined ? [] : [warning];
 }
 
 function unavailable(stderr: string): string {
@@ -279,8 +295,20 @@ function isSha(value: string): boolean {
 
 const UNREAD_POLICY = "could not read the policy file";
 
-function blocked(source: "repo", message: string): PolicyLoadOutcome {
-  return { ok: false, source, message };
+function blocked(
+  source: "repo",
+  message: string,
+  error: PolicyReadError = {},
+  main?: string,
+): PolicyLoadOutcome {
+  return {
+    ok: false,
+    source,
+    message,
+    kind: error.kind ?? "invalid",
+    retryAfterMs: error.retryAfterMs,
+    main,
+  };
 }
 
 function regularMode(mode: string): boolean {

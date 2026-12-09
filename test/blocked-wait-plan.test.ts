@@ -10,7 +10,7 @@ import {
   listOutbox,
 } from "../src/db";
 import { createFakeTracker, type SessionUpdate } from "../src/linear";
-import { Orchestrator } from "../src/loop";
+import { deliverLinearOutbox, Orchestrator } from "../src/loop";
 import type { ItemWait } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -20,14 +20,19 @@ import { tempStore } from "./pglite";
 test("a blocked item's plan keeps one wait step whatever order its blockers come in", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000);
+  const tracker = createFakeTracker();
+  const outbox = new OutboxDispatcher(db, clock);
+  outbox.setHandler((row, context) =>
+    deliverLinearOutbox(row, tracker, async () => {}, context, db),
+  );
   const orchestrator = new Orchestrator({
     store: db,
     admission: workspaceAdmission(db),
     jobs: new JobLoop(db, clock),
-    outbox: new OutboxDispatcher(db, clock),
+    outbox,
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
+    tracker,
     scheduling: async () => ({}),
   });
   const noteWaits = (waits: ItemWait[]) =>
@@ -57,21 +62,24 @@ test("a blocked item's plan keeps one wait step whatever order its blockers come
     const plans = async () =>
       (await listOutbox(db, "session")).filter((row) => row.op === "linear.session.plan");
     const plan = async () => ((await plans()).at(-1)!.payload as SessionUpdate).plan ?? [];
-    const waitSteps = async () => (await plan()).filter((step) => step.content.startsWith("Wait"));
+    const waitSteps = async () =>
+      (await plan()).filter((step) => step.content.startsWith("Waiting for "));
 
     await noteWaits([wait(["PAS-12", "PAS-3"])]);
     await noteWaits([wait(["PAS-3", "PAS-12"])]);
     expect(await plans()).toHaveLength(1);
     expect(await waitSteps()).toEqual([
-      { content: "Wait for PAS-3, PAS-12", status: "inProgress" },
+      { content: "Waiting for PAS-3, PAS-12", status: "inProgress" },
     ]);
 
     const length = (await plan()).length;
     await noteWaits([wait(["PAS-12", "PAS-4", "PAS-3"])]);
     expect(await plan()).toHaveLength(length);
     expect(await waitSteps()).toEqual([
-      { content: "Wait for PAS-3, PAS-4, PAS-12", status: "inProgress" },
+      { content: "Waiting for PAS-3, PAS-4, PAS-12", status: "inProgress" },
     ]);
+    while ((await outbox.tick()).length) await outbox.idle();
+    expect(tracker.sessionUpdates.findLast((update) => update.plan)?.plan).toEqual(await plan());
   } finally {
     await orchestrator.shutdown();
     await close();

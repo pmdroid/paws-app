@@ -21,7 +21,9 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
-import type { ReviewThread } from "../github";
+import { readRecentPullFeedback, type ReviewThread } from "../github";
+import { journalCaught } from "../journal";
+import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { REBASE_CONFLICT_INSTRUCTION, rebaseBudgetForSteps } from "../merge";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps, seenReactionSteps } from "./fix-round-notice";
@@ -95,19 +97,127 @@ export type PullCommentFilter = {
   appId(repository: string): Promise<string | null>;
   /** The Paws App's bot login for `owner/repo`, when known. */
   appLogin(repository: string): string | null;
-  /** Lowercased bot logins whose comments only report status on `owner/repo`. */
-  ignoredBots(repository: string): readonly string[];
-  ignoredMarkers(repository: string): readonly string[];
+  /** Bot logins and literal markers that identify status comments on owner/repo. */
+  ignoredComments(repository: string): IgnoredPullComments | Promise<IgnoredPullComments>;
   /** How long comments and reviews are collected before one restart; the defaults when missing. */
   commentWait?(): PullFeedbackWait;
 };
 
+type IgnoredPullComments = { bots: readonly string[]; markers: readonly string[] };
+
+export function repositoryCommentFilter(
+  read: RepositoryConfigReader,
+): PullCommentFilter["ignoredComments"] {
+  return async (repository) => {
+    const file = await read(repository).catch((error: unknown) => {
+      journalCaught(error, "pull-comments.repositoryCommentFilter", null);
+      return undefined;
+    });
+    const merge = resolveRepositoryMergeSettings(file);
+    return {
+      bots: merge.ignoreCommentBots.map((login) => login.toLowerCase()),
+      markers: merge.ignoreCommentMarkers,
+    };
+  };
+}
+
 const NO_FILTER: PullCommentFilter = {
   appId: async () => null,
   appLogin: () => null,
-  ignoredBots: () => [],
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({ bots: [], markers: [] }),
 };
+
+export const trustedFeedbackAssociations: ReadonlySet<string> = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
+export function trustedFeedbackAuthor(entry: Record<string, unknown>): boolean {
+  return (
+    (typeof entry.author_association === "string" &&
+      trustedFeedbackAssociations.has(entry.author_association)) ||
+    record(entry.user).type === "Bot"
+  );
+}
+
+async function commentRules(name: string, filter: PullCommentFilter) {
+  const appId = await filter.appId(name);
+  const appLogin = filter.appLogin(name)?.toLowerCase();
+  const { bots, markers } = await filter.ignoredComments(name);
+  return (comment: Record<string, unknown>, source: PullCommentRecord["source"]) => {
+    if (!trustedFeedbackAuthor(comment)) return null;
+    if (
+      source === "review" &&
+      (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
+    )
+      return null;
+    const commentId = comment.id;
+    if (typeof commentId !== "number") return null;
+    const body = typeof comment.body === "string" ? comment.body : "";
+    if (body.includes(REVIEW_REPLY_MARKER)) return null;
+    const user = record(comment.user);
+    const author = typeof user.login === "string" ? user.login : null;
+    const login = author?.toLowerCase();
+    const viaApp = record(comment.performed_via_github_app).id;
+    if (appId !== null && viaApp !== undefined && String(viaApp) === appId) return null;
+    if (login !== undefined && (login === appLogin || bots.includes(login))) return null;
+    const isBot = login?.endsWith("[bot]") || viaApp !== undefined;
+    if (isBot && markers.some((marker) => marker !== "" && body.includes(marker))) return null;
+    const inline = source === "inline";
+    const reviewId = {
+      inline: comment.pull_request_review_id,
+      review: commentId,
+      conversation: null,
+    }[source];
+    const line = comment.line ?? comment.original_line;
+    return {
+      source,
+      commentId,
+      author,
+      body,
+      reviewId: typeof reviewId === "number" ? reviewId : null,
+      path: inline && typeof comment.path === "string" ? comment.path : null,
+      line: inline && typeof line === "number" ? line : null,
+    };
+  };
+}
+
+export async function preparePullCommentSync(
+  item: WorkItemRecord,
+  input: Parameters<typeof readRecentPullFeedback>[0],
+  filter: PullCommentFilter,
+  now: () => number,
+): Promise<((q: Q) => Steps<boolean>) | null> {
+  const batches = await readRecentPullFeedback(input).catch((error: unknown) => {
+    journalCaught(error, "pull-comments.syncPullComments", item.id);
+    return [];
+  });
+  if (batches.every(({ entries }) => entries.length === 0)) return null;
+  const accept = await commentRules(`${input.owner}/${input.repo}`, filter);
+  const wait = filter.commentWait?.();
+  const receivedAt = now();
+  return function* (q) {
+    const current = yield* getWorkItemSteps(q, item.id);
+    if (!current || ["merged", "completed", "cancelled"].includes(current.state)) return false;
+    const pull = yield* getItemPullRequestSteps(q, item.id);
+    if (pull?.pullNumber !== input.number) return false;
+    let added = false;
+    for (const { source, entries } of batches) {
+      for (const entry of entries) {
+        const accepted = accept(record(entry), source);
+        if (!accepted) continue;
+        const receipt = yield* recordAndReactSteps(
+          q,
+          { ...accepted, itemId: item.id, pullNumber: input.number, receivedAt },
+          wait,
+        );
+        added ||= receipt.recorded;
+      }
+    }
+    return added;
+  };
+}
 
 /**
  * Record a new comment on a pull request Paws opened: a comment-only review, an inline review
@@ -121,6 +231,10 @@ export async function prepareCommentDelivery(
   body: unknown,
   now: number,
   filter: PullCommentFilter = NO_FILTER,
+  options?: {
+    owned(target: CommentTarget): Promise<boolean>;
+    readWait?: () => PullFeedbackWait | undefined;
+  },
 ): Promise<((q: Q) => Steps<CommentReceipt>) | null> {
   const payload = record(body);
   const repository = record(payload.repository);
@@ -137,95 +251,61 @@ export async function prepareCommentDelivery(
   if (comment === null) return null;
   const expected = event === "pull_request_review" ? "submitted" : "created";
   if (payload.action !== expected) return null;
-  if (
-    event === "pull_request_review" &&
-    (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
-  )
-    return null;
-  const commentId = comment.id;
-  if (typeof commentId !== "number") return null;
-  const user = record(comment.user);
-  const author = typeof user.login === "string" ? user.login : null;
-  const viaApp = record(comment.performed_via_github_app).id;
-  const appId = await filter.appId(name);
-  const appLogin = filter.appLogin(name);
-  if (appId !== null && viaApp !== undefined && String(viaApp) === appId) return null;
-  if (author !== null) {
-    const login = author.toLowerCase();
-    if (appLogin !== null && login === appLogin.toLowerCase()) return null;
-    if (filter.ignoredBots(name).includes(login)) return null;
-  }
-  const text = typeof comment.body === "string" ? comment.body : "";
-  if (filter.ignoredMarkers(name).some((marker) => marker !== "" && text.includes(marker)))
-    return null;
-  const wait = filter.commentWait?.();
-  // Paws' own replies to handed-off comments, posted with a token that is not the App's.
-  if (text.includes(REVIEW_REPLY_MARKER)) return null;
-  if (event === "issue_comment") {
-    const issue = record(payload.issue);
-    if (typeof issue.number !== "number" || issue.pull_request === undefined) return null;
-    const pullNumber = issue.number;
-    return function* (q: Q): Steps<CommentReceipt> {
-      // A conversation comment names no branch; only a pull request Paws recorded opening counts,
-      // which also leaves out every fork.
-      const item = yield* itemForPullSteps(q, owner, repo, pullNumber);
-      if (item === null) return NOT_RECORDED;
-      return yield* recordAndReactSteps(
-        q,
-        {
-          source: "conversation",
-          commentId,
-          itemId: item.id,
-          pullNumber,
-          reviewId: null,
-          author,
-          body: text,
-          path: null,
-          line: null,
-          receivedAt: now,
-        },
-        wait,
-      );
-    };
-  }
+  const source =
+    event === "issue_comment" ? "conversation" : expected === "submitted" ? "review" : "inline";
+  const issue = record(payload.issue);
   const pull = record(payload.pull_request);
   const head = record(pull.head);
-  const pullNumber = pull.number;
+  const pullNumber = source === "conversation" ? issue.number : pull.number;
+  if (typeof pullNumber !== "number") return null;
   const branch = head.ref;
-  if (
-    typeof pullNumber !== "number" ||
-    typeof branch !== "string" ||
+  const headRepositoryId = record(head.repo).id;
+  let target: CommentTarget;
+  if (source === "conversation") {
+    if (issue.pull_request === undefined) return null;
+    target = { owner, repo, pullNumber };
+  } else {
     // Paws pushes its branch to the base repository; a fork can reuse the branch name.
-    typeof record(head.repo).id !== "number" ||
-    record(head.repo).id !== repository.id
-  )
-    return null;
-  const inline = event === "pull_request_review_comment";
+    if (
+      typeof branch !== "string" ||
+      typeof headRepositoryId !== "number" ||
+      headRepositoryId !== repository.id
+    )
+      return null;
+    if (
+      source === "review" &&
+      (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
+    )
+      return null;
+    target = { owner, repo, branch };
+  }
+  if (options && !(await options.owned(target))) return null;
+  const accept = await commentRules(name, filter);
+  const accepted = accept(comment, source);
+  if (!accepted) return null;
+  const wait = options?.readWait ? options.readWait() : filter.commentWait?.();
   return function* (q: Q): Steps<CommentReceipt> {
-    const item = yield* itemForBranchSteps(q, owner, repo, branch);
+    const item =
+      "branch" in target
+        ? yield* itemForBranchSteps(q, owner, repo, target.branch)
+        : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
     if (item === null) return NOT_RECORDED;
-    const opened = yield* getItemPullRequestSteps(q, item.id);
-    if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
-    const reviewId = inline ? comment.pull_request_review_id : commentId;
-    const line = comment.line ?? comment.original_line;
+    if ("branch" in target) {
+      const opened = yield* getItemPullRequestSteps(q, item.id);
+      if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
+    }
     return yield* recordAndReactSteps(
       q,
-      {
-        source: inline ? "inline" : "review",
-        commentId,
-        itemId: item.id,
-        pullNumber,
-        reviewId: typeof reviewId === "number" ? reviewId : null,
-        author,
-        body: text,
-        path: inline && typeof comment.path === "string" ? comment.path : null,
-        line: inline && typeof line === "number" ? line : null,
-        receivedAt: now,
-      },
+      { ...accepted, itemId: item.id, pullNumber, receivedAt: now },
       wait,
     );
   };
 }
+
+type CommentTarget = { owner: string; repo: string } & (
+  | { pullNumber: number }
+  | { branch: string }
+);
 
 export type CommentReceipt = { recorded: boolean; enqueued: boolean };
 
@@ -245,7 +325,7 @@ function* recordAndReactSteps(
   return receipt;
 }
 
-function* itemForPullSteps(
+export function* itemForPullSteps(
   q: Q,
   owner: string,
   repo: string,

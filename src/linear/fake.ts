@@ -117,7 +117,9 @@ export type FakeTracker = LinearSessionAdapter &
     blockerReads: string[][];
     blockerFailures: Error[];
     progress: ProgressUpdate[];
+    issueComments: Map<string, { id: string; issueId: string; body: string }>;
     questions: SessionElicitation[];
+    elicitationInputs: Record<string, unknown>[];
     statuses: StatusUpdate[];
     /** Current state type per issue id; an unset issue reads as `started`. */
     issueStateTypes: Map<string, string>;
@@ -141,6 +143,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
   const blockerFailures: Error[] = [];
   const progress: ProgressUpdate[] = [];
   const questions: SessionElicitation[] = [];
+  const elicitationInputs: Record<string, unknown>[] = [];
   const statuses: StatusUpdate[] = [];
   const issueStateTypes = new Map<string, string>();
   const sessionUpdates: SessionUpdate[] = [];
@@ -174,7 +177,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
   }
   async function createElicitation(question: SessionElicitation, options?: TrackerRequestOptions) {
     options?.signal?.throwIfAborted();
-    elicitationInput(question);
+    elicitationInputs.push(elicitationInput(question));
     questions.push(question);
     return { id: question.id ?? crypto.randomUUID() };
   }
@@ -243,7 +246,9 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
     blockerReads,
     blockerFailures,
     progress,
+    issueComments: new Map(),
     questions,
+    elicitationInputs,
     statuses,
     issueStateTypes,
     sessionUpdates,
@@ -418,6 +423,10 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
             .map((edge) => edge.blockerLinearIssueId),
         ]),
       );
+    },
+    async createIssueComment(input, options) {
+      options?.signal?.throwIfAborted();
+      this.issueComments.set(input.id, input);
     },
     async postProgress(update, options) {
       await createActivity(update, options);

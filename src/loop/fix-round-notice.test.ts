@@ -218,15 +218,14 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
             number: 7,
             pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" },
           },
-          comment: { id, body, user: { login: "pascal" } },
+          comment: { id, body, author_association: "MEMBER", user: { login: "pascal" } },
         }),
       },
       clock.now(),
       {
         appId: async () => "42",
         appLogin: () => "paws-test[bot]",
-        ignoredBots: () => [],
-        ignoredMarkers: () => [],
+        ignoredComments: () => ({ bots: [], markers: [] }),
       },
     );
   await comment(6001, github.comments[0]!.body);
@@ -238,8 +237,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
 const FILTER = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredBots: () => ["linter[bot]"],
-  ignoredMarkers: () => ["<!-- status -->"],
+  ignoredComments: () => ({ bots: ["linter[bot]"], markers: ["<!-- status -->"] }),
 };
 
 async function inlineComment(
@@ -262,6 +260,7 @@ async function inlineComment(
           body: input.body,
           path: "src/rank.ts",
           line: 12,
+          author_association: "MEMBER",
           user: { login: input.author },
           ...(input.app === undefined ? {} : { performed_via_github_app: { id: input.app } }),
         },
@@ -305,7 +304,7 @@ test("comments Paws ignores get no 👀 and no Linear thought", async () => {
   await inlineComment(db, clock.now(), { id: 1, author: "someone", body: "Mine.", app: 42 });
   await inlineComment(db, clock.now(), { id: 2, author: "paws-test[bot]", body: "Mine." });
   await inlineComment(db, clock.now(), { id: 3, author: "linter[bot]", body: "Lint." });
-  await inlineComment(db, clock.now(), { id: 4, author: "pascal", body: "<!-- status --> ok" });
+  await inlineComment(db, clock.now(), { id: 4, author: "ci[bot]", body: "<!-- status --> ok" });
   await drain();
 
   expect(await pendingPullComments(db, "eng-1")).toEqual([]);

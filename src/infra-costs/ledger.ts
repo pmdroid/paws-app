@@ -1,3 +1,4 @@
+import { issueVmHourlyUsd } from "../issue-vm";
 import {
   infraUsageSteps,
   lockInfraCostDaySteps,
@@ -64,18 +65,14 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
       const ms = duration(interval, from);
       if (ms === 0) continue;
       if (interval.provider === "host") addRunnerUsage(interval.hostRunnerId, interval, ms);
-      const prices = {
-        "exe-dev": interval.exeDevHourlyUsd,
-        boat: interval.boatHourlyUsd,
-        instabox: interval.instaboxHourlyUsd,
-      };
       if (
         interval.provider !== "exe-dev" &&
         interval.provider !== "boat" &&
         interval.provider !== "instabox"
       )
         continue;
-      const hourlyUsd = interval.hourlyUsd ?? prices[interval.provider];
+      const hourlyUsd =
+        interval.hourlyUsd ?? issueVmHourlyUsd({ ...interval, provider: interval.provider });
       if (hourlyUsd === null) continue;
       let entry = vmUsage.get(interval.vmId);
       if (!entry) {

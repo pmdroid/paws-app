@@ -4,7 +4,8 @@ import { esc } from "./format";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
-type Limits = { perMember: number; workspaceMax: number; deleteAfterDays: number };
+type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
+type IssueVmSettings = Limits & { exeDevImage?: boolean };
 type Grant = { id: string; memberUserId: string; limit: number; endsAt: number };
 type Member = {
   userId: string;
@@ -26,23 +27,20 @@ type Note = { text: string; failed: boolean };
 type SnapshotProvider = "boat" | "instabox";
 type VmProvider = "exe-dev" | SnapshotProvider;
 type ProviderKeys = Record<VmProvider, { set: boolean }>;
-type VmSize = { cpu?: number; memoryGb?: number; diskGb?: number; image?: string; pool?: string };
-type VmSizes = {
-  offProviders?: VmProvider[];
-  providers: Record<VmProvider, { size: VmSize; allowed?: [number, number][]; note?: string }>;
-};
+type VmProviderSettings = { provider?: VmProvider; offProviders?: VmProvider[] };
+type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
   month: string;
   spentUsd: number;
   monthlyLimitUsd: number;
-  prices: Record<VmProvider, number | null>;
+  catalog?: { checkedAt: string; sizes: Record<VmProvider, CatalogSize[]> };
   snapshots?: Record<SnapshotProvider, string | null>;
 };
 
 const LIMITS: [keyof Limits, string, number, number][] = [
   ["perMember", "Issues each member may run at once", 0, 50],
   ["workspaceMax", "Issues the whole workspace may run at once", 1, 500],
-  ["deleteAfterDays", "Delete a sleeping VM after (days)", 1, 60],
+  ["deleteAfterHours", "Delete a sleeping VM after (hours)", 1, 1440],
 ];
 const SIZE: [string, string, number, number][] = [
   ["vmVcpus", "vCPUs per VM", 1, 32],
@@ -65,18 +63,28 @@ const SNAPSHOT_PROVIDERS: [SnapshotProvider, string][] = [
   ["instabox", "InstaBox"],
 ];
 const VM_PROVIDERS: [VmProvider, string][] = [["exe-dev", "exe.dev"], ...SNAPSHOT_PROVIDERS];
-const EXE_FIELDS: [keyof VmSize, string][] = [
-  ["cpu", "CPUs"],
-  ["memoryGb", "Memory (GB)"],
-  ["diskGb", "Disk (GB)"],
-  ["image", "Image"],
-  ["pool", "Default pool"],
-];
-const EXE_SIZE_HINT =
-  '<p class="sub">This size applies to Create VM runners and exe.dev issue VMs.</p>';
 const SNAPSHOT_HINT =
   "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.";
 const usd = (value: number) => `$${value.toFixed(2)}`;
+const hourlyUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+
+function catalogMarkup(catalog: NonNullable<Spend["catalog"]>) {
+  const date = esc(catalog.checkedAt);
+  const providers = VM_PROVIDERS.map(([key, label]) => {
+    const rows = catalog.sizes[key]
+      .map(
+        ({ vcpus, memoryGb, diskGb, hourlyUsd: rate }) =>
+          `<tr><td>${vcpus}</td><td>${memoryGb}</td><td>${diskGb}</td><td>${hourlyUsd.format(rate)}</td></tr>`,
+      )
+      .join("");
+    return `<tbody aria-label="${label}"><tr><th scope="rowgroup" colspan="4">${label}</th></tr>${rows}</tbody>`;
+  }).join("");
+  return `<div class="col"><p class="sub">Hourly prices checked <time datetime="${date}">${date}</time></p><table aria-label="Issue VM hourly prices"><thead><tr><th scope="col">vCPU</th><th scope="col">Memory (GB)</th><th scope="col">Disk (GB)</th><th scope="col">USD/hr</th></tr></thead>${providers}</table></div>`;
+}
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
   const response = await fetch(new URL(path, engine), {
@@ -110,7 +118,7 @@ function field(id: string, name: string, label: string, value: string, min: numb
 export function createIssueVmSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
-  let limits: Limits | null = null;
+  let limits: IssueVmSettings | null = null;
   let spend: Spend | null = null;
   let providerKeys: ProviderKeys | null = null;
   let members: Member[] = [];
@@ -119,7 +127,7 @@ export function createIssueVmSettings() {
   let viewer: string | null = null;
   let hosts = new Map<string, Host>();
   let notes: Record<string, Note> = {};
-  let vm: VmSizes | null = null;
+  let vm: VmProviderSettings | null = null;
   let busy = false;
   let recipient = "";
   const admin = () => settingsAreEditable();
@@ -147,15 +155,20 @@ export function createIssueVmSettings() {
       `${values([
         ["Each member", perMember],
         ["Whole workspace", `${limits.workspaceMax} at once`],
-        ["Sleeping VMs", `Deleted after ${plural(limits.deleteAfterDays, "day")}`],
+        ["Sleeping VMs", `Deleted after ${plural(limits.deleteAfterHours, "hour")}`],
       ])}${editor("issue-vm-limits-edit", "Edit limits", form)}${note("limits")}`,
     );
   };
-  const money = (id: string, name: string, label: string, value: number | null, hint: string) =>
-    `<div class="settings-field"><label for="${id}">${label}</label><input id="${id}" name="${name}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" value="${value === null ? "" : String(value)}"><p class="sub">${hint}</p></div>`;
+  const runnerImageSection = () =>
+    limits
+      ? section(
+          "Runner image",
+          `<div class="opts"><div data-design-primitive><label class="ds-choice"><input id="issue-vm-runner-image" type="checkbox" role="switch" aria-describedby="issue-vm-runner-image-hint"${limits.exeDevImage ? " checked" : ""}${off()}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">Start <a href="http://exe.dev">exe.dev</a> VMs from the Paws runner image</span></label></div><p class="sub" id="issue-vm-runner-image-hint">Faster starts: the runner, Docker and Tailscale come preinstalled. When no image exists for the runner version, Paws installs as before.</p></div>${note("runner-image")}`,
+        )
+      : "";
   const spendSection = () => {
     if (!spend) return admin() ? section("Cost", note("spend")) : "";
-    const { spentUsd, monthlyLimitUsd: limit, prices } = spend;
+    const { spentUsd, monthlyLimitUsd: limit, catalog } = spend;
     const share = limit > 0 ? spentUsd / limit : 1;
     const text = `${usd(spentUsd)} of ${usd(limit)} spent in ${spend.month}`;
     const bar = `<div class="col"><div class="between"><span>This month</span><span class="mono">${text}</span></div><progress class="${share >= 1 ? "full" : share >= 0.8 ? "high" : ""}" max="${limit > 0 ? limit : 1}" value="${limit > 0 ? Math.min(spentUsd, limit) : 1}" aria-label="${text}"></progress></div>`;
@@ -163,25 +176,20 @@ export function createIssueVmSettings() {
       share >= 1
         ? '<p class="settings-message err" data-spend-exhausted>The monthly limit is reached: no new cloud issue VMs start this month.</p>'
         : "";
-    const keys = providerKeys;
-    const priced = VM_PROVIDERS.filter(([key]) => (prices[key] ?? null) !== null);
     const unavailable =
-      !priced.length || (keys && !priced.some(([key]) => keys[key].set))
-        ? '<p class="settings-message err" data-spend-unavailable>No issue VM can start: set an hourly price for a provider with a saved key.</p>'
+      providerKeys && !VM_PROVIDERS.some(([key]) => providerKeys?.[key].set)
+        ? '<p class="settings-message err" data-spend-unavailable>Save a provider key in Runner VMs to start cloud issue VMs.</p>'
         : "";
-    const price = (value: number | null) =>
-      value === null ? "No hourly price set" : `${usd(value)} an hour`;
-    const list = `<ul class="opts" aria-label="Hourly prices">${VM_PROVIDERS.map(([key, label]) => `<li data-price="${key}">${label}: ${price(prices[key] ?? null)}</li>`).join("")}</ul>`;
     const form = admin()
       ? editor(
           "issue-vm-spend-edit",
           "Edit spend",
-          `<form data-spend class="col" novalidate>${money("issue-vm-spend-limit", "monthlyLimitUsd", "Monthly limit (US dollars)", limit, "Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.")}${VM_PROVIDERS.map(([key, label]) => money(`issue-vm-price-${key}`, key, `${label} price per VM hour (US dollars)`, prices[key] ?? null, "0 to 1000000")).join("")}<div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
+          `<form data-spend class="col" novalidate><div class="settings-field"><label for="issue-vm-spend-limit">Monthly limit (US dollars)</label><input id="issue-vm-spend-limit" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" value="${limit}"><p class="sub">Cloud issue VMs stop starting once this month's spend reaches it. VMs on your own hosts aren't counted.</p></div><div class="row"><button class="btn" type="submit"${off()}>Save spend</button></div></form>`,
         )
       : "";
     return section(
       "Cost",
-      `${unavailable}${bar}${exhausted}${list}${form}${note("spend")}${note("keys")}`,
+      `${unavailable}${bar}${exhausted}${form}${note("spend")}${note("keys")}${catalog ? catalogMarkup(catalog) : ""}`,
     );
   };
   const snapshotsEditor = () => {
@@ -262,46 +270,19 @@ export function createIssueVmSettings() {
       `${shown.length ? shown.map(hostRow).join("") : '<p class="sub">No machine hosts issue VMs yet.</p>'}${add}${note("hosts")}`,
     );
   };
-  const sizeText = (size: VmSize) =>
-    size.cpu === undefined && size.memoryGb === undefined
-      ? "Provider default"
-      : `${size.cpu ?? "default"} vCPUs · ${size.memoryGb ?? "default"} GB`;
   const vmRow = ([key, label]: [VmProvider, string]) => {
-    const { size, allowed, note: hint } = vm!.providers[key];
     const on = !vm!.offProviders?.includes(key);
-    const extra =
-      key === "exe-dev"
-        ? EXE_FIELDS.slice(2)
-            .filter(([name]) => size[name] !== undefined)
-            .map(([name, text]) => ` · ${text} ${esc(String(size[name]))}`)
-            .join("")
-        : "";
-    const sizeHint = key === "exe-dev" ? EXE_SIZE_HINT : "";
-    if (!admin())
-      return `<li data-vm-row="${key}">${label}: ${esc(sizeText(size))}${extra}, ${on ? "on" : "off"}${sizeHint}</li>`;
+    if (!admin()) return `<li data-vm-row="${key}">${label}: ${on ? "on" : "off"}</li>`;
     const snapshot = key === "exe-dev" ? null : (spend?.snapshots?.[key] ?? null);
-    const summary = `<span class="sub" data-vm-summary="${key}">${esc(sizeText(size))}${extra}${snapshot ? ` · snapshot ${esc(snapshot)}` : ""}</span>`;
-    const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}" aria-label="Make new VMs on ${label}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1"><strong>${label}</strong> ${summary}</span></label>`;
-    const fields =
-      key === "exe-dev"
-        ? EXE_FIELDS.map(([name, text]) => {
-            const value = esc(size[name] === undefined ? "" : String(size[name]));
-            const kind =
-              name === "image" || name === "pool" ? "" : ' type="number" inputmode="numeric"';
-            return `<div class="settings-field"><label for="vm-size-${name}">${text}</label><input id="vm-size-${name}" name="${name}"${kind} value="${value}" placeholder="exe.dev default"></div>`;
-          }).join("")
-        : allowed
-          ? `<div class="settings-field"><label for="vm-size-${key}">Size</label><select id="vm-size-${key}" name="size"><option value="">Provider default</option>${allowed.map(([cpu, memory]) => `<option value="${cpu}/${memory}"${size.cpu === cpu && size.memoryGb === memory ? " selected" : ""}>${cpu} vCPUs · ${memory} GB</option>`).join("")}</select></div>`
-          : "";
-    const form =
-      key === "exe-dev" || allowed
-        ? editor(
-            `vm-size-edit-${key}`,
-            `Change ${label} size`,
-            `<form data-vm-size="${key}" class="col" novalidate>${fields}<div class="row"><button class="btn" type="submit"${off()}>Save ${label} size</button></div></form>`,
-          )
-        : `<p class="sub" data-vm-note="${key}">${esc(hint ?? "")}</p>`;
-    return `<div class="opts" data-vm-row="${key}">${toggle}${sizeHint}${form}</div>`;
+    const summary = snapshot
+      ? ` <span class="sub" data-vm-summary="${key}">snapshot ${esc(snapshot)}</span>`
+      : "";
+    const toggle = `<label class="settings-inherit"><input type="checkbox" role="switch" data-vm-on="${key}" aria-label="Make new VMs on ${label}"${on ? " checked" : ""}${off()}><span class="min-w-0 flex-1"><strong>${label}</strong>${summary}</span></label>`;
+    const unavailable =
+      providerKeys?.[key].set === false
+        ? `<p class="sub" data-vm-note="${key}">Save the ${label} key in Runner VMs.</p>`
+        : "";
+    return `<div class="opts" data-vm-row="${key}">${toggle}${unavailable}</div>`;
   };
   const vmSection = () => {
     if (!vm)
@@ -311,7 +292,7 @@ export function createIssueVmSettings() {
     const rows = VM_PROVIDERS.map(vmRow).join("");
     return section(
       "Cloud providers",
-      `${admin() ? `${rows}${snapshotsEditor()}` : `<ul class="col" aria-label="VM sizes">${rows}</ul>`}${note("vm")}`,
+      `${admin() ? `${rows}${snapshotsEditor()}` : `<ul class="col" aria-label="Cloud providers">${rows}</ul>`}${note("vm")}`,
       "vm-sizes",
     );
   };
@@ -320,12 +301,17 @@ export function createIssueVmSettings() {
     renderMarkup(
       root,
       admin()
-        ? `${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
+        ? `${deletesSection()}${limitsSection()}${runnerImageSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
         : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
     );
   };
-  const vmRequest = async (body?: unknown) => {
-    vm = await request<VmSizes>(engine!, "/api/settings/vm-sizes", body ? "PUT" : "GET", body);
+  const vmRequest = async (body?: { offProviders: VmProvider[] }) => {
+    vm = await request<VmProviderSettings>(
+      engine!,
+      "/api/settings/vm-sizes",
+      body ? "PUT" : "GET",
+      body,
+    );
   };
   const attempt = async <T>(key: string, work: () => Promise<T>) => {
     try {
@@ -377,7 +363,7 @@ export function createIssueVmSettings() {
   const load = async () => {
     if (!engine) return;
     const limitsLoad = () =>
-      attempt("limits", () => request<Limits>(engine!, "/api/settings/issue-vm"));
+      attempt("limits", () => request<IssueVmSettings>(engine!, "/api/settings/issue-vm"));
     const spendLoad = async () => {
       try {
         spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
@@ -441,26 +427,17 @@ export function createIssueVmSettings() {
         const body = numbers(form);
         if (Object.values(body).some((value) => value === null || Number.isNaN(value)))
           throw new Error("Enter a whole number for each limit.");
-        limits = await request<Limits>(engine!, "/api/settings/issue-vm", "PUT", body);
+        limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
         await refreshMembers("Limits saved.");
       });
     else if (form.matches("[data-spend]"))
       void run("spend", "Spend settings saved.", async () => {
-        const { monthlyLimitUsd, ...entered } = numbers(form);
-        const prices = Object.fromEntries(
-          Object.entries(entered).filter(([, value]) => value !== null),
-        );
-        if (
-          monthlyLimitUsd === null ||
-          [...form.querySelectorAll<HTMLInputElement>("input")].some(
-            (input) => input.validity?.badInput,
-          ) ||
-          [monthlyLimitUsd, ...Object.values(prices)].some((value) => Number.isNaN(value))
-        )
-          throw new Error("Enter the monthly limit and each price in US dollars.");
+        const input = form.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!;
+        const monthlyLimitUsd = Number(input.value);
+        if (input.value === "" || input.validity?.badInput || !Number.isFinite(monthlyLimitUsd))
+          throw new Error("Enter the monthly limit in US dollars.");
         spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", {
           monthlyLimitUsd,
-          prices,
         });
       });
     else if (form.matches("[data-snapshots]"))
@@ -499,20 +476,6 @@ export function createIssueVmSettings() {
         if (body.slotCap === null) delete body.slotCap;
         hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", body));
       });
-    } else if (form.matches("[data-vm-size]")) {
-      const key = form.dataset.vmSize as VmProvider;
-      const label = VM_PROVIDERS.find(([id]) => id === key)![1];
-      const size: Record<string, string | number> = {};
-      const select = form.querySelector<HTMLSelectElement>("select");
-      if (select?.value) {
-        const [cpu, memoryGb] = select.value.split("/").map(Number);
-        Object.assign(size, { cpu, memoryGb });
-      }
-      for (const input of form.querySelectorAll<HTMLInputElement>("input[name]")) {
-        const value = input.value.trim();
-        if (value) size[input.name] = input.type === "number" ? Number(value) : value;
-      }
-      void run("vm", `${label} size saved.`, () => vmRequest({ sizes: { [key]: size } }));
     } else if (form.matches("[data-add-host]")) {
       const id = form.querySelector<HTMLSelectElement>("select")!.value;
       void run("hosts", "Runner now hosts microVMs.", async () => {
@@ -523,8 +486,17 @@ export function createIssueVmSettings() {
   const change = (event: Event) => {
     const target = event.target as HTMLSelectElement;
     if (target.id === "issue-vm-grant-member") recipient = target.value;
+    if (!engine || busy) return;
+    if (target.id === "issue-vm-runner-image" && limits) {
+      const exeDevImage = (target as unknown as HTMLInputElement).checked;
+      const body = { ...limits, exeDevImage };
+      void run("runner-image", "Runner image setting saved.", async () => {
+        limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
+      });
+      return;
+    }
     const provider = target.dataset.vmOn as VmProvider | undefined;
-    if (!provider || !vm || !engine || busy) return;
+    if (!provider || !vm) return;
     const on = (target as unknown as HTMLInputElement).checked;
     const others = (vm.offProviders ?? []).filter((name) => name !== provider);
     const label = VM_PROVIDERS.find(([id]) => id === provider)![1];

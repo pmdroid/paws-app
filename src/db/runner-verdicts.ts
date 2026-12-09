@@ -20,6 +20,7 @@ export type ItemRunnerVerdict = {
   rejection: string | null;
   code?: PlacementRefusalCode;
   hostConfig: "repository" | "sign-in" | null;
+  models?: string[];
   cooldown?: { account: string; until: number | null };
 };
 
@@ -37,6 +38,11 @@ export type ItemRunnerVerdicts = {
   runners: ItemRunnerVerdict[];
   pinnedRunnerId?: string;
   placementPinnedRunnerId?: string;
+  awaitingModelAnswer?: true;
+  waitingForMoreMemory?: string;
+  noOwnRunner?: true;
+  issueVmsOff?: true;
+  runnerHold?: { text: string; reminderKey?: string };
 };
 
 export type RunnerHostRefusal = {
@@ -48,15 +54,20 @@ export type RunnerHostRefusal = {
 };
 
 export function modelUnofferedReason(agent: string, model: string): string {
-  return `${agent} does not offer ${model}`;
+  return `${agent} doesn't offer ${model}`;
 }
 
-export function noRunnerOffersLine(verdicts: ItemRunnerVerdicts): string | null {
-  const { agent, model, runners } = verdicts;
-  return model &&
-    runners.some((runner) => runner.code === "model_not_offered") &&
-    !runners.some((runner) => runner.rejection === null || runner.code === "no_free_capacity")
-    ? `No runner offers ${agent} ${model}`
+export function runnerRejectionsLine(details: readonly string[], subject = "this item"): string {
+  const lines = [...new Set(details)];
+  return `No runner can take ${subject}: ${[
+    ...lines.slice(0, 3),
+    ...(lines.length > 3 ? [`and ${lines.length - 3} more`] : []),
+  ].join("; ")}`;
+}
+
+export function missingModelOptions(refusals: readonly { models?: string[] }[]): string[] | null {
+  return refusals.length && refusals.every(({ models }) => models !== undefined)
+    ? [...new Set(refusals.flatMap(({ models }) => models ?? []))]
     : null;
 }
 

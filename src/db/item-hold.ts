@@ -316,6 +316,21 @@ export type HoldInterval = {
   open: boolean;
 };
 
+export function* currentItemSlotWaitSteps(q: Q, itemId: string) {
+  const { itemHoldInterval: i, workItem: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ blockers: i.blockers, since: i.startedAt })
+      .from(i)
+      .innerJoin(w, eq(w.id, i.itemId))
+      .where(
+        and(eq(i.itemId, itemId), isNull(i.endedAt), eq(i.reason, "slot"), eq(w.state, "queued")),
+      ),
+  );
+  const line = (row?.blockers as string[] | undefined)?.[0];
+  return row && line ? { line, since: row.since } : null;
+}
+
 export function* holdIntervalsSteps(
   q: Q,
   window: { repository?: string; itemIds?: readonly string[]; from: number; to: number },

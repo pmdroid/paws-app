@@ -1,5 +1,33 @@
 import { expect, test } from "bun:test";
-import { formatPullRequestCloseout } from "./summary";
+import { formatPullRequestCloseout, formatRulecheckFindings } from "./summary";
+
+test.each([0, 3])("Rulecheck sorts findings and counts %i stored omissions", (findingsOmitted) => {
+  const findings = Array.from({ length: 12 }, (_, index) => ({
+    path: index % 2 === 0 ? "b.ts" : "a.ts",
+    line: 12 - index,
+    column: 1,
+    ruleId: "test-rule",
+    remediation: "Use the shared helper.",
+  }));
+  const itemUrl = "https://paws.example/dashboard/issues/PAS-1";
+  const formatted = formatRulecheckFindings(
+    {
+      findings,
+      findingsOmitted,
+      mode: "shadow",
+      outcome: "findings",
+      version: null,
+      stderrTail: "",
+    },
+    itemUrl,
+  );
+  expect(formatted.count).toBe(12 + findingsOmitted);
+  expect(formatted.lines).toEqual([
+    ...[1, 3, 5, 7, 9, 11].map((line) => `[test-rule] a.ts:${line} — Use the shared helper.`),
+    ...[2, 4, 6, 8].map((line) => `[test-rule] b.ts:${line} — Use the shared helper.`),
+    `…and ${2 + findingsOmitted} more on the item page: ${itemUrl}`,
+  ]);
+});
 
 const risk = "Risk: normal — no high-risk path changed";
 const result = {

@@ -13,6 +13,8 @@ import {
   parseOverviewResponse,
   parseQuestionDetailResponse,
   parseQuestionListResponse,
+  parseSetupResponse,
+  SETUP_API_PATH,
   questionPath,
   QUESTIONS_API_PATH,
   type EvidenceListResponse,
@@ -23,18 +25,17 @@ import {
   type OverviewResponse,
   type QuestionDetailResponse,
   type QuestionListResponse,
+  type SetupResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
-import { readHealthAlerts, type HealthAlert } from "./health-alerts";
 import { createResourceReader, type ResourceReader } from "./resource-reader";
 import { routeResource, type Route } from "./route";
-import { settingsAreEditable } from "./settings-pages";
 
 export interface PageResources {
   issues: IssueListResponse | null;
   issue: IssueDetailResponse | null;
   overview: OverviewResponse | null;
-  alerts: HealthAlert[];
+  setup: SetupResponse | null;
   mergeQueue: MergeQueueResponse | null;
   questions: QuestionListResponse | null;
   question: QuestionDetailResponse | null;
@@ -50,7 +51,6 @@ export interface PageLoaderOptions {
   reader: () => string;
   signedIn: (response: Response) => Promise<boolean>;
   resources?: ResourceReader;
-  alerts?: () => Promise<HealthAlert[]>;
 }
 
 function parseList(input: unknown) {
@@ -60,6 +60,11 @@ function parseList(input: unknown) {
 
 function parseOverview(input: unknown) {
   const parsed = parseOverviewResponse(input);
+  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
+}
+
+function parseSetup(input: unknown) {
+  const parsed = parseSetupResponse(input);
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
 }
 
@@ -95,13 +100,11 @@ function parseDetail(input: unknown) {
 
 export function createPageLoader(options: PageLoaderOptions) {
   const resources = options.resources ?? createResourceReader();
-  const alerts =
-    options.alerts ?? (() => (settingsAreEditable() ? readHealthAlerts() : Promise.resolve([])));
   const data: PageResources = {
     issues: null,
     issue: null,
     overview: null,
-    alerts: [],
+    setup: null,
     mergeQueue: null,
     questions: null,
     question: null,
@@ -146,14 +149,17 @@ export function createPageLoader(options: PageLoaderOptions) {
         });
       }
       if (resource === "overview") {
-        const [read, active] = await Promise.all([
+        const [read, setup] = await Promise.all([
           resources.read(OVERVIEW_API_PATH, reader, parseOverview),
-          alerts(),
+          resources.read(SETUP_API_PATH, reader, parseSetup).catch((caught) => {
+            journalCaught(caught, "pageLoader.load.setup", null);
+            return null;
+          }),
         ]);
         if (read.kind === "response") return await refused(read.response);
         return apply(() => {
           data.overview = read.body;
-          data.alerts = active;
+          data.setup = setup?.kind === "loaded" ? setup.body : null;
         });
       }
       if (resource === "mergeQueue") {
@@ -164,7 +170,20 @@ export function createPageLoader(options: PageLoaderOptions) {
       if (resource === "issues") {
         const list = await resources.read(ISSUES_API_PATH, reader, parseList);
         if (list.kind === "response") return await refused(list.response);
-        return apply(() => (data.issues = list.body));
+        if (!current()) return "stale";
+        const merge = list.body.issues.some((item) => item.state === "merge_queue")
+          ? await resources.read(MERGE_QUEUE_API_PATH, reader, parseMergeQueue).catch((caught) => {
+              journalCaught(caught, "pageLoader.load.issueMergeQueue", null);
+              return null;
+            })
+          : null;
+        if (!current()) return "stale";
+        if (merge?.kind === "response" && !(await options.signedIn(merge.response)))
+          return "signed-out";
+        return apply(() => {
+          data.issues = list.body;
+          data.mergeQueue = merge?.kind === "loaded" ? merge.body : null;
+        });
       }
       if (resource === "questions") {
         const read = await resources.read(QUESTIONS_API_PATH, reader, parseQuestions);
@@ -227,7 +246,7 @@ export function createPageLoader(options: PageLoaderOptions) {
       data.issues = null;
       data.issue = null;
       data.overview = null;
-      data.alerts = [];
+      data.setup = null;
       data.mergeQueue = null;
       data.questions = null;
       data.question = null;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BUNDLED_AGENT_EFFORTS } from "../config";
 
 export type BundledAgent = "claude" | "codex" | "grok";
 export type BundledList = Record<BundledAgent, string[]>;
@@ -9,7 +10,7 @@ export const BUNDLED_MODELS: Record<
 > = {
   claude: {
     models: ["opus", "fable", "sonnet", "haiku"],
-    efforts: ["low", "medium", "high", "xhigh", "max"],
+    efforts: BUNDLED_AGENT_EFFORTS.claude,
     defaultModel: "fable",
   },
   codex: {
@@ -23,12 +24,12 @@ export const BUNDLED_MODELS: Record<
       "gpt-5.6-terra",
       "gpt-5.6-luna",
     ],
-    efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    efforts: BUNDLED_AGENT_EFFORTS.codex,
     defaultModel: "gpt-6.1-sol",
   },
   grok: {
     models: ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"],
-    efforts: ["low", "medium", "high", "xhigh"],
+    efforts: BUNDLED_AGENT_EFFORTS.grok,
     defaultModel: "grok-4.7",
   },
 };

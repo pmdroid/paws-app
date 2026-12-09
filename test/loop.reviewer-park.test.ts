@@ -1,9 +1,9 @@
+import { useFixtureSettings } from "./fixture-agent-defaults";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
-import { useMemorySettings } from "../src/config";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   enqueueJob,
@@ -18,9 +18,6 @@ import {
   type Steps,
   listOpenQuestions,
   fixRoundsSteps,
-  itemOwnerScopeRowSteps,
-  setRepositoryRuleModeSteps,
-  type RepositoryRuleMode,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";
@@ -60,7 +57,7 @@ const finding = {
 
 async function verified(
   rulecheck: false | "clean" | "missing" | "findings" | "unjudged" = false,
-  mode: RepositoryRuleMode = "shadow",
+  mode: "shadow" | "enforce" = "shadow",
 ) {
   const layout = await h.repoLayout("paws-reviewer-park-");
   const seed = path.join(layout.root, "seed");
@@ -72,6 +69,11 @@ async function verified(
     const rules = path.join(seed, ".rulecheck", "rules");
     mkdirSync(rules, { recursive: true });
     writeFileSync(path.join(rules, "rule"), "base rule");
+    if (mode === "enforce")
+      writeFileSync(
+        path.join(seed, ".agents", "paws.yaml"),
+        "version: 1\nrulecheck: { mode: enforce }\n",
+      );
     const policy = path.join(seed, ".agents", "closeout.yaml");
     writeFileSync(
       policy,
@@ -82,7 +84,7 @@ async function verified(
     await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
   }
   const reviewWith = (model: string) =>
-    useMemorySettings(
+    useFixtureSettings(
       layout.pawsRoot,
       `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "${model}"\n`,
     );
@@ -208,21 +210,6 @@ async function verified(
   };
   try {
     await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
-    if (mode === "enforce")
-      await db.run(function* (q) {
-        const scope = yield* itemOwnerScopeRowSteps(
-          q,
-          (yield* q.one(q.orm.select().from(q.t.workItem)))!.id,
-        );
-        expect(scope?.workspaceId).toBeTruthy();
-        yield* setRepositoryRuleModeSteps(q, {
-          workspaceId: scope!.workspaceId!,
-          repository: "pmdroid/paws-demo",
-          mode,
-          now: Date.now(),
-          updatedBy: null,
-        });
-      });
     const fixes = mode === "enforce" && rulecheck === "findings";
     const blocked = rulecheck === "missing" || (mode === "enforce" && rulecheck === "unjudged");
     const ready = async () => {

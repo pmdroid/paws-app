@@ -724,7 +724,7 @@ export function withRulecheckFindings(full: FullStatus): FullStatus {
     diagnostics: [],
   };
   const rule: StatusCheck = {
-    ...check("rules", "rule", "failed", "bun .agents/probes/rulecheck.ts", null),
+    ...check("rules", "rule", "failed", "bun .agents/probes/rulecheck-change.ts", null),
     attempt: 3,
     exitCode: 1,
     elapsedMs: 2_400,
@@ -778,13 +778,14 @@ export function mergeQueueOf(full: FullStatus): MergeQueueResponse {
     project: full.project,
     entries: full.mergeQueue,
     history: full.mergeHistory ?? [],
-    issues: full.items.map(({ id, title, owner, project, pr, branch }) => ({
+    issues: full.items.map(({ id, title, owner, project, pr, branch, mergePhase }) => ({
       id,
       title,
       owner,
       project,
       pr,
       branch,
+      ...(mergePhase ? { mergePhase } : {}),
     })),
     pushOutages: full.pushOutages ?? [],
   };
@@ -842,7 +843,7 @@ export function questionReaders(
 
 /** What `GET /api/overview` carries of `full`, through the response parser. */
 export function overviewOf(full: FullStatus): OverviewResponse {
-  const mergeDetails = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry.detail]));
+  const mergeEntries = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry]));
   const runs = new Map(full.runs.map((run) => [run.id, run]));
   const parsed = parseOverviewResponse(
     JSON.parse(
@@ -854,7 +855,8 @@ export function overviewOf(full: FullStatus): OverviewResponse {
           const verdict = full.verdicts.find((entry) => entry.itemId === issue.id);
           return {
             ...issue,
-            mergeDetail: mergeDetails.get(issue.id) ?? undefined,
+            mergeDetail: mergeEntries.get(issue.id)?.detail ?? undefined,
+            ciWait: mergeEntries.get(issue.id)?.ciWait,
             run: run ? { state: run.state, usagePause: run.usagePause } : null,
             verdict: verdict
               ? {
@@ -876,7 +878,6 @@ export function overviewOf(full: FullStatus): OverviewResponse {
         linearWebhook: full.linearWebhook ?? null,
         pushOutages: full.pushOutages ?? [],
         mergeQueueCount: full.items.filter((entry) => entry.state === "merge_queue").length,
-        setup: { github: true, runner: true, agent: true, delegated: full.items.length > 0 },
       }),
     ),
   );

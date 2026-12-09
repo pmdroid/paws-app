@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { waitFor } from "../../../../test/wait-for";
 import { createRunners, type MemberVm, type Runner } from "./runners";
 import { unmountReactRoots } from "./react-roots";
 import type { IssueVmRow } from "./issue-vms";
@@ -38,6 +39,7 @@ const runner: Runner = {
   os: null,
   version: "1.2.0",
   idle: true,
+  agents: [{ agent: "claude", state: "needs-sign-in" }],
   codingAgents: [
     { agent: "claude", current: "2.0.0", pending: null, reportedAt: 1 },
     { agent: "codex", current: "0.9.0", pending: null, reportedAt: 1 },
@@ -60,6 +62,8 @@ beforeEach(() => {
     if (path === "/api/auth/session") return Response.json({ userId: "owner", role: "member" });
     if (path === `/api/runners/${RUNNER}/policy`) return Response.json({ ownerUserId: "owner" });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
+    if (path === "/api/runners/agent-accounts")
+      return Response.json({ accounts: [{ agent: "claude", credential: {}, usage: null }] });
     if (path === "/api/runners/vm") return Response.json({ available: false });
     if (path === "/api/workspaces/members")
       return Response.json({ members: [{ id: "owner", name: "Owner" }] });
@@ -117,6 +121,50 @@ test("the Agents block lists agents and versions without sign-in or usage", asyn
   expect(requests.some((request) => String(request.init?.body ?? "").includes("sharing"))).toBe(
     false,
   );
+});
+
+test("Packages shows repository requests and install states without editing", async () => {
+  asAdmin();
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = new URL(String(url), ORIGIN).pathname;
+    if (path === "/api/vm-hosts") return Response.json({ hosts: [] });
+    if (path !== "/api/settings/runner-packages") return fallback(url as string, init);
+    requests.push({ url: path, init });
+    return Response.json({
+      runnerId: RUNNER,
+      packages: ["manual-only"],
+      requested: [
+        { name: "git", repositories: ["acme/app"] },
+        { name: "libpq-dev", repositories: ["acme/app"] },
+        { name: "jq", repositories: ["acme/app", "acme/tools"] },
+      ],
+      states: [
+        { name: "git", state: "installed", version: "2.43", error: null },
+        { name: "libpq-dev", state: "failed", version: null, error: "Unavailable" },
+      ],
+      errors: [],
+    });
+  }) as unknown as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
+  createRunners().mount(root, ORIGIN, "live", RUNNER);
+  const section = await waitFor(() =>
+    root.querySelector(`section[aria-labelledby="runner-${RUNNER}-packages"]`),
+  );
+  if (!section) throw new Error("Packages section was not rendered");
+  expect(section.querySelector("h3")?.textContent).toBe("Packages");
+  expect([...section.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+    "gitInstalled 2.43 · acme/app",
+    "libpq-devFailed: Unavailable · acme/app",
+    "jqWaiting · acme/app, acme/tools",
+  ]);
+  expect(section.querySelector("form, input, button")).toBeNull();
+  expect(
+    requests
+      .filter(({ url }) => url === "/api/settings/runner-packages")
+      .map(({ init }) => init?.method ?? "GET"),
+  ).toEqual(["GET"]);
 });
 
 test("Add a runner shows the server's refusal instead of a command", async () => {
@@ -288,6 +336,7 @@ const memberVm = (id: string, step: MemberVm["step"], patch: Partial<MemberVm> =
   step,
   failure: null,
   runnerId: null,
+  size: null,
   steps: [
     { step: "create", state: step === "create" ? "running" : "done", elapsedMs: 1000 },
     { step: "install", state: "pending", elapsedMs: null },
@@ -330,11 +379,32 @@ const posted = (path: string) =>
     .filter((request) => request.url === path)
     .map((request) => JSON.parse(String(request.init!.body)));
 
+test.each([
+  [{ vcpus: 4, memoryGb: 8, diskGb: 50 }, "4 vCPU · 8 GB · 50 GB disk"],
+  [{ vcpus: 4, memoryGb: 8, diskGb: null }, "4 vCPU · 8 GB"],
+  [{ vcpus: null, memoryGb: 8, diskGb: null }, "8 GB"],
+  [null, "Size not reported yet"],
+] as const)("shows a ready member VM's reported size (%j)", async (size, label) => {
+  const root = await mountWithVms([memberVm("ready", "ready", { runnerId: RUNNER, size })], null);
+  expect(root.querySelector("[data-runner-row] [data-member-vm-size]")?.textContent).toBe(label);
+});
+
+test("shows the reported size in a member VM runner's details", async () => {
+  const vm = memberVm("ready", "ready", {
+    runnerId: RUNNER,
+    size: { vcpus: 4, memoryGb: 8, diskGb: 50 },
+  });
+  const root = await mountWithVms([vm], RUNNER);
+  expect(root.querySelector("[data-member-vm-size]")?.textContent).toBe(
+    "4 vCPU · 8 GB · 50 GB disk",
+  );
+});
+
 test("only VMs that are not Ready get a card, and Retry posts the card's id", async () => {
   const root = await mountWithVms(
     [
       memberVm("ready", "ready", { runnerId: RUNNER }),
-      memberVm("setup", "create"),
+      memberVm("setup", "create", { size: null }),
       memberVm("broken", "install", { failure: "install failed" }),
     ],
     null,
@@ -344,6 +414,7 @@ test("only VMs that are not Ready get a card, and Retry posts the card's id", as
     expect.stringContaining("broken-paws"),
   ]);
   expect(root.textContent).not.toContain("ready-paws");
+  expect(root.querySelector('[data-member-vm="create"] [data-member-vm-size]')).toBeNull();
   expect(root.querySelectorAll("[data-vm-retry]")).toHaveLength(1);
   root.querySelector<HTMLElement>('[data-vm-retry="broken"]')!.click();
   await settle();
@@ -470,7 +541,7 @@ test("a runner that is not a member VM has no Delete VM", async () => {
   expect(root.querySelector("[data-vm-delete]")).toBeNull();
 });
 
-test("the Runners page leaves member VM size to Settings, for admins too", async () => {
+test("the Runners page leaves member VM size settings to Workspace, for admins too", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     const path = new URL(String(url), ORIGIN).pathname;
@@ -566,6 +637,7 @@ const othersRunner: Runner = {
   name: "dana-box",
   ownerUserId: "dana",
   ownerName: "Dana",
+  agents: [{ agent: "claude", state: "signed-in" }],
 };
 
 test("an admin sees their runners, the shared hosts, members' runners and the add controls", async () => {
@@ -578,6 +650,10 @@ test("an admin sees their runners, the shared hosts, members' runners and the ad
     "members",
   ]);
   const [yours, hosts, , members] = sections;
+  expect(yours!.querySelector("td:nth-child(4) .tag.bad")?.textContent).toBe(
+    "Claude needs sign-in",
+  );
+  expect(members!.querySelector("td:nth-child(4) .tag")?.textContent).toBe("Claude signed in");
   expect(yours!.querySelector("h2")!.textContent).toBe("Your runners");
   expect(yours!.textContent).toContain(
     "Only you use these, with your own agent accounts. An admin adds them.",
@@ -650,7 +726,11 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
     failure: null,
   };
   const root = await mountSections("admin", {
-    runners: [runner, hostRunner],
+    runners: [
+      runner,
+      hostRunner,
+      { ...othersRunner, agents: [{ agent: "claude", state: "unavailable", reason: "busy" }] },
+    ],
     vms: [
       creating,
       {
@@ -659,9 +739,16 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
         identifier: "PAS-2",
         failure: "Capacity exhausted\nProvider trace",
       },
+      { ...creating, identifier: "PAS-3", phase: "installing", runnerId: othersRunner.id },
+      {
+        ...creating,
+        identifier: "PAS-4",
+        phase: "failed",
+        detail: "Installation failed: <script>alert(1)</script>",
+      },
     ],
   });
-  const [first, second] = root.querySelectorAll("#issue-vms-heading + ul li");
+  const [first, second, installing, failed] = root.querySelectorAll("#issue-vms-heading + ul li");
   expect(first!.querySelector(".tag")?.textContent).toMatch(/^Creating · 1m \d+s$/);
   expect(first!.querySelector(".ds-glyph-running")).not.toBeNull();
   expect(first!.querySelector("a")?.getAttribute("href")).toBe("/dashboard/issues/PAS-1");
@@ -670,6 +757,15 @@ test("Issue VMs shows creating time, linked issues, capacity and the first failu
   expect(second!.querySelector(".tag.text-state-failed")?.textContent).toBe("Failed");
   expect(second!.querySelector("p.text-state-failed")?.textContent).toBe("Capacity exhausted");
   expect(second!.textContent).not.toContain("Provider trace");
+  expect(installing!.querySelector(".tag")?.textContent).toBe("Installing runner");
+  expect(installing!.querySelector(".tag.warn")?.textContent).toBe("Claude unavailable: busy");
+  expect(installing!.querySelector(".ds-glyph-running")).not.toBeNull();
+  expect(failed!.querySelector(".tag .ds-glyph-human")).not.toBeNull();
+  expect(failed!.querySelector(".tag")?.textContent).toBe("Failed");
+  expect(failed!.querySelector("p.text-state-failed")?.textContent).toBe(
+    "Installation failed: <script>alert(1)</script>",
+  );
+  expect(failed!.querySelector("script")).toBeNull();
 });
 
 test.each([true, false])("empty Issue VMs with provider configured: %s", async (providerSet) => {

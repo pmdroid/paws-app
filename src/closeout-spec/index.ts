@@ -105,6 +105,7 @@ export {
   mainTestChecks,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
+  FETCH_TIMEOUT_MS,
   preExistingFindings,
   fixAttemptLimit,
   fixesLeft,
@@ -123,6 +124,7 @@ export {
   trustedProbePassIds,
   trustedRulecheckPass,
   checkoutPolicyFiles,
+  COMMIT_LOOKUP_UNREACHABLE,
   trustedMirrorMain,
   readMainPolicy,
   useGitReader,
@@ -213,9 +215,17 @@ export {
 } from "./session";
 export { createEvidenceStore, useEvidenceRecordObjects } from "./evidence/index";
 export type { EvidenceRecordObjects } from "./evidence/index";
-export { runTestCheck, type FailedTest, type TestAdapter, type TestPlan } from "./tests";
-export { RULECHECK_REUSED, type RulecheckResult } from "./run/rulecheck";
+export {
+  failedTestFiles,
+  runTestCheck,
+  type FailedTest,
+  type TestAdapter,
+  type TestPlan,
+} from "./tests";
+export { RULECHECK_REUSED, rulecheckPasses, type RulecheckResult } from "./run/rulecheck";
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";
-export { createFakeGitReader } from "./policy/git";
+export { createFakeGitReader, type GitReader } from "./policy/git";
+
+export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";

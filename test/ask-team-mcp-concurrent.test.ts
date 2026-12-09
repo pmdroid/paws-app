@@ -22,7 +22,7 @@ test("tool calls issued together reach the host at once", async () => {
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
   const bridge = Bun.spawn(["bun", join(import.meta.dir, "../src/acp/ask-team-mcp.ts")], {
-    env: { ...process.env, PAWS_ASK_TEAM_SOCKET: socketPath, PAWS_HOST_TOOLS: "run_closeout" },
+    env: { ...process.env, PAWS_ASK_TEAM_SOCKET: socketPath, PAWS_HOST_TOOLS: "run_check" },
     stdin: "pipe",
     stdout: "pipe",
   });
@@ -35,7 +35,7 @@ test("tool calls issued together reach the host at once", async () => {
           jsonrpc: "2.0",
           id: index + 1,
           method: "tools/call",
-          params: { name: "run_closeout", arguments: { id } },
+          params: { name: "run_check", arguments: { id } },
         })}\n`,
       );
     }

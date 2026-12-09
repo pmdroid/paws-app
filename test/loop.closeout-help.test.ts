@@ -328,3 +328,32 @@ test("the exported re-verify path settles an unanswered question without the age
   expect((await jobs(db)).map((job) => job.jobKey)).toEqual([`policy-loaded:${question.id}`]);
   expect(await runs(db)).toBe(1);
 });
+
+test("a commit lookup GitHub could not answer offers only Retry Closeout and Stop", async () => {
+  const { db } = await parked();
+  await askCloseoutHelp(
+    db,
+    "ses_1",
+    help(
+      "Closeout: blocked\nMessage: Closeout could not find the head commit d44e4ad3d57b… in acme/app.\nPaws looked in: local git (no mirror), GitHub (error: 502).\nGitHub could not be reached; retry Closeout.",
+    ),
+    { now: NOW },
+  );
+  const asked = (await listCloseoutRecoveries(db, "ENG-2"))[0]!;
+  const question = await getQuestion(db, asked.questionId);
+  expect(question?.options).toEqual(["Retry Closeout", "Stop"]);
+  expect((await delivered(db))[0]?.body).not.toContain("Reply with guidance");
+});
+
+test("a commit GitHub doesn't have keeps the guidance answer", async () => {
+  const { db } = await parked();
+  await askCloseoutHelp(
+    db,
+    "ses_1",
+    help(
+      "Closeout: blocked\nMessage: Closeout could not find the head commit d44e4ad3d57b… in acme/app.\nPaws looked in: local git (no mirror), GitHub (not found).\nThe agent's commit may not be pushed, or the branch was force-pushed.",
+    ),
+    { now: NOW },
+  );
+  expect((await delivered(db))[0]?.body).toContain("Reply with guidance");
+});

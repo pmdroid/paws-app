@@ -25,16 +25,21 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let window: Window;
 let calls: { method: string; path: string; body: unknown }[];
-let limits: Record<string, number>;
+let limits: {
+  perMember: number;
+  workspaceMax: number;
+  deleteAfterHours: number;
+  exeDevImage?: boolean;
+};
 let grant: Record<string, unknown> | null;
 let spend: Record<string, unknown>;
 let host: Record<string, unknown>;
 let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
-let sizes: Record<string, Record<string, unknown>>;
 let offProviders: string[];
 let instaBoxKey: boolean;
+let providerKeySet: boolean;
 
 const member = () => ({
   userId: "user-2",
@@ -54,20 +59,30 @@ beforeEach(() => {
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   calls = [];
-  limits = { perMember: 2, workspaceMax: 10, deleteAfterDays: 7 };
+  limits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
   grant = null;
   spend = {
     month: "2026-11",
     spentUsd: 40,
     monthlyLimitUsd: 50,
-    prices: { "exe-dev": null, boat: 0.12, instabox: null },
+    catalog: {
+      checkedAt: "2026-12-06",
+      sizes: {
+        "exe-dev": [{ vcpus: 1, memoryGb: 2, diskGb: 25, hourlyUsd: 0.0525 }],
+        boat: [
+          { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018 },
+          { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036 },
+        ],
+        instabox: [{ vcpus: 2, memoryGb: 4, diskGb: 20, hourlyUsd: 0.0192 }],
+      },
+    },
   };
   failing = new Set();
   others = [];
   failingDeletes = [];
-  sizes = { "exe-dev": {}, boat: {}, instabox: {} };
   offProviders = [];
   instaBoxKey = true;
+  providerKeySet = true;
   host = {
     runnerId: RUNNER,
     vmHost: true,
@@ -95,22 +110,21 @@ beforeEach(() => {
             { error: "issue_vm.workspace_max must be a whole number from 1 to 500" },
             { status: 400 },
           );
-        limits = body;
+        limits = { ...limits, ...body };
       }
       return Response.json(limits);
     }
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        "exe-dev": { set: true },
-        boat: { set: true },
-        instabox: { set: false },
+        "exe-dev": { set: providerKeySet },
+        boat: { set: providerKeySet },
+        instabox: { set: providerKeySet && instaBoxKey },
       });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
         spend = {
           ...spend,
           ...(body.monthlyLimitUsd === undefined ? {} : { monthlyLimitUsd: body.monthlyLimitUsd }),
-          prices: { ...(spend.prices as object), ...body.prices },
           snapshots: { ...(spend.snapshots as object), ...body.snapshots },
         };
       return Response.json(spend);
@@ -136,30 +150,8 @@ beforeEach(() => {
       return Response.json({});
     }
     if (path === "/api/settings/vm-sizes") {
-      if (body?.sizes?.["exe-dev"]?.cpu < 1)
-        return Response.json({ error: "cpu must be a positive integer" }, { status: 400 });
-      if (body?.sizes) sizes = { ...sizes, ...body.sizes };
-      if (body?.offProviders) offProviders = body.offProviders;
-      const pairs = [
-        [2, 4],
-        [4, 8],
-      ];
-      const instabox = instaBoxKey
-        ? {
-            allowed: [
-              [1, 2],
-              [2, 4],
-            ],
-          }
-        : { note: "Save an InstaBox key to list sizes" };
-      return Response.json({
-        offProviders,
-        providers: {
-          "exe-dev": { size: sizes["exe-dev"] },
-          boat: { size: sizes.boat, allowed: pairs },
-          instabox: { size: sizes.instabox, ...instabox },
-        },
-      });
+      if (method === "PUT") offProviders = body.offProviders;
+      return Response.json({ provider: "boat", offProviders });
     }
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
@@ -214,13 +206,42 @@ test("an admin saves each limit and sees an out-of-range value refused", async (
   expect(root.textContent).toContain("1 to 500");
   type(root, "#issue-vm-perMember", "3");
   type(root, "#issue-vm-workspaceMax", "20");
-  type(root, "#issue-vm-deleteAfterDays", "14");
+  type(root, "#issue-vm-deleteAfterHours", "14");
   await submit(root, "[data-limits]");
-  expect(limits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+  expect(limits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
   expect(root.textContent).toContain("Limits saved.");
   type(root, "#issue-vm-workspaceMax", "900");
   await submit(root, "[data-limits]");
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("from 1 to 500");
+});
+
+test("the runner image switch defaults off, saves with the limits and reflects the saved value", async () => {
+  const root = await mount();
+  const toggle = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('#issue-vm-runner-image[role="switch"]')!;
+  expect(toggle(root).checked).toBe(false);
+  toggle(root).click();
+  await settle();
+  expect(calls.filter(({ method }) => method === "PUT")).toEqual([
+    {
+      method: "PUT",
+      path: "/api/settings/issue-vm",
+      body: { perMember: 2, workspaceMax: 10, deleteAfterHours: 1, exeDevImage: true },
+    },
+  ]);
+  expect(toggle(root).checked).toBe(true);
+
+  const reloaded = await mount();
+  expect(toggle(reloaded).checked).toBe(true);
+  toggle(reloaded).click();
+  await settle();
+  expect(calls.filter(({ method }) => method === "PUT").at(-1)?.body).toEqual({
+    perMember: 2,
+    workspaceMax: 10,
+    deleteAfterHours: 1,
+    exeDevImage: false,
+  });
+  expect(toggle(reloaded).checked).toBe(false);
 });
 
 test("an issue VM Paws could not delete shows its failure, and none shows no section", async () => {
@@ -317,47 +338,53 @@ test("a member sees only their own limit and grant, read-only", async () => {
   expect(calls.every((call) => call.method === "GET")).toBe(true);
 });
 
-test("an admin sees spend against the limit and saves the limit and prices", async () => {
+test("Cost shows each provider's catalog and only the monthly limit is editable", async () => {
+  const root = await mount();
+  const cost = root.querySelector("[data-spend]")!.closest("section")!;
+  expect([...cost.querySelectorAll("input")].map((input) => input.name)).toEqual([
+    "monthlyLimitUsd",
+  ]);
+  expect(cost.querySelector("time")?.textContent).toBe("2026-12-06");
+  const rows = (provider: string) =>
+    [...cost.querySelectorAll(`tbody[aria-label="${provider}"] tr`)]
+      .slice(1)
+      .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+  expect(rows("exe.dev")).toEqual([["1", "2", "25", "$0.0525"]]);
+  expect(rows("boat")).toEqual([
+    ["2", "4", "51", "$0.018"],
+    ["4", "8", "51", "$0.036"],
+  ]);
+  expect(rows("InstaBox")).toEqual([["2", "4", "20", "$0.0192"]]);
+});
+
+test("an admin sees spend against the limit and saves only the monthly limit", async () => {
   const root = await mount();
   const bar = root.querySelector("progress")!;
   expect([bar.getAttribute("value"), bar.getAttribute("max")]).toEqual(["40", "50"]);
   expect(bar.className).toContain("high");
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(
-    root.querySelector('[aria-label="Hourly prices"] [data-price="exe-dev"]')?.textContent,
-  ).toBe("exe.dev: No hourly price set");
   type(root, "#issue-vm-spend-limit", "80");
-  type(root, "#issue-vm-price-instabox", "0.25");
-  type(root, "#issue-vm-price-exe-dev", "0.34");
   await submit(root, "[data-spend]");
   expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { monthlyLimitUsd: 80, prices: { "exe-dev": 0.34, boat: 0.12, instabox: 0.25 } },
+    { monthlyLimitUsd: 80 },
   );
   expect(root.textContent).toContain("Spend settings saved.");
   expect(root.textContent).toContain("$40.00 of $80.00");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-price-instabox")!.value).toBe("0.25");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-price-exe-dev")!.value).toBe("0.34");
-  expect(root.querySelector('[data-price="exe-dev"]')?.textContent).toBe("exe.dev: $0.34 an hour");
+  expect(root.querySelector('tbody[aria-label="exe.dev"] td')).not.toBeNull();
   type(root, "#issue-vm-spend-limit", "");
   await submit(root, "[data-spend]");
   expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit and each price in US dollars.",
+    "Enter the monthly limit in US dollars.",
   );
 });
 
-test("the Cost section requires a saved key and price for the same provider", async () => {
-  spend.prices = { "exe-dev": null, boat: null, instabox: null };
+test("Cost shows the catalog even when there are no saved provider keys", async () => {
+  providerKeySet = false;
   const root = await mount();
-  const warning = () => root.querySelector("[data-spend-unavailable]");
-  expect(warning()?.textContent).toBe(
-    "No issue VM can start: set an hourly price for a provider with a saved key.",
+  expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
+    "Save a provider key in Runner VMs to start cloud issue VMs.",
   );
-  type(root, "#issue-vm-price-instabox", "0.25");
-  await submit(root, "[data-spend]");
-  expect(warning()).not.toBeNull();
-  type(root, "#issue-vm-price-exe-dev", "0");
-  await submit(root, "[data-spend]");
-  expect(warning()).toBeNull();
+  expect(root.querySelector('tbody[aria-label="boat"] td')).not.toBeNull();
 });
 
 test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
@@ -376,14 +403,13 @@ test("an admin saves the snapshot each cloud provider starts issue VMs from", as
   expect(root.textContent).toContain("$40.00 of $50.00");
 });
 
-test("a price the browser could not read is refused, not skipped", async () => {
+test("an unreadable monthly limit does not send a PUT", async () => {
   const root = await mount();
-  const price = root.querySelector<HTMLInputElement>("#issue-vm-price-boat")!;
-  price.value = "";
-  Object.defineProperty(price, "validity", { value: { badInput: true } });
+  const limit = root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!;
+  Object.defineProperty(limit, "validity", { value: { badInput: true } });
   await submit(root, "[data-spend]");
   expect(root.querySelector('[role="alert"]')?.textContent).toBe(
-    "Enter the monthly limit and each price in US dollars.",
+    "Enter the monthly limit in US dollars.",
   );
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
@@ -391,10 +417,7 @@ test("a price the browser could not read is refused, not skipped", async () => {
 test("a member sees the spend and prices without a form", async () => {
   const root = await mount(false);
   expect(root.textContent).toContain("$40.00 of $50.00 spent in 2026-11");
-  expect(root.querySelector('[data-price="boat"]')?.textContent).toBe("boat: $0.12 an hour");
-  expect(root.querySelector('[data-price="instabox"]')?.textContent).toBe(
-    "InstaBox: No hourly price set",
-  );
+  expect(root.querySelector('tbody[aria-label="boat"] td:last-child')?.textContent).toBe("$0.018");
   expect(root.querySelector("[data-spend]")).toBeNull();
   expect(root.querySelector("[data-snapshots]")).toBeNull();
 });
@@ -411,7 +434,10 @@ test("saving the default limit refreshes an ungranted member's limit", async () 
   const root = await mount();
   type(root, "#issue-vm-perMember", "4");
   await submit(root, "[data-limits]");
-  expect(root.querySelector("tbody td:nth-child(3)")?.textContent).toBe("4");
+  expect(
+    root.querySelector('[aria-label="Issue VM limits per member"] tbody td:nth-child(3)')
+      ?.textContent,
+  ).toBe("4");
 });
 
 test("a failed member reload after a grant shows an error, not success", async () => {
@@ -518,61 +544,43 @@ test("a blank limit is refused before it can reset the saved value", async () =>
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-function choose(root: HTMLElement, selector: string, value: string) {
-  root.querySelector<HTMLSelectElement>(selector)!.value = value;
-}
-
-test("an admin saves a boat size, an InstaBox size and exe.dev CPU and memory", async () => {
+test("the cloud provider rows have switches and no size editors", async () => {
   const root = await mount();
-  choose(root, "#vm-size-boat", "4/8");
-  await submit(root, '[data-vm-size="boat"]');
-  expect(root.textContent).toContain("boat size saved.");
-  choose(root, "#vm-size-instabox", "2/4");
-  await submit(root, '[data-vm-size="instabox"]');
-  type(root, "#vm-size-cpu", "6");
-  type(root, "#vm-size-memoryGb", "12");
-  await submit(root, '[data-vm-size="exe-dev"]');
-  expect(sizes).toEqual({
-    "exe-dev": { cpu: 6, memoryGb: 12 },
-    boat: { cpu: 4, memoryGb: 8 },
-    instabox: { cpu: 2, memoryGb: 4 },
-  });
-  expect(root.querySelector<HTMLSelectElement>("#vm-size-boat")!.value).toBe("4/8");
-  expect(root.querySelector<HTMLInputElement>("#vm-size-cpu")!.value).toBe("6");
-  type(root, "#vm-size-cpu", "-1");
-  await submit(root, '[data-vm-size="exe-dev"]');
-  expect(root.querySelector('[role="alert"]')?.textContent).toBe("cpu must be a positive integer");
+  const providers = root.querySelector("#vm-sizes")!;
+  expect(providers.querySelectorAll("[data-vm-on]")).toHaveLength(3);
+  expect(
+    providers.querySelector("select, input:not([data-vm-on], [name=boat], [name=instabox])"),
+  ).toBeNull();
+  expect(providers.querySelector("[data-vm-size]")).toBeNull();
+  expect(providers.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
 });
 
-test("an admin turns a provider off, and InstaBox without a key shows the route's message", async () => {
+test("an admin turns a provider off and sees a note when a provider key is missing", async () => {
   instaBoxKey = false;
   const root = await mount();
   expect(root.querySelector('[data-vm-note="instabox"]')?.textContent).toBe(
-    "Save an InstaBox key to list sizes",
+    "Save the InstaBox key in Runner VMs.",
   );
   const toggle = root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!;
   toggle.checked = false;
   toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await settle();
-  expect(offProviders).toEqual(["boat"]);
+  expect(calls.at(-1)?.body).toEqual({ offProviders: ["boat"] });
   expect(root.querySelector<HTMLInputElement>('[data-vm-on="boat"]')!.checked).toBe(false);
   expect(root.textContent).toContain("boat is off for new VMs.");
 });
 
-test("a member sees each provider's VM size without a form", async () => {
-  sizes = { "exe-dev": { cpu: 6, memoryGb: 12, pool: "main" }, boat: {}, instabox: {} };
+test("a member sees only whether each cloud provider is on or off", async () => {
   offProviders = ["instabox"];
   const root = await mount(false);
-  expect(
-    [...root.querySelectorAll("[data-vm-row]")].map((row) => row.firstChild?.textContent),
-  ).toEqual([
-    "exe.dev: 6 vCPUs · 12 GB · Default pool main, on",
-    "boat: Provider default, on",
-    "InstaBox: Provider default, off",
+  const providers = root.querySelector("#vm-sizes")!;
+  expect([...providers.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
+    "exe.dev: on",
+    "boat: on",
+    "InstaBox: off",
   ]);
-  expect(root.querySelector('[data-vm-row="exe-dev"] p')?.textContent).toBe(
-    "This size applies to Create VM runners and exe.dev issue VMs.",
-  );
+  expect(providers.querySelector("input, select, button")).toBeNull();
+  expect(providers.textContent).not.toContain("This size applies");
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
@@ -588,7 +596,7 @@ test("an admin sees limits, spend and grants as values before any editor opens",
   const root = await mount();
   expect(root.querySelectorAll("details[open]").length).toBe(0);
   expect(root.querySelector(".kv")?.textContent).toBe(
-    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 7 days",
+    "Each member2 at onceWhole workspace10 at onceSleeping VMsDeleted after 1 hour",
   );
   expect(root.textContent).toContain("No grants. Every member has the default limit.");
   expect(root.querySelector("#issue-vm-members summary")?.textContent).toBe(
@@ -600,7 +608,6 @@ test("an admin sees limits, spend and grants as values before any editor opens",
   expect(loose).toEqual([]);
   expect(root.querySelector(`[data-slots="${RUNNER}"]`)?.closest("details")).toBeNull();
   expect(root.querySelector("#vm-sizes")?.closest("details")).toBeNull();
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("Provider default");
 });
 
 test("an active grant leads the extra usage, and a spent budget stays visible", async () => {
@@ -614,9 +621,7 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
     "monthly limit is reached",
   );
-  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe(
-    "Provider default · snapshot paws-base",
-  );
+  expect(root.querySelector('[data-vm-summary="boat"]')?.textContent).toBe("snapshot paws-base");
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();

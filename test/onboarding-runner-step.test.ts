@@ -355,7 +355,7 @@ test("a missing account links to Agent accounts", async () => {
 test("a member's Create VM is refused, an admin's VM for them shows its steps, and readiness lets the held item start", async () => {
   const f = await fixture();
   const ready = await f.heldItem();
-  expect(await ready()).toBe(false);
+  expect(await ready()).toBe("no-agent-account");
   await f.fetch("/api/runners/vm", { method: "POST", headers: { "x-paws-csrf": CSRF } });
   const page = await f.open();
   expect(f.requests).toContain("POST /api/runners/vm");
@@ -390,12 +390,11 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
   await heartbeat(f.db, vm.runnerId!, f.clock.now());
   await page.poll();
   const { name } = (await getRunner(f.db, vm.runnerId!))!;
-  expect(page.detail()).toBe(`${name} is paused. Turn it on so Paws can use your agent accounts.`);
-  expect(page.runner()?.getAttribute("data-runner")).toBe("paused");
-  expect(page.document.querySelector(`a[href="/dashboard/runners/${vm.runnerId}"]`)).not.toBeNull();
+  expect(page.detail()).toBe(`${name} will run this task.`);
+  expect(page.runner()?.getAttribute("data-runner")).toBe("ready");
   // Readiness is the scheduler's gate for a held first delegation: once the agents sign in on
   // the new runner, the held item may start.
-  expect(await ready()).toBe(false);
+  expect(await ready()).toBe("no-agent-account");
   for (const agent of ["claude", "codex"])
     await seed(f.db, (q) =>
       q.orm
@@ -403,9 +402,7 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
         .values({ runnerId: vm.runnerId!, agent })
         .onConflictDoNothing(),
     );
-  expect(await ready()).toBe(false);
-  await bindFixtureAccounts(f.db, vm.runnerId!);
-  await offerFixtureModels(f.db, vm.runnerId!, "claude", ["test"]);
+  expect(await ready()).toBe("no-agent-account");
   const placement = createRunnerPlacement({ store: f.db, now: () => f.clock.now() });
   const candidates = () =>
     placement.candidates({
@@ -418,7 +415,8 @@ test("a member's Create VM is refused, an admin's VM for them shows its steps, a
   expect(
     (await f.control.list(f.member, [])).find((runner) => runner.id === vm.runnerId)?.hasRunWork,
   ).toBe(false);
-  await f.control.setStatus(f.member, vm.runnerId!, "active");
+  await bindFixtureAccounts(f.db, vm.runnerId!);
+  await offerFixtureModels(f.db, vm.runnerId!, "claude", ["test"]);
   expect(await ready()).toBe(true);
   expect((await candidates()).map((runner) => runner.id)).toEqual([vm.runnerId!]);
   await page.poll();

@@ -8,7 +8,9 @@ import {
   cancelOpenJobs,
   claimNextJob,
   completeJob,
+  dispatchOutbox,
   enqueueJob,
+  enqueueOutbox,
   enterMergeQueue,
   failJob,
   failWorkItem,
@@ -93,6 +95,10 @@ describe("journal", () => {
   test("writes done, dead and cancelled outcomes for item jobs", async () => {
     const db = await database();
     await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: "a" }, now: 0 });
+    await failJob(db, await claim(db, JOB_KIND.resume), new Error("busy"), {
+      now: 0,
+      baseMs: 1,
+    });
     await completeJob(db, await claim(db, JOB_KIND.resume), 1_000);
     await enqueueJob(db, {
       queue: JOB_KIND.merge,
@@ -100,15 +106,43 @@ describe("journal", () => {
       maxAttempts: 1,
       now: 0,
     });
-    await failJob(db, await claim(db, JOB_KIND.merge), new Error("merge\nconflict"), {
+    const query = 'update "secret" set "ciphertext" = $1';
+    const error = new Error(`Failed query: ${query}\nparams: ciphertext-from-test`, {
+      cause: new Error("connection\nclosed"),
+    });
+    const dead = await failJob(db, await claim(db, JOB_KIND.merge), error, {
       now: 1_000,
     });
     await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: "c" }, now: 0 });
     await cancelOpenJobs(db, { itemId: "c", reason: "stopped", now: 1_000 });
     expect(lines.filter((line) => line.startsWith("job "))).toEqual([
-      "job 1 run.resume done item=a attempts=1/10",
-      "job 2 github.merge dead item=b attempts=1/1 error=merge conflict",
-      "job 3 run.resume cancelled item=c attempts=0/10 error=stopped",
+      "job 1 run.resume done item=a attempts=2/10 after_error=busy",
+      `job 2 github.merge dead item=b attempts=1/1 error=Error: connection closed (query: ${query})`,
+      "job 3 run.resume cancelled item=c attempts=0/10",
+    ]);
+    expect(dead?.lastError).toBe(`Error: connection\nclosed (query: ${query})`);
+  });
+
+  test("dead outbox deliveries journal the cause without parameters", async () => {
+    const db = await database();
+    await enqueueOutbox(db, {
+      target: "linear",
+      op: "activity",
+      idempotencyKey: "query-failure",
+      payload: {},
+      maxAttempts: 1,
+      now: 0,
+    });
+    await dispatchOutbox(db, {
+      now: 1_000,
+      deliver() {
+        throw new Error("Failed query: select $1\nparams: ciphertext-from-test", {
+          cause: new Error("connection closed"),
+        });
+      },
+    });
+    expect(lines.filter((line) => line.startsWith("outbox "))).toEqual([
+      "outbox 1 linear.activity dead item=- attempts=1/1 error=Error: connection closed (query: select $1)",
     ]);
   });
 

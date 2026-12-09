@@ -32,6 +32,8 @@ import type {
   ItemState,
   IssueListItem,
   IssueListResponse,
+  MergeQueueResponse,
+  StatusMergeEntry,
   StatusItem,
   StatusItemEvent,
   StatusLink,
@@ -57,7 +59,7 @@ import {
 } from "./format";
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl } from "./format";
-import { issueVmLabel, issueVmProviderLabel } from "./issue-vms";
+import { issueVmProperty } from "./issue-vms";
 import {
   attemptsOf,
   checkFailed,
@@ -72,7 +74,8 @@ import { renderRuleResults } from "./rules";
 import { ciWaitLine } from "./closeout-activity";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
-import { issueCi, resultsSection } from "./results";
+import { resultsSection } from "./results";
+import { ciMinutes, failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
 import { reviewFindingsSection } from "./review-findings";
 import { evidenceSlot, renderEvidenceGallery, renderEvidencePage } from "./evidence";
@@ -145,7 +148,7 @@ export function render(model: RenderModel): Rendered {
                         ? renderToStaticMarkup(
                             viewOverview(
                               model.overview,
-                              model.alerts,
+                              model.setup,
                               parse,
                               model.overviewSelection,
                             ),
@@ -160,7 +163,7 @@ export function render(model: RenderModel): Rendered {
                               model.engineUrl,
                             )
                           : model.phase !== "loading" && model.issues && route.view === "issues"
-                            ? viewIssues(model.issues, route.id)
+                            ? viewIssues(model.issues, route.id, model.mergeQueue)
                             : renderPending(model),
     title,
   };
@@ -191,7 +194,11 @@ function renderEvidence(model: RenderModel): string {
   return renderPending(model);
 }
 
-function viewIssues(list: IssueListResponse, id: string | null): string {
+function viewIssues(
+  list: IssueListResponse,
+  id: string | null,
+  merge?: MergeQueueResponse | null,
+): string {
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;
   if (id && !selected)
     return `${pageHeading("issues")}<div class="empty">Issue not found. Choose an issue from the list.</div>${entityPicker(
@@ -204,10 +211,17 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
     )}`;
   // The issue page renders from its own detail; the list does not carry its Closeout attempts.
   if (selected) return issuePending();
+  const phases = new Map(merge?.issues.map((item) => [item.id, item.mergePhase]));
+  const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
+  const issues = list.issues.map((item) => ({ ...item, mergePhase: phases.get(item.id) }));
   const tabs = ISSUE_TABS.map(([state, label]) =>
     filterTab({
       label,
-      count: list.issues.filter((item) => state === "all" || issueBucket(item) === state).length,
+      count: issues.filter(
+        (item) =>
+          state === "all" ||
+          (state === "ci" ? issueGroup(item) === "ci" : issueBucket(item) === state),
+      ).length,
       active: state === "all",
       ...{ "data-action": "issue-filter", "data-issue-filter": state },
     }),
@@ -220,6 +234,10 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
+  const owners = `<div data-design-primitive=""><div class="ds-tabs issue-owners" role="group" aria-label="Issue owner">
+    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="all" aria-pressed="true">Everyone</button>
+    <button class="ds-tab" type="button" data-action="issue-owner" data-issue-owner="mine" aria-pressed="false">Mine</button>
+  </div></div>`;
   const chips = issuePicker("project", projects) + issuePicker("agent", agents);
   const search = filterField({
     id: "issue-search",
@@ -232,7 +250,7 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
     .map((label) => `<span role="columnheader">${label}</span>`)
     .join("");
   const groups = ISSUE_GROUPS.map(([key, name, state]) => {
-    const items = list.issues.filter((item) => issueGroup(item) === key);
+    const items = issues.filter((item) => issueGroup(item) === key);
     if (!items.length) return "";
     const more =
       key === "done"
@@ -243,11 +261,11 @@ function viewIssues(list: IssueListResponse, id: string | null): string {
         : "";
     return `<section role="rowgroup" data-issue-group="${key}">
       ${groupHeader({ state, name, count: items.length })}
-      ${items.map((item) => issueRow(list.generatedAt, item)).join("")}
+      ${items.map((item) => issueRow(list.generatedAt, item, waits.get(item.id), merge?.generatedAt)).join("")}
       ${more}
     </section>`;
   }).join("");
-  return `<div class="issue-list">${toolbar("Issues", tabs, `<div class="issue-chips">${chips}</div>${search}`)}
+  return `<div class="issue-list">${toolbar("Issues", tabs + owners, `<div class="issue-chips">${chips}</div>${search}`)}
     <div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
     <p class="empty issue-filter-empty"${list.issues.length ? " hidden" : ""}>${list.issues.length ? "No issues match this filter." : esc(EMPTY_ISSUES)}</p></div>`;
 }
@@ -259,6 +277,7 @@ function issuePending(): string {
 const ISSUE_TABS = [
   ["all", "All"],
   ["active", "Active"],
+  ["ci", "Waiting for CI"],
   ["needs", "Needs you"],
   ["done", "Done"],
 ] as const;
@@ -276,18 +295,28 @@ function issuePicker(kind: "project" | "agent", choices: Map<string, string>): s
     <div class="issue-picker" id="${id}-picker" popover>${settingsRow({ label, controlId: id }, select)}</div>`;
 }
 
-function issueRow(generatedAt: string, item: IssueListItem): string {
+function issueRow(
+  generatedAt: string,
+  item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
+  merge: StatusMergeEntry | undefined,
+  ciGeneratedAt = generatedAt,
+): string {
+  const ci = issueGroup(item) === "ci";
+  const ciWait = merge?.ciWait;
   const waiting = issueGroup(item) === "needs" || item.doing?.kind === "person";
   const reason =
     item.blockers.length && (!item.held || item.held.reason === "blocked")
       ? `Blocked by ${item.blockers.join(", ")}`
       : waitReason(item);
   const pull = item.pullNumber ? ` #${item.pullNumber}` : "";
-  const status =
-    reason ??
-    item.doing?.question ??
-    (item.doing?.stalled ? "No live work" : doingLabel(item)) ??
-    `${itemLabel(item.state)}${pull}`;
+  const status = ci
+    ? ciWait
+      ? `${ciWait.passed} of ${ciWait.total} checks${merge ? ` · ${ciMinutes(ciWait.startedAt ?? merge.acceptedAt, ciGeneratedAt)} min` : ""}`
+      : "Waiting for GitHub checks"
+    : (reason ??
+      item.doing?.question ??
+      (item.doing?.stalled ? "No live work" : doingLabel(item)) ??
+      `${itemLabel(item.state)}${pull}`);
   const now = Date.parse(generatedAt);
   const age = compactIssueAge(item, now);
   const href = routeHref({ view: "issues", id: item.id });
@@ -301,16 +330,17 @@ function issueRow(generatedAt: string, item: IssueListItem): string {
         "data-issue-id": item.id,
         "data-issue-project": item.project?.id ?? NO_PROJECT_FILTER,
         "data-issue-agent": item.agent ?? "",
+        "data-issue-owner-id": item.ownerId,
         "data-issue-search": issueSearchText(item),
       },
     },
     `
-    <span role="cell">${statusGlyph({ state, glyphOnly: true })}</span>
+    <span role="cell">${ci ? "" : statusGlyph({ state, glyphOnly: true })}</span>
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
     <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a></span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(item.agent || "—")}</span>
-    <span role="cell" class="issue-detail${waiting ? " issue-wait" : ""}" title="${esc(status)}" data-wait-reason>${esc(status)}</span>
+    <span role="cell" class="issue-detail${waiting ? " issue-wait" : ""}" title="${esc(status)}" data-wait-reason>${ci ? `${waitingCiStatus()} · ` : ""}${esc(status)}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
 }
@@ -335,9 +365,12 @@ function issuePage(
     item.state === "running"
       ? snapshot.agentChecks?.find((check) => check.state === "running")
       : undefined;
-  const status = activeCheck
-    ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
-    : detailGlyph(item.state, true);
+  const status =
+    item.mergePhase === "ci"
+      ? waitingCiStatus()
+      : activeCheck
+        ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
+        : detailGlyph(item.state, true);
   const earlier = snapshot.earlierSessions;
   const run = itemRun(snapshot, item, earlier);
   const verdict = attemptVerdict(snapshot, item, run);
@@ -351,6 +384,21 @@ function issuePage(
         ? transcriptPath
         : new URL(transcriptPath, engine).href;
   const now = journey(item, run, verdict);
+  const ciWait =
+    item.mergePhase === "ci"
+      ? snapshot.mergeQueue.find((entry) => entry.itemId === item.id)?.ciWait
+      : undefined;
+  const ciRound =
+    now.step === "fixing" &&
+    item.timeline?.findLast((event) => event.kind === "restart")?.reason === "ci"
+      ? snapshot.ciRounds.findLast(
+          (round) =>
+            round.itemId === item.id &&
+            (run === undefined || round.runId === null || inRun(run, round.runId)),
+        )
+      : undefined;
+  const failedCi =
+    ciRound?.next === "agent" ? ciRound.checks.filter((check) => check.state === "failed") : [];
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
   const asked = snapshot.questions.filter(
     (question) =>
@@ -418,9 +466,12 @@ function issuePage(
       timeline: item.timeline,
       delegated: delegated ? ago(delegated, snapshot.generatedAt) : undefined,
       closeout: verdict?.decision,
-      ci: issueCi(snapshot, item),
+      ciWait,
+      ciFailed: failedCi.length,
+      generatedAt: snapshot.generatedAt,
       merged: item.state !== "completed",
     })}
+    ${ciWait ? waitingCiPanel(ciWait, snapshot.generatedAt) : ciRound && failedCi.length ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt) : ""}
     ${blocking}
     ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
@@ -549,6 +600,10 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
 }
 
+function waitingCiStatus(): string {
+  return `<span class="ds-status issue-ci-status"><span aria-hidden="true">${detailGlyph("verifying")}</span>Waiting for CI</span>`;
+}
+
 function issueProperties(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -575,7 +630,10 @@ function issueProperties(
     <h2>Properties</h2>${factList([
       [
         "Status",
-        detailGlyph(item.state, true) + (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+        item.mergePhase === "ci"
+          ? waitingCiStatus()
+          : detailGlyph(item.state, true) +
+            (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
       ],
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
@@ -592,11 +650,9 @@ function issueProperties(
       ],
       [
         "Runner",
-        esc(
-          snapshot.issueVm
-            ? `Issue VM (${issueVmProviderLabel(snapshot.issueVm.provider)}) · ${issueVmLabel(snapshot.issueVm.state)}`
-            : (run?.runner ?? "Not placed yet"),
-        ),
+        snapshot.issueVm
+          ? issueVmProperty(snapshot.issueVm, snapshot.generatedAt)
+          : esc(run?.runner ?? "Not placed yet"),
       ],
       ...(run ? [["Started", esc(ago(run.startedAt, snapshot.generatedAt))] as const] : []),
       ...(time

@@ -21,6 +21,7 @@ export type IssueVmSpec = {
   memoryGb: number;
   diskGb: number | null;
   packages: string[];
+  probeAgent?: string;
 };
 
 export const issueVm = pgTable(
@@ -52,8 +53,12 @@ export const issueVm = pgTable(
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
     sleepRefusal: text("sleep_refusal"),
     sleepRefusedAt: bigint("sleep_refused_at", { mode: "number" }),
+    packagesAt: bigint("packages_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
     spec: jsonb().$type<IssueVmSpec>(),
+    provisionedSize: jsonb("provisioned_size").$type<
+      Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }
+    >(),
     providerVmId: text("provider_vm_id"),
   },
   (table) => [
@@ -119,9 +124,6 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
-  exeDevHourlyUsd: doublePrecision("exe_dev_hourly_usd"),
-  boatHourlyUsd: doublePrecision("boat_hourly_usd"),
-  instaboxHourlyUsd: doublePrecision("instabox_hourly_usd"),
   boatSnapshot: text("boat_snapshot"),
   instaboxSnapshot: text("instabox_snapshot"),
   updatedBy: text("updated_by").references(() => workspaceUser.id),

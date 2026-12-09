@@ -8,15 +8,14 @@ export type RunnerPackageReport = {
   error: string | null;
 };
 
-export const RUNNER_PACKAGE_REQUEST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const RUNNER_PACKAGE_REQUEST_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function* runnerPackageRequestSteps(q: Q, runnerId: string, at: number) {
-  const { runner, runnerPackageList: list, vmHost, issueVm } = q.t;
+  const { runner, vmHost, issueVm } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ packages: list.packages })
+      .select({ id: runner.id })
       .from(runner)
-      .leftJoin(list, eq(list.runnerId, runner.id))
       .leftJoin(vmHost, eq(vmHost.runnerId, runner.id))
       .where(
         and(
@@ -32,14 +31,7 @@ export function* runnerPackageRequestSteps(q: Q, runnerId: string, at: number) {
     q.orm.select({ id: issueVm.id }).from(issueVm).where(eq(issueVm.runnerId, runnerId)).limit(1),
   );
   if (vm) return undefined;
-  return {
-    packages: row.packages,
-    repositories: yield* runnerRecentRepositoriesSteps(
-      q,
-      runnerId,
-      at - RUNNER_PACKAGE_REQUEST_WINDOW_MS,
-    ),
-  };
+  return yield* runnerRecentRepositoriesSteps(q, runnerId, at);
 }
 
 export function* recordRunnerPackageStatesSteps(
@@ -60,21 +52,15 @@ export function* recordRunnerPackageStatesSteps(
 }
 
 export function* runnerPackagesSteps(q: Q, workspaceId: string, runnerId: string) {
-  const { runner, runnerPackageList: list, runnerPackageState: state } = q.t;
+  const { runner, runnerPackageState: state } = q.t;
   const found = yield* q.one(
     q.orm
-      .select({
-        id: runner.id,
-        packages: list.packages,
-        updatedBy: list.updatedBy,
-        updatedAt: list.updatedAt,
-      })
+      .select({ id: runner.id })
       .from(runner)
-      .leftJoin(list, eq(list.runnerId, runner.id))
       .where(and(eq(runner.id, runnerId), eq(runner.workspaceId, workspaceId))),
   );
   if (!found) return null;
-  const states = yield* q.all(
+  return yield* q.all(
     q.orm
       .select({
         name: state.name,
@@ -87,44 +73,10 @@ export function* runnerPackagesSteps(q: Q, workspaceId: string, runnerId: string
       .where(eq(state.runnerId, runnerId))
       .orderBy(asc(state.name)),
   );
-  return {
-    packages: found.packages ?? [],
-    updatedBy: found.updatedBy ?? null,
-    updatedAt: found.updatedAt ?? null,
-    states,
-  };
 }
 
-export function* setRunnerPackageListSteps(
-  q: Q,
-  input: {
-    workspaceId: string;
-    runnerId: string;
-    packages: string[];
-    userId: string | null;
-    now: number;
-  },
-) {
-  const { runner, runnerPackageList: list } = q.t;
-  const found = yield* q.one(
-    q.orm
-      .select({ id: runner.id })
-      .from(runner)
-      .where(and(eq(runner.id, input.runnerId), eq(runner.workspaceId, input.workspaceId)))
-      .for("update"),
-  );
-  if (!found) return false;
-  const set = { packages: input.packages, updatedBy: input.userId, updatedAt: input.now };
-  yield* q.exec(
-    q.orm
-      .insert(list)
-      .values({ runnerId: input.runnerId, ...set })
-      .onConflictDoUpdate({ target: list.runnerId, set }),
-  );
-  return true;
-}
-
-export function* runnerRecentRepositoriesSteps(q: Q, runnerId: string, since: number) {
+export function* runnerRecentRepositoriesSteps(q: Q, runnerId: string, at: number) {
+  const since = at - RUNNER_PACKAGE_REQUEST_WINDOW_MS;
   const { runnerExecutionUsage: usage, workItemRepository: repository } = q.t;
   const rows = yield* q.all(
     q.orm

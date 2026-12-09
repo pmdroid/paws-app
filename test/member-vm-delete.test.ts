@@ -621,7 +621,7 @@ describe("Delete VM", () => {
     expect(again.id).not.toBe(vm.id);
     const recreated = await f.ready();
     expect(recreated.runnerId).not.toBe(vm.runnerId);
-    expect((await getRunner(f.db, recreated.runnerId!))!.status).toBe("paused");
+    expect((await getRunner(f.db, recreated.runnerId!))!.status).toBe("active");
     expect(f.exeDev.vms.has(vm.vmName)).toBe(true);
   });
 
@@ -785,7 +785,7 @@ describe("Delete VM while a provisioning step is still running", () => {
     expect(stuck.step).toBe("enroll");
     expect(stuck.runnerId).toBeNull();
     const orphan = (await runnerNamed(f.db, "ada-lovelace-paws", true))!;
-    expect((await getRunner(f.db, orphan.id))!.status).toBe("paused");
+    expect((await getRunner(f.db, orphan.id))!.status).toBe("active");
     const itemId = await f.task(orphan.id, "PAS-902");
 
     const manual = await f.control.createEnrollment(f.principal(f.member.userId, "member"), {
@@ -856,7 +856,7 @@ describe("Delete VM while a provisioning step is still running", () => {
     const stopped = (await getMemberVm(f.db, row.id))!;
     expect(stopped.deleteStep).toBe("drain");
     expect(stopped.deleteFailure).toContain(orphan.id);
-    expect((await getRunner(f.db, orphan.id))!.status).toBe("paused");
+    expect((await getRunner(f.db, orphan.id))!.status).toBe("active");
     expect(f.exeDev.vms.has("ada-lovelace-paws")).toBe(true);
 
     await f.control.setStatus(f.admin, orphan.id, "revoked");

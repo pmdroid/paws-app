@@ -143,6 +143,7 @@ export const linkAsk = pgTable(
     closedReason: text("closed_reason"),
     closedAt: bigint("closed_at", { mode: "number" }),
     rounds: jsonb(),
+    pendingLinearChoice: jsonb("pending_linear_choice").$type<{ author: string; label: string }>(),
   },
   (table) => [
     index("link_ask_item_open").on(table.itemId, table.closedAt),

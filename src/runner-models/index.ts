@@ -1,5 +1,11 @@
 import {
+  afterCommit,
+  agentAccountOverviewSteps,
   agentModelSourcesSteps,
+  availableRunnerIdentitySteps,
+  issueVmModelTargetsSteps,
+  queuedModelWaitsSteps,
+  runnerCapacityWait,
   cachedAgentModelsSteps,
   newestAgentModelsSteps,
   latestModelCatalogRowSteps,
@@ -12,6 +18,8 @@ import {
   runnerAgentCurrentVersionSteps,
   runnerOccupancySteps,
   runnerStandingSteps,
+  setSyncCursorSteps,
+  syncCursorSteps,
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -20,9 +28,9 @@ import {
   type Steps,
   type Db,
 } from "../db";
-import { journalCaught } from "../journal";
+import { readAgentCredentialSteps } from "../credentials";
+import { journal, journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
-import type { RepositoryAgentLimits } from "../repository-config";
 import type { RunnerWork } from "../runner-work";
 import {
   openRouterModel,
@@ -112,18 +120,12 @@ export function* repositoryProfileSteps(
   role: "implementer" | "reviewer",
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
-  limits?: RepositoryAgentLimits,
   allowed?: AgentSettings["allowed"],
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
-  const allowedModels = limits?.allowedModels?.[agent];
   const workspaceModels = allowed?.models?.[agent];
   const workspaceAllowsModel = (id: string) =>
     workspaceProfileAllowed({ agent, model: id }, allowed);
-  const repositoryAllowsModel = (id: string) =>
-    !allowedModels || allowedModels.some((selection) => modelMatches(id, selection));
-  const modelAllowed = (id: string) => workspaceAllowsModel(id) && repositoryAllowsModel(id);
-  const maxEffort = limits?.maxEffort?.[agent];
   if (
     (allowed?.agents && !allowed.agents.includes(agent)) ||
     (workspaceModels &&
@@ -136,36 +138,21 @@ export function* repositoryProfileSteps(
       ))
   )
     return WORKSPACE_PROFILE_REFUSAL;
-  if (limits?.allowedAgents && !limits.allowedAgents.includes(agent))
-    return "not allowed for this repository";
   const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
-    if (
-      model === null &&
-      effort === undefined &&
-      !allowedModels &&
-      !workspaceModels &&
-      maxEffort === undefined
-    )
-      return profile;
-    if (
-      model !== null &&
-      openRouterModel(agent, model) &&
-      effort === undefined &&
-      maxEffort === undefined
-    ) {
+    if (model === null && effort === undefined && !workspaceModels) return profile;
+    if (model !== null && openRouterModel(agent, model) && effort === undefined) {
       if (!workspaceAllowsModel(model)) return WORKSPACE_PROFILE_REFUSAL;
-      if (!repositoryAllowsModel(model)) return "not allowed for this repository";
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
         : "no usable agent account for the model";
     }
     const listed = new Set<string>();
-    const supported = new Map<string, Map<string, string | undefined>>();
+    const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
       const row = yield* latestModelCatalogRowSteps(q, runner.id, agent);
       if (!row) continue;
@@ -174,32 +161,24 @@ export function* repositoryProfileSteps(
       for (const id of ids ?? []) {
         if (!id) continue;
         listed.add(id);
-        let selectedEffort = effort;
-        if (effort !== undefined || maxEffort !== undefined) {
+        if (effort !== undefined) {
           const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
           const result = probe
             ? RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson))
             : header.identity?.model === id
               ? header
               : null;
-          const efforts = result?.efforts?.map((choice) => choice.id) ?? [];
-          const requested = effort ?? result?.effort;
-          const rank = efforts.indexOf(requested ?? "");
-          if (maxEffort !== undefined) {
-            const maximum = efforts.indexOf(maxEffort);
-            if (maximum < 0) continue;
-            selectedEffort = rank < 0 || rank > maximum ? maxEffort : (requested ?? undefined);
-          } else if (rank < 0) continue;
+          if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
         }
         let runners = supported.get(id);
-        if (!runners) supported.set(id, (runners = new Map()));
-        runners.set(runner.id, selectedEffort);
+        if (!runners) supported.set(id, (runners = new Set()));
+        runners.add(runner.id);
       }
     }
-    if (model === null && !allowedModels && !workspaceModels && maxEffort === undefined)
+    if (model === null && !workspaceModels)
       return supported.size ? profile : "the default model has no matching probed effort";
     const listedModel = model === null ? null : resolveModelFamily(model, [...listed]);
-    const eligible = [...supported.keys()].filter(modelAllowed);
+    const eligible = [...supported.keys()].filter(workspaceAllowsModel);
     const selected = model === null ? eligible[0] : resolveModelFamily(model, eligible);
     const concreteModel = selected && supported.has(selected) ? selected : listedModel;
     if (workspaceModels && (concreteModel === null || !workspaceAllowsModel(concreteModel))) {
@@ -211,13 +190,8 @@ export function* repositoryProfileSteps(
       )
         return WORKSPACE_PROFILE_REFUSAL;
     }
-    if (
-      allowedModels &&
-      (concreteModel !== null ? !modelAllowed(concreteModel) : ![...listed].some(modelAllowed))
-    )
-      return "not allowed for this repository";
     const runners = concreteModel === null ? undefined : supported.get(concreteModel);
-    if (!runners || concreteModel === null || !modelAllowed(concreteModel))
+    if (!runners || concreteModel === null || !workspaceAllowsModel(concreteModel))
       return model === null
         ? "the default model has no matching probed effort"
         : listed.has(concreteModel ?? model)
@@ -226,64 +200,40 @@ export function* repositoryProfileSteps(
     const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";
-    const chosenEffort = runners.get(runner.id);
-    return {
-      ...profile,
-      model: concreteModel,
-      ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
-    };
+    return { ...profile, model: concreteModel };
   } catch (error) {
     if (error instanceof PlacementUnavailableError) return "no usable agent account";
     throw error;
   }
 }
 
-export function createRunnerModels(options: {
+type CatalogOptions = {
   store: Db;
-  work: RunnerWork;
   now?: () => number;
   fetch?: typeof fetch;
-  defaultProfiles?: () => AgentProfiles;
+  secretsDir?: string;
   apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
-}) {
-  const { store, work } = options;
+};
+
+export function createRunnerModels(
+  options: CatalogOptions & {
+    work: RunnerWork;
+    defaultProfiles?: () => AgentProfiles;
+    catalog?: ReturnType<typeof createRunnerModelCatalog>;
+  },
+) {
+  const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
-  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
-  let bundled = bundledList();
-  let bundledAt = 0;
-  let openRouter: OpenRouterModel[] = [];
-  let openRouterAt = 0;
-  const failing = new Set<string>();
-  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
-    try {
-      const response = await (options.fetch ?? fetch)(url);
-      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-      const result = read(await response.json());
-      failing.delete(url);
-      return result;
-    } catch (caught) {
-      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
-      failing.add(url);
-      return null;
-    }
-  }
-  async function refreshDefaults() {
-    const [merged, routed] = await Promise.all([
-      download(MODELS_DEV_URL, mergeModelsDev),
-      download(OPENROUTER_MODELS_URL, openRouterModels),
-    ]);
-    if (merged) [bundled, bundledAt] = [merged, now()];
-    if (routed) [openRouter, openRouterAt] = [routed, now()];
-  }
+  const skipInterval = 60 * 60_000;
   async function receive() {
     const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
     for (const probe of pending) {
       if (!probe.resultJson && probe.expiresAt > now()) continue;
       await store.transaction(function* (q) {
         if (probe.resultJson) {
-          const result = RunnerHealthResultSchema.parse(JSON.parse(probe.resultJson));
+          const result = RunnerHealthResultSchema.safeParse(JSON.parse(probe.resultJson)).data;
           if (
-            result.stopReason === "end_turn" &&
+            result?.stopReason === "end_turn" &&
             result.agentExited &&
             !result.authRequired &&
             !result.cancelled &&
@@ -306,11 +256,28 @@ export function createRunnerModels(options: {
       });
     }
   }
-  function* availableSteps(q: Q): Steps<Source[]> {
-    const ranked: Array<{ source: Source; lastAt: number }> = [];
-    for (const source of yield* agentModelSourcesSteps(q, now()))
-      ranked.push({ source, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
-    return ranked.sort((a, b) => a.lastAt - b.lastAt).map(({ source }) => source);
+  const sourceKey = (runnerId: string, agent: string) => `${runnerId}:${agent}`;
+  function* availableSteps(q: Q, runnerId?: string): Steps<Source[]> {
+    const waiting = new Set<string>();
+    for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
+      const agent =
+        vm.spec?.probeAgent ?? vm.runAgent ?? options.defaultProfiles?.().implementer.agent;
+      if (agent && vm.runnerId) waiting.add(sourceKey(vm.runnerId, agent));
+    }
+    if (runnerId === undefined)
+      for (const { payload } of yield* queuedModelWaitsSteps(q)) {
+        const probe = runnerCapacityWait(payload)?.modelProbe;
+        if (probe) for (const id of probe.runnerIds) waiting.add(sourceKey(id, probe.agent));
+      }
+    const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
+    for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
+      const priority = Number(waiting.has(sourceKey(source.runnerId, source.agent)));
+      if (runnerId !== undefined && !priority) continue;
+      ranked.push({ source, priority, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
+    }
+    return ranked
+      .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
+      .map(({ source }) => source);
   }
   function* dueSteps(
     q: Q,
@@ -343,8 +310,7 @@ export function createRunnerModels(options: {
     }
     return undefined;
   }
-  function* nextProbeSteps(q: Q) {
-    const byWorkspace = new Map<string, ModelSelection[]>();
+  function* nextProbeSteps(q: Q, sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
     function* modelsInUse(workspaceId: string) {
       const cached = byWorkspace.get(workspaceId);
       if (cached) return cached;
@@ -357,7 +323,8 @@ export function createRunnerModels(options: {
       byWorkspace.set(workspaceId, models);
       return models;
     }
-    for (const source of yield* availableSteps(q)) {
+    for (const source of sources) {
+      if (!(yield* availableRunnerIdentitySteps(q, source.runnerId, true))) return null;
       const standing = yield* runnerStandingSteps(q, source.runnerId);
       if (
         standing?.status !== "active" ||
@@ -374,20 +341,32 @@ export function createRunnerModels(options: {
         agent: source.agent,
         model: null,
         purpose: "helper",
+        catalog: false,
         at: now(),
       });
-      if ("reason" in fit) continue;
+      if ("reason" in fit) {
+        const key = `model-probe-skip:${sourceKey(source.runnerId, source.agent)}`;
+        const last = yield* syncCursorSteps(q, key);
+        if (last === null || last <= now() - skipInterval) {
+          yield* setSyncCursorSteps(q, key, now());
+          afterCommit(q, () =>
+            journal(
+              `model probe skipped runner=${source.runnerId} agent=${source.agent} reason=${fit.reason}`,
+            ),
+          );
+        }
+        continue;
+      }
       return { source, due, account: fit.account };
     }
     return null;
   }
-  async function refresh() {
-    await receive();
-    const next = await store.run((q) => nextProbeSteps(q));
-    if (!next) return;
-    const { source, due, account } = next;
-    const { runnerId, userId, agent } = source;
-    await store.transaction(function* (q) {
+  function enqueue(sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
+    return store.transaction(function* (q) {
+      const next = yield* nextProbeSteps(q, sources, byWorkspace);
+      if (!next) return false;
+      const { source, due, account } = next;
+      const { runnerId, userId, agent } = source;
       const commandId = randomUUID();
       yield* work.enqueueSteps(q, {
         id: commandId,
@@ -407,8 +386,68 @@ export function createRunnerModels(options: {
         model: due,
         requestedAt: now(),
       });
+      return true;
     });
   }
+  async function refresh(runnerId?: string) {
+    if (runnerId === undefined) await receive();
+    const sources = await store.run((q) => availableSteps(q, runnerId));
+    const byWorkspace = new Map<string, ModelSelection[]>();
+    let enqueued = 0;
+    for (const group of Map.groupBy(sources, (source) => source.runnerId).values()) {
+      try {
+        if (await enqueue(group, byWorkspace)) enqueued++;
+      } catch (error) {
+        journalCaught(error, "runner-models.enqueue", null);
+      }
+      if (enqueued === 10) break;
+    }
+  }
+  return { ...modelCatalog, refresh };
+}
+
+export function createRunnerModelCatalog(options: CatalogOptions) {
+  const { store, secretsDir } = options;
+  const now = options.now ?? Date.now;
+  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
+  let bundled = bundledList();
+  let bundledAt = 0;
+  let openRouter: OpenRouterModel[] = [];
+  let openRouterAt = 0;
+  const failing = new Set<string>();
+  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
+    try {
+      const response = await (options.fetch ?? fetch)(url);
+      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
+      const result = read(await response.json());
+      failing.delete(url);
+      return result;
+    } catch (caught) {
+      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
+      failing.add(url);
+      return null;
+    }
+  }
+  async function refreshDefaults() {
+    const [merged, routed] = await Promise.all([
+      download(MODELS_DEV_URL, mergeModelsDev),
+      download(OPENROUTER_MODELS_URL, openRouterModels),
+    ]);
+    if (merged) [bundled, bundledAt] = [merged, now()];
+    if (routed) [openRouter, openRouterAt] = [routed, now()];
+  }
+  const apiKeyAccountSteps =
+    options.apiKeyAccountSteps ??
+    (secretsDir &&
+      function* (q: Q, { workspaceId, userId }: Principal, agent: Agent): Steps<boolean> {
+        for (const account of yield* agentAccountOverviewSteps(q, workspaceId, now(), userId)) {
+          if (account.agent !== agent || !account.enabled || !account.credential) continue;
+          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
+          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
+          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
+        }
+        return false;
+      });
   function* readSteps(
     q: Q,
     principal: { workspaceId: string; userId: string },
@@ -441,7 +480,7 @@ export function createRunnerModels(options: {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
-    const apiKey = openRouter.length > 0 && options.apiKeyAccountSteps;
+    const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
     const routed =
       apiKey && (yield* apiKey(q, principal, "opencode"))
         ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
@@ -497,13 +536,11 @@ export function createRunnerModels(options: {
     return catalogs;
   }
   return {
-    refresh,
     refreshDefaults,
     readSteps,
     read: (principal: { workspaceId: string; userId: string }) =>
       store.run((q) => readSteps(q, principal)),
     async browser(request: Request, principal: { workspaceId: string; userId: string }) {
-      if (new URL(request.url).pathname !== "/api/runners/models") return null;
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
       try {
         return Response.json(

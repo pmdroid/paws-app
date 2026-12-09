@@ -1,6 +1,29 @@
 import type { EnvSource } from "./env";
 
 export const ENV_SETTINGS = {
+  implementer: {
+    agent: "PAWS_DEFAULT_IMPLEMENTER_AGENT",
+    model: "PAWS_DEFAULT_IMPLEMENTER_MODEL",
+    effort: "PAWS_DEFAULT_IMPLEMENTER_EFFORT",
+  },
+  reviewer: {
+    agent: "PAWS_DEFAULT_REVIEWER_AGENT",
+    model: "PAWS_DEFAULT_REVIEWER_MODEL",
+    effort: "PAWS_DEFAULT_REVIEWER_EFFORT",
+  },
+  reviewerFallback: {
+    agent: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
+    model: "PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL",
+    effort: "PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT",
+  },
+  helper: {
+    agent: "PAWS_DEFAULT_HELPER_AGENT",
+    model: "PAWS_DEFAULT_HELPER_MODEL",
+    effort: "PAWS_DEFAULT_HELPER_EFFORT",
+  },
+  merge: {
+    ciFixAttempts: "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
+  },
   github: {
     appId: "GITHUB_APP_ID",
     clientId: "PAWS_GITHUB_CLIENT_ID",

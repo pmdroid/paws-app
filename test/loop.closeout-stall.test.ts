@@ -32,7 +32,12 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
+import {
+  createFakeCloseoutGate,
+  sessionCloseoutPath,
+  writeSessionCloseout,
+  type CloseoutVerdict,
+} from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -488,6 +493,8 @@ for (const hold of ["sibling", "live-decide"] as const)
         f.release();
         await f.turn;
       }
+      const { taskId: id, headSha: head } = f.gate.runs[0]!;
+      writeSessionCloseout(sessionCloseoutPath(f.paws, id), head, '{"required":[{"id":"test"}]}');
       await setJob(f.db, jobId, { runAt: 0 });
       await f.tickReverify();
       expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
@@ -1078,7 +1085,7 @@ test("running out of review attempts asks on the item page instead of failing", 
       question.id,
     ]);
     const asked = f.tracker.questions.at(-1)!;
-    expect(asked.options ?? []).toEqual([]);
+    expect(asked.options).toContain("Split the issue");
     expect(asked.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#review-rounds",
     );
@@ -1163,7 +1170,7 @@ test("a broken approve rule waits for a person on the item page and uses no fix 
       "api-contract",
     ]);
     const asked = f.tracker.questions.at(-1)!;
-    expect(asked.options ?? []).toEqual([]);
+    expect(asked.options).toContain("Send back to the agent");
     expect(asked.body).toContain("Rule api-contract broke: No removed field or route.");
     expect(asked.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#rule",
@@ -1383,6 +1390,7 @@ async function verifyingWithHeldGate(
   return {
     db,
     gate,
+    paws: layout.pawsRoot,
     jobId,
     release: () => release(),
     /** The held run throws this instead of returning its verdict. */
@@ -1622,3 +1630,53 @@ test.each([
     }
   },
 );
+
+function setupMissing(head: string): CloseoutVerdict {
+  const verdict = fixFailed(head);
+  const summary = "Closeout: blocked\ninstall (setup): missing";
+  return {
+    decision: "blocked",
+    exhausted: false,
+    summary,
+    result: {
+      ...verdict.result!,
+      outcome: "blocked",
+      exitCode: 3,
+      summary,
+      handoff: "Closeout blocked.",
+      decision: {
+        ...verdict.result!.decision!,
+        decision: "blocked",
+        policy: { path: ".agents/closeout.yaml", digest: "policy", absent: false },
+        items: [
+          {
+            id: "install",
+            kind: "setup",
+            state: "missing",
+            message: "no evidence for this candidate and policy",
+          },
+          { id: "independent-review", kind: "review", state: "passed", message: "" },
+        ],
+      },
+    },
+  };
+}
+
+test("a setup step the runner's checks left without a record asks instead of restarting the agent", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    f.gate.next = setupMissing(f.gate.runs[0]!.headSha);
+    f.release();
+    await f.turn;
+    await f.flush();
+
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+    expect(await restartReasons(f.db, item.id)).toEqual([]);
+    expect(f.tracker.questions.at(-1)!.body).toContain(
+      "Setup step install has no record from the runner's checks",
+    );
+  } finally {
+    await f.close();
+  }
+}, 90_000);

@@ -33,6 +33,7 @@ export type GitHubMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type GitHubResponse = {
   status: number;
   body: unknown;
+  link?: string;
   retryAfterMs?: number;
   rateLimitResetAt?: number;
   requestId?: string;

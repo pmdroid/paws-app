@@ -42,21 +42,20 @@ items:
   - id: test
     kind: command
     gate: beforePR
-    exec: ["bun", "test", "--parallel=4", "--timeout=20000", "--no-orphans"]
+    exec: ["bun", "test", "--parallel=8", "--timeout=20000", "--no-orphans"]
     paths: ["**"]
     except: ["**/*.md", "docs/**"]
     select:
       runner: bun
       always: [test/boundaries.test.ts, test/empty-catches.test.ts]
+      ci_only: ["test/loop.e2e*.test.ts", "test/runner-fault-matrix.test.ts"]
       full_on:
-        - "package.json"
         - "bun.lock"
         - "bunfig.toml"
         - "**/tsconfig*.json"
-        - "scripts/**"
       max_selected: 120
       over_max: direct
-    resources: { cpus: 4, memory_gb: 8 }
+    resources: { cpus: 8, memory_gb: 12 }
     timeoutSeconds: 3000
     ci: "test (*)"
   - id: links

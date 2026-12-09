@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { saveSettingsSections, type ImplementerName, type PawsConfigFile } from "./file";
-import { mergeSection, type StoredMerge } from "./merge";
+import type { EnvSource } from "./env";
+import { ENV_SETTINGS, envSetting, settingSources } from "./env-settings";
 import { queueSection, type QueueSettings } from "./queue";
 
 export type AgentProfile = {
@@ -46,6 +47,67 @@ export const profileSchema = z.strictObject({
     .optional(),
   fast: z.boolean().optional(),
 });
+export const BUNDLED_AGENT_EFFORTS = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["low", "medium", "high", "xhigh", "max", "ultra"],
+  grok: ["low", "medium", "high", "xhigh"],
+};
+
+export function readDefaultProfiles(env: EnvSource): AgentProfiles {
+  function read(role: "implementer" | "reviewer", fallback: ImplementerName): AgentProfile;
+  function read(role: "reviewerFallback" | "helper"): AgentProfile | undefined;
+  function read(role: keyof AgentProfiles, fallback?: ImplementerName): AgentProfile | undefined {
+    const variables = ENV_SETTINGS[role];
+    const agent = envSetting(env, role, "agent");
+    const model = envSetting(env, role, "model");
+    const effort = envSetting(env, role, "effort");
+    if (agent === undefined) {
+      const sources = settingSources(env, role, {});
+      for (const field of [sources.model, sources.effort])
+        if (field.source === "environment")
+          throw new Error(`${field.variable} requires ${variables.agent}`);
+      if (fallback === undefined) return undefined;
+    }
+    const result = profileSchema.safeParse({
+      agent: agent ?? fallback,
+      model: model ?? null,
+      effort,
+    });
+    if (!result.success) {
+      const issue = result.error.issues[0]!;
+      throw new Error(`${variables[issue.path[0] as keyof typeof variables]}: ${issue.message}`);
+    }
+    const profile = result.data;
+    const efforts =
+      profile.agent === "opencode"
+        ? Object.values(BUNDLED_AGENT_EFFORTS).flat()
+        : BUNDLED_AGENT_EFFORTS[profile.agent];
+    if (profile.effort && !efforts.includes(profile.effort))
+      throw new Error(`${variables.effort} is not a supported effort for ${profile.agent}`);
+    return profile.effort === undefined ? { agent: profile.agent, model: profile.model } : profile;
+  }
+  const profiles = {
+    implementer: read("implementer", "claude"),
+    reviewer: read("reviewer", "codex"),
+  };
+  try {
+    validateIndependence(profiles);
+  } catch (error) {
+    throw new Error(
+      `${ENV_SETTINGS.implementer.agent}, ${ENV_SETTINGS.implementer.model}, ${ENV_SETTINGS.reviewer.agent}, ${ENV_SETTINGS.reviewer.model}: ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
+  const reviewerFallback = read("reviewerFallback");
+  const helper = read("helper");
+  const agent = reviewerFallback?.agent;
+  if (agent && agent !== "claude" && agent !== "codex")
+    throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must be claude or codex`);
+  if (agent === profiles.reviewer.agent)
+    throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must differ from the reviewer`);
+  return { ...profiles, ...(reviewerFallback && { reviewerFallback }), ...(helper && { helper }) };
+}
+
 export const repositoryAgentProfileSchema = profileSchema.extend({
   model: profileSchema.shape.model.default(null),
 });
@@ -145,14 +207,7 @@ function validateIndependence(profiles: AgentProfiles): void {
 }
 
 export function readAgentSettings(config: PawsConfigFile): AgentSettings {
-  return structuredClone(
-    config.agentSettings ?? {
-      defaults: {
-        implementer: { agent: config.agents.implementer, model: null },
-        reviewer: { agent: "codex", model: null },
-      },
-    },
-  );
+  return structuredClone(config.agentSettings ?? { defaults: config.deploymentDefaults.profiles });
 }
 
 export type AgentLabelProblem = {
@@ -194,38 +249,23 @@ export function resolveAgentProfiles(
 
 export function parseAgentSettingsSection(
   section: unknown,
-  implementer: ImplementerName,
+  profiles: AgentProfiles,
 ): AgentSettings | null {
   const agents = section as
     | {
-        defaults?: {
-          implementer?: Partial<AgentProfile>;
-          reviewer?: Partial<AgentProfile>;
-          reviewer_fallback?: Partial<AgentProfile>;
-          helper?: Partial<AgentProfile>;
-        };
         failover_context?: AgentSettings["failoverContext"];
         allowed?: AgentSettings["allowed"];
         presets?: Record<string, Partial<Record<keyof AgentPreset, object>>>;
       }
     | undefined;
   if (
-    agents?.defaults === undefined &&
     agents?.presets === undefined &&
     agents?.allowed === undefined &&
     agents?.failover_context === undefined
   )
     return null;
-  const defaults = {
-    implementer: { model: null, ...(agents?.defaults?.implementer ?? { agent: implementer }) },
-    reviewer: { model: null, ...(agents?.defaults?.reviewer ?? { agent: "codex" }) },
-    ...(agents?.defaults?.helper ? { helper: { model: null, ...agents.defaults.helper } } : {}),
-    ...(agents?.defaults?.reviewer_fallback
-      ? { reviewerFallback: { model: null, ...agents.defaults.reviewer_fallback } }
-      : {}),
-  };
   return parseAgentSettings({
-    defaults,
+    defaults: profiles,
     ...(agents?.allowed === undefined ? {} : { allowed: agents.allowed }),
     ...(agents?.failover_context === undefined ? {} : { failoverContext: agents.failover_context }),
     ...(agents?.presets === undefined
@@ -244,28 +284,37 @@ export function parseAgentSettingsSection(
   });
 }
 
+export function ignoredAgentDefaults(section: unknown): string | undefined {
+  const defaults = (section as { defaults?: Record<string, Partial<AgentProfile>> } | undefined)
+    ?.defaults;
+  const dropped: string[] = [];
+  for (const key of ["reviewer_fallback", "helper"]) {
+    if (!defaults || !Object.hasOwn(defaults, key)) continue;
+    const { agent, model } = defaults[key] ?? {};
+    const values = [agent, model].map((value) => (typeof value === "string" ? value : null));
+    dropped.push(`agents.defaults.${key}=${JSON.stringify(values)}`);
+  }
+  if (dropped.length) return `Ignored saved agent defaults ${dropped.join(", ")}`;
+}
+
 export function agentsSection(current: unknown, input: AgentSettings): Record<string, unknown> {
   const settings = parseAgentSettings(input);
   const {
-    defaults: _defaults,
+    defaults: previousDefaults,
     presets: _presets,
     allowed: _allowed,
     ...rest
   } = (typeof current === "object" && current !== null ? current : {}) as Record<string, unknown>;
-  const fallback = settings.defaults.reviewerFallback;
+  const legacyDefaults = { ...(previousDefaults as Record<string, unknown> | undefined) };
+  delete legacyDefaults.reviewer_fallback;
+  delete legacyDefaults.helper;
   return {
     ...rest,
     ...(settings.allowed === undefined ? {} : { allowed: settings.allowed }),
     ...(settings.failoverContext === undefined
       ? {}
       : { failover_context: settings.failoverContext }),
-    implementer: settings.defaults.implementer.agent,
-    defaults: {
-      implementer: profileSection(settings.defaults.implementer),
-      reviewer: profileSection(settings.defaults.reviewer),
-      ...(fallback ? { reviewer_fallback: profileSection(fallback) } : {}),
-      ...(settings.defaults.helper ? { helper: profileSection(settings.defaults.helper) } : {}),
-    },
+    ...(Object.keys(legacyDefaults).length ? { defaults: legacyDefaults } : {}),
     ...(settings.presets && Object.keys(settings.presets).length > 0
       ? {
           presets: Object.fromEntries(
@@ -285,12 +334,10 @@ export function agentsSection(current: unknown, input: AgentSettings): Record<st
 export function writeAgentSettings(
   path: string,
   input: AgentSettings,
-  merge?: StoredMerge,
   queue?: QueueSettings,
 ): Promise<void> {
   return saveSettingsSections(path, (stored) => ({
     agents: agentsSection(stored["agents"], input),
-    ...(merge === undefined ? {} : { merge: mergeSection(merge) }),
     ...(queue === undefined ? {} : { queue: queueSection(queue) }),
   }));
 }

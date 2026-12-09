@@ -1,4 +1,9 @@
-import { COST_EXPORT_RUN_PATH, costExportPath, handleCostExportRequest } from "../cost-export";
+import {
+  COST_EXPORT_RUN_PATH,
+  costExportPath,
+  handleCostExportRequest,
+  type CostExportStorage,
+} from "../cost-export";
 import {
   handleModelPricesRequest,
   handleRunnerPricesRequest,
@@ -9,6 +14,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
 import { refreshStoredSecrets } from "../credentials";
+import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -42,11 +48,12 @@ import {
   DEFAULT_PORT,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
+  loadEnv,
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
 } from "../config";
-import { handleGitHubWebhook, type GitHubWebhook } from "../github";
+import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
   webhookChecksNeeded,
@@ -63,9 +70,12 @@ import {
   type FindingGroupServices,
   handleStatusRequest,
   dashboardResources,
+  SETUP_API_PATH,
+  type SetupResponse,
   type ReadLinearArtifact,
   type LiveStatusOptions,
   type StartLinearSession,
+  type StatusServerOptions,
 } from "../dashboard";
 import {
   isEvidenceFilePath,
@@ -82,16 +92,9 @@ import {
 } from "../evidence";
 import {
   BRIEF_SETTINGS_PATH,
-  REPOSITORY_DESCRIPTIONS_PATH,
-  handleRepositoryDescriptionSettingsRequest,
-  REPOSITORY_VM_SETTINGS_PATH,
-  type RepositoryDescriptionSettingsOptions,
-  handleRepositoryVmSettingsRequest,
-  REPOSITORY_RULES_SETTINGS_PATH,
-  handleRepositoryRulesSettingsRequest,
   RUNNER_PACKAGES_SETTINGS_PATH,
   handleRunnerPackagesSettingsRequest,
-  type RepositoryVmSettingsOptions,
+  type RunnerPackagesSettingsOptions,
   handleBriefSettingsRequest,
   ALERT_SETTINGS_PATHS,
   FINDING_SETTINGS_PATH,
@@ -101,6 +104,7 @@ import {
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
   handleMergeSettingsRequest,
+  type MergeSettingsOptions,
   handleAlertSettingsRequest,
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
@@ -142,15 +146,13 @@ import {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   MEMBER_VM_SETTINGS_PATH,
-  MERGE_SETTINGS_PATH,
   TIME_LIMIT_SETTINGS_PATH,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
   type StorageCleanupSettingsOptions,
   type StorageUsageSettingsOptions,
-  type MemberVmSettingsOptions,
+  type SkillSettingsOptions,
   type VmProviderCheckService,
-  type HighRiskFile,
   type OverlapHoldView,
 } from "../settings";
 import type { SkillResolver, SkillUpdates } from "../skills";
@@ -165,6 +167,7 @@ import {
   listItemHoldsSteps,
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
+  viewerSetupFactsSteps,
   type Db,
   type Q,
   type Steps,
@@ -180,6 +183,7 @@ import {
 } from "../workspace";
 import { createNotebookHttp, type NotebookChannelAccess } from "../notebook";
 import {
+  canCreateIssueVmSteps,
   handleIssueVmGrantRequest,
   handleIssueVmListRequest,
   ISSUE_VMS_PATH,
@@ -187,7 +191,7 @@ import {
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
-import type { WorkspaceSession } from "../db";
+import type { IssueVmProvider, WorkspaceSession } from "../db";
 import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
@@ -207,6 +211,7 @@ export type ServerOptions = {
   /** `POST /api/runner-enrollments`, where a host enrolls itself with a member's token. */
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
+  runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -225,6 +230,7 @@ export type ServerOptions = {
   doctor?: () => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
+  costExportStorage?: CostExportStorage | null;
   retros?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -294,12 +300,14 @@ export type ServerOptions = {
   healthNow?: () => number;
   /** Clock the dashboard resources read their time-derived fields from. Defaults to the system clock. */
   dashboardNow?: () => Date;
+  issueVmProviders?: () => readonly IssueVmProvider[];
   /** Job-loop liveness, read by `/health` apart from the listener accepting connections. */
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -319,11 +327,8 @@ export type ServerOptions = {
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
-    /** A repository's `.paws/high-risk-paths` in its local mirror, for Settings → Merging. */
-    highRiskFile?: (repo: string) => Promise<HighRiskFile | null>;
-    instaBoxSizes?: MemberVmSettingsOptions["instaBoxSizes"];
-    readRepositoryConfig?: RepositoryDescriptionSettingsOptions["readConfig"];
-    readRepositoryVm?: RepositoryVmSettingsOptions["readVm"];
+    readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
+    readRepositoryVm?: RunnerPackagesSettingsOptions["readVm"];
   };
   /** Registered agent skills: bundles under `root` (`~/.paws/skills`), pins in `db`. */
   skillSettings?: {
@@ -331,6 +336,7 @@ export type ServerOptions = {
     root: string;
     resolver: SkillResolver;
     updates?: SkillUpdates;
+    objects?: SkillSettingsOptions["objects"];
     limit?: number;
   };
 };
@@ -358,7 +364,14 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
-    linearWebhook: async () => webhooks && Boolean(await linearWebhookSecret()),
+    linearWebhook: async () =>
+      webhooks &&
+      Boolean(
+        await linearWebhookSecret().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookSecret", null);
+          return null;
+        }),
+      ),
     githubWebhook:
       webhooks &&
       Boolean(
@@ -423,6 +436,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhookSecret,
           linearWebhook,
           linearUsage: options.linearUsage,
+          issueVmProviders: options.issueVmProviders,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
           riskSettingsChanged: options.riskSettingsChanged,
@@ -434,6 +448,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
             ? { runnerHostEnrollment: options.runnerHostEnrollment }
             : {}),
           ...(options.agentAccounts ? { agentAccounts: options.agentAccounts } : {}),
+          runnerModels: options.runnerModels,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.retros ? { retros: options.retros } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
@@ -441,6 +456,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
+          costExportStorage: options.costExportStorage,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.storageCleanup ? { storageCleanup: options.storageCleanup } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -465,6 +481,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(notebookChannels ? { notebookChannels } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
+          readAgentTranscript: options.readAgentTranscript,
           ...(evidenceRoot ? { evidenceRoot } : {}),
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
@@ -476,6 +493,10 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       const observed = observeRequest(metrics, request, operation);
       requests.add(observed);
       return observed.finally(() => requests.delete(observed));
+    },
+    error(error: unknown) {
+      journalCaught(error, "serve.startServer.fetch", null);
+      return new Response("Internal Server Error", { status: 500 });
     },
   };
   const server = options.server ?? Bun.serve(serveOptions);
@@ -505,6 +526,7 @@ type Secrets = {
   workspaceAccess?: WorkspaceAccess | null;
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];
   agentAccounts?: ServerOptions["agentAccounts"];
+  runnerModels?: ServerOptions["runnerModels"];
   runnerControl?: ServerOptions["runnerControl"];
   retros?: ServerOptions["retros"];
   storageUsage?: ServerOptions["storageUsage"];
@@ -515,6 +537,7 @@ type Secrets = {
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
+  costExportStorage?: ServerOptions["costExportStorage"];
   improvements?: ServerOptions["improvements"];
   executionControls?: ServerOptions["executionControls"];
   blockerChecks?: ServerOptions["blockerChecks"];
@@ -528,6 +551,7 @@ type Secrets = {
   linearWebhook: LinearWebhookDeps | undefined;
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
+  issueVmProviders?: ServerOptions["issueVmProviders"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: boolean;
@@ -543,6 +567,7 @@ type Secrets = {
   installations?: InstallationRepositoryCache;
   notebookChannels?: NotebookChannelAccess;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -550,6 +575,11 @@ type Secrets = {
   closeoutEvidence?: EvidenceStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
+
+const refreshWebhookSecrets = throttleWebhookSecretRefresh(
+  () => performance.now(),
+  refreshStoredSecrets,
+);
 
 async function route(request: Request, secrets: Secrets): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -562,6 +592,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
+  const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
+  if (setupHeaders && !secrets.workspaceAccess)
+    return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
   if (secrets.workspaceAccess === null && !path.startsWith("/webhooks")) {
     if (isDashboardPage(path)) {
       const page = await handleStatusRequest(request, {});
@@ -655,7 +688,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
       }
       if (access === null || secrets.store === undefined)
-        return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+        return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
       const { store } = secrets;
       const selected =
         new URL(request.url).searchParams.get("workspaceId") ??
@@ -676,14 +709,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
-              path === REPOSITORY_VM_SETTINGS_PATH ||
               path === "/api/settings/agents" ||
               path === SPLIT_SETTINGS_PATH) &&
             request.method === "GET"
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
-      const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      const unsafe =
+        path !== RUNNER_PACKAGES_SETTINGS_PATH &&
+        !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
         (privileged && !isWorkspaceAdmin(access.principal.role)) ||
         (unsafe &&
@@ -724,6 +758,27 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken = access.session.csrfToken;
       principal = access.principal;
       const { workspaceId, userId } = access.principal;
+      if (path === SETUP_API_PATH) {
+        if (request.method !== "GET")
+          return Response.json(
+            { error: "Method not allowed" },
+            { status: 405, headers: setupHeaders },
+          );
+        const admin = isWorkspaceAdmin(principal.role);
+        const providers = secrets.issueVmProviders?.() ?? [];
+        const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
+        const setup = await store.run(function* (q): Steps<SetupResponse> {
+          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
+          const issueVms = yield* canCreateIssueVmSteps(q, {
+            workspaceId,
+            memberUserId: userId,
+            providers,
+            at,
+          });
+          return { role: admin ? "admin" : "member", ...facts, issueVms };
+        });
+        return Response.json(setup, { headers: setupHeaders });
+      }
       const clientId = await workspace.clientId();
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
@@ -749,6 +804,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
+      if (path === "/api/runners/models" && secrets.runnerModels !== undefined)
+        return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
         const response = await secrets.runnerControl(request, access.principal, sessionIds);
         if (response !== null) return response;
@@ -839,6 +896,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     return (await handleSkillSettingsRequest(request, {
       ...secrets.skillSettings,
+      workspaceId: principal?.workspaceId,
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),
@@ -922,27 +980,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === REPOSITORY_DESCRIPTIONS_PATH && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryDescriptionSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      readConfig: secrets.agentSettings?.readRepositoryConfig,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === GITHUB_ACCESS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleGitHubAccessSettingsRequest(request, {
@@ -967,7 +1004,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (await handleCloseoutSummaryRequest(request, {
       store,
       workspaceId,
-      pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
@@ -993,6 +1029,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       principal,
       csrfToken,
       workspace?.origin,
+      secrets.costExportStorage,
     );
   if (path === MODEL_PRICES_PATH && secrets.store)
     return handleModelPricesRequest(
@@ -1168,58 +1205,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === REPOSITORY_RULES_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryRulesSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      pawsHome: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      readConfig: secrets.agentSettings.readRepositoryConfig,
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    path === REPOSITORY_VM_SETTINGS_PATH &&
-    secrets.agentSettings?.readRepositoryVm &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const { home, instaBoxSizes, readRepositoryVm } = secrets.agentSettings;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    return (await handleRepositoryVmSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      readVm: readRepositoryVm,
-      home,
-      ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
-      ...(principal === undefined
-        ? {}
-        : { role: principal.role, userId: principal.userId, teamIds: principal.teamIds }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (
     path === RUNNER_PACKAGES_SETTINGS_PATH &&
     secrets.agentSettings?.readRepositoryVm &&
@@ -1230,37 +1215,17 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
     return (await handleRunnerPackagesSettingsRequest(request, {
       store,
-      csrfToken,
       workspaceId,
       readVm: secrets.agentSettings.readRepositoryVm,
-      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
+      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
   if (path === MEMBER_VM_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    const { instaBoxSizes } = secrets.agentSettings;
     return (await handleMemberVmSettingsRequest(request, {
       home: secrets.agentSettings.home,
       csrfToken,
-      ...(instaBoxSizes === undefined ? {} : { instaBoxSizes }),
       ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
@@ -1364,8 +1329,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
   if (secrets.agentSettings) {
-    const { githubQueues, upToDateRules, riskGate, highRiskFile, ...agentSettings } =
-      secrets.agentSettings;
+    const { githubQueues, upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
     const repositoryNames = (store: Db) =>
       store.run((q) => listWorkspaceRepositoryNamesSteps(q, principal?.workspaceId));
     const shared = {
@@ -1405,13 +1369,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         ...shared,
         ...(principal === undefined ? {} : { role: principal.role }),
         ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
-        ...(path === MERGE_SETTINGS_PATH && secrets.store
-          ? {
-              // The stored GitHub connection and team mappings, not a GitHub call.
-              repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],
-            }
-          : {}),
-        ...(highRiskFile ? { highRiskFile } : {}),
         ...(secrets.store
           ? {
               store: secrets.store,
@@ -1459,6 +1416,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(secrets.store
       ? {
           store: secrets.store,
+          readAgentTranscript: secrets.readAgentTranscript,
           ...(secrets.linearUsage ? { linearUsage: secrets.linearUsage } : {}),
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
@@ -1506,19 +1464,45 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       const source = secrets.statusEnv ?? process.env;
-      if (!secrets.githubWebhookSecret)
-        await refreshStoredSecrets().catch((caught: unknown) =>
-          journalCaught(caught, "serve.route.refreshStoredSecrets", null),
-        );
-      const secret =
-        secrets.githubWebhookSecret ?? gitHubWebhookSecrets(loadRuntime(source).env.home, source);
-      if (!secrets.webhooks && !secret?.length) return new Response("not found", { status: 404 });
-      return handleGitHubWebhook(request, secret, secrets.githubWebhook);
+      const env = loadEnv(source);
+      const configured = secrets.githubWebhookSecret ?? env.githubWebhookSecret;
+      const readStored = () => gitHubWebhookSecrets(env.home, source);
+      let secret = configured ?? readStored();
+      let refreshSecrets =
+        configured === null
+          ? async () => {
+              await refreshWebhookSecrets();
+              return readStored();
+            }
+          : undefined;
+      if (
+        !secret.length &&
+        refreshSecrets &&
+        hasGitHubSignatureFormat(request.headers.get("x-hub-signature-256"))
+      ) {
+        try {
+          secret = await refreshSecrets();
+        } catch (error) {
+          journalCaught(error, "serve.route.refreshStoredSecrets", null);
+          return Response.json({ ok: false, reason: "missing_secret" }, { status: 401 });
+        }
+        refreshSecrets = undefined;
+      }
+      if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
+      return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      const secret = await secrets.linearWebhookSecret();
-      return handleLinearWebhook(request, secret, secrets.linearWebhook);
+      try {
+        return await handleLinearWebhook(
+          request,
+          secrets.linearWebhookSecret,
+          secrets.linearWebhook,
+        );
+      } catch (error) {
+        journalCaught(error, "serve.route.linearWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
     }
     return new Response("not found", { status: 404 });
   }

@@ -24,6 +24,7 @@ import {
   RUNNER_WORK_ROOT,
   startAgentSweep,
   resetUnknownAgentUnits,
+  repairRunnerOwnedAgentFiles,
   createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
@@ -101,6 +102,7 @@ export async function runPairedDaemon(
   };
   signal.throwIfAborted();
   if (daemon.status().phase !== "paired") throw new Error("Runner must be paired");
+  repairRunnerOwnedAgentFiles("/var/lib/paws-agent", ids.runnerUid);
   const root = "/var/lib/paws-runner";
   for (const name of ["runtime", "health", "retro", "repositories", "skills"]) {
     const path = join(root, name);

@@ -8,13 +8,13 @@ import {
 } from "../db";
 import { tempStore } from "../../test/pglite";
 import { acceptGitHubDelivery } from "./merge-jobs";
+import { outsidePushDelivery } from "./outside-push";
 import type { PullCommentFilter } from "./pull-comments";
 
 const filter: PullCommentFilter = {
   appId: async () => "1",
   appLogin: () => "paws-app[bot]",
-  ignoredBots: () => [],
-  ignoredMarkers: () => [],
+  ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
 async function setup(running: boolean) {
@@ -40,6 +40,7 @@ function delivery(
   head: string,
   sender: { login: string; type: string } = { login: "octo", type: "User" },
   action = "synchronize",
+  headRepo: { id?: number | string } | null = { id: 1 },
 ) {
   return {
     deliveryId: id,
@@ -47,13 +48,23 @@ function delivery(
     payload: JSON.stringify({
       action,
       sender,
-      repository: { name: "one", full_name: "acme/one", owner: { login: "acme" } },
+      repository: { id: 1, name: "one", full_name: "acme/one", owner: { login: "acme" } },
       pull_request: {
-        head: { ref: "paws/eng-1", sha: head, repo: { full_name: "acme/one" } },
+        head: { ref: "paws/eng-1", sha: head, repo: headRepo },
       },
     }),
   };
 }
+
+test.each([
+  ["null head repository", null],
+  ["missing head repository ID", {}],
+  ["string head repository ID", { id: "1" }],
+  ["different head repository ID", { id: 2 }],
+] as const)("outside-push delivery refuses a %s", (_label, headRepo) => {
+  const { event, payload } = delivery("d-1", "their-head", undefined, undefined, headRepo);
+  expect(outsidePushDelivery(event, JSON.parse(payload))).toBeNull();
+});
 
 async function thoughts(store: Awaited<ReturnType<typeof setup>>) {
   return (await listOutbox(store.db, "ses-1")).filter((row) =>

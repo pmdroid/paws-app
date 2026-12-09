@@ -1,18 +1,25 @@
+import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
+  afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
+  getWorkItemSteps,
+  hasLiveIssueVm,
+  ISSUE_VM_KEEP_ITEM_STATES,
   listIssueVmOversizeSteps,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
+  reusableIssueVmSteps,
+  reuseIssueVmSteps,
   runnerStandingSteps,
+  undeletedFailedIssueVmsSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
   type IssueVmProvider,
   type IssueVmSpec,
-  repositoryVmSettingsSteps,
   type Q,
   type Steps,
   type VmHostMachine,
@@ -21,46 +28,47 @@ import {
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { vmHostFits } from "../vm-hosts";
-import type { ExeDevVmSize } from "../provisioning";
 import type { RepositoryVm } from "../repository-config";
 import {
-  boatIssueVmFits,
+  ISSUE_VM_CATALOG,
   DEFAULT_ISSUE_VM,
+  EXE_DEV_ISSUE_VM_LIMITS,
   IssueVmTooLargeError,
-  largestBoatSize,
   largestIssueVmSize,
-  fits,
+  smallestIssueVmSize,
   resolveIssueVm,
 } from "./resources";
-import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
-import { issueVmSpendLimitSteps, priced } from "./spend";
+import {
+  issueVmAdmissionSteps,
+  issueVmAllowanceSteps,
+  issueVmWakeAdmissionSteps,
+  type IssueVmAdmission,
+} from "./admission";
 import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
   type IssueVmDriver,
+  type IssueVmPhaseObserver,
 } from "./lifecycle";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
-import { createIssueVmDeleter } from "./delete";
+import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
 import { createIssueVmReplacer } from "./replace";
 
 export const ISSUE_VM_SWEEP_JOB = "issue-vm.sweep";
 export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 
-const AWAKE_ITEM_STATES = ["running", "verifying", "recovering"];
-const KEEP_ITEM_STATES = [...AWAKE_ITEM_STATES, "queued"];
 const LIVE = ["creating", "awake", "asleep", "unknown"];
-const RUNNER_ONLINE_MS = 60_000;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
 type IssueVmDispatchInput = {
+  probeAgent?: string;
   workspaceId: string;
   itemId: string;
   memberUserId: string;
   providers: readonly IssueVmProvider[];
-  exeDevSize?: ExeDevVmSize;
   now: number;
   repository?: { name: string; read: () => RepositoryVm | undefined } | null;
   /** When false, probes whether an issue VM is available without creating or waking one. */
@@ -89,39 +97,55 @@ function sameSize(a: Omit<IssueVmSpec, "packages">, b: IssueVmSpec) {
   return a.vcpus === b.vcpus && a.memoryGb === b.memoryGb && a.diskGb === b.diskGb;
 }
 
+function* configuredProvidersSteps(
+  q: Q,
+  { workspaceId, providers }: Pick<IssueVmDispatchInput, "workspaceId" | "providers">,
+) {
+  const configuredHosts = providers.includes("host")
+    ? yield* workspaceVmHostsSteps(q, workspaceId)
+    : [];
+  const cloudProviders = providers.filter((provider) => provider in ISSUE_VM_CATALOG.sizes);
+  return { configuredHosts, cloudProviders };
+}
+
+export function* canCreateIssueVmSteps(
+  q: Q,
+  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
+): Steps<boolean> {
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  return (
+    (configuredHosts.length > 0 || cloudProviders.length > 0) &&
+    (yield* issueVmAllowanceSteps(q, input)) > 0
+  );
+}
+
 function* chosenProviderSteps(
   q: Q,
   input: IssueVmDispatchInput,
   spec: IssueVmSpec,
   latest: IssueVm | null,
   repository?: string,
-): Steps<{ provider: IssueVmProvider; hostRunnerId: string | null } | { wait: string } | null> {
+): Steps<
+  | { provider: IssueVmProvider; hostRunnerId: string | null }
+  | { wait: string; provider?: IssueVmProvider }
+  | null
+> {
   if (
     latest !== null &&
     input.providers.includes(latest.provider) &&
     (LIVE.includes(latest.state) || (latest.state === "failed" && latest.deletedAt === null))
   )
     return { provider: latest.provider, hostRunnerId: null };
-  const configuredHosts = input.providers.includes("host")
-    ? yield* workspaceVmHostsSteps(q, input.workspaceId)
-    : [];
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
   const fittingHosts = configuredHosts.filter((machine) =>
     vmHostFits(machine, machine.host, spec, []),
   );
-  const prices = input.providers.some(priced)
-    ? (yield* issueVmSpendLimitSteps(q, input.workspaceId)).prices
-    : null;
-  const exeDev = input.providers.includes("exe-dev") && prices?.["exe-dev"] != null;
-  const size = input.exeDevSize;
-  const exeDevSize = [
-    size?.cpu ?? spec.vcpus,
-    size?.memoryGb ?? spec.memoryGb,
-    size?.diskGb,
-  ] as const;
-  const exeDevFits = exeDev && fits(exeDevSize, spec);
-  const boat = input.providers.includes("boat") && prices?.boat != null;
-  const instabox = input.providers.includes("instabox") && prices?.instabox != null;
-  const boatFits = boat && boatIssueVmFits(spec);
+  const exeDev = cloudProviders.includes("exe-dev");
+  const boatSizes = ISSUE_VM_CATALOG.sizes.boat;
+  const exeDevFits = exeDev && smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec) !== undefined;
+  const boat = cloudProviders.includes("boat");
+  const instabox = cloudProviders.includes("instabox");
+  const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
   const { workspaceId, now } = input;
   const write = input.create !== false;
   if (write && repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
@@ -138,12 +162,12 @@ function* chosenProviderSteps(
     const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
       const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
       const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
-      return [cpu, Math.min(128, Math.max(0, memory)), 500] as const;
+      return { vcpus: cpu, memoryGb: Math.min(128, Math.max(0, memory)), diskGb: 500 };
     });
     const largest = largestIssueVmSize([
       ...sizes,
-      ...(exeDev ? [exeDevSize] : []),
-      ...(boat ? [largestBoatSize] : []),
+      ...(exeDev ? EXE_DEV_ISSUE_VM_LIMITS : []),
+      ...(boat ? boatSizes : []),
     ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);
@@ -181,7 +205,9 @@ function* chosenProviderSteps(
     )
       return { provider: "instabox", hostRunnerId: null };
   }
-  return hostWait === null ? null : { wait: hostWait };
+  return hostWait === null
+    ? null
+    : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
 export function* issueVmPlacementSteps(
@@ -189,7 +215,15 @@ export function* issueVmPlacementSteps(
   input: IssueVmDispatchInput,
 ): Steps<IssueVmPlacement | null> {
   if (input.providers.length === 0) return null;
-  const latest = yield* latestItemIssueVmSteps(q, input.itemId);
+  const { workspaceId, itemId, memberUserId, now } = input;
+  const write = input.create !== false;
+  let latest = yield* latestItemIssueVmSteps(q, itemId);
+  if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
+    return null;
+  if (write && !hasLiveIssueVm(latest)) {
+    yield* getWorkItemSteps(q, itemId, true);
+    latest = yield* latestItemIssueVmSteps(q, itemId);
+  }
   let spec = latest?.spec ?? DEFAULT_ISSUE_VM;
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
   if (chosen && (!latest || latest.deletedAt !== null)) {
@@ -198,16 +232,33 @@ export function* issueVmPlacementSteps(
       const { name, read } = input.repository;
       const file = read();
       if (!file) return { wait: "Reading the repository VM requirements" };
-      const [setting] = yield* repositoryVmSettingsSteps(q, input.workspaceId, [name]);
-      const resolved = resolveIssueVm(file, setting);
-      if (resolved.wait !== undefined) return { wait: resolved.wait };
-      spec = resolved.spec;
+      spec = resolveIssueVm(file);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     }
   }
-  if (chosen === null || "wait" in chosen) return chosen;
+  if (chosen === null) return null;
+  if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
+    const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
+    const candidate = yield* reusableIssueVmSteps(q, {
+      ...request,
+      asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
+      claim: write,
+    });
+    if (candidate) {
+      const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });
+      if (!admission.ok) return { wait: refusalLine(admission) };
+      if (!write) return { prepare: true };
+      if (yield* reuseIssueVmSteps(q, request, candidate)) {
+        afterCommit(q, () =>
+          journal(`issue_vm_reused vm=${candidate.id} from=${candidate.itemId} item=${itemId}`),
+        );
+        yield* requestIssueVmAwakeSteps(q, request);
+        return { wait: "Waiting for its issue VM to wake" };
+      }
+    }
+  }
+  if ("wait" in chosen) return { wait: chosen.wait };
   const { provider, hostRunnerId } = chosen;
-  const { workspaceId, itemId, memberUserId, now } = input;
   if (input.create === false) {
     if (latest?.state === "failed" && latest.deletedAt === null)
       return { wait: "Waiting for its issue VM to be replaced" };
@@ -231,7 +282,11 @@ export function* issueVmPlacementSteps(
     return admission.ok ? { prepare: true } : { wait: refusalLine(admission) };
   }
   const request = { workspaceId, itemId, memberUserId, provider, now };
-  const readiness = yield* requestIssueVmAwakeSteps(q, { ...request, hostRunnerId, spec });
+  const readiness = yield* requestIssueVmAwakeSteps(q, {
+    ...request,
+    hostRunnerId,
+    spec: input.probeAgent ? { ...spec, probeAgent: input.probeAgent } : spec,
+  });
   if (!readiness.ok)
     return {
       wait:
@@ -261,12 +316,13 @@ export function* issueVmPlacementSteps(
   return { runnerId: vm.runnerId };
 }
 
-export function* followIssueVmItemsSteps(q: Q, now: number) {
+function* followIssueVmItemsSteps(q: Q, now: number, onPhase?: IssueVmPhaseObserver) {
   for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
-    if (!KEEP_ITEM_STATES.includes(itemState)) {
+    if (onPhase) yield* onPhase(q, vm.itemId, now);
+    if (!ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
-    } else if (AWAKE_ITEM_STATES.includes(itemState) && vm.want === "asleep")
+    } else if (itemState !== "queued" && vm.want === "asleep")
       yield* requestIssueVmAwakeSteps(q, { ...vm, now });
   }
 }
@@ -298,18 +354,28 @@ export function createIssueVmDrivers(
 
 export function createIssueVmSweep(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number },
+  options: { drivers: IssueVmDrivers; now?: () => number; onPhase?: IssueVmPhaseObserver },
 ) {
   const now = options.now ?? Date.now;
   const lifecycle = createIssueVmLifecycle(store, options);
   const replacer = createIssueVmReplacer(store, options);
   const deleter = createIssueVmDeleter(store, options);
-  return async () => {
+  let stopping: Promise<void> | undefined;
+  const sweep = async () => {
+    if (stopping) return;
     await deleter.claim();
-    await store.transaction((q) => followIssueVmItemsSteps(q, now()));
+    await store.transaction((q) => followIssueVmItemsSteps(q, now(), options.onPhase));
+    if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
+    if (stopping) return;
+    const { onPhase } = options;
+    if (onPhase) {
+      const failed = await store.run(undeletedFailedIssueVmsSteps);
+      for (const vm of failed) await store.transaction((q) => onPhase(q, vm.itemId, now()));
+    }
     await replacer.sweep().catch((error: unknown) => {
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);
     });
   };
+  return Object.assign(sweep, { stop: () => (stopping ??= lifecycle.stop()) });
 }

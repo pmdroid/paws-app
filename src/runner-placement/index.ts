@@ -1,3 +1,4 @@
+import type { RunnerSetupNeed } from "../core";
 import type { RunnerAccountLimit } from "../core";
 import type { PlacementRefusalCode, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
@@ -29,6 +30,7 @@ export type EligibleRunnerReason =
   | "paused"
   | "revoked"
   | "agent-not-signed-in"
+  | "sign-ins-on-disk"
   | "auth-expired"
   | "owner-not-in-team"
   | "owner-inactive";
@@ -43,6 +45,7 @@ export type EligibleRunnersInput = {
   now?: number;
   /** Include revoked runners in rejection diagnostics. They remain ineligible. */
   includeRevoked?: boolean;
+  checkPaused?: boolean;
 };
 export type EligibleRunner = {
   id: string;
@@ -58,6 +61,7 @@ export type EligibleRunner = {
   reason: EligibleRunnerReason;
   upgradingTo?: string;
   diskFull?: string;
+  readyWhenResumed?: true;
 };
 export type RepositoryRefusal = {
   runnerId: string;
@@ -67,6 +71,7 @@ export type RepositoryRefusal = {
 };
 export {
   eligibleRunnersSteps,
+  isInRunnerScope,
   itemRepositoryAllowedOnSteps,
   itemRepositoryRefusalsSteps,
   itemOwnerEligibleRunnerSteps,
@@ -77,19 +82,14 @@ export {
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";
-/**
- * Why the owner of the work has no runner Paws may use: no runner of theirs or shared with them,
- * or their own runner whose agent is not signed in. Same shape as `RunnerSetupNeed` in core.
- */
-export type RunnerSetupNeed =
-  | { reason: "no-runner" }
-  | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
 export type PlacementProfile = Pick<RunnerProfile, "agent"> & { model?: string | null };
 export type PlacementAccount = { accountId: string; bindingId: string; named: boolean };
 export type PlacementRefusal = {
   runnerId: string;
   code: PlacementRefusalCode;
   detail: string;
+  eligibilityReason?: EligibleRunnerReason;
+  models?: string[];
   until?: number;
   accountLimit?: RunnerAccountLimit;
 };
@@ -183,9 +183,9 @@ export {
 
 export { createRunnerPlacementBrowser } from "./browser";
 export {
-  credentialRefreshable,
   itemRunnerVerdictsSteps,
   openRouterModel,
+  ownRunnerFreeSteps,
   RETRO_ACCOUNT_CHECKS,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
@@ -193,4 +193,4 @@ export {
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";
 
-export { sessionHolderSteps, runRunnerSteps } from "./session";
+export { handedOverFromSteps, sessionHolderSteps, runRunnerSteps } from "./session";

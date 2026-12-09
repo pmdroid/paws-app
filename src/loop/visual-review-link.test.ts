@@ -119,7 +119,7 @@ async function reviewing() {
   return { db, itemId: item.id, question: (await findOpenQuestion(db, "ses_1"))! };
 }
 
-test("the visual review is a link ask without options, reminded once from the shared link ask", async () => {
+test("the visual review is a link ask with options, reminded once from the shared link ask", async () => {
   const { db, itemId, question } = await reviewing();
   // Asked beside the other checks: the item keeps verifying.
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
@@ -144,11 +144,15 @@ test("the visual review is a link ask without options, reminded once from the sh
   const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
   expect(elicitations).toHaveLength(1);
   const payload = elicitations[0]!.payload as { options: unknown[]; body: string };
-  expect(payload.options).toEqual([]);
+  expect(payload.options).toEqual([
+    `Accept the screens of ${HEAD.slice(0, 7)}`,
+    "Request changes",
+    "Stop",
+  ]);
   expect(payload.body).toContain(
     "Decide in Paws: https://paws.example/dashboard/issues/ENG-103#visual-review",
   );
-  expect(payload.body).toContain("A reply here cannot approve the screens.");
+  expect(payload.body).toContain("Choose an option above, or reply to send the agent guidance.");
   expect((await listJobs(db)).map((job) => [job.queue, job.runAt])).toEqual([
     [JOB_KIND.linkAskReminder, NOW + LINK_ASK_REMINDER_MS],
   ]);

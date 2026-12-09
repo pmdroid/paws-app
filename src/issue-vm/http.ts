@@ -20,6 +20,7 @@ import {
 import { journalCaught } from "../journal";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import { ISSUE_VM_CATALOG } from "./resources";
 import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
@@ -139,23 +140,12 @@ function amount(value: unknown, name: string): number | string {
 
 function parseSpend(body: unknown): SpendChanges | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
-  const { monthlyLimitUsd, prices, snapshots } = body as Record<string, unknown>;
+  const { monthlyLimitUsd, snapshots } = body as Record<string, unknown>;
   const changes: SpendChanges = {};
   if (monthlyLimitUsd !== undefined) {
     const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
     if (typeof limit === "string") return limit;
     changes.monthlyLimitUsd = limit;
-  }
-  if (prices !== undefined) {
-    if (typeof prices !== "object" || prices === null) return "prices must be an object";
-    for (const [provider, value] of Object.entries(prices)) {
-      if (provider !== "exe-dev" && provider !== "boat" && provider !== "instabox")
-        return "prices takes only exe-dev, boat and instabox";
-      const price = amount(value, `prices.${provider}`);
-      if (typeof price === "string") return price;
-      if (provider === "exe-dev") changes.exeDevHourlyUsd = price;
-      else changes[provider === "boat" ? "boatHourlyUsd" : "instaboxHourlyUsd"] = price;
-    }
   }
   if (snapshots !== undefined) {
     if (typeof snapshots !== "object" || snapshots === null) return "snapshots must be an object";
@@ -168,15 +158,17 @@ function parseSpend(body: unknown): SpendChanges | string {
       changes[provider === "boat" ? "boatSnapshot" : "instaboxSnapshot"] = name;
     }
   }
-  if (Object.keys(changes).length === 0) return "Expected monthlyLimitUsd, prices or snapshots";
+  if (Object.keys(body).length === 0) return "Expected monthlyLimitUsd or snapshots";
   return changes;
 }
 
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {
   const { db, principal } = options;
   const workspaceId = principal.workspaceId;
-  if (request.method === "GET")
-    return json(await db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now })));
+  const read = () => db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now }));
+  const response = (spend: Awaited<ReturnType<typeof read>>) =>
+    json({ ...spend, catalog: ISSUE_VM_CATALOG });
+  if (request.method === "GET") return response(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
@@ -188,6 +180,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     changes = "Expected a JSON body";
   }
   if (typeof changes === "string") return json({ error: changes }, 400);
+  if (Object.keys(changes).length === 0) return response(await read());
   const update = changes;
   const saved = await db.transaction(function* (q) {
     yield* saveIssueVmSpendSettingsSteps(q, {
@@ -206,7 +199,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     });
     return yield* issueVmSpendSteps(q, { workspaceId, at: now });
   });
-  return json(saved);
+  return response(saved);
 }
 
 function describe(name: string | null, userId: string, grant: { limit: number; endsAt: number }) {

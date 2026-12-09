@@ -8,17 +8,6 @@ export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } f
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export {
-  REPOSITORY_DESCRIPTIONS_PATH,
-  handleRepositoryDescriptionSettingsRequest,
-} from "./repository-descriptions";
-export type { RepositoryDescriptionSettingsOptions } from "./repository-descriptions";
-export { REPOSITORY_VM_SETTINGS_PATH, handleRepositoryVmSettingsRequest } from "./repository-vm";
-export type { RepositoryVmSettingsOptions } from "./repository-vm";
-export {
-  REPOSITORY_RULES_SETTINGS_PATH,
-  handleRepositoryRulesSettingsRequest,
-} from "./repository-rules";
-export {
   RUNNER_PACKAGES_SETTINGS_PATH,
   handleRunnerPackagesSettingsRequest,
 } from "./runner-packages";
@@ -29,14 +18,8 @@ export { activeAgentFleet } from "./agent-fleet";
 export type { AgentFleet } from "./agent-fleet";
 export { SKILL_SETTINGS_PATH, handleSkillSettingsRequest } from "./skills";
 export type { SkillSettingsOptions } from "./skills";
-export { handleMergeSettingsRequest, MERGE_SETTINGS_PATH } from "./merging";
-export type {
-  HighRiskFile,
-  HighRiskRepositoryView,
-  HotFileView,
-  MergeSettingsOptions,
-  OverlapHoldView,
-} from "./merging";
+export { handleMergeSettingsRequest } from "./merging";
+export type { HotFileView, MergeSettingsOptions, OverlapHoldView } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
 export {

@@ -151,8 +151,6 @@ type SettingsView = {
   busy: string | null;
   error: string | null;
   saved: boolean;
-  applyToWaiting?: boolean;
-  waitingRuns?: number;
   warnings?: string[];
   denied?: boolean;
   catalogs?: AgentModelCatalog[];
@@ -238,7 +236,7 @@ export function renderAgentSettings(view: SettingsView): string {
           )
           .join("")
       : view.saved
-        ? `<p class="settings-message" role="status">${view.waitingRuns === undefined ? "Agent settings saved. New work will use these profiles." : `Saved. ${view.waitingRuns} waiting ${view.waitingRuns === 1 ? "run will" : "runs will"} switch at their next step.`}</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
+        ? `<p class="settings-message" role="status">Agent settings saved. New work will use these profiles.</p>${view.warnings?.length ? `<p class="settings-message err" role="alert">${view.warnings.map(esc).join("<br>")} Closeout's review waits until a runner signs in to this agent.</p>` : ""}`
         : "";
   const defaultsError = (role: AgentRole | OptionalDefault) =>
     [view.error, ...problems].filter((error) => defaultErrorAt(error, role)).join(". ");
@@ -246,8 +244,13 @@ export function renderAgentSettings(view: SettingsView): string {
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
         (role) => {
-          const error = defaultsError(role);
-          return `<div class="row"><h3>${LABELS[role]}</h3><p class="sub">${esc(profileSummary(view.data!.defaults[role], view.catalogs))}</p><details id="defaults-${role}-editor" ${error ? "open" : ""}><summary>Edit ${role}</summary>${profileFields(`defaults-${role}`, view.data!.defaults[role], view.catalogs, { error })}</details></div>`;
+          const { agent, model, effort, source } = view.data!.defaults[role];
+          const summary = `${agent} · ${model ?? "Agent default model"} · ${effort ?? "Agent default effort"}`;
+          const variable = source?.variable.replace(/_AGENT$/, "_*");
+          const hint = variable
+            ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
+            : "";
+          return `<div class="row"><div><h3>${LABELS[role]}</h3><p>${esc(summary)}</p>${hint}</div></div>`;
         },
       ).join(
         "",
@@ -266,8 +269,7 @@ export function renderAgentSettings(view: SettingsView): string {
         .join("")}
       <button class="btn" type="button" data-settings="add-preset">Add preset</button></div></section>
       ${allowlistSection(view)}
-      <div class="settings-actions"><label class="settings-inherit"><input type="checkbox" name="apply-to-waiting" ${view.applyToWaiting ? "checked" : ""} aria-describedby="apply-to-waiting-help">Also switch runs that are waiting</label><button class="btn primary" type="submit" ${blocked ? "disabled" : ""}>Save settings</button><button class="btn" type="button" data-settings="reload">Discard changes</button></div>
-      <p class="sub" id="apply-to-waiting-help">Agents working now keep their current profiles.</p>
+      <div class="settings-actions"><button class="btn primary" type="submit" ${blocked ? "disabled" : ""}>Save settings</button><button class="btn" type="button" data-settings="reload">Discard changes</button></div>
     </fieldset>${view.busy ? `<p class="settings-message" role="status">${esc(view.busy)}</p>` : ""}</form>`;
 }
 
@@ -329,7 +331,7 @@ function profileFields(
     .join("")}</select></div>${
     profile
       ? `
-    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}${catalog ? "" : '<small class="sub">Sign in on a runner to load model choices.</small>'}</div>
+    <div class="settings-field"><label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="sub" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}</div>
     <div class="settings-field"><label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="sub" role="status">Loading effort choices…</small>' : ""}</div>${selected?.fast ? `<div class="settings-field"><label class="settings-inherit"><input type="checkbox" id="${key}-fast" name="${key}-fast" aria-describedby="${key}-fast-hint" ${profile.fast ? "checked" : ""}>Fast mode</label><small class="sub" id="${key}-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it.</small></div>` : profile.fast ? `<small class="sub">Fast mode isn't available for this model</small>` : ""}`
       : ""
   }</div>`;
@@ -367,15 +369,12 @@ function presetError(error: string | null, name: string): string | null {
 }
 
 function editableSettings({
-  defaults,
+  defaults: { implementer: _implementer, reviewer: _reviewer, ...defaults },
   presets,
   revision,
   failoverContext,
   allowed,
-}: AgentSettings): Pick<
-  AgentSettings,
-  "defaults" | "presets" | "revision" | "failoverContext" | "allowed"
-> {
+}: AgentSettings) {
   return { defaults, presets, revision, failoverContext, allowed };
 }
 
@@ -464,8 +463,6 @@ export function createAgentSettings(
         ...(fast ? { fast: true } : {}),
       };
     };
-    for (const role of ROLES)
-      view.data.defaults[role] = read(`defaults-${role}`, view.data.defaults[role]);
     for (const role of OPTIONAL_ROLES) {
       const key = `defaults-${role}`;
       const agent = form.querySelector<HTMLSelectElement>(`[name="${key}-agent"]`)?.value as
@@ -485,8 +482,6 @@ export function createAgentSettings(
       for (const role of ROLES)
         row.preset[role] = read(`preset-${index}-${role}`, row.preset[role]);
     });
-    view.applyToWaiting =
-      form.querySelector<HTMLInputElement>('[name="apply-to-waiting"]')?.checked ?? false;
     view.saved = false;
     view.error = null;
   };
@@ -575,8 +570,6 @@ export function createAgentSettings(
         preset,
       }));
       view.saved = false;
-      view.applyToWaiting = false;
-      view.waitingRuns = undefined;
     });
   const click = (event: Event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-settings]");
@@ -638,24 +631,20 @@ export function createAgentSettings(
     void request(
       "Saving agent settings…",
       async () => {
-        const data = await settingsRequest<
-          AgentSettings & { waitingRuns?: number; warnings?: string[] }
-        >(
+        const data = await settingsRequest<AgentSettings & { warnings?: string[] }>(
           engine!,
           "PUT",
-          { ...editableSettings(view.data!), applyToWaiting: view.applyToWaiting === true },
+          editableSettings(view.data!),
           readCsrfToken(document),
         );
         if (started !== generation) return;
-        const { waitingRuns, warnings, ...settings } = data;
+        const { warnings, ...settings } = data;
         view.data = settings;
         view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
           name,
           preset,
         }));
-        view.waitingRuns = waitingRuns;
         view.warnings = warnings;
-        view.applyToWaiting = false;
         view.saved = true;
         onSaved();
       },

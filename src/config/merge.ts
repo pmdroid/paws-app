@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { HIGH_RISK_GLOBS_MAX, highRiskGlobError } from "../core";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
 
 export const DEFAULT_CI_FIX_ATTEMPTS = 3;
@@ -38,9 +37,6 @@ export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
  * request's files or packages. `closeout`: rebase and run Closeout again on the new head.
  */
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
-export const SUGGESTED_FINDINGS = ["off", "next_turn", "own_turn"] as const;
-export type SuggestedFindingsMode = (typeof SUGGESTED_FINDINGS)[number];
-
 /**
  * Which merge-queue lane an item joins in its repository. `project` (default): one lane per Linear
  * project, and items without a project share the repository-wide lane. `repository`: one lane.
@@ -62,30 +58,8 @@ export type MainMoved = (typeof MAIN_MOVED)[number];
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
 export type MergePolicy = {
   default: MergeChoice;
-  repositories?: Record<
-    string,
-    { packages?: string[]; reviewApps?: string[]; suggestedFindings?: boolean }
-  >;
   projects?: Record<string, { lane?: MergeLane }>;
 };
-/**
- * Per repository. `ignoreCommentBots` replaces `DEFAULT_IGNORED_COMMENT_BOTS` for the repository:
- * bot logins whose pull request comments only report status and never restart the item.
- * `highRiskPaths` are the globs that make a candidate's risk tier high; the repository's
- * `.paws/high-risk-paths` file can add to them.
- */
-export type MergeRepositories = Record<
-  string,
-  {
-    packages: string[];
-    ignoreCommentBots?: string[];
-    ignoreCommentMarkers?: string[];
-    reviewApps?: string[];
-    highRiskPaths?: string[];
-    suggestedFindings?: SuggestedFindingsMode;
-    parallelFiles?: string[];
-  }
->;
 export type MergeSettings = Pick<MergePolicy, "default"> & {
   lanes: MergeLaneSplit[];
   noProject: MergeNoProject;
@@ -97,7 +71,6 @@ export type MergeSettings = Pick<MergePolicy, "default"> & {
   parallel: number;
   conflictProneAfter: number;
   conflictProneDays: number;
-  repositories: MergeRepositories;
   commentWait: CommentWait;
 };
 /** The `[merge]` tables as written. Missing keys are not rendered. */
@@ -114,7 +87,6 @@ export type StoredMerge = Partial<MergeChoice> & {
   commentQuietSeconds?: number;
   commentMaxWaitSeconds?: number;
   reviewWaitMaxSeconds?: number;
-  repositories?: MergeRepositories;
 };
 
 export const DEFAULT_MERGE_CHOICE: MergeChoice = { order: "queue", mainMoved: "ci" };
@@ -123,61 +95,7 @@ export const DEFAULT_MERGE_NO_PROJECT: MergeNoProject = "own";
 export const MERGE_OVERRIDES_IGNORED =
   "Saved settings merge choices under [merge.projects] and [[merge.rules]] are ignored; every item uses the [merge] default";
 
-/**
- * Bots that comment on pull requests with status, not findings: deploy previews, coverage
- * summaries and tracker backlinks. Cloudflare Pages and Linear are the ones on pmdroid/paws-app.
- */
-export const DEFAULT_IGNORED_COMMENT_BOTS = [
-  "cloudflare-workers-and-pages[bot]",
-  "linear[bot]",
-  "linear-code[bot]",
-  "codecov[bot]",
-  "netlify[bot]",
-  "vercel[bot]",
-  "changeset-bot[bot]",
-] as const;
-
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
-const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const PACKAGE_ROOT = /^(?:[^/*\s\\]+|\*)(?:\/(?:[^/*\s\\]+|\*))*\/?$/;
-const BOT_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$/;
-const APP_SLUG = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-const IGNORED_COMMENTS_MAX = 100;
-const MARKER_MAX = 200;
-const ignoreCommentBots = z
-  .array(z.string().regex(BOT_LOGIN, "must be a GitHub login such as codecov[bot]"))
-  .max(IGNORED_COMMENTS_MAX, `lists more than ${IGNORED_COMMENTS_MAX} accounts`)
-  .refine(
-    (list) => new Set(list.map((login) => login.toLowerCase())).size === list.length,
-    "lists an account twice",
-  );
-const ignoreCommentMarkers = z
-  .array(
-    z
-      .string()
-      .refine((marker) => marker.trim() !== "", "must not be empty")
-      .refine((marker) => marker.length <= MARKER_MAX, `must be at most ${MARKER_MAX} characters`)
-      .refine(
-        (marker) => [...marker].every((char) => char.charCodeAt(0) > 31),
-        "must be one line without control characters",
-      ),
-  )
-  .max(IGNORED_COMMENTS_MAX, `lists more than ${IGNORED_COMMENTS_MAX} markers`)
-  .refine((list) => new Set(list).size === list.length, "lists a marker twice");
-const highRiskGlob = z.string().superRefine((glob, context) => {
-  const error = highRiskGlobError(glob);
-  if (error) context.addIssue({ code: "custom", message: error });
-});
-const highRiskGlobs = z
-  .array(highRiskGlob)
-  .max(HIGH_RISK_GLOBS_MAX)
-  .refine((list) => new Set(list).size === list.length, { message: "lists a path twice" });
-
-const parallelFilesSchema = z
-  .array(z.string().regex(/^[^*?[\]\n\r]{1,1000}$/, "must be an exact path without globs"))
-  .max(1000)
-  .refine((list) => new Set(list).size === list.length, { message: "lists a path twice" });
-
 const projectId = z.string().regex(PROJECT_ID, "must be a Linear project id");
 const tomlSchema = z.object({
   merge: z
@@ -185,50 +103,13 @@ const tomlSchema = z.object({
       projects: z
         .record(projectId, z.object({ lane: z.enum(MERGE_LANES).optional() }).catchall(z.unknown()))
         .optional(),
-      repositories: z
-        .record(
-          z.string().regex(REPOSITORY, "must be owner/repo"),
-          z.strictObject({
-            packages: z
-              .array(
-                z
-                  .string()
-                  .regex(PACKAGE_ROOT, "must be a package root such as apps/*")
-                  .refine((root) => !root.split("/").includes(".."), "must stay in the repository"),
-              )
-              .max(100)
-              .default([]),
-            ignore_comment_bots: ignoreCommentBots.optional(),
-            ignore_comment_markers: ignoreCommentMarkers.optional(),
-            review_apps: z
-              .array(z.string().regex(APP_SLUG, "must be a GitHub App slug such as acme-review"))
-              .max(100)
-              .optional(),
-            high_risk_paths: highRiskGlobs.optional(),
-            suggested_findings: z.enum(SUGGESTED_FINDINGS).optional(),
-            parallel_files: parallelFilesSchema.optional(),
-            conflict_checks: z.unknown().optional(),
-          }),
-        )
-        .optional(),
       rules: z.array(z.unknown()).optional(),
     })
     .optional(),
 });
 
-const repositorySchema = tomlSchema.shape.merge.unwrap().shape.repositories.unwrap().valueType;
 const policySchema = z.strictObject({
   default: z.strictObject({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
-  repositories: z
-    .record(
-      z.string().regex(REPOSITORY, "must be owner/repo"),
-      z.strictObject({
-        packages: repositorySchema.shape.packages.removeDefault().optional(),
-        reviewApps: repositorySchema.shape.review_apps,
-        suggestedFindings: z.boolean().optional(),
-      }),
-    )
-    .optional(),
   projects: z
     .record(projectId, z.strictObject({ lane: z.enum(MERGE_LANES).optional() }))
     .optional(),
@@ -263,7 +144,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
     ...(config.reviewWaitMaxSeconds === undefined
       ? {}
       : { reviewWaitMaxSeconds: config.reviewWaitMaxSeconds }),
-    ...(config.mergeRepositories ? { repositories: config.mergeRepositories } : {}),
   };
 }
 
@@ -277,10 +157,9 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     lanes: [...(stored.lanes ?? DEFAULT_MERGE_LANES)],
     noProject: stored.noProject ?? DEFAULT_MERGE_NO_PROJECT,
     projectLanes: stored.projectLanes ?? {},
-    repositories: stored.repositories ?? {},
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
-    ciFixAttempts: Math.min(stored.ciFixAttempts ?? DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS),
+    ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
     parallel: stored.parallel ?? 1,
     conflictProneAfter: stored.conflictProneAfter ?? DEFAULT_CONFLICT_PRONE_AFTER,
     conflictProneDays: stored.conflictProneDays ?? DEFAULT_CONFLICT_PRONE_DAYS,
@@ -367,204 +246,13 @@ export function parseMergeLanes(value: unknown): MergeLaneSplit[] {
   return MERGE_LANE_SPLITS.filter((split) => result.data.includes(split));
 }
 
-/** Bot logins whose comments on this repository's pull requests Paws ignores, lowercased. */
-export function ignoredCommentBots(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  const configured = Object.entries(settings.repositories).find(
-    ([name]) => name.toLowerCase() === wanted,
-  )?.[1].ignoreCommentBots;
-  return (configured ?? DEFAULT_IGNORED_COMMENT_BOTS).map((login) => login.toLowerCase());
-}
-
-export function reviewApps(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .reviewApps ?? []
-  ).map((slug) => slug.toLowerCase());
-}
-
-export function ignoredCommentMarkers(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .ignoreCommentMarkers ?? []
-  );
-}
-
-export type IgnoredComments = { ignoreCommentBots: string[]; ignoreCommentMarkers: string[] };
-
-export function parseIgnoredCommentSettings(value: unknown): Record<string, IgnoredComments> {
-  const result = z
-    .array(
-      z.strictObject({
-        repository: z.string().regex(REPOSITORY, "must be owner/repo"),
-        ignoreCommentBots: z.array(z.string().trim()).pipe(ignoreCommentBots),
-        ignoreCommentMarkers: ignoreCommentMarkers,
-      }),
-    )
-    .max(100)
-    .refine(
-      (list) => new Set(list.map((entry) => entry.repository.toLowerCase())).size === list.length,
-      { message: "lists a repository twice" },
-    )
-    .safeParse(value);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    const field = ["ignoredComments", ...(issue?.path.slice(0, 2) ?? [])].join(".");
-    throw Object.assign(
-      new Error(
-        `ignoredComments${issue?.path.length ? `.${issue.path.join(".")}` : ""} ${issue?.message ?? "is invalid"}`,
-      ),
-      { field },
-    );
-  }
-  return Object.fromEntries(
-    result.data.map((entry) => [
-      entry.repository,
-      {
-        ignoreCommentBots: entry.ignoreCommentBots,
-        ignoreCommentMarkers: entry.ignoreCommentMarkers,
-      },
-    ]),
-  );
-}
-
-export function withIgnoredComments(
-  repositories: MergeRepositories,
-  ignored: Record<string, IgnoredComments>,
-): MergeRepositories {
-  const defaults = [...DEFAULT_IGNORED_COMMENT_BOTS].sort().join("\n");
-  const next: MergeRepositories = {};
-  for (const [name, value] of Object.entries(repositories)) {
-    const { ignoreCommentBots: _bots, ignoreCommentMarkers: _markers, ...rest } = value;
-    next[name] = rest;
-  }
-  for (const [repository, lists] of Object.entries(ignored)) {
-    const bots =
-      lists.ignoreCommentBots
-        .map((login) => login.toLowerCase())
-        .sort()
-        .join("\n") === defaults
-        ? undefined
-        : lists.ignoreCommentBots;
-    const markers = lists.ignoreCommentMarkers.length ? lists.ignoreCommentMarkers : undefined;
-    if (bots === undefined && markers === undefined) continue;
-    const name =
-      Object.keys(next).find((key) => key.toLowerCase() === repository.toLowerCase()) ?? repository;
-    next[name] = {
-      packages: [],
-      ...next[name],
-      ...(bots === undefined ? {} : { ignoreCommentBots: bots }),
-      ...(markers === undefined ? {} : { ignoreCommentMarkers: markers }),
-    };
-  }
-  return next;
-}
-
-/** The high-risk globs Paws settings give this repository. */
-export function highRiskPaths(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .highRiskPaths ?? []
-  );
-}
-
-export function suggestedFindingsMode(
-  settings: MergeSettings,
-  repository: string,
-): SuggestedFindingsMode {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .suggestedFindings ?? "next_turn"
-  );
-}
-
-/** Hot files in this repository that `overlapGate` does not hold work for. */
-export function parallelFiles(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .parallelFiles ?? []
-  );
-}
-
 /**
- * The Settings › Merging › High-risk paths body: `[{ repository, paths }]`. It replaces every
- * repository's list; a repository left out has none.
- */
-export function parseHighRiskPathSettings(value: unknown): Record<string, string[]> {
-  return parseRepositoryLists("highRiskPaths", value, highRiskGlobs);
-}
-
-export function parseParallelFileSettings(value: unknown): Record<string, string[]> {
-  return parseRepositoryLists("parallelFiles", value, parallelFilesSchema);
-}
-
-function parseRepositoryLists(
-  field: string,
-  value: unknown,
-  schema: z.ZodType<string[], string[]>,
-): Record<string, string[]> {
-  const repository = z.string().regex(REPOSITORY, "must be owner/repo");
-  const items = z.array(z.string().trim()).pipe(schema);
-  const result = z
-    .array(z.strictObject({ repository, paths: items }))
-    .max(100)
-    .refine(
-      (list) => new Set(list.map((entry) => entry.repository.toLowerCase())).size === list.length,
-      { message: "lists a repository twice" },
-    )
-    .safeParse(value);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    throw new Error(
-      `${field}${issue?.path.length ? `.${issue.path.join(".")}` : ""} ${issue?.message ?? "is invalid"}`,
-    );
-  }
-  return Object.fromEntries(
-    result.data.map((entry) => [entry.repository, entry.paths.filter((path) => path !== "")]),
-  );
-}
-
-/** `repositories` with each repository's `key` list replaced by `lists`. */
-function withRepositoryLists(
-  repositories: MergeRepositories,
-  key: "highRiskPaths" | "parallelFiles",
-  lists: Record<string, string[]>,
-): MergeRepositories {
-  const next: MergeRepositories = {};
-  for (const [name, value] of Object.entries(repositories)) {
-    const { [key]: _old, ...rest } = value;
-    next[name] = rest;
-  }
-  for (const [repository, list] of Object.entries(lists)) {
-    if (list.length === 0) continue;
-    const name =
-      Object.keys(next).find((entry) => entry.toLowerCase() === repository.toLowerCase()) ??
-      repository;
-    next[name] = { packages: [], ...next[name], [key]: list };
-  }
-  return next;
-}
-
-export function repositoryPackages(settings: MergeSettings, repository: string): string[] {
-  const wanted = repository.toLowerCase();
-  return (
-    Object.entries(settings.repositories).find(([name]) => name.toLowerCase() === wanted)?.[1]
-      .packages ?? []
-  );
-}
-
-/**
- * `[merge.projects."…"] lane` and `[merge.repositories."…"]`. A choice under `[merge.projects."…"]`
+ * `[merge.projects."…"] lane`. A choice under `[merge.projects."…"]`
  * and `[[merge.rules]]` load and are ignored. The flat `[merge]` keys are read in `file.ts`.
  */
 export function parseMergeTables(
   section: unknown,
-): Pick<PawsConfigFile, "mergeProjectLanes" | "mergeRepositories" | "ignoredMergeOverrides"> {
+): Pick<PawsConfigFile, "mergeProjectLanes" | "ignoredMergeOverrides"> {
   if (section === undefined) return {};
   const parsed = tomlSchema.safeParse({ merge: section });
   if (!parsed.success) {
@@ -578,36 +266,7 @@ export function parseMergeTables(
   const lanes = projects.flatMap(([id, value]) =>
     value.lane === undefined ? [] : [[id, value.lane] as const],
   );
-  const repositories = Object.entries(merge?.repositories ?? {});
   return {
-    ...(repositories.length
-      ? {
-          mergeRepositories: Object.fromEntries(
-            repositories.map(([name, value]) => [
-              name,
-              {
-                packages: value.packages,
-                ...(value.ignore_comment_bots === undefined
-                  ? {}
-                  : { ignoreCommentBots: value.ignore_comment_bots }),
-                ...(value.ignore_comment_markers === undefined
-                  ? {}
-                  : { ignoreCommentMarkers: value.ignore_comment_markers }),
-                ...(value.review_apps === undefined ? {} : { reviewApps: value.review_apps }),
-                ...(value.high_risk_paths === undefined
-                  ? {}
-                  : { highRiskPaths: value.high_risk_paths }),
-                ...(value.suggested_findings === undefined
-                  ? {}
-                  : { suggestedFindings: value.suggested_findings }),
-                ...(value.parallel_files === undefined
-                  ? {}
-                  : { parallelFiles: value.parallel_files }),
-              },
-            ]),
-          ),
-        }
-      : {}),
     ...(lanes.length ? { mergeProjectLanes: Object.fromEntries(lanes) } : {}),
     ...(merge?.rules?.length ||
     projects.some(([, value]) => Object.keys(value).some((key) => key !== "lane"))
@@ -628,27 +287,8 @@ export function parseMergePolicy(value: unknown): MergePolicy {
   return result.data;
 }
 
-/** Agent settings carry only `ciFixAttempts`. A missing key keeps the stored value. */
-export function parseMergeSettings(value: unknown): { ciFixAttempts?: number } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("merge must be an object");
-  const keys = Object.keys(value);
-  if (keys.some((key) => key !== "ciFixAttempts")) throw new Error("merge has an unknown key");
-  const { ciFixAttempts } = value as Record<string, unknown>;
-  if (
-    ciFixAttempts !== undefined &&
-    (typeof ciFixAttempts !== "number" ||
-      !Number.isInteger(ciFixAttempts) ||
-      ciFixAttempts < 0 ||
-      ciFixAttempts > MAX_CI_FIX_ATTEMPTS)
-  )
-    throw new Error(`merge.ciFixAttempts must be a whole number from 0 to ${MAX_CI_FIX_ATTEMPTS}`);
-  return ciFixAttempts === undefined ? {} : { ciFixAttempts };
-}
-
 export function mergeSection(settings: StoredMerge): Record<string, unknown> | undefined {
   const projects = Object.entries(settings.projectLanes ?? {});
-  const repositories = Object.entries(settings.repositories ?? {});
   const section = {
     ...defined({
       order: settings.order,
@@ -674,24 +314,6 @@ export function mergeSection(settings: StoredMerge): Record<string, unknown> | u
     ...(projects.length
       ? { projects: Object.fromEntries(projects.map(([id, lane]) => [id, { lane }])) }
       : {}),
-    ...(repositories.length
-      ? {
-          repositories: Object.fromEntries(
-            repositories.map(([repository, value]) => [
-              repository,
-              defined({
-                packages: value.packages,
-                ignore_comment_bots: value.ignoreCommentBots,
-                ignore_comment_markers: value.ignoreCommentMarkers,
-                review_apps: value.reviewApps,
-                high_risk_paths: value.highRiskPaths,
-                suggested_findings: value.suggestedFindings,
-                parallel_files: value.parallelFiles,
-              }),
-            ]),
-          ),
-        }
-      : {}),
   };
   return Object.keys(section).length ? section : undefined;
 }
@@ -700,19 +322,12 @@ function defined(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 }
 
-/**
- * Write the Merging settings, keeping `ci_fix_attempts` and every other table. `riskPaths`,
- * when given, replaces each repository's high-risk globs; `wait`, when given, replaces the comment
- * wait.
- */
+/** Write Merging settings while keeping the other workspace settings. */
 export function writeMergePolicy(
   path: string,
   policy: MergePolicy,
   current: StoredMerge,
-  riskPaths?: Record<string, string[]>,
   wait?: CommentWaitInput,
-  ignored?: Record<string, IgnoredComments>,
-  parallel?: Record<string, string[]>,
 ): Promise<void> {
   if (policy.projects !== undefined) {
     current = {
@@ -724,46 +339,6 @@ export function writeMergePolicy(
       ),
     };
   }
-  if (policy.repositories !== undefined) {
-    const repositories: MergeRepositories = Object.fromEntries(
-      Object.entries(current.repositories ?? {}).map(([name, value]) => {
-        const {
-          packages: _packages,
-          reviewApps: _apps,
-          suggestedFindings: _findings,
-          ...rest
-        } = value;
-        return [name, { ...rest, packages: [] }];
-      }),
-    );
-    for (const [name, value] of Object.entries(policy.repositories)) {
-      const key =
-        Object.keys(repositories).find((entry) => entry.toLowerCase() === name.toLowerCase()) ??
-        name;
-      const { suggestedFindings, ...lists } = value;
-      repositories[key] = {
-        ...repositories[key],
-        packages: [],
-        ...lists,
-        ...(suggestedFindings === undefined
-          ? {}
-          : {
-              suggestedFindings: suggestedFindings ? "next_turn" : "off",
-            }),
-      };
-    }
-    current = { ...current, repositories };
-  }
-  const withPaths =
-    riskPaths === undefined
-      ? current.repositories
-      : withRepositoryLists(current.repositories ?? {}, "highRiskPaths", riskPaths);
-  const withIgnored =
-    ignored === undefined ? withPaths : withIgnoredComments(withPaths ?? {}, ignored);
-  const repositories =
-    parallel === undefined
-      ? withIgnored
-      : withRepositoryLists(withIgnored ?? {}, "parallelFiles", parallel);
   return saveSettingsSection(
     path,
     "merge",
@@ -799,7 +374,6 @@ export function writeMergePolicy(
               ? {}
               : { commentMaxWaitSeconds: current.commentMaxWaitSeconds }),
           }),
-      ...(repositories && Object.keys(repositories).length ? { repositories } : {}),
     }),
   );
 }

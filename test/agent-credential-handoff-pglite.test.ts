@@ -1,27 +1,43 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
   createAgentAccountSteps,
+  putWorkspaceUser,
   writeAgentAuthSteps,
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
+  recordRunnerAccountCapabilitySteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
+import { onTmpfs, runnerAgentCredentials, runnerAccountHome } from "../src/runner-execution";
+import { createRunnerHealth } from "../src/runner-health";
+import { createRunnerModels } from "../src/runner-models";
+import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
   agentCredentialContext,
   openForRunner,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  rotatingRunnerCredential,
+  RunnerCommandSchema,
+  RunnerAgentCredentialFilesSchema,
   signRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
-import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import {
+  CURRENT_RUNNER_RELEASE,
+  describePglite,
+  seed,
+  withoutForeignKeys,
+  type PgliteTestDb,
+} from "./pglite-fixtures";
 import { seedRunner, seedCommand } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -35,11 +51,17 @@ afterEach(async () => {
 const files = [{ path: ".codex/auth.json", data: Buffer.from('{"token":"a"}').toString("base64") }];
 
 describePglite((connect) => {
-  test("a runner gets a stored sign-in sealed to its enrollment key", async () => {
+  test("stored sign-ins are sealed to the runner and rotating sign-ins are leased", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
     await withoutForeignKeys(db);
+    await putWorkspaceUser(db, {
+      id: "owner",
+      linearUserId: "owner",
+      name: "Owner",
+      email: "owner@example.invalid",
+    });
     const root = mkdtempSync(join(tmpdir(), "paws-credential-handoff-"));
     dirs.push(root);
     const authority = await initializeRunnerAuthority(join(root, "issuer"));
@@ -65,7 +87,7 @@ describePglite((connect) => {
       }),
     );
     for (const runnerId of ["old", "new"]) {
-      await seedRunner(db, runnerId);
+      await seedRunner(db, runnerId, { lastSeenAt: NOW });
       await seed(db, (q) =>
         q.orm.insert(q.t.runnerCertificate).values({
           fingerprint: `${runnerId}-${issued.fingerprint}`,
@@ -78,12 +100,16 @@ describePglite((connect) => {
         }),
       );
     }
-    const account = (workspaceId: string, label: string) =>
+    const account = (
+      workspaceId: string,
+      label: string,
+      agent: "claude" | "codex" | "grok" = "codex",
+    ) =>
       db.transaction((q) =>
         createAgentAccountSteps(q, {
           ownerUserId: "owner",
           workspaceId,
-          agent: "codex",
+          agent,
           label,
           now: NOW,
         }),
@@ -102,13 +128,14 @@ describePglite((connect) => {
       }),
     );
     const signing = generateKeyPairSync("ed25519");
+    let refreshClock = NOW;
     const work = createRunnerWork({
       store: db,
       keyId: "coordinator",
       privateKey: signing.privateKey,
       eventKey: randomBytes(32),
       secretsDir,
-      now: () => NOW,
+      now: () => refreshClock,
     });
     const envelope = (
       runnerId: string,
@@ -240,12 +267,12 @@ describePglite((connect) => {
     );
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
     await db.transaction((q) =>
-      writeAgentAuthSteps(q, claude.id, JSON.stringify({ state: "signed-in" })),
+      writeAgentAuthSteps(q, fresh, JSON.stringify({ state: "signed-in" })),
     );
     await db.transaction((q) =>
       writeAgentCredentialSteps(q, secretsDir, {
         accountId: claude.id,
-        runnerId: null,
+        runnerId: "old",
         version: 2,
         blob: JSON.stringify([{ path: ".claude/.credentials.json", data: "e30=" }]),
         now: NOW,
@@ -264,7 +291,7 @@ describePglite((connect) => {
     });
     const poll = () =>
       polling.attachCredentials("new", [
-        envelope("new", "login_check", "unsealable", "claude", claude.id),
+        envelope("new", "login_check", "unsealable", "codex", fresh),
         envelope("new", "login_check", "central"),
       ]);
     try {
@@ -277,9 +304,81 @@ describePglite((connect) => {
     } finally {
       restore();
     }
-    const unsealableLines = lines.filter((line) => line.includes(claude.id));
+    const unsealableLines = lines.filter((line) => line.includes(fresh));
     expect(unsealableLines).toHaveLength(2);
-    expect(unsealableLines[0]).toContain("Unsupported central credential");
+    expect(unsealableLines[0]).toContain("without the sign-in");
+    if (existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
+      const home = mkdtempSync("/dev/shm/paws-claude-probe-");
+      dirs.push(home);
+      const { id: bindingId } = await db.transaction((q) =>
+        bindAgentAccountSteps(q, {
+          userId: "owner",
+          workspaceId: "acme",
+          accountId: claude.id,
+          runnerId: "new",
+          now: NOW,
+        }),
+      );
+      const claudeBinding = { accountId: claude.id, bindingId };
+      const fit = () =>
+        db.run((q) =>
+          resolveRunnerAccountSteps(q, { id: "new" }, "acme", {
+            agent: "claude",
+            model: "sonnet",
+            at: NOW,
+            purpose: "work",
+          }),
+        );
+      await db.transaction((q) =>
+        recordRunnerAccountCapabilitySteps(
+          q,
+          "new",
+          { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: [] },
+          NOW,
+        ),
+      );
+      const models = createRunnerModels({ store: db, work, now: () => NOW });
+      await models.refresh();
+      const [probe] = await work.commands("new");
+      const command = RunnerCommandSchema.parse(
+        JSON.parse(Buffer.from(probe!.payload, "base64url").toString("utf8")),
+      );
+      expect(command).toMatchObject({ type: "probe", account: claudeBinding });
+      await db.transaction((q) =>
+        writeAgentAuthSteps(q, claude.id, JSON.stringify({ state: "signed-in" })),
+      );
+      const [redelivery] = await work.commands("new");
+      const claudeBlob = openForRunner(
+        readFileSync(key.keyPath, "utf8"),
+        redelivery!.credential!.sealed!,
+        agentCredentialContext(command.id, claude.id, redelivery!.credential!.version),
+      );
+      runnerAgentCredentials(home, undefined, true).write(
+        claudeBinding,
+        "claude",
+        RunnerAgentCredentialFilesSchema.parse(JSON.parse(claudeBlob)),
+      );
+      expect(
+        readFileSync(
+          join(runnerAccountHome(home, claudeBinding), ".claude/.credentials.json"),
+          "utf8",
+        ),
+      ).toBe("{}");
+      await createRunnerHealth({ store: db, work, now: () => NOW }).submit("new", {
+        executionId: "01J0000000000000000000EXE1",
+        commandId: command.id,
+        account: claudeBinding,
+        role: "implementer",
+        stopReason: "end_turn",
+        timedOut: false,
+        cancelled: false,
+        authRequired: false,
+        agentExited: true,
+        models: [{ id: "sonnet", name: "Sonnet" }],
+      });
+      await models.refresh();
+      expect(await fit()).toMatchObject({ account: claudeBinding });
+    }
     const binding = await db.transaction((q) =>
       bindAgentAccountSteps(q, {
         userId: "owner",
@@ -389,5 +488,145 @@ describePglite((connect) => {
       await seed(db, (q) => q.orm.update(q.t.runnerHelper).set(denied));
       await expect(work.currentCredential("new", stored)).rejects.toThrow();
     }
+
+    await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "none" }));
+    const credential = (path: string, body: object) => [
+      { path, data: Buffer.from(JSON.stringify(body)).toString("base64") },
+    ];
+    const bound = async (
+      agent: "claude" | "codex" | "grok",
+      label: string,
+      signIn: typeof files,
+    ) => {
+      const accountId = (await account("acme", label, agent)).id;
+      await work.storeCredential("old", { accountId, version: 1, files: signIn });
+      return Promise.all(
+        ["old", "new"].map(async (runnerId) => {
+          const { id: bindingId } = await db.transaction((q) =>
+            bindAgentAccountSteps(q, {
+              userId: "owner",
+              workspaceId: "acme",
+              accountId,
+              runnerId,
+              now: NOW,
+            }),
+          );
+          const commandId = `${runnerId}-${accountId}`;
+          await seedCommand(db, commandId, { runnerId, runId: commandId, kind: "login_check" });
+          await seed(db, (q) =>
+            q.orm.insert(q.t.runnerCommandAccount).values({
+              commandId,
+              runnerId,
+              workspaceId: "acme",
+              agent,
+              accountId,
+              bindingId,
+              named: 1,
+              recordedAt: NOW,
+            }),
+          );
+          return { runnerId, input: { accountId, commandId } };
+        }),
+      );
+    };
+    for (const agent of ["claude", "codex"] as const) {
+      const signIn = (iat: number, exp: number) =>
+        agent === "claude"
+          ? credential(".claude/.credentials.json", {
+              claudeAiOauth: { accessToken: String(iat), refreshToken: "fake", expiresAt: exp },
+            })
+          : credential(".codex/auth.json", {
+              tokens: {
+                access_token: `e30.${Buffer.from(JSON.stringify({ iat: iat / 1000, exp: exp / 1000 })).toString("base64url")}.test`,
+                refresh_token: "fake",
+              },
+            });
+      const old = signIn(NOW - 7200_000, NOW - 3600_000);
+      const ready = signIn(NOW, NOW + 3600_000);
+      const runners = await bound(agent, `rotating-${agent}`, old);
+      const delivery = envelope(
+        "new",
+        "login_check",
+        runners[1]!.input.commandId,
+        agent,
+        runners[1]!.input.accountId,
+      );
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.runnerHostStatus)
+          .values({ runnerId: "new", runnerVersion: "0.1.132", reportedAt: NOW })
+          .onConflictDoUpdate({
+            target: q.t.runnerHostStatus.runnerId,
+            set: { runnerVersion: "0.1.132" },
+          }),
+      );
+      expect(await work.attachCredentials("new", [delivery])).toEqual([]);
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ runnerVersion: CURRENT_RUNNER_RELEASE })
+          .where(eq(q.t.runnerHostStatus.runnerId, "new")),
+      );
+      expect((await work.attachCredentials("new", [delivery]))[0]?.credential?.version).toBe(1);
+      const request = ({ runnerId, input }: (typeof runners)[number]) =>
+        work.refreshCredential(runnerId, input);
+      const replies = await Promise.all(runners.map(request));
+      const holder = replies.findIndex((reply) => reply.state === "refresh");
+      const lease = replies[holder];
+      if (lease?.state !== "refresh") throw new Error("Missing lease");
+      const winner = runners[holder]!;
+      const waiter = runners[1 - holder]!;
+      expect(replies[1 - holder]).toEqual({ state: "wait" });
+      const unseal = (input: typeof winner.input, reply: { version: number; sealed: string }) =>
+        JSON.parse(
+          openForRunner(
+            readFileSync(key.keyPath, "utf8"),
+            reply.sealed,
+            agentCredentialContext(input.commandId, input.accountId, reply.version),
+          ),
+        );
+      const publish = (runner: typeof winner, leaseId: string) =>
+        work.finishCredentialRefresh(runner.runnerId, {
+          ...runner.input,
+          leaseId,
+          files: ready,
+        });
+      expect(await publish(winner, lease.leaseId)).toBe("written");
+      const refreshed = await request(waiter);
+      if (refreshed.state !== "ready") throw new Error("Missing refreshed access");
+      expect(unseal(waiter.input, refreshed)).toEqual(
+        rotatingRunnerCredential(ready)!.accessFiles(),
+      );
+      expect((await work.attachCredentials("new", [delivery]))[0]?.credential?.version).toBe(
+        refreshed.version,
+      );
+      if (agent === "claude") {
+        const [lost, next] = await bound(agent, "abandoned", old);
+        const abandoned = await request(lost!);
+        if (abandoned.state !== "refresh") throw new Error("Missing abandoned lease");
+        expect(await request(next!)).toEqual({ state: "wait" });
+        expect((await request(waiter)).state).toBe("ready");
+        refreshClock += RUNNER_CREDENTIAL_REFRESH_MS;
+        const replacement = await request(next!);
+        if (replacement.state !== "refresh") throw new Error("Abandoned lease did not expire");
+        expect(await publish(next!, replacement.leaseId)).toBe("written");
+        await expect(publish(lost!, abandoned.leaseId)).rejects.toThrow();
+        expect(
+          await work.storeCredential(lost!.runnerId, {
+            accountId: lost!.input.accountId,
+            version: 3,
+            files: old,
+          }),
+        ).toBe("stale_version");
+      }
+    }
+    for (const agent of ["claude", "codex", "grok"] as const) {
+      const apiKeyFile = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
+      const [runner] = await bound(agent, `key-${agent}`, apiKeyFile);
+      expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
+    }
+    const setup = credential(".claude/paws-oauth.json", { token: "sk-ant-oat01-test" });
+    const [runner] = await bound("claude", "setup", setup);
+    expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
   }, 30_000);
 });

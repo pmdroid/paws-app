@@ -1,9 +1,9 @@
+import { useFixtureSettings } from "./fixture-agent-defaults";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
-import { useMemorySettings } from "../src/config";
 import { systemClock } from "../src/core";
 import { JobLoop, listWorkItems, OutboxDispatcher } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -51,15 +51,18 @@ const cases: [string, Case][] = [
 for (const [name, setup] of cases)
   test(name, async () => {
     const layout = await h.repoLayout("paws-reviewer-model-");
-    const settings = useMemorySettings(
+    const settings = useFixtureSettings(
       layout.pawsRoot,
       [
         `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"`,
         `[agents.defaults.reviewer]\nagent = "codex"${setup.reviewer ? `\nmodel = "${setup.reviewer}"` : ""}`,
-        setup.fallback
-          ? `[agents.defaults.reviewer_fallback]\nagent = "claude"\nmodel = "${setup.fallback}"`
-          : "",
       ].join("\n") + "\n",
+      setup.fallback
+        ? {
+            PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
+            PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: setup.fallback,
+          }
+        : {},
     );
     const { db, close } = await tempStore();
     await withoutForeignKeys(db);

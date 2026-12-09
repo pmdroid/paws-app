@@ -177,16 +177,6 @@ describe("config", () => {
     expect(loadSettings(paths.home).agents).toEqual({ implementer: "claude" });
   });
 
-  test("parses agents.implementer", () => {
-    const home = tempHome();
-    const paths = pawsPaths(home);
-    ensureLayout(paths);
-    useMemorySettings(paths.home, '[agents]\nimplementer = "grok"\n');
-    expect(loadSettings(paths.home).agents).toEqual({ implementer: "grok" });
-    useMemorySettings(paths.home, '[agents]\nimplementer = "gpt"\n');
-    expect(() => loadSettings(paths.home)).toThrow(/claude, grok, codex, or opencode/);
-  });
-
   test("agents.grok and agents.opencode are unknown sections", () => {
     expect(() =>
       parseConfigToml('[agents]\nimplementer = "grok"\n\n[agents.grok]\npath = "/opt/grok"\n'),

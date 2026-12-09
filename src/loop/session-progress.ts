@@ -3,6 +3,7 @@ import type { TaskMode } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   activeCloseoutChecksSteps,
+  closeoutSelectedFileCount,
   enqueueOutboxOnceSteps,
   getWorkItemSteps,
   listAgentCloseoutSteps,
@@ -11,10 +12,12 @@ import {
   sessionFenceGenerationSteps,
   sessionLinkQueuedSteps,
   type Db,
+  type CloseoutTestSelection,
   type Q,
   type Steps,
 } from "../db";
 import type { SessionPlanStep, SessionUpdate } from "../linear";
+import type { MergeWait } from "../merge";
 
 type Phase =
   | "working"
@@ -22,13 +25,21 @@ type Phase =
   | "fixing"
   | "verifying"
   | "publishing"
+  | "waiting_ci"
   | "merging"
   | "completed";
 
 /** At most one plan and one summary per session go to Linear in this window. */
 const METADATA_INTERVAL_MS = 120_000;
 
-const HOST_STEPS = ["Verify changes", "Open pull request", "Merge verified changes"];
+const CI_STEP = "Wait for GitHub CI";
+const MERGE_STEP = "Merge verified changes";
+const HOST_STEPS = ["Verify changes", "Open pull request", CI_STEP, MERGE_STEP];
+type MergeStatusReason = MergeWait["reason"] | "squash";
+function withCiStep(steps: SessionPlanStep[]): SessionPlanStep[] {
+  if (steps[2]?.content !== MERGE_STEP) return steps;
+  return [...steps.slice(0, 2), { content: CI_STEP, status: "pending" }, ...steps.slice(2)];
+}
 
 export const CLOSEOUT_KEEPALIVE_MS = 10 * 60_000;
 
@@ -36,8 +47,7 @@ type RunningCloseout = {
   id: string;
   attempt: number;
   startedAt: number;
-  passed: number;
-  total: number;
+  selectedFileCount?: number;
 };
 
 export function* runningCloseoutSteps(q: Q, itemId: string): Steps<RunningCloseout | null> {
@@ -47,41 +57,33 @@ export function* runningCloseoutSteps(q: Q, itemId: string): Steps<RunningCloseo
     const running = checks.find((check) => check.state === "running");
     if (running?.startedAt != null)
       return {
-        ...running,
+        id: running.id,
+        attempt: running.attempt,
         startedAt: running.startedAt,
-        passed: checks.filter((check) => check.state === "passed").length,
-        total: checks.length,
+        selectedFileCount:
+          running.id === "test"
+            ? closeoutSelectedFileCount(running.testSelection as CloseoutTestSelection | null)
+            : undefined,
       };
   }
   if (item?.state !== "running" || !item.currentRunId) return null;
   const events = yield* listAgentCloseoutSteps(q, [item.currentRunId]);
   const head = events.at(-1)?.progress.head;
-  const checks = new Map<string, string>();
-  const active = new Map<string, { id: string; attempt: number; startedAt: number }>();
+  const active = new Map<string, RunningCloseout>();
   for (const { at, progress } of events) {
-    if (progress.head !== head) continue;
-    if (progress.type === "report") {
-      for (const check of progress.checks) checks.set(check.id, check.status);
-    } else if (progress.type === "started") {
-      checks.set(progress.id, "running");
+    if (progress.head !== head || progress.type === "report") continue;
+    if (progress.type === "started") {
       active.set(progress.id, { id: progress.id, attempt: progress.attempt, startedAt: at });
-    } else {
-      checks.set(progress.id, progress.state);
-      if (active.get(progress.id)?.attempt === progress.attempt) active.delete(progress.id);
-    }
+    } else if (active.get(progress.id)?.attempt === progress.attempt) active.delete(progress.id);
   }
-  const running = active.values().next().value;
-  return running
-    ? {
-        ...running,
-        passed: [...checks.values()].filter((state) => state === "passed").length,
-        total: checks.size,
-      }
-    : null;
+  return active.values().next().value ?? null;
 }
 
 export function closeoutKeepaliveLine(check: RunningCloseout, now: number): string {
-  return `${check.id} still running, ${Math.floor((now - check.startedAt) / 60_000)} min (attempt ${check.attempt}). ${check.passed} of ${check.total} checks passed.`;
+  const count = check.selectedFileCount;
+  const files = count === undefined ? "" : ` (${count} ${count === 1 ? "file" : "files"})`;
+  const minutes = Math.max(0, Math.floor((now - check.startedAt) / 60_000));
+  return `Closeout is running \`${check.id}\`${files}, ${minutes} min so far.`;
 }
 
 const PHASE_LINES: Record<Phase, string> = {
@@ -90,6 +92,7 @@ const PHASE_LINES: Record<Phase, string> = {
   fixing: "Fixing Closeout findings for",
   verifying: "Verifying",
   publishing: "Opening the pull request for",
+  waiting_ci: "Waiting for GitHub CI on",
   merging: "Merging",
   completed: "Finishing",
 };
@@ -118,7 +121,8 @@ export async function createLinearSessionProgress(
     reach: (next: "merging") => store.transaction((q) => progress.reach(q, next)),
     keepalive: (lastLine: string | null) => store.run((q) => progress.keepalive(q, lastLine)),
     status: (text: string) => store.transaction((q) => progress.status(q, text)),
-    mergeStatus: (text: string) => store.transaction((q) => progress.mergeStatus(q, text)),
+    mergeStatus: (text: string, reason?: MergeStatusReason) =>
+      store.transaction((q) => progress.mergeStatus(q, text, reason)),
     restartWait: (text: string) => store.transaction((q) => progress.restartWait(q, text)),
     link: (label: string, url: string) => store.transaction((q) => progress.link(q, label, url)),
   };
@@ -154,14 +158,18 @@ export function* linearSessionProgressSteps(
         waits?: SessionPlanStep[];
       })
     | undefined;
+  const savedHostCount =
+    saved?.plan?.at(-2)?.content === CI_STEP ? HOST_STEPS.length : HOST_STEPS.length - 1;
   let steps: readonly SessionPlanStep[] =
     saved?.agentSteps ??
-    (saved?.plan ?? []).slice(0, hostSteps.length ? -hostSteps.length : undefined);
-  let milestones: SessionPlanStep[] =
-    saved?.hostPlan ??
-    saved?.plan?.slice(-hostSteps.length) ??
-    hostSteps.map((content) => ({ content, status: "pending" as const }));
-  if (!hostSteps.length) milestones = [];
+    (saved?.plan ?? []).slice(0, hostSteps.length ? -savedHostCount : undefined);
+  let milestones = hostSteps.length
+    ? withCiStep(
+        saved?.hostPlan ??
+          saved?.plan?.slice(-savedHostCount) ??
+          hostSteps.map((content) => ({ content, status: "pending" as const })),
+      )
+    : [];
   let phase: Phase = saved?.phase ?? (mode === "code" ? "implementing" : "working");
   let restartVersion = saved?.restartVersion;
   let waits: SessionPlanStep[] = saved?.waits ?? [];
@@ -185,14 +193,15 @@ export function* linearSessionProgressSteps(
       (restartVersion === undefined || latest.restartVersion > restartVersion)
     )
       restartVersion = latest.restartVersion;
-    milestones = latest.hostPlan
+    const latestMilestones = withCiStep(latest.hostPlan);
+    milestones = latestMilestones
       .map((step, index) => {
         const current = milestones[index];
         return step.status === "completed" || !current || current.content !== step.content
           ? step
           : current;
       })
-      .concat(milestones.slice(latest.hostPlan.length));
+      .concat(milestones.slice(latestMilestones.length));
     if ((yield* afterPr(q)) && ["working", "implementing", "fixing", "verifying"].includes(phase))
       phase = latest.phase ?? "merging";
   }
@@ -231,7 +240,9 @@ export function* linearSessionProgressSteps(
     const phaseIndex =
       phase === "fixing"
         ? 1
-        : ["implementing", "verifying", "publishing", "merging", "completed"].indexOf(phase);
+        : ["implementing", "verifying", "publishing", "waiting_ci", "merging", "completed"].indexOf(
+            phase,
+          );
     const agentSteps =
       phase === "implementing" || phase === "working" || phase === "fixing"
         ? steps
@@ -317,7 +328,7 @@ export function* linearSessionProgressSteps(
               ? "Fix merge conflicts"
               : `Fix Closeout findings (${round} of ${limit})`;
       milestones = milestones.map((step) =>
-        step.status === "inProgress" && step.content !== "Merge verified changes"
+        step.status === "inProgress" && step.content !== MERGE_STEP
           ? { ...step, status: "completed" }
           : step,
       );
@@ -348,7 +359,7 @@ export function* linearSessionProgressSteps(
         true,
       );
     },
-    *phase(q: Q, next: Phase): Steps<void> {
+    *phase(q: Q, next: Phase, immediateSummary = false): Steps<void> {
       started = true;
       yield* preserveHostProgress(q);
       const afterPullRequest = yield* afterPr(q);
@@ -368,12 +379,15 @@ export function* linearSessionProgressSteps(
         return;
       }
       if (next === "publishing" && afterPullRequest) return;
-      if (next === "merging")
-        milestones = milestones.map((step, index) =>
-          index >= hostSteps.length ? { ...step, status: "completed" } : step,
-        );
+      if (next === "merging" || next === "waiting_ci")
+        milestones = milestones.map((step, index) => {
+          if (index >= hostSteps.length) return { ...step, status: "completed" };
+          if (next === "waiting_ci" && (step.content === CI_STEP || step.content === MERGE_STEP))
+            return { ...step, status: "pending" };
+          return step;
+        });
       phase = next;
-      yield* publishPlan(q);
+      yield* publishPlan(q, false, true);
       const status =
         next === "working"
           ? mode === "answer"
@@ -383,17 +397,24 @@ export function* linearSessionProgressSteps(
               : "creating files"
           : next === "fixing"
             ? "fixing Closeout findings"
-            : next === "merging" && (yield* afterPr(q))
-              ? "waiting to merge"
-              : next === "completed" && (yield* afterPr(q))
-                ? "merged"
-                : next;
+            : next === "waiting_ci"
+              ? "waiting for GitHub CI"
+              : next === "merging" && afterPullRequest
+                ? "waiting to merge"
+                : next === "completed" && afterPullRequest
+                  ? "merged"
+                  : next;
       const summary = `${identifier}: ${status}`.slice(0, 255);
-      yield* publish(q, "linear.session.summary", { sessionId, summary }, next === "completed");
+      yield* publish(
+        q,
+        "linear.session.summary",
+        { sessionId, summary },
+        immediateSummary || next === "completed",
+      );
     },
     *reach(q: Q, next: "merging"): Steps<void> {
       const current = ((yield* latestPlan(q))?.payload as typeof saved)?.phase ?? phase;
-      if (current === next || current === "completed") return;
+      if (current === next || current === "waiting_ci" || current === "completed") return;
       yield* this.phase(q, next);
     },
     /**
@@ -401,6 +422,8 @@ export function* linearSessionProgressSteps(
      * line it posted, else the phase name.
      */
     *keepalive(q: Q, lastLine: string | null): Steps<string> {
+      const running = itemId ? yield* runningCloseoutSteps(q, itemId) : null;
+      if (running) return closeoutKeepaliveLine(running, now());
       const latest = (yield* latestPlan(q))?.payload as typeof saved;
       const current = latest?.phase ?? phase;
       const agentSteps = latest?.agentSteps ?? steps;
@@ -424,8 +447,12 @@ export function* linearSessionProgressSteps(
     *status(q: Q, text: string): Steps<void> {
       yield* publish(q, "linear.session.summary", { sessionId, summary: text.slice(0, 255) }, true);
     },
-    *mergeStatus(q: Q, text: string): Steps<void> {
-      yield* this.status(q, (yield* afterPr(q)) ? `${identifier}: waiting to merge` : text);
+    *mergeStatus(q: Q, text: string, reason?: MergeStatusReason): Steps<void> {
+      if (!(yield* afterPr(q))) yield* this.status(q, text);
+      else if (reason !== undefined)
+        yield* this.phase(q, reason === "ci" ? "waiting_ci" : "merging", true);
+      else if (((yield* latestPlan(q))?.payload as typeof saved)?.phase !== "waiting_ci")
+        yield* this.status(q, `${identifier}: waiting to merge`);
     },
     *restartWait(q: Q, text: string): Steps<void> {
       if (!(yield* afterPr(q))) yield* this.status(q, text);

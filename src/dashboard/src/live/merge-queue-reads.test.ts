@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import {
   applyWorkItemEvent,
   beginImplementRun,
+  beginMergeCall,
+  claimNextJob,
+  completeJob,
   bindWorkItemRepository,
   enqueueJob,
   enterMergeQueue,
@@ -39,7 +42,12 @@ function counted(db: Db): { db: Db; calls: () => number } {
   return { db: proxy, calls: () => calls };
 }
 
-async function waiting(db: Db, id: string, at: number) {
+async function waiting(
+  db: Db,
+  id: string,
+  at: number,
+  payload: Record<string, unknown> = { mergeWait: { reason: "ci", message: "CI is running" } },
+) {
   await insertQueuedItem(db, { id, title: `Task ${id}`, sessionKey: `session-${id}`, now: at });
   await beginImplementRun(db, id, at + 1);
   await enterMergeQueue(db, id, { phase: "merge_queue", baseSha: "d".repeat(40) });
@@ -61,7 +69,7 @@ async function waiting(db: Db, id: string, at: number) {
   );
   await enqueueJob(db, {
     queue: "github.merge",
-    payload: { itemId: id, mergeWait: { reason: "ci", message: "CI is running" } },
+    payload: { ...payload, itemId: id },
     now: at + 4,
   });
 }
@@ -125,17 +133,79 @@ async function reads(count: number) {
   return { calls: store.calls(), json: createHash("sha256").update(json).digest("hex") };
 }
 
-const BEFORE_BATCHING = [
-  "1fa7acd6107b43cfa4fbf5aaa9a087021b9342b817036f1ea6baeda4a83b03ce",
-  "0abd21d5c03faeb8ac14b1a6f7ffa5dd5752a0ec0302185ed6cbc53cd9b1c291",
+const RESPONSE_DIGESTS = [
+  "938d7386e98f5dd36b11cf09b6f8e775c0fd735b83779bbfe1aa0ca683fa1855",
+  "645f992371671f1ffaf0c9fcc6038b19df350be38fd5ee809dd5a4bf4f69be58",
 ];
 
 describe("the merge queue", () => {
-  test("reads the same store calls with 2 or 20 queued items and returns its JSON from before batching", async () => {
+  test("reads the same store calls with 2 or 20 queued items and preserves the response shape", async () => {
     const small = await reads(2);
     const large = await reads(20);
-    expect([small.json, large.json]).toEqual(BEFORE_BATCHING);
+    expect([small.json, large.json]).toEqual(RESPONSE_DIGESTS);
     expect(large.calls).toBe(small.calls);
     expect(large.calls).toBeLessThanOrEqual(25);
   });
+});
+
+test("reports the merge phase and current CI checks across dashboard reads", async () => {
+  const { db, close } = await tempStore();
+  open.push(close);
+  const head = "e".repeat(40);
+  const checks = Array.from({ length: 7 }, (_, index) => ({
+    name: `check-${index}`,
+    state: index < 4 ? "passed" : index < 6 ? "running" : "queued",
+    required: index < 6,
+    url: "https://github.com/acme/app/actions/runs/1",
+    startedAt: new Date(T0).toISOString(),
+    completedAt: null,
+  }));
+  const payload = {
+    mergeWait: { reason: "ci", at: T0 + 500 },
+    ciWaitHead: head,
+    ciWaitStartedAt: T0,
+    ciWaitChecks: checks,
+  };
+  await waiting(db, "PAS-1", T0, payload);
+  await completeJob(db, (await claimNextJob(db, { now: T0 + 4 }))!, T0 + 5);
+  await waiting(db, "PAS-2", T0, payload);
+  await beginMergeCall(db, "PAS-2", head, T0 + 5);
+  await waiting(db, "PAS-3", T0, { ...payload, mergeWait: { reason: "ahead" } });
+  await waiting(db, "PAS-4", T0, payload);
+  await waiting(db, "PAS-5", T0, { mergeWait: payload.mergeWait });
+  await waiting(db, "PAS-6", T0, { ...payload, ciWaitChecks: [...checks, null] });
+  await waiting(db, "PAS-7", T0, { ...payload, ciWaitChecks: [{ ...checks[0], required: false }] });
+  const provider = createLiveStatusProvider(db, { now: () => new Date(T0 + 60_000), env: {} });
+  const queue = await provider.mergeQueue();
+  const overview = await provider.overview();
+  const entry = (id: string) => queue.entries.find((row) => row.itemId === id)!;
+  const phases = ["merging", "merging", "queued", "ci", "ci", "ci", "ci"] as const;
+  for (const [index, phase] of phases.entries()) {
+    const id = `PAS-${index + 1}`;
+    expect(queue.issues.find((issue) => issue.id === id)?.mergePhase).toBe(phase);
+    expect(overview.issues.find((issue) => issue.id === id)).toMatchObject({ mergePhase: phase });
+    if (phase !== "ci") expect(entry(id).ciWait).toBeUndefined();
+  }
+  const ciWait = entry("PAS-4").ciWait!;
+  expect(ciWait).toMatchObject({
+    head,
+    startedAt: new Date(T0).toISOString(),
+    passed: 4,
+    total: 6,
+  });
+  expect(ciWait.checks).toHaveLength(7);
+  expect(ciWait.checks[6]).toEqual({
+    ...checks[6]!,
+    state: "running",
+    startedAt: null,
+    logTail: null,
+    logSource: null,
+  });
+  const detail = await provider.issue("PAS-4");
+  expect(detail?.issue).toMatchObject({ state: "merge_queue", mergePhase: "ci" });
+  expect(detail?.mergeQueue[0]?.ciWait).toEqual(ciWait);
+  expect(overview.issues.find((issue) => issue.id === "PAS-4")?.ciWait).toEqual(ciWait);
+  expect(entry("PAS-5").ciWait).toMatchObject({ checks: [], passed: 0, total: 0 });
+  expect(entry("PAS-6").ciWait?.checks).toEqual([]);
+  expect(entry("PAS-7").ciWait).toMatchObject({ passed: 1, total: 1 });
 });

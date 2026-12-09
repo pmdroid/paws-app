@@ -15,8 +15,8 @@ export {
 } from "./read";
 export { createFakeRepositoryConfigReader, type FakeRepositoryConfigReader } from "./fake";
 export {
+  resolveRepositoryMergeSettings,
   resolveRepositorySettings,
   resolveRepositoryVmSettings,
-  type RepositoryAgentLimits,
 } from "./resolve";
-export { repositoryDescriptionLine, resolveRepositoryDescription } from "./resolve";
+export { repositoryDescriptionLine } from "./resolve";

@@ -55,7 +55,7 @@ export type {
   RunStatus,
   WorkItem,
 } from "./types";
-export { FakeClock, systemClock, type Clock } from "./clock";
+export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
 export { sleep } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
@@ -80,6 +80,7 @@ export {
   TIME_LIMIT_MERGE,
   TIME_LIMIT_OPTIONS,
   TIME_LIMIT_VERIFYING_REASON,
+  TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   UNACCEPTED_TIME_LIMIT_OPTIONS,
   type AwakeBreakdown,
   type StageLimits,
@@ -153,9 +154,11 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
   RunnerSetupRequired,
+  RunnerUnavailableError,
   RunnerRepositoryRefused,
   type RunnerRepositoryRefusal,
   type RunnerSetupNeed,
@@ -197,6 +200,7 @@ export {
 } from "./hooks";
 
 export { journal, journalCaught, journalItemId, journalRejection, setJournalSink } from "./journal";
+export { errorSummary } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   HIGH_RISK_GLOBS_MAX,

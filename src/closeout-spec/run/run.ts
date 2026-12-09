@@ -67,12 +67,14 @@ import type {
 } from "./progress";
 import { scrubText } from "./scrub";
 import {
+  failedTestFiles,
   failedTestsText,
   missingDir,
   runTestCheck,
   scrubFailures,
   storedFailedTests,
   storedTestSelection,
+  type TestRetry,
 } from "../tests";
 
 /** Identity written on every command record this runner stores. */
@@ -121,6 +123,7 @@ export type CloseoutRunInput = {
   policy: ResolvedPolicy;
   base: string;
   head: string;
+  resolved?: { base: string; head: string };
   candidate: CandidateIdentity;
   evidence: EvidenceStore;
   /** Records, logs, and the retry lock live here. */
@@ -170,8 +173,8 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
 
   const env = scrubCommandEnv(input.env);
   const gate = input.gate ?? "beforePR";
-  const base = await resolveRev(input.repo, input.base, env);
-  const head = await resolveRev(input.repo, input.head, env);
+  const base = input.resolved?.base ?? (await resolveRev(input.repo, input.base, env));
+  const head = input.resolved?.head ?? (await resolveRev(input.repo, input.head, env));
   if (base === null || head === null) {
     return { blocked: "base or head does not resolve to a commit", dispositions: [] };
   }
@@ -212,6 +215,9 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       ...classifyAll(steps, commands, changed, input, base, head, records),
     ];
     const identity = progressIdentity(input, base, head);
+    const previous = input.commandRunner
+      ? undefined
+      : await input.progress?.previousFailedTests?.(identity);
     await publishPlan(input.progress, identity, actions, reviews);
     for (const review of reviews) {
       const state = evaluated.items.find((item) => item.id === review.id)?.state;
@@ -381,6 +387,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           records,
           identity,
           ordinalOf(actions, action.item.id),
+          previous?.get(action.item.id),
         ).catch((error: unknown) => {
           if (error instanceof CommandWithheldError) return error;
           throw error;
@@ -705,9 +712,31 @@ async function runOne(
   records: EvidenceRecord[],
   identity: CloseoutProgressIdentity,
   ordinal: number,
+  previous?: { attempt: number; failures: ReturnType<typeof storedFailedTests> },
 ): Promise<CommandExec> {
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
+  const files = failedTestFiles(previous?.failures.shown ?? []);
+  const retry =
+    files &&
+    previous?.attempt === attempt - 1 &&
+    previous.failures.shown.length === previous.failures.total &&
+    records.some(
+      (record) =>
+        record.recordType === "command" &&
+        record.itemId === item.id &&
+        record.task === (identity.taskId || undefined) &&
+        record.base === base &&
+        record.head === head &&
+        record.policyDigest === digest &&
+        record.attempt === previous.attempt &&
+        record.exec.exitCode === 1 &&
+        !record.exec.timedOut &&
+        !record.exec.headMoved &&
+        !record.exec.dirty,
+    )
+      ? { attempt: previous.attempt, files }
+      : undefined;
   const relative = artifactRelative(digest, head, item.id, attempt);
   const startedAt = Date.now();
   await input.progress?.step(identity, {
@@ -740,7 +769,7 @@ async function runOne(
     exec = missing
       ? { ...NOT_RUN, timedOut: false, failedTests: [{ message: missing, kind: "error" }] }
       : item.kind === "command" && item.select && !input.commandRunner
-        ? await runSelected({ ...item, select: item.select }, cwd, base, head, input, run)
+        ? await runSelected({ ...item, select: item.select }, cwd, base, head, input, run, retry)
         : await run(item.exec, item.timeoutSeconds);
   } finally {
     await outputs.drained();
@@ -815,6 +844,7 @@ async function runSelected(
   head: string,
   input: CloseoutRunInput,
   run: (argv: string[], timeoutSeconds: number) => Promise<CommandRunResult>,
+  retry: TestRetry | undefined,
 ): Promise<CommandRunResult> {
   const tests = await runTestCheck({
     item,
@@ -822,19 +852,24 @@ async function runSelected(
     base,
     head,
     env: scrubCommandEnv(input.env),
+    retry,
     execute: async (invocation, seconds) => {
       const ran = await run(invocation.argv, Math.max(1, Math.floor(seconds)));
       return { ...ran, code: ran.exitCode ?? 127 };
     },
   });
-  const last = tests.results.at(-1) ?? { ...NOT_RUN, timedOut: tests.problem === undefined };
+  const last = tests.results.at(-1) ?? {
+    ...NOT_RUN,
+    exitCode: 1,
+    timedOut: tests.problem === undefined,
+  };
   const failed = scrubFailures(tests.failures, (text) =>
     scrubText(text, credentialSecrets(input.env)),
   );
   return {
     ...last,
     argv: item.exec,
-    exitCode: tests.ok ? 0 : last.exitCode || 1,
+    exitCode: tests.ok ? 0 : last.exitCode === 0 ? 1 : last.exitCode,
     failedTests: tests.problem ? [{ message: tests.problem, kind: "error" }, ...failed] : failed,
     ...(tests.note ? { testNote: tests.note } : {}),
     testSelection: storedTestSelection(tests.selection, base, head),
@@ -1211,6 +1246,7 @@ function scrubProgress(
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       return progress.begin(identity);
     },

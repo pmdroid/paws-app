@@ -101,7 +101,7 @@ const withEnvironment = (config: Record<string, unknown>) => ({
 });
 
 /** The transcript S3 bucket from `PAWS_S3_*` or the stored configuration, or null when transcripts are stored locally. */
-export function loadRunnerTranscriptS3(home: string): { client: S3Client; bucket: string } | null {
+export function loadRunnerTranscriptS3(home: string) {
   try {
     return s3From(currentText(home));
   } catch {
@@ -142,7 +142,12 @@ function s3From(plain: string | null) {
     "X-Amz-Security-Token",
   );
   if (token !== (config.sessionToken ?? null)) throw new Error();
-  return { client, bucket: config.bucket };
+  const credentials = CREDENTIALS.map((key) => config[key])
+    .filter((value) => value !== undefined)
+    .sort((a, b) => b.length - a.length);
+  const redact = (message: string) =>
+    credentials.reduce((text, value) => text.replaceAll(value, "[redacted]"), message);
+  return { client, bucket: config.bucket, redact };
 }
 
 export class RunnerStorageSettingsError extends Error {}
@@ -322,9 +327,8 @@ export async function checkRunnerStorageSettings(
  * Transcript chunks: `objects` is the S3 bucket when one is configured and the local directory
  * otherwise. `stores` lists each store that may hold a chunk.
  */
-export function loadRunnerTranscriptStores(home: string) {
+export function loadRunnerTranscriptStores(home: string, s3 = loadRunnerTranscriptS3(home)) {
   const local = createLocalRunnerTranscriptObjects(join(home, "runner-transcripts"));
-  const s3 = loadRunnerTranscriptS3(home);
   startedWith ??= fingerprint(currentText(home));
   if (s3 === null) return { objects: local, stores: [local] };
   const remote = createS3RunnerTranscriptObjects(s3);

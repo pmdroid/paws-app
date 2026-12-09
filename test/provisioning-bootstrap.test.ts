@@ -6,6 +6,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,38 +57,67 @@ const PROBE = `sudo sh -c ${q(
     "printf 'Error=%s\\n' \"$(head -c 400 /var/lib/paws-bootstrap/install-error 2>/dev/null)\"",
 )}`;
 
+const APT_INSTALL =
+  "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
+const DPKG_CONFIGURE =
+  "dpkg frontend=noninteractive --force-confdef --force-confold --configure -a";
+
 const RUN_SCRIPT = [
   "#!/bin/sh",
   "set -eu",
+  "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true",
   "stage=/var/lib/paws-bootstrap",
   `rm -f "$stage/install-error"`,
   `fail() { printf '%s\\n' "$1" | tr '\\n' ' ' > "$stage/install-error"; printf '%s\\n' "$1" >&2; exit 1; }`,
   "if ! command -v dockerd >/dev/null 2>&1; then",
   "  export DEBIAN_FRONTEND=noninteractive",
-  "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
+  `  { apt-get update && ${APT_INSTALL} docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'`,
   "fi",
-  `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner '1.4.0'`,
+  "if ! docker compose version >/dev/null 2>&1; then",
+  "  export DEBIAN_FRONTEND=noninteractive",
+  "  apt-get update || true",
+  `  ${APT_INSTALL} docker-compose-v2 ||`,
+  `    ${APT_INSTALL} docker-compose || true`,
+  "  if ! docker compose version >/dev/null 2>&1; then",
+  "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
+  "  fi",
+  "fi",
+  `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${RUNNER_VERSION}' ]; then`,
+  "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+  "else",
+  'installer_log=$(mktemp "$stage/installer.XXXXXX")',
+  `trap 'rm -f "$installer_log"' EXIT`,
+  `installer_output() { awk -v file="/var/lib/paws-bootstrap/enrollment-token" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
+  `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner '1.4.0' > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
+  "installer_output",
+  'rm -f "$installer_log"',
+  "fi",
   "tries=0",
   "until detail=$(runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
   "  tries=$((tries + 1))",
   `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
   "  sleep 1",
   "done",
+  `if [ ! -x /usr/local/bin/mise ] || ! printf '%s  %s\\n' '${MISE_SHA}' /usr/local/bin/mise | sha256sum --strict --check --status; then`,
   "mise=$(mktemp)",
   `trap 'rm -f "$mise"' EXIT`,
   `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$mise" 'https://github.com/jdx/mise/releases/download/v2026.10.18/mise-v2026.10.18-linux-x64'`,
   `printf '%s  %s\\n' '${MISE_SHA}' "$mise" | sha256sum --strict --check -`,
   `install -o root -g root -m 0755 "$mise" /usr/local/bin/mise`,
+  "fi",
   "install -d -o root -g root -m 0755 /etc/paws-runner",
   `install -o root -g paws-runner -m 0640 "$stage/config.json" /etc/paws-runner/config.json`,
   "",
 ].join("\n");
 
+const writeTo = (mode: string, file: string) =>
+  `sudo bash -c ${q(`umask 077; rm -f ${file}.part && cat > ${file}.part && chmod ${mode} ${file}.part && mv -f ${file}.part ${file}`)}`;
+
 const STAGE = [
   "sudo install -d -o root -g root -m 0700 /var/lib/paws-bootstrap",
-  `printf '%s' ${q(INSTALLER)} | sudo install -o root -g root -m 0700 /dev/stdin /var/lib/paws-bootstrap/install.sh`,
-  `printf '%s' ${q(RUN_SCRIPT)} | sudo install -o root -g root -m 0700 /dev/stdin /var/lib/paws-bootstrap/run.sh`,
-  `printf '%s\\n' ${q(CONFIG)} | sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/config.json`,
+  `printf '%s' ${q(INSTALLER)} | ${writeTo("0700", "/var/lib/paws-bootstrap/install.sh")}`,
+  `printf '%s' ${q(RUN_SCRIPT)} | ${writeTo("0700", "/var/lib/paws-bootstrap/run.sh")}`,
+  `printf '%s\\n' ${q(CONFIG)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   "{ sudo test ! -e /etc/paws-runner/config.json || sudo install -o root -g paws-runner -m 0640 /var/lib/paws-bootstrap/config.json /etc/paws-runner/config.json; }",
 ].join(" && ");
 
@@ -99,9 +130,11 @@ const TOKEN_KEY = [
 
 const TOKEN_PREFIX = "printf '%s' '";
 const TOKEN_SUFFIX =
-  "' | base64 -d | sudo openssl pkeyutl -decrypt -inkey /var/lib/paws-bootstrap/token-key.pem " +
+  "' | sudo bash -c 'set -o pipefail; umask 077; rm -f /var/lib/paws-bootstrap/enrollment-token.part" +
+  " && base64 -d | openssl pkeyutl -decrypt -inkey /var/lib/paws-bootstrap/token-key.pem " +
   "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 " +
-  "| sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/enrollment-token" +
+  "> /var/lib/paws-bootstrap/enrollment-token.part" +
+  " && mv -f /var/lib/paws-bootstrap/enrollment-token.part /var/lib/paws-bootstrap/enrollment-token'" +
   " && sudo rm -f /var/lib/paws-bootstrap/token-key.pem" +
   " && sudo test -s /var/lib/paws-bootstrap/enrollment-token";
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -485,6 +518,98 @@ test("startRunner enables and starts the runner service", async () => {
   expect(error.step).toBe("start");
 });
 
+test("issue VM startup prepares private sign-in storage before enabling the service", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-account-tmpfs-"));
+  try {
+    const homes = join(dir, "accounts");
+    const fstab = join(dir, "fstab");
+    const markerPath = "/etc/paws-runner/issue-vm";
+    const marker = join(dir, "paws-runner", "issue-vm");
+    writeFileSync(fstab, "");
+    const exe = setup();
+    const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
+    const setupMarker = `sudo install -D -o root -g root -m 0644 /dev/null ${markerPath} && sudo test -f ${markerPath}`;
+    let writeMarker = true;
+    exe.scriptExec(VM, setupMarker, (command) => {
+      const result = Bun.spawnSync([
+        "sh",
+        "-c",
+        command
+          .replace("sudo install -D -o root -g root", writeMarker ? "install -D" : "true")
+          .replace("sudo test", "test")
+          .replaceAll(markerPath, q(marker)),
+      ]);
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    });
+    let tmpfs = true;
+    exe.scriptExec(VM, setupMount, (command) => {
+      const body = command.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
+      const mocks = [
+        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-agent" ] && echo 456; fi; }',
+        "mountpoint() { test -f mounted; }",
+        'mount() { [ -d "$2" ] && echo mounted >> mounted; }',
+        `findmnt() { [ "$*" = "-rn --mountpoint $homes --types tmpfs" ] && ${tmpfs} && test -f mounted; }`,
+        "stat() { echo 123:456:770; }",
+      ].join("\n");
+      const result = Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          mocks +
+            "\n" +
+            body
+              .replace("/var/lib/paws-agent/.paws-accounts", q(homes))
+              .replaceAll("/etc/fstab", q(fstab)),
+        ],
+        { cwd: dir },
+      );
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    });
+    const setupStore =
+      /^sudo install -d -m 0700 -o paws-runner -g paws-runner \/run\/paws-runner\/credentials && /;
+    exe.scriptExec(VM, setupStore, (command) => {
+      expect(command).toContain(
+        "'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no'",
+      );
+      expect(command).toContain("/paws-runner.service.d/credentials.conf");
+      return {};
+    });
+    const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
+    exe.scriptExec(VM, START_RUNNER, () => {
+      expect(readFileSync(marker, "utf8")).toBe("");
+      expect(readFileSync(fstab, "utf8")).toBe(entry);
+      expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
+      return {};
+    });
+    const bootstrap = createExeDevBootstrap(options(exe));
+    await bootstrap.startRunner(VM, "issue-vm");
+    await bootstrap.startRunner(VM, "issue-vm");
+    tmpfs = false;
+    const error = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
+    expect(error.step).toBe("account-homes-tmpfs");
+    rmSync(marker);
+    writeMarker = false;
+    const missingMarker = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
+    expect(missingMarker.step).toBe("issue-vm-marker");
+    expect(missingMarker.message).toContain(markerPath);
+    expect(commands(exe)).toEqual([
+      setupMarker,
+      expect.stringMatching(setupMount),
+      expect.stringMatching(setupStore),
+      START_RUNNER,
+      setupMarker,
+      expect.stringMatching(setupMount),
+      expect.stringMatching(setupStore),
+      START_RUNNER,
+      setupMarker,
+      expect.stringMatching(setupMount),
+      setupMarker,
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resetIdentity stops the runner and removes its identity and command store", async () => {
   const exe = setup();
   exe.scriptExec(VM, RESET_IDENTITY, {});
@@ -550,7 +675,7 @@ test("the config carries the server CA but no repository list or secret", async 
     serverCa: ca,
   });
   expect(commands(exe)[1]).toContain(
-    `printf '%s\\n' ${q(config)} | sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/config.json`,
+    `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   );
 });
 
@@ -639,9 +764,13 @@ test("the staged files land with the right modes and the commands are valid shel
   expect(readFileSync(join(vm.stage, "install.sh"), "utf8")).toBe(INSTALLER);
   expect(readFileSync(join(vm.stage, "run.sh"), "utf8")).toBe(vm.local(RUN_SCRIPT));
   expect(readFileSync(join(vm.stage, "config.json"), "utf8")).toBe(`${CONFIG}\n`);
-  expect(vm.modes()).toBe(
-    ["0700 <stage>/install.sh", "0700 <stage>/run.sh", "0600 <stage>/config.json", ""].join("\n"),
-  );
+  for (const [name, mode] of [
+    ["install.sh", 0o700],
+    ["run.sh", 0o700],
+    ["config.json", 0o600],
+  ] as const)
+    expect(statSync(join(vm.stage, name)).mode & 0o777).toBe(mode);
+  expect(STAGE).not.toContain("/dev/stdin");
   for (const script of [
     RUN_SCRIPT,
     PROBE,
@@ -653,6 +782,23 @@ test("the staged files land with the right modes and the commands are valid shel
   ]) {
     expect(Bun.spawnSync(["/bin/sh", "-n", "-c", script]).exitCode).toBe(0);
   }
+});
+
+test("a token that doesn't decrypt fails the token command and leaves no token file", async () => {
+  const exe = setup();
+  scriptToken(exe);
+  await createExeDevBootstrap(options(exe)).stageToken(VM, TOKEN);
+  const command = commands(exe).find((sent) => TOKEN_COMMAND.test(sent))!;
+  const vm = localVm();
+  mkdirSync(vm.stage, { recursive: true });
+  writeFileSync(
+    join(vm.stage, "token-key.pem"),
+    KEY.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  );
+  const ciphertext = TOKEN_COMMAND.exec(command)![1]!;
+  const wrong = command.replace(ciphertext, Buffer.from("not a ciphertext").toString("base64"));
+  expect(vm.run(wrong).exitCode).not.toBe(0);
+  expect(existsSync(join(vm.stage, "enrollment-token"))).toBe(false);
 });
 
 test("a second startInstall or enroll puts the config it computes now over an earlier attempt's", async () => {
@@ -681,28 +827,73 @@ test("a second startInstall or enroll puts the config it computes now over an ea
     expect(commands(exe)).toContain(STAGE);
     expect(readFileSync(join(vm.stage, "config.json"), "utf8")).toBe(`${CONFIG}\n`);
     expect(readFileSync(installed, "utf8")).toBe(`${CONFIG}\n`);
-    expect(vm.modes()).toContain("0600 <stage>/config.json\n");
+    expect(statSync(join(vm.stage, "config.json")).mode & 0o777).toBe(0o600);
     expect(vm.modes()).toContain(`0640 ${installed}\n`);
   }
 });
 
 /** Run the staged run.sh with stub host commands; `host` names which ones the VM has and how they behave. */
-function runInstall(host: { dockerd: boolean; aptGet: number; runuser: number }) {
+function runInstall(
+  host: {
+    dockerd: boolean;
+    aptGet: number;
+    runuser: number;
+    installer?: string;
+    imageVersion?: string;
+    composePackage?: "docker-compose-v2" | "docker-compose" | "unavailable";
+  },
+  stage = STAGE,
+) {
   const vm = localVm();
-  expect(vm.run(STAGE).exitCode).toBe(0);
+  expect(vm.run(stage).exitCode).toBe(0);
+  if (host.installer) {
+    writeFileSync(join(vm.stage, "install.sh"), host.installer);
+    writeFileSync(join(vm.stage, "enrollment-token"), TOKEN);
+  }
   const bin = mkdtempSync(join(tmpdir(), "paws-run-script-"));
   const log = join(bin, "calls");
-  const stub = (name: string, exit: number, echo = "") => {
+  const stub = (name: string, exit: number, echo = "", body = `exit ${exit}`) => {
     const line = `printf '%s\\n' "${name}${echo} $*" >> ${q(log)}`;
-    writeFileSync(join(bin, name), `#!/bin/sh\n${line}\nexit ${exit}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, name), `#!/bin/sh\n${line}\n${body}\n`, { mode: 0o755 });
   };
+  stub("dpkg", 1, " frontend=$DEBIAN_FRONTEND");
   if (host.dockerd) stub("dockerd", 0);
-  stub("apt-get", host.aptGet);
-  stub("sh", 0, " access=$PAWS_RUNNER_DOCKER_ACCESS");
+  const compose = q(join(bin, "compose-installed"));
+  stub("docker", 0, "", host.composePackage ? `test -f ${compose}` : "exit 0");
+  stub(
+    "apt-get",
+    host.aptGet,
+    "",
+    `case "$*" in
+      *" ${host.composePackage}") : > ${compose}; exit 0 ;;
+      *" docker-compose-v2"|*" docker-compose") exit 100 ;;
+      *) exit ${host.aptGet} ;;
+    esac`,
+  );
+  stub("sh", 0, " access=$PAWS_RUNNER_DOCKER_ACCESS", 'exec /bin/sh "$@"');
   stub("runuser", host.runuser);
   stub("sleep", 0);
   stub("curl", 1);
-  for (const tool of ["rm", "tr", "tail", "mktemp"])
+  stub("install", 0);
+  if (host.imageVersion !== undefined) {
+    const marker = join(vm.stage, "image-installed");
+    const mise = join(vm.stage, "mise");
+    const binary = "mise fixture\n";
+    writeFileSync(marker, "");
+    writeFileSync(mise, binary, { mode: 0o755 });
+    stub("dpkg-query", 0, "", `echo 'installed ${host.imageVersion}'`);
+    stub("python3", 0);
+    const script = join(vm.stage, "run.sh");
+    writeFileSync(
+      script,
+      readFileSync(script, "utf8")
+        .replace("/var/lib/paws-runner-install/image-installed", marker)
+        .replace("/usr/bin/python3", "python3")
+        .replaceAll("/usr/local/bin/mise", mise)
+        .replaceAll(MISE_SHA, createHash("sha256").update(binary).digest("hex")),
+    );
+  }
+  for (const tool of ["rm", "tr", "tail", "mktemp", "awk", "sha256sum"])
     writeFileSync(
       join(bin, tool),
       `#!/bin/sh
@@ -716,26 +907,44 @@ exec ${Bun.which(tool)} "$@"
     exitCode: result.exitCode,
     calls: read(log).replaceAll(vm.stage, "<stage>").trim().split("\n"),
     error: read(join(vm.stage, "install-error")),
+    stdout: result.stdout.toString(),
   };
 }
 
+test("the run script reuses the pinned package and mise from a runner image", () => {
+  const run = runInstall({ dockerd: true, aptGet: 100, runuser: 0, imageVersion: "1.4.0" });
+  expect(run.exitCode).toBe(0);
+  expect(run.calls).toContain(
+    "python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+  );
+  expect(run.calls.some((call) => /^(apt-get |sh access=|curl )/.test(call))).toBe(false);
+  const stale = runInstall({ dockerd: true, aptGet: 0, runuser: 0, imageVersion: "1.3.0" });
+  expect(stale.calls).toContain("sh access=grant <stage>/install.sh --runner 1.4.0");
+});
+
 test("the run script installs docker.io when the image has no Docker Engine and grants Docker to the runner", () => {
   const run = runInstall({ dockerd: false, aptGet: 0, runuser: 0 });
-  expect(run.calls.slice(0, 4)).toEqual([
+  expect(run.calls.slice(0, 6)).toEqual([
+    DPKG_CONFIGURE,
     "apt-get update",
-    "apt-get install -y docker.io",
+    `${APT_INSTALL} docker.io`,
+    "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
     "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
   // It goes on to mise, which this stub refuses.
-  expect(run.calls[4]).toStartWith("curl ");
+  expect(run.calls[6]).toStartWith("curl ");
   expect(run.error).toBe("");
 });
 
 test("the run script keeps an installed Docker Engine and fails clearly when the runner's daemon never answers", () => {
   const run = runInstall({ dockerd: true, aptGet: 0, runuser: 1 });
   expect(run.exitCode).toBe(1);
-  expect(run.calls[0]).toBe("sh access=grant <stage>/install.sh --runner 1.4.0");
+  expect(run.calls.slice(0, 3)).toEqual([
+    DPKG_CONFIGURE,
+    "docker compose version",
+    "sh access=grant <stage>/install.sh --runner 1.4.0",
+  ]);
   expect(run.calls.filter((call) => call.startsWith("runuser ")).length).toBe(30);
   expect(run.calls.some((call) => call.startsWith("curl ") || call.startsWith("apt-get "))).toBe(
     false,
@@ -746,8 +955,73 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
 
   const apt = runInstall({ dockerd: false, aptGet: 100, runuser: 0 });
   expect(apt.exitCode).toBe(1);
-  expect(apt.calls).toEqual(["apt-get update"]);
+  expect(apt.calls).toEqual([DPKG_CONFIGURE, "apt-get update"]);
   expect(apt.error).toStartWith("Could not install Docker Engine (the docker.io package)");
+});
+
+test.each(["docker-compose-v2", "docker-compose", "unavailable"] as const)(
+  "the run script handles the %s Compose package with Docker Engine already installed",
+  async (composePackage) => {
+    const exe = setup();
+    exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+    const stage = /^sudo install -d -o root -g root -m 0700 .*\/paws-bootstrap/;
+    exe.scriptExec(VM, stage, {});
+    scriptToken(exe);
+    exe.scriptExec(VM, START_INSTALL, {});
+    expect(await createExeDevBootstrap(options(exe)).startInstall(VM, TOKEN)).toBe("started");
+    const stageCommand = commands(exe).find((command) => stage.test(command));
+    expect(stageCommand).toBeDefined();
+    const run = runInstall({ dockerd: true, aptGet: 0, runuser: 0, composePackage }, stageCommand!);
+    const steps = [
+      DPKG_CONFIGURE,
+      "docker compose version",
+      "apt-get update",
+      `${APT_INSTALL} docker-compose-v2`,
+      ...(composePackage === "docker-compose-v2" ? [] : [`${APT_INSTALL} docker-compose`]),
+      "docker compose version",
+      "sh access=grant <stage>/install.sh --runner 1.4.0",
+    ];
+    expect(run.calls.slice(0, steps.length)).toEqual(steps);
+    expect(run.error).toBe("");
+    const warning =
+      "docker compose is not available on this distribution; agent jobs that need it will fail";
+    expect(run.stdout.split("\n").filter((line) => line === warning)).toHaveLength(
+      composePackage === "unavailable" ? 1 : 0,
+    );
+  },
+);
+
+test("installStatus reports bounded, redacted output from a failed runner installer", async () => {
+  const exe = setup();
+  const bootstrap = createExeDevBootstrap(options(exe));
+  exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+  exe.scriptExec(VM, STAGE, {});
+  scriptToken(exe);
+  exe.scriptExec(VM, START_INSTALL, () => {
+    const run = runInstall({
+      dockerd: true,
+      aptGet: 0,
+      runuser: 0,
+      installer: `echo '${"x".repeat(450)}'; echo 'apt failed with ${TOKEN}' >&2; exit 100`,
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.calls).toEqual([
+      DPKG_CONFIGURE,
+      "docker compose version",
+      "sh access=grant <stage>/install.sh --runner 1.4.0",
+    ]);
+    expect(Buffer.byteLength(run.error)).toBeLessThanOrEqual(400);
+    expect(run.error).not.toContain(TOKEN);
+    exe.scriptExec(VM, PROBE, {
+      stdout: probe({ active: "failed", sub: "failed", error: run.error.trim() }),
+    });
+    return {};
+  });
+  expect(await bootstrap.startInstall(VM, TOKEN)).toBe("started");
+  const error = await bootstrapError(bootstrap.installStatus(VM));
+  expect(error.message).toMatch(
+    /^ada-paws: the runner install failed: The runner installer failed: x+ apt failed with \[redacted\]$/,
+  );
 });
 
 test("the VM's own openssl key receives the token, and a failed enroll still removes it", async () => {
@@ -763,7 +1037,8 @@ test("the VM's own openssl key receives the token, and a failed enroll still rem
   expect(sent[1]).toMatch(TOKEN_COMMAND);
   expect(sent.some((command) => command.includes(TOKEN))).toBe(false);
   expect(readFileSync(join(vm.stage, "enrollment-token"), "utf8")).toBe(TOKEN);
-  expect(vm.modes()).toBe("0600 <stage>/enrollment-token\n");
+  expect(statSync(join(vm.stage, "enrollment-token")).mode & 0o777).toBe(0o600);
+  expect(sent[1]).not.toContain("/dev/stdin");
   expect(existsSync(join(vm.stage, "token-key.pem"))).toBe(false);
 
   const error = await bootstrapError(bootstrap.enroll(VM));

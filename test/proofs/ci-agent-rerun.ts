@@ -1,9 +1,17 @@
-import { JOB_KIND } from "../../src/core";
-import { fixRounds, listCiReruns, listJobs, listWorkItems } from "../../src/db";
-import { fakeMergeReadiness } from "../../src/github";
-import { acceptGitHubDelivery } from "../../src/loop";
+import { FakeClock, JOB_KIND } from "../../src/core";
+import {
+  fixRounds,
+  listCiReruns,
+  listItemCiRunsSteps,
+  listJobs,
+  listWorkItems,
+} from "../../src/db";
+import { createFakeCiRuns, fakeMergeReadiness } from "../../src/github";
+import { acceptGitHubDelivery, createItemCiQueue, recordItemCiDelivery } from "../../src/loop";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
+
+const clock = new FakeClock(Date.now() + 60_000);
 
 export async function waitingForCi(proof: ProofContext) {
   return (await listJobs(proof.store)).some(
@@ -12,6 +20,7 @@ export async function waitingForCi(proof: ProofContext) {
 }
 
 export async function failRerun(proof: ProofContext, deliveryId: string) {
+  clock.advance(60_000);
   proof.github.ci.pending = false;
   await acceptGitHubDelivery(
     proof.store,
@@ -69,6 +78,7 @@ export async function startWithFailedCi(proof: ProofContext) {
   await proof.delegate();
   if (!(await proof.waitFor("the pull request waits on its initial CI", () => waitingForCi(proof))))
     throw new Error("The pull request did not wait for initial CI");
+  clock.advance(60_000);
   github.ci.pending = false;
   if (
     !(await proof.waitFor(
@@ -88,10 +98,13 @@ const rerunTool = {
 } as const;
 
 export default {
-  covers: ["src/loop/orchestrator.ts", "src/merge/ci-rerun.ts", "src/db/ci-reruns.ts"],
+  covers: ["src/loop/{orchestrator,item-ci}.ts", "src/merge/ci-rerun.ts", "src/db/ci-reruns.ts"],
   summary:
     "An agent reruns CI after the automatic rerun fails. With the accepted head unchanged, the merge lane waits for CI and the turn uses the last fix round.",
   ciPending: true,
+  clock,
+  env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: "1" },
+  config: "[merge]\nci_fix_attempts = 5\n",
   policy: `specVersion: "0.1"
 retry:
   fix_rounds_per_item: 1
@@ -135,6 +148,63 @@ items:
         proof.linear.questions.length === 0,
       { records, transitions, tools, questions: proof.linear.questions },
     );
+    const repository = { full_name: "acme/widgets" };
+    const check = {
+      id: 17,
+      head_sha: item!.acceptedHead!,
+      head_branch: proof.github.opened[0]!.head,
+    };
+    const run = {
+      ...check,
+      id: 42,
+      check_suite_id: check.id,
+      head_repository: repository,
+      event: "pull_request",
+      run_attempt: 2,
+      status: "in_progress",
+      conclusion: null,
+      updated_at: new Date().toISOString(),
+    };
+    const actions = createFakeCiRuns([run]);
+    const release = Promise.withResolvers<void>();
+    const itemCi = createItemCiQueue((event, body) =>
+      recordItemCiDelivery(proof.store, event, body, () => ({
+        appId: "",
+        installationId: "",
+        privateKeyPem: "",
+        tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+        client: {
+          async request(call) {
+            await release.promise;
+            return actions.respond(call) ?? { status: 404, body: {} };
+          },
+        },
+      })),
+    );
+    const readCi = () => proof.store.run((q) => listItemCiRunsSteps(q, [item!.id]));
+    try {
+      const accepted = await acceptGitHubDelivery(
+        proof.store,
+        {
+          deliveryId: "agent-rerun-started",
+          event: "check_suite",
+          payload: JSON.stringify({ action: "requested", repository, check_suite: check }),
+        },
+        Date.now(),
+        undefined,
+        undefined,
+        itemCi,
+      );
+      proof.expect(
+        "the webhook returns while Actions is unanswered",
+        accepted && (await readCi()).length === 0,
+      );
+    } finally {
+      release.resolve();
+      await itemCi.idle();
+    }
+    const runs = await readCi();
+    proof.expect("the Actions response records the rerun", runs[0]?.attempt === 2, runs);
     await failRerun(proof, "agent-rerun-failed");
     const asked = await proof.waitFor(
       "the rerun fails and Paws reaches the CI fix limit",

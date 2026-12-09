@@ -12,7 +12,6 @@ test("the summary is the one policy.schema.json generates", () => {
   expect(schemaSummaryDrift(schema)).toBeUndefined();
   for (const kind of ["command", "review", "evidence", "preview"])
     expect(POLICY_SCHEMA_SUMMARY).toContain(`items[] kind "${kind}"`);
-  expect(POLICY_SCHEMA_SUMMARY).toContain("rules[]: requires id, probe, summary, failOn=");
 });
 
 test("a kind added to the schema without the summary following is drift", () => {

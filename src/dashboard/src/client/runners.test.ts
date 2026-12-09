@@ -51,6 +51,7 @@ const runner: Runner = {
   version: "1.2.0",
   idle: true,
   codingAgents: [{ agent: "claude", current: "1", pending: null, reportedAt: now }],
+  agents: [{ agent: "claude", state: "signed-in" }],
 };
 /** The single status line under the runner name. */
 function statusLine(html: string): string | undefined {
@@ -125,7 +126,6 @@ describe("runner list rows", () => {
   const row = {
     now,
     serverVersion: "1.2.0",
-    accounts: [{ agent: "claude", credential: {}, extraUsage: false, usage: null }],
   };
 
   test("a runner that refuses waiting work for its host config shows the warning", () => {
@@ -146,7 +146,6 @@ describe("runner list rows", () => {
     expect(html).not.toContain("Update available");
     expect(html).not.toContain("data-runner-seat");
     expect(html).not.toContain("<dl");
-    expect(runnerRowMarkup(runner, { ...row, accounts: [] })).toContain("Claude needs sign-in");
   });
 
   test("a row flags offline hosts, paused status, signed-out agents and old versions", () => {
@@ -156,7 +155,7 @@ describe("runner list rows", () => {
         status: "paused",
         version: "1.1.0",
         metrics: { ...runner.metrics!, reportedAt: now - 5 * 60_000 },
-        codingAgents: [{ agent: "codex", current: "1", pending: null, reportedAt: now }],
+        agents: [{ agent: "codex", state: "needs-sign-in" }],
       },
       row,
     );
@@ -328,7 +327,6 @@ describe("what a runner is running now", () => {
   const row = {
     now,
     serverVersion: "1.2.0",
-    accounts: [{ agent: "claude", credential: {}, extraUsage: false, usage: null }],
   };
 
   test("an idle runner shows nothing running", () => {
@@ -842,6 +840,15 @@ describe("runner details", () => {
       expect(html).not.toContain("data-runner-concurrency");
     });
 
+    test("issue VMs show one fixed slot even before reporting capacity", () => {
+      for (const concurrency of [null, tuned.concurrency]) {
+        const html = runnerDetailMarkup({ ...tuned, isolation: "issue_vm", concurrency }, view);
+        expect(html).toContain("<h3>Slots</h3><div>1 slot · issue VM</div>");
+        expect(html).not.toContain("data-runner-concurrency");
+        expect(html).not.toContain("Runner limit");
+      }
+    });
+
     test("a runner without a reported ceiling keeps its config value", () => {
       const html = runnerDetailMarkup(
         { ...tuned, concurrency: { desired: null, applied: 2, ceiling: null } },
@@ -1101,14 +1108,31 @@ describe("hostEnrollmentCommand", () => {
   };
   const command = hostEnrollmentCommand(enrollment, true);
   const steps = command.split(" && \\\n  ");
+  const conffileOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
   test("grants or denies Docker for agent jobs explicitly, so the installer never asks a terminal", () => {
     expect(steps).toContain(
-      'sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y --reinstall "./$deb"',
+      `sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
     );
     expect(hostEnrollmentCommand(enrollment, false)).toContain(
-      'PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install -y --reinstall "./$deb"',
+      `PAWS_RUNNER_DOCKER_ACCESS=deny apt-get install -y ${conffileOptions} --reinstall "./$deb"`,
     );
     expect(hostEnrollmentCommand(enrollment, false)).not.toContain("rootlesskit");
+  });
+  test("configures pending packages after updating and passes conffile options to both installs", () => {
+    const updateIndex = steps.indexOf("sudo apt-get update");
+    const configure =
+      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }";
+    expect(updateIndex).toBeGreaterThanOrEqual(0);
+    expect(steps[updateIndex + 1]).toBe(configure);
+    const installs = steps.filter((step) => step.includes("apt-get install"));
+    expect(installs).toHaveLength(2);
+    for (const install of installs) {
+      expect(install).toContain(conffileOptions);
+      expect(steps.indexOf(install)).toBeGreaterThan(updateIndex + 1);
+    }
+    expect(hostEnrollmentCommand(enrollment, false).split(" && \\\n  ")[updateIndex + 1]).toBe(
+      configure,
+    );
   });
   test("installs the .deb the release workflow attaches and the docs name, checked against its .sha256", async () => {
     const root = new URL("../../../../", import.meta.url);
@@ -1225,6 +1249,7 @@ describe("member VM", () => {
     step: "install",
     failure: null,
     runnerId: null,
+    size: null,
     steps: [
       { step: "create", state: "done", elapsedMs: 12_000 },
       { step: "install", state: "running", elapsedMs: 95_000 },

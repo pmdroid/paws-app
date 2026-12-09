@@ -1,15 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { moveIssueVmSteps, type Db, type IssueVm } from "../src/db";
 import {
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
+  createIssueVmSweep,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
   type FakeIssueVmDriver,
   type IssueVmLifecycleOptions,
 } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
-import { describePglite, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import {
+  describePglite,
+  insertWorkItem,
+  withoutForeignKeys,
+  type PgliteTestDb,
+} from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 const NOW = 1_000 * 86_400_000;
 
@@ -76,6 +83,111 @@ async function asleepVm(w: World) {
 }
 
 describePglite((connect) => {
+  test.each(["create", "wake", "sleep"] as const)("shutdown releases a claimed %s", async (op) => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    if (op === "wake") await asleepVm(w);
+    if (op === "sleep") await awakeVm(w);
+    if (op === "sleep") await asleep(w);
+    else await awake(w);
+    const options = { drivers: { host: w.driver }, now: () => w.clock.t };
+    const owner = createIssueVmSweep(w.db, options);
+    const started = Promise.withResolvers<AbortSignal>();
+    const late = Promise.withResolvers<void>();
+    w.driver.aroundNext(op, (_, signal) => {
+      started.resolve(signal);
+      return op === "sleep" ? late.promise : new Promise(() => undefined);
+    });
+    const running = owner();
+    const signal = await started.promise;
+    const claimed = await row(w.db);
+    const next = createIssueVmLifecycle(w.db, options);
+    await next.sweep();
+    expect(await row(w.db)).toEqual(claimed);
+    await owner.stop();
+    await running;
+    expect(signal.aborted).toBe(true);
+    const released = await row(w.db);
+    expect(released).toMatchObject({
+      state: "unknown",
+      operation: op,
+      deadlineAt: w.clock.t,
+      generation: claimed.generation + 1,
+      failure: `Paws stopped during ${op}`,
+    });
+    if (op === "sleep") {
+      late.resolve();
+      await waitFor(() => w.lines.some((line) => line.includes("reason=stale")));
+      expect(await row(w.db)).toEqual(released);
+    }
+    w.driver.vms.set(released.id, op === "sleep" ? "off" : "on");
+    w.clock.t += 1;
+    await next.sweep();
+    expect(await row(w.db)).toMatchObject({
+      state: op === "create" ? "failed" : op === "sleep" ? "asleep" : "awake",
+      operation: null,
+    });
+    if (op !== "create") return;
+    await createIssueVmSweep(w.db, options)();
+    expect(w.driver.vms.has(released.id)).toBe(false);
+    expect(ops(w).slice(-2)).toEqual(["reconcile", "delete"]);
+    await next.sweep();
+    expect(w.driver.vms.size).toBe(1);
+    expect(ops(w).at(-1)).toBe("create");
+  });
+
+  test.each(["rejected", "stalled"])(
+    "shutdown logs a %s release and preserves the claim",
+    async (failure) => {
+      const w = await world(connect);
+      await awake(w);
+      const owner = createIssueVmLifecycle(w.db, {
+        drivers: { host: w.driver },
+        now: () => w.clock.t,
+      });
+      w.driver.aroundNext("create", () => new Promise(() => undefined));
+      const running = owner.sweep();
+      await waitFor(() => ops(w).includes("create"));
+      const claimed = await row(w.db);
+      const error = new Error(`release ${failure}`);
+      const expired = new AbortController();
+      const timer = spyOn(AbortSignal, "timeout").mockReturnValueOnce(expired.signal);
+      const begin = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      const settled = Promise.withResolvers<void>();
+      const db = w.db.transaction;
+      const transaction = spyOn(w.db, "transaction").mockImplementationOnce(async (body) => {
+        entered.resolve();
+        if (failure === "rejected") throw error;
+        await begin.promise;
+        try {
+          return await db(body);
+        } finally {
+          settled.resolve();
+        }
+      });
+      restores.push(
+        () => timer.mockRestore(),
+        () => transaction.mockRestore(),
+      );
+      const stopping = owner.stop();
+      if (failure === "stalled") {
+        await entered.promise;
+        expired.abort(error);
+      }
+      await stopping;
+      if (failure === "stalled") {
+        begin.resolve();
+        await settled.promise;
+      }
+      await running;
+      expect(await row(w.db)).toEqual(claimed);
+      expect(w.lines).toContain(
+        `issue_vm_release_failed vm=${claimed.id} error="${error.message}"`,
+      );
+    },
+  );
+
   test("creates, sleeps and wakes the VM, passing each call the record's generation", async () => {
     const w = await world(connect);
     expect(await awake(w)).toMatchObject({ ok: true, ready: false, vm: { state: "creating" } });

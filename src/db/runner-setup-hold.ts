@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type RunnerSetupNeed } from "../core";
 import { emitJobReady, enqueueJobSteps } from "./jobs";
 import { type Q, type Steps, type Db } from "./db";
 
@@ -11,7 +11,7 @@ import { type Q, type Steps, type Db } from "./db";
 export type RunnerSetupHold = {
   itemId: string;
   ownerUserId: string | null;
-  reason: "no-runner" | "agent-not-signed-in";
+  reason: RunnerSetupNeed["reason"];
   runnerId: string | null;
   agent: string | null;
   /** The run the hold stopped, which the resume picks up again. */

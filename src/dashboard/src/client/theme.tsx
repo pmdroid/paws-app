@@ -703,11 +703,7 @@ function replace(node: DOMNode): ReactElement | undefined {
   }
   if (name === "ul" && has("runner-skill-list"))
     return styled("m-0 flex min-w-0 list-none flex-col gap-3 p-0");
-  if (has("repository-description"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 [overflow-wrap:anywhere] [&>:not(h3,button)]:col-span-full",
-    );
-  if (name === "ul" && has("run-setup-list", "repository-descriptions"))
+  if (name === "ul" && has("run-setup-list"))
     return styled("m-0 flex min-w-0 list-none flex-col divide-y-2 divide-border/15 p-0");
   if (has("runner-skill"))
     return styled(

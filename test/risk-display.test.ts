@@ -66,9 +66,8 @@ async function fixture(
     }),
   );
   let settingsReads = 0;
-  const settings: Pick<MergeSettings, "autoApproveHighRisk" | "repositories"> = {
+  const settings: Pick<MergeSettings, "autoApproveHighRisk"> = {
     autoApproveHighRisk: scenario !== "off",
-    repositories: {},
   };
   const lines: string[] = [];
   const reader = new RiskDisplayReader({
@@ -188,11 +187,11 @@ test("unrelated settings writes retain the reason and status reads do not reload
   expect(await contextRows(f.db)).toEqual(rows);
 });
 
-test("changed risk settings invalidate older policy evidence", async () => {
+test("policy evidence saved with workspace high-risk globs is no longer valid", async () => {
   const f = await fixture();
-  f.settings.repositories = { "acme/repo": { packages: [], highRiskPaths: ["new/**"] } };
-  f.reader.refreshSettings();
-  await f.reader.remember(f.item.id, "head", f.context);
+  // Saved before high-risk globs moved from the workspace settings to paws.yaml.
+  const settingsKey = JSON.stringify([["acme/repo", ["new/**"]]]);
+  await f.reader.remember(f.item.id, "head", { ...f.context, settingsKey });
   expect((await f.reader.read(f.item.id))?.detail).toContain("policy evidence is unavailable");
 });
 
@@ -335,7 +334,6 @@ test("a human approval carried over by the lane is displayed as approved", async
     "Approved: an earlier human approval carries over",
   );
   f.settings.autoApproveHighRisk = true;
-  f.settings.repositories = { "acme/repo": { packages: [], highRiskPaths: ["different/**"] } };
   f.reader.refreshSettings();
   expect((await f.provider.issue(f.item.id))?.risk?.automaticApproval).toBe(
     "Approved: an earlier human approval carries over",

@@ -12,7 +12,7 @@ export type AccountLists = {
   reviewerFallback?: string[];
 };
 export type AgentSettings = {
-  defaults: Record<AgentRole, AgentProfile> & {
+  defaults: Record<AgentRole, AgentProfile & { source?: { variable: string } }> & {
     reviewerFallback?: AgentProfile;
     helper?: AgentProfile;
     accounts?: AccountLists;

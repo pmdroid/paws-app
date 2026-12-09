@@ -15,13 +15,27 @@ import { localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { DAY_MS, dayString, writeCostFile } from "./parquet";
 import {
-  costObjects,
-  publicSettings,
+  legacyCostBucket,
+  parseCostSettings,
   readCostSettings,
-  safeError,
-  updateCostSettings,
-  type CostSettings,
+  saveCostSettings,
 } from "./settings";
+import { journal, journalCaught } from "../journal";
+
+export type CostExportStorage = {
+  bucket: string;
+  client: Pick<Bun.S3Client, "write" | "delete">;
+  redact: (message: string) => string;
+};
+
+const PREFIX = "paws/costs";
+const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.";
+
+function safeError(error: unknown, storage: CostExportStorage) {
+  return storage
+    .redact(error instanceof Error ? error.message : "Cost export failed.")
+    .slice(0, 2048);
+}
 
 const SETTINGS = "/api/settings/cost-export";
 const CHECK = "/api/settings/cost-export/check";
@@ -44,10 +58,9 @@ const range = z
 async function runCostExport(
   store: Db,
   workspaceId: string,
-  settings: CostSettings,
+  storage: CostExportStorage,
   trigger: "schedule" | "manual",
   { from, to }: { from: number; to: number },
-  objects = costObjects,
   now = Date.now,
 ) {
   const exportedAt = new Date(now());
@@ -66,17 +79,16 @@ async function runCostExport(
   );
   const result = { files: 0, rows: 0, error: null as string | null };
   try {
-    const bucket = objects(settings);
     for (let time = from; time <= to; time += DAY_MS) {
       for (const table of ["agent_usage", "infra_cost"] as const) {
-        const key = `${settings.prefix}/${table}/dt=${dayString(time)}/part-0.parquet`;
-        const upload = (file: Bun.BunFile) => bucket.write(key, file);
+        const key = `${PREFIX}/${workspaceId}/${table}/dt=${dayString(time)}/part-0.parquet`;
+        const upload = (file: Bun.BunFile) => storage.client.write(key, file);
         result.rows += await writeCostFile(store, table, workspaceId, time, exportedAt, upload);
         result.files++;
       }
     }
   } catch (error) {
-    result.error = safeError(error, settings);
+    result.error = safeError(error, storage);
   }
   return store.run((q) =>
     finishCostExportSteps(q, id, {
@@ -95,8 +107,8 @@ export async function registerCostExport(
   store: Db,
   jobs: Pick<JobLoop, "register">,
   home: string,
+  storage: CostExportStorage | null,
   now = Date.now,
-  objects = costObjects,
 ) {
   async function enqueue(at: number) {
     const cutoff = midnight(at) + HOUR_MS;
@@ -112,6 +124,7 @@ export async function registerCostExport(
   }
   jobs.register(JOB, async (job) => {
     await enqueue(now() + 1);
+    if (!storage) return;
     const { day } = job.payload as { day: number };
     for (const id of await listWorkspaceIds(store)) {
       const settings = readCostSettings(home, id);
@@ -119,9 +132,20 @@ export async function registerCostExport(
       const last = await store.run((q) => lastScheduledCostExportSteps(q, id));
       const resume = last?.status === "ok" ? Date.parse(last.toDay) + DAY_MS : day;
       const from = Math.min(day, last?.status === "failed" ? Date.parse(last.fromDay) : resume);
-      await runCostExport(store, id, settings, "schedule", { from, to: day }, objects, now);
+      await runCostExport(store, id, storage, "schedule", { from, to: day }, now);
     }
   });
+  for (const id of await listWorkspaceIds(store)) {
+    try {
+      const bucket = legacyCostBucket(home, id);
+      if (bucket && bucket !== storage?.bucket)
+        journal(
+          `Cost export for workspace ${id} previously used S3 bucket "${bucket}". Move any needed exports from that bucket to the shared storage.`,
+        );
+    } catch {
+      journalCaught("Could not read legacy cost export settings.", "cost-export.startup", null);
+    }
+  }
   await enqueue(now());
 }
 
@@ -132,7 +156,7 @@ export async function handleCostExportRequest(
   principal: WorkspacePrincipal | undefined,
   csrfToken: string,
   origin?: string,
-  objects = costObjects,
+  storage: CostExportStorage | null = null,
 ) {
   const local = localRequest(request, origin);
   if (principal ? !isWorkspaceAdmin(principal.role) : !local)
@@ -149,32 +173,30 @@ export async function handleCostExportRequest(
   if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
   if (path === RUNS)
     return Response.json({ runs: await store.run((q) => costExportRunsSteps(q, workspaceId)) });
-  if (path === SETTINGS && request.method === "PUT") {
-    const settings = await updateCostSettings(
-      home,
-      workspaceId,
-      await readJson(request).catch(() => null),
-    );
-    if (settings) return Response.json(settings);
-    const error = "Invalid S3 settings. Supply the secret for a new destination or key ID.";
-    return Response.json({ error }, { status: 400 });
+  if (path === SETTINGS) {
+    const settings = readCostSettings(home, workspaceId);
+    if (request.method === "GET") return Response.json(settings);
+    const input = parseCostSettings(await readJson(request).catch(() => null));
+    if (!input.success)
+      return Response.json({ error: "Invalid cost export settings." }, { status: 400 });
+    const enabled = input.data.enabled ?? settings.enabled;
+    if (enabled && !storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
+    return Response.json(await saveCostSettings(home, workspaceId, enabled));
   }
-  const settings = readCostSettings(home, workspaceId);
-  if (path === SETTINGS) return Response.json(publicSettings(settings));
+  if (!storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
   if (path === CHECK) {
     try {
-      const bucket = objects(settings);
-      const key = `${settings.prefix}/.probe-${ulid()}`;
-      await bucket.write(key, "Paws cost export probe");
-      await bucket.delete(key);
+      const key = `${PREFIX}/.probe-${ulid()}`;
+      await storage.client.write(key, "Paws cost export probe");
+      await storage.client.delete(key);
       return Response.json({ ok: true });
     } catch (error) {
-      return Response.json({ ok: false, error: safeError(error, settings) }, { status: 502 });
+      return Response.json({ ok: false, error: safeError(error, storage) }, { status: 502 });
     }
   }
   const parsed = range.safeParse(await readJson(request).catch(() => null));
   if (!parsed.success)
     return Response.json({ error: "Supply a UTC date range of 1 to 92 days." }, { status: 400 });
-  const run = await runCostExport(store, workspaceId, settings, "manual", parsed.data, objects);
+  const run = await runCostExport(store, workspaceId, storage, "manual", parsed.data);
   return Response.json(run, { status: run.status === "ok" ? 200 : 502 });
 }

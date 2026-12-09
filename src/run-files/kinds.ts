@@ -2,6 +2,15 @@
 export const RUN_FILE_CHUNK_BYTES = 524_288;
 export const RUN_FILE_OBJECT_MAX_BYTES = RUN_FILE_CHUNK_BYTES + 28;
 
+export const S3_OBJECT_PREFIXES = {
+  transcripts: "paws/transcripts",
+  agentSessions: "paws/agent-sessions",
+  evidence: "paws/evidence",
+  closeoutEvidence: "paws/closeout-evidence",
+  skills: "paws/skills",
+  runnerFiles: "paws/runner-files",
+} as const;
+
 export const RUN_FILE_KINDS = {
   transcript: {
     title: "Runner transcript",

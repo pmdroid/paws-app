@@ -151,6 +151,7 @@ type PushFailure = NonNullable<RunnerResult["pushFailure"]>;
 type FailureReason = NonNullable<RunnerResult["failureReason"]>;
 class WorkerOutOfMemory extends Error {}
 class WorkerStalled extends Error {}
+const TRANSCRIPT_TAIL_INTERVAL_MS = 10_000;
 const WORKER_STALL_MS = 10 * 60_000;
 type Active = {
   execution: Execution;
@@ -184,6 +185,7 @@ type Active = {
   grantedAt?: number;
   task?: Promise<void>;
   delivering?: Promise<void>;
+  transcript?: { lastUploadAt: number; tailEnd?: number; tailsDisabled?: boolean };
   deliveryRetry?: { tries: number; at: number };
   lastEventAt?: number;
   preserveUntil?: number;
@@ -284,6 +286,7 @@ export async function openRunnerRuntime(options: {
         | "carriesCredential"
         | "credentialRecipient"
         | "restoreCredentials"
+        | "prepareCredentials"
         | "returnCredentials"
         | "belowMinimum"
         | "filesystems"
@@ -330,6 +333,7 @@ export async function openRunnerRuntime(options: {
       agentUser: options.agentUser,
       skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
+      prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
   const now = options.now ?? Date.now;
   const monotonic = options.monotonic ?? (() => performance.now());
@@ -630,12 +634,18 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
-  function workerFile(id: string, name: "result.json" | "agent-state.txt" | "events.jsonl") {
+  function workerFile(
+    id: string,
+    name: "result.json" | "agent-state.txt" | "events.jsonl" | "closeout-output.json",
+  ) {
     try {
       return readRunnerResultFile(options.results, id, name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
     }
+  }
+  function ingestWorkerJournal(id: string, bytes: Buffer) {
+    return journal.ingest(id, bytes, () => workerFile(id, "closeout-output.json"));
   }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
@@ -883,7 +893,7 @@ export async function openRunnerRuntime(options: {
     let candidateSha: string | undefined;
     if (failureReason === "worker_stalled" && command.type === "run") {
       const raw = workerFile(execution.id, "events.jsonl");
-      if (raw) await journal.ingest(execution.id, raw);
+      if (raw) await ingestWorkerJournal(execution.id, raw);
       const checkpoint = journal
         .pending(execution.id)
         .findLast(
@@ -1161,7 +1171,7 @@ export async function openRunnerRuntime(options: {
           journalCaught(caughtError2, "runner-runtime.fail.readRunnerResultFile", command.itemId);
         }
 
-        await journal.ingest(execution.id, raw);
+        await ingestWorkerJournal(execution.id, raw);
         let { offset, consumed } = journal.transcriptCursor(execution.id);
         while (offset < consumed) {
           const bytes = raw.subarray(
@@ -1715,6 +1725,7 @@ export async function openRunnerRuntime(options: {
         throw new Error("Runner command expired before dispatch");
       journal.phase(entry.execution.id, "running");
       entry.execution.phase = "running";
+      entry.transcript = { lastUploadAt: monotonic() };
     } catch (error) {
       journalCaught(error, "runner-runtime.launch.grant", entry.execution.command.itemId);
       const permanent =
@@ -1772,30 +1783,54 @@ export async function openRunnerRuntime(options: {
       }
       throw error;
     }
-    await journal.ingest(entry.execution.id, raw);
+    await ingestWorkerJournal(entry.execution.id, raw);
     let { offset, consumed } = journal.transcriptCursor(entry.execution.id);
     if (offset > consumed || (final && consumed !== raw.length))
       throw new Error("Runner transcript is incomplete");
     if (entry.execution.command.type === "checks") return;
-    const end = final
-      ? raw.length
-      : Math.floor(consumed / RUNNER_TRANSCRIPT_CHUNK_BYTES) * RUNNER_TRANSCRIPT_CHUNK_BYTES;
-    while (offset < end) {
+    const transcript = (entry.transcript ??= { lastUploadAt: monotonic() });
+    while (offset < consumed) {
       const previous = offset;
-      const bytes = raw.subarray(offset, Math.min(offset + RUNNER_TRANSCRIPT_CHUNK_BYTES, end));
-      await withGrant(entry, (token) =>
-        options.daemon.uploadTranscript(
-          entry.execution.command.runId,
-          {
-            generation: entry.execution.command.generation,
-            executionId: entry.execution.id,
-            offset,
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            data: bytes.toString("base64"),
-          },
-          token,
-        ),
-      );
+      const end = transcript.tailEnd ?? Math.min(offset + RUNNER_TRANSCRIPT_CHUNK_BYTES, consumed);
+      const tail = !final && end - offset < RUNNER_TRANSCRIPT_CHUNK_BYTES;
+      if (tail) {
+        if (
+          transcript.tailsDisabled ||
+          monotonic() - transcript.lastUploadAt < TRANSCRIPT_TAIL_INTERVAL_MS
+        )
+          break;
+        transcript.tailEnd = end;
+      }
+      const bytes = raw.subarray(offset, end);
+      const uploaded = await withGrant(entry, async (token) => {
+        try {
+          return await options.daemon.uploadTranscript(
+            entry.execution.command.runId,
+            {
+              generation: entry.execution.command.generation,
+              executionId: entry.execution.id,
+              offset,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+              data: bytes.toString("base64"),
+            },
+            token,
+          );
+        } catch (error) {
+          if (!tail || !(error instanceof RunnerRequestError) || error.status !== 409) throw error;
+          transcript.tailsDisabled = true;
+          transcript.tailEnd = undefined;
+          journalCaught(
+            error,
+            "runner-runtime.drainTranscript.tailRefused",
+            entry.execution.command.itemId,
+            `Paws refused a live tail for execution ${entry.execution.id}; live tails disabled`,
+          );
+          return null;
+        }
+      });
+      if (!uploaded) break;
+      transcript.tailEnd = undefined;
+      transcript.lastUploadAt = monotonic();
       check(entry);
       offset += bytes.length;
       journal.transcriptUploaded(entry.execution.id, previous, offset);

@@ -27,9 +27,8 @@ const TASK = "PAS-789";
 const PROBE = ".agents/probes/rule.ts";
 
 const POLICY = [
-  'specVersion: "0.1"',
-  "items: []",
-  "rules:",
+  "version: 1",
+  "probes:",
   "  - id: probe-rule",
   "    summary: The probe's rule holds.",
   `    probe: ${PROBE}`,
@@ -55,9 +54,8 @@ afterEach(async () => {
 
 /** `probe-rule` waits for a person when it fails; `fix-rule` runs the same probe and goes to the agent. */
 const APPROVE_POLICY = [
-  'specVersion: "0.1"',
-  "items: []",
-  "rules:",
+  "version: 1",
+  "probes:",
   "  - id: probe-rule",
   "    summary: No removed field or route.",
   `    probe: ${PROBE}`,
@@ -603,7 +601,12 @@ async function candidateRepo(
     }
     await exec("git", ["-C", dir, "add", "."]);
   };
-  await write({ ".agents/closeout.yaml": policy, [PROBE]: probeSource, "src/a.ts": "a\n" });
+  await write({
+    ".agents/closeout.yaml": 'specVersion: "0.1"',
+    ".agents/paws.yaml": policy,
+    [PROBE]: probeSource,
+    "src/a.ts": "a\n",
+  });
   await exec("git", ["-C", dir, "commit", "-qm", "main"]);
   await exec("git", ["-C", dir, "push", "-q", "origin", "HEAD:main"]);
   await exec("git", ["-C", dir, "fetch", "-q", "origin"]);

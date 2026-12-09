@@ -555,11 +555,47 @@ describe("execVm", () => {
     expect((await exe.execVm("ada-paws", "cat greeting")).stdout).toBe("grüße\n");
   });
 
-  test("an error line means the VM never reported an exit", async () => {
-    const { exe } = client(() => ndjson([{ stdout: b64("half") }, { error: "lost VM" }]));
+  test("a JSON refusal reports exe.dev's code and reason", async () => {
+    const { exe } = client(() =>
+      json({ code: "vm_not_ready", error: "VM is still starting" }, 422),
+    );
     const error = await failure(exe.execVm("ada-paws", "true"));
     expectCode(error, "execVm", "unknown");
-    expect(error.message).not.toContain("lost VM");
+    expect(error.status).toBe(422);
+    expect(error.detail).toBe("VM is still starting");
+    expect(error.message).toBe(
+      "exe.dev refused execVm on ada-paws (HTTP 422, vm_not_ready): VM is still starting.",
+    );
+  });
+
+  test("a refusal with an NDJSON content type redacts the bearer and omits an invalid code", async () => {
+    const { exe } = client(
+      () =>
+        new Response(
+          JSON.stringify({ code: "do not show", error: `no such VM\nBearer ${TOKEN}` }),
+          {
+            status: 422,
+            headers: { "content-type": "application/x-ndjson" },
+          },
+        ),
+    );
+    const error = await failure(exe.execVm("ada-paws", "true"));
+    expectCode(error, "execVm", "missing");
+    expect(error.message).toBe(
+      "exe.dev refused execVm on ada-paws (HTTP 422): no such VM Bearer [redacted].",
+    );
+  });
+
+  test("a terminal stream error reports exe.dev's reason without the output", async () => {
+    const { exe } = client(() =>
+      ndjson([{ stdout: b64("half") }, { stderr: b64("warning") }, { error: "connection reset" }]),
+    );
+    const error = await failure(exe.execVm("ada-paws", "true"));
+    expectCode(error, "execVm", "unknown");
+    expect(error.detail).toBe("connection reset");
+    expect(error.message).toBe(
+      "exe.dev execVm on ada-paws ended without an exit status: connection reset.",
+    );
   });
 
   test("a cut-off or malformed stream is invalid_response", async () => {
@@ -583,6 +619,11 @@ describe("execVm", () => {
   test("each unexpected stream says what was wrong and journals only its shape", async () => {
     const secret = b64("SECRET-OUTPUT-0123456789");
     const cases: [Response, RegExp, RegExp][] = [
+      [
+        json({ stdout: secret, error: "PRIVATE-ERROR" }, 422),
+        /line 1 of 1 has 2 keys \(stdout, error\) instead of one/,
+        /status=422 content_type=application\/json lines=1 shape=\[stdout, error\]$/,
+      ],
       [
         ndjson([{ stdout: secret }, { stderr: secret }]),
         /cut off before the exit status, after 2 lines/,
@@ -622,6 +663,7 @@ describe("execVm", () => {
       for (const line of lines) {
         expect(line).not.toContain(secret);
         expect(line).not.toContain("SECRET-OUTPUT");
+        expect(line).not.toContain("PRIVATE-ERROR");
         expect(line).not.toContain("tok_ABCDEFGHIJ");
         expect(line).not.toContain(TOKEN);
       }
@@ -641,12 +683,12 @@ describe("execVm", () => {
     const { exe } = client(
       () =>
         new Response(
-          [{ stderr: b64("nope\n") }, { exit_code: 2 }].map((l) => JSON.stringify(l)).join("\n"),
+          [{ stderr: b64("nope\n") }, { exit_code: 1 }].map((l) => JSON.stringify(l)).join("\n"),
           { status: 422, headers: { "content-type": "application/x-ndjson" } },
         ),
     );
     expect(await exe.execVm("ada-paws", "false")).toEqual({
-      exitCode: 2,
+      exitCode: 1,
       stdout: "",
       stderr: "nope\n",
     });

@@ -2,8 +2,14 @@ import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { IssueListItem } from "../src/dashboard/src/contract";
-import { fullStatusFixture, issueCiFixture, issueList } from "../src/dashboard/test/fixtures";
+import type { IssueListItem, StatusItem, StatusMergeEntry } from "../src/dashboard/src/contract";
+import {
+  fullStatusFixture,
+  issueCiFixture,
+  issueList,
+  mergeQueueOf,
+  overviewOf,
+} from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import { seed } from "../test/pglite-fixtures";
 import {
@@ -19,8 +25,7 @@ import {
 } from "../src/db";
 
 const args = process.argv.slice(2);
-const repositoryRulesOnly = args.includes("--repository-rules");
-const repositoriesOnly = args.includes("--repository-vm");
+const repositoriesOnly = args.includes("--repositories");
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
 const agentUpdatesOnly = args.includes("--agent-updates");
@@ -28,19 +33,9 @@ const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture(
-  repositoriesOnly
-    ? {
-        readRepositoryVm: async (repository) =>
-          repository === "acme/app"
-            ? {
-                resources: { cpus: 16, memory_gb: 32, disk_gb: 80 },
-                packages: ["binutils", "libc6-dev"],
-              }
-            : { packages: [] },
-      }
-    : { agentSettings: args.includes("--failover-context") },
-);
+const f = await startDashboardFixture({
+  agentSettings: repositoriesOnly || args.includes("--failover-context"),
+});
 
 const browser = await chromium.launch({
   headless: true,
@@ -195,84 +190,66 @@ async function verifyAlerts() {
   }
 }
 
-async function verifyRepositoryVm() {
+const PAWS_YAML_LINE =
+  "VM size, Rulecheck mode and description are set in each repository's .agents/paws.yaml.";
+const REMOVED_REPOSITORY_SETTINGS = /\/api\/settings\/repository-(vm|rules|descriptions)(\?|$)/;
+
+async function verifyRepositories() {
   await replaceWorkspaceRepositories(f.db, {
     workspaceId: "workspace",
     actorId: "admin",
-    repositories: [
-      { repository: "acme/app", teamId: "team" },
-      { repository: "acme/docs", teamId: "team" },
-      { repository: "acme/internal", teamId: "other-team" },
-    ],
+    repositories: [{ repository: "acme/app", teamId: "team" }],
     now: Date.now(),
   });
   const path = "/dashboard/workspace/repositories";
   for (const width of [1440, 390]) {
+    const removed: string[] = [];
     const admin = await open(width, f.adminCookie);
+    admin.on("request", (request) => {
+      const url = new URL(request.url());
+      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
+    });
     await admin.goto(`${f.origin}${path}`);
-    const row = admin
-      .getByRole("listitem")
-      .filter({ has: admin.getByRole("heading", { name: "acme/app", exact: true }) });
-    await expect(row.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
-    await expect(row.getByText("Packages: binutils, libc6-dev")).toBeVisible();
-    await expect(row.getByText("Installed in issue VMs only")).toBeVisible();
-    await expect(admin.getByText("No vm.yaml: default 4 vCPU / 8 GB").first()).toBeVisible();
-    await row.getByLabel("VM cap").selectOption("8/16");
-    await row.getByLabel("VM pin").selectOption("4/8");
-    await row.getByRole("button", { name: "Save VM settings" }).click();
-    await expect(row.getByText("VM settings saved.")).toBeVisible();
-    await expect(row.getByRole("button", { name: "Save VM settings" })).toBeFocused();
+    const root = admin.locator("#repositories-settings");
+    await expect(root.getByRole("heading", { name: "GitHub access" })).toBeVisible();
+    await expect(root.getByText(PAWS_YAML_LINE)).toBeVisible();
+    await expect(root.locator("code")).toHaveText(".agents/paws.yaml");
+    await expect(root.locator('[role="alert"]')).toHaveCount(0);
+    await expect(root.getByLabel("Agents may read the repository")).toBeChecked();
+    await root.getByLabel("Use local mirrors").check();
+    await root.getByRole("button", { name: "Save GitHub access" }).click();
+    await expect(root.getByText("Settings saved.")).toBeVisible();
     await admin.reload();
-    await expect(row.getByLabel("VM cap")).toHaveValue("8/16");
-    await expect(row.getByLabel("VM pin")).toHaveValue("4/8");
-    await expect(row.getByText("The VM request exceeds the cap.")).toBeVisible();
+    await expect(root.getByLabel("Use local mirrors")).toBeChecked();
+    await root.getByLabel("Use local mirrors").uncheck();
+    await root.getByRole("button", { name: "Save GitHub access" }).click();
+    await expect(root.getByText("Settings saved.")).toBeVisible();
+    for (const label of ["VM cap", "VM pin"]) await expect(admin.getByLabel(label)).toHaveCount(0);
+    for (const name of ["Save VM settings", "Rules", "Save rule settings", "Add description"])
+      await expect(admin.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await expect(admin.locator(".repository-description")).toHaveCount(0);
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await admin.screenshot({ path: join(out, `repository-vm-${width}.png`), fullPage: true });
+    await admin.screenshot({ path: join(out, `repositories-${width}.png`), fullPage: true });
     const member = await open(width);
+    member.on("request", (request) => {
+      const url = new URL(request.url());
+      if (REMOVED_REPOSITORY_SETTINGS.test(url.pathname)) removed.push(url.pathname);
+    });
     await member.goto(`${f.origin}${path}`);
     await expect(member).toHaveURL(`${f.origin}${path}`);
     if (width > 390)
       await expect(member.getByRole("link", { name: "Repositories", exact: true })).toBeVisible();
-    await expect(member.getByText("Requested 16 vCPU / 32 GB / 80 GB disk")).toBeVisible();
-    await expect(member.getByText("Packages: binutils, libc6-dev")).toBeVisible();
-    await expect(member.getByText("VM cap: 8 vCPU / 16 GB")).toBeVisible();
-    await expect(member.getByText("VM pin: 4 vCPU / 8 GB")).toBeVisible();
-    await expect(member.getByText("The VM request exceeds the cap.")).toBeVisible();
-    await expect(member.getByText("No vm.yaml: default 4 vCPU / 8 GB")).toBeVisible();
-    await expect(member.getByText("acme/internal")).toHaveCount(0);
+    await expect(member.locator("#repositories-settings").getByText(PAWS_YAML_LINE)).toBeVisible();
     await expect(member.locator("#repositories-settings form")).toHaveCount(0);
     expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await member.screenshot({ path: join(out, `repository-vm-member-${width}.png`) });
+    await member.screenshot({ path: join(out, `repositories-member-${width}.png`) });
     await member.context().close();
-    await row.getByLabel("VM cap").selectOption("/");
-    await row.getByLabel("VM pin").selectOption("/");
-    await row.getByRole("button", { name: "Save VM settings" }).click();
-    await expect(row.getByText("VM settings saved.")).toBeVisible();
-    await expect(row.getByText("The VM request exceeds the cap.")).toHaveCount(0);
     await admin.context().close();
+    expect(removed).toEqual([]);
   }
-  const vmUrl = `${f.origin}/api/settings/repository-vm`;
-  expect((await fetch(vmUrl)).status).toBe(401);
-  const headers = { cookie: f.cookie, origin: f.origin, "x-paws-csrf": f.csrfToken };
-  const read = await fetch(vmUrl, { headers });
-  expect(read.status).toBe(200);
-  expect(
-    (await read.json()).repositories.map(({ repository }: { repository: string }) => repository),
-  ).toEqual(["acme/app", "acme/docs"]);
-  expect((await fetch(`${vmUrl}?workspaceId=other`, { headers })).status).toBe(403);
-  for (const method of ["PUT", "DELETE"])
-    expect(
-      (
-        await fetch(vmUrl, {
-          method,
-          headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ repository: "acme/app", maxCpus: 2, maxMemoryGb: 4 }),
-        })
-      ).status,
-    ).toBe(403);
   expect(errors).toEqual([]);
   console.log(
-    `PASS: repository VM save, reload, cap warning and member access. Evidence in ${out}`,
+    `PASS: Settings › Repositories shows GitHub access and the .agents/paws.yaml line, with no VM, Rulecheck or description editors. Evidence in ${out}`,
   );
 }
 
@@ -523,7 +500,7 @@ async function verifyRunnerPackages() {
     idle: true,
   };
   const host = { ...personal, id: "vm-host", name: "Workspace VM host" };
-  const packageApi = "**/api/settings/runner-packages?runner=*";
+  const packageApi = (url: URL) => url.pathname === "/api/settings/runner-packages";
   const detail = (id: string) => `${f.origin}/dashboard/runners/${id}`;
 
   async function mockRunners(page: Page) {
@@ -539,26 +516,17 @@ async function verifyRunnerPackages() {
   for (const width of [1440, 390]) {
     const page = await open(width, f.adminCookie);
     await mockRunners(page);
-    const initial = ["git", "libpq-dev", "unzip"];
-    let packages = initial;
-    const writes: unknown[] = [];
-    const reads: string[] = [];
-    const csrfHeaders: (string | undefined)[] = [];
-    await page.route(packageApi, async (route) => {
+    const packageRequests: Array<{ method: string; runnerId: string | null }> = [];
+    await page.route(packageApi, (route) => {
       const request = route.request();
       const runnerId = new URL(request.url()).searchParams.get("runner");
-      if (request.method() === "PUT") {
-        csrfHeaders.push(request.headers()["x-paws-csrf"]);
-        const body = request.postDataJSON() as { packages: string[] };
-        writes.push(body);
-        packages = body.packages;
-      } else {
-        reads.push(runnerId!);
-      }
-      await route.fulfill({
+      const method = request.method();
+      packageRequests.push({ method, runnerId });
+      if (method !== "GET") return route.fulfill({ status: 405 });
+      return route.fulfill({
         json: {
           runnerId,
-          packages,
+          packages: ["unzip"],
           states: [
             { name: "git", state: "installed", version: "2.43", error: null },
             {
@@ -569,143 +537,66 @@ async function verifyRunnerPackages() {
             },
           ],
           requested: [
-            { name: "jq", repositories: ["acme/app", "acme/tools"] },
             { name: "git", repositories: ["acme/app"] },
+            { name: "libpq-dev", repositories: ["acme/tools"] },
+            { name: "jq", repositories: ["acme/app", "acme/tools"] },
           ],
-          errors: [],
+          errors: [{ repository: "acme/worker", error: "Repository config unavailable" }],
         },
       });
     });
     await page.goto(detail(personal.id));
-    const block = page.getByRole("region", { name: "System packages" });
-    const input = block.getByRole("textbox", { name: "Package name" });
-    const add = block.getByRole("button", { name: "Add package", exact: true });
-    const requested = block.getByRole("button", { name: "Add jq", exact: true });
-    await expect(block.getByText("Installed 2.43", { exact: true })).toBeVisible();
+    const block = page.getByRole("region", { name: "Packages", exact: true });
     await expect(
-      block.getByText("Failed: Package source unavailable", { exact: true }),
+      block.getByText(
+        "Installed from vm.packages in .agents/paws.yaml of the repositories this runner worked on in the last 30 days.",
+      ),
     ).toBeVisible();
-    await expect(block.getByText("Waiting", { exact: true })).toBeVisible();
-    await expect(block.getByRole("heading", { name: "Requested by repositories" })).toBeVisible();
-    await expect(block.getByText("acme/app, acme/tools", { exact: true })).toBeVisible();
-    await expect(block.getByRole("button", { name: "Add git", exact: true })).toHaveCount(0);
-    await expect(
-      block.getByText("Packages stay installed after you remove them from this list."),
-    ).toBeVisible();
+    const rows = block.getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    for (const [name, statusAndRepositories] of [
+      ["git", "Installed 2.43 · acme/app"],
+      ["libpq-dev", "Failed: Package source unavailable · acme/tools"],
+      ["jq", "Waiting · acme/app, acme/tools"],
+    ]) {
+      const row = rows.filter({ has: page.getByText(name, { exact: true }) });
+      await expect(row.getByText(name, { exact: true })).toBeVisible();
+      await expect(row.getByText(statusAndRepositories, { exact: true })).toBeVisible();
+    }
+    await expect(block.getByText("acme/worker · Repository config unavailable")).toBeVisible();
+    await expect(block.locator("form, input")).toHaveCount(0);
+    await expect(block.getByRole("button", { includeHidden: true })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await expect(block).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: join(out, `runner-packages-${width}.png`) });
-
-    await input.fill("Invalid/package");
-    await add.click();
-    expect(await input.evaluate((element) => element.validity.valid)).toBe(false);
-    expect(writes).toEqual([]);
-
-    await input.fill("g++");
-    await input.press("Enter");
-    await expect(block.getByRole("button", { name: "Remove g++", exact: true })).toBeEnabled();
-    await expect(input).toHaveValue("");
-    await requested.click();
-    await expect(requested).toHaveCount(0);
-    await expect(block.getByRole("button", { name: "Remove jq", exact: true })).toBeEnabled();
-    await block.getByRole("button", { name: "Remove git", exact: true }).click();
-    await expect(block.getByRole("button", { name: "Remove git", exact: true })).toHaveCount(0);
-    await expect(block.getByRole("button", { name: "Add git", exact: true })).toBeEnabled();
-    const csrf = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
-    expect(csrf).toBeTruthy();
-    expect(csrfHeaders).toEqual([csrf, csrf, csrf]);
-    expect(writes).toEqual([
-      { packages: [...initial, "g++"] },
-      { packages: [...initial, "g++", "jq"] },
-      { packages: ["libpq-dev", "unzip", "g++", "jq"] },
-    ]);
 
     await page.goto(detail(host.id));
     await expect(page.getByRole("heading", { name: "Execution history" })).toBeVisible();
     await expect(block).toHaveCount(0);
-    expect(reads.length).toBeGreaterThan(0);
-    expect(new Set(reads)).toEqual(new Set([personal.id]));
+    expect(packageRequests.length).toBeGreaterThan(0);
+    for (const request of packageRequests) {
+      expect(request).toEqual({ method: "GET", runnerId: personal.id });
+    }
 
     const member = await open(width);
     await mockRunners(member);
-    const memberReads: string[] = [];
+    const memberRequests: string[] = [];
     await member.route(packageApi, (route) => {
-      memberReads.push(route.request().url());
+      memberRequests.push(route.request().url());
       return route.fulfill({ status: 403, json: { error: "Admin only" } });
     });
     await member.goto(detail(personal.id));
     await expect(member.getByRole("heading", { name: "Execution history" })).toBeVisible();
-    await expect(member.getByRole("region", { name: "System packages" })).toHaveCount(0);
-    expect(memberReads).toEqual([]);
+    await expect(member.getByRole("region", { name: "Packages", exact: true })).toHaveCount(0);
+    expect(memberRequests).toEqual([]);
     await member.context().close();
     await page.context().close();
   }
   expect(errors).toEqual([]);
-  console.log(`Runner system packages verified at 1440px and 390px. Screenshots: ${out}`);
-}
-
-async function verifyRepositoryRules() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [
-      { repository: "acme/app", teamId: "team" },
-      { repository: "acme/docs", teamId: "team" },
-    ],
-    now: Date.now(),
-  });
-  for (const width of [1440, 390]) {
-    const page = await open(width, f.adminCookie);
-    await page.route("**/api/settings/github-access", (route) =>
-      route.fulfill({ json: { agentRead: true, mirrors: false } }),
-    );
-    await page.route("**/api/settings/repository-descriptions", (route) =>
-      route.fulfill({
-        json: {
-          repositories: ["acme/app", "acme/docs"].map((repository) => ({
-            repository,
-            text: null,
-            source: null,
-          })),
-        },
-      }),
-    );
-    await page.route("**/api/settings/repository-vm", (route) =>
-      route.fulfill({ json: { repositories: [], sizes: [] } }),
-    );
-    let mode = "shadow";
-    await page.route("**/api/settings/repository-rules", async (route) => {
-      if (route.request().method() === "PUT") {
-        expect(route.request().postDataJSON()).toEqual({ repository: "acme/app", mode: "enforce" });
-        mode = "enforce";
-      }
-      await route.fulfill({
-        json: {
-          repositories: [
-            { repository: "acme/app", mode, hasRules: true },
-            { repository: "acme/docs", mode: "shadow", hasRules: false },
-          ],
-        },
-      });
-    });
-    await page.goto(`${f.origin}${f.fill("/dashboard/workspace/repositories")}`);
-    await expect(page.locator('#repositories-settings [role="alert"]')).toHaveCount(0);
-    const app = page.locator(".repository-description").filter({ hasText: "acme/app" });
-    await app.getByRole("button", { name: "Rules", exact: true }).click();
-    await expect(app.getByRole("radio", { name: "Monitor" })).toBeChecked();
-    await app.getByRole("radio", { name: "Fail" }).check();
-    await app.getByRole("button", { name: "Save rule settings" }).click();
-    await expect(app.getByRole("status")).toHaveText("Rule settings saved.");
-    await expect(app.getByRole("radio", { name: "Fail" })).toBeChecked();
-    await page.screenshot({ path: join(out, `repository-rules-${width}.png`) });
-    const docs = page.locator(".repository-description").filter({ hasText: "acme/docs" });
-    await docs.getByRole("button", { name: "Rules", exact: true }).click();
-    await expect(docs.getByText("No rules on main yet.")).toBeVisible();
-    await expect(docs.getByRole("radio", { name: "Fail" })).toBeDisabled();
-    await page.context().close();
-  }
-  expect(errors).toEqual([]);
-  console.log(`Repository Rules verified at 1440px and 390px. Screenshots in ${out}`);
+  console.log(
+    `Read-only runner packages and GET-only requests verified at 1440px and 390px. Screenshots: ${out}`,
+  );
 }
 
 try {
@@ -722,11 +613,11 @@ try {
   else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
-  } else if (args.includes("--failover-context")) await verifyFailoverContext();
+  } else if (args.includes("--merge-ci")) await verifyMergeCi();
+  else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (args.includes("--runner-packages")) await verifyRunnerPackages();
-  else if (repositoryRulesOnly) await verifyRepositoryRules();
-  else if (repositoriesOnly) await verifyRepositoryVm();
+  else if (repositoriesOnly) await verifyRepositories();
   else {
     await prepareDashboard();
     await verifyAlerts();
@@ -742,6 +633,94 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyMergeCi() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  const full = fullStatusFixture();
+  full.generatedAt = "2026-12-08T07:22:00Z";
+  full.mergeHistory = [];
+  full.questions = [];
+  full.verdicts = [];
+  const issue = (id: string, title: string, state: StatusItem["state"]): StatusItem => ({
+    ...full.items[0]!,
+    id: `PAS-${id}`,
+    title,
+    state,
+    blockers: [],
+    owner: "Pascal",
+    project: { id: "paws", name: "Paws fixes" },
+    pr: null,
+    runId: null,
+  });
+  const fixtures = [
+    ["3492", "Release a queued item whose run stayed active with no work", "ci", 3244, 4, 9],
+    ["3488", "Show runner setup progress on the item page", "ci", 3246, 1, 2],
+    ["3491", "Skip Rulecheck when head equals base", "merging", 3243, 7, 1],
+    ["3493", "Point cost exports to shared storage settings", "queued", 3245, 7, 1],
+  ] as const;
+  full.items = [
+    ...fixtures.map(([id, title, mergePhase, number]) => ({
+      ...issue(id, title, "merge_queue"),
+      mergePhase,
+      pr: { number, url: `https://github.com/acme/app/pull/${number}` },
+    })),
+    issue("3494", "Add the Waiting for CI step to the merge lane", "verifying"),
+    issue("3495", "Show Waiting for CI on the item page", "running"),
+    issue("3496", "Group the merge queue page by phase", "running"),
+    issue("3474", "Read repository settings from paws.yaml", "awaiting_input"),
+    issue("3497", "Mention the CI step in the Linear plan", "queued"),
+  ];
+  full.mergeQueue = fixtures.map(([id, , phase, , passed, minutes]): StatusMergeEntry => {
+    const at = new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
+    return {
+      itemId: `PAS-${id}`,
+      repository: "acme/app",
+      acceptedAt: at,
+      enqueuedAt: at,
+      position: phase === "ci" ? null : phase === "merging" ? 1 : 2,
+      waitingFor: phase === "ci" ? "ci" : "ahead",
+      detail: null,
+      settings: { order: "queue", mainMoved: "ci", rule: null },
+      steps: phase === "merging" ? [{ name: "GitHub CI", state: "done", detail: null }] : [],
+      ...(phase === "ci"
+        ? { ciWait: { head: null, startedAt: at, checks: [], passed, total: 7 } }
+        : {}),
+    };
+  });
+
+  for (const width of [1440, 390]) {
+    const page = await open(width);
+    await page.route(/\/api\/issues$/, (route) => route.fulfill({ json: issueList(full) }));
+    await page.route(/\/api\/merge-queue$/, (route) => route.fulfill({ json: mergeQueueOf(full) }));
+    await page.goto(f.origin + f.fill("/dashboard/merge-queue"));
+    await expect(page.locator("[data-merge-counts]")).toHaveText(
+      "2 waiting for CI · 1 ready · 1 merging",
+    );
+    await expect(page.locator(".merge-ci-progress")).toHaveText(["4 of 7", "1 of 7"]);
+    await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
+      "4 of 7 checks · 9 min",
+      "1 of 7 checks · 2 min",
+    ]);
+    await page.screenshot({ path: join(out, `issues-ci-${width}x900.png`) });
+    await page.getByRole("button", { name: /Waiting for CI/ }).click();
+    await expect(page.locator(".issue-row:visible")).toHaveCount(2);
+    await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
+    await page.goto(f.origin + f.fill("/dashboard"));
+    await expect(page.locator(".overview-tally")).toContainText(
+      "2 waiting for CI · 2 waiting to merge",
+    );
+    await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyCosts() {
@@ -964,15 +943,10 @@ async function verifyCostsSettings() {
     const prices = "/api/settings/runner-prices";
     const s3 = "/api/settings/cost-export";
     const runner = { runnerId: "r1", name: "Build runner", monthlyUsd: 99 };
-    const settings = {
-      endpoint: "https://s3.example.test",
-      region: "us-east-1",
-      bucket: "paws-exports",
-      prefix: "paws/costs",
-      accessKeyId: "paws-export",
-      enabled: true,
-      hasSecretAccessKey: true,
-    };
+    let storageKind: "local" | "s3" = "s3";
+    await page.route("**/api/settings/storage", (route) =>
+      route.fulfill({ json: { kind: storageKind } }),
+    );
     let csrfToken: string | null = null;
     const expectWrite = (route: Route, method: string) => {
       expect(route.request().method()).toBe(method);
@@ -986,12 +960,10 @@ async function verifyCostsSettings() {
       expect(expectWrite(route, "PUT")).toEqual(saved);
       return route.fulfill({ json: saved });
     });
-    let replacement: object = {};
     await page.route(`**${s3}`, (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: settings });
-      const { hasSecretAccessKey, ...publicFields } = settings;
-      expect(expectWrite(route, "PUT")).toEqual({ ...publicFields, ...replacement });
-      return route.fulfill({ json: { ...publicFields, hasSecretAccessKey } });
+      if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true } });
+      expect(expectWrite(route, "PUT")).toEqual({ enabled: false });
+      return route.fulfill({ json: { enabled: false } });
     });
     const from = "2026-10-01";
     const to = "2026-10-14";
@@ -1043,15 +1015,16 @@ async function verifyCostsSettings() {
     await expect(savePrice).toBeEnabled();
 
     const save = page.getByRole("button", { name: "Save export settings" });
-    await expect(page.getByText("Set", { exact: true })).toBeVisible();
-    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    const form = page.getByRole("form", { name: "Daily export settings" });
+    await expect(form.locator("input")).toHaveCount(1);
+    const toggle = form.getByRole("switch", { name: "Enabled" });
+    const storageLink = form.getByRole("link", { name: "Settings › Storage" });
+    await expect(storageLink.locator("..")).toHaveText(
+      "Exports go to paws/costs/ in the storage bucket set in Settings › Storage.",
+    );
+    await toggle.uncheck();
     await save.click();
     await expect(page.getByText("Export settings saved.")).toBeVisible();
-    await page.getByRole("button", { name: "Replace", exact: true }).click();
-    replacement = { secretAccessKey: "fake-replacement" };
-    await page.getByLabel("Secret access key", { exact: true }).fill("fake-replacement");
-    await save.click();
-    await expect(page.getByText("Set", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Check connection" }).click();
     await expect(page.getByRole("alert")).toHaveText("S3 denied the connection check.");
 
@@ -1067,7 +1040,18 @@ async function verifyCostsSettings() {
     await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
     await page.getByRole("tab", { name: "Settings" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await page.screenshot({ path: join(out, `costs-settings-${width}.png`), fullPage: true });
+    await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
+    storageKind = "local";
+    await page.unroute(`**${s3}/check`);
+    await page.goto(`${f.origin}/dashboard/costs`);
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await expect(toggle).toBeDisabled();
+    await expect(form.getByRole("alert")).toHaveText(
+      "Cost export needs S3 storage: set PAWS_S3_* or Settings › Storage.",
+    );
+    await page.screenshot({ path: join(out, `costs-settings-local-${width}.png`) });
+    await storageLink.click();
+    await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
     await page.context().close();
   }
   expect(errors).toEqual([]);
@@ -1192,6 +1176,7 @@ async function verifyIssuesList() {
   snapshot.issues = [
     {
       id: "PAS-103",
+      ownerId: "admin",
       title: "Signed URL delivery",
       state: "awaiting_input",
       project: audit,
@@ -1200,6 +1185,7 @@ async function verifyIssuesList() {
     },
     {
       id: "PAS-100",
+      ownerId: "member",
       title: "Retention policy enforcement job",
       state: "needs_human",
       project: audit,
@@ -1325,12 +1311,13 @@ async function verifyIssuesList() {
     const tabs = page.locator("[data-issue-filter]");
     await expect(groups).toHaveText([
       "Needs you5",
-      "In flight3",
+      "In flight2",
+      "Closeout1",
       "Merge queue2",
       "Queued3",
       "Done6",
     ]);
-    await expect(tabs).toHaveText(["All19", "Active5", "Needs you5", "Done6"]);
+    await expect(tabs).toHaveText(["All19", "Active5", "Waiting for CI0", "Needs you5", "Done6"]);
     await expect(rows).toHaveCount(17);
     await expect(rows.first()).toHaveCSS("height", "32px");
     await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
@@ -1398,8 +1385,40 @@ async function verifyIssuesList() {
     await page.keyboard.press("g");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/\/merge-queue$/);
+
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    const everyone = page.getByRole("button", { name: "Everyone", exact: true });
+    const mine = page.getByRole("button", { name: "Mine", exact: true });
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveCSS("height", "28px");
+    await mine.click();
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
+    await expect(groups.first()).toHaveText("Needs you1");
+    await expect(tabs.nth(2)).toHaveText("Needs you1");
+    await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveCount(17);
+    await field.fill("retention");
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
+    await field.fill("");
+    await everyone.click();
+    await expect(page).toHaveURL(/\/issues$/);
+
+    const member = await open(width);
+    await member.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
+    await member.goto(f.origin + f.fill("/dashboard/issues?owner=mine"));
+    await expect(member.locator(".issue-row:visible")).toHaveCount(1);
+    await expect(member.locator(".issue-row:visible")).toHaveAttribute("data-issue-id", "PAS-100");
+    await member.context().close();
     await page.context().close();
   }
+  expect(errors).toEqual([]);
 }
 
 async function captureDesignScreens() {
@@ -1522,7 +1541,7 @@ async function verifyDashboard() {
     ];
     const pages: Array<[string, string, string, string[]]> = [
       ["overview", "/", "Overview", ["/api/overview"]],
-      ["issues", "/dashboard/issues", "Issues", ["/api/issues"]],
+      ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
       ["question", "/dashboard/questions/q-PAS-1", "Questions", ["/api/questions/q-PAS-1"]],
@@ -1603,35 +1622,16 @@ async function verifyDashboard() {
     await admin.route("**/api/runners", (route) =>
       route.fulfill({ json: { runners: [], serverVersion: null, workspaceReady: true } }),
     );
-    let vmSizes: Record<string, unknown> = { "exe-dev": {}, boat: {}, instabox: {} };
+    let offProviders: string[] = [];
     await admin.route("**/api/settings/vm-sizes", async (route) => {
-      const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
-      if (body?.sizes?.["exe-dev"]?.cpu < 1) {
-        await route.fulfill({ status: 400, json: { error: "cpu must be a positive integer" } });
-        return;
-      }
-      if (body) vmSizes = { ...vmSizes, ...body.sizes };
-      const size = (key: string) => vmSizes[key];
-      const pairs = [
-        [2, 4],
-        [4, 8],
-        [8, 16],
-      ];
-      await route.fulfill({
-        json: {
-          offProviders: [],
-          providers: {
-            "exe-dev": { size: size("exe-dev") },
-            boat: { size: size("boat"), allowed: pairs },
-            instabox: { size: size("instabox"), allowed: pairs.slice(0, 2) },
-          },
-        },
-      });
+      if (route.request().method() === "PUT")
+        offProviders = route.request().postDataJSON().offProviders;
+      await route.fulfill({ json: { provider: "boat", offProviders } });
     });
     await visit(admin, width, "runners-editable", "/dashboard/runners", "Runners");
     await expect(admin.locator("[data-vm-size]")).toHaveCount(0);
     const vmRunner = "01JRRNNER0000000000000000A";
-    let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterDays: 7 };
+    let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
     let vmGrant: Record<string, unknown> | null = null;
     let vmHost = {
       runnerId: vmRunner,
@@ -1674,20 +1674,25 @@ async function verifyDashboard() {
     });
     await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
+    await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
     await admin.locator("#issue-vm-limits-edit > summary").click();
+    await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
+      "max",
+      "1440",
+    );
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
-      ["deleteAfterDays", "14"],
+      ["deleteAfterHours", "14"],
     ])
       await admin.locator(`#issue-vm-${key}`).fill(value);
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Limits saved.");
-    expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterDays: 14 });
+    expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
     await admin.locator("#issue-vm-grant-add > summary").click();
     await admin.locator("#issue-vm-grant-limit").fill("5");
     await admin
@@ -1701,28 +1706,17 @@ async function verifyDashboard() {
     await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toHaveText(
       "3 slots, limited by vCPUs",
     );
-    for (const key of ["boat", "instabox", "exe-dev"])
-      await admin.locator(`#vm-size-edit-${key} > summary`).click();
-    await admin.locator("#vm-size-boat").selectOption("4/8");
-    await admin.getByRole("button", { name: "Save boat size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("boat size saved.");
-    await admin.locator("#vm-size-instabox").selectOption("2/4");
-    await admin.getByRole("button", { name: "Save InstaBox size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("InstaBox size saved.");
-    await admin.locator("#vm-size-cpu").fill("6");
-    await admin.locator("#vm-size-memoryGb").fill("12");
-    await admin.getByRole("button", { name: "Save exe.dev size", exact: true }).click();
-    await expect(admin.locator("#content")).toContainText("exe.dev size saved.");
-    expect(vmSizes).toEqual({
-      "exe-dev": { cpu: 6, memoryGb: 12 },
-      boat: { cpu: 4, memoryGb: 8 },
-      instabox: { cpu: 2, memoryGb: 4 },
-    });
-    await expect(admin.locator("#vm-size-boat")).toHaveValue("4/8");
+    const cloudProviders = admin.locator("#vm-sizes");
+    await expect(cloudProviders.locator("[data-vm-size], select")).toHaveCount(0);
+    await expect(cloudProviders).not.toContainText("This size applies");
+    const boat = cloudProviders.getByRole("switch", { name: "Make new VMs on boat" });
+    await boat.uncheck();
+    await expect(cloudProviders).toContainText("boat is off for new VMs.");
+    expect(offProviders).toEqual(["boat"]);
+    await boat.check();
+    await expect(cloudProviders).toContainText("boat is on for new VMs.");
+    expect(offProviders).toEqual([]);
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
-    await admin.locator("#vm-size-cpu").fill("-1");
-    await admin.getByRole("button", { name: "Save exe.dev size", exact: true }).click();
-    await expect(admin.getByRole("alert")).toHaveText("cpu must be a positive integer");
     await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
     await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
     await expect(admin.locator("#vm-sizes")).toBeInViewport();
@@ -2729,25 +2723,6 @@ async function verifyDashboard() {
           saved = { ...route.request().postDataJSON(), restartRequired: true };
         await route.fulfill({ json: saved });
       });
-      await viewer.route("**/api/settings/repository-vm", (route) =>
-        route.fulfill({ json: { repositories: [], sizes: [] } }),
-      );
-      await viewer.route("**/api/settings/repository-descriptions", async (route) => {
-        const body = route.request().postDataJSON();
-        const text = route.request().method() === "PUT" ? body.text : null;
-        await route.fulfill({
-          json: {
-            repositories: [
-              {
-                repository: "pmdroid/paws-app",
-                text: text ?? "Paws service, dashboard and runner for delegated Linear work.",
-                source: text ? "admin" : "paws",
-              },
-              { repository: "pmdroid/docs", text: null, source: null },
-            ],
-          },
-        });
-      });
     }
     await visit(
       admin,
@@ -2762,12 +2737,8 @@ async function verifyDashboard() {
     await expect(
       admin.getByText("Restart Paws for Closeout policy reads to use the new mirrors setting."),
     ).toBeVisible();
-    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(1);
-    await expect(admin.locator("#description-0")).toHaveCount(0);
-    await admin.locator('[data-description-edit="0"]').click();
-    await admin.locator("#description-0").fill("Paws runs delegated Linear issues.");
-    await admin.getByRole("button", { name: "Save description" }).first().click();
-    await expect(admin.getByText("Written by an admin")).toBeVisible();
+    await expect(admin.getByText(PAWS_YAML_LINE)).toBeVisible();
+    await expect(admin.getByRole("button", { name: "Add description" })).toHaveCount(0);
     await admin.screenshot({
       path: join(out, `settings-repositories-${width}.png`),
       fullPage: true,
@@ -2780,6 +2751,7 @@ async function verifyDashboard() {
       "Repositories",
     );
     await expect(page.locator("#repositories-settings form")).toHaveCount(0);
+    await expect(page.getByText(PAWS_YAML_LINE)).toBeVisible();
     const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345";
     await admin.route("**/api/settings/closeout-summary", (route) =>
       route.fulfill({
@@ -2832,7 +2804,7 @@ async function verifyDashboard() {
     );
     await expect(admin.locator("[data-closeout-repo], [data-closeout-error]")).toHaveCount(3);
     await expect(admin.locator("[data-reviews-skipped]")).toBeVisible();
-    await expect(admin.getByText("Closeout reruns everything until it's fixed.")).toBeVisible();
+    await expect(admin.getByText("Paws applies the policy once it has read it.")).toBeVisible();
     expect(
       closeoutSeen.filter((r) => r.path.startsWith("/api/settings")).map((r) => r.path),
     ).toEqual(["/api/settings/closeout-summary"]);

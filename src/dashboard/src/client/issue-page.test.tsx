@@ -7,9 +7,16 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseIssueDetailResponse, statusIntegrity, type IssueDetailResponse } from "../contract";
+import {
+  parseIssueDetailResponse,
+  statusIntegrity,
+  type IssueDetailResponse,
+  type StatusCiCheck,
+  type StatusIssueVm,
+} from "../contract";
 import { plainTask, render, timelineGroups } from "./render";
 import { themedMarkup } from "./theme";
 
@@ -62,6 +69,118 @@ function page(snapshot: FullStatus, id = "ENG-101"): string {
 }
 
 describe("issue page", () => {
+  const ciCheck: StatusCiCheck = {
+    name: "lint",
+    state: "passed",
+    startedAt: null,
+    completedAt: null,
+    url: null,
+    logTail: null,
+    logSource: null,
+  };
+
+  test("Waiting for CI displays the status glyph and the structured checks in API order", () => {
+    const snapshot = fullStatusFixture();
+    snapshot.generatedAt = "2026-10-09T21:14:00Z";
+    snapshot.items.find((item) => item.id === "ENG-101")!.mergePhase = "ci";
+    snapshot.mergeQueue[0]!.ciWait = {
+      head: "d7aed5e0000",
+      startedAt: "2026-10-09T21:05:00Z",
+      passed: 1,
+      total: 3,
+      checks: [
+        { ...ciCheck, required: true },
+        {
+          ...ciCheck,
+          name: "tests",
+          state: "running",
+          required: true,
+          startedAt: "2026-10-09T21:08:00Z",
+        },
+        {
+          ...ciCheck,
+          name: "knip",
+          state: "running",
+          required: false,
+          url: "https://github.com/acme/app/runs/1",
+        },
+        { ...ciCheck, name: "preview", state: "skipped", required: false },
+        { ...ciCheck, name: "typecheck", state: "failed", required: true },
+      ],
+    };
+    const html = page(snapshot);
+    const doc = new Window().document;
+    doc.body.innerHTML = html;
+    const badge = doc.querySelector(".issue-heading .issue-ci-status");
+    expect(badge?.textContent).toBe("Waiting for CI");
+    expect(badge?.querySelector('[data-issue-glyph="verifying"]')).not.toBeNull();
+    const panel = doc.querySelector(".github-ci")!;
+    expect(panel.querySelector("h2")?.textContent).toBe("GitHub CI on d7aed5e");
+    expect(panel.textContent).toContain("Started 21:05 UTC");
+    expect(
+      [...panel.querySelectorAll(".github-ci-row")].map((row) =>
+        [...row.children].slice(1).map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ["lint", "required", "Passed", ""],
+      ["tests", "required", "Running · 6 min", ""],
+      ["knip", "optional", "Queued", "Details"],
+      ["preview", "optional", "Skipped", ""],
+      ["typecheck", "required", "Failed", ""],
+    ]);
+    expect(panel.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/app/runs/1",
+    );
+    expect(html.indexOf('id="github-ci-heading"')).toBeLessThan(
+      html.indexOf('id="issue-closeout"'),
+    );
+  });
+
+  test("a CI fix shows the failed check and its escaped log with passing checks folded", () => {
+    const snapshot = fullStatusFixture();
+    const item = snapshot.items.find((entry) => entry.id === "ENG-101")!;
+    item.state = "running";
+    item.timeline = [
+      {
+        kind: "restart",
+        event: "restart",
+        from: "merge_queue",
+        to: "queued",
+        reason: "ci",
+        actor: null,
+        at: snapshot.generatedAt,
+      },
+    ];
+    snapshot.ciRounds = [
+      {
+        itemId: item.id,
+        runId: null,
+        round: 1,
+        head: "8c41f02",
+        next: "agent",
+        fix: 1,
+        fixLimit: 3,
+        recordedAt: snapshot.generatedAt,
+        checks: [
+          ciCheck,
+          { ...ciCheck, name: "tests", state: "failed", logTail: "Expected <ready>" },
+        ],
+      },
+    ];
+    const doc = new Window().document;
+    doc.body.innerHTML = page(snapshot);
+    expect(doc.querySelector('[data-ci-step="failed"]')?.textContent).toContain(
+      "1 required check failed",
+    );
+    expect(doc.querySelector('[aria-current="step"]')?.textContent).toContain("Working");
+    const panel = doc.querySelector(".github-ci");
+    expect(panel?.textContent).toContain("Log excerpt sent to the agent");
+    expect(panel?.querySelector("pre")?.innerHTML).toBe("Expected &lt;ready&gt;");
+    expect(panel?.querySelector("summary")?.textContent).toContain("1 other check passed");
+    expect(panel?.querySelector("summary")?.textContent).toContain("Show all");
+    expect(panel?.querySelector("details")?.hasAttribute("open")).toBe(false);
+  });
+
   function ciPage(ciRuns: IssueDetailResponse["ciRuns"], verdict = issueCiFixture().verdict) {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
     return render({
@@ -131,11 +250,12 @@ describe("issue page", () => {
     expect(html.match(/<article /g)).toHaveLength(1);
   });
 
-  test("the Runner property shows the issue VM's provider and state", () => {
+  function runnerProperty(issueVm: StatusIssueVm) {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
     const parsed = parseIssueDetailResponse({
       ...data.issue,
-      issueVm: { provider: "exe-dev", state: "awake" },
+      generatedAt: "2026-12-07T01:00:00Z",
+      issueVm,
     });
     if (!parsed.ok) throw new Error(parsed.error);
     const html = render({
@@ -145,9 +265,58 @@ describe("issue page", () => {
       engineUrl: null,
       issue: parsed.response,
     }).content;
-    expect(html.slice(html.indexOf('<aside class="issue-rail '))).toContain(
-      "Issue VM (exe.dev) · Running",
+    const root = new Window().document.createElement("main");
+    root.innerHTML = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
+    const runner = [...root.querySelectorAll(".issue-rail dt")].find(
+      (term) => term.textContent === "Runner",
     );
+    return runner!.nextElementSibling!;
+  }
+
+  test.each([
+    ["waiting", "Waiting", "queued"],
+    ["requested", "Requested", "running"],
+    ["creating", "Creating", "running"],
+    ["installing", "Installing runner", "running"],
+    ["connecting", "Connecting", "running"],
+    ["ready", "Ready", "running"],
+    ["waking", "Waking", "running"],
+    ["sleeping", "Going to sleep", "running"],
+    ["asleep", "Asleep", "stopped"],
+    ["failed", "Failed", "human"],
+    ["removing", "Removing", "verifying"],
+  ] as const)("the Runner property shows the %s phase, tone and age", (phase, label, tone) => {
+    const runner = runnerProperty({
+      provider: phase === "waiting" ? "unknown" : "exe-dev",
+      state: "creating",
+      phase,
+      since: "2026-12-07T00:58:40Z",
+      detail: null,
+    });
+    const name = phase === "waiting" ? "Issue VM" : "Issue VM (exe.dev)";
+    expect(runner.textContent?.trim()).toBe(`${name} · ${label} · 1m 20s`);
+    expect(runner.querySelector(`.ds-glyph-${tone}`)).not.toBeNull();
+    expect(runner.querySelector("p")).toBeNull();
+  });
+
+  test.each([
+    ["waiting", "Waiting for a free slot on a VM host"],
+    ["failed", "Installation failed: <script>alert(1)</script>"],
+  ] as const)("the Runner property shows %s detail on a second line as text", (phase, detail) => {
+    const runner = runnerProperty({
+      provider: "host",
+      state: "creating",
+      phase,
+      since: "2026-12-07T00:58:40Z",
+      detail,
+    });
+    expect(runner.querySelector("p.muted")?.textContent).toBe(detail);
+    expect(runner.querySelector("script")).toBeNull();
+  });
+
+  test("the Runner property keeps the state-only display for an older response", () => {
+    const runner = runnerProperty({ provider: "exe-dev", state: "awake" });
+    expect(runner.innerHTML).toBe("Issue VM (exe.dev) · Running");
   });
 
   test("History lists the events that matter and folds every event behind one disclosure", () => {
@@ -463,7 +632,16 @@ describe("issue page", () => {
       followUps: IssueDetailResponse["followUps"] = [],
       issue: Partial<IssueDetailResponse["issue"]> = {},
     ) => {
-      const detail = issueResource(fullStatusFixture(), id);
+      const snapshot = fullStatusFixture();
+      snapshot.mergeQueue[0]!.ciWait = {
+        head: null,
+        startedAt: null,
+        checks: [],
+        passed: 4,
+        total: 6,
+      };
+      snapshot.mergeQueue[0]!.detail = "CI 1 of 3 checks done.";
+      const detail = issueResource(snapshot, id);
       return render({
         route: { view: "issues", id },
         phase: "ready",

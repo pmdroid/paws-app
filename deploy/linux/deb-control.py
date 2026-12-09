@@ -17,6 +17,7 @@ spec.loader.exec_module(installer)
 UNITS = ("paws-runner.service",)
 RETIRED = ("paws-runner-broker.socket", "paws-runner-broker.service")
 RESTART = installer.STATE / "debian-services.json"
+SYSTEMD_RUNTIME = pathlib.Path("/run/systemd/system")
 EXPORTER = "prometheus-node-exporter.service"
 EXPORTER_ARGS = 'ARGS="--web.listen-address=127.0.0.1:9100"'
 EXPORTER_LINE = re.compile(r"\s*ARGS\s*=(.*)")
@@ -140,7 +141,28 @@ def configure_user_namespaces(root=pathlib.Path("/"), command=None):
         print(f"Warning: Could not enable unprivileged user namespaces: {error}. Add '{setting}' to {config} and run sysctl --load {config} on the host.", file=sys.stderr)
 
 
+def configure_image():
+    if SYSTEMD_RUNTIME.exists() or installer.RUNNER_CONFIG.exists():
+        raise ValueError("Image installation requires a fresh root filesystem without a running systemd")
+    arguments = SimpleNamespace(manifest=str(ROOT / "manifest.json"), artifact=str(ROOT / "artifact.tar"))
+    with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
+        manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
+        _, agents = installer.install(manifest, artifact, fingerprint, offline=True, prepare=lambda: installer.prepare_agents(artifact))
+        installer.finish_agents(agents)
+    installer.release.command(["/usr/bin/systemctl", "--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path"])
+    installer.write_atomic(installer.STATE / "image-installed", b"", 0o600)
+
+
+def prepare_vm():
+    configure_user_namespaces()
+    installer.configure_docker_access("grant")
+    installer.configure_agent_linger()
+
+
 def configure():
+    if os.environ.get("PAWS_RUNNER_BUILD_IMAGE") == "1":
+        configure_image()
+        return
     docker = installer.docker_access_choice()
     applying = installer.applying_configure()
     try:
@@ -302,13 +324,15 @@ esac
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("admit", "configure", "stop", "restore"))
+    parser.add_argument("operation", choices=("admit", "configure", "stop", "restore", "prepare-vm"))
     parser.add_argument("--next-version")
     arguments = parser.parse_args()
     if arguments.operation == "admit":
         admit()
     elif arguments.operation == "configure":
         configure()
+    elif arguments.operation == "prepare-vm":
+        prepare_vm()
     elif arguments.operation == "restore":
         restore()
     else:

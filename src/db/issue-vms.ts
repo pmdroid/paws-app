@@ -13,12 +13,14 @@ import {
   lte,
   max,
   ne,
+  notExists,
   notInArray,
   or,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
-import { type Q } from "./db";
+import { type Q, type Steps } from "./db";
+import { auditWorkspaceAccessSteps } from "./workspace";
 
 export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
@@ -35,6 +37,8 @@ export const ISSUE_VM_STATES = [
 export type IssueVmState = (typeof ISSUE_VM_STATES)[number];
 
 const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
+export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
+const REUSED_ACTION = "issue_vm_reused";
 
 export type { IssueVmSpec } from "./schema-pg/issue-vms";
 
@@ -56,6 +60,7 @@ export type IssueVm = {
   generation: number;
   failure: string | null;
   spec?: IssueVmSpec | null;
+  provisionedSize?: { vcpus: number; memoryGb: number; diskGb: number } | null;
 };
 
 export type IssueVmOperation = "create" | "wake" | "sleep";
@@ -110,6 +115,7 @@ export function* listIssueVmsSteps(
         memberName: member.name,
         hostRunnerName: host.name,
         runnerName: runner.name,
+        runnerId: runner.id,
       })
       .from(vm)
       .innerJoin(item, eq(item.id, vm.itemId))
@@ -160,17 +166,124 @@ export function* lockIssueVmSteps(q: Q, id: string) {
   return (row ?? null) as IssueVm | null;
 }
 
-export function* latestItemIssueVmSteps(q: Q, itemId: string) {
+export type IssueVmPhaseRow = IssueVm & {
+  providerVmId: string | null;
+  packagesAt: number | null;
+  tokenMintedAt: number | null;
+};
+
+export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhaseRow | null> {
   const { issueVm: v } = q.t;
   const row = yield* q.one(
     q.orm
       .select()
       .from(v)
       .where(eq(v.itemId, itemId))
-      .orderBy(desc(v.createdAt), desc(v.id))
+      .orderBy(desc(notInArray(v.state, ENDED_STATES)!), desc(v.createdAt), desc(v.id))
       .limit(1),
   );
-  return (row ?? null) as IssueVm | null;
+  return (row ?? null) as IssueVmPhaseRow | null;
+}
+
+export function hasLiveIssueVm(latest: IssueVm | null): boolean {
+  return (
+    latest !== null &&
+    latest.state !== "deleted" &&
+    !(latest.state === "failed" && latest.deletedAt !== null)
+  );
+}
+
+export function* reusableIssueVmSteps(
+  q: Q,
+  input: NewIssueVm & { spec: IssueVmSpec; asleepAfter: number; claim: boolean },
+) {
+  const { issueVm: v, workItem: i, runner: r } = q.t;
+  const query = q.orm
+    .select({ id: v.id, itemId: v.itemId, generation: v.generation })
+    .from(v)
+    .innerJoin(i, eq(i.id, v.itemId))
+    .innerJoin(r, eq(r.id, v.runnerId))
+    .where(
+      and(
+        eq(v.workspaceId, input.workspaceId),
+        eq(v.memberUserId, input.memberUserId),
+        eq(v.provider, input.provider),
+        eq(v.spec, input.spec),
+        eq(v.state, "asleep"),
+        eq(v.want, "asleep"),
+        gt(v.stateAt, input.asleepAfter),
+        isNull(v.operation),
+        isNull(v.deletedAt),
+        isNull(r.revokedAt),
+        ne(r.status, "revoked"),
+        ne(v.itemId, input.itemId),
+        notInArray(i.state, ISSUE_VM_KEEP_ITEM_STATES),
+      ),
+    )
+    .orderBy(desc(inArray(i.state, TERMINAL_WORK_ITEM_STATES)!), desc(v.stateAt), v.id)
+    .limit(1);
+  return yield* q.one(
+    input.claim ? query.for("update", { of: [v, i, r], skipLocked: true }) : query,
+  );
+}
+
+export function* reuseIssueVmSteps(
+  q: Q,
+  input: NewIssueVm,
+  candidate: { id: string; itemId: string; generation: number },
+) {
+  const { issueVm: v } = q.t;
+  const live = alias(v, "destination_vm");
+  const row = yield* q.one(
+    q.orm
+      .update(v)
+      .set({
+        itemId: input.itemId,
+        want: "awake",
+        stateAt: input.now,
+        generation: candidate.generation + 1,
+      })
+      .where(
+        and(
+          eq(v.id, candidate.id),
+          eq(v.generation, candidate.generation),
+          notExists(
+            q.orm
+              .select({ id: live.id })
+              .from(live)
+              .where(and(eq(live.itemId, input.itemId), notInArray(live.state, ENDED_STATES))),
+          ),
+        ),
+      )
+      .returning({ id: v.id }),
+  );
+  if (!row) return false;
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId: input.workspaceId,
+    userId: input.memberUserId,
+    action: REUSED_ACTION,
+    subject: `${row.id}:${input.itemId}`,
+    now: input.now,
+  });
+  return true;
+}
+
+export function* issueVmWasReusedSteps(q: Q, vm: IssueVm) {
+  const { workspaceAccessAudit: audit } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: audit.id })
+      .from(audit)
+      .where(
+        and(
+          eq(audit.workspaceId, vm.workspaceId),
+          eq(audit.action, REUSED_ACTION),
+          eq(audit.subject, `${vm.id}:${vm.itemId}`),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
 }
 
 export type IssueVmMove = Partial<Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure">>;
@@ -509,6 +622,8 @@ export function* issueVmAwakeIntervalsSteps(
         startedAt: a.startedAt,
         endedAt: a.endedAt,
         hourlyUsd: a.hourlyUsd,
+        spec: v.spec,
+        provisionedSize: v.provisionedSize,
       })
       .from(a)
       .innerJoin(v, eq(v.id, a.issueVmId))
@@ -525,9 +640,6 @@ export function* issueVmAwakeIntervalsSteps(
 
 export type IssueVmSpendSettings = {
   monthlyLimitUsd: number;
-  exeDevHourlyUsd: number | null;
-  boatHourlyUsd: number | null;
-  instaboxHourlyUsd: number | null;
   boatSnapshot: string | null;
   instaboxSnapshot: string | null;
 };
@@ -560,6 +672,38 @@ export function* saveIssueVmSpendSettingsSteps(
 export function* setIssueVmRunnerSteps(q: Q, input: { id: string; runnerId: string }) {
   const { issueVm: v } = q.t;
   yield* q.exec(q.orm.update(v).set({ runnerId: input.runnerId }).where(eq(v.id, input.id)));
+}
+
+export function* setIssueVmProvisionedSizeSteps(
+  q: Q,
+  {
+    id,
+    generation,
+    size,
+  }: { id: string; generation: number; size: NonNullable<IssueVm["provisionedSize"]> },
+) {
+  const { issueVm: v } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ provisionedSize: size })
+      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create"))),
+  );
+}
+
+export function* markIssueVmPackagesSteps(
+  q: Q,
+  { id, generation, now }: { id: string; generation: number; now: number },
+) {
+  const { issueVm: v } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .update(v)
+      .set({ packagesAt: now })
+      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create")))
+      .returning({ itemId: v.itemId }),
+  );
+  return row?.itemId;
 }
 
 export function* setIssueVmProviderIdSteps(q: Q, input: { id: string; providerVmId: string }) {
@@ -622,23 +766,21 @@ export function* issueVmRunnersSteps(q: Q) {
 }
 
 export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {
-  const { issueVm: v, workItem: i } = q.t;
+  const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ vm: v })
       .from(v)
-      .innerJoin(i, eq(i.id, v.itemId))
       .where(
         and(
-          inArray(v.state, ["creating", "awake", "asleep"]),
+          eq(v.state, "asleep"),
+          eq(v.want, "asleep"),
           isNull(v.operation),
-          or(
-            inArray(i.state, [...TERMINAL_WORK_ITEM_STATES]),
-            and(eq(v.state, "asleep"), eq(v.want, "asleep"), lte(v.stateAt, input.asleepBefore)),
-          ),
+          lte(v.stateAt, input.asleepBefore),
         ),
       )
-      .orderBy(v.id),
+      .orderBy(v.id)
+      .for("update", { skipLocked: true }),
   );
   return rows.map((row) => row.vm as IssueVm);
 }

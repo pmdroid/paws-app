@@ -67,6 +67,7 @@ export type {
   IssueVmSession,
 } from "./replace";
 export {
+  canCreateIssueVmSteps,
   createIssueVmDrivers,
   enabledIssueVmProviders,
   createIssueVmSweep,
@@ -76,3 +77,5 @@ export {
 } from "./dispatch";
 export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";
+export { ISSUE_VM_CATALOG, issueVmHourlyUsd } from "./resources";
+export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";

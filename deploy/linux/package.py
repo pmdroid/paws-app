@@ -152,6 +152,9 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
     output.mkdir(mode=0o700)
     mise = release.verify_mise(read_package_file(arguments.mise, release.MISE_LIMIT), arguments.platform) if arguments.mise else release.download_mise(arguments.platform)
     gh = release.extract_gh(release.verify_gh(read_package_file(arguments.gh, release.GH_LIMIT), arguments.platform), arguments.platform) if arguments.gh else release.download_gh(arguments.platform)
+    release.check_rulecheck_pin(read_package_file(source / "mise.toml", 1_048_576).decode())
+    local_rulecheck = getattr(arguments, "rulecheck", None)
+    rulecheck = release.extract_rulecheck(release.verify_rulecheck(read_package_file(local_rulecheck, release.RULECHECK_LIMIT), arguments.platform), arguments.platform) if local_rulecheck else release.download_rulecheck(arguments.platform)
     artifact = output / "artifact.tar"
     launcher_targets = set()
     with tarfile.open(artifact, "w", format=tarfile.USTAR_FORMAT) as archive:
@@ -159,6 +162,8 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
         add_content(archive, "bin/mise", mise, True)
         add_content(archive, "bin/paws-runner", release.RUNNER_LAUNCHER, True)
         add_content(archive, "agent-bin/gh", gh, True)
+        for name in release.RULECHECK_BINARIES:
+            add_content(archive, f"bin/{name}", rulecheck[name], True)
         add_content(archive, "app/package.json", manifest)
         add_content(archive, "app/bun.lock", read_package_file(source / "bun.lock", 16_777_216))
         required_by_packed = set()
@@ -232,6 +237,7 @@ def main():
     parser.add_argument("--bun", required=True)
     parser.add_argument("--mise", help="Local copy of the pinned mise binary; downloaded and checked when omitted")
     parser.add_argument("--gh", help="Local copy of the pinned gh release tarball; downloaded and checked when omitted")
+    parser.add_argument("--rulecheck", help="Local copy of the pinned Rulecheck release archive; downloaded and checked when omitted")
     parser.add_argument("--version", required=True)
     parser.add_argument("--platform", required=True)
     parser.add_argument("--output", required=True)

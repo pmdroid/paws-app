@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GROK_AGENT_ARGS, GROK_LOGIN_MESSAGE } from "../src/acp";
-import type { FakeResult } from "../src/acp/testing/script";
-import { emptyConfigFile, useSettingsStore } from "../src/config";
+import { createFakeGitReader } from "../src/closeout-spec";
+import { emptyConfigFile, loadDeploymentDefaults, useSettingsStore } from "../src/config";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import {
   appEventsFact,
@@ -24,7 +23,6 @@ import {
   putWorkspaceUser,
   type Db,
 } from "../src/db";
-import { grokLoginStatus } from "../src/install";
 import { slackCapabilities } from "../src/slack";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -70,9 +68,8 @@ const NAMES = [
   "github-app-events",
   "claude-acp",
   "codex-acp",
-  "claude",
-  "codex",
   "closeout",
+  "paws-config",
   "repository",
 ];
 
@@ -82,7 +79,6 @@ test("doctor reports the local prerequisites and skips webhook checks", () => {
   expect(checks.every((item) => item.ok)).toBe(true);
   const text = formatDoctor(checks);
   expect(text.startsWith("paws doctor\n")).toBe(true);
-  expect(text).toContain("ok claude:");
   expect(text).toContain("ok github-app: app 99 configured");
   expect(text).toContain("ok github-app-installation: installation 22 on pmdroid/paws-demo");
   expect(text).toContain("ok github-app-push: push access to pmdroid/paws-demo");
@@ -394,14 +390,15 @@ test("doctor shows whether GitHub webhook deliveries arrive", () => {
   expect(doctorChecks(probe(true)).map((item) => item.name)).not.toContain("github-webhook");
 });
 
-test("doctor passes Closeout without a checkout and reads the policy from origin/main", async () => {
+test("doctor checks Paws config on origin/main and leaves the Closeout prerequisite intact", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-policy-"));
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
   try {
     await seedWorkspace(db);
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
-    const ready = await realProbe(env, db);
+    const git = createFakeGitReader();
+    const ready = await realProbe(env, db, git);
     expect(ready.facts.linearWebhook).toEqual({
       reason: "missed",
       lastVerifiedMs: 1000,
@@ -413,6 +410,39 @@ test("doctor passes Closeout without a checkout and reads the policy from origin
       ok: true,
       detail: "policy loads from each repository's origin/main on the runner",
       fix: null,
+    });
+    const fix = "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)";
+    const pawsConfig = (result: DoctorProbe) =>
+      doctorChecks(result).find((item) => item.name === "paws-config");
+    const path = ".agents/paws.yaml";
+    expect(pawsConfig(ready)).toEqual({
+      name: "paws-config",
+      ok: false,
+      detail:
+        "acme/api: `.agents/paws.yaml` is missing on origin/main\nacme/widgets: `.agents/paws.yaml` is missing on origin/main",
+      fix,
+    });
+
+    git.put(path, "version: 2");
+    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("`.agents/paws.yaml` is invalid: /version"),
+      fix,
+    });
+
+    git.put(path, "version: 1");
+    git.readError = "blob unavailable";
+    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("`.agents/paws.yaml` could not be read"),
+      fix,
+    });
+
+    git.readError = undefined;
+    expect(pawsConfig(await realProbe(env, db, git))).toEqual({
+      name: "paws-config",
+      ok: true,
+      detail: ".agents/paws.yaml loads from each repository's origin/main",
     });
   } finally {
     settings.release();
@@ -435,31 +465,7 @@ test("doctor names the chosen repositories and fails when none is chosen", () =>
   });
 });
 
-const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-
-test("doctor is green with no claude when the implementer is grok", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-doctor-grok-"));
-  const scriptPath = join(root, "script.json");
-  const resultPath = join(root, "result.json");
-  writeFileSync(
-    scriptPath,
-    JSON.stringify({ authMethods: [{ id: "cached_token", name: "Cached login" }], steps: [] }),
-  );
-  const status = await grokLoginStatus({
-    command: process.execPath,
-    args: [fakeAgent, resultPath, scriptPath, ...GROK_AGENT_ARGS],
-    env: {
-      ...process.env,
-    },
-  });
-  expect(status.loggedIn).toBe(true);
-  expect(status.detail).toBe("cached_token");
-  expect(status.args).toEqual([fakeAgent, resultPath, scriptPath, ...GROK_AGENT_ARGS]);
-  expect(status.args.join(" ")).not.toContain("yolo");
-  expect(status.args.join(" ")).not.toContain("always-approve");
-  const trace = JSON.parse(await Bun.file(resultPath).text()) as FakeResult;
-  expect(trace.methods).toEqual(["initialize"]);
-  expect(trace.argv).toEqual([...GROK_AGENT_ARGS]);
+test("doctor is green with no Claude adapter when the implementer is Grok", () => {
   const ready = probe(true);
   const checks = doctorChecks(
     {
@@ -467,17 +473,13 @@ test("doctor is green with no claude when the implementer is grok", async () => 
       facts: {
         ...ready.facts,
         claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
-        claudeLogin: { ok: false, detail: "claude is not installed" },
       },
     },
-    { config: { agents: { implementer: "grok" } }, grok: status },
+    { config: emptyConfigFile(loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok" })) },
   );
   expect(checks.every((item) => item.ok)).toBe(true);
   const text = formatDoctor(checks);
-  expect(text).toContain("ok grok: cached_token");
-  expect(text).toContain("note claude: not required by configured agent profiles");
   expect(text).toContain("note claude-acp: not required by configured agent profiles");
-  expect(text).toContain("ok codex:");
   expect(text).not.toContain("missing");
 });
 
@@ -490,46 +492,27 @@ test("doctor requires providers used by either default role", () => {
   config.agentSettings = { defaults };
   const ready = probe(true);
   ready.facts.codexAdapter = { ok: false, detail: "Codex adapter absent" };
-  ready.facts.codexLogin = { ok: false, detail: "Codex login absent" };
   const claudeOnly = doctorChecks(ready, { config });
   expect(claudeOnly.every((item) => item.ok)).toBe(true);
-  expect(claudeOnly.find((item) => item.name === "codex")?.note).toBe(true);
-  config.agentSettings = { defaults: { ...defaults, reviewer: { agent: "grok", model: null } } };
-  const missingGrok = doctorChecks(ready, { config });
-  expect(missingGrok.find((item) => item.name === "grok")?.ok).toBe(false);
-  expect(missingGrok.find((item) => item.name === "codex")?.note).toBe(true);
   config.agentSettings = {
     defaults: {
       implementer: { agent: "codex", model: null },
       reviewer: { agent: "grok", model: null },
     },
   };
-  const missingBoth = doctorChecks(ready, { config });
-  expect(missingBoth.filter((item) => !item.ok).map((item) => item.name)).toEqual([
-    "codex-acp",
-    "grok",
-    "codex",
-  ]);
+  const missingAdapter = doctorChecks(ready, { config });
+  expect(missingAdapter.filter((item) => !item.ok).map((item) => item.name)).toEqual(["codex-acp"]);
 });
 
-test("doctor uses role profiles and Grok status carried by the real probe", () => {
+test("doctor uses role profiles carried by the real probe", () => {
   const ready = probe(true);
   ready.facts.agentProfiles = [
     { implementer: { agent: "grok", model: null }, reviewer: { agent: "claude", model: null } },
   ];
-  ready.facts.grokLogin = {
-    installed: true,
-    loggedIn: true,
-    authMethods: ["cached_token"],
-    detail: "cached_token",
-    args: [],
-  };
   ready.facts.codexAdapter = { ok: false, detail: "unused" };
-  ready.facts.codexLogin = { ok: false, detail: "unused" };
   const checks = doctorChecks(ready);
   expect(checks.every((item) => item.ok)).toBe(true);
-  expect(checks.find((item) => item.name === "grok")?.detail).toBe("cached_token");
-  expect(checks.find((item) => item.name === "codex")?.note).toBe(true);
+  expect(checks.find((item) => item.name === "codex-acp")?.note).toBe(true);
 });
 
 test("doctor requires Linear credentials alongside the GitHub App checks", () => {
@@ -617,31 +600,6 @@ test("a GitHub App without the comment and review events is reported", () => {
   expect(events?.fix).toContain("Pull request review comment, Issue comment");
 });
 
-test("doctor fails with one actionable line when grok has no auth method", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-doctor-nologin-"));
-  const scriptPath = join(root, "script.json");
-  const resultPath = join(root, "result.json");
-  writeFileSync(scriptPath, JSON.stringify({ authMethods: [], steps: [{ type: "hang" }] }));
-  const status = await grokLoginStatus({
-    command: process.execPath,
-    args: [fakeAgent, resultPath, scriptPath, ...GROK_AGENT_ARGS],
-    env: {
-      ...process.env,
-    },
-    timeoutMs: 5_000,
-  });
-  expect(status.loggedIn).toBe(false);
-  expect(status.detail).toBe(GROK_LOGIN_MESSAGE);
-  const checks = doctorChecks(probe(true), {
-    config: { agents: { implementer: "grok" } },
-    grok: status,
-  });
-  const missing = formatDoctor(checks)
-    .split("\n")
-    .filter((line) => line.startsWith("missing"));
-  expect(missing).toEqual([`missing grok: ${GROK_LOGIN_MESSAGE}`]);
-});
-
 test("doctor notes when deploy lag can't be checked", () => {
   const detail = "deploy lag can't be checked: the running checkout has no GitHub origin remote";
   const unavailable = "the running checkout has no GitHub origin remote";
@@ -703,9 +661,8 @@ function greenFacts(): ProbeFacts {
     teamId: "team_eng",
     claudeAdapter: { ok: true, detail: "claude-agent-acp 0.88.0" },
     codexAdapter: { ok: true, detail: "codex-acp 2.1.1" },
-    claudeLogin: { ok: true, detail: "claude.ai" },
-    codexLogin: { ok: true, detail: "logged in" },
     closeout: { ok: true, detail: "policy loads on origin/main", fix: null },
+    pawsConfig: { ok: true, detail: "config loads on origin/main" },
     linear: {
       attempted: true,
       reachable: true,
@@ -736,13 +693,12 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
     teamId: null,
     claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
     codexAdapter: { ok: false, detail: "codex-acp is not installed" },
-    claudeLogin: { ok: false, detail: "claude auth login" },
-    codexLogin: { ok: false, detail: "codex login" },
     closeout: {
       ok: false,
       detail: "policy on origin/main is malformed",
       fix: ".agents/closeout.yaml: invalid YAML",
     },
+    pawsConfig: { ok: false, detail: "no repository is chosen" },
     linear: {
       attempted: false,
       reachable: false,

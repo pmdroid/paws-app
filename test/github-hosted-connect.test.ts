@@ -1,6 +1,6 @@
 import { mkdirSync, existsSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
-import { useDatabaseSecrets, readSecretFile } from "../src/credentials";
+import { refreshStoredSecrets, useDatabaseSecrets, readSecretFile } from "../src/credentials";
 import { secretRowsSteps, secretVersionsSteps, writeSecretSteps } from "../src/db";
 import {
   gitHubWebhookSecrets,
@@ -1249,15 +1249,16 @@ for (const cause of ["outside the installation", "suspended"])
     }
   });
 
-test("an installation_repositories webhook and the ten-minute sweep refresh the cached list", async () => {
+test("a parsed installation webhook and the ten-minute sweep refresh the cached list", async () => {
   const { f, installations, listed } = await connectedWorkspace();
   try {
     expect(await listed()).toEqual(["acme/widgets"]);
     f.github.installed.push(gadgets);
     await refreshingInstallations(installations, { accept: async () => null })!.accept({
       deliveryId: "delivery",
-      event: "installation_repositories",
-      payload: JSON.stringify({ action: "added", installation: { id: 22 } }),
+      event: "installation",
+      payload: "invalid",
+      body: { action: "created", installation: { id: 22 } },
     });
     let before = f.calls.length;
     expect(await listed()).toEqual(["acme/gadgets", "acme/widgets"]);
@@ -1490,14 +1491,15 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
   }
 });
 
-test("webhooks follow the secrets another process saved before this process's cache refreshes", async () => {
+test("webhooks follow secrets saved by another process after the secret table refreshes", async () => {
   const r = await rotation();
   try {
-    expect(await r.delivered("pending-webhook-marker")).toBe(false);
     await r.savedElsewhere("pending");
+    await refreshStoredSecrets();
     expect(await r.delivered("pending-webhook-marker")).toBe(true);
     expect(await r.delivered("old-webhook-marker")).toBe(true);
     await r.savedElsewhere("promoted");
+    await refreshStoredSecrets();
     expect(await r.delivered("old-webhook-marker")).toBe(false);
     expect(await r.delivered("pending-webhook-marker")).toBe(true);
     await r.savedElsewhere("pending");

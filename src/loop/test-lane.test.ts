@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TestPermit } from "../db";
-import { TEST_LANE_ASK_MS, testLaneWaitReason, waitForTestLane } from "./test-lane";
+import { testLaneWaitReason } from "../runner-protocol";
+import { TEST_LANE_ASK_MS, waitForTestLane } from "./test-lane";
 
 function lane(permits: TestPermit[], options: { needed?: boolean[] } = {}) {
   const calls: string[] = [];

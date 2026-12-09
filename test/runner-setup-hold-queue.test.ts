@@ -1,3 +1,4 @@
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -5,6 +6,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   bindLinearSessionTask,
+  createAgentAccount,
   ensureLinearSession,
   getRunnerSetupHold,
   holdForRunnerSetup,
@@ -20,7 +22,7 @@ import {
   listJobs,
   type Db,
 } from "../src/db";
-import { useMemorySettings, writeAgentSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { createFakeTracker, type FakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import {
@@ -29,7 +31,7 @@ import {
   itemOwnerRunnerSetupNeedSteps,
 } from "../src/runner-placement";
 import { and, eq } from "drizzle-orm";
-import { currentRunnerHost, seed } from "./pglite-fixtures";
+import { currentRunnerHost, seed, seedCredential } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -37,19 +39,19 @@ import { waitFor } from "./wait-for";
 
 const DAY = 24 * 60 * 60 * 1000;
 const START = 1_000;
-const RUNNERS_URL = "https://paws.example/dashboard/runners";
+const ORIGIN = "https://paws.example";
 
 /** A workspace where `other` owns one online, free runner and `me` delegates PAS-1. */
-async function workspace(db: Db) {
+async function workspace(db: Db, role: "admin" | "member" = "member") {
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
       .values({ id: "ws", linearOrganizationId: "org", name: "Workspace", createdAt: 0 }),
   );
   const users: Record<string, string> = {};
-  for (const [name, role] of [
+  for (const [name, memberRole] of [
     ["other", "admin"],
-    ["me", "member"],
+    ["me", role],
   ] as const) {
     users[name] = await putWorkspaceUser(db, {
       id: name,
@@ -60,11 +62,21 @@ async function workspace(db: Db) {
     await syncWorkspaceMember(db, {
       workspaceId: "ws",
       userId: users[name]!,
-      role,
+      role: memberRole,
       active: true,
       teamIds: ["team"],
       now: 0,
     });
+  }
+  for (const agent of ["claude", "codex"] as const) {
+    const { id } = await createAgentAccount(db, {
+      workspaceId: "ws",
+      ownerUserId: users.me!,
+      agent,
+      label: agent,
+      now: START,
+    });
+    await seedCredential(db, id, agent, START);
   }
   await addRunner(db, "theirs", users.other!, START, 1);
   const item = await insertQueuedItem(db, { id: "mine", now: START, sessionKey: "session" });
@@ -150,7 +162,7 @@ function orchestrator(
     clock,
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
-    runnersUrl: RUNNERS_URL,
+    publicUrl: ORIGIN,
     ownerHasRunner: (q, itemId, agent, now) =>
       itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
     runnerSetupNeed: async (itemId, agent, now) =>
@@ -189,9 +201,7 @@ test("a delegator without a runner, beside another member's free runner, is held
       reason: "no-runner",
       ownerUserId: users.me,
     });
-    expect(await thoughts(db)).toEqual([
-      `You don't have a runner Paws can use yet. Create a VM or add a host here: ${RUNNERS_URL}. I'll start on my own once it's ready.`,
-    ]);
+    expect(await thoughts(db)).toEqual([HOLD_LINE]);
     expect(await itemJobs(db, "mine")).toBe(0);
 
     // A fake day later, with the other runner still online and free: no new write, no job, no
@@ -242,7 +252,24 @@ test("a delegator whose own runner needs its agent signed in hears the runner an
   }
 });
 
-const HOLD_LINE = `You don't have a runner Paws can use yet. Create a VM or add a host here: ${RUNNERS_URL}. I'll start on my own once it's ready.`;
+const HOLD_LINE =
+  "No runner or issue VM is available to you yet. Ask a workspace admin to set up issue VMs. I'll start as soon as one is available.";
+
+test("an admin without a runner or issue VMs gets the Issue VMs link", async () => {
+  const { db, close } = await tempStore();
+  const paws = orchestrator(db, new FakeClock(START));
+  try {
+    await workspace(db, "admin");
+    await paws.reconcileExecution();
+    expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
+    expect(await thoughts(db)).toEqual([
+      `You don't have a runner Paws can use yet. Create a VM or add a host here: ${ORIGIN}/dashboard/workspace/issue-vms. I'll start on my own once it's ready.`,
+    ]);
+  } finally {
+    await paws.shutdown();
+    await close();
+  }
+});
 
 async function checkJobs(db: Db): Promise<string[]> {
   return (await listJobs(db))

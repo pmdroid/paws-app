@@ -4,6 +4,7 @@ import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
   CloseoutFocus,
+  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -119,7 +120,7 @@ export interface RunAgentOptions {
   readOnly?: boolean;
   /** Run the agent in a sandboxed unit; `writable` is the one worktree folder it may write. */
   sandbox?: { writable?: string };
-  checksCommand?: { rulecheckMode: "shadow" | "enforce" };
+  checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries">;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
@@ -171,6 +172,7 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
+  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   serializeTranscript?: (record: unknown) => string;

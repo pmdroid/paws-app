@@ -1,0 +1,104 @@
+import { join } from "node:path";
+import { createAccountManagement } from "../../src/account-management";
+import * as data from "../../src/db";
+import * as placement from "../../src/runner-placement";
+import { workspaceWithRunners } from "../runner-slot-fixture";
+import { widgetAgent } from "./fixtures/widget-agent";
+import { ACME, type Proof } from "./harness";
+
+const origin = "https://paws.example";
+const line = `You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
+export default {
+  covers: [
+    "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
+  ],
+  summary: "A Codex delegation starts after its owner saves a credential.",
+  env: {
+    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+    PAWS_DEFAULT_REVIEWER_MODEL: "gpt-5.4",
+  },
+  publicUrl: origin,
+  delegatePayload: { organizationId: "org", agentSession: { creatorId: "owner" } },
+  agent: widgetAgent,
+  ownerHasRunner: (q, itemId, agent, now) =>
+    placement.itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+  runnerSetup: (db) => ({
+    runnerSetupNeed: (itemId, agent, now) =>
+      db.run((q) => placement.itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
+    eligibleRunner: async () => null,
+    issueVm: (_q, _itemId, _now, options) =>
+      data.syncSteps(() => (options?.create === false ? { prepare: true } : null)),
+  }),
+  async run(proof) {
+    const db = proof.store;
+    const pawsRoot = process.env.PAWS_HOME!;
+    const { workspace, userId } = await workspaceWithRunners(db, ACME.repository);
+    const principal = {
+      workspaceId: workspace.id,
+      userId,
+      role: "admin" as const,
+      authenticatedAt: Date.now(),
+      teamIds: [],
+    };
+    const account = await data.createAgentAccount(db, {
+      workspaceId: workspace.id,
+      ownerUserId: userId,
+      agent: "codex",
+      label: "Codex",
+      now: principal.authenticatedAt,
+    });
+    await proof.delegate();
+    const [item] = await data.listWorkItems(db);
+    if (!item) throw new Error("The delegation did not create an item");
+    const hold = () => data.getRunnerSetupHold(db, item.id);
+    await proof.waitFor("the Codex setup hold", async () => (await hold()) !== null, 2_000);
+    await proof.flushLinear();
+    const stored = await hold();
+    proof.expect(
+      "the item is held before its implementer starts",
+      stored?.reason === "no-agent-account" &&
+        stored.agent === "codex" &&
+        proof.launches.length === 0,
+      stored,
+    );
+    const thoughts = () => proof.linear.progress.filter(({ body }) => body === line);
+    const key = `runner-setup:${item.id}:no-agent-account:codex:${stored?.since}`;
+    const notified = (await data.listOutbox(db)).filter((row) => row.idempotencyKey === key);
+    proof.expect(
+      "Linear receives one Codex sign-in thought with the dashboard link",
+      thoughts().length === 1 && notified.length === 1,
+      { thoughts: thoughts(), notified: notified.length },
+    );
+    if (!stored) return;
+    const pendingCheck = async () =>
+      (await data.listJobs(db)).find(
+        (job) => job.queue === "runner_setup.check" && job.status === "pending",
+      );
+    await proof.waitFor("the initial setup check to finish", async () => !(await pendingCheck()));
+    const api = createAccountManagement({
+      store: db,
+      secretsDir: join(pawsRoot, "secrets"),
+      checkApiKey: async () => true,
+    });
+    const response = await api(
+      new Request(`http://127.0.0.1/api/runners/agent-accounts/${account.id}/api-key`, {
+        method: "PUT",
+        body: JSON.stringify({ key: "fake-codex-key" }),
+      }),
+      principal,
+    );
+    if (!response?.ok) throw new Error(`Saving the fake credential failed (${response?.status})`);
+    const codexStarted = () =>
+      proof.launches.some(
+        ({ purpose, profile }) => purpose === "implement" && profile?.agent === "codex",
+      );
+    const started = await proof.waitFor("the Codex implementer to start", codexStarted, 15_000);
+    await proof.flushLinear();
+    proof.expect(
+      "the hold ends and Codex starts without repeating the thought",
+      started && (await hold()) === null && thoughts().length === 1,
+      await hold(),
+    );
+  },
+} satisfies Proof;

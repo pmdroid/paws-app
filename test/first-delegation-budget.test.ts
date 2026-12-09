@@ -536,7 +536,7 @@ async function firstDelegation(
         ).map((row) => row.status),
       };
     expect(await getRunnerSetupHold(db, item.id), server.operations.join(", ")).toMatchObject({
-      reason: "no-runner",
+      reason: "no-agent-account",
     });
 
     // 5. Waiting a day for a runner costs nothing.

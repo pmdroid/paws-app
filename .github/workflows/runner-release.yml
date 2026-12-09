@@ -76,6 +76,8 @@ jobs:
     name: Runner and Paws compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      agent-notes: ${{ steps.agent-pins.outputs.notes }}
     permissions:
       contents: read
     steps:
@@ -100,6 +102,18 @@ jobs:
           echo "Deployed Paws: $PAWS_REF"
           echo "DEPLOYED_PAWS=$PAWS_REF" >> "$GITHUB_ENV"
       - run: bun scripts/runner-compat.ts --paws-ref "$DEPLOYED_PAWS"
+      - name: Check packaged coding agent pins
+        id: agent-pins
+        continue-on-error: true
+        run: |
+          python3 -I -B deploy/linux/agent-pins.py release-notes --output "$RUNNER_TEMP/agent-upgrades.md"
+          if [[ -s "$RUNNER_TEMP/agent-upgrades.md" ]]; then
+            {
+              echo 'notes<<END_AGENT_NOTES'
+              cat "$RUNNER_TEMP/agent-upgrades.md"
+              echo END_AGENT_NOTES
+            } >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: [prepare, compatibility]
@@ -176,7 +190,7 @@ jobs:
           mkdir "$RUNNER_TEMP/rpm-extracted"
           rpm2cpio "$runner_package" | (cd "$RUNNER_TEMP/rpm-extracted" && cpio -id --quiet)
           payload="$RUNNER_TEMP/rpm-extracted/usr/lib/paws-runner-package"
-          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service bin/rulecheck bin/rulecheck-evaluator
       - name: Verify Debian package
         env:
           DEBIAN_ARCHITECTURE: ${{ matrix.architecture }}
@@ -189,7 +203,7 @@ jobs:
           dpkg-deb --extract "$package" "$RUNNER_TEMP/debian-extracted"
           payload="$RUNNER_TEMP/debian-extracted/usr/lib/paws-runner-package"
           python3 -I -B "$payload/release.py" verify --artifact "$payload/artifact.tar" --manifest "$payload/manifest.json"
-          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service
+          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service bin/rulecheck bin/rulecheck-evaluator
           cd dist
           sha256sum --check *.sha256
       - name: Attest runner package
@@ -224,10 +238,57 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  runner-vm-image:
+    name: exe.dev runner VM image
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: paws-runner-amd64
+          path: ${{ runner.temp }}/runner-packages
+      - name: Build amd64 image
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          package="$RUNNER_TEMP/runner-packages/paws-runner_${version}_amd64.deb"
+          test "$(dpkg-deb --field "$package" Version)" = "$version"
+          cp "$package" deploy/runner-vm/runner.deb
+          bun --no-env-file -e '
+            import { PINNED_MISE, PINNED_TAILSCALE } from "./src/provisioning";
+            for (const [name, pin] of [["MISE", PINNED_MISE["linux-x64"]], ["TAILSCALE", PINNED_TAILSCALE.amd64]] as const) {
+              console.log(`--build-arg=${name}_VERSION=${pin.version}`);
+              console.log(`--build-arg=${name}_SHA256=${pin.sha256}`);
+            }
+          ' > "$RUNNER_TEMP/image-args"
+          mapfile -t args < "$RUNNER_TEMP/image-args"
+          image="ghcr.io/pmdroid/paws-runner-vm:$version"
+          docker build --platform linux/amd64 --tag "$image" "${args[@]}" deploy/runner-vm
+          echo "RUNNER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Push versioned image
+        if: github.event_name == 'release'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$RUNNER_IMAGE"
+
   publish:
     if: github.event_name == 'release'
     name: Attach Debian and RPM packages to release
-    needs: build
+    needs: [build, compatibility]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -243,6 +304,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: gh release upload "$RELEASE_TAG" dist/*.deb dist/*.sha256 dist/*.rpm --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Add coding agent upgrades to release notes
+        if: needs.compatibility.outputs.agent-notes != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          AGENT_NOTES: ${{ needs.compatibility.outputs.agent-notes }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body |
+            jq -r --arg notes "$AGENT_NOTES" '(.body | sub("\n\n### Coding agent upgrades\n\n[^\n]*\n\n(- [^\n]*\n?)+"; "") | rtrimstr("\n")) + "\n\n" + $notes' > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
 
   publish-apt:
     name: Publish signed apt repository

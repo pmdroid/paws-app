@@ -1,4 +1,5 @@
 import { journal, journalCaught } from "../journal";
+import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../runner-protocol";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { createSecureServer, type Http2ServerRequest, type Http2ServerResponse } from "node:http2";
@@ -275,6 +276,8 @@ export async function startRunnerListener<Runner>(options: {
 }
 
 function bodyLimit(method: string | undefined, path: string): number {
+  if (method === "POST" && path === "/v1/events")
+    return 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
   if (method === "POST" && path === "/v1/agent-credentials") return 1_310_720;
   if (method === "POST" && /^\/v1\/repository-commands\/[^/]+\/result$/.test(path))
     return 1_200_000;

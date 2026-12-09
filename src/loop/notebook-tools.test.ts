@@ -37,7 +37,9 @@ afterAll(() => Promise.all(stores.map((store) => store.close())));
 const repository = { owner: "Acme", repo: "Widgets", remoteUrl: "https://example.com/acme.git" };
 const repoScope = { workspaceId: "ws", kind: "repository", id: "acme/widgets" } as const;
 
-async function setup(options: { mode?: string | null; project?: string | null } = {}) {
+async function setup(
+  options: { mode?: string | null; project?: string | null; now?: () => number } = {},
+) {
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -77,7 +79,12 @@ async function setup(options: { mode?: string | null; project?: string | null } 
   });
   await bindWorkItemRepository(db, "item", repository);
   const item = (await getWorkItem(db, "item"))!;
-  const tools = await notebookToolsFor({ store: db, item, repository, now: () => 7 });
+  const tools = await notebookToolsFor({
+    store: db,
+    item,
+    repository,
+    now: options.now ?? (() => 7),
+  });
   const call = async (args: Record<string, unknown>) => (await tools!.call("notebook", args)).text;
   return { db, item, tools, call };
 }
@@ -114,8 +121,10 @@ test("the project notebook of an item without a project answers so and writes no
   expect((await readNotebook(db, repoScope)).entries).toEqual([]);
 });
 
-test("a full notebook answers the reason and its entries, and a remove with the add succeeds", async () => {
-  const { call } = await setup({ project: "project-1" });
+test("a full notebook reports entry ages and change counts, and accepts a remove with the add", async () => {
+  const day = 86_400_000;
+  const clock = new FakeClock(day);
+  const { call } = await setup({ project: "project-1", now: () => clock.now() });
   const fill = (label: string) => `${label}: `.padEnd(1_000, "x");
   expect(
     await call({
@@ -126,21 +135,50 @@ test("a full notebook answers the reason and its entries, and a remove with the 
       })),
     }),
   ).toStartWith("Saved. Project notebook: 4,000 of 4,000 characters.");
+  clock.advance(3 * day);
+  await call({
+    notebook: "project",
+    operations: [{ action: "patch", old_text: "Old: ", content: fill("Updated") }],
+  });
+  clock.advance(day);
   const full = await call({
     notebook: "project",
     operations: [{ action: "add", content: "Exports use cents." }],
   });
-  expect(full).toContain("Not saved: the notebook would hold 4018 characters, over its 4000 limit");
-  expect(full).toContain("Project notebook: 4,000 of 4,000 characters.\n- Old: xxx");
+  expect(full.split("\n")).toEqual([
+    "Not saved: the notebook would hold 4018 characters, over its 4000 limit; remove entries in the same call.",
+    "",
+    "Project notebook: 4,000 of 4,000 characters.",
+    ...["Second", "Third", "Fourth"].map((label) => `- [age: 4d, changes: 1] ${fill(label)}`),
+    `- [age: 1d, changes: 2] ${fill("Updated")}`,
+  ]);
   expect(
     await call({
       notebook: "project",
       operations: [
-        { action: "remove", old_text: "Old: " },
+        { action: "remove", old_text: "Second: " },
         { action: "add", content: "Exports use cents." },
       ],
     }),
   ).toBe("Saved. Project notebook: 3,018 of 4,000 characters.");
+});
+
+test("other refusals show the notebook without entry metadata", async () => {
+  const { call } = await setup();
+  await call({
+    notebook: "repository",
+    operations: [{ action: "add", content: "Run bun check." }],
+  });
+  const suffix = ".\n\nRepository notebook: 14 of 12,000 characters.\n- Run bun check.";
+  expect(
+    await call({ notebook: "repository", operations: [{ action: "remove", old_text: "missing" }] }),
+  ).toBe(`Not saved: operation 1: old_text matches no entry${suffix}`);
+  expect(
+    await call({
+      notebook: "repository",
+      operations: [{ action: "add", content: "x".repeat(1_001) }],
+    }),
+  ).toBe(`Not saved: operation 1: content is 1001 characters, over the 1000 limit${suffix}`);
 });
 
 test("a call without operations returns the notebook and its size", async () => {
@@ -180,7 +218,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     old_text: items["old_text"]!.description,
   }).toEqual({ ...NOTEBOOK_PARAMETER_DESCRIPTIONS });
   expect(NOTEBOOK_TOOL_DESCRIPTION).toContain(
-    "Never save a summary of the work you just did, a description of your own unmerged change, a cleanup list or plans such as 'comes later'.",
+    "Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.notebook).toBe(
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit. `project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",

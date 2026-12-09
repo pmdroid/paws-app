@@ -32,6 +32,44 @@ type ReadInput = {
 
 const MAX_PAGES = 10;
 
+export async function readRecentPullFeedback(input: ReadInput & { number: number }) {
+  const token = await acquireOperationToken(input, "pr");
+  return Promise.all(
+    (["inline", "review", "conversation"] as const).map(async (source) => {
+      const path = {
+        inline: `/pulls/${input.number}/comments`,
+        review: `/pulls/${input.number}/reviews`,
+        conversation: `/issues/${input.number}/comments`,
+      }[source];
+      const sort = source === "inline" ? "&sort=created&direction=desc" : "";
+      const readPage = async (page: number) => {
+        const response = await input.client.request({
+          method: "GET",
+          path: repoApiPath(input.owner, input.repo, `${path}?per_page=100&page=${page}${sort}`),
+          token,
+          signal: input.signal,
+        });
+        if (response.status !== 200 || !Array.isArray(response.body))
+          throw new Error(
+            `GitHub PR #${input.number} ${source} read failed: status ${response.status}`,
+          );
+        return { entries: response.body as unknown[], link: response.link };
+      };
+      const first = await readPage(1);
+      if (sort) return { source, entries: first.entries.slice(0, 100) };
+      const last = Number(
+        /<[^>]*[?&]page=(\d+)(?:&[^>]*)?>; rel="last"/.exec(first.link ?? "")?.[1] ?? 1,
+      );
+      const tail = last === 1 ? first.entries : (await readPage(last)).entries;
+      const previous =
+        last > 1 && tail.length < 100
+          ? (last === 2 ? first : await readPage(last - 1)).entries
+          : [];
+      return { source, entries: [...previous, ...tail].slice(-100).reverse() };
+    }),
+  );
+}
+
 /**
  * Pull requests merged at or after `since`, most recently updated first. Reads closed pull
  * requests by update time and stops at the first page older than `since`.
