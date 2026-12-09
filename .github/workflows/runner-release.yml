@@ -76,6 +76,8 @@ jobs:
     name: Runner and Paws compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      agent-notes: ${{ steps.agent-pins.outputs.notes }}
     permissions:
       contents: read
     steps:
@@ -100,6 +102,18 @@ jobs:
           echo "Deployed Paws: $PAWS_REF"
           echo "DEPLOYED_PAWS=$PAWS_REF" >> "$GITHUB_ENV"
       - run: bun scripts/runner-compat.ts --paws-ref "$DEPLOYED_PAWS"
+      - name: Check packaged coding agent pins
+        id: agent-pins
+        continue-on-error: true
+        run: |
+          python3 -I -B deploy/linux/agent-pins.py release-notes --output "$RUNNER_TEMP/agent-upgrades.md"
+          if [[ -s "$RUNNER_TEMP/agent-upgrades.md" ]]; then
+            {
+              echo 'notes<<END_AGENT_NOTES'
+              cat "$RUNNER_TEMP/agent-upgrades.md"
+              echo END_AGENT_NOTES
+            } >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: [prepare, compatibility]
@@ -227,7 +241,7 @@ jobs:
   publish:
     if: github.event_name == 'release'
     name: Attach Debian and RPM packages to release
-    needs: build
+    needs: [build, compatibility]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -243,6 +257,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: gh release upload "$RELEASE_TAG" dist/*.deb dist/*.sha256 dist/*.rpm --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Add coding agent upgrades to release notes
+        if: needs.compatibility.outputs.agent-notes != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          AGENT_NOTES: ${{ needs.compatibility.outputs.agent-notes }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body |
+            jq -r --arg notes "$AGENT_NOTES" '(.body | sub("\n\n### Coding agent upgrades\n\n[^\n]*\n\n(- [^\n]*\n?)+"; "") | rtrimstr("\n")) + "\n\n" + $notes' > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
 
   publish-apt:
     name: Publish signed apt repository

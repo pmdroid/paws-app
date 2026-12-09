@@ -21,6 +21,7 @@ import {
   type Db,
 } from "../db";
 import type { NpmRegistry } from "./registry";
+import versionPolicy from "./version-policy.json";
 
 /** An agent's npm package and the package that carries its native builds (its own name if it does). */
 export type AgentPackage = { package: string; native: string };
@@ -37,7 +38,7 @@ export const AGENT_PACKAGES: Readonly<Record<string, AgentPackage>> = {
 };
 
 /** A version is offered only once it has been on npm this long. */
-export const AGENT_VERSION_MIN_AGE_MS = 48 * 60 * 60 * 1000;
+export const AGENT_VERSION_MIN_AGE_MS = versionPolicy.minimumAgeMs;
 /** The registry is read once a day. */
 export const AGENT_CATALOG_REFRESH_MS = 24 * 60 * 60 * 1000;
 
