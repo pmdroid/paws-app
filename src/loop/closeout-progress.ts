@@ -9,6 +9,7 @@ import {
   ensureCloseoutProgressSteps,
   finishCloseoutProgressSteps,
   getWorkItemSteps,
+  previousFailedTestsSteps,
   saveCheckpointSteps,
   upsertCloseoutStepSteps,
   type Db,
@@ -22,6 +23,8 @@ export function createDbCloseoutProgress(
   takeLaneWait?: (head: string, id: string) => number | undefined,
 ): CloseoutProgress {
   return {
+    previousFailedTests: (identity) =>
+      store.run((q) => previousFailedTestsSteps(q, closeoutProgressId(itemId, identity))),
     begin: (identity) =>
       store.transaction(function* (q) {
         const checkpoint = (yield* getWorkItemSteps(q, itemId, true))?.checkpoint;
@@ -96,6 +99,7 @@ export function publishingCloseoutProgress(
     return false;
   };
   return {
+    previousFailedTests: inner.previousFailedTests,
     begin: (identity) => queue(() => inner.begin(identity)),
     step: (identity, step) =>
       queue(async () => {

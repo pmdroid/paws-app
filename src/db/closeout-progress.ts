@@ -621,6 +621,30 @@ export function* getCloseoutProgressSteps(q: Q, itemId: string, head?: string) {
   return progressRecord(run, steps);
 }
 
+export function* previousFailedTestsSteps(q: Q, progressId: string) {
+  const { closeoutStep: step } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: step.stepId, attempt: step.attempt, failures: step.failedTests })
+      .from(step)
+      .where(
+        and(
+          eq(step.progressId, progressId),
+          eq(step.state, "failed"),
+          eq(step.exitCode, 1),
+          eq(step.timedOut, 0),
+          isNotNull(step.failedTests),
+        ),
+      ),
+  );
+  return new Map(
+    rows.map(({ id, attempt, failures }) => [
+      id,
+      { attempt, failures: failures as CloseoutFailedTests },
+    ]),
+  );
+}
+
 export function* activeCloseoutChecksSteps(q: Q, itemId: string) {
   const { closeoutProgress, closeoutStep: step } = q.t;
   const latest = latestOf(q, itemId);

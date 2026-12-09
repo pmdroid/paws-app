@@ -230,6 +230,7 @@ type ItemMemory = {
   result?: SessionCommandResult;
   pass?: Extract<CloseoutSessionEvent, { type: "finished" }>;
   covered?: Covered;
+  testRetryKey?: string;
 };
 
 type Covered = { policyDigest: string; paths: string[]; except?: string[]; digest: string };
@@ -1459,6 +1460,12 @@ async function execute(
     (options.focus?.since !== undefined && options.focus.policyDigest === policyDigest
       ? options.focus.head
       : base) ?? "";
+  const testRetryKey = JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]);
+  const prior = memory.get(item.id);
+  const retry =
+    cleanBefore && prior?.testRetryKey === testRetryKey && prior.result?.failedTests
+      ? { attempt: progress.attempt - 1, failures: prior.result.failedTests }
+      : undefined;
   const missing = missingDir(workspace, item.dir, progress.head);
   const ranProbe =
     probe && base && head
@@ -1480,6 +1487,7 @@ async function execute(
           cwd: workspace,
           head,
           base: testBase,
+          retry,
           env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
           execute: (invocation, seconds) => spawnIn(invocation.cwd, invocation.argv, seconds),
         })
@@ -1546,6 +1554,10 @@ async function execute(
         }
       : {}),
   };
+  state.testRetryKey =
+    tests && result.code === 1 && !result.timedOut && cleanBefore && cleanAfter && head === after
+      ? testRetryKey
+      : undefined;
   state.kind = item.kind;
   const finished = (outcome: "passed" | "failed" | "exhausted") => {
     const stdout = lastChars(state.result!.stdout);
@@ -2032,14 +2044,14 @@ function spawnCommand(
       finish({ code: 127, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("close", (code) =>
-      finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) }),
+      finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("exit", (code) => {
       stopOutput?.();
       drain = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
-        finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) });
+        finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) });
       }, OUTPUT_DRAIN_MS);
     });
     if (signal?.aborted) onAbort();

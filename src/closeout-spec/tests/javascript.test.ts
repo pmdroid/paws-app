@@ -109,6 +109,31 @@ test("the bun runner runs the full exec with the JUnit flags and names the faile
   });
 });
 
+test("an in-turn retry only runs failed files on the same clean head", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-bun-retry-"));
+  roots.push(root);
+  spawnSync("git", ["init", "-b", "main"], { cwd: root });
+  commit(root, ".agents/closeout.yaml", POLICY);
+  spawnSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: root });
+  commit(root, "test/a.test.ts", FAILING);
+  commit(root, "test/b.test.ts", FAILING);
+  const pass = 'import { test } from "bun:test"; test("passes", () => {});';
+  commit(root, "test/c.test.ts", pass);
+  const session = createCloseoutSession(root, { policy: async () => workspacePolicyFiles(root) });
+
+  expect(await session.run("test")).toContain("test failed");
+  expect(await session.run("test")).toContain("rerunning 2 failed files from attempt 1");
+  commit(root, "test/a.test.ts", pass);
+  commit(root, "test/b.test.ts", pass);
+  expect(await session.run("test")).toBe("test passed.");
+  const report = JSON.parse(await session.report());
+  expect(report.required[0].result.testSelection.targets).toEqual([
+    "test/a.test.ts",
+    "test/b.test.ts",
+    "test/c.test.ts",
+  ]);
+});
+
 test("the session report keeps the test count when the targets exceed 60 kB", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-bun-selection-size-"));
   roots.push(root);
@@ -297,6 +322,30 @@ test("over_max direct runs the change's direct tests when the selection is over 
   });
   const under = await planned(colocated, { max_selected: 10, over_max: "direct" });
   expect(targets(under)).toEqual(["lib/math.test.ts", "test/barrel.test.ts", "test/lazy.test.ts"]);
+});
+
+test("CI-only files are omitted from graph and direct plans but run with full_on", async () => {
+  const changed = {
+    "lib/math.ts": "export const add = 2;\n",
+    "lib/math.test.ts": 'import { add } from "./math";\nadd;\n',
+  };
+  const manifest = JSON.parse(FILES["package.json"]!);
+  const scripts = {
+    "package.json": JSON.stringify({ ...manifest, scripts: { demo: "bun demo.ts" } }),
+  };
+  expect((await planned(scripts)).selection.mode).toBe("selected");
+  const ci_only = ["test/lazy*.test.ts"];
+  const reason = "test/lazy.test.ts matches select.ci_only and runs in CI";
+  const graph = await planned(changed, { ci_only });
+  expect(targets(graph)).toEqual(["lib/math.test.ts", "test/barrel.test.ts"]);
+  expect(graph.selection.reasons).toContain(reason);
+  const direct = await planned(changed, { ci_only, max_selected: 1, over_max: "direct" });
+  expect(direct.selection).toMatchObject({ mode: "selected", direct: true });
+  expect(targets(direct)).toEqual(["lib/math.test.ts"]);
+  expect(direct.selection.reasons).toContain(reason);
+  const full = await planned(changed, { ci_only, full_on: ["lib/math.ts"] });
+  expect(full.selection.mode).toBe("full");
+  expect(full.invocations[0]?.argv.at(-1)).toStartWith("--reporter-outfile=");
 });
 
 test("over_max direct also runs the direct tests when the selection can't be proved", async () => {

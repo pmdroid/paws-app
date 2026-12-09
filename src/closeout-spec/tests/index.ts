@@ -21,6 +21,7 @@ export {
 export type {
   FailedTest,
   StoredFailedTests,
+  TestRetry,
   StoredTestSelection,
   TestAdapter,
   TestContext,
