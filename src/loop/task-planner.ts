@@ -44,11 +44,10 @@ export function createTaskPlanner(options: {
     async plan(input: {
       taskKey: string;
       sessionId: string;
-      itemId?: string;
       profile?: AgentProfile;
       helper?: AgentProfile;
       request: (signal: AbortSignal) => Promise<string | readonly PromptPart[]>;
-      onLaneWait?: (waiting: boolean) => Promise<void>;
+      agentRunner?: typeof runAgent;
     }): Promise<StoredTaskClassification> {
       const initialStopVersion = stopVersion;
       const initialSessionStop = sessionStopVersions.get(input.sessionId);
@@ -101,7 +100,7 @@ export function createTaskPlanner(options: {
           helper: input.helper,
           signal: controller.signal,
           launch: options.launch,
-          agentRunner: options.agentForSession?.(input.sessionId, input.onLaneWait, input.itemId),
+          agentRunner: input.agentRunner ?? options.agentForSession?.(input.sessionId),
           onCleanupFailure: () => blockLinearSessionCleanup(store, input.sessionId),
         });
         await current();

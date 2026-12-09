@@ -99,6 +99,7 @@ export function createRemoteSessionAgentRunner(options: {
       purpose: HelperCommand["purpose"],
       onLaneWait?: (waiting: boolean) => Promise<void>,
       itemId?: string,
+      requiredRunnerId?: string,
     ) {
       const attempt = async (
         input: RunAgentOptions,
@@ -151,7 +152,11 @@ export function createRemoteSessionAgentRunner(options: {
             purpose === "classify" || purpose === "select_repository"
               ? await store.run((q) => options.helpers.openSteps(q, sessionId))
               : null;
-          if (open?.purpose === purpose && open.prompt === input.prompt) {
+          if (
+            open?.purpose === purpose &&
+            open.prompt === input.prompt &&
+            (!requiredRunnerId || open.runnerId === requiredRunnerId)
+          ) {
             command = open;
             placed = open.account ? { ...open.account, named: true } : undefined;
             break;
@@ -168,7 +173,11 @@ export function createRemoteSessionAgentRunner(options: {
                   ...request,
                   onRejected: (refusal) => {
                     const { runnerId, code, until } = refusal;
-                    if (!isInRunnerScope(refusal.eligibilityReason)) return;
+                    if (
+                      (requiredRunnerId && runnerId !== requiredRunnerId) ||
+                      !isInRunnerScope(refusal.eligibilityReason)
+                    )
+                      return;
                     note(runnerId, refusal.detail.replaceAll("-", " "));
                     if (code === "upgrading" || isBusyRefusal(refusal)) {
                       slotBusy = true;
@@ -199,6 +208,7 @@ export function createRemoteSessionAgentRunner(options: {
               held.add(runnerId);
           for (const runner of runners) {
             if (
+              (requiredRunnerId !== undefined && runner.id !== requiredRunnerId) ||
               excluded.includes(runner.id) ||
               (runner.account && excluded.includes(runner.account.bindingId))
             )

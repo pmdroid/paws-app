@@ -1,9 +1,14 @@
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { issueVmAllowanceSteps } from "../issue-vm";
-import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
+import {
+  capacityWaitReadySteps,
+  itemOwnerScopeSteps,
+  type RunnerPlacement,
+} from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
+  readDelegatedIntakeSteps,
   hotFilesSteps,
   getTaskMergeSettingsSteps,
   getTaskLinearReadEntrySteps,
@@ -897,7 +902,7 @@ import {
 } from "./artifacts";
 import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
-import { classifyTask } from "./task-classifier";
+import { classifyTask, helperProfile } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { PLAN_PROMPT, parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
@@ -1076,6 +1081,7 @@ export type OrchestratorOptions = {
       purpose: "classify" | "select_repository",
       onLaneWait?: (waiting: boolean) => Promise<void>,
       itemId?: string,
+      runnerId?: string,
     ): typeof runAgent;
     agentForItem(
       itemId: string,
@@ -1128,11 +1134,13 @@ export type OrchestratorOptions = {
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdicts | null>;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
+  intakePlacement?: Pick<RunnerPlacement, "previewSteps">;
+  issueVmProvidersAvailable?: () => boolean;
   issueVm?: (
     q: Q,
     itemId: string,
     now: number,
-    options?: { create?: boolean },
+    options?: { create?: boolean; repository?: RepositoryBinding | null },
   ) => Steps<IssueVmPlacement | null>;
   /**
    * Why the item's owner has no runner they may use for this agent, for the runner-setup hold
@@ -1339,8 +1347,7 @@ export class Orchestrator {
       home: options.home,
       launch: (input) => this.launchAgent(input),
       agentForSession: options.remoteExecution
-        ? (sessionId, onLaneWait, itemId) =>
-            options.remoteExecution!.agentForSession(sessionId, "classify", onLaneWait, itemId)
+        ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
     });
@@ -2070,6 +2077,56 @@ export class Orchestrator {
     }
   }
 
+  private async needsIssueVmForIntake(sessionId: string) {
+    const preview = this.options.intakePlacement?.previewSteps;
+    if (!preview) return false;
+    const profile = helperProfile(
+      resolveAgentProfiles(loadSettings(this.options.pawsRoot)).implementer,
+    );
+    return this.store.run(
+      function* (this: Orchestrator, q: Q) {
+        const session = yield* getLinearSessionSteps(q, sessionId);
+        if (!session?.organizationId) return false;
+        const workspace = yield* workspaceForOrganizationSteps(q, session.organizationId);
+        const actor =
+          (this.options.linearIntakeActor
+            ? yield* this.options.linearIntakeActor(q, sessionId)
+            : undefined) ?? session.creatorId;
+        const memberUserId = actor ? yield* workspaceUserIdForLinearUserSteps(q, actor) : null;
+        if (!workspace || !memberUserId) return false;
+        let waiting = false;
+        const candidates = yield* preview(q, {
+          sessionId,
+          purpose: "helper",
+          role: "implementer",
+          profile,
+          onRejected({ code, until }) {
+            waiting ||=
+              code === "no_free_capacity" ||
+              code === "account_concurrency_limit" ||
+              code === "upgrading" ||
+              until !== undefined;
+          },
+        });
+        if (candidates.length || waiting) return false;
+        if (
+          this.options.issueVm &&
+          this.options.issueVmProvidersAvailable?.() !== false &&
+          (yield* issueVmAllowanceSteps(q, {
+            workspaceId: workspace.id,
+            memberUserId,
+            at: this.now(),
+          })) > 0
+        )
+          return true;
+        throw new LinearIntakeRefusedError(
+          "You have no runner Paws can use, and issue VMs are off for you. Pair a runner or ask an admin to enable issue VMs.",
+          { response: true },
+        );
+      }.bind(this),
+    );
+  }
+
   async intakeLinearTask(
     issueId: string,
     sessionId: string | null,
@@ -2138,7 +2195,22 @@ export class Orchestrator {
       listDeps,
       loadEpic: async (id: string) => authorizeSnapshot(await progressTracker.loadEpic(id)),
     };
-    const deferred = !savedRequest && (await this.options.remoteExecution?.slotFree?.()) === false;
+    const alreadyAccepted =
+      this.options.intakePlacement &&
+      taskKey &&
+      (await this.store.run((q) => readDelegatedIntakeSteps(q, issueId, taskKey!)));
+    const issueVmIntake = Boolean(
+      this.options.linearTaskModes &&
+      !alreadyAccepted &&
+      !savedRequest &&
+      sessionId &&
+      taskKey &&
+      (await this.needsIssueVmForIntake(sessionId)),
+    );
+    const deferred =
+      alreadyAccepted ||
+      issueVmIntake ||
+      (!savedRequest && (await this.options.remoteExecution?.slotFree?.()) === false);
     const snapshot =
       this.options.linearTaskModes && sessionId && taskKey && !deferred
         ? await authorizeSnapshot(await tracker.loadEpic(issueId))
@@ -2247,7 +2319,13 @@ export class Orchestrator {
             });
       },
       ...(taskKey ? { taskKey } : {}),
-      ...(classification && classification.mode !== "code" ? { singleIssue: true } : {}),
+      issueVmIntake:
+        issueVmIntake ||
+        Boolean(
+          redirect &&
+          (await this.store.run((q) => getWorkItemSteps(q, redirect.itemId)))?.brief?.issueVmIntake,
+        ),
+      singleIssue: issueVmIntake || Boolean(classification && classification.mode !== "code"),
       adoptParent: this.options.adoptLinearParent,
     });
     if (!(await isCurrent())) throw new Error("The Linear request changed during intake");
@@ -4326,7 +4404,7 @@ export class Orchestrator {
   ) {
     const config = loadSettings(this.options.pawsRoot);
     if (
-      (this.options.readRepositoryConfig &&
+      ((this.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
         this.repositoryAdmissions.get(item.id)?.version !== item.version) ||
       (this.hasAdmissionPresets(config) &&
         !(await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item))))
@@ -4386,7 +4464,13 @@ export class Orchestrator {
     options?: { create?: boolean },
   ): Steps<IssueVmPlacement | null> {
     const now = this.now();
-    const placement = yield* this.options.issueVm!(q, itemId, now, options);
+    const item = yield* getWorkItemSteps(q, itemId);
+    const placement = yield* this.options.issueVm!(q, itemId, now, {
+      ...options,
+      ...(item?.brief?.issueVmIntake
+        ? { repository: this.repositoryAdmissions.get(itemId)?.repository ?? null }
+        : {}),
+    });
     if (placement && options?.create !== false)
       yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
     return placement;
@@ -4645,12 +4729,22 @@ export class Orchestrator {
   ): typeof runAgent | undefined {
     if (!this.options.remoteExecution) return undefined;
     if (!item.sessionKey) throw new Error("Remote helper requires a Linear session");
-    return this.options.remoteExecution.agentForSession(
-      item.sessionKey,
-      purpose,
-      this.helperLaneWait(item.id),
-      item.id,
-    );
+    const { remoteExecution } = this.options;
+    const sessionId = item.sessionKey;
+    return async (input) => {
+      const vm = item.brief?.issueVmIntake
+        ? await this.store.run((q) => latestItemIssueVmSteps(q, item.id))
+        : null;
+      if (item.brief?.issueVmIntake && (vm?.state !== "awake" || vm.operation || !vm.runnerId))
+        throw new RunnerUnavailableError("Waiting for its issue VM to be created");
+      return remoteExecution.agentForSession(
+        sessionId,
+        purpose,
+        this.helperLaneWait(item.id),
+        item.id,
+        vm?.runnerId ?? undefined,
+      )(input);
+    };
   }
 
   /** Time a helper spends held back by a busy helper lane counts as waiting, not work. */
@@ -4736,6 +4830,19 @@ export class Orchestrator {
       ? await this.store.run((q) => getTaskClassificationSteps(q, taskKey))
       : null;
     const delegatedIssueId = await this.delegationIssueId(item);
+    const deferredSnapshot =
+      item.brief?.issueVmIntake &&
+      !saved &&
+      delegatedIssueId &&
+      (!classification || (classification.mode === "code" && !classification.redirect))
+        ? await this.tracker!.loadEpic(delegatedIssueId)
+        : null;
+    if (deferredSnapshot && sessionKey && this.options.linearIntakeScope)
+      deferredSnapshot.subIssues = (
+        await this.store.run((q) =>
+          this.options.linearIntakeScope!(q, sessionKey, deferredSnapshot),
+        )
+      ).subIssues;
     if (!saved && !classification && taskKey && sessionKey && delegatedIssueId) {
       if (await this.hasOpenPawsPull(item)) {
         if ((await this.stopped(item.id)) || (await sessionGeneration(sessionKey)) !== generation)
@@ -4752,12 +4859,11 @@ export class Orchestrator {
       classification = await this.taskPlanner.plan({
         taskKey,
         sessionId: sessionKey,
-        itemId: item.id,
         profile: profiles?.implementer,
         helper: profiles
           ? profiles.helper
           : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
-        onLaneWait: this.helperLaneWait(item.id),
+        agentRunner: this.helperRunner(item, "classify"),
         request: async (signal) =>
           this.classificationRequest(
             sessionKey,
@@ -4768,15 +4874,27 @@ export class Orchestrator {
                   title: item.brief.issue.title,
                   description: item.brief.issue.description,
                   acceptanceCriteria: item.brief.issue.acceptanceCriteria,
-                  subIssues: [],
+                  subIssues: deferredSnapshot?.subIssues ?? [],
                 }
               : await this.tracker!.loadEpic(delegatedIssueId),
             signal,
           ),
       });
     }
+    if (
+      taskKey &&
+      classification?.mode === "code" &&
+      deferredSnapshot?.subIssues.some(
+        (child) => !["completed", "canceled"].includes(child.stateType ?? ""),
+      )
+    ) {
+      await this.store.transaction((q) =>
+        resolveTaskClassificationSteps(q, { taskKey, itemId: item.id, context: "" }),
+      );
+      classification = await this.store.run((q) => getTaskClassificationSteps(q, taskKey));
+    }
     if (taskKey && classification?.mode === "code" && classification.redirect) {
-      await this.intakeLinearTask((await this.delegationIssueId(item))!, item.sessionKey, taskKey);
+      await this.intakeLinearTask(delegatedIssueId!, item.sessionKey, taskKey);
       await this.dispatch();
       return false;
     }
@@ -11378,7 +11496,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     modelVerdicts: Map<string, ItemRunnerVerdicts>,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
-    if (!item || !config) return null;
+    if (!item || !config || item.brief?.issueVmIntake) return null;
     const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
     if (!profile) return null;
     const verdicts = yield* itemRunners(
@@ -13227,15 +13345,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
         if (!turns.length) return;
       }
-      const result = await this.intakeLinearTask(
-        session.issueId,
-        sessionId,
-        `turn:${turns[0]!.eventKey}`,
-        { followupBodies: turns.map((turn) => turn.body), conversation },
-      );
+      const keys = turns.map((turn) => turn.eventKey);
+      const result = await this.intakeLinearTask(session.issueId, sessionId, `turn:${keys[0]}`, {
+        followupBodies: turns.map((turn) => turn.body),
+        conversation,
+      }).catch(async (error: unknown) => {
+        if (!(error instanceof LinearIntakeRefusedError) || !error.response) throw error;
+        await this.enqueueSessionProgress(
+          { sessionId, kind: "response", body: error.message },
+          `intake-refused:${keys[0]}`,
+          session.generation,
+        );
+        await this.store.transaction((q) => discardLinearTurnsSteps(q, sessionId, keys));
+        await this.flush();
+        return null;
+      });
+      if (!result) return;
       if (!result.ok) throw new Error("Follow-up task intake failed");
       if (result.items.length === 0) {
-        const keys = turns.map((turn) => turn.eventKey);
         const now = () => this.now();
         await this.store.transaction(function* (q) {
           yield* discardLinearTurnsSteps(q, sessionId, keys);
@@ -15914,8 +16041,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : savedAnswer
             ? repositoryAnswer(savedAnswer.answer, savedAnswer.candidates)
             : null;
-      if (!selected && savedAnswer) {
-        const offered = savedAnswer.candidates.filter((previous) =>
+      const inferFromIssue =
+        !savedAnswer &&
+        item.brief?.issueVmIntake &&
+        candidates.length > 1 &&
+        !(await this.repositoryBeforeSelection(item));
+      if (!selected && (savedAnswer || inferFromIssue)) {
+        const original = savedAnswer?.candidates ?? candidates;
+        const offered = original.filter((previous) =>
           candidates.some(
             (candidate) =>
               previous.owner === candidate.owner &&
@@ -15925,9 +16058,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
         const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
         selected = await interpretRepositoryAnswer({
-          answer: savedAnswer.answer,
+          answer: savedAnswer?.answer ?? (await this.workContext(item)).slice(0, 16_000),
+          issueContext: inferFromIssue === true,
           candidates: offered,
-          offered: savedAnswer.candidates,
+          offered: original,
           itemId: item.id,
           pawsRoot: this.options.pawsRoot,
           home: this.options.home,
