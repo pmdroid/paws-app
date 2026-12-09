@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
 import { excludeCiOnly } from "./ci-only";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import { anyPathMatches, pathMatches } from "../evaluate/paths";
 import {
   isPythonTest,
@@ -26,8 +25,6 @@ const PREFIXES = [
 
 const SHARED =
   /^(conftest\.py|pyproject\.toml|uv\.lock|poetry\.lock|requirements[^/]*\.txt|setup\.py|setup\.cfg|pytest\.ini|tox\.ini)$/;
-const CONFIG_FILES =
-  "pytest.toml .pytest.toml pytest.ini .pytest.ini setup.cfg pyproject.toml tox.ini".split(" ");
 const PYTEST_CONFIG = /(^|\/)(\.?pytest\.(?:ini|toml)|setup\.cfg|pyproject\.toml|tox\.ini)$/;
 const REFUSED = /^--(keyword|junit-?xml)(=|$)/;
 const SHORT_FLAGS = "qvxsl";
@@ -43,8 +40,8 @@ function optionAllowed(part: string): boolean {
   return true;
 }
 
-function invocation(context: TestContext, raw: TestPlan["selection"], retry = false): TestPlan {
-  const selection = raw.mode === "selected" && !retry ? excludeCiOnly(context, raw) : raw;
+function invocation(context: TestContext, raw: TestPlan["selection"]): TestPlan {
+  const selection = raw.mode === "selected" ? excludeCiOnly(context, raw) : raw;
   if (selection.mode === "selected" && !selection.targets.length)
     return {
       selection,
@@ -64,9 +61,7 @@ function invocation(context: TestContext, raw: TestPlan["selection"], retry = fa
           "-o",
           "junit_family=xunit1",
           `--junitxml=${outfile}`,
-          ...files.map(
-            (file) => `${retry ? "./" : ""}${dir === undefined ? file : posix.relative(dir, file)}`,
-          ),
+          ...files.map((file) => (dir === undefined ? file : posix.relative(dir, file))),
         ],
       },
     ],
@@ -184,7 +179,6 @@ async function plan(context: TestContext): Promise<TestPlan> {
 export const pytestTestAdapter: TestAdapter = {
   plan,
   full: (context) => fullPlan(context),
-  files: (context, selection) => invocation(context, selection, true),
   fullFiles: async (context) => {
     const head = within(
       await context.snapshot(context.head, PYTEST_CONFIG),
@@ -202,33 +196,4 @@ export function pytestExecError(exec: readonly string[]): string | undefined {
     return undefined;
   }
   return `select runner pytest needs exec to run pytest, as "pytest", "python -m pytest", "uv run pytest" or "poetry run pytest", and pass only options, as --option=value, without -k or --junitxml`;
-}
-
-export async function pytestMayStopEarly(context: TestContext): Promise<boolean> {
-  const { exec } = context.item;
-  const prefix = PREFIXES.find((parts) => parts.every((part, index) => exec[index] === part));
-  if (!prefix || context.env.PYTEST_ADDOPTS) return true;
-  if (
-    exec
-      .slice(prefix.length)
-      .some(
-        (arg) =>
-          /^--(?:maxfail|exitfirst|override-ini|config-file|rootdir)(?:=|$)/.test(arg) ||
-          /^-[qvsl]*[xoc]/.test(arg),
-      )
-  )
-    return true;
-  const head = await context.snapshot(context.head, null);
-  const paths = new Set(
-    [...head.paths]
-      .filter((path) => PYTEST_CONFIG.test(path))
-      .map((path) => join(context.cwd, path)),
-  );
-  for (let dir = context.dir; ; dir = dirname(dir)) {
-    for (const file of CONFIG_FILES) paths.add(join(dir, file));
-    if (dirname(dir) === dir) break;
-  }
-  return [...paths].some(
-    (path) => existsSync(path) && /\baddopts\b/.test(readFileSync(path, "utf8")),
-  );
 }

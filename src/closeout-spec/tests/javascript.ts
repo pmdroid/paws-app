@@ -184,9 +184,11 @@ export function javascriptAdapter(runner: JavaScriptRunner): TestAdapter {
             }),
       };
     },
-    files: (context, selection) => ({
-      selection,
-      ...runner.invocation(context, selection.targets),
+    ...(runner.name === "bun" && {
+      files: (context, selection) => ({
+        selection,
+        ...runner.invocation(context, selection.targets),
+      }),
     }),
     full: (context) => fullPlan(runner, context),
     fullFiles: async (context) => {

@@ -6,7 +6,6 @@ import { readAt, snapshotAt, testChanges } from "./git";
 import { MAX_GO_REPORT_BYTES, parseGoJson } from "./go-json";
 import { MAX_REPORT_BYTES, parseJunit } from "./junit";
 import { adapterFor } from "./select";
-import { pytestMayStopEarly } from "./pytest";
 import type {
   FailedTest,
   SelectedCommand,
@@ -84,8 +83,6 @@ export async function runTestCheck<R extends TestExecuted>(input: {
       }
     }
     const read = ran ? projectPaths(readReport(plan), plan, cwd, item.dir) : { failures: [] };
-    if (read.failures.length && (await mayStopEarly(context)))
-      read.failures.push({ kind: "skipped-crash", message: "Fail-fast may have left tests unrun" });
     const ok =
       ran &&
       results.every((result) => result.code === 0) &&
@@ -167,7 +164,7 @@ async function planOf(
   retry?: TestRetry,
 ): Promise<TestPlan> {
   try {
-    if (adapter.files && retry && !(await mayStopEarly(context))) {
+    if (adapter.files && retry && !context.item.exec.some((arg) => /^--bail(?:=|$)/.test(arg))) {
       const { paths } = await context.snapshot(context.head, null);
       const { dir } = context.item;
       const targets = [...retry.files];
@@ -194,15 +191,6 @@ async function planOf(
       selection: { mode: "full", reasons: [...plan.selection.reasons, `planning failed: ${why}`] },
     };
   }
-}
-
-function mayStopEarly(context: TestContext): boolean | Promise<boolean> {
-  return context.item.select.runner === "pytest"
-    ? pytestMayStopEarly(context).catch((error: unknown) => {
-        journalCaught(error, "tests.pytestMayStopEarly", context.item.id);
-        return true;
-      })
-    : context.item.exec.some((arg) => /^--bail(?:=|$)/.test(arg));
 }
 
 function dirReason(item: SelectedCommand): string {

@@ -501,24 +501,32 @@ test("vitest and jest select what the bun runner selects and name the failed tes
     const plan = await config(jestTestAdapter, ["bunx", "jest"], path);
     expect(plan.selection.reasons).toContain(`${path} changed`);
   }
-  for (const [adapter, report] of [
-    [vitestTestAdapter, VITEST_FAILING],
-    [jestTestAdapter, JEST_FAILING],
+  for (const [runner, adapter, report, exec] of [
+    ["vitest", vitestTestAdapter, VITEST_FAILING, ["vitest", "run"]],
+    ["jest", jestTestAdapter, JEST_FAILING, ["jest"]],
+    ["jest", jestTestAdapter, JEST_FAILING, ["jest", "-b"]],
   ] as const) {
     const root = mkdtempSync(join(tmpdir(), "paws-js-runner-"));
     roots.push(root);
+    git(root, "init", "-b", "main");
+    commit(root, `${runner}.config.ts`, "export default { bail: 1 };\n");
+    const base = git(root, "rev-parse", "HEAD");
+    commit(root, "test/math.test.ts", "export {};\n");
+    commit(root, "test/later.test.ts", "export {};\n");
     JEST_JUNIT(root);
     const result = await runTestCheck({
       item: {
-        ...{ id: "t", kind: "command", gate: "beforePR", exec: ["jest"], timeoutSeconds: 60 },
-        select: { runner: "jest" },
+        ...{ id: "t", kind: "command", gate: "beforePR", exec: [...exec], timeoutSeconds: 60 },
+        select: { runner },
       },
       cwd: root,
-      base: "HEAD",
+      base,
       head: "HEAD",
       env: {},
-      adapter: { plan: (context) => adapter.full(context), full: adapter.full },
+      adapter,
+      retry: { attempt: 1, files: ["test/math.test.ts"] },
       execute: async (invocation) => {
+        expect(invocation.argv.join(" ")).toContain("test/later.test.ts");
         const out = invocation.argv.find((part) => part.startsWith("--outputFile="));
         const dir = invocation.argv.find((part) => part.startsWith("JEST_JUNIT_OUTPUT_DIR="));
         const path = out?.slice(13) ?? join(dir!.slice(22), "junit.xml");

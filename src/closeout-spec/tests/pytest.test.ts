@@ -109,7 +109,6 @@ test("the pytest runner runs exec in full with a JUnit report and names failed a
     selection: { mode: "full", files: 2 },
     failures: [
       { file: "tests/test_math.py", name: "tests.test_math.TestAdd > test_bad", kind: "failed" },
-      { kind: "skipped-crash", message: "Fail-fast may have left tests unrun" },
     ],
   });
   const broken = await check(root, writing(COLLECTION, 2));
@@ -141,20 +140,23 @@ test.skipIf(!HAS_PYTEST)("a fixture Python project reports through real pytest",
   expect((await check(root, real)).result.problem).toBe("the test report lists no tests");
 });
 
-test.each(["no fail-fast", "combined -qx", "pytest.ini"])("pytest retry with %s", async (mode) => {
-  const file = "tests/test_math.py";
-  const root = project({
-    [file]: "",
-    ...(mode === "pytest.ini" ? { "pytest.ini": "[pytest]\naddopts = -x\n" } : {}),
-  });
-  const { result } = await check(
-    root,
-    writing(FAILED, 1),
-    ["pytest", mode === "combined -qx" ? "-qx" : "-q"],
-    { attempt: 1, files: [file] },
-  );
-  expect(result.selection.mode).toBe(mode === "no fail-fast" ? "selected" : "full");
-});
+test.each(["-q", "-qx", "--stepwise", "--sw", "pytest.ini"])(
+  "pytest retry with %s",
+  async (mode) => {
+    const file = "tests/test_math.py";
+    const root = project({
+      [file]: "",
+      ...(mode === "pytest.ini" ? { "pytest.ini": "[pytest]\naddopts = -x\n" } : {}),
+    });
+    const { result } = await check(
+      root,
+      writing(FAILED, 1),
+      ["pytest", mode === "pytest.ini" ? "-q" : mode],
+      { attempt: 1, files: [file] },
+    );
+    expect(result.selection.mode).toBe("full");
+  },
+);
 
 test("pytest exec must run pytest with options only", () => {
   for (const exec of [
