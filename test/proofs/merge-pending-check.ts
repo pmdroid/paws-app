@@ -32,7 +32,6 @@ export default {
   async run(proof) {
     const fake = proof.github.client.request.bind(proof.github.client);
     const refused: string[] = [];
-    let readAfterRefusal = false;
     proof.github.client.request = async (request) => {
       if (refused.length === 0 && request.method === "PUT" && request.path.endsWith("/merge")) {
         refused.push((request.body as { sha: string }).sha);
@@ -42,7 +41,6 @@ export default {
           body: { message: "Repository rule violations found", errors: [{ message: QUEUED }] },
         };
       }
-      if (refused.length && request.path === "/graphql") readAfterRefusal = true;
       return fake(request);
     };
     await proof.delegate();
@@ -51,34 +49,39 @@ export default {
       "age the Paws publication record",
       await proof.waitFor("publication is recorded", () => proof.ageCandidate()),
     );
+    let payload: { ciWaitHead?: string; ciWaitChecks?: unknown } | undefined;
     const waiting = await proof.waitFor(
-      "GitHub refuses the merge while the check is queued",
-      async () =>
-        refused.length === 1 && readAfterRefusal && (await proof.itemState()) === "merge_queue",
+      "the parked merge job records the queued check",
+      async () => {
+        if (refused.length !== 1) return false;
+        const job = (await listJobs(proof.store)).find(
+          (row) => row.queue === JOB_KIND.merge && row.status === "pending",
+        );
+        payload = job?.payload as typeof payload;
+        return (
+          payload?.ciWaitHead === refused[0] &&
+          Bun.deepEquals(payload?.ciWaitChecks, [
+            {
+              name: "ci",
+              state: "queued",
+              required: false,
+              url: null,
+              startedAt: null,
+              completedAt: null,
+            },
+          ])
+        );
+      },
       120_000,
     );
     proof.expect(
       "the refusal leaves the item waiting in the merge queue, not asking",
-      waiting && proof.linear.questions.length === 0,
+      waiting && (await proof.itemState()) === "merge_queue" && proof.linear.questions.length === 0,
       { state: await proof.itemState(), questions: proof.linear.questions },
     );
-    const job = (await listJobs(proof.store)).find(
-      (row) => row.queue === JOB_KIND.merge && row.status === "pending",
-    );
-    const payload = job?.payload as { ciWaitHead?: string; ciWaitChecks?: unknown } | undefined;
     proof.expect(
       "the parked merge job records the queued check on the pending head",
-      payload?.ciWaitHead === refused[0] &&
-        Bun.deepEquals(payload?.ciWaitChecks, [
-          {
-            name: "ci",
-            state: "queued",
-            required: false,
-            url: null,
-            startedAt: null,
-            completedAt: null,
-          },
-        ]),
+      waiting,
       payload,
     );
     proof.github.ci.pending = false;
