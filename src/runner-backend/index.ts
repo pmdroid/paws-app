@@ -49,6 +49,8 @@ import {
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getWorkItemSteps,
+  missingModelOptions,
+  runnerRejectionsLine,
   reachTimeLimit,
   refundLostTurnAsync,
   listHooks,
@@ -175,6 +177,7 @@ import {
   isResponseTaskMode,
   PawsShutdown,
   RunnerCapacityWait,
+  RunnerModelUnavailable,
   StaleQuestionOwner,
   assertQuestionOwner,
   RunnerSetupRequired,
@@ -394,8 +397,12 @@ export function createRemoteAgentRunner(options: {
     const selected = await place(itemId, placement, rejected, offered, untils);
     if (selected) return { ...selected, offered };
     const details: string[] = [];
-    for (const refusal of rejected)
-      details.push(`${await runnerName(refusal.runnerId)}: ${refusal.detail}`);
+    for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
+      const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
+      details.push(
+        `${await runnerName(runnerId)}: ${reasons.map(({ detail }) => detail).join(", ")}`,
+      );
+    }
     if (!details.length) details.push("no paired runners in the task workspace");
     console.warn("Runner placement failed", {
       itemId,
@@ -407,6 +414,11 @@ export function createRemoteAgentRunner(options: {
     // holds the task until the delegator sets a runner up. Later runs wait as before.
     const busy = busyRunners(rejected);
     const agent = placement.profile?.agent;
+    const model = placement.profile?.model;
+    const alternatives = offered.length ? null : missingModelOptions(rejected);
+    if (agent && model && alternatives)
+      throw new RunnerModelUnavailable(placement.role, agent, model, alternatives, details);
+    const placementReasons = [runnerRejectionsLine(details)];
     if (agent && !offered.length && rejected.some(({ code }) => code === "not_signed_in")) {
       const vm = await store.run((q) => latestItemIssueVmSteps(q, itemId));
       if (
@@ -417,7 +429,7 @@ export function createRemoteAgentRunner(options: {
         throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
     }
     if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
-      throw new RunnerCapacityWait([], undefined, details);
+      throw new RunnerCapacityWait([], undefined, placementReasons);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
@@ -440,7 +452,6 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const model = placement.profile?.model;
     const modelWait = Boolean(
       busy.length === 0 &&
       agent &&
@@ -459,7 +470,7 @@ export function createRemoteAgentRunner(options: {
             ? SESSION_GRACE_MS
             : undefined
           : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
-        details,
+        placementReasons,
         modelWait,
         accountLimits(rejected),
       );
@@ -585,6 +596,16 @@ export function createRemoteAgentRunner(options: {
           },
         })
       : [];
+    const alternatives = offered.length ? null : missingModelOptions(rejected);
+    const agent = placement.profile?.agent;
+    if (agent && placement.profile?.model && alternatives)
+      return new RunnerModelUnavailable(
+        placement.role,
+        agent,
+        placement.profile.model,
+        alternatives,
+        [`${name}: ${agent} doesn't offer ${model}`],
+      );
     return modelMissWait(
       rejected,
       offered.map((runner) => runner.id),

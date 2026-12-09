@@ -225,14 +225,22 @@ export function* pruneFinishedAgentModelProbesSteps(
 
 export function* dropCatalogModelSteps(
   q: Q,
-  entry: { runnerId: string; agent: string; model: string },
+  entry: { runnerId: string; agent: string; model: string; startedAt: number },
 ) {
   const { agentModelCatalog: m } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ userId: m.userId, resultJson: jsonText(m.resultJson) })
       .from(m)
-      .where(and(eq(m.runnerId, entry.runnerId), eq(m.agent, entry.agent), eq(m.model, ""))),
+      .where(
+        and(
+          eq(m.runnerId, entry.runnerId),
+          eq(m.agent, entry.agent),
+          eq(m.model, ""),
+          lte(m.updatedAt, entry.startedAt),
+        ),
+      )
+      .for("update"),
   );
   for (const row of rows) {
     const result = JSON.parse(row.resultJson) as { models?: { id: string }[] };

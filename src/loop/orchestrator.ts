@@ -150,6 +150,9 @@ import {
   type RestartHandoff,
   activateLinearItemSteps,
   answeredItemQuestionSteps,
+  itemQuestionStatusSteps,
+  missingModelOptions,
+  runnerRejectionsLine,
   lastSuccessfulImplementationSteps,
   workspaceAgentRunnersSteps,
   latestModelCatalogSteps,
@@ -378,6 +381,7 @@ import {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  RunnerModelUnavailable,
   StaleQuestionOwner,
   ReviewerModelConflict,
   RunnerSetupRequired,
@@ -929,6 +933,8 @@ import {
   KEEP_WAITING,
   MOVE_TO_ANOTHER_RUNNER,
   REVIEWER_MODEL_REASON,
+  missingModelReason,
+  applyModelAnswersSteps,
   reviewerModelAlternatives,
   type ReviewerRunner,
   waitForRunner,
@@ -1109,7 +1115,7 @@ export type OrchestratorOptions = {
   itemRunners?: (
     q: Q,
     itemId: string,
-    profile: { agent: string; model?: string | null },
+    profile: { agent: string; model?: string | null; role?: ProfileRole },
     now: number,
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdicts | null>;
@@ -2590,7 +2596,7 @@ export class Orchestrator {
           if (
             (await context.isCurrent()) &&
             ((await this.askRecoveryBudget(item.id, error)) ||
-              (await this.askReviewerModel(item.id, error)))
+              (await this.askAboutModel(item.id, error)))
           )
             return;
           const wait = await this.nextRunnerWait(job, error);
@@ -3296,6 +3302,7 @@ export class Orchestrator {
         (await this.requeueForModel(item, job, STARTUP_RESUMED, retryCount(job.payload)))
       )
         return;
+      if (await this.askAboutModel(item.id, error)) return;
       if (capacityWaitIn(error)?.modelWait && (await this.requeueForModel(item, job))) {
         journalCaught(
           error,
@@ -3386,7 +3393,6 @@ export class Orchestrator {
         );
         return;
       }
-      if (await this.askReviewerModel(item.id, error)) return;
       const wait = await this.nextRunnerWait(job, error);
       if (wait) {
         // Settle the attempt before the park. The parked interval is waiting, not a lease expiry,
@@ -3947,7 +3953,8 @@ export class Orchestrator {
     // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
     // its clock starts when the runners stop being offered.
     const waited = previous && previous.runnerIds.length > 0 === busy ? previous : null;
-    if (!busy && waited && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) return null;
+    if (!busy && !error.modelWait && waited && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS)
+      return null;
     return {
       since: waited?.since ?? this.now(),
       attempt: waited ? waited.attempt + 1 : 0,
@@ -7126,13 +7133,26 @@ export class Orchestrator {
       () => null,
       (error: unknown) => (error instanceof ReviewerModelConflict ? error : Promise.reject(error)),
     );
-    if (conflict) return (await this.askReviewerModel(item.id, conflict)) ? "asked" : null;
+    if (conflict) return (await this.askAboutModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
     const [codes, reasons]: [string[], string[]] = [[], []];
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
-      const verdicts = await this.store.run((q) => itemRunners(q, item.id, profile, this.now()));
+      const verdicts = await this.store.run((q) =>
+        itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
+      );
       if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
+      const alternatives = missingModelOptions(verdicts.runners);
+      if (
+        profile === reviewer &&
+        alternatives &&
+        profile.model &&
+        (await this.askAboutModel(
+          item.id,
+          new RunnerModelUnavailable("reviewer", profile.agent, profile.model, alternatives, []),
+        ))
+      )
+        return "asked";
       if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
       reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
@@ -7155,7 +7175,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return "asked";
     }
-    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer: no runner can take it (${reasons.join("; ")}). Waiting won't change this. Fix it and choose Retry, or stop.`;
+    const body = `${item.linearIdentifier} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
     return (await this.askUnchangingError(item, body))
       ? "asked"
       : (codes[0] as PlacementRefusalCode);
@@ -7192,8 +7212,58 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return stamped ? { ...job, payload: next } : job;
   }
 
-  private async askReviewerModel(itemId: string, error: unknown): Promise<boolean> {
+  private *askMissingModelSteps(
+    q: Q,
+    item: WorkItemRecord,
+    { role, agent, model, alternatives }: RunnerModelUnavailable,
+  ): Steps<boolean> {
+    const sessionId = this.activitySession(item);
+    if (
+      !sessionId ||
+      item.cancelRequested ||
+      !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state)
+    )
+      return false;
+    const reason = missingModelReason(role, agent, model);
+    const status = yield* itemQuestionStatusSteps(q, item.id, reason);
+    if (status) return status === "open" || status === "queued";
+    const implemented =
+      role === "reviewer" ? (yield* lastSuccessfulImplementationSteps(q, item.id))?.model : null;
+    const allowed = loadSettings(this.options.pawsRoot).agentSettings?.allowed;
+    const options = alternatives
+      .filter(
+        (id) =>
+          [...id].length <= 80 &&
+          ![implemented, "auto", "default"].includes(id) &&
+          workspaceProfileAllowed({ agent: agent as AgentProfile["agent"], model: id }, allowed),
+      )
+      .slice(0, 8);
+    yield* askSteps(
+      q,
+      { itemId: item.id, runId: item.currentRunId, sessionId, version: item.version },
+      "runner-wait",
+      `No runner offers ${agent} ${model} for this repository. Pick another model or sign in with an account that offers it.`,
+      {
+        options: options.length ? options : ["Retry"],
+        reason,
+        now: this.now(),
+      },
+    );
+    return true;
+  }
+
+  private async askAboutModel(itemId: string, error: unknown): Promise<boolean> {
     const conflict = capacityWaitIn(error);
+    if (conflict instanceof RunnerModelUnavailable) {
+      const asked = await this.store.transaction(
+        function* (this: Orchestrator, q: Q) {
+          const item = yield* getWorkItemSteps(q, itemId, true);
+          return item ? yield* this.askMissingModelSteps(q, item, conflict) : false;
+        }.bind(this),
+      );
+      if (asked) await this.flush();
+      return asked;
+    }
     if (!(conflict instanceof ReviewerModelConflict)) return false;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     const sessionId = item && this.activitySession(item);
@@ -10879,6 +10949,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (entry.expires <= this.now()) this.repositoryAdmissions.delete(id);
     const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
     const missingAccounts = new Map<string, MissingAgentAccount>();
+    const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
     await dispatch(this.store, {
       ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
@@ -10922,13 +10993,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : {}),
       onWaiting: (itemIds) => this.noteQueued(itemIds),
       onWaits: async (waits) => {
-        await this.noteWaits(waits);
+        await this.noteWaits(waits, modelVerdicts);
         await this.finishOpenedSessions();
       },
       ...(itemRunners
         ? {
             itemRunners: (q: Q, itemId: string) =>
-              this.itemRunnersSteps(q, itemId, itemRunners, config),
+              this.itemRunnersSteps(q, itemId, itemRunners, config, modelVerdicts),
             waitingFor: queueWaitingFor,
           }
         : {}),
@@ -11066,7 +11137,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     if (recoveryAgent && isImplementer(recoveryAgent))
       profiles.implementer = { agent: recoveryAgent, model: null };
-    return profiles;
+    return yield* applyModelAnswersSteps(q, item.id, profiles);
   }
 
   private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
@@ -11079,6 +11150,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string,
     itemRunners: NonNullable<OrchestratorOptions["itemRunners"]>,
     config: ReturnType<typeof loadSettings> | null,
+    modelVerdicts: Map<string, ItemRunnerVerdicts>,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
@@ -11091,6 +11163,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       this.now(),
       this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
     );
+    if (profile.model && verdicts) {
+      const status = yield* itemQuestionStatusSteps(
+        q,
+        item.id,
+        missingModelReason("implementer", profile.agent, profile.model),
+      );
+      if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
+      if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
+        modelVerdicts.set(itemId, verdicts);
+    }
     if (!verdicts || !this.options.issueVm) return verdicts;
     const scope = yield* itemOwnerScopeSteps(q, itemId);
     if (!scope) return verdicts;
@@ -11267,21 +11349,44 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  private async noteWaits(waits: readonly ItemWait[]): Promise<void> {
+  private async noteWaits(
+    waits: readonly ItemWait[],
+    modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+  ): Promise<void> {
     const current = new Set(waits.map((wait) => wait.itemId));
     for (const itemId of this.waitFaces.keys())
       if (!current.has(itemId)) this.waitFaces.delete(itemId);
-    for (const wait of waits) await this.store.transaction((q) => this.noteWaitSteps(q, wait));
+    for (const wait of waits)
+      await this.store.transaction((q) =>
+        this.noteWaitSteps(q, wait, modelVerdicts?.get(wait.itemId)),
+      );
   }
 
-  private *noteWaitSteps(q: Q, given: ItemWait): Steps<void> {
+  private *noteWaitSteps(q: Q, given: ItemWait, verdicts?: ItemRunnerVerdicts): Steps<void> {
     const wait = sortedWait(given);
     const round =
       wait.kind === "runner" && wait.restart ? yield* fixRoundsSteps(q, wait.itemId) : 0;
     const face = JSON.stringify([wait, round]);
     if (this.waitFaces.get(wait.itemId) === face) return;
-    const item = yield* getWorkItemSteps(q, wait.itemId);
+    const item = yield* getWorkItemSteps(
+      q,
+      wait.itemId,
+      wait.kind === "runner" && !!verdicts?.model,
+    );
     if (!item || item.version !== wait.version || item.sessionKey !== wait.sessionId) return;
+    if (wait.kind === "runner" && verdicts?.model) {
+      if (verdicts.awaitingModelAnswer) return;
+      const options = missingModelOptions(verdicts.runners);
+      if (
+        options &&
+        (yield* this.askMissingModelSteps(
+          q,
+          item,
+          new RunnerModelUnavailable("implementer", verdicts.agent, verdicts.model, options, []),
+        ))
+      )
+        return;
+    }
     if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
       yield* this.postSteps(q, item, "thought", wait.noRunner, wait.reminderKey, {
         deduplicateThought: false,
@@ -14726,17 +14831,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async profileSnapshot(runId: string): Promise<AgentProfiles> {
-    const profiles = await this.storedProfiles(runId);
-    const answer = await this.store.run(function* (q) {
+    const stored = await this.storedProfiles(runId);
+    return this.store.run(function* (q) {
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
-      return itemId ? yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON) : null;
+      if (!itemId) return stored;
+      const profiles = { ...stored };
+      const answer = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
+      const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
+      if (model) {
+        const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
+        profiles.reviewer = { ...same, agent, model };
+        if (profiles.reviewerFallback?.agent === agent) delete profiles.reviewerFallback;
+      }
+      return yield* applyModelAnswersSteps(q, itemId, profiles);
     });
-    const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
-    if (!model) return profiles;
-    const { reviewerFallback, ...rest } = profiles;
-    const kept = reviewerFallback?.agent === agent ? rest : profiles;
-    const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
-    return { ...kept, reviewer: { ...same, agent, model } };
   }
 
   private async storedProfiles(runId: string): Promise<AgentProfiles> {

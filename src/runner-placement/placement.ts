@@ -70,7 +70,7 @@ import { BINDING_REASON_TEXT, classifyAgentFailure } from "./account-health";
 import {
   accountRefusalCode,
   repositoryRejectionSteps,
-  runnerOffersModelSteps,
+  modelRefusalSteps,
   resolveRunnerAccountSteps,
   type AccountFit,
   type AccountRefusal,
@@ -124,7 +124,6 @@ export type PlacementPrecomputed = {
   eligible: readonly EligibleRunner[];
   repositoryRefusals: ReadonlyMap<string, string | null>;
   accountFits: ReadonlyMap<string, AccountFit | AccountRefusal>;
-  catalog: boolean;
 };
 
 type PlacementOptions = {
@@ -166,11 +165,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       input.purpose,
       input.role,
     ]);
-  }
-  function* catalogSteps(q: Q, itemId: string | null | undefined, role?: string) {
-    if (role === "reviewer") return false;
-    const item = itemId ? yield* getWorkItemSteps(q, itemId) : null;
-    return item?.state !== "verifying" && item?.state !== "merge_queue";
   }
   function* policySteps(q: Q, id: string, agent?: string) {
     return JSON.stringify(yield* runnerPlacementPolicySteps(q, id, agent));
@@ -359,7 +353,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         exceptCommandId: input.commandId,
         bindingId: account.bindingId,
         role: input.role,
-        catalog: yield* catalogSteps(q, input.itemId, input.role),
       },
       options,
     );
@@ -376,7 +369,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
   ) {
     input.signal?.throwIfAborted();
     const current = yield* scopeSteps(q, input);
-    const catalog = yield* catalogSteps(q, input.itemId, input.role);
     let admissionRunner: string | null | undefined = null;
     if (!preview && input.purpose === "work" && input.role === "implementer" && input.itemId)
       for (const row of yield* schedulerRunnerSlotsSteps(q, now()))
@@ -448,16 +440,14 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         : null;
     const pinnedOnline =
       pinnedReachable &&
-      (!catalog ||
-        !input.profile?.model ||
-        (agent !== undefined &&
-          (yield* runnerOffersModelSteps(
-            q,
-            pinnedRunnerId!,
-            agent,
-            input.profile.model,
-            !!options.apiKeySteps,
-          )))) &&
+      (agent === undefined ||
+        !(yield* modelRefusalSteps(
+          q,
+          pinnedRunnerId!,
+          agent,
+          input.profile?.model,
+          !!options.apiKeySteps,
+        ))) &&
       !(
         pinnedFit &&
         "reason" in pinnedFit &&
@@ -552,7 +542,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       if (agent !== undefined) {
         const resolved =
           usePrecomputed &&
-          precomputed.catalog === catalog &&
           !input.excludeRunnerIds?.length &&
           precomputed.accountFits.has(runner.id)
             ? precomputed.accountFits.get(runner.id)!
@@ -566,7 +555,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                   purpose: input.purpose,
                   excludeBindingIds: input.excludeRunnerIds,
                   role: input.role,
-                  catalog,
                   at,
                 },
                 options,
@@ -577,6 +565,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               runnerId: runner.id,
               code: accountRefusalCode(refusal),
               detail: refusal.reason,
+              ...(refusal.models ? { models: refusal.models } : {}),
               ...(refusal.code === "busy"
                 ? {
                     accountLimit: {
@@ -585,7 +574,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                       model: input.profile?.model ?? null,
                       role: input.role,
                       purpose: input.purpose,
-                      catalog,
+                      catalog: true,
                     },
                   }
                 : {}),
@@ -810,9 +799,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const result = input.result;
     if ((!result && !input.failure) || (result && result.commandId !== input.commandId))
       throw new Error("Runner result is not bound to its command");
-    const selected = (yield* catalogSteps(q, usage.itemId, usage.role))
-      ? input.profile?.model
-      : undefined;
+    const selected = input.profile?.model;
     const missing = selected
       ? [selected, selected.replace(/\[1m\]$/i, "")].find((id) =>
           new RegExp(
@@ -923,6 +910,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         runnerId: input.runnerId,
         agent: usage.agent,
         model: missing,
+        startedAt: usage.startedAt,
       });
     return {
       ...(missing ? { modelMissing: missing } : {}),

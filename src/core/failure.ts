@@ -180,6 +180,18 @@ export class RunnerCapacityWait extends Error {
   }
 }
 
+export class RunnerModelUnavailable extends RunnerCapacityWait {
+  constructor(
+    readonly role: "implementer" | "reviewer",
+    readonly agent: string,
+    readonly model: string,
+    readonly alternatives: readonly string[],
+    details: readonly string[],
+  ) {
+    super([], undefined, details, true);
+  }
+}
+
 export class ReviewerModelConflict extends RunnerCapacityWait {
   constructor(
     readonly implementation: string,

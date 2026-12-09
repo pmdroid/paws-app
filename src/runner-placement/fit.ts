@@ -11,7 +11,8 @@ import {
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
-  getWorkItemSteps,
+  agentCatalogSummarySteps,
+  runnerAgentCurrentVersionSteps,
   runnerHostVersionSteps,
   getWorkItemRepositorySteps,
   latestModelCatalogRowSteps,
@@ -55,20 +56,31 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index
 
 export type AccountRefusal = {
   reason: string;
-  code?: BindingUnavailableReason | "account-home" | "model" | "runner-version" | "not_signed_in";
+  code?:
+    | BindingUnavailableReason
+    | "account-home"
+    | "model"
+    | "runner-version"
+    | "not_signed_in"
+    | "upgrading";
   until?: number;
   account?: string;
   resetsAt?: number | null;
   refusals?: AccountRefusal[];
+  models?: string[];
 };
 export type AccountFit = { account: PlacementAccount; low: boolean };
 
 const ACCOUNT_REFUSAL_CODES: Partial<
   Record<NonNullable<AccountRefusal["code"]>, PlacementRefusalCode>
-> = { busy: "account_concurrency_limit", exhausted: "quota_cooldown", model: "model_not_offered" };
+> = {
+  busy: "account_concurrency_limit",
+  exhausted: "quota_cooldown",
+  model: "model_not_offered",
+};
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
-  if (refusal.code === "not_signed_in") return refusal.code;
+  if (refusal.code === "not_signed_in" || refusal.code === "upgrading") return refusal.code;
   return (refusal.code && ACCOUNT_REFUSAL_CODES[refusal.code]) ?? "other";
 }
 type SignInRunner = Pick<EligibleRunner, "id">;
@@ -119,27 +131,40 @@ export function* runnerModelCatalogSteps(
   q: Q,
   runnerId: string,
   agent: string,
-): Steps<{ models: string[]; updatedAt: number } | null> {
+): Steps<{ models: string[]; updatedAt: number; agentVersion: string | null } | null> {
   const row = yield* latestModelCatalogRowSteps(q, runnerId, agent);
   if (!row) return null;
   const parsed = RunnerHealthResultSchema.safeParse(JSON.parse(row.resultJson));
   const models = (parsed.success ? (parsed.data.models ?? []) : []).map((entry) => entry.id);
-  return { models, updatedAt: row.updatedAt };
+  return { models, updatedAt: row.updatedAt, agentVersion: row.agentVersion };
 }
 
 export const openRouterModel = (agent: string, model: string | null | undefined) =>
   agent === "opencode" && (model?.startsWith("openrouter/") ?? false);
 
-export function* runnerOffersModelSteps(
+export function* modelRefusalSteps(
   q: Q,
   runnerId: string,
   agent: string,
-  model: string,
-  apiKeyChecked = false,
-): Steps<boolean> {
-  if (apiKeyChecked && openRouterModel(agent, model)) return true;
+  model: string | null | undefined,
+  routed: boolean,
+): Steps<AccountRefusal | null> {
+  const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
-  return catalog?.models.includes(model) ?? false;
+  const offered = version
+    ? (yield* agentCatalogSummarySteps(q)).find((entry) => entry.agent === agent)?.offered
+    : null;
+  if (
+    (offered && version && Bun.semver.order(version, offered) < 0) ||
+    (version && catalog && catalog.agentVersion !== version)
+  )
+    return { reason: `${agent} is updating on this runner`, code: "upgrading" };
+  if (routed && openRouterModel(agent, model)) return null;
+  if (!catalog && (model || version))
+    return { reason: `${agent} models are not probed yet on this runner`, code: "model" };
+  if (model && catalog && !catalog.models.includes(model))
+    return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
+  return null;
 }
 
 export const RETRO_ACCOUNT_CHECKS = {
@@ -215,18 +240,11 @@ export function* resolveRunnerAccountSteps(
       refreshable: refreshableSteps ? yield* refreshableSteps(q, binding.accountId) : true,
     });
     if (readiness.ready) {
-      if (
-        input.role !== "reviewer" &&
-        input.catalog !== false &&
-        input.model &&
-        !(yield* runnerOffersModelSteps(q, runner.id, input.agent, input.model, !!routed))
-      )
-        return {
-          reason: (yield* runnerModelCatalogSteps(q, runner.id, input.agent))
-            ? modelUnofferedReason(input.agent, input.model)
-            : `${input.agent} models are not probed yet on this runner`,
-          code: "model",
-        };
+      const refusal =
+        input.catalog === false
+          ? null
+          : yield* modelRefusalSteps(q, runner.id, input.agent, input.model, !!routed);
+      if (refusal) return refusal;
       return {
         account: { accountId: binding.accountId, bindingId: binding.id, named: true },
         low: readiness.low,
@@ -304,6 +322,7 @@ type ItemRunnerProfile = {
   model?: string | null;
   now: number;
   repository?: { owner: string; repo: string };
+  role?: "implementer" | "reviewer";
 };
 
 function* canBindOnResumeSteps(
@@ -311,7 +330,6 @@ function* canBindOnResumeSteps(
   runnerId: string,
   scope: { workspaceId: string; ownerUserId: string },
   input: ItemRunnerProfile,
-  catalog: boolean,
   checks: SignInChecks,
 ) {
   const { workspaceId, ownerUserId } = scope;
@@ -333,8 +351,7 @@ function* canBindOnResumeSteps(
     )
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
-    if (catalog && model && !(yield* runnerOffersModelSteps(q, runnerId, agent, model, !!routed)))
-      continue;
+    if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed)) continue;
     const health = yield* bindingAccountHealthSteps(
       q,
       { ...account, workspaceId, agent, runnerId },
@@ -355,8 +372,6 @@ function* canBindOnResumeSteps(
 function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
-  const item = yield* getWorkItemSteps(q, input.itemId);
-  const catalog = item?.state !== "verifying" && item?.state !== "merge_queue";
   const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
   const repository = binding ? `${binding.owner}/${binding.repo}` : null;
   const eligible = yield* eligibleRunnersSteps(q, {
@@ -418,8 +433,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         agent: input.agent as RunnerCodingAgent,
         model: input.model,
         purpose: "work",
-        role: "implementer",
-        catalog,
+        role: input.role ?? "implementer",
         checkPaused: runner.readyWhenResumed,
         at: input.now,
       },
@@ -428,8 +442,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
     accountFits.set(runner.id, fit);
     if (
       !("reason" in fit) ||
-      (runner.readyWhenResumed &&
-        (yield* canBindOnResumeSteps(q, runner.id, scope, input, catalog, checks)))
+      (runner.readyWhenResumed && (yield* canBindOnResumeSteps(q, runner.id, scope, input, checks)))
     ) {
       const result = runner.readyWhenResumed
         ? verdict("paused", null, "paused")
@@ -447,6 +460,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         runner.readyWhenResumed && fit.code === "not_signed_in" ? "sign-in" : null,
         accountRefusalCode(fit),
       ),
+      ...(fit.models ? { models: fit.models } : {}),
       ...(fit.code === "exhausted" && cooling
         ? {
             cooldown: {
@@ -457,7 +471,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         : {}),
     });
   }
-  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits, catalog };
+  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits };
   const noOwnRunner = !eligible.some(
     (runner) =>
       runner.ownerId === scope.ownerUserId &&
@@ -494,7 +508,7 @@ export function* itemRunnerVerdictsSteps(
         itemId: input.itemId,
         repository: input.repository,
         profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
-        role: "implementer",
+        role: input.role ?? "implementer",
         purpose: "work",
         ...placement,
         onRejected: ({ runnerId, code, detail }) => {
@@ -516,9 +530,14 @@ export function* itemRunnerVerdictsSteps(
     ? ((yield* getRunnerSteps(q, pinnedRunnerId))?.name ?? pinnedRunnerId)
     : null;
   for (const runner of runners)
-    if (runner.rejection === null && !order.includes(runner.id)) {
+    if (
+      !order.includes(runner.id) &&
+      (runner.rejection === null ||
+        (runner.models && (reasons.has(runner.id) || pinned.has(runner.id))))
+    ) {
       const reason = reasons.get(runner.id);
       const pinnedHere = pin && pinned.has(runner.id);
+      if (pinnedHere || (reason && reason.detail !== runner.rejection)) delete runner.models;
       runner.rejection = pinnedHere
         ? `run pinned to ${pin}`
         : (reason?.detail ?? "not available for this placement");

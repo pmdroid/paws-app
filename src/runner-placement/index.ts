@@ -89,6 +89,7 @@ export type PlacementRefusal = {
   code: PlacementRefusalCode;
   detail: string;
   eligibilityReason?: EligibleRunnerReason;
+  models?: string[];
   until?: number;
   accountLimit?: RunnerAccountLimit;
 };

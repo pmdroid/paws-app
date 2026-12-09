@@ -316,6 +316,7 @@ export function createRunnerModels(
         agent: source.agent,
         model: null,
         purpose: "helper",
+        catalog: false,
         at: now(),
       });
       if ("reason" in fit) continue;

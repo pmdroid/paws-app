@@ -143,6 +143,20 @@ export function* answeredRunQuestionSteps(
   return row?.answer ?? null;
 }
 
+export function* itemQuestionStatusSteps(q: Q, itemId: string, reason: string) {
+  const { question } = q.t;
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ status: question.status })
+        .from(question)
+        .where(and(eq(question.itemId, itemId), eq(question.reason, reason)))
+        .orderBy(desc(question.id))
+        .limit(1),
+    ))?.status ?? null
+  );
+}
+
 export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string) {
   const { question: x } = q.t;
   const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
