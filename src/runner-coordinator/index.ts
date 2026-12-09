@@ -146,7 +146,6 @@ export async function openRunnerCoordinator(options: {
   readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
   repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
-  refreshableSteps?: Parameters<typeof createRunnerControl>[0]["refreshableSteps"];
 }) {
   if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
   const authority = openRunnerAuthority(options.root);
@@ -157,7 +156,6 @@ export async function openRunnerCoordinator(options: {
     authority,
     disconnect: (fingerprint) => listener?.revoke(fingerprint),
     now: options.now,
-    refreshableSteps: options.refreshableSteps,
   });
   const work = createRunnerWork({
     store: options.db,

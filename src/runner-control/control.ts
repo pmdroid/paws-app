@@ -22,7 +22,6 @@ import {
   runnerForCertificateSteps,
   type Db,
   type Q,
-  type Steps,
   setRunnerAdminRepositoriesSteps,
   setRunnerConcurrencySteps,
   updateRunnerStatusSteps,
@@ -57,7 +56,6 @@ export function createRunnerControl(options: {
   authority: RunnerAuthority;
   disconnect(fingerprint: string): void;
   now?: () => number;
-  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
   /** Installed Paws release, or null for a source checkout. Read from the release path by default. */
   serverVersion?: string | null;
 }) {
@@ -218,9 +216,6 @@ export function createRunnerControl(options: {
               bindingId: binding.id,
               now: at,
               runnerCapacity: false,
-              refreshable: options.refreshableSteps
-                ? yield* options.refreshableSteps(q, binding.accountId)
-                : true,
             });
             const agent = binding.agent;
             if (readiness.ready) agents[index] = { agent, state: "signed-in" };

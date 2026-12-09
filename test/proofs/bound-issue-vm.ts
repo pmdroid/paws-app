@@ -7,6 +7,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   applyWorkItemEvent,
+  bindAgentAccount,
   cancelPendingItemJobsSteps,
   createAgentAccount,
   createRunnerEnrollmentSteps,
@@ -49,6 +50,8 @@ import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
 import { createRemoteAgentRunner, createRemoteSessionAgentRunner } from "../../src/runner-backend";
 import { createRunnerHelpers } from "../../src/runner-helpers";
 import { createRunnerHealth } from "../../src/runner-health";
+import { createRunnerModels } from "../../src/runner-models";
+import { RunnerCommandSchema } from "../../src/runner-protocol";
 import {
   createRunnerPlacement,
   itemOwnerHasEligibleRunnerSteps,
@@ -62,7 +65,7 @@ import { workspaceAdmission } from "../fake-workspace";
 import { currentRunnerHost, reportFixtureBindings, seed, seedCredential } from "../pglite-fixtures";
 import { seedSettings } from "../saved-settings";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
-import { seedRun, seedWork } from "../runner-rows";
+import { seedCommand, seedRun, seedWork } from "../runner-rows";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { workspaceId } from "../../src/workspace";
 import { waitFor } from "../wait-for";
@@ -70,6 +73,8 @@ import { ACME, type Proof } from "./harness";
 
 export default {
   covers: [
+    "src/db/agent-accounts.ts",
+    "src/runner-placement/*.ts",
     "src/loop/orchestrator.ts",
     "src/loop/issue-vm-progress.ts",
     "src/issue-vm/*.ts",
@@ -623,6 +628,128 @@ export default {
           firstPlacement[0].account?.accountId === memberAccounts[0],
         { bindings, firstPlacement },
       );
+      await setAgentAccountEnabled(store, {
+        workspaceId: workspace.id,
+        accountId: memberAccounts[1]!,
+        enabled: false,
+        now: now(),
+      });
+      const personal = await pair("member-full", 3, [repository]);
+      await seed(store, (q) =>
+        q.orm.update(q.t.runner).set({ ownerUserId: member }).where(eq(q.t.runner.id, personal)),
+      );
+      const accountId = memberAccounts[0]!;
+      const personalBinding = await bindAgentAccount(store, {
+        workspaceId: workspace.id,
+        userId: member,
+        accountId,
+        runnerId: personal,
+        now: now(),
+      });
+      for (let index = 0; index < 3; index++) {
+        const runId = `personal-run-${index}`;
+        const commandId = `command-${runId}`;
+        await queue(runId);
+        await seedRun(store, runId, runId);
+        await seedWork(store, runId, personal, { workspaceId: workspace.id });
+        await seedCommand(store, commandId, { runnerId: personal, runId, kind: "run" });
+        await seed(
+          store,
+          (q) =>
+            q.orm.insert(q.t.runnerCommandAccount).values({
+              workspaceId: workspace.id,
+              commandId,
+              runnerId: personal,
+              accountId,
+              bindingId: personalBinding.id,
+              agent: "claude",
+              named: 1,
+              recordedAt: now(),
+            }),
+          (q) =>
+            q.orm.insert(q.t.runnerExecutionUsage).values({
+              commandId,
+              runnerId: personal,
+              ownerUserId: member,
+              agent: "claude",
+              role: "implementer",
+              purpose: "work",
+              startedAt: now(),
+            }),
+        );
+      }
+      const candidates = () =>
+        placement.candidates({
+          itemId: boundId,
+          profile: { agent: "claude", model: "sonnet" },
+          role: "implementer",
+          purpose: "work",
+        });
+      proof.expect(
+        "Queued work waits for a model probe on its idle VM",
+        (await getWorkItem(store, boundId))?.state === "queued" &&
+          !(await runnerHasCapacity(store, personal, now())) &&
+          (await candidates()).length === 0,
+      );
+      const login = await health.request(
+        {
+          workspaceId: workspace.id,
+          userId,
+          role: "admin",
+          teamIds: [],
+          authenticatedAt: now(),
+        },
+        vmRunner,
+        { type: "login_check", agent: "claude" },
+      );
+      const vmAccount = {
+        accountId,
+        bindingId: bindings.find((row) => row.agent === "claude")!.id,
+      };
+      const submit = (commandId: string, probe: boolean) =>
+        health.submit(vmRunner, {
+          commandId,
+          account: vmAccount,
+          executionId: "01J00000000000000000000000",
+          role: "implementer",
+          stopReason: "end_turn",
+          authRequired: false,
+          agentExited: true,
+          cancelled: false,
+          timedOut: false,
+          ...(probe
+            ? { models: [{ id: "sonnet", name: "Sonnet" }] }
+            : { login: { agent: "claude", authenticated: true, method: "subscription" } }),
+        });
+      await submit(login.commandId, false);
+      const models = createRunnerModels({ store, work, now });
+      await models.refresh();
+      const commands = (await work.commands(vmRunner)).map(({ payload }) =>
+        RunnerCommandSchema.parse(JSON.parse(Buffer.from(payload, "base64url").toString())),
+      );
+      const probe = commands.find((command) => command.type === "probe");
+      proof.expect(
+        "The model probe uses the same account as the full member runner",
+        probe?.account?.accountId === accountId,
+        probe?.id,
+      );
+      if (!probe) return;
+      await submit(probe.id, true);
+      await models.refresh();
+      const ready = await candidates();
+      proof.expect(
+        "After probing, the queued item can use the VM while the member runner stays full",
+        ready[0]?.id === vmRunner &&
+          ready[0].account?.accountId === accountId &&
+          !(await runnerHasCapacity(store, personal, now())),
+        ready,
+      );
+      await seed(store, (q) =>
+        q.orm
+          .update(q.t.runner)
+          .set({ status: "revoked", revokedAt: now() })
+          .where(eq(q.t.runner.id, personal)),
+      );
       await outbox.idle();
       while ((await outbox.tick()).length) await outbox.idle();
       const refused = thoughts("over-limit");
@@ -702,12 +829,6 @@ export default {
         ]),
         phases,
       );
-      await setAgentAccountEnabled(store, {
-        workspaceId: workspace.id,
-        accountId: memberAccounts[1]!,
-        enabled: false,
-        now: now(),
-      });
       await store.transaction((q) =>
         cancelPendingItemJobsSteps(q, JOB_KIND.resume, boundId, now()),
       );

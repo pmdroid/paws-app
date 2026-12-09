@@ -14,9 +14,10 @@ import { join } from "node:path";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import { parseFindings } from "../src/loop";
-import type { RunnerJob } from "../src/runner-execution";
+import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -93,7 +94,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
     account: work.account,
     prompt: "Classify the request",
   });
-  const task = (): RunnerJob["command"] => ({
+  const task = (): Extract<RunnerJob["command"], { type: "task" }> => ({
     ...work,
     type: "task",
     sessionId: "session",
@@ -106,6 +107,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
     executionId: string,
     command: RunnerJob["command"],
     script: FakeScript = { steps: [{ type: "end" }] },
+    answer?: Parameters<typeof executeRunnerCommand>[0]["answer"],
   ) {
     writeFileSync(
       join(root, `${executionId}.json`),
@@ -118,6 +120,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
       workRoot,
       home,
       resultsGid: process.getgid!(),
+      answer,
       launch: {
         command: process.execPath,
         args: [
@@ -138,11 +141,52 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
     mkdirSync(directory, { recursive: true });
     return directory;
   }
-  return { root, workRoot, run, review, helper, task, execute, output, runId: work.runId };
+  return { root, home, workRoot, run, review, helper, task, execute, output, runId: work.runId };
 }
 
 const FIRST = "01J00000000000000000000001";
 const SECOND = "01J00000000000000000000002";
+
+test("three runner workers execute overlapping turns with the same account", async () => {
+  const runners = [await fixture(), await fixture(), await fixture()];
+  const reached = new Set<number>();
+  const release = Promise.withResolvers<void>();
+  const turns = runners.map(async (runner, index) => {
+    const account = { ...RUNNER_ACCOUNT, bindingId: `01J0000000000000000000001${index}` };
+    runnerAgentCredentials(runner.home).write(account, "claude", [
+      {
+        path: ".paws/api-key.json",
+        data: Buffer.from(
+          JSON.stringify({ kind: "api_key", agent: "claude", key: "fake-shared-key" }),
+        ).toString("base64"),
+      },
+    ]);
+    runner.output(FIRST);
+    const checkout = join(runner.workRoot, FIRST);
+    mkdirSync(checkout, { recursive: true, mode: 0o700 });
+    chmodSync(checkout, 0o770);
+    return runner.execute(
+      FIRST,
+      { ...runner.task(), account, runnerId: `vm-${index}` },
+      { steps: [{ type: "ask_team", question: "Continue the fixture turn?" }, { type: "end" }] },
+      async () => {
+        reached.add(index);
+        await release.promise;
+        return { answer: "Continue" };
+      },
+    );
+  });
+  const finished = Promise.all(turns);
+  try {
+    await Promise.race([waitFor(() => reached.size === runners.length), finished]);
+    expect(reached.size).toBe(runners.length);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(turns);
+  }
+  for (const { result } of await finished)
+    expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+}, 30_000);
 
 test("two run commands of one run use the same cwd and replace the earlier checkout", async () => {
   const { workRoot, run, execute, output, runId } = await fixture();

@@ -275,41 +275,12 @@ for (const state of ["exhausted", "restricted"] as const)
     expect(rejected.some((r) => r.runnerId === "acme-1" && (r.until ?? 0) > f.now)).toBe(true);
   });
 
-for (const oauth of [false, true])
-  test(`placement gates only the selected bound credential, OAuth=${oauth}`, async () => {
-    const f = await acme();
-    const selected = await f.createAccount("Selected");
-    const unrelated = await f.createAccount("Unrelated");
-    for (const id of ["acme-1", "acme-2"]) await f.bind(id, selected.id);
-    const placement = createRunnerPlacement({
-      store: f.db,
-      now: () => f.now,
-      requiresOAuthSteps: function* (_q, accountId) {
-        yield* [];
-        return oauth || accountId === unrelated.id;
-      },
-    });
-    const rejected: string[] = [];
-    const placed = await placement.candidates({
-      itemId: f.item.id,
-      profile: { agent: "claude" },
-      role: "implementer",
-      purpose: "work",
-      onRejected: ({ detail }) => {
-        rejected.push(detail);
-      },
-    });
-    expect(placed.map((r) => r.id).sort()).toEqual(["acme-1", "acme-2"]);
-    expect(placed.every((r) => r.account?.accountId === selected.id && r.account.named)).toBe(true);
-    expect(rejected).toEqual([]);
-  });
-
-test("a Claude review with a setup token needs a runner that passes the token to the review command", async () => {
+test("work and reviews require the same minimum runner version", async () => {
   const f = await acme();
   const selected = await f.createAccount("Selected");
   for (const id of ["acme-1", "acme-2"]) await f.bind(id, selected.id);
   for (const [runnerId, runnerVersion] of [
-    ["acme-1", "0.1.87"],
+    ["acme-1", "0.1.132"],
     ["acme-2", CURRENT_RUNNER_RELEASE],
   ] as const)
     await seed(f.db, (q) =>
@@ -321,10 +292,6 @@ test("a Claude review with a setup token needs a runner that passes the token to
   const placement = createRunnerPlacement({
     store: f.db,
     now: () => f.now,
-    requiresOAuthSteps: function* () {
-      yield* [];
-      return true;
-    },
   });
   const place = async (role: "implementer" | "reviewer") => {
     const rejected: string[] = [];

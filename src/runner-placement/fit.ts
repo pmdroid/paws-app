@@ -13,7 +13,6 @@ import {
   getRunnerSteps,
   agentCatalogSummarySteps,
   runnerAgentCurrentVersionSteps,
-  runnerHostVersionSteps,
   getWorkItemRepositorySteps,
   latestModelCatalogRowSteps,
   listAgentBindingsSteps,
@@ -34,9 +33,7 @@ import {
 } from "../db";
 import {
   CENTRAL_CREDENTIAL_AGENTS,
-  REVIEW_COMMAND_OAUTH_RUNNER_VERSION,
   RunnerHealthResultSchema,
-  runnerReleaseAtLeast,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import {
@@ -56,13 +53,7 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index
 
 export type AccountRefusal = {
   reason: string;
-  code?:
-    | BindingUnavailableReason
-    | "account-home"
-    | "model"
-    | "runner-version"
-    | "not_signed_in"
-    | "upgrading";
+  code?: BindingUnavailableReason | "account-home" | "model" | "not_signed_in" | "upgrading";
   until?: number;
   account?: string;
   resetsAt?: number | null;
@@ -108,23 +99,6 @@ export function* repositoryRejectionSteps(
   return refusal.list === "admin"
     ? "repository not allowed on the runner's page"
     : "repository not allowed in the runner's host config";
-}
-
-const FIXED_CREDENTIAL_FILES = [".claude/paws-oauth.json", ".paws/api-key.json"];
-
-export function credentialRefreshable(blob: string | null | undefined): boolean {
-  try {
-    const files = JSON.parse(blob ?? "") as unknown;
-    if (!Array.isArray(files) || files.length === 0) return true;
-    return !files.some(
-      (file) =>
-        typeof file === "object" &&
-        file !== null &&
-        FIXED_CREDENTIAL_FILES.includes((file as { path?: unknown }).path as string),
-    );
-  } catch {
-    return true;
-  }
 }
 
 export function* runnerModelCatalogSteps(
@@ -179,12 +153,10 @@ export function* resolveRunnerAccountSteps(
   workspaceId: string,
   input: SignInInput,
   checks: {
-    requiresOAuthSteps?: (q: Q, accountId: string) => Steps<boolean>;
-    refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
     apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   } = {},
 ): Steps<AccountFit | AccountRefusal> {
-  const { requiresOAuthSteps, refreshableSteps, apiKeySteps } = checks;
+  const { apiKeySteps } = checks;
   const routed = apiKeySteps && openRouterModel(input.agent, input.model) ? apiKeySteps : null;
   const bindings = (yield* listAgentBindingsSteps(q, workspaceId)).filter(
     (binding) =>
@@ -200,22 +172,6 @@ export function* resolveRunnerAccountSteps(
       continue;
     if (routed && !(yield* routed(q, binding.accountId))) {
       refusals.push({ reason: "OpenRouter models need an API-key account", code: "model" });
-      continue;
-    }
-    if (
-      input.agent === "claude" &&
-      input.role === "reviewer" &&
-      requiresOAuthSteps &&
-      (yield* requiresOAuthSteps(q, binding.accountId)) &&
-      !runnerReleaseAtLeast(
-        yield* runnerHostVersionSteps(q, runner.id),
-        REVIEW_COMMAND_OAUTH_RUNNER_VERSION,
-      )
-    ) {
-      refusals.push({
-        reason: `Claude OAuth credentials need runner ${REVIEW_COMMAND_OAUTH_RUNNER_VERSION.join(".")} or later`,
-        code: "runner-version",
-      });
       continue;
     }
     const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent, {
@@ -237,7 +193,6 @@ export function* resolveRunnerAccountSteps(
       runnerCapacity: false,
       checkPaused: input.checkPaused,
       exceptCommandId: input.exceptCommandId,
-      refreshable: refreshableSteps ? yield* refreshableSteps(q, binding.accountId) : true,
     });
     if (readiness.ready) {
       const refusal =
@@ -360,11 +315,7 @@ function* canBindOnResumeSteps(
     if (yield* accountHealthBlockSteps(q, account, health, now, "work")) continue;
     if (concurrency !== null && (yield* accountSlotsInUseSteps(q, accountId, now)) >= concurrency)
       continue;
-    if (checks.refreshableSteps && !(yield* checks.refreshableSteps(q, accountId))) return true;
-    if (
-      !(yield* accountSlotsInUseSteps(q, accountId, now, null, { except: runnerId, issueVm: true }))
-    )
-      return true;
+    return true;
   }
   return false;
 }
