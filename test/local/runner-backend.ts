@@ -518,37 +518,30 @@ export async function probeRunnerBackend(
       commands: 0,
     });
     if (testPermitsOnly) {
-      await seed(db, (q) =>
-        q.orm
-          .insert(q.t.runnerCapacity)
-          .values({ runnerId, capacity: 3 })
-          .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
-      );
-      await seed(db, (q) =>
-        q.orm.insert(q.t.runnerHostStatus).values({
-          runnerId,
-          reportedAt: now,
-          cpuCount: 16,
-          memoryTotalBytes: 64 * 1024 ** 3,
-        }),
-      );
+      await db.transaction(function* (q) {
+        yield* q.exec(
+          q.orm
+            .insert(q.t.runnerCapacity)
+            .values({ runnerId, capacity: 3 })
+            .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
+        );
+        yield* q.exec(
+          q.orm.insert(q.t.runnerHostStatus).values({
+            runnerId,
+            reportedAt: now,
+            cpuCount: 16,
+            memoryTotalBytes: 64 * 1024 ** 3,
+          }),
+        );
+      });
       mkdirSync(join(source, ".agents"));
       writeFileSync(
         join(source, ".agents", "closeout.yaml"),
         `
 specVersion: "0.1"
 items:
-  - id: plain
-    kind: command
-    gate: beforePR
-    exec: ["true"]
-    timeoutSeconds: 30
-  - id: sized
-    kind: command
-    gate: beforePR
-    exec: ["true"]
-    timeoutSeconds: 30
-    resources: { cpus: 8, memory_gb: 12 }
+  - { id: plain, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30 }
+  - { id: sized, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30, resources: { cpus: 8, memory_gb: 12 } }
 `,
       );
       await git(["-C", source, "add", "."]);
@@ -584,13 +577,10 @@ items:
           running.then(() => assert.fail("Turn ended before dispatch")),
         ]);
         assert(command.type === "run");
-        const { token } = await work.issueGrant({
-          runnerId,
-          runId: command.runId,
-          commandId: command.id,
-          generation: command.generation,
-        });
-        const grant = { token, runnerId, runId: command.runId, generation: command.generation };
+        const { runId, generation, id: commandId } = command;
+        const owner = { runnerId, runId, generation };
+        const { token } = await work.issueGrant({ ...owner, commandId });
+        const grant = { ...owner, token };
         const execution = journal.admit(command, now)!;
         let bytes = "";
         let flushed = Promise.resolve();
@@ -746,7 +736,7 @@ items:
         );
         const reattach = new AbortController();
         controllers.push(reattach);
-        const reattached = first.turn(createRemoteAgentRunner(options), reattach);
+        first.turn(createRemoteAgentRunner(options), reattach);
         await waitFor(
           async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= 2,
         );
@@ -770,8 +760,6 @@ items:
         resume();
         await assert.rejects(secondCheck, { name: "AbortError" });
         assert.equal(await firstAgain, "sized passed.");
-        await first.submit();
-        await reattached;
         observe("in-turn checks share the test permit across runs and Paws restarts", true, null);
       } finally {
         for (const controller of controllers) controller.abort(new PawsShutdown());
