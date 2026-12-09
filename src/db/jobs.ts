@@ -21,6 +21,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
+  errorSummary,
   isMergeWork,
   JOB_KIND,
   MERGE_WORK,
@@ -567,7 +568,7 @@ export function* failJobSteps(
   options: { now?: number; baseMs?: number; capMs?: number } = {},
 ) {
   const now = options.now ?? Date.now();
-  const message = errorText(error);
+  const message = errorSummary(error);
   if (job.recurringEveryMs !== null && job.attempts >= job.maxAttempts) {
     const changed = yield* updateLeasedSteps(q, job, {
       status: "pending",
@@ -808,7 +809,7 @@ export function* retryLeasedJobSteps(
   q: Q,
   job: Job,
   runAt: number,
-  error: string,
+  error: unknown,
   attempts = job.attempts,
   payload?: unknown,
 ) {
@@ -819,7 +820,7 @@ export function* retryLeasedJobSteps(
       attempts,
       lockedBy: null,
       lockedUntil: null,
-      lastError: error,
+      lastError: errorSummary(error),
       ...(payload === undefined ? {} : { payload }),
       itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     })) > 0
@@ -835,8 +836,13 @@ export async function retryLeasedJob(
   return store.run((q) => retryLeasedJobSteps(q, job, runAt, error));
 }
 
-export function* noteJobErrorSteps(q: Q, id: number, message: string) {
-  yield* q.exec(q.orm.update(q.t.job).set({ lastError: message }).where(eq(q.t.job.id, id)));
+export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
+  yield* q.exec(
+    q.orm
+      .update(q.t.job)
+      .set({ lastError: errorSummary(error) })
+      .where(eq(q.t.job.id, id)),
+  );
 }
 
 type CancelOpenJobsInput = {
@@ -902,8 +908,11 @@ function journalOutcome(job: Job): void {
   )
     return;
   const payload = job.payload as { itemId?: unknown } | null;
+  const field = job.status === "done" ? "after_error" : job.status === "dead" ? "error" : null;
   const error =
-    job.lastError === null ? "" : ` error=${job.lastError.replace(/\s+/g, " ").slice(0, 200)}`;
+    field && job.lastError !== null
+      ? ` ${field}=${errorSummary(job.lastError).replace(/\s+/g, " ").slice(0, 200)}`
+      : "";
   journal(
     `job ${job.id} ${job.queue} ${job.status} item=${String(payload?.itemId ?? "-")} attempts=${job.attempts}/${job.maxAttempts}${error}`,
   );
@@ -934,10 +943,6 @@ function mapJob(q: Q, row: JobRow): Job {
     recurringEveryMs: row.recurringEveryMs,
     fireCount: row.fireCount,
   };
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function* jobVersionCurrentSteps(q: Q, job: Pick<Job, "id" | "activationId">) {

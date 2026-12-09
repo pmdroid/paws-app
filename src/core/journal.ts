@@ -1,3 +1,5 @@
+import { errorSummary } from "./error-summary";
+
 let sink: (line: string) => void = (line) => console.error(line);
 
 export function journal(line: string): void {
@@ -19,8 +21,12 @@ export function journalCaught(
   expected?: string,
   write: (line: string) => void = journal,
 ): void {
-  let message = error instanceof Error ? error.message : String(error);
-  if (error instanceof SyntaxError) message = message.replace(/"[^"\n]*"/g, '"[redacted input]"');
+  let message = errorSummary(error);
+  if (
+    error instanceof SyntaxError ||
+    (error instanceof Error && error.cause instanceof SyntaxError)
+  )
+    message = message.replace(/"[^"\n]*"/g, '"[redacted input]"');
   if (typeof process !== "undefined") {
     for (const [key, secret] of Object.entries(process.env))
       if (/KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && secret && secret.length >= 8)
