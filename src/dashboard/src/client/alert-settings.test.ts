@@ -13,6 +13,7 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let calls: { method: string; body: unknown }[];
 let channels: Response;
+let healthAlerts: Response;
 
 beforeEach(() => {
   setSettingsAdmin(true);
@@ -24,6 +25,7 @@ beforeEach(() => {
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   calls = [];
+  healthAlerts = Response.json([]);
   const stored = {
     slack: {
       enabled: true,
@@ -41,7 +43,8 @@ beforeEach(() => {
     ],
   });
   globalThis.fetch = (async (url: URL | string, init: RequestInit = {}) => {
-    const path = new URL(String(url)).pathname;
+    const path = new URL(String(url), ENGINE).pathname;
+    if (path === "/api/alerts") return healthAlerts;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method: init.method ?? "GET", body });
     if (path.endsWith("/slack-channels")) return channels;
@@ -84,6 +87,7 @@ const submit = (root: HTMLElement) =>
 
 test("the page loads the settings and channels", async () => {
   const root = await mounted();
+  expect(root.textContent).toContain("No active alerts.");
   expect(root.querySelector('#alerts-channel option[value="C2"]')?.textContent).toBe(
     "#ops · Paws isn't in this channel",
   );
@@ -91,8 +95,40 @@ test("the page loads the settings and channels", async () => {
   expect(save(root).disabled).toBe(true);
 });
 
-test("saving sends the changed Slack fields and muted kinds", async () => {
+test("Active shows critical and warning alerts above the settings form", async () => {
+  const since = Date.now() - 3_600_000;
+  healthAlerts = Response.json([
+    {
+      id: "runner",
+      severity: "critical",
+      title: "Runner unavailable",
+      detail: "No heartbeat.",
+      since,
+      count: 2,
+    },
+    { id: "merge", severity: "warning", title: "Merge stalled", detail: "Waiting for CI.", since },
+  ]);
   const root = await mounted();
+  expect(Array.from(root.querySelectorAll("h2"), (heading) => heading.textContent)).toEqual([
+    "Active",
+    "Slack",
+    "Muted",
+  ]);
+  const alerts = root.querySelector(".health-alerts")!;
+  expect(alerts.closest("form")).toBeNull();
+  expect(alerts.querySelector('[data-severity="critical"]')?.textContent).toContain(
+    "Runner unavailable",
+  );
+  expect(alerts.querySelector('[data-severity="warning"]')?.textContent).toContain("Merge stalled");
+  expect(save(root).disabled).toBe(true);
+});
+
+test("saving Slack and muted settings still works when active alerts fail to load", async () => {
+  healthAlerts = new Response(null, { status: 503 });
+  const root = await mounted();
+  expect(root.querySelector(".settings-message.err")?.textContent).toBe(
+    "Alerts couldn't be loaded.",
+  );
   change(root, "#alerts-channel", (input) => (input.value = "C2"));
   change(root, "#alerts-severity", (input) => (input.value = "warning"));
   change(root, '[name="mute:merge_stalled"]', (input) => (input.checked = true));

@@ -149,7 +149,6 @@ export function render(model: RenderModel): Rendered {
                             viewOverview(
                               model.overview,
                               model.setup,
-                              model.alerts,
                               parse,
                               model.overviewSelection,
                             ),

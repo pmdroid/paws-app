@@ -1,7 +1,6 @@
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
 import { doingLabel } from "./doing";
 import { itemLabel, queueLine, waitReason } from "./format";
-import { renderHealthAlerts, type HealthAlert } from "./health-alerts";
 import { renderIntakeAlerts } from "./intake";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
@@ -150,11 +149,10 @@ function mergedAt(item: OverviewIssue): string {
 export function viewOverview(
   overview: OverviewResponse,
   setup: SetupResponse | null | undefined,
-  alerts: readonly HealthAlert[] | undefined,
   markup: (html: string) => ReactNode,
   selection?: string,
 ) {
-  const warnings = `${renderHealthAlerts(alerts, overview.generatedAt)}${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
+  const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   const stats = mergedTimesSection(overview.mergedTimes ?? undefined);
   if (!overview.issues.length && !overview.questions.length)
     return (
