@@ -3050,10 +3050,7 @@ function enqueuedAt(itemId: string, jobs: readonly Job[], generatedAt: string): 
   return oldest === undefined ? generatedAt : iso(oldest.createdAt, generatedAt);
 }
 
-type MergeStatus = {
-  mergePhase: NonNullable<StatusItem["mergePhase"]>;
-  ciWait?: StatusCiWait;
-};
+type MergeStatus = Pick<StatusItem, "mergePhase"> & Pick<StatusMergeEntry, "ciWait">;
 
 export function* mergeStatusesSteps(
   q: Q,
