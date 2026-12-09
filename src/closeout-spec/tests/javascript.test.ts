@@ -333,7 +333,9 @@ test("CI-only files are omitted from graph and direct plans but run with full_on
   const scripts = {
     "package.json": JSON.stringify({ ...manifest, scripts: { demo: "bun demo.ts" } }),
   };
-  expect((await planned(scripts)).selection.mode).toBe("selected");
+  expect((await planned(scripts, { always: ["test/always.test.ts"] })).selection.mode).toBe(
+    "selected",
+  );
   const ci_only = ["test/lazy*.test.ts"];
   const reason = "test/lazy.test.ts matches select.ci_only and runs in CI";
   const graph = await planned(changed, { ci_only });

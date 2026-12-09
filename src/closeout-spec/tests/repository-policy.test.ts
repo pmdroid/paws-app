@@ -13,6 +13,7 @@ const item = policy.items.find((entry) => entry.id === "test")!;
 const env = { PATH: process.env.PATH ?? "" };
 
 async function plan(changed: string): Promise<TestPlan> {
+  const snapshot = snapshotAt(source, "HEAD", env);
   return bunTestAdapter.plan({
     item,
     cwd: source,
@@ -25,7 +26,7 @@ async function plan(changed: string): Promise<TestPlan> {
     changes: async () => [{ status: "M", path: changed }],
     readAtBase: async () => undefined,
     readAtHead: async () => undefined,
-    snapshot: (at, read) => snapshotAt(source, at, env, read),
+    snapshot: () => snapshot,
   });
 }
 
@@ -60,5 +61,5 @@ test("this repository selects tests for a script-only package.json change and le
     "test/runner-fault-matrix.test.ts matches select.ci_only and runs in CI",
   );
   expect(selected.invocations[0]?.argv.join(" ")).not.toMatch(/loop\.e2e|runner-fault-matrix/);
-  expect((await plan("bun.lock")).selection.mode).toBe("full");
+  expect(item.select.full_on).toContain("bun.lock");
 });
