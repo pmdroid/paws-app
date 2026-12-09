@@ -72,7 +72,8 @@ import { renderRuleResults } from "./rules";
 import { ciWaitLine } from "./closeout-activity";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
 import { filedFromLine } from "./follow-ups";
-import { issueCi, resultsSection } from "./results";
+import { resultsSection } from "./results";
+import { failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
 import { reviewFindingsSection } from "./review-findings";
 import { evidenceSlot, renderEvidenceGallery, renderEvidencePage } from "./evidence";
@@ -341,9 +342,12 @@ function issuePage(
     item.state === "running"
       ? snapshot.agentChecks?.find((check) => check.state === "running")
       : undefined;
-  const status = activeCheck
-    ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
-    : detailGlyph(item.state, true);
+  const status =
+    item.mergePhase === "ci"
+      ? waitingCiStatus()
+      : activeCheck
+        ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
+        : detailGlyph(item.state, true);
   const earlier = snapshot.earlierSessions;
   const run = itemRun(snapshot, item, earlier);
   const verdict = attemptVerdict(snapshot, item, run);
@@ -357,6 +361,21 @@ function issuePage(
         ? transcriptPath
         : new URL(transcriptPath, engine).href;
   const now = journey(item, run, verdict);
+  const ciWait =
+    item.mergePhase === "ci"
+      ? snapshot.mergeQueue.find((entry) => entry.itemId === item.id)?.ciWait
+      : undefined;
+  const ciRound =
+    now.step === "fixing" &&
+    item.timeline?.findLast((event) => event.kind === "restart")?.reason === "ci"
+      ? snapshot.ciRounds.findLast(
+          (round) =>
+            round.itemId === item.id &&
+            (run === undefined || round.runId === null || inRun(run, round.runId)),
+        )
+      : undefined;
+  const failedCi =
+    ciRound?.next === "agent" ? ciRound.checks.filter((check) => check.state === "failed") : [];
   const time = issueTimeLine(item, Date.parse(snapshot.generatedAt));
   const asked = snapshot.questions.filter(
     (question) =>
@@ -424,9 +443,12 @@ function issuePage(
       timeline: item.timeline,
       delegated: delegated ? ago(delegated, snapshot.generatedAt) : undefined,
       closeout: verdict?.decision,
-      ci: issueCi(snapshot, item),
+      ciWait,
+      ciFailed: failedCi.length,
+      generatedAt: snapshot.generatedAt,
       merged: item.state !== "completed",
     })}
+    ${ciWait ? waitingCiPanel(ciWait, snapshot.generatedAt) : ciRound && failedCi.length ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt) : ""}
     ${blocking}
     ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
@@ -555,6 +577,10 @@ function riskCarryOverSection(snapshot: IssueDetailResponse, item: StatusItem): 
   return asking ? "" : riskCarryOverCard(item.riskCarryOver);
 }
 
+function waitingCiStatus(): string {
+  return `<span class="ds-status issue-ci-status"><span aria-hidden="true">${detailGlyph("verifying")}</span>Waiting for CI</span>`;
+}
+
 function issueProperties(
   snapshot: IssueDetailResponse,
   item: StatusItem,
@@ -581,7 +607,10 @@ function issueProperties(
     <h2>Properties</h2>${factList([
       [
         "Status",
-        detailGlyph(item.state, true) + (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+        item.mergePhase === "ci"
+          ? waitingCiStatus()
+          : detailGlyph(item.state, true) +
+            (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
       ],
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
