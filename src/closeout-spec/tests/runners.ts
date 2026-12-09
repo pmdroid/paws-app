@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, normalize, resolve } from "node:path";
 import type { TestSelect } from "../types";
 import { javascriptAdapter, javascriptExecError, type JavaScriptRunner } from "./javascript";
-import type { Snapshot } from "./types";
+import type { Snapshot, TestAdapter } from "./types";
 
 function preloads(snapshot: Snapshot): string[] {
   const text = snapshot.read("bunfig.toml");
@@ -38,7 +38,16 @@ const bunRunner: JavaScriptRunner = {
   },
 };
 
-export const bunTestAdapter = javascriptAdapter(bunRunner);
+export const bunTestAdapter: TestAdapter = {
+  ...javascriptAdapter(bunRunner),
+  retryFiles(context, selection) {
+    const { exec } = context.item;
+    if (!Bun.deepEquals(exec.slice(0, 2), ["bun", "test"])) return;
+    if (!exec.slice(2).every((flag) => /^--(?:no-orphans|(?:timeout|parallel)=\d+)$/.test(flag)))
+      return;
+    return { selection, ...bunRunner.invocation(context, selection.targets) };
+  },
+};
 
 const vitestRunner: JavaScriptRunner = {
   name: "vitest",

@@ -13,6 +13,7 @@ const item = policy.items.find((entry) => entry.id === "test")!;
 const env = { PATH: process.env.PATH ?? "" };
 
 async function plan(changed: string): Promise<TestPlan> {
+  const snapshot = snapshotAt(source, "HEAD", env);
   return bunTestAdapter.plan({
     item,
     cwd: source,
@@ -25,7 +26,7 @@ async function plan(changed: string): Promise<TestPlan> {
     changes: async () => [{ status: "M", path: changed }],
     readAtBase: async () => undefined,
     readAtHead: async () => undefined,
-    snapshot: (at, read) => snapshotAt(source, at, env, read),
+    snapshot: () => snapshot,
   });
 }
 
@@ -51,4 +52,11 @@ test("this repository's policy selects a script's own test from the import graph
   expect(graphSelected(await plan("scripts/test-watchdog.ts"))).toEqual([
     "scripts/test-watchdog.test.ts",
   ]);
+});
+
+test("this repository selects tests for a script-only package.json change and leaves slow tests to CI", async () => {
+  const selected = await plan("package.json");
+  graphSelected(selected);
+  expect(selected.invocations[0]?.argv.join(" ")).not.toMatch(/loop\.e2e|runner-fault-matrix/);
+  expect(item.select.full_on).toContain("bun.lock");
 });

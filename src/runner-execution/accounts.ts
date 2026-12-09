@@ -247,7 +247,7 @@ export function runnerAgentCredentials(
   const returnedPath = (account: RunnerAccount, executionId: string) =>
     join(runnerAccountHome(agentHome, account), RETURNED, ExecutionIdSchema.parse(executionId));
   return {
-    write(account, agent, written) {
+    write(account, agent, written, replace = false) {
       if (tmpfs && agent === "opencode")
         throw new RunnerAccountHomeError(
           "OpenCode sign-ins are refused on an issue VM: OpenCode keeps its token in opencode.db",
@@ -268,7 +268,8 @@ export function runnerAgentCredentials(
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
           credentialFolder((folder = join(folder, part)), owners);
         if (
-          ((busy && file.path !== ".claude/paws-oauth.json") || file.path === CLAUDE_STATE) &&
+          ((busy && !replace && file.path !== ".claude/paws-oauth.json") ||
+            file.path === CLAUDE_STATE) &&
           present(target)
         )
           continue;

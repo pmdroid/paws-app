@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, type SQL } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -119,7 +119,8 @@ export function* askedQuestionRowSteps(
 export function* answeredRunQuestionSteps(
   q: Q,
   runId: string,
-  reason: string,
+  selector: { reason: string } | { kind: "agent" },
+  since = 0,
 ): Steps<string | null> {
   const { question } = q.t;
   const row = yield* q.one(
@@ -129,8 +130,11 @@ export function* answeredRunQuestionSteps(
       .where(
         and(
           eq(question.runId, runId),
-          eq(question.reason, reason),
+          "reason" in selector
+            ? eq(question.reason, selector.reason)
+            : eq(question.kind, selector.kind),
           eq(question.status, "answered"),
+          gte(question.createdAt, since),
         ),
       )
       .orderBy(desc(question.answeredAt), desc(question.id))

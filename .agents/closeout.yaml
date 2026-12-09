@@ -48,8 +48,8 @@ items:
     select:
       runner: bun
       always: [test/boundaries.test.ts, test/empty-catches.test.ts]
+      ci_only: ["test/loop.e2e*.test.ts", "test/runner-fault-matrix.test.ts"]
       full_on:
-        - "package.json"
         - "bun.lock"
         - "bunfig.toml"
         - "**/tsconfig*.json"

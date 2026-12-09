@@ -192,6 +192,7 @@ function observe(progress: CloseoutProgress, running: RunningSteps): CloseoutPro
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       liveIdentity.set(progress, identity);
       return progress.begin(identity);
@@ -801,6 +802,7 @@ function withoutReviewPlan(
   reviews: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
+    previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
       if (step.kind === "review" && reviews.some((item) => item.id === step.id)) return;

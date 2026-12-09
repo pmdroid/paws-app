@@ -838,15 +838,22 @@
     {
       "idx": 119,
       "version": "7",
-      "when": 1796789898550,
-      "tag": "0119_awake_clock_instance",
+      "when": 1796764006906,
+      "tag": "0119_agent_credential_refresh_lease",
       "breakpoints": true
     },
     {
       "idx": 120,
       "version": "7",
-      "when": 1796789917706,
-      "tag": "0120_clamp_awake_to_item_age",
+      "when": 1796802174126,
+      "tag": "0120_awake_clock_instance",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1796802184562,
+      "tag": "0121_clamp_awake_to_item_age",
       "breakpoints": true
     }
   ]

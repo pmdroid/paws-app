@@ -89,7 +89,12 @@ export async function browserSetupRuntime(
   runtime: RuntimeConfig,
   source: Record<string, string | undefined> = {},
 ) {
-  const resolved = await resolveLinearClient(db, join(runtime.env.home, "secrets"), source);
+  const resolved = await resolveLinearClient(db, join(runtime.env.home, "secrets"), source).catch(
+    (error: unknown) => {
+      journalCaught(error, "setup-runtime.browserSetupRuntime", null);
+      throw error;
+    },
+  );
   return {
     pending: resolved.pending,
     error: resolved.error,

@@ -1,5 +1,5 @@
 {
-  "id": "a9468747-4e69-4964-a22f-c2ee163fc130",
+  "id": "180c2949-afd9-43ae-94aa-386f4fab55ec",
   "prevId": "79644cd5-7cb7-4a10-8f1d-b8e5b40792ea",
   "version": "7",
   "dialect": "postgresql",
@@ -8882,18 +8882,6 @@
         },
         "last_mono_ms": {
           "name": "last_mono_ms",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_mono_instance": {
-          "name": "last_mono_instance",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_wall_ms": {
-          "name": "last_wall_ms",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
@@ -18332,6 +18320,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "refresh_lease": {
+          "name": "refresh_lease",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "runner_id": {
           "name": "runner_id",

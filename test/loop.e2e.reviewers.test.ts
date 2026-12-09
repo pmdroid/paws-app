@@ -568,6 +568,7 @@ for (const movedHead of [false, true]) {
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",
+        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
         "ENG-31: merged",
       ]);
       // The waiting merge keeps its job. A moved head never sends the accepted head back to
@@ -619,6 +620,7 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
+    "ENG-73: waiting for GitHub CI",
     "ENG-73: merged",
   ]);
 }, 120_000);
@@ -636,6 +638,7 @@ test("a Linear label that an old issue rule names merges with the [merge] defaul
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
+    "ENG-73: waiting for GitHub CI",
     "ENG-73: merged",
   ]);
 }, 120_000);

@@ -1,3 +1,4 @@
+import { mergeBaseOf, type MergeBase } from "../acp";
 import {
   openReviewEscapesSteps,
   settleReviewEscapeSteps,
@@ -91,8 +92,12 @@ export async function settleReviewEscapes(
 export function readFixDiff(
   git: (args: string[]) => Promise<string>,
   worktree: string,
+  resolve: MergeBase = (a, b) => mergeBaseOf(worktree, a, b),
 ): FixDiffReader {
   return async (accepted, fix, base) => {
+    const reviewedBase = await resolve(base, accepted);
+    const shallow =
+      (await git(["-C", worktree, "rev-parse", "--is-shallow-repository"])).trim() === "true";
     const range = [
       "--no-merges",
       "--no-renames",
@@ -104,15 +109,21 @@ export function readFixDiff(
       `${accepted}...${fix}`,
       `^${base}`,
     ];
-    const [all, substantive, reviewed] = await Promise.all([
-      git(["-C", worktree, "log", ...range]),
-      git(["-C", worktree, "log", "-w", "--ignore-blank-lines", ...range]),
-      git(["-C", worktree, "diff", "--no-renames", "--name-only", "-z", `${base}...${accepted}`]),
+    const command = shallow
+      ? ["diff", "--no-renames", "--numstat", "-z", `${await resolve(accepted, fix)}..${fix}`]
+      : ["log", ...range];
+    const read = (...flags: string[]) =>
+      git(["-C", worktree, command[0]!, ...flags, ...command.slice(1)]);
+    const reviewed = `${reviewedBase}..${accepted}`;
+    const [all, substantive, paths] = await Promise.all([
+      read(),
+      read("-w", "--ignore-blank-lines"),
+      git(["-C", worktree, "diff", "--no-renames", "--name-only", "-z", reviewed]),
     ]);
     return {
       files: numstatPaths(all),
       substantive: numstatPaths(substantive),
-      reviewed: [...new Set(reviewed.split("\0").filter((path) => path !== ""))].sort(),
+      reviewed: [...new Set(paths.split("\0").filter((path) => path !== ""))].sort(),
     };
   };
 }

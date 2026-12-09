@@ -27,6 +27,26 @@ test("runner package builds run only for published releases, and publication wai
   expect(workflow.jobs.publish.permissions).toEqual({ contents: "write" });
 });
 
+test("the release builds the runner image from the amd64 package and only pushes published versions", () => {
+  const job = workflow.jobs["runner-vm-image"];
+  expect(job.needs).toBe("build");
+  expect(job.permissions).toEqual({ contents: "read", packages: "write" });
+  expect(job.steps).toContainEqual(
+    expect.objectContaining({ with: expect.objectContaining({ name: "paws-runner-amd64" }) }),
+  );
+  expect(job.steps.at(-2).run).toContain("docker build --platform linux/amd64");
+  expect(job.steps.at(-2).run).toContain("ghcr.io/pmdroid/paws-runner-vm:$version");
+  expect(job.steps.at(-1).if).toBe("github.event_name == 'release'");
+  const dockerfile = readFileSync(
+    new URL("../deploy/runner-vm/Dockerfile", import.meta.url),
+    "utf8",
+  );
+  expect(dockerfile).toMatch(/^FROM ghcr\.io\/boldsoftware\/exeuntu26@sha256:[a-f0-9]{64}$/m);
+  expect(dockerfile).not.toMatch(/tailscale\s+up|auth[-_ ]?key|token|\bconfig\.json\b/i);
+  expect(dockerfile).toContain("install -d -m 0700 /var/lib/tailscale");
+  expect(dockerfile).toContain("/etc/ssh/ssh_host_*");
+});
+
 test("the actual release-version step accepts numeric release tags and rejects executable or unsupported input", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-release-tags-"));
   const step = workflow.jobs.build.steps.find(

@@ -22,6 +22,7 @@ export type GitHubBlobCache = {
 
 type Entry = Awaited<ReturnType<typeof readTree>>[number];
 type Failure = { ok: false; stderr: string };
+type Comparison = { ok: true; mergeBase: string; status: string } | Failure;
 
 export type GitHubGitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | Failure>;
@@ -39,6 +40,7 @@ export type GitHubGitReader = {
     base: string,
     head: string,
   ): Promise<{ ok: true; paths: string[] } | Failure | null>;
+  compare(repo: string, base: string, head: string): Promise<Comparison>;
   mergeView(
     repo: string,
     main: string,
@@ -75,6 +77,17 @@ export function createGitHubGitReader(options: {
       repo: target.repo,
       signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
     })(suffix);
+  const compare = async (
+    target: GitHubGitRepository,
+    base: string,
+    head: string,
+  ): Promise<Comparison> => {
+    const compared = await get(target, `/compare/${base}...${head}?per_page=1`);
+    const sha = (compared.merge_base_commit as { sha?: unknown } | undefined)?.sha;
+    if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha))
+      return { ok: false, stderr: "the compare has no merge base" };
+    return { ok: true, mergeBase: sha.toLowerCase(), status: String(compared.status ?? "") };
+  };
   const loadTree = (target: GitHubGitRepository, commit: string) =>
     readTree((suffix) => get(target, suffix), commit);
   const loadBlob = async (target: GitHubGitRepository, sha: string) => {
@@ -191,15 +204,23 @@ export function createGitHubGitReader(options: {
         return failure(caught);
       }
     },
+    async compare(repo, base, head) {
+      try {
+        const target = await options.locate(repo);
+        if (!target) return { ok: false, stderr: "GitHub repository is unavailable" };
+        return await compare(target, base, head);
+      } catch (caught) {
+        return failure(caught);
+      }
+    },
     async mergeView(repo, main, head) {
       const target = await options.locate(repo);
       if (!target) return { ok: false, stderr: `${repo} is not a GitHub repository Paws reads` };
       try {
-        const compared = await get(target, `/compare/${main}...${head}?per_page=1`);
-        const base = (compared.merge_base_commit as { sha?: unknown } | undefined)?.sha;
-        if (typeof base !== "string") return { ok: false, stderr: "the compare has no merge base" };
+        const compared = await compare(target, main, head);
+        if (!compared.ok) return compared;
         const [atBase, atMain, atHead] = await Promise.all(
-          [base.toLowerCase(), main, head].map(async (commit) => {
+          [compared.mergeBase, main, head].map(async (commit) => {
             const entries = await treeAt(target, repo, commit);
             return new Map(entries.map((entry) => [entry.path, entry]));
           }),

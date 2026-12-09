@@ -276,7 +276,7 @@ test("Continue after the time limit stopped Closeout checks the same head again 
 test("Continue resumes an item repaired by the migration across a process handoff", async () => {
   const { clock, db, item } = await askedBeforeAcceptance("running");
   const runId = (await getWorkItem(db, item.id))!.currentRunId;
-  const repair = await Bun.file(`${PG_MIGRATIONS_FOLDER}/0120_clamp_awake_to_item_age.sql`).text();
+  const repair = await Bun.file(`${PG_MIGRATIONS_FOLDER}/0121_clamp_awake_to_item_age.sql`).text();
   await db.transaction(function* (q) {
     yield* q.exec(
       q.orm

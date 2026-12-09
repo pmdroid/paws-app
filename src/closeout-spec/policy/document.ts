@@ -375,6 +375,13 @@ function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
   const select: TestSelect = { runner };
   if (value.always !== undefined) select.always = expectStrings(value.always);
   if (value.full_on !== undefined) select.full_on = expectStrings(value.full_on);
+  if (value.ci_only !== undefined) {
+    if (!["bun", "vitest", "jest", "pytest"].includes(runner))
+      throw new Error(
+        `item ${item.id}: select.ci_only needs a file-based runner (bun, vitest, jest or pytest)`,
+      );
+    select.ci_only = expectStrings(value.ci_only);
+  }
   if (value.max_selected !== undefined) select.max_selected = expectInt(value.max_selected);
   if (value.over_max !== undefined) {
     if (value.over_max !== "full" && value.over_max !== "direct")

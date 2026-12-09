@@ -1081,6 +1081,7 @@ async function verifyIssuesList() {
   snapshot.issues = [
     {
       id: "PAS-103",
+      ownerId: "admin",
       title: "Signed URL delivery",
       state: "awaiting_input",
       project: audit,
@@ -1089,6 +1090,7 @@ async function verifyIssuesList() {
     },
     {
       id: "PAS-100",
+      ownerId: "member",
       title: "Retention policy enforcement job",
       state: "needs_human",
       project: audit,
@@ -1287,8 +1289,40 @@ async function verifyIssuesList() {
     await page.keyboard.press("g");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/\/merge-queue$/);
+
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    const everyone = page.getByRole("button", { name: "Everyone", exact: true });
+    const mine = page.getByRole("button", { name: "Mine", exact: true });
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveCSS("height", "28px");
+    await mine.click();
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
+    await expect(groups.first()).toHaveText("Needs you1");
+    await expect(tabs.nth(2)).toHaveText("Needs you1");
+    await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveCount(17);
+    await field.fill("retention");
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
+    await field.fill("");
+    await everyone.click();
+    await expect(page).toHaveURL(/\/issues$/);
+
+    const member = await open(width);
+    await member.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
+    await member.goto(f.origin + f.fill("/dashboard/issues?owner=mine"));
+    await expect(member.locator(".issue-row:visible")).toHaveCount(1);
+    await expect(member.locator(".issue-row:visible")).toHaveAttribute("data-issue-id", "PAS-100");
+    await member.context().close();
     await page.context().close();
   }
+  expect(errors).toEqual([]);
 }
 
 async function captureDesignScreens() {

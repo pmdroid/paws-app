@@ -286,6 +286,7 @@ export async function openRunnerRuntime(options: {
         | "carriesCredential"
         | "credentialRecipient"
         | "restoreCredentials"
+        | "prepareCredentials"
         | "returnCredentials"
         | "belowMinimum"
         | "filesystems"
@@ -332,6 +333,7 @@ export async function openRunnerRuntime(options: {
       agentUser: options.agentUser,
       skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
+      prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
   const now = options.now ?? Date.now;
   const monotonic = options.monotonic ?? (() => performance.now());

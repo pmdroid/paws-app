@@ -1,14 +1,17 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { startPaws } from "../src/index";
+import { setJournalSink } from "../src/journal";
 import {
   TIMESTAMP_WINDOW_MS,
   handleLinearWebhook,
   isPawsStop,
+  openLinear,
   sessionCreatedKey,
   type InboxStore,
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
+import { resolveLinearClient } from "../src/onboarding";
 import { startServer } from "../src/server";
 import { migratedHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -16,6 +19,56 @@ import { tempStore } from "./pglite";
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
+  test("client resolution retries after a database failure", async () => {
+    const { db, close } = await tempStore();
+    let unavailable = true;
+    const store: typeof db = {
+      ...db,
+      run: (steps) => (unavailable ? Promise.reject(new Error("injected outage")) : db.run(steps)),
+    };
+    const client = () => resolveLinearClient(store, "", { LINEAR_WEBHOOK_SECRET: SECRET });
+    const linear = await openLinear({
+      db,
+      store: db,
+      secretsDir: "",
+      env: {},
+      isAuthorized: async () => (await client()).webhookSecret === SECRET,
+    });
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", onUnhandled);
+    const server = startServer({
+      port: 0,
+      webhooks: true,
+      linearWebhook: linear.webhook,
+      linearWebhookSecret: async () => (await client()).webhookSecret,
+    });
+    const url = new URL("/webhooks/linear", server.url);
+    const body = agentBody(Date.now(), "outage-session", "outage-issue");
+    const deliver = () => fetch(url, signedInit(body, SECRET, "outage"));
+    try {
+      const running = await linear.start();
+      expect((await deliver()).status).toBe(503);
+      expect(await linear.webhook.store.get(sessionCreatedKey("outage-session"))).toBeNull();
+      unavailable = false;
+      expect((await deliver()).status).toBe(200);
+      await running.pollDue();
+      await running.stop();
+      expect(lines.filter((line) => line.includes("injected outage"))).toEqual([
+        "catch item=none operation=runtime.startRunning.accessAllowed error=injected outage",
+        "catch item=none operation=serve.route.linearWebhook error=injected outage",
+      ]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      restore();
+      await server.stop(true);
+      await close();
+    }
+  });
+
   test("the HTTP route resolves a secret only after the signature header passes validation", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);

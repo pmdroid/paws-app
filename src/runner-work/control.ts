@@ -1,9 +1,12 @@
+import { randomUUID, type KeyObject } from "node:crypto";
+import type { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
 import { RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import {
   readAgentAuthSteps,
   activeAccountRunnerWorkSteps,
+  setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
   acknowledgeRunnerCommandSteps,
   assignRunnerWorkSteps,
@@ -90,7 +93,6 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { journal, journalCaught } from "../journal";
-import type { KeyObject } from "node:crypto";
 import {
   executionAuthorityUntil,
   RUNNER_LEASE_GRACE_MS,
@@ -115,6 +117,11 @@ import {
   type SignedRunnerCommand,
   withoutJournalTime,
   accessCredentialFiles,
+  rotatingRunnerCredential,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  RunnerAgentCredentialFilesSchema,
+  type RunnerCredentialRefreshRequestSchema,
+  type RunnerCredentialRefreshReturnSchema,
   agentCredentialContext,
   runnerCommandAccount,
   sealForRunner,
@@ -675,7 +682,11 @@ export function createRunnerWork(options: {
     },
     async commands(
       runnerId: string,
-      supports: { closeoutStopLimits?: boolean; reviewFallback?: boolean } = {},
+      supports: {
+        closeoutStopLimits?: boolean;
+        reviewFallback?: boolean;
+        testRetries?: boolean;
+      } = {},
     ): Promise<SignedRunnerCommand[]> {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
@@ -718,7 +729,10 @@ export function createRunnerWork(options: {
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
             const omitFallback =
               payload.type === "review" && payload.fallback && !supports.reviewFallback;
-            if (omitStopLimits || omitFallback) {
+            const omitTestRetries =
+              payload.type === "checks" && payload.testRetries && !supports.testRetries;
+            if (omitStopLimits || omitFallback || omitTestRetries) {
+              if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
               if (omitFallback) delete payload.fallback;
               signed.push(
@@ -823,6 +837,99 @@ export function createRunnerWork(options: {
         };
       });
     },
+    refreshCredential(
+      runnerId: string,
+      input: z.infer<typeof RunnerCredentialRefreshRequestSchema>,
+    ) {
+      const { secretsDir } = options;
+      if (!secretsDir) throw new RunnerWorkFencedError();
+      return store.transaction(function* (q) {
+        const { accountId, commandId, afterVersion } = input;
+        yield* runnerSteps(q, runnerId);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const at = now();
+        if (
+          !stored?.blob ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId)) ||
+          (yield* runnerSignInsOnDiskSteps(q, runnerId)) ||
+          (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
+        )
+          throw new RunnerWorkFencedError();
+        const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+        const oauth = rotatingRunnerCredential(files);
+        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
+        if (!pem) throw new RunnerWorkFencedError();
+        const reply = (view: RunnerAgentCredentialFiles) => ({
+          version: stored.version,
+          sealed: sealForRunner(
+            pem,
+            JSON.stringify(view),
+            agentCredentialContext(commandId, accountId, stored.version),
+          ),
+        });
+        if (afterVersion !== undefined && stored.version <= afterVersion)
+          return { state: "wait" as const };
+        if (!oauth || (oauth.access && (oauth.expiresAt ?? 0) > at + 60_000))
+          return { state: "ready" as const, ...reply(oauth?.accessFiles() ?? files) };
+        if (afterVersion !== undefined || (stored.refreshLease?.expiresAt ?? 0) > at)
+          return { state: "wait" as const };
+        const leaseId = randomUUID();
+        yield* setAgentCredentialRefreshLeaseSteps(q, accountId, {
+          id: leaseId,
+          runnerId,
+          commandId,
+          version: stored.version,
+          expiresAt: at + RUNNER_CREDENTIAL_REFRESH_MS,
+        });
+        return { state: "refresh" as const, leaseId, ...reply(files) };
+      });
+    },
+    finishCredentialRefresh(
+      runnerId: string,
+      input: z.infer<typeof RunnerCredentialRefreshReturnSchema>,
+    ) {
+      const { secretsDir } = options;
+      if (!secretsDir) throw new RunnerWorkFencedError();
+      return store.transaction(function* (q) {
+        const { accountId, commandId, leaseId, files } = input;
+        yield* runnerSteps(q, runnerId);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const lease = stored?.refreshLease;
+        const at = now();
+        if (
+          !stored?.blob ||
+          lease?.id !== leaseId ||
+          lease.runnerId !== runnerId ||
+          lease.commandId !== commandId ||
+          lease.version !== stored.version ||
+          lease.expiresAt <= at ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId))
+        )
+          throw new RunnerWorkFencedError();
+        const old = rotatingRunnerCredential(
+          RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
+        );
+        const fresh = rotatingRunnerCredential(files);
+        if (
+          !old ||
+          fresh?.agent !== stored.agent ||
+          !fresh.access ||
+          fresh.access === old.access ||
+          (fresh.expiresAt ?? 0) <= at ||
+          fresh.issuedAt === null ||
+          (old.issuedAt !== null && fresh.issuedAt <= old.issuedAt)
+        )
+          throw new RunnerWorkFencedError();
+        return yield* writeAgentCredentialSteps(q, secretsDir, {
+          accountId,
+          runnerId,
+          version: stored.version + 1,
+          blob: JSON.stringify(files),
+          now: at,
+          auth: "subscription",
+        });
+      });
+    },
     storeCredential(
       runnerId: string,
       input: { accountId: string; version: number; files: RunnerAgentCredentialFiles },
@@ -834,6 +941,22 @@ export function createRunnerWork(options: {
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
         if (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
           throw new RunnerWorkFencedError();
+        const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
+        if ((current?.refreshLease?.expiresAt ?? 0) > now()) return "stale_version";
+        if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
+          const saved = rotatingRunnerCredential(
+            RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
+          );
+          const incoming = rotatingRunnerCredential(input.files);
+          if (
+            saved?.issuedAt != null &&
+            input.version > current.version &&
+            (incoming?.agent !== saved.agent ||
+              incoming.issuedAt === null ||
+              incoming.issuedAt <= saved.issuedAt)
+          )
+            return "stale_version";
+        }
         const blob = JSON.stringify(input.files);
         const result = yield* writeAgentCredentialSteps(q, secretsDir, {
           accountId: input.accountId,
