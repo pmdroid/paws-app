@@ -1436,6 +1436,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? Promise.resolve(undefined)
       : openRunnerCoordinator({
           db: store,
+          refreshableSteps: signInChecks.refreshableSteps,
           hostWarnings: runnerHostRefusals.lines,
           latestRunnerVersion,
           discoverModels: false,

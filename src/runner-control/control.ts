@@ -10,6 +10,8 @@ import {
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
   getRunnerSteps,
+  bindingAccountHealthSteps,
+  listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
   pinnedRunnerBacklogsSteps,
@@ -20,6 +22,7 @@ import {
   runnerForCertificateSteps,
   type Db,
   type Q,
+  type Steps,
   setRunnerAdminRepositoriesSteps,
   setRunnerConcurrencySteps,
   updateRunnerStatusSteps,
@@ -40,13 +43,21 @@ import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { agentCatalogPackagesSteps } from "../agent-catalog";
 import type { RunnerAuthority, RunnerPeer } from "../runner-identity";
-import { releaseVersionFromPath } from "../runner-protocol";
+import { releaseVersionFromPath, RUNNER_CODING_AGENTS } from "../runner-protocol";
+import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
+
+type AgentSignIn = { agent: (typeof RUNNER_CODING_AGENTS)[number] } & (
+  | { state: "signed-in" | "needs-sign-in" }
+  | { state: "limit"; resetsAt: number | null }
+  | { state: "unavailable"; reason: BindingUnavailableReason }
+);
 
 export function createRunnerControl(options: {
   store: Db;
   authority: RunnerAuthority;
   disconnect(fingerprint: string): void;
   now?: () => number;
+  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
   /** Installed Paws release, or null for a source checkout. Read from the release path by default. */
   serverVersion?: string | null;
 }) {
@@ -188,9 +199,47 @@ export function createRunnerControl(options: {
       )
         throw new Error("Workspace membership is required.");
       const scope = new Set(sessionIds);
-      const runners = await store.run((q) =>
-        listRunnerOverviewSteps(q, principal.workspaceId, now()),
-      );
+      const at = now();
+      const runners = await store.run(function* (q) {
+        const overview = yield* listRunnerOverviewSteps(q, principal.workspaceId, at);
+        const bindings = yield* listAgentBindingsSteps(q, principal.workspaceId);
+        const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
+        const rows = [];
+        for (const runner of overview) {
+          const agents: AgentSignIn[] = RUNNER_CODING_AGENTS.map((agent) => ({
+            agent,
+            state: "needs-sign-in",
+          }));
+          for (const binding of byRunner.get(runner.id) ?? []) {
+            const index = RUNNER_CODING_AGENTS.indexOf(binding.agent);
+            const previous = agents[index];
+            if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
+            const readiness = yield* bindingReadinessSteps(q, {
+              bindingId: binding.id,
+              now: at,
+              runnerCapacity: false,
+              refreshable: options.refreshableSteps
+                ? yield* options.refreshableSteps(q, binding.accountId)
+                : true,
+            });
+            const agent = binding.agent;
+            if (readiness.ready) agents[index] = { agent, state: "signed-in" };
+            else if (readiness.reason === "busy")
+              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
+            else if (previous.state !== "needs-sign-in") continue;
+            else if (readiness.reason === "exhausted") {
+              const resetsAt =
+                (yield* bindingAccountHealthSteps(q, binding.id)).find(
+                  (row) => row.state === "exhausted",
+                )?.resetsAt ?? null;
+              agents[index] = { agent, state: "limit", resetsAt };
+            } else if (readiness.reason !== "auth-required")
+              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
+          }
+          rows.push({ ...runner, agents });
+        }
+        return rows;
+      });
       const runIds = runners.flatMap((runner) => runner.running.map((session) => session.runId));
       const visibleRuns = new Set(
         (await store.run((q) => runSessionKeysSteps(q, runIds)))

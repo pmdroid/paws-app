@@ -51,6 +51,7 @@ const runner: Runner = {
   version: "1.2.0",
   idle: true,
   codingAgents: [{ agent: "claude", current: "1", pending: null, reportedAt: now }],
+  agents: [{ agent: "claude", state: "signed-in" }],
 };
 /** The single status line under the runner name. */
 function statusLine(html: string): string | undefined {
@@ -125,7 +126,6 @@ describe("runner list rows", () => {
   const row = {
     now,
     serverVersion: "1.2.0",
-    accounts: [{ agent: "claude", credential: {}, extraUsage: false, usage: null }],
   };
 
   test("a runner that refuses waiting work for its host config shows the warning", () => {
@@ -146,7 +146,6 @@ describe("runner list rows", () => {
     expect(html).not.toContain("Update available");
     expect(html).not.toContain("data-runner-seat");
     expect(html).not.toContain("<dl");
-    expect(runnerRowMarkup(runner, { ...row, accounts: [] })).toContain("Claude needs sign-in");
   });
 
   test("a row flags offline hosts, paused status, signed-out agents and old versions", () => {
@@ -156,7 +155,7 @@ describe("runner list rows", () => {
         status: "paused",
         version: "1.1.0",
         metrics: { ...runner.metrics!, reportedAt: now - 5 * 60_000 },
-        codingAgents: [{ agent: "codex", current: "1", pending: null, reportedAt: now }],
+        agents: [{ agent: "codex", state: "needs-sign-in" }],
       },
       row,
     );
@@ -328,7 +327,6 @@ describe("what a runner is running now", () => {
   const row = {
     now,
     serverVersion: "1.2.0",
-    accounts: [{ agent: "claude", credential: {}, extraUsage: false, usage: null }],
   };
 
   test("an idle runner shows nothing running", () => {

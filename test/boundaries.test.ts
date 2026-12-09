@@ -381,6 +381,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
     "runner-identity",
     "runner-protocol",
+    "runner-placement",
     "agent-catalog",
     "vm-hosts",
     "webhook-body",
