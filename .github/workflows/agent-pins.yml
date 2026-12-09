@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 
 permissions: {}
-
 concurrency:
   group: coding-agent-pins
   cancel-in-progress: false
@@ -51,5 +50,7 @@ jobs:
             deploy/linux/agents.json
       - name: Run CI on the pin branch
         if: steps.pin-pr.outputs.pull-request-operation == 'created' || steps.pin-pr.outputs.pull-request-operation == 'updated'
-        env: { GH_TOKEN: '${{ github.token }}', PIN_BRANCH: '${{ steps.pin-pr.outputs.pull-request-branch }}' }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN_BRANCH: ${{ steps.pin-pr.outputs.pull-request-branch }}
         run: gh workflow run ci.yml --ref "$PIN_BRANCH"
