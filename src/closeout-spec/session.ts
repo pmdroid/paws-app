@@ -1465,13 +1465,14 @@ async function execute(
   const testRetryKey = createHash("sha256")
     .update(JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]))
     .digest("hex");
+  const resumed = memory.has(item.id) ? undefined : options.testRetries;
   const prior = memory.get(item.id);
   const files = failedTestFiles(prior?.result?.failedTests ?? []);
   const retry = !cleanBefore
     ? undefined
     : prior?.result?.testRetryKey === testRetryKey && files
       ? { attempt: progress.attempt - 1, files }
-      : options.testRetries?.find((entry) => entry.id === item.id && entry.key === testRetryKey);
+      : resumed?.find((entry) => entry.id === item.id && entry.key === testRetryKey);
   const missing = missingDir(workspace, item.dir, progress.head);
   const ranProbe =
     probe && base && head
