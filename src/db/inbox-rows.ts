@@ -275,6 +275,20 @@ export async function unhandledInboxEvents(store: Db): Promise<InboxEventRow[]> 
   return store.run((q) => unhandledInboxEventsSteps(q));
 }
 
+export function* pendingSessionCreationSteps(q: Q, sessionId: string) {
+  const e = q.t.inboxEvent;
+  const rows = yield* inboxEventRowsSteps(
+    q,
+    and(
+      eq(e.sessionId, sessionId),
+      eq(e.action, "created"),
+      eq(e.handled, 0),
+      isNull(e.mergedInto),
+    ),
+  );
+  return rows.at(-1);
+}
+
 export function* inboxEventByKeySteps(q: Q, dedupeKey: string) {
   const [row] = yield* inboxEventRowsSteps(q, eq(q.t.inboxEvent.dedupeKey, dedupeKey));
   return row ?? null;

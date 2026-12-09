@@ -118,6 +118,7 @@ export function* dropLinearSessionDeliveriesSteps(
 type LinearInstallationObservation = LinearInstallationScope & {
   sessionId: string;
   teamId: string | null;
+  issueId?: string | null;
   observedAtMs: number;
 };
 

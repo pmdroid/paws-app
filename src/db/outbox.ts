@@ -1,3 +1,4 @@
+import { readSettingSteps } from "./settings";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -42,6 +43,9 @@ export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
+export const LINEAR_INTAKE_RETRY_MS = [
+  5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
+] as const;
 export const DEFAULT_OUTBOX_MAX_ATTEMPTS = 5;
 
 const LINEAR_OUTBOX_NOT_BEFORE = "linear_outbox_not_before";
@@ -198,6 +202,10 @@ export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, p
         ),
       ),
   );
+}
+
+export function* linearOutboxRetryAfterSteps(q: Q, now: number) {
+  return Math.max(0, Number(yield* readSettingSteps(q, LINEAR_OUTBOX_NOT_BEFORE)) - now);
 }
 
 export function* getOutboxSteps(q: Q, id: number) {
@@ -659,13 +667,20 @@ export function* retryOutboxSteps(
     Number.isSafeInteger(retryAfter) &&
     retryAfter >= 0 &&
     Number.isSafeInteger(now + retryAfter);
-  const delay = rateLimited
+  const acknowledgement =
+    row.target === "linear" &&
+    row.op === "activity" &&
+    (row.payload as { webhookAcknowledgement?: boolean } | null)?.webhookAcknowledgement === true;
+  let delay = rateLimited
     ? retryAfter
     : retryBackoffMs(
         row.attempts,
         options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
         options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
       );
+  if (acknowledgement && !rateLimited)
+    delay = LINEAR_INTAKE_RETRY_MS[Math.min(row.attempts, LINEAR_INTAKE_RETRY_MS.length) - 1]!;
+  const keepPending = rateLimited || acknowledgement;
   if (rateLimited && row.target === "linear") {
     yield* q.exec(
       q.orm
@@ -685,11 +700,11 @@ export function* retryOutboxSteps(
     q.orm
       .update(outbox)
       .set({
-        status: rateLimited
+        status: keepPending
           ? "pending"
           : sql`CASE WHEN ${outbox.attempts} >= ${outbox.maxAttempts} THEN 'dead' ELSE 'pending' END`,
-        ...(rateLimited ? { maxAttempts: sql`${outbox.maxAttempts} + 1` } : {}),
-        notBefore: rateLimited
+        ...(keepPending ? { maxAttempts: sql`${outbox.maxAttempts} + 1` } : {}),
+        notBefore: keepPending
           ? now + delay
           : sql`CASE WHEN ${outbox.attempts} < ${outbox.maxAttempts} THEN ${now + delay} ELSE ${outbox.notBefore} END`,
         lockedBy: null,

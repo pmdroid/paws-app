@@ -198,14 +198,14 @@ describe("transactional outbox", () => {
     expect((await listOutbox(db, "B"))[1]?.status).toBe("sent");
   });
 
-  test("a retry waits out its backoff and then keeps session order", async () => {
+  test("an acknowledgement retry waits five seconds and keeps session order", async () => {
     const { clock, db, dispatcher } = await harness();
     await enqueueOutbox(db, {
       target: "linear",
       op: "activity",
       orderingKey: "A",
       idempotencyKey: "A1",
-      payload: { n: "A1" },
+      payload: { n: "A1", webhookAcknowledgement: true },
       now: clock.now(),
     });
     await enqueueOutbox(db, {
@@ -237,11 +237,12 @@ describe("transactional outbox", () => {
     expect((await listOutbox(db, "A"))[0]?.status).toBe("pending");
     expect((await listOutbox(db, "A"))[1]?.status).toBe("pending");
 
+    clock.advance(4_999);
     await dispatcher.tick();
     await dispatcher.idle();
     expect((await listOutbox(db, "A"))[0]?.status).toBe("pending");
 
-    clock.advance(1_000);
+    clock.advance(1);
     await dispatcher.tick();
     await dispatcher.idle();
     expect((await listOutbox(db, "A"))[0]?.status).toBe("sent");

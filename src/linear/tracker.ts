@@ -137,6 +137,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   readBriefIssue: "brief-preview",
   listDeps: "issue-relations",
   listBlockers: "issue-relations",
+  createIssueComment: "issue-comment",
   postProgress: "activity-post",
   postProgressWithSession: "activity-post",
   askQuestion: "elicitation-post",
@@ -151,6 +152,21 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
   const sessions = createLinearSessionMethods(client);
   const repositories = createLinearRepositoryMethods(client);
   const tracker: LinearTracker = {
+    async createIssueComment(input, options) {
+      const result = await client.query(
+        `mutation PawsIntakeStopComment($input: CommentCreateInput!) {
+          commentCreate(input: $input) { success }
+        }`,
+        { input },
+        options,
+      );
+      if (
+        !isRecord(result) ||
+        !isRecord(result.commentCreate) ||
+        result.commentCreate.success !== true
+      )
+        throw new Error("Linear did not create the issue comment.");
+    },
     supportsActivityReconciliation: true,
     ...sessions,
     ...createLinearProjectScopeReads(client),

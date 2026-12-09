@@ -1045,10 +1045,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
     onReconnect: needsReconnect,
     cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
-    beforeAcknowledgement: async (event) =>
+    beforeAcknowledgement: async (event, request) =>
       !linearReconnect &&
       !(await linearRevoked()) &&
-      (await linearTaskAccess?.accept(event, undefined, "acknowledge")) === true,
+      (await linearTaskAccess?.accept(event, request, "acknowledge")) === true,
     beforeEvent: async (event, request, enrich) => {
       if (enrich && event.sessionId && event.issueId && linearTaskAccess) {
         const [access, issue, hints] = await Promise.allSettled([
@@ -1218,7 +1218,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     followUp,
     progressReporter: (event) => {
       if (orchestrator === null) throw new Error("loop is not attached");
-      return orchestrator.sessionProgressReporter(event, webhookIssue(event) !== null);
+      return orchestrator.sessionProgressReporter(event, true);
     },
     submitCommand: submitAsync,
   });
@@ -1241,6 +1241,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       lifecycle: linear.issueLifecycle && linearCallerFor(linear.issueLifecycle, "task-access"),
       oauthClientId: async () => (await linearClient()).clientId,
       appUserId: runtime.linearViewerId,
+      organizationId: runtime.linearOrganizationId,
       stopSession: stopLinearSessionSteps,
       interruptSession: async (sessionId) => {
         if (orchestrator === null) throw new Error("The loop is not attached.");
