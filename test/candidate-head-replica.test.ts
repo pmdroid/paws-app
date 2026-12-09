@@ -194,7 +194,7 @@ function instance(input: {
             rerunPosts++;
             return { status: 201, body: {} };
           }
-          if (head && request.path.includes("event=push") && rerunPosts && ++readsAfterPost === 2) {
+          if (head && request.path.includes("event=push") && rerunPosts && ++readsAfterPost === 1) {
             const run = ciRuns.runs[0]!;
             run.run_attempt = 2;
             run.conclusion = "success";
