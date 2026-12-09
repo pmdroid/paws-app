@@ -36,7 +36,7 @@ import {
   handlePullReview,
   type PullReviewCapabilities,
 } from "./pull-reviews";
-import { withoutPawsComments } from "./review-replies";
+import { withoutPawsComments, withoutUntrustedComments } from "./review-replies";
 import { worktreeBranch } from "./sources";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -51,12 +51,21 @@ const THREADS: FakeReviewThread[] = [
     path: "src/rank.ts",
     line: 12,
     comments: [
-      { author: "rev", body: "This sorts the wrong way round.", reviewId: 501 },
-      { author: "pascal", body: "Agreed.", reviewId: 502 },
+      {
+        author: "rev",
+        authorAssociation: "MEMBER",
+        body: "This sorts the wrong way round.",
+        reviewId: 501,
+      },
+      { author: "pascal", authorAssociation: "OWNER", body: "Agreed.", reviewId: 502 },
     ],
   },
   { resolved: true, path: "src/old.ts", comments: [{ author: "rev", body: "Done already." }] },
-  { path: "README.md", line: 3, comments: [{ author: "rev", body: "Typo here.", reviewId: 777 }] },
+  {
+    path: "README.md",
+    line: 3,
+    comments: [{ author: "rev", authorAssociation: "MEMBER", body: "Typo here.", reviewId: 777 }],
+  },
 ];
 
 async function setup(threads = THREADS, options: { commentsPerPage?: number } = {}) {
@@ -118,6 +127,7 @@ async function setup(threads = THREADS, options: { commentsPerPage?: number } = 
     branch?: string;
     headRepository?: number | null;
     pull?: number;
+    association?: string;
   }) =>
     acceptGitHubDelivery(
       db,
@@ -131,7 +141,8 @@ async function setup(threads = THREADS, options: { commentsPerPage?: number } = 
             state: review.state,
             body: review.body ?? "",
             commit_id: "h",
-            user: { login: "rev" },
+            author_association: review.association ?? "MEMBER",
+            user: { login: "rev", type: "User" },
           },
           pull_request: {
             number: review.pull ?? 7,
@@ -171,6 +182,54 @@ const feedbackActivities = async (db: Awaited<ReturnType<typeof setup>>["db"]) =
     });
 
 describe("changes-requested reviews", () => {
+  test("reads optional author metadata and keeps only trusted comments in mixed threads", async () => {
+    const owner = {
+      author: "owner",
+      body: "Owner comment",
+      authorAssociation: "OWNER",
+      bot: false,
+    };
+    const member = { author: "member", body: "Member reply", authorAssociation: "MEMBER" };
+    const collaborator = {
+      author: "collaborator",
+      body: "Collaborator reply",
+      authorAssociation: "COLLABORATOR",
+    };
+    const bot = { author: "checks", body: "Bot reply", authorAssociation: "NONE", bot: true };
+    const visitor = {
+      author: "visitor",
+      body: "Visitor comment",
+      authorAssociation: "NONE",
+      bot: false,
+    };
+    const unknown = { author: "unknown[bot]", body: "Missing author metadata" };
+    const { db, caps } = await setup(
+      [
+        { comments: [owner, visitor] },
+        { comments: [visitor, member, collaborator, bot] },
+        { comments: [unknown] },
+        { comments: [visitor] },
+      ],
+      { commentsPerPage: 2 },
+    );
+    const threads = await caps.threads((await getWorkItem(db, "eng-1"))!, 7);
+    const parsed = (comment: FakeReviewThread["comments"][number]) => ({
+      ...comment,
+      author: comment.author ?? null,
+      reviewId: null,
+    });
+    expect(threads.map((thread) => thread.comments)).toEqual([
+      [parsed(owner), parsed(visitor)],
+      [parsed(visitor), parsed(member), parsed(collaborator), parsed(bot)],
+      [parsed(unknown)],
+      [parsed(visitor)],
+    ]);
+    expect(withoutUntrustedComments(threads)).toEqual([
+      { ...threads[0]!, comments: [parsed(owner)] },
+      { ...threads[1]!, comments: [parsed(member), parsed(collaborator), parsed(bot)] },
+    ]);
+  });
+
   test("hand the agent the review without a thread only Paws wrote in", async () => {
     const { db, caps, deliver } = await setup([
       {
@@ -366,6 +425,21 @@ describe("changes-requested reviews", () => {
 });
 
 describe("other reviews", () => {
+  test("an outsider's comment-only and changes-requested reviews leave the merge queue alone", async () => {
+    const { db, caps, deliver } = await setup();
+    const outbox = await listOutbox(db);
+    const jobs = await listJobs(db);
+    await deliver({ id: 1, state: "commented", association: "NONE", body: "A review note." });
+    await deliver({ id: 2, state: "changes_requested", association: "NONE", body: "Fix this." });
+    expect(await pendingPullComments(db, "eng-1")).toEqual([]);
+    expect(await getPullReview(db, 2)).toBeNull();
+    expect(await handlePullReview(db, 2, caps)).toBe("done");
+    expect(await listJobs(db)).toEqual(jobs);
+    expect(await listOutbox(db)).toEqual(outbox);
+    expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
+    expect(await fixRounds(db, "eng-1")).toBe(0);
+  });
+
   test("a comment-only review is a comment, not a change request", async () => {
     const { db, deliver } = await setup();
     await deliver({ id: 777, state: "commented" });

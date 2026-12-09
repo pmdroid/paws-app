@@ -119,8 +119,11 @@ test("mergeSettingsFor names a refused value and continues on the workspace defa
     });
     expect(await getTaskMergeSettings(f.db, f.item.id)).toBeNull();
     expect(f.lines).toHaveLength(1);
+    const [name, code] = process.env.PAWS_TEST_DATABASE_URL
+      ? ["PostgresError", "ERR_POSTGRES_SERVER_ERROR"]
+      : ["error", "P0001"];
     expect(f.lines[0]).toStartWith(
-      'catch item=item-715 operation=orchestrator.mergeSettingsFor.keep order=queue main_moved=overlap error=Failed query: insert into "work_item_merge_settings"',
+      `catch item=item-715 operation=orchestrator.mergeSettingsFor.keep order=queue main_moved=overlap error=${name}: CHECK constraint failed: main_moved [code=${code}] (query: insert into "work_item_merge_settings"`,
     );
   } finally {
     await f.close();

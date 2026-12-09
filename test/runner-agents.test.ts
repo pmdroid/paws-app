@@ -14,6 +14,7 @@ test("the runner installer installs the coding agents from pinned, integrity-che
       new URL("local/linux-release-test.py", import.meta.url).pathname,
       new URL("../deploy/linux/release.py", import.meta.url).pathname,
       "AgentInstallation",
+      "AgentPinMaintenance",
     ],
     {
       env: { PATH: "/usr/bin:/bin", LANG: "C", PAWS_TEST_BUN: process.execPath },
@@ -27,9 +28,9 @@ test("the runner installer installs the coding agents from pinned, integrity-che
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 14 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 18 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
-});
+}, 90_000);
 
 test("agents.json pins the same agent versions as package.json and lists every package's sha512", async () => {
   const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json();

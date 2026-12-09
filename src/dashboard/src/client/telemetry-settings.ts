@@ -314,6 +314,7 @@ export function createTelemetrySettings() {
           ? `<form id="telemetry-form" class="col" novalidate><fieldset class="col" ${busy ? "disabled" : ""}>
         ${switchButton("enabled", d.enabled, "Export to OpenTelemetry")}
         <p class="sub"><span role="status" data-telemetry-status>${esc(statusLine(data))}</span> · <span data-telemetry-destination>${esc(destinationLine(data))}</span></p>
+        <p class="sub">Other Paws instances start exporting within 15 seconds.</p>
         ${data.status.error ? `<p class="settings-message err">${esc(data.status.error)}</p>` : ""}
         ${
           !configuring

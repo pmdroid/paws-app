@@ -1,16 +1,21 @@
 import { detailGlyph } from "./issue-detail";
 import type {
   ItemState,
+  StatusCiWait,
   StatusItem,
   StatusItemEvent,
   StatusRun,
   StatusVisualReview,
 } from "../contract";
 
-type JourneyItem = Pick<StatusItem, "state" | "timeline" | "doing" | "mergeQueue"> & {
+type JourneyItem = Pick<
+  StatusItem,
+  "state" | "timeline" | "doing" | "mergeQueue" | "mergePhase"
+> & {
   visualReviews?: readonly Pick<StatusVisualReview, "round" | "state">[];
 };
 type JourneyRun = Pick<StatusRun, "usagePause">;
+import { ciMinutes } from "./github-ci";
 import { doingLabel } from "./doing";
 import { esc, utcClock } from "./format";
 
@@ -20,6 +25,7 @@ export type JourneyStepId =
   | "checking"
   | "review"
   | "fixing"
+  | "ci"
   | "merging"
   | "done";
 type Tone = "now" | "needs" | "failed" | "done";
@@ -166,6 +172,14 @@ function journeyBase(
         reason: doing ?? "A decision is waiting below.",
       };
     case "merge_queue": {
+      if (item.mergePhase === "ci")
+        return {
+          ...base,
+          step: "ci",
+          tone: "now",
+          headline: "Waiting for CI",
+          reason: "Closeout accepted this head. Paws merges once the required checks pass.",
+        };
       if (verdict?.decision === "running")
         return {
           ...base,
@@ -280,13 +294,14 @@ function pillFor(
     checking: "verifying",
     review: "awaiting_input",
     fixing: "running",
+    ci: "verifying",
     merging: "merge_queue",
     done: "merged",
   };
   return [tones[value.step], value.headline];
 }
 
-type BarStep = "queued" | "working" | "closeout" | "merging" | "done";
+type BarStep = "queued" | "working" | "closeout" | "ci" | "merging" | "done";
 
 const BAR_OF: Record<JourneyStepId, BarStep> = {
   queued: "queued",
@@ -294,11 +309,12 @@ const BAR_OF: Record<JourneyStepId, BarStep> = {
   review: "working",
   fixing: "working",
   checking: "closeout",
+  ci: "ci",
   merging: "merging",
   done: "done",
 };
 
-const BAR_ORDER: readonly BarStep[] = ["queued", "working", "closeout", "merging", "done"];
+const BAR_ORDER: readonly BarStep[] = ["queued", "working", "closeout", "ci", "merging", "done"];
 
 function count(value: number, word: string): string {
   return `${value} ${word}${value === 1 ? "" : "s"}`;
@@ -311,7 +327,9 @@ export function journeyStepper(
     timeline?: readonly StatusItemEvent[] | undefined;
     delegated?: string | undefined;
     closeout?: string | undefined;
-    ci?: string | undefined;
+    ciWait?: StatusCiWait | undefined;
+    ciFailed?: number;
+    generatedAt?: string;
     merged?: boolean;
     showActivity?: boolean;
   } = {},
@@ -321,6 +339,12 @@ export function journeyStepper(
   const rounds = events.filter(
     (event) => event.kind !== "ci_rerun" && event.to === "verifying",
   ).length;
+  const { ciWait, ciFailed, generatedAt } = notes;
+  const ciDetail = ciFailed
+    ? `${count(ciFailed, "required check")} failed`
+    : ciWait
+      ? `${ciWait.passed} of ${ciWait.total} checks${ciWait.startedAt && generatedAt ? ` · ${ciMinutes(ciWait.startedAt, generatedAt)} min` : ""}`
+      : "";
   const details: Record<BarStep, string[]> = {
     queued: [notes.delegated ?? ""],
     working: [
@@ -329,23 +353,39 @@ export function journeyStepper(
       value.review ? `visual review · round ${value.review.round}` : "",
     ],
     closeout: [rounds ? count(rounds, "round") : "", notes.closeout ?? ""],
-    merging: [notes.queue ? `position ${notes.queue}` : "", notes.ci ?? ""],
+    ci: [ciDetail],
+    merging: [notes.queue ? `position ${notes.queue}` : ""],
     done: [],
   };
   const names = [
     "Queued",
     "Working",
     "Closeout",
+    "Waiting for CI",
     "Merge queue",
     notes.merged === false ? "Done" : "Merged",
   ];
-  const glyphs: readonly ItemState[] = ["queued", "running", "verifying", "merge_queue", "merged"];
+  const glyphs: readonly ItemState[] = [
+    "queued",
+    "running",
+    "verifying",
+    "verifying",
+    "merge_queue",
+    "merged",
+  ];
   const current = BAR_ORDER.indexOf(BAR_OF[value.step]);
   const marks = BAR_ORDER.map((id, index) => {
     const here = index === current;
-    const glyph = index < current ? "merged" : index > current ? "queued" : glyphs[index]!;
+    const failed = id === "ci" && ciFailed;
+    const glyph = failed
+      ? "needs_human"
+      : index < current
+        ? "merged"
+        : index > current
+          ? "queued"
+          : glyphs[index]!;
     const detail = details[id].filter(Boolean).join(" · ");
-    return `<li class="run-step${index > current ? " wait" : here ? " bg-[var(--g1)]" : ""}"${here ? ' aria-current="step"' : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
+    return `<li class="run-step${index > current ? " wait" : here ? " bg-[var(--g1)]" : ""}"${here ? ' aria-current="step"' : ""}${id === "ci" && (failed || here) ? ` data-ci-step="${failed ? "failed" : "waiting"}"` : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");
   const activity =
     notes.showActivity === false

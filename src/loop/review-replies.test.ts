@@ -176,6 +176,7 @@ async function setup() {
         state: input.state,
         body: input.body,
         commit_id: "h",
+        author_association: "MEMBER",
         user: { login: input.author },
       },
       pull_request: await pull(),
@@ -195,6 +196,7 @@ async function setup() {
         body: input.body,
         path: input.path,
         line: 12,
+        author_association: "MEMBER",
         user: { login: input.author },
       },
       pull_request: await pull(),
@@ -203,7 +205,12 @@ async function setup() {
     send("issue_comment", {
       action: "created",
       issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" } },
-      comment: { id: input.id, body: input.body, user: { login: input.author } },
+      comment: {
+        id: input.id,
+        body: input.body,
+        author_association: "MEMBER",
+        user: { login: input.author },
+      },
     });
   return {
     db,

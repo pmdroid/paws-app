@@ -46,7 +46,8 @@ export function* issueVmAllowanceSteps(
 ) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const granted = yield* activeIssueVmGrantLimitSteps(q, input);
-  return granted ?? issueVmSettings(configFromSections(sections).issueVm).perMember;
+  const { workspaceMax, perMember } = issueVmSettings(configFromSections(sections).issueVm);
+  return Math.min(workspaceMax, granted ?? perMember);
 }
 
 export function* issueVmWakeAdmissionSteps(

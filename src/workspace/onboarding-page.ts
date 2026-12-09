@@ -171,6 +171,7 @@ const SCRIPT = String.raw`(() => {
   // granted, that page's default.
   const releases = ${JSON.stringify(RUNNER_RELEASES)};
   const mergeConfig = ${JSON.stringify(MERGE_CONFIG)};
+  const dpkgOptions = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
   const tagName = "$" + "{tag##*/}";
   const command = (enrollment) => {
     const config = JSON.stringify(enrollment.config);
@@ -181,8 +182,9 @@ const SCRIPT = String.raw`(() => {
       'curl -fsSL -O "' + releases + "/download/" + tagName + '/$deb" -O "' + releases + "/download/" + tagName + '/$deb.sha256"',
       'sha256sum --check "$deb.sha256"',
       "sudo apt-get update",
-      "{ ! command -v dockerd >/dev/null || sudo apt-get install -y rootlesskit uidmap slirp4netns dbus-user-session; }",
-      'sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y --reinstall "./$deb"',
+      "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
+      "{ ! command -v dockerd >/dev/null || sudo apt-get install -y " + dpkgOptions + " rootlesskit uidmap slirp4netns dbus-user-session; }",
+      'sudo env DEBIAN_FRONTEND=noninteractive PAWS_RUNNER_DOCKER_ACCESS=grant apt-get install -y ' + dpkgOptions + ' --reinstall "./$deb"',
       "printf '%s\\n' " + quote(enrollment.token) + " | sudo install -o root -g root -m 0600 /dev/stdin /etc/paws-runner/enrollment-token",
       "if sudo test -e /etc/paws-runner/config.json; then sudo python3 -I -c " + quote(mergeConfig) + " " + quote(config) + "; else printf '%s\\n' " + quote(config) + " | sudo install -o root -g paws-runner -m 0640 /dev/stdin /etc/paws-runner/config.json; fi",
       "sudo /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name " + quote(enrollment.name) + " --token-file /etc/paws-runner/enrollment-token",

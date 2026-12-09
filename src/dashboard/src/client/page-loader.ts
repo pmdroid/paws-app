@@ -179,7 +179,20 @@ export function createPageLoader(options: PageLoaderOptions) {
       if (resource === "issues") {
         const list = await resources.read(ISSUES_API_PATH, reader, parseList);
         if (list.kind === "response") return await refused(list.response);
-        return apply(() => (data.issues = list.body));
+        if (!current()) return "stale";
+        const merge = list.body.issues.some((item) => item.state === "merge_queue")
+          ? await resources.read(MERGE_QUEUE_API_PATH, reader, parseMergeQueue).catch((caught) => {
+              journalCaught(caught, "pageLoader.load.issueMergeQueue", null);
+              return null;
+            })
+          : null;
+        if (!current()) return "stale";
+        if (merge?.kind === "response" && !(await options.signedIn(merge.response)))
+          return "signed-out";
+        return apply(() => {
+          data.issues = list.body;
+          data.mergeQueue = merge?.kind === "loaded" ? merge.body : null;
+        });
       }
       if (resource === "questions") {
         const read = await resources.read(QUESTIONS_API_PATH, reader, parseQuestions);

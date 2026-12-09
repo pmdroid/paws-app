@@ -46,6 +46,7 @@ import {
   listedRecords,
   mergePlaces,
   mergeJob,
+  mergeStatusesSteps,
   mergeWait,
   mergedTimesFor,
   publicId,
@@ -115,8 +116,9 @@ export async function readOverview(
   for (const run of await store.run((q) => listRunsForItemsSteps(q, shownIds)))
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const itemsByIssue = latestByLinearIssue(visible, facts);
+  const jobs = await store.run((q) => listMergeJobsForItemsSteps(q, shownIds));
   const reads = await store.run((q) =>
-    overviewReadsSteps(q, shown, itemsByIssue, storedRuns, nowMs),
+    overviewReadsSteps(q, shown, itemsByIssue, storedRuns, nowMs, jobs),
   );
   const context: IssueContext = {
     reads,
@@ -126,7 +128,7 @@ export async function readOverview(
     facts,
     rows,
     changed,
-    jobs: await store.run((q) => listMergeJobsForItemsSteps(q, shownIds)),
+    jobs,
     progress: await store.run(listCloseoutProgressStatesSteps),
     queue: new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry])),
     places,
@@ -177,6 +179,7 @@ function* overviewReadsSteps(
   itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
   storedRuns: ReadonlyMap<string, readonly StoredRun[]>,
   now: number,
+  jobs: readonly Job[],
 ) {
   const ids = records.map((record) => record.id);
   const currents = records.flatMap(
@@ -188,6 +191,7 @@ function* overviewReadsSteps(
   );
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
   return {
+    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
     pauses: yield* usagePausesSteps(q, currents),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
@@ -268,6 +272,7 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     ...queueOf(record, context.queue),
     ...(place ? { mergeQueue: place } : {}),
     ...(mergeDetail ? { mergeDetail } : {}),
+    ...reads.mergeStatuses.get(record.id),
     ...held,
     ...history,
     ...doing,

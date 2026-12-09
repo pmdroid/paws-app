@@ -103,7 +103,7 @@ function* bindingForSteps(q: Q, bindingId: string) {
   return (found as Binding | undefined) ?? null;
 }
 
-function scopeOf(binding: Binding, kind: AccountHealthKind) {
+function scopeOf(binding: Omit<Binding, "live">, kind: AccountHealthKind) {
   if (kind === "provider")
     return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
   if (kind === "auth") return { scope: "binding" as const, scopeId: binding.id };
@@ -247,8 +247,15 @@ export function* quotaRecheckAtSteps(q: Q, commandId: string, workspaceId: strin
   return row?.at ?? null;
 }
 
-export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: string | null) {
-  const binding = yield* bindingForSteps(q, bindingId);
+export function* bindingAccountHealthSteps(
+  q: Q,
+  source: string | Omit<Binding, "live" | "id" | "quotaScope">,
+  model?: string | null,
+) {
+  const binding =
+    typeof source === "string"
+      ? yield* bindingForSteps(q, source)
+      : { ...source, id: "", quotaScope: "account" as const };
   if (!binding) return [];
   const found: AccountHealth[] = [];
   const failure = yield* agentAuthFailureSteps(q, binding.accountId);
@@ -263,7 +270,7 @@ export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: stri
       state: "auth_required",
       source: "login_check",
       sourceId: "control-plane-refresh",
-      bindingId,
+      bindingId: binding.id,
       runnerId: binding.runnerId,
       observedAt: failure.updatedAt,
       updatedAt: failure.updatedAt,
@@ -272,6 +279,7 @@ export function* bindingAccountHealthSteps(q: Q, bindingId: string, model?: stri
       failures: failure.failures,
     });
   for (const kind of ["provider", "auth", "model", "quota"] as const) {
+    if (kind === "auth" && !binding.id) continue;
     if (kind === "model" && !model) continue;
     const health = yield* rowSteps(
       q,
@@ -301,19 +309,23 @@ export async function bindingAccountHealth(
 /** Attempts still running on the binding's account (or the binding itself) that began at or after `since`. */
 export function* accountAttemptsInFlightSteps(
   q: Q,
-  bindingId: string,
+  binding: string | { accountId: string },
   since: number,
   scope: "account" | "binding",
 ) {
   const { agentAccountBinding: b, retroDispatch: d, runnerCommandAccount: c } = q.t;
   const u = q.t.runnerExecutionUsage;
-  const owned = scope === "account" ? eq(c.accountId, b.accountId) : eq(c.bindingId, b.id);
+  const owned =
+    typeof binding !== "string"
+      ? eq(c.accountId, binding.accountId)
+      : scope === "account"
+        ? eq(c.accountId, q.orm.select({ id: b.accountId }).from(b).where(eq(b.id, binding)))
+        : eq(c.bindingId, binding);
   const usage = yield* q.one(
     q.orm
       .select({ count: count() })
       .from(u)
       .innerJoin(c, eq(c.commandId, u.commandId))
-      .innerJoin(b, eq(b.id, bindingId))
       .where(and(isNull(u.endedAt), gte(u.startedAt, since), owned)),
   );
   const retros = yield* q.one(
@@ -321,7 +333,6 @@ export function* accountAttemptsInFlightSteps(
       .select({ count: count() })
       .from(d)
       .innerJoin(c, eq(c.commandId, d.commandId))
-      .innerJoin(b, eq(b.id, bindingId))
       .where(and(isNull(d.releasedAt), gte(d.createdAt, since), owned)),
   );
   return (usage?.count ?? 0) + (retros?.count ?? 0);

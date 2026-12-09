@@ -114,6 +114,7 @@ export type TestSelect = {
   runner: "bun" | "vitest" | "jest" | "go" | "cargo" | "nextest" | "pytest";
   always?: string[];
   full_on?: string[];
+  ci_only?: string[];
   max_selected?: number;
   over_max?: "full" | "direct";
   package_roots?: string[];

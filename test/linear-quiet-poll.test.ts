@@ -59,11 +59,11 @@ describe("catch-up poll in a quiet workspace", () => {
     expect(waits).toEqual([12 * MINUTE]);
   });
 
-  test("repeated webhook verification failures switch to polling once a minute", async () => {
+  test("ten rejected webhooks keep the twelve-minute backstop", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);
     expect((await deliver(store, NOW, "secret")).status).toBe(200);
-    for (const _ of [1, 2, 3]) {
+    for (let delivery = 0; delivery < 10; delivery++) {
       expect((await deliver(store, NOW + MINUTE, "rotated")).status).toBe(401);
     }
     const waits: number[] = [];
@@ -78,7 +78,7 @@ describe("catch-up poll in a quiet workspace", () => {
     await waitFor(() => waits.length > 0);
     await poller.stop();
     await close();
-    expect(waits).toEqual([MINUTE]);
+    expect(waits).toEqual([12 * MINUTE]);
   });
 
   test("no verified webhook since setup polls once a minute, never faster", async () => {
@@ -98,29 +98,17 @@ describe("catch-up poll in a quiet workspace", () => {
     expect(waits).toEqual([MINUTE]);
   });
 
-  test("a prompt the poll finds on a known session that no webhook delivered polls once a minute", async () => {
+  test("a prompt signed with a rotated secret speeds up polling once the poll finds it", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);
     expect((await deliver(store, NOW, "secret")).status).toBe(200);
+    expect(
+      (await deliver(store, NOW + 5 * MINUTE, "rotated", "AgentSessionEvent", "activity-missed"))
+        .status,
+    ).toBe(401);
     const waits: number[] = [];
     const poller = startCatchUpPoller({
-      source: countingSource(() => ({
-        ...emptyData(),
-        agentActivities: {
-          nodes: [
-            {
-              id: "activity-missed",
-              createdAt: new Date(NOW + 5 * MINUTE).toISOString(),
-              updatedAt: new Date(NOW + 5 * MINUTE).toISOString(),
-              user: { id: "human" },
-              signal: null,
-              agentSession: { id: "session-webhook", issue: { id: "iss_webhook" } },
-              content: { __typename: "AgentActivityPromptContent", body: "hi", type: "prompt" },
-            },
-          ],
-          pageInfo: { hasNextPage: false, endCursor: null },
-        },
-      })).source,
+      source: countingSource(missedPrompt).source,
       store,
       onEvent: () => {},
       sleeper: recordingSleeper(waits),
@@ -232,11 +220,13 @@ function deliver(
   at: number,
   signingSecret: string,
   type = "AgentSessionEvent",
+  activityId?: string,
 ): Promise<Response> {
   deliveries += 1;
   const body = JSON.stringify({
     type,
-    action: "created",
+    action: activityId === undefined ? "created" : "prompted",
+    agentActivity: activityId === undefined ? undefined : { id: activityId, body: "hi" },
     webhookTimestamp: at,
     agentSession: { id: "session-webhook", issueId: "iss_webhook" },
   });

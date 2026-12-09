@@ -1,43 +1,52 @@
-import type { IssueListItem } from "../contract";
+import type { IssueListItem, StatusItem } from "../contract";
 import { itemLabel } from "./format";
 
 /** The value the project filter uses for issues without a Linear project. */
 export const NO_PROJECT_FILTER = "none";
 
-export type IssueStateFilter = "all" | "active" | "needs" | "done";
+export type IssueStateFilter = "all" | "active" | "needs" | "done" | "ci";
 
 export type IssueListFilter = {
   state: IssueStateFilter;
+  owner: "all" | "mine";
   project: string;
   agent?: string;
   query?: string;
 };
 
-/** Whether an Issues row shows under a state filter, a project filter (empty for any) and a text query. */
 export function issueRowMatches(
   row: {
     state: string | undefined;
+    group?: string | undefined;
     project: string | undefined;
     agent?: string | undefined;
     text?: string | undefined;
+    ownerId?: string | undefined;
   },
   filter: IssueListFilter,
+  viewerId: string | null = null,
 ): boolean {
   const query = (filter.query ?? "").trim().toLowerCase();
   return (
-    (filter.state === "all" || row.state === filter.state) &&
+    (filter.state === "all" ||
+      (filter.state === "ci" ? row.group === "ci" : row.state === filter.state)) &&
+    (filter.owner === "all" || row.ownerId === viewerId) &&
     (!filter.project || row.project === filter.project) &&
     (!filter.agent || row.agent === filter.agent) &&
     (!query || (row.text ?? "").toLowerCase().includes(query))
   );
 }
 
-/** The Issues list filter a URL query string asks for (`state`, `project`, `q`). */
-export function issueFilterFromSearch(search: string): Required<IssueListFilter> {
+export function issueFilterFromSearch(
+  search: string,
+  savedOwner: IssueListFilter["owner"] = "all",
+): Required<IssueListFilter> {
   const params = new URLSearchParams(search);
   const state = params.get("state");
   return {
-    state: state === "active" || state === "needs" || state === "done" ? state : "all",
+    state:
+      state === "active" || state === "needs" || state === "done" || state === "ci" ? state : "all",
+    owner: params.has("owner") ? (params.get("owner") === "mine" ? "mine" : "all") : savedOwner,
     project: params.get("project") ?? "",
     agent: params.get("agent") ?? "",
     query: params.get("q") ?? "",
@@ -49,6 +58,7 @@ export function issueFilterSearch(search: string, filter: IssueListFilter): stri
   const params = new URLSearchParams(search);
   const set = (key: string, value: string) => (value ? params.set(key, value) : params.delete(key));
   set("state", filter.state === "all" ? "" : filter.state);
+  set("owner", filter.owner === "mine" ? "mine" : "");
   set("project", filter.project);
   set("agent", filter.agent ?? "");
   set("q", filter.query ?? "");
@@ -59,18 +69,24 @@ export function issueFilterSearch(search: string, filter: IssueListFilter): stri
 export const ISSUE_GROUPS = [
   ["needs", "Needs you", "awaiting_input"],
   ["flight", "In flight", "running"],
+  ["closeout", "Closeout", "verifying"],
+  ["ci", "Waiting for CI", "verifying"],
   ["merge", "Merge queue", "merge_queue"],
   ["queued", "Queued", "queued"],
   ["done", "Done", "merged"],
 ] as const;
 
-export function issueGroup(item: IssueListItem): (typeof ISSUE_GROUPS)[number][0] {
+type IssueRow = IssueListItem & Pick<StatusItem, "mergePhase">;
+
+export function issueGroup(item: IssueRow): (typeof ISSUE_GROUPS)[number][0] {
   switch (item.state) {
     case "awaiting_input":
     case "needs_human":
       return "needs";
     case "merge_queue":
-      return "merge";
+      return item.mergePhase === "ci" ? "ci" : "merge";
+    case "verifying":
+      return "closeout";
     case "queued":
       return "queued";
     case "merged":
@@ -82,14 +98,14 @@ export function issueGroup(item: IssueListItem): (typeof ISSUE_GROUPS)[number][0
   }
 }
 
-const ISSUE_BUCKET_LABELS: Record<Exclude<IssueStateFilter, "all"> | "queued", string> = {
+const ISSUE_BUCKET_LABELS: Record<ReturnType<typeof issueBucket>, string> = {
   active: "Active",
   queued: "Queued",
   needs: "Needs attention",
   done: "Done",
 };
 
-export function issueSearchText(item: IssueListItem): string {
+export function issueSearchText(item: IssueRow): string {
   return [
     item.id,
     item.title,
@@ -104,7 +120,7 @@ export function issueSearchText(item: IssueListItem): string {
     .toLowerCase();
 }
 
-export function issueBucket(item: IssueListItem): "needs" | "done" | "active" | "queued" {
+export function issueBucket(item: IssueRow): "needs" | "done" | "active" | "queued" {
   const group = issueGroup(item);
-  return group === "flight" || group === "merge" ? "active" : group;
+  return group === "needs" || group === "queued" || group === "done" ? group : "active";
 }

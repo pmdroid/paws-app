@@ -14,6 +14,7 @@ import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
 import { refreshStoredSecrets } from "../credentials";
+import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -47,11 +48,12 @@ import {
   DEFAULT_PORT,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
+  loadEnv,
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
 } from "../config";
-import { handleGitHubWebhook, type GitHubWebhook } from "../github";
+import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
   webhookChecksNeeded,
@@ -73,6 +75,7 @@ import {
   type ReadLinearArtifact,
   type LiveStatusOptions,
   type StartLinearSession,
+  type StatusServerOptions,
 } from "../dashboard";
 import {
   isEvidenceFilePath,
@@ -304,6 +307,7 @@ export type ServerOptions = {
   instanceId?: string;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -360,7 +364,14 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
-    linearWebhook: async () => webhooks && Boolean(await linearWebhookSecret()),
+    linearWebhook: async () =>
+      webhooks &&
+      Boolean(
+        await linearWebhookSecret().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookSecret", null);
+          return null;
+        }),
+      ),
     githubWebhook:
       webhooks &&
       Boolean(
@@ -470,6 +481,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           ...(notebookChannels ? { notebookChannels } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
+          readAgentTranscript: options.readAgentTranscript,
           ...(evidenceRoot ? { evidenceRoot } : {}),
           ...(options.evidenceDir ? { evidenceDir: options.evidenceDir } : {}),
           ...(options.evidenceObjects ? { evidenceObjects: options.evidenceObjects } : {}),
@@ -481,6 +493,10 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       const observed = observeRequest(metrics, request, operation);
       requests.add(observed);
       return observed.finally(() => requests.delete(observed));
+    },
+    error(error: unknown) {
+      journalCaught(error, "serve.startServer.fetch", null);
+      return new Response("Internal Server Error", { status: 500 });
     },
   };
   const server = options.server ?? Bun.serve(serveOptions);
@@ -551,6 +567,7 @@ type Secrets = {
   installations?: InstallationRepositoryCache;
   notebookChannels?: NotebookChannelAccess;
   closeoutHome?: string;
+  readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   evidenceRoot?: string;
   evidenceDir?: string;
@@ -558,6 +575,11 @@ type Secrets = {
   closeoutEvidence?: EvidenceStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
+
+const refreshWebhookSecrets = throttleWebhookSecretRefresh(
+  () => performance.now(),
+  refreshStoredSecrets,
+);
 
 async function route(request: Request, secrets: Secrets): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -1395,6 +1417,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(secrets.store
       ? {
           store: secrets.store,
+          readAgentTranscript: secrets.readAgentTranscript,
           ...(secrets.linearUsage ? { linearUsage: secrets.linearUsage } : {}),
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
@@ -1442,19 +1465,45 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       const source = secrets.statusEnv ?? process.env;
-      if (!secrets.githubWebhookSecret)
-        await refreshStoredSecrets().catch((caught: unknown) =>
-          journalCaught(caught, "serve.route.refreshStoredSecrets", null),
-        );
-      const secret =
-        secrets.githubWebhookSecret ?? gitHubWebhookSecrets(loadRuntime(source).env.home, source);
-      if (!secrets.webhooks && !secret?.length) return new Response("not found", { status: 404 });
-      return handleGitHubWebhook(request, secret, secrets.githubWebhook);
+      const env = loadEnv(source);
+      const configured = secrets.githubWebhookSecret ?? env.githubWebhookSecret;
+      const readStored = () => gitHubWebhookSecrets(env.home, source);
+      let secret = configured ?? readStored();
+      let refreshSecrets =
+        configured === null
+          ? async () => {
+              await refreshWebhookSecrets();
+              return readStored();
+            }
+          : undefined;
+      if (
+        !secret.length &&
+        refreshSecrets &&
+        hasGitHubSignatureFormat(request.headers.get("x-hub-signature-256"))
+      ) {
+        try {
+          secret = await refreshSecrets();
+        } catch (error) {
+          journalCaught(error, "serve.route.refreshStoredSecrets", null);
+          return Response.json({ ok: false, reason: "missing_secret" }, { status: 401 });
+        }
+        refreshSecrets = undefined;
+      }
+      if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
+      return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      const secret = await secrets.linearWebhookSecret();
-      return handleLinearWebhook(request, secret, secrets.linearWebhook);
+      try {
+        return await handleLinearWebhook(
+          request,
+          secrets.linearWebhookSecret,
+          secrets.linearWebhook,
+        );
+      } catch (error) {
+        journalCaught(error, "serve.route.linearWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
     }
     return new Response("not found", { status: 404 });
   }

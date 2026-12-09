@@ -17,6 +17,7 @@ import {
   RunnerPermissionSchema,
   RunnerCommandSchema,
   RunnerEventSchema,
+  RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
   HostToolNameSchema,
@@ -70,6 +71,8 @@ const policyRequest = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
+
+const testPermitRequest = RunnerTestPermitEventSchema.extend({ requestId: z.uuid() }).strict();
 
 const ciRerunRequest = z.strictObject({
   type: z.literal("ci_rerun"),
@@ -150,6 +153,7 @@ const ANSWERED_TYPES = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
+  "test_permit",
   "remember",
   "recall",
   "tool",
@@ -652,6 +656,7 @@ export function openExecutionJournal(root: string) {
           const asked = question.safeParse(raw);
           const artifactRequest = artifact.safeParse(raw);
           const policy = policyRequest.safeParse(raw);
+          const testPermit = testPermitRequest.safeParse(raw);
           const ciRerun = ciRerunRequest.safeParse(raw);
           const remember = rememberRequest.safeParse(raw);
           const recall = recallRequest.safeParse(raw);
@@ -681,6 +686,10 @@ export function openExecutionJournal(root: string) {
           } else if (remember.success) {
             event = { type: "remember", operations: remember.data.operations };
             requestId = remember.data.requestId;
+          } else if (testPermit.success) {
+            const { requestId: association, ...request } = testPermit.data;
+            event = request;
+            requestId = association;
           } else if (ciRerun.success) {
             event = { type: "ci_rerun", reason: ciRerun.data.reason };
             requestId = ciRerun.data.requestId;

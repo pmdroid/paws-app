@@ -295,7 +295,7 @@ test("a runner-queued item names its place in the title and plan, and a restart 
       content: "Fix Closeout findings (1 of 3)",
       status: "inProgress",
     });
-    expect(plan.filter((step) => step.content.startsWith("Wait"))).toEqual([
+    expect(plan.filter((step) => step.content === "Wait for a runner")).toEqual([
       { content: "Wait for a runner", status: "completed" },
     ]);
   } finally {

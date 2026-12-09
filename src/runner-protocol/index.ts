@@ -77,6 +77,9 @@ export {
 
 export {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  RunnerTestPermitEventSchema,
+  RunnerTestPermitAnswerSchema,
+  testLaneWaitReason,
   RECALL_LIMITS,
   REMEMBER_LIMITS,
   RunnerEventSchema,
@@ -240,6 +243,12 @@ export {
   claudeTokenHealth,
   RunnerAgentCredentialReceiptSchema,
   RunnerAgentCredentialUploadSchema,
+  RunnerCredentialRefreshRequestSchema,
+  RunnerCredentialRefreshReturnSchema,
+  RunnerCredentialRefreshReplySchema,
+  RUNNER_CREDENTIAL_REFRESH_MS,
+  RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
+  rotatingRunnerCredential,
   agentCredentialContext,
   agentCredentialReturnContext,
   agentCredentialDigest,

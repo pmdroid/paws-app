@@ -1,49 +1,147 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { startPaws } from "../src/index";
+import { setJournalSink } from "../src/journal";
 import {
   TIMESTAMP_WINDOW_MS,
   handleLinearWebhook,
   isPawsStop,
+  openLinear,
   sessionCreatedKey,
+  type InboxStore,
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
+import { resolveLinearClient } from "../src/onboarding";
+import { startServer } from "../src/server";
 import { migratedHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
-  test("rejects a bad signature and a stale timestamp before writing a row", async () => {
+  test("client resolution retries after a database failure", async () => {
+    const { db, close } = await tempStore();
+    let unavailable = true;
+    const store: typeof db = {
+      ...db,
+      run: (steps) => (unavailable ? Promise.reject(new Error("injected outage")) : db.run(steps)),
+    };
+    const client = () => resolveLinearClient(store, "", { LINEAR_WEBHOOK_SECRET: SECRET });
+    const linear = await openLinear({
+      db,
+      store: db,
+      secretsDir: "",
+      env: {},
+      isAuthorized: async () => (await client()).webhookSecret === SECRET,
+    });
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", onUnhandled);
+    const server = startServer({
+      port: 0,
+      webhooks: true,
+      linearWebhook: linear.webhook,
+      linearWebhookSecret: async () => (await client()).webhookSecret,
+    });
+    const url = new URL("/webhooks/linear", server.url);
+    const body = agentBody(Date.now(), "outage-session", "outage-issue");
+    const deliver = () => fetch(url, signedInit(body, SECRET, "outage"));
+    try {
+      const running = await linear.start();
+      expect((await deliver()).status).toBe(503);
+      expect(await linear.webhook.store.get(sessionCreatedKey("outage-session"))).toBeNull();
+      unavailable = false;
+      expect((await deliver()).status).toBe(200);
+      await running.pollDue();
+      await running.stop();
+      expect(lines.filter((line) => line.includes("injected outage"))).toEqual([
+        "catch item=none operation=runtime.startRunning.accessAllowed error=injected outage",
+        "catch item=none operation=serve.route.linearWebhook error=injected outage",
+      ]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      restore();
+      await server.stop(true);
+      await close();
+    }
+  });
+
+  test("the HTTP route resolves a secret only after the signature header passes validation", async () => {
     const { db, close } = await tempStore();
     const store = createInboxStore(db);
-    const now = 1_700_000_000_000;
-    const body = JSON.stringify({
-      webhookTimestamp: now,
-      type: "AgentSessionEvent",
-      action: "created",
+    let reads = 0;
+    const server = startServer({
+      port: 0,
+      webhooks: true,
+      linearWebhook: { store },
+      async linearWebhookSecret() {
+        reads += 1;
+        return SECRET;
+      },
     });
-    const stale = await handleLinearWebhook(signedRequest(body, SECRET, "del-1"), SECRET, {
-      store,
-      now: () => now + TIMESTAMP_WINDOW_MS + 1,
-    });
-    expect(stale.status).toBe(401);
-    expect(await stale.json()).toEqual({ ok: false, reason: "stale_timestamp" });
+    try {
+      const url = `http://127.0.0.1:${server.port}/webhooks/linear`;
+      const body = agentBody(Date.now(), "session-secret-lookup", "issue-secret-lookup");
+      for (const [signature, reason] of [
+        [null, "missing_signature"],
+        ["bad", "bad_signature"],
+      ] as const) {
+        const init = signedInit(body, SECRET, "delivery-secret-lookup");
+        const headers = new Headers(init.headers);
+        if (signature === null) headers.delete("linear-signature");
+        else headers.set("linear-signature", signature);
+        const response = await fetch(url, { ...init, headers });
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ ok: false, reason });
+        expect(reads).toBe(0);
+      }
+      const response = await fetch(url, signedInit(body, SECRET, "delivery-secret-lookup"));
+      expect(response.status).toBe(200);
+      expect(reads).toBe(1);
+      expect(await store.get(sessionCreatedKey("session-secret-lookup"))).not.toBeNull();
+    } finally {
+      await server.stop(true);
+      await close();
+    }
+  });
 
-    const forged = await handleLinearWebhook(
-      signedRequest(body, SECRET, "del-1", "ff".repeat(32)),
-      SECRET,
-      { store, now: () => now },
-    );
-    expect(forged.status).toBe(401);
-    expect(await store.listUnhandled()).toHaveLength(0);
-    const unsigned = await handleLinearWebhook(signedRequest(body, SECRET, "del-1", ""), SECRET, {
-      store,
-      now: () => now,
+  test.each([
+    ["missing_signature", ""],
+    ["missing_secret", undefined],
+    ["bad_signature", "x"],
+    ["bad_signature", "ff".repeat(32)],
+    ["stale_timestamp", undefined],
+    ["missing_timestamp", undefined],
+  ] as const)("rejects %s without calling the inbox store", async (reason, signature) => {
+    const now = 1_700_000_000_000;
+    const calls: PropertyKey[] = [];
+    const store = new Proxy({} as InboxStore, {
+      get: (_, method) => async () => {
+        calls.push(method);
+        return { inserted: true, handled: false };
+      },
     });
-    expect(unsigned.status).toBe(401);
-    expect(await unsigned.json()).toEqual({ ok: false, reason: "missing_signature" });
-    await close();
+    const at = reason === "stale_timestamp" ? now - TIMESTAMP_WINDOW_MS - 1 : now;
+    const body =
+      reason === "missing_timestamp"
+        ? JSON.stringify({ type: "AgentSessionEvent", action: "created" })
+        : agentBody(at, "ses_1", "iss_1");
+    const request = signedRequest(body, SECRET, "del-1", signature);
+    if (reason === "missing_timestamp") request.headers.set("linear-timestamp", String(now));
+    const response = await handleLinearWebhook(
+      request,
+      reason === "missing_secret" ? null : SECRET,
+      {
+        store,
+        now: () => now,
+      },
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ ok: false, reason });
+    expect(calls).toEqual([]);
   });
 
   test("commits a delivery before acknowledging and does not wait on the follow-up", async () => {

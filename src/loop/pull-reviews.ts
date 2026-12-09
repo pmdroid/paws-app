@@ -30,7 +30,7 @@ import type { LeaveMergeQueueResult, ReviewThread } from "../github";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps } from "./fix-round-notice";
 import { askSteps, restartSteps } from "./operations";
-import { commentDigest } from "./pull-comments";
+import { commentDigest, trustedFeedbackAuthor } from "./pull-comments";
 import {
   currentPullCiSteps,
   pullCiAskedSteps,
@@ -73,6 +73,7 @@ export function* recordReviewDeliverySteps(
   const head = record(pull.head);
   const state = typeof review.state === "string" ? review.state.toLowerCase() : "";
   if (payload.action !== "submitted" || state !== "changes_requested") return none;
+  if (!trustedFeedbackAuthor(review)) return none;
   const reviewId = review.id;
   const pullNumber = pull.number;
   const branch = head.ref;

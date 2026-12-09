@@ -50,20 +50,13 @@ export async function recordItemCiDelivery(
   payload: unknown,
   binding: (repository: string) => GitHubBinding | null,
 ) {
-  if (event !== "check_run" && event !== "check_suite") return;
+  if (event !== "check_suite") return;
   const body = payload as {
     repository?: { full_name?: string };
     check_suite?: unknown;
-    check_run?: { check_suite?: object; head_sha?: string; app?: unknown };
   };
   const repository = body?.repository?.full_name;
-  const check = suite.safeParse(
-    body?.check_suite ?? {
-      ...body?.check_run?.check_suite,
-      head_sha: body?.check_run?.head_sha,
-      app: body?.check_run?.app,
-    },
-  );
+  const check = suite.safeParse(body?.check_suite);
   if (
     typeof repository !== "string" ||
     !/^[\w-]+\/[\w.-]+$/.test(repository) ||

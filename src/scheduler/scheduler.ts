@@ -819,7 +819,9 @@ async function admit(
           : { kind: "blocked" };
       }
       if (anyEligible) return { kind: "full" };
-      return verdicts.runners.length === 0 ? { kind: "no_runner" } : { kind: "blocked" };
+      return verdicts.runners.length === 0 && !verdicts.waitingForMoreMemory
+        ? { kind: "no_runner" }
+        : { kind: "blocked" };
     }
     function* openRunner(itemId: string): Steps<string | null | undefined> {
       const available = yield* runnerAvailability(itemId);
@@ -1057,9 +1059,17 @@ async function admit(
     const setup = new Set<string>();
     for (const { item, capped } of order) {
       const readiness = ownerReadiness.get(item.id);
+      const verdict = readiness === true ? null : yield* verdictsFor(item.id);
+      if (!capped && verdict?.issueVmsOff && verdict.noOwnRunner) continue;
+      const reportRunner =
+        verdict?.runnerHold ||
+        (verdict?.issueVmsOff &&
+          !verdict.runners.some((runner) => runner.hostConfig === "sign-in"));
       if (
         readiness === "no-agent-account" ||
-        (slots !== null && readiness === false && (capped || !(yield* canUseVm(item.id))))
+        (slots !== null &&
+          readiness === false &&
+          (capped || (!reportRunner && !(yield* canUseVm(item.id)))))
       )
         setup.add(item.id);
     }
@@ -1204,10 +1214,15 @@ async function admit(
         !overlaps.has(item.id) &&
         !vmWaits.has(item.id),
     );
+    const runnerReminders = new Map<string, string>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
       if ((yield* openRunner(itemId)) !== null) return null;
       const verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return "Waiting for placement scope to become available";
+      if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
+      const hold = verdicts.runnerHold;
+      if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
+      if (hold) return hold.text;
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
       const pin = verdicts.runners.find(
@@ -1331,8 +1346,12 @@ async function admit(
       q,
       items.map((item) => (admitted.includes(item.id) ? { ...item, liveJob: 1 } : item)),
       holds,
-      new Map(slots ? line.map((id, index) => [id, index + 1]) : []),
+      new Map(
+        line.flatMap((id, index) => (slots || runnerReminders.has(id) ? [[id, index + 1]] : [])),
+      ),
     );
+    for (const wait of waits)
+      if (wait.kind === "runner") wait.reminderKey = runnerReminders.get(wait.itemId);
     yield* postWaitKeepalivesSteps(q, waits, now);
     yield* postConflictHoldsSteps(q, waits, now);
     return {
@@ -1340,7 +1359,7 @@ async function admit(
       policyHolds,
       admitted,
       waits,
-      waiting: waiting.map(({ item }) => item.id),
+      waiting: waiting.map(({ item }) => item.id).filter((id) => !runnerReminders.has(id)),
       setup: [...setup],
       changes,
       moves,

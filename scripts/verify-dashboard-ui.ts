@@ -2,8 +2,14 @@ import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { IssueListItem } from "../src/dashboard/src/contract";
-import { fullStatusFixture, issueCiFixture, issueList } from "../src/dashboard/test/fixtures";
+import type { IssueListItem, StatusItem, StatusMergeEntry } from "../src/dashboard/src/contract";
+import {
+  fullStatusFixture,
+  issueCiFixture,
+  issueList,
+  mergeQueueOf,
+  overviewOf,
+} from "../src/dashboard/test/fixtures";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import { seed } from "../test/pglite-fixtures";
 import {
@@ -607,7 +613,8 @@ try {
   else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
-  } else if (args.includes("--failover-context")) await verifyFailoverContext();
+  } else if (args.includes("--merge-ci")) await verifyMergeCi();
+  else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
   else if (args.includes("--runner-packages")) await verifyRunnerPackages();
   else if (repositoriesOnly) await verifyRepositories();
@@ -626,6 +633,94 @@ try {
 } finally {
   await browser.close();
   await f.close();
+}
+
+async function verifyMergeCi() {
+  await replaceWorkspaceRepositories(f.db, {
+    workspaceId: "workspace",
+    actorId: "admin",
+    repositories: [{ repository: "acme/app", teamId: "team" }],
+    now: Date.now(),
+  });
+  const full = fullStatusFixture();
+  full.generatedAt = "2026-12-08T07:22:00Z";
+  full.mergeHistory = [];
+  full.questions = [];
+  full.verdicts = [];
+  const issue = (id: string, title: string, state: StatusItem["state"]): StatusItem => ({
+    ...full.items[0]!,
+    id: `PAS-${id}`,
+    title,
+    state,
+    blockers: [],
+    owner: "Pascal",
+    project: { id: "paws", name: "Paws fixes" },
+    pr: null,
+    runId: null,
+  });
+  const fixtures = [
+    ["3492", "Release a queued item whose run stayed active with no work", "ci", 3244, 4, 9],
+    ["3488", "Show runner setup progress on the item page", "ci", 3246, 1, 2],
+    ["3491", "Skip Rulecheck when head equals base", "merging", 3243, 7, 1],
+    ["3493", "Point cost exports to shared storage settings", "queued", 3245, 7, 1],
+  ] as const;
+  full.items = [
+    ...fixtures.map(([id, title, mergePhase, number]) => ({
+      ...issue(id, title, "merge_queue"),
+      mergePhase,
+      pr: { number, url: `https://github.com/acme/app/pull/${number}` },
+    })),
+    issue("3494", "Add the Waiting for CI step to the merge lane", "verifying"),
+    issue("3495", "Show Waiting for CI on the item page", "running"),
+    issue("3496", "Group the merge queue page by phase", "running"),
+    issue("3474", "Read repository settings from paws.yaml", "awaiting_input"),
+    issue("3497", "Mention the CI step in the Linear plan", "queued"),
+  ];
+  full.mergeQueue = fixtures.map(([id, , phase, , passed, minutes]): StatusMergeEntry => {
+    const at = new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString();
+    return {
+      itemId: `PAS-${id}`,
+      repository: "acme/app",
+      acceptedAt: at,
+      enqueuedAt: at,
+      position: phase === "ci" ? null : phase === "merging" ? 1 : 2,
+      waitingFor: phase === "ci" ? "ci" : "ahead",
+      detail: null,
+      settings: { order: "queue", mainMoved: "ci", rule: null },
+      steps: phase === "merging" ? [{ name: "GitHub CI", state: "done", detail: null }] : [],
+      ...(phase === "ci"
+        ? { ciWait: { head: null, startedAt: at, checks: [], passed, total: 7 } }
+        : {}),
+    };
+  });
+
+  for (const width of [1440, 390]) {
+    const page = await open(width);
+    await page.route(/\/api\/issues$/, (route) => route.fulfill({ json: issueList(full) }));
+    await page.route(/\/api\/merge-queue$/, (route) => route.fulfill({ json: mergeQueueOf(full) }));
+    await page.goto(f.origin + f.fill("/dashboard/merge-queue"));
+    await expect(page.locator("[data-merge-counts]")).toHaveText(
+      "2 waiting for CI · 1 ready · 1 merging",
+    );
+    await expect(page.locator(".merge-ci-progress")).toHaveText(["4 of 7", "1 of 7"]);
+    await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
+      "4 of 7 checks · 9 min",
+      "1 of 7 checks · 2 min",
+    ]);
+    await page.screenshot({ path: join(out, `issues-ci-${width}x900.png`) });
+    await page.getByRole("button", { name: /Waiting for CI/ }).click();
+    await expect(page.locator(".issue-row:visible")).toHaveCount(2);
+    await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
+    await page.goto(f.origin + f.fill("/dashboard"));
+    await expect(page.locator(".overview-tally")).toContainText(
+      "2 waiting for CI · 2 waiting to merge",
+    );
+    await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
 }
 
 async function verifyCosts() {
@@ -1081,6 +1176,7 @@ async function verifyIssuesList() {
   snapshot.issues = [
     {
       id: "PAS-103",
+      ownerId: "admin",
       title: "Signed URL delivery",
       state: "awaiting_input",
       project: audit,
@@ -1089,6 +1185,7 @@ async function verifyIssuesList() {
     },
     {
       id: "PAS-100",
+      ownerId: "member",
       title: "Retention policy enforcement job",
       state: "needs_human",
       project: audit,
@@ -1214,12 +1311,13 @@ async function verifyIssuesList() {
     const tabs = page.locator("[data-issue-filter]");
     await expect(groups).toHaveText([
       "Needs you5",
-      "In flight3",
+      "In flight2",
+      "Closeout1",
       "Merge queue2",
       "Queued3",
       "Done6",
     ]);
-    await expect(tabs).toHaveText(["All19", "Active5", "Needs you5", "Done6"]);
+    await expect(tabs).toHaveText(["All19", "Active5", "Waiting for CI0", "Needs you5", "Done6"]);
     await expect(rows).toHaveCount(17);
     await expect(rows.first()).toHaveCSS("height", "32px");
     await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
@@ -1287,8 +1385,40 @@ async function verifyIssuesList() {
     await page.keyboard.press("g");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/\/merge-queue$/);
+
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    const everyone = page.getByRole("button", { name: "Everyone", exact: true });
+    const mine = page.getByRole("button", { name: "Mine", exact: true });
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(mine).toHaveCSS("height", "28px");
+    await mine.click();
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
+    await expect(groups.first()).toHaveText("Needs you1");
+    await expect(tabs.nth(2)).toHaveText("Needs you1");
+    await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(mine).toHaveAttribute("aria-pressed", "true");
+    await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
+    await expect(everyone).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveCount(17);
+    await field.fill("retention");
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
+    await field.fill("");
+    await everyone.click();
+    await expect(page).toHaveURL(/\/issues$/);
+
+    const member = await open(width);
+    await member.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
+    await member.goto(f.origin + f.fill("/dashboard/issues?owner=mine"));
+    await expect(member.locator(".issue-row:visible")).toHaveCount(1);
+    await expect(member.locator(".issue-row:visible")).toHaveAttribute("data-issue-id", "PAS-100");
+    await member.context().close();
     await page.context().close();
   }
+  expect(errors).toEqual([]);
 }
 
 async function captureDesignScreens() {
@@ -1411,7 +1541,7 @@ async function verifyDashboard() {
     ];
     const pages: Array<[string, string, string, string[]]> = [
       ["overview", "/", "Overview", ["/api/overview"]],
-      ["issues", "/dashboard/issues", "Issues", ["/api/issues"]],
+      ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
       ["question", "/dashboard/questions/q-PAS-1", "Questions", ["/api/questions/q-PAS-1"]],

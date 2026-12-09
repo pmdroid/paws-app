@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   activityKey,
@@ -14,6 +14,8 @@ import { flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import { isRecord, readNumber, readString } from "./read";
+
+const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
 
@@ -45,8 +47,6 @@ export type LinearWebhookDeps = {
 
 export const WEBHOOK_CURSOR = "linear:webhook";
 
-export const WEBHOOK_FAILURES_CURSOR = "linear:webhook-failures";
-
 export const WEBHOOK_MISSED_CURSOR = "linear:webhook-missed";
 
 export const WEBHOOK_SESSION_CURSOR = "linear:webhook-session";
@@ -59,11 +59,6 @@ export function lastVerifiedWebhookMs(store: InboxStore): Promise<number | null>
 /** When the last verified session delivery (created, prompted or stop) arrived. */
 export function lastVerifiedSessionWebhookMs(store: InboxStore): Promise<number | null> {
   return store.getCursor(WEBHOOK_SESSION_CURSOR);
-}
-
-/** Signed deliveries rejected since the last verified one. */
-export async function webhookVerificationFailures(store: InboxStore): Promise<number> {
-  return (await store.getCursor(WEBHOOK_FAILURES_CURSOR)) ?? 0;
 }
 
 function checkLinearHmac(input: SignatureInput): SignatureCheck {
@@ -99,36 +94,29 @@ function checkLinearTimestamp(timestampMs: number | null, now: number): Signatur
  */
 export async function handleLinearWebhook(
   request: Request,
-  secret: string | null,
+  secretSource: string | null | (() => Promise<string | null>),
   deps: LinearWebhookDeps | undefined = undefined,
 ): Promise<Response> {
   const signature = request.headers.get("linear-signature");
   if (signature === null || signature.length === 0) {
     return reject("missing_signature");
   }
-  if (secret === null || secret.length === 0) {
-    await noteFailure(deps?.store);
-    return reject("missing_secret");
-  }
   if (!/^[0-9a-f]{64}$/i.test(signature)) {
-    await noteFailure(deps?.store);
     return reject("bad_signature");
   }
-  const bytes = await readWebhookBody(request, 1024 * 1024);
+  const secret = typeof secretSource === "function" ? await secretSource() : secretSource;
+  if (secret === null || secret.length === 0) {
+    return reject("missing_secret");
+  }
+  const bytes = await readBody(request, 1024 * 1024);
   if (bytes instanceof Response) return bytes;
   const verified = checkLinearHmac({ signature, secret, rawBody: bytes });
-  if (!verified.ok) {
-    await noteFailure(deps?.store);
-    return reject(verified.reason);
-  }
+  if (!verified.ok) return reject(verified.reason);
   const deliveryId = request.headers.get("linear-delivery");
   const rawBody = bytes.toString("utf8");
-  const timestampMs = readTimestamp(rawBody, request.headers.get("linear-timestamp"));
+  const timestampMs = readTimestamp(rawBody);
   const check = checkLinearTimestamp(timestampMs, deps?.now?.() ?? Date.now());
-  if (!check.ok) {
-    await noteFailure(deps?.store);
-    return reject(check.reason);
-  }
+  if (!check.ok) return reject(check.reason);
   if (deliveryId === null || deliveryId.length === 0) return reject("missing_delivery");
   const event = parseAgentEvent(rawBody, deliveryId, timestampMs ?? Date.now());
   if (event === null) return reject("bad_payload");
@@ -136,7 +124,6 @@ export async function handleLinearWebhook(
     return Response.json({ ok: false, reason: "not_persisted" }, { status: 500 });
   }
   await deps.store.setCursor(WEBHOOK_CURSOR, deps.now?.() ?? Date.now());
-  await deps.store.clearCursor(WEBHOOK_FAILURES_CURSOR);
   if (event.action !== "other")
     await deps.store.setCursor(WEBHOOK_SESSION_CURSOR, deps.now?.() ?? Date.now());
   const committed = await deps.store.commit(event);
@@ -163,29 +150,19 @@ function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): void {
     });
 }
 
-async function noteFailure(store: InboxStore | undefined): Promise<void> {
-  await store?.countCursor(WEBHOOK_FAILURES_CURSOR);
-}
-
 function reject(reason: string): Response {
   const status = reason === "bad_payload" ? 400 : 401;
   return Response.json({ ok: false, reason }, { status });
 }
 
-function readTimestamp(rawBody: string, header: string | null): number | null {
+function readTimestamp(rawBody: string): number | null {
   try {
     const parsed: unknown = JSON.parse(rawBody);
-    if (isRecord(parsed)) {
-      const bodyTimestamp = readNumber(parsed, "webhookTimestamp");
-      if (bodyTimestamp !== null) return bodyTimestamp;
-    }
+    return isRecord(parsed) ? readNumber(parsed, "webhookTimestamp") : null;
   } catch (caughtError1) {
     journalCaught(caughtError1, "webhook.readTimestamp.parse", null);
     return null;
   }
-  if (header === null || header.length === 0) return null;
-  const parsedHeader = Number(header);
-  return Number.isFinite(parsedHeader) ? parsedHeader : null;
 }
 
 export function parseAgentEvent(

@@ -1,6 +1,8 @@
 import { journalCaught } from "../journal";
-import { readWebhookBody } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { createHmac, timingSafeEqual } from "node:crypto";
+
+const readBody = createBodyReader({ slots: 16, maxBufferedBytes: 64 * 1024 * 1024 });
 
 export type SignatureCheck =
   | { ok: true }
@@ -28,10 +30,15 @@ export function checkGitHubSignature(input: {
     : { ok: false, reason: "invalid_signature" };
 }
 
+export function hasGitHubSignatureFormat(signature: string | null): signature is string {
+  return signature !== null && /^sha256=[a-f0-9]{64}$/.test(signature);
+}
+
 export async function handleGitHubWebhook(
   request: Request,
   secret: string | null | readonly string[],
   inbox?: GitHubWebhook,
+  refreshSecrets?: () => Promise<readonly string[]>,
 ): Promise<Response> {
   const secrets = (typeof secret === "string" ? [secret] : (secret ?? [])).filter(Boolean);
   const signature = request.headers.get("x-hub-signature-256");
@@ -41,12 +48,20 @@ export async function handleGitHubWebhook(
       { status: 401 },
     );
   }
-  if (!/^sha256=[a-f0-9]{64}$/.test(signature))
+  if (!hasGitHubSignatureFormat(signature))
     return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
-  const body = await readWebhookBody(request, 25 * 1024 * 1024);
+  const body = await readBody(request, 25 * 1024 * 1024);
   if (body instanceof Response) return body;
-  if (!secrets.some((key) => checkGitHubSignature({ signature, secret: key, body }).ok))
-    return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
+  const verifies = (key: string) => checkGitHubSignature({ signature, secret: key, body }).ok;
+  let verified = secrets.some(verifies);
+  if (!verified && refreshSecrets) {
+    try {
+      verified = (await refreshSecrets()).some(verifies);
+    } catch (error) {
+      journalCaught(error, "webhook.handleGitHubWebhook.refreshSecrets", null);
+    }
+  }
+  if (!verified) return Response.json({ ok: false, reason: "invalid_signature" }, { status: 401 });
   const deliveryId = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");
   if (!deliveryId || !event)

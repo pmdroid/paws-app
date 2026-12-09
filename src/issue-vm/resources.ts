@@ -1,5 +1,5 @@
 import type { IssueVm, IssueVmSpec } from "../db";
-import type { InstaBoxSpec } from "../provisioning";
+import { APT_DPKG_OPTIONS, type InstaBoxSpec } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
@@ -148,5 +148,9 @@ export function resolveIssueVm(file: RepositoryVm): IssueVmSpec {
 export function issueVmAptCommand(packages: string[]) {
   if (!packages.every((name) => /^[a-z0-9][a-z0-9+.-]{0,99}$/.test(name)))
     throw new Error("Invalid issue VM package");
-  return `sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -- ${packages.join(" ")}`;
+  return [
+    "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
+    "sudo apt-get update",
+    `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ${APT_DPKG_OPTIONS} -- ${packages.join(" ")}`,
+  ].join(" && ");
 }

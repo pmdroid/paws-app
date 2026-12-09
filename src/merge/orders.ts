@@ -157,7 +157,7 @@ function* collectCiFailureSteps(
     observedAt: caps.now(),
   });
   return ci.waitingChecks?.length && caps.now() - first < 20 * 60_000
-    ? { ...ci, outcome: "pending" }
+    ? { ...ci, outcome: "pending", checks: ci.checksForWait }
     : ci;
 }
 
@@ -271,7 +271,7 @@ function* pullFeedbackPendingSteps(q: Q, itemId: string): Steps<boolean> {
 
 export type MergeVoice = {
   thought(q: Q, item: WorkItemRecord, body: string, key: string): Steps<unknown>;
-  status(q: Q, item: WorkItemRecord, body: string, key: string): Steps<unknown>;
+  status(q: Q, item: WorkItemRecord, body: string, key: string, reason?: "squash"): Steps<unknown>;
   afterPullRequest(item: WorkItemRecord, body: string, key: string): void;
   flush(): Promise<void>;
 };
@@ -665,7 +665,14 @@ export async function mergeThroughGitHubQueue(
       return "no_queue";
     case "checks_pending":
     case "unreadable":
-      return { kind: "wait", message: result.message, head, reason: "ci", githubQueue: watch };
+      return {
+        kind: "wait",
+        message: result.message,
+        head,
+        reason: "ci",
+        githubQueue: watch,
+        ...(result.outcome === "checks_pending" && result.checks ? { checks: result.checks } : {}),
+      };
     case "queued": {
       const line = githubQueueLine(name, result.position, result.state);
       if (!watch.queued)
@@ -711,7 +718,14 @@ export async function mergeThroughGitHubQueue(
     case "ci_failed": {
       const ci = await collectCiFailure(merge, pull.number, head, result.readiness);
       if (ci.outcome === "pending")
-        return { kind: "wait", reason: "ci", message: ci.message, head, githubQueue: watch };
+        return {
+          kind: "wait",
+          reason: "ci",
+          message: ci.message,
+          head,
+          githubQueue: watch,
+          ...(ci.checks ? { checks: ci.checks } : {}),
+        };
       return githubQueueCiFailed(
         merge,
         head,

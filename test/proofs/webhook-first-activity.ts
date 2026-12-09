@@ -1,5 +1,12 @@
 import { systemClock } from "../../src/core";
-import { JobLoop, listWorkItems, OutboxDispatcher } from "../../src/db";
+import {
+  JobLoop,
+  listWorkItems,
+  OutboxDispatcher,
+  recordLinearInstallation,
+  revokeLinearInstallation,
+  restoreLinearInstallation,
+} from "../../src/db";
 import { createFakeTracker, createInboxStore, createLinearIntake } from "../../src/linear";
 import { attachOrchestrator } from "../../src/loop";
 import { tempHome } from "../helpers";
@@ -8,8 +15,13 @@ import { waitFor } from "../wait-for";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/linear/intake-queue.ts", "src/loop/linear-task-access.ts"],
-  summary: "Eight delegated sessions create held items before the first Linear read returns.",
+  covers: [
+    "src/linear/intake-queue.ts",
+    "src/loop/linear-task-access.ts",
+    "src/db/linear-access.ts",
+  ],
+  summary:
+    "Eight sessions are acknowledged before enrichment, including one whose acknowledgement failed before reconnect.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
@@ -24,10 +36,17 @@ export default {
       })),
     );
     const store = createInboxStore(db);
+    const home = tempHome();
+    const postProgress = tracker.postProgress.bind(tracker);
+    let outage = true;
+    tracker.postProgress = async (update, request) => {
+      if (outage && update.sessionId === ids[0]) throw new Error("Linear unavailable");
+      return postProgress(update, request);
+    };
     const loop = attachOrchestrator({
       store: db,
       tracker,
-      pawsRoot: tempHome(),
+      pawsRoot: home,
       outbox: new OutboxDispatcher(db, systemClock),
       jobs: new JobLoop(db, systemClock),
     });
@@ -69,6 +88,28 @@ export default {
             agentSession: { issue, createdAt: new Date(0).toISOString() },
           }),
         } as const;
+        if (id === ids[0]) {
+          const failure = await onEvent(event).catch((error: unknown) => String(error));
+          proof.expect(
+            "the failed acknowledgement is pending",
+            String(failure).includes("Linear acknowledgement has not been delivered"),
+            failure,
+          );
+          const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+          await recordLinearInstallation(db, {
+            ...scope,
+            sessionId: id,
+            teamId: "team",
+            observedAtMs: 1,
+          });
+          await revokeLinearInstallation(db, { ...scope, eventKey: "revoked", createdAtMs: 2 });
+          outage = !(await restoreLinearInstallation(db, {
+            ...scope,
+            generation: 1,
+            grantStartedAtMs: 3,
+            credentialFingerprint: "new-grant",
+          }));
+        }
         await store.commit(event);
         queue.arrive(event);
       }
@@ -88,6 +129,8 @@ export default {
       proof.expect(
         "the denied item is cancelled and every accepted item keeps its identity",
         reads === 8 &&
+          items.find(({ sessionKey }) => sessionKey === ids[0])?.taskKey?.startsWith("session:") ===
+            true &&
           items.length === 8 &&
           items.every(
             ({ id, state, linearIssueId }) =>

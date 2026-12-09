@@ -89,6 +89,7 @@ export interface StatusServerOptions {
   env?: Record<string, string | undefined>;
   csrfToken?: string;
   closeoutHome?: string;
+  readAgentTranscript?: (runId: string) => Promise<Buffer | undefined>;
   evidenceRoot?: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;

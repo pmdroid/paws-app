@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { rmSync } from "node:fs";
 import { ExportResultCode } from "@opentelemetry/core";
 import {
   AggregationTemporality,
@@ -8,13 +9,16 @@ import {
 } from "@opentelemetry/sdk-metrics";
 import { metricMinutesSteps, type Db } from "../src/db";
 import { BUCKET_BOUNDS_MS, createMetricsRecorder, flushMetrics } from "../src/metrics";
+import { handleTelemetrySettingsRequest } from "../src/settings";
 import {
   createTelemetry,
   parseTelemetrySettings,
+  telemetryHeader,
   type ExporterLoaders,
   type ExporterSet,
   type TelemetrySettings,
 } from "../src/telemetry";
+import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const MINUTE = 60_000;
@@ -84,6 +88,67 @@ function minuteOf(clock: { at: number }) {
   recorder.setGauge("jobs.queue_depth", { queue: "merge" }, 7);
   return recorder;
 }
+
+test("a worker refresh follows web saves and header sync without overlapping applies", async () => {
+  const db = await store();
+  const web = setup().telemetry;
+  const { telemetry: worker, memory } = setup();
+  const webHome = tempHome();
+  const workerHome = tempHome();
+  closers.push(async () => {
+    await Promise.all([web.shutdown(), worker.shutdown()]);
+    for (const home of [webHome, workerHome]) rmSync(home, { recursive: true, force: true });
+  });
+  const save = async (body: object) =>
+    handleTelemetrySettingsRequest(
+      new Request("http://127.0.0.1:8787/api/settings/telemetry", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+        body: JSON.stringify(body),
+      }),
+      { home: webHome, store: db, telemetry: web, csrfToken: "csrf", audit: async () => {} },
+    );
+  const tick = () => worker.refresh(db, workerHome);
+  await tick();
+  const apply = worker.apply.bind(worker);
+  const applied = spyOn(worker, "apply");
+
+  expect((await save({ ...settings(), headerValue: "new-header" }))?.status).toBe(200);
+  expect(await web.flush("metrics")).toBe(true);
+  expect(await worker.flush("metrics")).toBe(false);
+  await tick();
+  await flushMinute(db, worker, minuteOf({ at: START + 1_000 }), START + MINUTE);
+  expect(await worker.flush("metrics")).toBe(true);
+  expect(exported(memory).map((metric) => metric.descriptor.name)).toContain("paws.linear.calls");
+  await tick();
+  expect(applied).toHaveBeenCalledTimes(1);
+
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  applied.mockImplementationOnce(async (next, header) => {
+    entered.resolve();
+    await resume.promise;
+    await apply(next, header);
+  });
+  await telemetryHeader.write(workerHome, "new-header");
+  const refreshing = tick();
+  try {
+    await entered.promise;
+    await tick();
+    expect(applied).toHaveBeenCalledTimes(2);
+    expect(applied.mock.calls[1]?.[1]).toBe("new-header");
+  } finally {
+    resume.resolve();
+    await refreshing;
+  }
+  await tick();
+  expect(applied).toHaveBeenCalledTimes(2);
+
+  expect((await save({ enabled: false }))?.status).toBe(200);
+  await tick();
+  worker.exportMetricMinutes(minuteOf({ at: START + MINUTE }).drain(START + 2 * MINUTE));
+  expect(await worker.flush("metrics")).toBe(false);
+});
 
 test("a minute with a counter, a duration and a gauge exports one sum, one histogram and one gauge", async () => {
   const db = await store();

@@ -28,7 +28,6 @@ import {
   lastVerifiedSessionWebhookMs,
   lastVerifiedWebhookMs,
   WEBHOOK_MISSED_CURSOR,
-  webhookVerificationFailures,
 } from "./webhook";
 
 /** Poll as a backstop while nothing says webhooks are failing. */
@@ -39,9 +38,6 @@ export const POLL_INTERVAL_FAILING_MS = 60_000;
 
 /** Poll while less than `LOW_BUDGET_FRACTION` of the Linear request budget is left. */
 export const POLL_INTERVAL_LOW_BUDGET_MS = 5 * 60_000;
-
-/** This many signed deliveries rejected in a row means webhooks are failing. */
-export const WEBHOOK_FAILURES_FAILING = 3;
 
 export { linearBudgetIsLow, LOW_BUDGET_FRACTION } from "../core";
 
@@ -68,15 +64,13 @@ export type PollSignals = {
   now: number;
   lastWebhookMs: number | null;
   lastSessionWebhookMs?: number | null;
-  webhookFailures?: number;
   missedDeliveryMs?: number | null;
   budget?: LinearRateBudget | null;
 };
 
 /**
- * 12 minutes as a backstop, once a minute when webhooks look broken: none verified yet,
- * repeated verification failures, or a session event the poll found after the last session
- * webhook.
+ * 12 minutes as a backstop, once a minute if none were verified yet or if the poll found
+ * a session event newer than the last session webhook.
  * A request budget under 20% stretches it to 5 minutes until the budget resets.
  */
 export function pollIntervalMs(signals: PollSignals): number {
@@ -89,7 +83,6 @@ export function pollIntervalMs(signals: PollSignals): number {
 
 function webhooksFailing(signals: PollSignals): boolean {
   if (signals.lastWebhookMs === null) return true;
-  if ((signals.webhookFailures ?? 0) >= WEBHOOK_FAILURES_FAILING) return true;
   return sessionWebhooksMissing(signals.missedDeliveryMs ?? null, signals.lastSessionWebhookMs);
 }
 
@@ -403,7 +396,6 @@ export function startCatchUpPoller(options: {
           now: now(),
           lastWebhookMs: await lastVerifiedWebhookMs(options.store),
           lastSessionWebhookMs,
-          webhookFailures: await webhookVerificationFailures(options.store),
           missedDeliveryMs,
           budget: latestBudget,
         }),

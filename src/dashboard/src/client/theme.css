@@ -527,7 +527,7 @@ a.evidence-thumb:focus-visible {
 }
 .journey-stepper {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.375rem;
   margin: 0;
   padding: 0;
@@ -2261,12 +2261,19 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   display: none;
 }
 
+.issue-owners {
+  margin-inline-start: var(--s-2);
+}
+
 @media (max-width: 1000px) {
   .issue-list .ds-toolbar {
     height: auto;
     min-height: 44px;
     flex-wrap: wrap;
     padding-block: var(--s-2);
+  }
+  .issue-list .ds-tabs {
+    flex-wrap: wrap;
   }
   .issue-list .ds-filter-field input {
     width: 7em;
@@ -2862,4 +2869,192 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 [data-closeout-clock] {
   font-variant-numeric: tabular-nums;
+}
+
+.issue-ci-status .ds-glyph,
+.journey-stepper [data-ci-step="waiting"] .ds-glyph {
+  color: var(--wait);
+}
+.journey-stepper [data-ci-step="failed"] .issue-step-label {
+  color: var(--bad);
+}
+.github-ci {
+  margin-block-start: var(--s-5);
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+}
+.github-ci-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.github-ci-heading h2 {
+  font-size: var(--t-head);
+  font-weight: 600;
+}
+.github-ci :is(.github-ci-heading, .github-ci-footer) {
+  padding: var(--s-3) var(--s-4);
+  color: var(--g8);
+}
+.github-ci-heading h2,
+.github-ci-name {
+  color: var(--g9);
+}
+.github-ci :is(.github-ci-row, .github-ci-passed > summary) {
+  display: grid;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--g3);
+  color: var(--g8);
+}
+.github-ci-row {
+  grid-template-columns: 18px minmax(0, 1fr) 52px 110px 40px;
+}
+.github-ci-row > :nth-child(n + 3) {
+  text-align: end;
+}
+.github-ci-row[data-check-state="failed"] {
+  background: var(--bad-bg);
+}
+.github-ci-row a,
+.github-ci-passed summary > :nth-child(n + 3) {
+  color: var(--accent);
+  font-size: var(--t-meta);
+}
+.github-ci-mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--g0);
+  background: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 1;
+}
+.github-ci-mark[data-check-state="passed"] {
+  background: var(--ok);
+}
+.github-ci-mark[data-check-state="running"] {
+  background: var(--wait);
+}
+.github-ci-mark[data-check-state="failed"] {
+  background: var(--bad);
+}
+.github-ci-footer {
+  border-top: 1px solid var(--g3);
+}
+.github-ci-log {
+  padding: var(--s-3) var(--s-4) var(--s-3) calc(var(--s-4) + 18px + var(--s-3));
+}
+.github-ci-log pre {
+  margin-top: var(--s-1);
+  border: 0;
+  border-radius: var(--radius-m);
+  padding: var(--s-3);
+  background: var(--g2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.github-ci-passed > summary {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  list-style: none;
+  font-weight: 400;
+  text-decoration: none;
+}
+.github-ci-passed {
+  margin: 0;
+}
+.github-ci-passed > .github-ci-row {
+  margin: 0;
+}
+.github-ci-passed > summary:hover > :nth-child(n + 3) {
+  text-decoration: underline;
+}
+.github-ci-passed > summary::-webkit-details-marker,
+.github-ci-passed[open] .github-ci-show,
+.github-ci-passed:not([open]) .github-ci-hide {
+  display: none;
+}
+@container issue-detail (max-width: 500px) {
+  .issue-page .journey-stepper .run-step {
+    padding-inline: var(--s-1);
+  }
+  .issue-page .issue-step-label {
+    flex-direction: column;
+    gap: var(--s-1);
+  }
+  .github-ci :is(.github-ci-row, .github-ci-passed > summary) {
+    column-gap: var(--s-2);
+    padding-inline: var(--s-2);
+  }
+  .github-ci-row {
+    grid-template-columns: 18px minmax(0, 1fr) 48px minmax(48px, 85px) auto;
+  }
+}
+
+.merge-ci-table {
+  width: 100%;
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+}
+.merge-ci-table th,
+.merge-ci-table td {
+  padding: var(--s-2) clamp(var(--s-1), 1vw, var(--s-3));
+  text-align: start;
+}
+.merge-ci-table th {
+  background: var(--wait-bg);
+  font-weight: 400;
+}
+.merge-ci-table th .ds-glyph {
+  color: var(--wait);
+}
+.merge-ci-table td {
+  border-top: 1px solid var(--g3);
+}
+.merge-ci-table td:not(:nth-child(2)),
+.merge-ci-progress {
+  white-space: nowrap;
+}
+.merge-ci-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.merge-ci-progress progress {
+  appearance: none;
+  height: var(--s-1);
+  width: clamp(24px, 12vw, 176px);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--wait-bg);
+}
+.merge-ci-progress progress::-webkit-progress-bar {
+  background: var(--wait-bg);
+}
+.merge-ci-progress progress::-webkit-progress-value {
+  background: var(--wait);
+}
+.merge-ci-progress progress::-moz-progress-bar {
+  background: var(--wait);
+}
+.merge-phase-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+@media (max-width: 1000px) {
+  .issue-list:has([data-issue-group="ci"]:not([hidden])) .issue-grid {
+    min-width: 720px;
+  }
+  .issue-list:has([data-issue-group="ci"]:not([hidden])) .issue-columns {
+    grid-template-columns: 16px 64px minmax(136px, 1fr) 64px 60px 220px 48px;
+  }
+  .merge-ci-progress {
+    flex-direction: column;
+  }
 }

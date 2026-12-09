@@ -1,5 +1,6 @@
 import { basename } from "node:path/posix";
 import { anyPathMatches, pathMatches } from "../evaluate/paths";
+import { excludeCiOnly } from "./ci-only";
 import type { TestSelect } from "../types";
 import { affectedTests, directTests, knownType, testFilesOf } from "./graph";
 import type { Snapshot, TestAdapter, TestContext, TestPlan } from "./types";
@@ -49,7 +50,12 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   let sharesEverything = false;
   for (const path of [...changed].sort()) {
     const name = basename(path);
-    if (SHARED.test(name) || runner.config.test(name) || preloads.has(path)) {
+    if (
+      (SHARED.test(name) &&
+        (name !== "package.json" || !sameManifest(base.read(path), head.read(path)))) ||
+      runner.config.test(name) ||
+      preloads.has(path)
+    ) {
       reasons.push(`${path} changed`);
       sharesEverything = true;
     } else if (item.select.full_on?.some((pattern) => pathMatches(pattern, path))) {
@@ -72,13 +78,14 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
   if (selected.length === 0 && always.length === 0) {
     reasons.push("no test file reaches a changed path, and select.always is empty");
   }
+  const count = excludeCiOnly(context, { mode: "selected", targets, reasons: [] }).targets.length;
   const max = item.select.max_selected;
-  if (max !== undefined && targets.length > max) {
-    reasons.push(`${targets.length} test files are selected, more than max_selected ${max}`);
+  if (max !== undefined && count > max) {
+    reasons.push(`${count} test files are selected, more than max_selected ${max}`);
   }
   if (reasons.length > 0 && (sharesEverything || item.select.over_max !== "direct"))
     return fullPlan(runner, context, reasons);
-  const affected = max !== undefined && targets.length > max ? targets.length : undefined;
+  const affected = max !== undefined && count > max ? count : undefined;
   if (reasons.length > 0)
     return directPlan(runner, context, { changed, head, always, opaque, reasons, affected });
   return {
@@ -93,6 +100,13 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
     },
     ...runner.invocation(context, targets),
   };
+}
+
+function sameManifest(before?: string, after?: string): boolean {
+  if (before === undefined || after === undefined) return false;
+  const { scripts: _before, ...base } = JSON.parse(before);
+  const { scripts: _after, ...head } = JSON.parse(after);
+  return Bun.deepEquals(base, head);
 }
 
 function directPlan(
@@ -155,7 +169,21 @@ function testStem(path: string): string {
 
 export function javascriptAdapter(runner: JavaScriptRunner): TestAdapter {
   return {
-    plan: (context) => plan(runner, context),
+    plan: async (context) => {
+      const planned = await plan(runner, context);
+      if (planned.selection.mode === "full") return planned;
+      const selection = excludeCiOnly(context, planned.selection);
+      if (selection.targets.length === planned.selection.targets.length) return planned;
+      return {
+        selection,
+        ...(selection.targets.length
+          ? runner.invocation(context, selection.targets)
+          : {
+              invocations: [{ cwd: context.dir, argv: ["true"] }],
+              report: { kind: "none" as const },
+            }),
+      };
+    },
     full: (context) => fullPlan(runner, context),
     fullFiles: async (context) => {
       const { item } = context;

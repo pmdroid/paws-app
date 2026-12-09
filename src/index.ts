@@ -692,7 +692,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const linearRevoked = async () => {
     const { clientId, reconnect } = await linearClient();
     if (reconnect) return true;
-    const identity = { oauthClientId: clientId, appUserId: runtime.linearViewerId };
+    const identity = { oauthClientId: clientId, organizationId: runtime.linearOrganizationId };
     return store.run((q) => isLinearAppRevokedSteps(q, identity));
   };
   if (
@@ -738,10 +738,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
+  let refreshTelemetry: (() => Promise<void>) | undefined;
   const settingsTimer = setInterval(() => {
     void savedSettings
       .refresh()
       .catch((error: unknown) => journalCaught(error, "index.startPaws.refreshSettings", null));
+    void refreshTelemetry?.().catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.refreshTelemetry", null),
+    );
   }, SETTINGS_REFRESH_MS);
   settingsTimer.unref?.();
   const releaseSettings = () => {
@@ -1040,6 +1044,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    onReconnect: needsReconnect,
     cancelWebhookIntake: async (sessionId) => orchestrator?.cancelWebhookIntake(sessionId),
     beforeAcknowledgement: async (event, request) =>
       !linearReconnect &&
@@ -1417,6 +1422,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: runtime.publicUrl === null ? hostname() : new URL(runtime.publicUrl).hostname,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
+  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  const stopTelemetry = () => {
+    refreshTelemetry = undefined;
+    return telemetry.shutdown();
+  };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
   const storageCleanup = createStorageCleanup({
     paths,
@@ -1437,6 +1447,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? Promise.resolve(undefined)
       : openRunnerCoordinator({
           db: store,
+          refreshableSteps: signInChecks.refreshableSteps,
           hostWarnings: runnerHostRefusals.lines,
           latestRunnerVersion,
           discoverModels: false,
@@ -1865,12 +1876,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       linearUsage: linear === null ? undefined : () => linear.usage(),
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
-      onboarding: async (request, client) =>
-        reconnectLinear &&
-        !new URL(request.url).pathname.startsWith("/webhooks/") &&
-        (linearReconnect || (await linearRevoked()))
-          ? reconnectLinear(request, client)
-          : null,
+      async onboarding(request, client) {
+        if (!reconnectLinear || new URL(request.url).pathname.startsWith("/webhooks/")) return null;
+        try {
+          return linearReconnect || (await linearRevoked())
+            ? await reconnectLinear(request, client)
+            : null;
+        } catch (error) {
+          journalCaught(error, "index.startPaws.linearOnboarding", null);
+          return new Response("Linear onboarding unavailable.", { status: 503 });
+        }
+      },
       ...(linear?.findingIssues ? { findingGroups: { issues: linear.findingIssues } } : {}),
       hostname: env.host,
       retros: (() => {
@@ -1979,6 +1995,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       statusEnv: envSource,
       closeoutHome: paths.home,
+      readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
@@ -2060,7 +2077,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } catch (error) {
-    return startFailed(error, [{ name: "telemetry", stop: () => telemetry.shutdown() }]);
+    return startFailed(error, [{ name: "telemetry", stop: stopTelemetry }]);
   }
 
   storageUsage.start();
@@ -2070,7 +2087,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startedServer = [
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
-    { name: "telemetry", stop: () => telemetry.shutdown() },
+    { name: "telemetry", stop: stopTelemetry },
   ];
   let running: LinearRunning = linear
     ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
@@ -2322,6 +2339,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               : null,
           )
         : Promise.resolve(null);
+      const githubClient = createFetchGitHubClient();
       const attached = attachOrchestrator({
         accountChecks: signInChecks,
         store,
@@ -2725,7 +2743,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return token;
         },
         githubForRepository: (selected) =>
-          githubBinding(authProvider(runtime, selected, "write", resolveApp)),
+          githubBinding(authProvider(runtime, selected, "write", resolveApp), githubClient),
         githubMirrors: githubMirrorsOn(loadSettings(paths.home)),
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -3286,13 +3304,13 @@ function repositoryBinding(value: string | null): RepositoryBinding | null {
   }
 }
 
-function githubBinding(auth: AuthTokenProvider | null): GitHubBinding | null {
+function githubBinding(auth: AuthTokenProvider | null, client?: GitHubBinding["client"]) {
   if (auth === null) return null;
   return {
     appId: "",
     installationId: "",
     privateKeyPem: "",
-    client: createFetchGitHubClient(),
+    client: client ?? createFetchGitHubClient(),
     tokenProvider: gitHostToken(auth),
   };
 }

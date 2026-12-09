@@ -6,6 +6,8 @@ import {
   type PlacementPrecomputed,
 } from "./placement";
 import {
+  accountSlotsInUseSteps,
+  agentCredentialCiphertextSteps,
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
@@ -21,6 +23,8 @@ import {
   slotWaitRunnersSteps,
   type RunnerCapacityWaitState,
   type ItemRunnerVerdict,
+  runnerPausePeriodSteps,
+  unboundSignedInAccountsSteps,
   type ItemRunnerVerdicts,
   type PlacementRefusalCode,
   type Db,
@@ -28,12 +32,14 @@ import {
   type Steps,
 } from "../db";
 import {
+  CENTRAL_CREDENTIAL_AGENTS,
   REVIEW_COMMAND_OAUTH_RUNNER_VERSION,
   RunnerHealthResultSchema,
   runnerReleaseAtLeast,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import {
+  accountHealthBlockSteps,
   bindingReadinessSteps,
   BINDING_REASON_TEXT,
   type BindingUnavailableReason,
@@ -77,6 +83,7 @@ type SignInInput = {
   role?: "implementer" | "reviewer";
   catalog?: boolean;
   homeReported?: boolean;
+  checkPaused?: boolean;
 };
 
 export function* repositoryRejectionSteps(
@@ -203,6 +210,7 @@ export function* resolveRunnerAccountSteps(
       now: input.at,
       purpose: input.purpose,
       runnerCapacity: false,
+      checkPaused: input.checkPaused,
       exceptCommandId: input.exceptCommandId,
       refreshable: refreshableSteps ? yield* refreshableSteps(q, binding.accountId) : true,
     });
@@ -246,7 +254,7 @@ export function* resolveRunnerAccountSteps(
   return { ...(first ?? { reason: "agent not signed in" }), refusals };
 }
 
-type SignInChecks = Parameters<typeof resolveRunnerAccountSteps>[4];
+type SignInChecks = NonNullable<Parameters<typeof resolveRunnerAccountSteps>[4]>;
 
 export function* accountLimitClearedSteps(
   q: Q,
@@ -298,6 +306,52 @@ type ItemRunnerProfile = {
   repository?: { owner: string; repo: string };
 };
 
+function* canBindOnResumeSteps(
+  q: Q,
+  runnerId: string,
+  scope: { workspaceId: string; ownerUserId: string },
+  input: ItemRunnerProfile,
+  catalog: boolean,
+  checks: SignInChecks,
+) {
+  const { workspaceId, ownerUserId } = scope;
+  const agent = input.agent as RunnerCodingAgent;
+  const { model, now } = input;
+  const routed = checks.apiKeySteps && openRouterModel(agent, model) ? checks.apiKeySteps : null;
+  for (const { id: accountId, concurrency } of yield* unboundSignedInAccountsSteps(
+    q,
+    workspaceId,
+    ownerUserId,
+    runnerId,
+    agent,
+  )) {
+    const account = { accountId };
+    if (yield* runnerAccountUnsupportedSteps(q, runnerId, account, agent)) continue;
+    if (
+      CENTRAL_CREDENTIAL_AGENTS.includes(agent) &&
+      !(yield* agentCredentialCiphertextSteps(q, accountId))?.ciphertext
+    )
+      continue;
+    if (routed && !(yield* routed(q, accountId))) continue;
+    if (catalog && model && !(yield* runnerOffersModelSteps(q, runnerId, agent, model, !!routed)))
+      continue;
+    const health = yield* bindingAccountHealthSteps(
+      q,
+      { ...account, workspaceId, agent, runnerId },
+      model,
+    );
+    if (yield* accountHealthBlockSteps(q, account, health, now, "work")) continue;
+    if (concurrency !== null && (yield* accountSlotsInUseSteps(q, accountId, now)) >= concurrency)
+      continue;
+    if (checks.refreshableSteps && !(yield* checks.refreshableSteps(q, accountId))) return true;
+    if (
+      !(yield* accountSlotsInUseSteps(q, accountId, now, null, { except: runnerId, issueVm: true }))
+    )
+      return true;
+  }
+  return false;
+}
+
 function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
   if (!scope) return null;
@@ -311,10 +365,12 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
     purpose: "work",
     now: input.now,
     includeRevoked: true,
+    checkPaused: true,
   });
   const repositoryRefusals = new Map<string, string | null>();
   const accountFits = new Map<string, AccountFit | AccountRefusal>();
   const runners: ItemRunnerVerdict[] = [];
+  const resumable: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
     if (!isInRunnerScope(runner.reason)) continue;
     const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
@@ -329,7 +385,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
       ...(rejection === null ? {} : { code }),
       hostConfig,
     });
-    if (!runner.eligible) {
+    if (!runner.eligible && !runner.readyWhenResumed) {
       runners.push(
         verdict(
           eligibleReasonText(runner),
@@ -364,20 +420,33 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         purpose: "work",
         role: "implementer",
         catalog,
+        checkPaused: runner.readyWhenResumed,
         at: input.now,
       },
       checks,
     );
     accountFits.set(runner.id, fit);
-    if (!("reason" in fit)) {
-      runners.push(verdict(null, null));
+    if (
+      !("reason" in fit) ||
+      (runner.readyWhenResumed &&
+        (yield* canBindOnResumeSteps(q, runner.id, scope, input, catalog, checks)))
+    ) {
+      const result = runner.readyWhenResumed
+        ? verdict("paused", null, "paused")
+        : verdict(null, null);
+      if (runner.readyWhenResumed) resumable.push(result);
+      runners.push(result);
       continue;
     }
     const cooling = (fit.refusals ?? [fit])
       .filter((refusal) => refusal.code === "exhausted")
       .sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
     runners.push({
-      ...verdict(fit.reason, null, accountRefusalCode(fit)),
+      ...verdict(
+        fit.reason,
+        runner.readyWhenResumed && fit.code === "not_signed_in" ? "sign-in" : null,
+        accountRefusalCode(fit),
+      ),
       ...(fit.code === "exhausted" && cooling
         ? {
             cooldown: {
@@ -389,7 +458,14 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
     });
   }
   const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits, catalog };
-  return { repository, runners, precomputed };
+  const noOwnRunner = !eligible.some(
+    (runner) =>
+      runner.ownerId === scope.ownerUserId &&
+      runner.isolation === "none" &&
+      runner.reason !== "vm-host" &&
+      runner.reason !== "revoked",
+  );
+  return { repository, runners, precomputed, resumable, noOwnRunner };
 }
 
 export function* itemRunnerVerdictsSteps(
@@ -400,9 +476,13 @@ export function* itemRunnerVerdictsSteps(
 ): Steps<ItemRunnerVerdicts | null> {
   const found = yield* runnerVerdictsSteps(q, input, checks);
   if (!found) return null;
-  const { repository, runners, precomputed } = found;
+  const { repository, precomputed } = found;
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
+  const runners = found.runners.filter(
+    ({ id }) => id !== placement.handedOverFrom && !placement.excludeRunnerIds?.includes(id),
+  );
+  const pinnedRunnerId = placement.handedOverFrom ? undefined : placement.pinnedRunnerId;
   const pinned = new Set<string>();
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
@@ -432,8 +512,8 @@ export function* itemRunnerVerdictsSteps(
     if (error instanceof PlacementUnavailableError) return null;
     throw error;
   }
-  const pin = placement.pinnedRunnerId
-    ? ((yield* getRunnerSteps(q, placement.pinnedRunnerId))?.name ?? placement.pinnedRunnerId)
+  const pin = pinnedRunnerId
+    ? ((yield* getRunnerSteps(q, pinnedRunnerId))?.name ?? pinnedRunnerId)
     : null;
   for (const runner of runners)
     if (runner.rejection === null && !order.includes(runner.id)) {
@@ -445,18 +525,35 @@ export function* itemRunnerVerdictsSteps(
       runner.code = pinnedHere ? "pinned_elsewhere" : (reason?.code ?? "other");
     }
   runners.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const paused =
+    order.length === 0 &&
+    runners.find(
+      (runner) =>
+        found.resumable.includes(runner) && (!pinnedRunnerId || runner.id === pinnedRunnerId),
+    );
+  const runnerHold = paused
+    ? {
+        text: `Your runner ${paused.name} is paused. Resume it on the Runners page to start this issue.`,
+        reminderKey: `paused-runner:${input.itemId}:${paused.id}:${yield* runnerPausePeriodSteps(q, paused.id)}`,
+      }
+    : undefined;
   return {
     repository,
     agent: input.agent,
     model: input.model ?? null,
     runners,
-    ...(placement.pinnedRunnerId && !placement.handedOverFrom
-      ? { placementPinnedRunnerId: placement.pinnedRunnerId }
+    ...(found.noOwnRunner ? { noOwnRunner: true } : {}),
+    ...(runnerHold && { runnerHold }),
+    ...(pinnedRunnerId ? { placementPinnedRunnerId: pinnedRunnerId } : {}),
+    ...(pinnedRunnerId && order.length && order.every((id) => id === pinnedRunnerId)
+      ? { pinnedRunnerId }
       : {}),
-    ...(placement.pinnedRunnerId &&
-    order.length &&
-    order.every((id) => id === placement.pinnedRunnerId)
-      ? { pinnedRunnerId: placement.pinnedRunnerId }
+    ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
+      ? {
+          waitingForMoreMemory: `waiting for a runner with more memory than ${
+            (yield* getRunnerSteps(q, placement.handedOverFrom))?.name ?? placement.handedOverFrom
+          }`,
+        }
       : {}),
   };
 }

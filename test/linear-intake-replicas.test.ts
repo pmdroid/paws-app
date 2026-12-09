@@ -3,18 +3,16 @@ import { count, eq } from "drizzle-orm";
 import { openPawsStore } from "../src/db";
 import {
   INTAKE_LEASE_MS,
-  POLL_INTERVAL_FAILING_MS,
   POLL_INTERVAL_WEBHOOK_MS,
   createInboxStore,
   createIntakeQueue,
-  handleLinearWebhook,
-  pollIntervalMs,
-  webhookVerificationFailures,
+  startCatchUpPoller,
   type AcceptedLinearEvent,
   type InboxStore,
   type IntakeQueue,
 } from "../src/linear";
 import { pgliteServer } from "./pglite";
+import { waitFor } from "./wait-for";
 
 async function replicas() {
   const server = await pgliteServer();
@@ -175,40 +173,42 @@ test("an instance that dies mid-intake loses its lease, and the other takes the 
   }
 });
 
-test("the poller on one instance reads verification failures another instance's webhook counted", async () => {
+test("the poller ignores a legacy rejection counter stored by another instance", async () => {
   const { first, second, close } = await replicas();
   const receiving = createInboxStore(first);
-  const polling = createInboxStore(second);
   await receiving.setCursor("linear:webhook", 1_000);
-  const reject = () =>
-    handleLinearWebhook(
-      new Request("http://acme.test/webhooks/linear", {
-        method: "POST",
-        headers: { "linear-signature": "0".repeat(64) },
-        body: "{}",
+  await receiving.setCursor("linear:webhook-failures", 10);
+  const waits: number[] = [];
+  const pause = Promise.withResolvers<void>();
+  const poller = startCatchUpPoller({
+    source: {
+      poll: async () => ({
+        sessions: [],
+        issues: [],
+        comments: [],
+        activities: [],
+        budget: null,
+        caughtUp: true,
+        queried: true,
       }),
-      "acme-secret",
-      { store: receiving },
-    );
-  const cadence = async () =>
-    pollIntervalMs({
-      now: 2_000,
-      lastWebhookMs: 1_000,
-      webhookFailures: await webhookVerificationFailures(polling),
-    });
+    },
+    store: createInboxStore(second),
+    onEvent: () => {},
+    now: () => 2_000,
+    sleeper: {
+      wait(ms) {
+        waits.push(ms);
+        return pause.promise;
+      },
+      wake: pause.resolve,
+    },
+  });
   try {
-    const before = await cadence();
-    for (let n = 0; n < 3; n++) expect((await reject()).status).toBe(401);
-    expect({
-      before,
-      failures: await webhookVerificationFailures(polling),
-      after: await cadence(),
-    }).toEqual({
-      before: POLL_INTERVAL_WEBHOOK_MS,
-      failures: 3,
-      after: POLL_INTERVAL_FAILING_MS,
-    });
+    await waitFor(() => waits.length > 0);
+    expect(waits).toEqual([POLL_INTERVAL_WEBHOOK_MS]);
+    expect(await receiving.getCursor("linear:webhook-failures")).toBe(10);
   } finally {
+    await poller.stop();
     await close();
   }
 });

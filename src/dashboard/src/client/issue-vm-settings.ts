@@ -5,6 +5,7 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
+type IssueVmSettings = Limits & { exeDevImage?: boolean };
 type Grant = { id: string; memberUserId: string; limit: number; endsAt: number };
 type Member = {
   userId: string;
@@ -117,7 +118,7 @@ function field(id: string, name: string, label: string, value: string, min: numb
 export function createIssueVmSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
-  let limits: Limits | null = null;
+  let limits: IssueVmSettings | null = null;
   let spend: Spend | null = null;
   let providerKeys: ProviderKeys | null = null;
   let members: Member[] = [];
@@ -158,6 +159,13 @@ export function createIssueVmSettings() {
       ])}${editor("issue-vm-limits-edit", "Edit limits", form)}${note("limits")}`,
     );
   };
+  const runnerImageSection = () =>
+    limits
+      ? section(
+          "Runner image",
+          `<div class="opts"><div data-design-primitive><label class="ds-choice"><input id="issue-vm-runner-image" type="checkbox" role="switch" aria-describedby="issue-vm-runner-image-hint"${limits.exeDevImage ? " checked" : ""}${off()}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">Start <a href="http://exe.dev">exe.dev</a> VMs from the Paws runner image</span></label></div><p class="sub" id="issue-vm-runner-image-hint">Faster starts: the runner, Docker and Tailscale come preinstalled. When no image exists for the runner version, Paws installs as before.</p></div>${note("runner-image")}`,
+        )
+      : "";
   const spendSection = () => {
     if (!spend) return admin() ? section("Cost", note("spend")) : "";
     const { spentUsd, monthlyLimitUsd: limit, catalog } = spend;
@@ -293,7 +301,7 @@ export function createIssueVmSettings() {
     renderMarkup(
       root,
       admin()
-        ? `${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
+        ? `${deletesSection()}${limitsSection()}${runnerImageSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
         : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
     );
   };
@@ -355,7 +363,7 @@ export function createIssueVmSettings() {
   const load = async () => {
     if (!engine) return;
     const limitsLoad = () =>
-      attempt("limits", () => request<Limits>(engine!, "/api/settings/issue-vm"));
+      attempt("limits", () => request<IssueVmSettings>(engine!, "/api/settings/issue-vm"));
     const spendLoad = async () => {
       try {
         spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
@@ -419,7 +427,7 @@ export function createIssueVmSettings() {
         const body = numbers(form);
         if (Object.values(body).some((value) => value === null || Number.isNaN(value)))
           throw new Error("Enter a whole number for each limit.");
-        limits = await request<Limits>(engine!, "/api/settings/issue-vm", "PUT", body);
+        limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
         await refreshMembers("Limits saved.");
       });
     else if (form.matches("[data-spend]"))
@@ -478,8 +486,17 @@ export function createIssueVmSettings() {
   const change = (event: Event) => {
     const target = event.target as HTMLSelectElement;
     if (target.id === "issue-vm-grant-member") recipient = target.value;
+    if (!engine || busy) return;
+    if (target.id === "issue-vm-runner-image" && limits) {
+      const exeDevImage = (target as unknown as HTMLInputElement).checked;
+      const body = { ...limits, exeDevImage };
+      void run("runner-image", "Runner image setting saved.", async () => {
+        limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
+      });
+      return;
+    }
     const provider = target.dataset.vmOn as VmProvider | undefined;
-    if (!provider || !vm || !engine || busy) return;
+    if (!provider || !vm) return;
     const on = (target as unknown as HTMLInputElement).checked;
     const others = (vm.offProviders ?? []).filter((name) => name !== provider);
     const label = VM_PROVIDERS.find(([id]) => id === provider)![1];

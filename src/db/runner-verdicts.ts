@@ -37,6 +37,10 @@ export type ItemRunnerVerdicts = {
   runners: ItemRunnerVerdict[];
   pinnedRunnerId?: string;
   placementPinnedRunnerId?: string;
+  waitingForMoreMemory?: string;
+  noOwnRunner?: true;
+  issueVmsOff?: true;
+  runnerHold?: { text: string; reminderKey?: string };
 };
 
 export type RunnerHostRefusal = {

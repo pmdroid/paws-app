@@ -50,7 +50,12 @@ export default {
           action: "created",
           repository: { owner: { login: "acme" }, name: "widgets", full_name: ACME.repository },
           issue: { number: 1, pull_request: {} },
-          comment: { id: 21, user: { login: "human" }, body: "Please describe the units." },
+          comment: {
+            id: 21,
+            author_association: "MEMBER",
+            user: { login: "human" },
+            body: "Please describe the units.",
+          },
         }),
       },
       Date.now(),

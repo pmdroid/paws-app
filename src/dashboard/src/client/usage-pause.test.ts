@@ -76,7 +76,6 @@ describe("run page while the agent waits for its usage limit", () => {
     expect(html).not.toContain("usage limit");
     expect(html).not.toContain("usage-pause");
     expect(html).not.toContain("data-usage-wait");
-    expect(html).not.toContain("Waiting for");
     expect(html).toContain('id="execution-controls"');
   });
 

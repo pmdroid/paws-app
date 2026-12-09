@@ -104,6 +104,7 @@ test("pending plan, summary and links for one session go out as one update", asy
       { content: "Build", status: "completed" },
       { content: "Verify changes", status: "pending" },
       { content: "Open pull request", status: "pending" },
+      { content: "Wait for GitHub CI", status: "pending" },
       { content: "Merge verified changes", status: "pending" },
     ],
     summary: "ENG-1: verifying",

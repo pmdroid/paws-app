@@ -186,6 +186,7 @@ describe("visual review on the run page", () => {
       "Queued",
       "Current: Working visual review · round 1",
       "Closeout",
+      "Waiting for CI",
       "Merge queue",
       "Merged",
     ]);
@@ -206,6 +207,7 @@ describe("visual review on the run page", () => {
       "Queued",
       "Working visual review · round 2",
       "Current: Closeout",
+      "Waiting for CI",
       "Merge queue",
       "Merged",
     ]);
@@ -226,6 +228,7 @@ describe("visual review on the run page", () => {
       "Queued",
       "Current: Working visual review · round 1",
       "Closeout",
+      "Waiting for CI",
       "Merge queue",
       "Merged",
     ]);
@@ -293,7 +296,7 @@ describe("visual review on the run page", () => {
   test("a run without a visual review has no visual review step", () => {
     const { snapshot, runId } = fixture([], "running");
     const html = runPage(snapshot, runId);
-    expect(steps(html)).toHaveLength(5);
+    expect(steps(html)).toHaveLength(6);
     expect(html).not.toContain('class="card visual-review');
   });
 
@@ -307,7 +310,7 @@ describe("visual review on the run page", () => {
     }
     const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
     expect(css).toMatch(
-      /\.journey-stepper \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/,
+      /\.journey-stepper \{[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/,
     );
     expect(css).toMatch(/\.issue-page \{[^}]*overflow-wrap:anywhere/);
     expect(css).toContain(".evidence-more {\n  display: grid;");

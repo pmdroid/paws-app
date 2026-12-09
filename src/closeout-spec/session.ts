@@ -57,8 +57,10 @@ import type {
   ResolvedRule,
   ResolvedSetup,
   TestSelect,
+  TestResources,
 } from "./types";
 import {
+  failedTestFiles,
   failedTestsText,
   fittedTests,
   missingDir,
@@ -82,6 +84,7 @@ export type SessionCommandResult = {
   stderr: string;
   truncated: boolean;
   failedTests?: FailedTest[];
+  testRetryKey?: string;
   testSelection?: StoredTestSelection;
 };
 
@@ -114,6 +117,7 @@ export type CloseoutSession = {
    * report ask for it. A result never changes `pending` or `blocked` unless `rulesFirst` is set.
    */
   report(options?: {
+    finish?: boolean;
     progress?: boolean;
     probes?: boolean;
     partial?: { signal: AbortSignal; snapshot?: () => string };
@@ -150,11 +154,18 @@ export type CloseoutSessionOptions = {
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
+  withTestPermit?: <T>(
+    check: CloseoutAttempt,
+    resources: TestResources,
+    signal: AbortSignal,
+    run: (onProgress: CloseoutSessionOptions["onProgress"]) => Promise<T>,
+  ) => Promise<T>;
   rulesFirst?: boolean;
   probeChecks?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
+  testRetries?: readonly { id: string; key: string; attempt: number; files: readonly string[] }[];
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -227,6 +238,7 @@ type ItemMemory = {
   stale: boolean;
   kind: string;
   result?: SessionCommandResult;
+  pass?: Extract<CloseoutSessionEvent, { type: "finished" }>;
   covered?: Covered;
 };
 
@@ -244,6 +256,7 @@ type Listed = {
   matched: string[];
   evidence?: ResolvedEvidence;
   select?: TestSelect;
+  resources?: TestResources;
   dir?: string;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
   rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
@@ -462,7 +475,8 @@ export function createCloseoutSession(
         if (request?.probes || options.rulesFirst) await judgeRules(prepared, signal);
         signal?.throwIfAborted();
         const broken = ruleBreak(prepared);
-        const listing = reportOf(prepared, memory, checkedHead);
+        const retained = await retainedPasses(workspace, prepared, memory, checkedHead);
+        const listing = reportOf(prepared, memory, checkedHead, retained);
         for (const entry of listing.required as { id: string; running?: boolean }[])
           if (running.has(entry.id)) entry.running = true;
         const report = {
@@ -472,6 +486,7 @@ export function createCloseoutSession(
         };
         if (request?.progress && checkedHead !== undefined)
           notifyReport(options, checkedHead, prepared, report);
+        if (request?.finish && !broken) for (const pass of retained.values()) notify(options, pass);
         last = { report: boundedReport(report), head: checkedHead };
         return last.report;
       }),
@@ -591,9 +606,10 @@ export function createCloseoutSession(
         recordedHead = current.ok ? current.head : undefined;
       }
       const broken = ruleBreak(prepared);
+      const retained = await retainedPasses(workspace, prepared, view, recordedHead);
       last = {
         report: boundedReport({
-          ...reportOf(prepared, view, recordedHead),
+          ...reportOf(prepared, view, recordedHead, retained),
           ...(broken ? { pending: [], blocked: broken } : {}),
         }),
         head: recordedHead,
@@ -609,6 +625,46 @@ export function createCloseoutSession(
   };
 }
 
+async function retainedPasses(
+  workspace: string,
+  prepared: Prepared,
+  memory: Map<string, ItemMemory>,
+  head: string | undefined,
+) {
+  const retained = new Map<string, NonNullable<ItemMemory["pass"]>>();
+  if (prepared.kind !== "ready" || head === undefined) return retained;
+  const byHead = new Map<string, string[] | undefined>();
+  const env = commandEnv();
+  for (const item of prepared.required) {
+    const state = memory.get(item.id);
+    const pass = state?.pass;
+    if (
+      !state?.passed ||
+      !state.covered ||
+      !pass?.clean ||
+      pass.head === head ||
+      prepared.skipped.has(item.id) ||
+      item.select !== undefined ||
+      usesPullRequestDraft(item.exec ?? [])
+    )
+      continue;
+    if (!byHead.has(pass.head)) {
+      const diff = await git(
+        workspace,
+        ["diff", "--name-only", "--no-renames", "-z", pass.head, head, "--"],
+        env,
+      );
+      byHead.set(pass.head, diff.ok ? names(diff.stdout) : undefined);
+    }
+    const changed = byHead.get(pass.head);
+    if (changed && matchedPaths(state.covered, changed).length === 0)
+      retained.set(item.id, { ...pass, head });
+  }
+  if (retained.size > 0 && (!(await clean(workspace)) || (await readHead(workspace, env)) !== head))
+    retained.clear();
+  return retained;
+}
+
 async function keptAfterChange(
   workspace: string,
   memory: Map<string, ItemMemory>,
@@ -621,7 +677,8 @@ async function keptAfterChange(
   for (const [id, state] of memory) {
     if (!state.passed && !(state.stale && state.covered)) continue;
     if (state.covered === undefined) {
-      kept.set(id, state.kind === "setup" && previousHead === current.head);
+      const samePolicy = state.pass?.policyDigest === policy.digest;
+      kept.set(id, state.kind === "setup" && previousHead === current.head && samePolicy);
       continue;
     }
     kept.set(
@@ -781,6 +838,7 @@ function reportOf(
   listing: Prepared,
   memory: Map<string, ItemMemory>,
   head: string | undefined,
+  retained?: ReadonlyMap<string, NonNullable<ItemMemory["pass"]>>,
 ): Record<string, unknown> {
   const prepared =
     listing.kind === "ready" && head !== undefined
@@ -832,6 +890,7 @@ function reportOf(
     ["missing", "stale"].includes(status(item));
   const required = prepared.required.map((item) => {
     const state = memory.get(item.id);
+    const pass = retained?.get(item.id);
     const failures = state?.failures ?? 0;
     const reviewCap =
       item.kind === "review" ? prepared.policy.retry?.maxFailedReviewAttempts : undefined;
@@ -860,7 +919,9 @@ function reportOf(
         ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
         : {}),
       ...(waiting(item) ? { detail: `not run: fix ${blocker} first` } : {}),
-      ...(state?.result && !state.stale ? { result: state.result } : {}),
+      ...(state?.result && !state.stale
+        ? { result: pass ? { ...state.result, head: pass.head } : state.result }
+        : {}),
     };
   });
   const pending = prepared.required
@@ -1386,6 +1447,71 @@ async function execute(
     attempt: (memory.get(item.id)?.failures ?? 0) + 1,
     maxAttempts: max,
   };
+  const signals = [options.signal, stop].filter((signal) => signal !== undefined);
+  const signal = AbortSignal.any(signals);
+  const run = (onProgress: CloseoutSessionOptions["onProgress"]) =>
+    executePrepared({
+      workspace,
+      item,
+      memory,
+      options: { ...options, onProgress },
+      policyDigest,
+      halt,
+      signal,
+      stop,
+      gitEnv,
+      head,
+      base,
+      probe,
+      checked,
+      argv,
+      cleanBefore,
+      covered,
+      progress,
+    });
+  if (item.resources && options.withTestPermit)
+    return options.withTestPermit(progress, item.resources, signal, run);
+  return run(options.onProgress);
+}
+
+async function executePrepared({
+  workspace,
+  item,
+  memory,
+  options,
+  policyDigest,
+  halt,
+  signal,
+  stop,
+  gitEnv,
+  head,
+  base,
+  probe,
+  checked,
+  argv,
+  cleanBefore,
+  covered,
+  progress,
+}: {
+  workspace: string;
+  item: Listed;
+  memory: Map<string, ItemMemory>;
+  options: CloseoutSessionOptions;
+  policyDigest: string;
+  halt: Halt | undefined;
+  signal: AbortSignal;
+  stop: AbortSignal | undefined;
+  gitEnv: ReturnType<typeof commandEnv>;
+  head: string | null;
+  base: string | undefined;
+  probe: Listed["probe"];
+  checked: Listed["rulecheck"];
+  argv: string[];
+  cleanBefore: boolean;
+  covered: ItemMemory["covered"];
+  progress: CloseoutAttempt;
+}): Promise<Outcome> {
+  const { maxAttempts: max } = progress;
   notify(options, { type: "started", ...progress });
   const started = Date.now();
   const liveOutput =
@@ -1393,11 +1519,10 @@ async function execute(
       ? trackCommandOutput((output) => notify(options, { type: "output", ...progress, ...output }))
       : undefined;
   const timeoutSeconds = item.timeoutSeconds ?? 30;
-  const signals = [options.signal, stop].filter((signal) => signal !== undefined);
   const draft = await options.pullRequest?.();
   const spawnIn = (cwd: string, args: readonly string[], seconds: number) =>
     withPullRequestDraft({}, draft, (env) =>
-      runCommand(cwd, args, seconds, signals.length > 0 ? AbortSignal.any(signals) : undefined, {
+      runCommand(cwd, args, seconds, signal, {
         runtimeBinPaths: options.runtimeBinPaths,
         basePath: options.basePath,
         bail: item.kind === "command",
@@ -1409,6 +1534,17 @@ async function execute(
     (options.focus?.since !== undefined && options.focus.policyDigest === policyDigest
       ? options.focus.head
       : base) ?? "";
+  const testRetryKey = createHash("sha256")
+    .update(JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]))
+    .digest("hex");
+  const resumed = memory.has(item.id) ? undefined : options.testRetries;
+  const prior = memory.get(item.id);
+  const files = failedTestFiles(prior?.result?.failedTests ?? []);
+  const retry = !cleanBefore
+    ? undefined
+    : prior?.result?.testRetryKey === testRetryKey && files
+      ? { attempt: progress.attempt - 1, files }
+      : resumed?.find((entry) => entry.id === item.id && entry.key === testRetryKey);
   const missing = missingDir(workspace, item.dir, progress.head);
   const ranProbe =
     probe && base && head
@@ -1430,6 +1566,7 @@ async function execute(
           cwd: workspace,
           head,
           base: testBase,
+          retry,
           env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
           execute: (invocation, seconds) => spawnIn(invocation.cwd, invocation.argv, seconds),
         })
@@ -1496,6 +1633,8 @@ async function execute(
         }
       : {}),
   };
+  if (tests && result.code === 1 && !result.timedOut && cleanBefore && cleanAfter && head === after)
+    state.result.testRetryKey = testRetryKey;
   state.kind = item.kind;
   const finished = (outcome: "passed" | "failed" | "exhausted") => {
     const stdout = lastChars(state.result!.stdout);
@@ -1514,19 +1653,20 @@ async function execute(
       policyDigest,
       clean: cleanBefore && cleanAfter && state.result!.head !== "",
     };
-    notify(
-      options,
-      tests
-        ? {
-            ...event,
-            ...fittedTests(
-              storedFailedTests(reported),
-              state.result!.testSelection!,
-              FINISHED_EVENT_BYTES - Buffer.byteLength(JSON.stringify(event)),
-            ),
-          }
-        : event,
-    );
+    const progressEvent = tests
+      ? {
+          ...event,
+          ...fittedTests(
+            storedFailedTests(reported),
+            state.result!.testSelection!,
+            FINISHED_EVENT_BYTES - Buffer.byteLength(JSON.stringify(event)),
+          ),
+        }
+      : event;
+    if (outcome === "passed" && (item.kind === "setup" || item.kind === "command"))
+      state.pass = progressEvent;
+    else delete state.pass;
+    notify(options, progressEvent);
   };
   if (code === 0 && !result.timedOut) {
     state.passed = true;
@@ -1685,6 +1825,7 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
     hint: `Run ${item.exec.join(" ")}`,
     exec: item.exec,
     timeoutSeconds: item.timeoutSeconds,
+    ...("resources" in item && item.resources !== undefined ? { resources: item.resources } : {}),
     ...("select" in item && item.select !== undefined ? { select: item.select } : {}),
     ...("dir" in item && item.dir !== undefined ? { dir: item.dir } : {}),
     differentModel: false,
@@ -1981,14 +2122,14 @@ function spawnCommand(
       finish({ code: 127, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("close", (code) =>
-      finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) }),
+      finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("exit", (code) => {
       stopOutput?.();
       drain = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
-        finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) });
+        finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) });
       }, OUTPUT_DRAIN_MS);
     });
     if (signal?.aborted) onAbort();

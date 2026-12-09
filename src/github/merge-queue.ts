@@ -373,7 +373,11 @@ export type GitHubQueueMergeResult =
   | { outcome: "merged"; sha: string | null }
   | { outcome: "no_queue"; message: string }
   /** Waiting for the pull request's own checks before it joins the queue. */
-  | { outcome: "checks_pending"; message: string }
+  | {
+      outcome: "checks_pending";
+      message: string;
+      checks?: Extract<Readiness, { outcome: "pending" }>["checks"];
+    }
   | { outcome: "queued"; position: number | null; state: MergeQueueEntryState }
   | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
   | { outcome: "removed"; removal: MergeQueueRemoval }
@@ -441,7 +445,7 @@ export async function githubQueueMerge(
     ...(input.ownComment ? { ownComment: input.ownComment } : {}),
   });
   if (readiness.outcome === "pending")
-    return { outcome: "checks_pending", message: readiness.message };
+    return { outcome: "checks_pending", message: readiness.message, checks: readiness.checks };
   if (readiness.outcome === "ci_failed")
     return {
       outcome: "ci_failed",

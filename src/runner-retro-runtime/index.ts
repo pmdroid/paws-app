@@ -43,7 +43,11 @@ export type RunnerRetroDaemon = Pick<
   Partial<
     Pick<
       RunnerDaemon,
-      "credentialRecipient" | "carriesCredential" | "restoreCredentials" | "returnCredentials"
+      | "credentialRecipient"
+      | "carriesCredential"
+      | "restoreCredentials"
+      | "prepareCredentials"
+      | "returnCredentials"
     >
   >;
 
@@ -83,6 +87,7 @@ export async function openRunnerRetroRuntime(options: {
       results: options.results,
       agentUser: options.agentUser,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
+      prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
   const now = options.now ?? Date.now;
   const report = (error: unknown) =>

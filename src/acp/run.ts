@@ -460,6 +460,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         reply: options.reply,
         ...(options.startWork ? { startWork: options.startWork } : {}),
         publishArtifact: options.publishArtifact,
+        ...(options.withTestPermit ? { withTestPermit: options.withTestPermit } : {}),
         ...(options.closeoutProgress ? { closeoutProgress: options.closeoutProgress } : {}),
         artifactLimits: options.artifactLimits,
         context: {

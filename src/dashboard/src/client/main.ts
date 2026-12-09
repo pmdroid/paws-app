@@ -892,8 +892,18 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-filter") {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
-    if (filter === "all" || filter === "active" || filter === "needs" || filter === "done")
+    if (
+      filter === "all" ||
+      filter === "active" ||
+      filter === "needs" ||
+      filter === "done" ||
+      filter === "ci"
+    )
       setIssueFilter({ state: filter });
+  }
+  if (action === "issue-owner") {
+    const owner = target.closest("[data-issue-owner]")?.getAttribute("data-issue-owner");
+    if (owner === "all" || owner === "mine") setIssueFilter({ owner });
   }
   if (action === "issue-more") {
     showAllDone = !showAllDone;
@@ -1197,9 +1207,31 @@ function markIssueSelection(row: HTMLElement): void {
     ?.setAttribute("aria-description", selected ? "Selected" : "");
 }
 
+const ISSUE_OWNER_STORAGE = "paws.issues.owner";
+
+function savedIssueOwner(): IssueListFilter["owner"] {
+  try {
+    return localStorage.getItem(ISSUE_OWNER_STORAGE) === "mine" ? "mine" : "all";
+  } catch (caught) {
+    journalCaught(caught, "main.savedIssueOwner", null);
+    return "all";
+  }
+}
+
 function setIssueFilter(change: Partial<IssueListFilter>): void {
   const search = router.state.location.search;
-  const next = issueFilterSearch(search, { ...issueFilterFromSearch(search), ...change });
+  if (change.owner !== undefined) {
+    try {
+      localStorage.setItem(ISSUE_OWNER_STORAGE, change.owner);
+    } catch (caught) {
+      journalCaught(caught, "main.setIssueFilter.owner", null);
+    }
+  }
+  const savedOwner = savedIssueOwner();
+  const filter = { ...issueFilterFromSearch(search, savedOwner), ...change };
+  let next = issueFilterSearch(search, filter);
+  if (change.owner === undefined && savedOwner === "mine" && filter.owner === "all")
+    next += `${next ? "&" : "?"}owner=all`;
   if (next !== search) {
     shownSearch = next;
     void router.navigate(`${routePath(currentRoute())}${next}${location.hash}`, {
@@ -1212,7 +1244,10 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
 function applyIssueFilter(search = router.state.location.search): void {
   const root = document.querySelector(".issue-list");
   if (!root) return;
-  const filter = issueFilterFromSearch(search);
+  const filter = issueFilterFromSearch(search, savedIssueOwner());
+  const viewerId = signedInUserId();
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-owner]"))
+    button.setAttribute("aria-pressed", String(button.dataset.issueOwner === filter.owner));
   for (const [kind, label] of [
     ["project", "Project"],
     ["agent", "Agent"],
@@ -1230,23 +1265,32 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0 };
+  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
+    const groupKey = group.dataset.issueGroup;
     for (const row of group.querySelectorAll<HTMLElement>(".issue-row")) {
       const {
         issueState: state,
         issueProject: project,
         issueAgent: agent,
         issueSearch: text,
+        issueOwnerId: ownerId,
       } = row.dataset;
-      const matches = issueRowMatches({ state, project, agent, text }, { ...filter, state: "all" });
+      const matches = issueRowMatches(
+        { state, project, agent, text, ownerId },
+        { ...filter, state: "all" },
+        viewerId,
+      );
       if (matches) {
         counts.all += 1;
+        if (groupKey === "ci") counts.ci += 1;
         if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
       }
-      const show = matches && (filter.state === "all" || filter.state === state);
+      const show =
+        matches &&
+        (filter.state === "all" || filter.state === (filter.state === "ci" ? groupKey : state));
       if (show) count += 1;
       row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
       markIssueSelection(row);

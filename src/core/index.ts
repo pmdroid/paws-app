@@ -80,6 +80,7 @@ export {
   TIME_LIMIT_MERGE,
   TIME_LIMIT_OPTIONS,
   TIME_LIMIT_VERIFYING_REASON,
+  TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   UNACCEPTED_TIME_LIMIT_OPTIONS,
   type AwakeBreakdown,
   type StageLimits,
@@ -198,6 +199,7 @@ export {
 } from "./hooks";
 
 export { journal, journalCaught, journalItemId, journalRejection, setJournalSink } from "./journal";
+export { errorSummary } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   HIGH_RISK_GLOBS_MAX,

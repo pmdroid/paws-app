@@ -93,7 +93,7 @@ export function createRunFileChunks(options: {
 
   return {
     objectKey,
-    chunks,
+    readOpen: chunks,
     /**
      * Stores one chunk. `state` reads (or creates) the kind's row and refuses a writer it does not
      * accept; it runs before the object is written and again in the transaction that records it.
@@ -113,7 +113,6 @@ export function createRunFileChunks(options: {
         bytes.length > RUN_FILE_CHUNK_BYTES ||
         bytes.toString("base64") !== chunk.data ||
         hash(bytes) !== chunk.sha256 ||
-        chunk.offset % RUN_FILE_CHUNK_BYTES !== 0 ||
         chunk.offset + bytes.length > maxBytes
       )
         refused();

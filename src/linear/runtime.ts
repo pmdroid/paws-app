@@ -6,6 +6,7 @@ import {
 } from "./improvement-issues";
 import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
 import { sessionHasItemInStates, type Db } from "../db";
+import { journalCaught } from "../journal";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 import { createIntakePollSource } from "./catchup";
 import type { AcceptedLinearEvent } from "./events";
@@ -79,6 +80,7 @@ export async function openLinear(options: {
   env: EnvSource;
   signal?: AbortSignal;
   isAuthorized?: () => Promise<boolean>;
+  onReconnect?: (error: Error) => void;
   followUp?: (
     event: AcceptedLinearEvent,
     tracker: TrackerAdapter | null,
@@ -118,6 +120,7 @@ export async function openLinear(options: {
     bootstrapAccessToken: settings.accessToken,
     bootstrapRefreshToken: settings.refreshToken,
     isAuthorized: accessAllowed,
+    onReconnect: options.onReconnect,
     fetch: options.fetch,
   });
   const ledger = createLinearLedger({
@@ -209,7 +212,12 @@ export async function openLinear(options: {
     let unlisten = async () => {};
     const current = () =>
       (starting ??= (async () => {
-        if (poller !== null || signal.aborted || !(await accessAllowed())) return poller;
+        if (poller !== null || signal.aborted) return poller;
+        const allowed = await accessAllowed().catch((error: unknown) => {
+          journalCaught(error, "runtime.startRunning.accessAllowed", null);
+          return false;
+        });
+        if (!allowed) return null;
         poller = await startPoller({
           auth,
           onEvent,
@@ -235,7 +243,9 @@ export async function openLinear(options: {
     await current();
     return {
       async catchUp() {
-        await (await current())?.pollNow();
+        await (await current())?.pollNow().catch((error: unknown) => {
+          journalCaught(error, "runtime.startRunning.catchUp", null);
+        });
         intake?.queue.wake();
         await intake?.queue.idle();
       },

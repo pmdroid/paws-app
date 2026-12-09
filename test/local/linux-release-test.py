@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import importlib.util
@@ -579,6 +580,65 @@ class FakeRegistry:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+class AgentPinMaintenance(unittest.TestCase):
+    now = datetime.datetime(2026, 12, 9, tzinfo=datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(hours=48)
+
+    def metadata(self, ages):
+        return {
+            "time": {version: (self.now - age).isoformat() for version, age in ages.items()},
+            "versions": {version: {"dist": {"integrity": "sha512-test"}} for version in ages},
+        }
+
+    def test_selects_greatest_stable_version_past_the_age_cutoff(self):
+        metadata = self.metadata({
+            "2.0.0": datetime.timedelta(hours=47),
+            "1.10.0": datetime.timedelta(hours=49),
+            "1.9.0": datetime.timedelta(hours=48),
+            "3.0.0-rc.1": datetime.timedelta(days=30),
+        })
+        self.assertEqual(release.newest_stable_version(metadata, self.cutoff), "1.10.0")
+        self.assertEqual(release.newest_stable_version(self.metadata({"1.0.0": datetime.timedelta(hours=48)}), self.cutoff), "1.0.0")
+
+    def test_current_pins_leave_the_checkout_untouched(self):
+        script = load("agent-pins")
+        packages = list(release.AGENT_PACKAGES.values())
+        metadata = self.metadata({"1.0.0": datetime.timedelta(days=3)})
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory)
+            content = json.dumps({"dependencies": dict.fromkeys(packages, "1.0.0")})
+            (source / "package.json").write_text(content)
+            fetch = mock.Mock(return_value=metadata)
+            self.assertEqual(script.refresh(source, "/missing-bun", {}, self.cutoff, fetch), "")
+            self.assertEqual({path.name: path.read_text() for path in source.iterdir()}, {"package.json": content})
+            self.assertEqual(fetch.call_args_list, [mock.call(package) for package in packages])
+
+    def test_stale_warning_compares_publication_dates(self):
+        for days, expected in ((13, False), (14, False), (15, True)):
+            with self.subTest(days=days):
+                metadata = self.metadata({
+                    "1.0.0": datetime.timedelta(days=days + 3),
+                    "1.1.0": datetime.timedelta(days=3),
+                })
+                self.assertEqual(release.stale_agent_pin("1.0.0", "1.1.0", metadata), expected)
+
+    def test_refresh_records_a_hold_while_bumping_other_pins(self):
+        script = load("agent-pins")
+        packages = release.AGENT_PACKAGES
+        metadata = self.metadata({"1.1.0": datetime.timedelta(days=3)})
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory)
+            path = source / "package.json"
+            path.write_text(json.dumps({"dependencies": dict.fromkeys(packages.values(), "1.0.0")}))
+            with mock.patch.object(script.subprocess, "run") as run:
+                body = script.refresh(source, "/bun", {"codex": "Adapter check failed"}, self.cutoff, lambda _: metadata)
+            self.assertEqual(json.loads(path.read_text())["dependencies"], {
+                name: "1.0.0" if agent == "codex" else "1.1.0" for agent, name in packages.items()
+            })
+            self.assertIn("Held at 1.0.0: Adapter check failed", body)
+            self.assertEqual(run.call_args_list[0], mock.call(["/bun", "install"], cwd=source, check=True))
 
 
 @unittest.skipIf(BUN is None, "the pinned Bun is required to install agents")
@@ -1868,7 +1928,7 @@ class RunnerUpgrade(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(calls.read_text().splitlines(), ["stop --next-version 0.1.76", "admit", "configure"])
 
-    def switch(self, unpacked, destination, pointers):
+    def switch(self, unpacked, destination, pointers, offline=False):
         self.order.append("switch")
         pending = self.base / ".current-pending"
         pending.symlink_to(destination)
@@ -1927,6 +1987,20 @@ class RunnerUpgrade(unittest.TestCase):
             finally:
                 self.journal = [json.loads(line) for line in errors.getvalue().splitlines() if line.startswith('{"event": "runner_upgrade_phase"')]
         return json.loads(output.getvalue().strip().splitlines()[-1])
+
+    def test_image_install_writes_the_release_and_enables_units_without_a_running_systemd(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(self.record("agents")):
+                stack.enter_context(patch)
+            stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
+            stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
+            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}))
+            self.deb.configure()
+        self.assertEqual((self.base / "current").resolve(), self.base / "releases/1.2.3")
+        self.assertEqual(json.loads((self.state / "release.json").read_text())["status"], "installed")
+        self.assertTrue((self.state / "image-installed").is_file())
+        self.assertEqual(self.systemctl.calls, [("--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path")])
+        self.assertEqual(self.order, ["sync", "agents", "switch", "finish_agents"])
 
     def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
         def prepare_agents(artifact):
@@ -2081,7 +2155,7 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertFalse((self.state / "release.json").exists())
 
     def test_a_failure_after_the_stop_starts_the_runner_again(self):
-        def switch(unpacked, destination, pointers):
+        def switch(unpacked, destination, pointers, offline=False):
             raise OSError("switch failed")
         with mock.patch.object(self, "switch", switch), self.assertRaisesRegex(OSError, "switch failed"):
             self.configure(lambda artifact: {"agents": {}})

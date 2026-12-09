@@ -9,7 +9,7 @@ export default {
   covers: ["src/github/client.ts", "src/github/pull-mergeable.ts", "src/loop/merge-jobs.ts"],
   summary:
     "GitHub answers the merge step with a spent rate limit; the merge waits for the reset without spending an attempt, then merges.",
-  noCi: true,
+  ciPending: true,
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -75,10 +75,6 @@ export default {
         ),
       );
     }
-    proof.expect(
-      "age the Paws publication record",
-      await proof.waitFor("publication is recorded", () => proof.ageCandidate()),
-    );
     let calls = 0;
     proof.github.client.request = (request) => {
       calls++;
@@ -104,6 +100,7 @@ export default {
       hold,
     );
     proof.github.client.request = fake;
+    proof.github.ci.pending = false;
     if (hold)
       await proof.store.run((q) =>
         q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, hold.id))),

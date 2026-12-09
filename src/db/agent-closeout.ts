@@ -6,7 +6,8 @@ import {
   type CloseoutOutputPointer,
 } from "./closeout-progress";
 import { type Q, type Db } from "./db";
-import { moveAgentTimeToCloseoutSteps } from "./items";
+import { accrueAwakeSteps, getWorkItemSteps } from "./items";
+import { emitJobReady } from "./jobs";
 import type * as pgSchema from "./schema-pg";
 
 export type AgentCloseoutCheck = {
@@ -71,7 +72,13 @@ export function* recordAgentCloseoutSteps(
   itemId: string,
   progress: AgentCloseoutProgress,
   now: number,
+  mono?: number,
 ) {
+  const item = mono === undefined ? null : yield* getWorkItemSteps(q, itemId, true);
+  const ready =
+    mono !== undefined && progress.type !== "report" && item?.currentRunId === runId
+      ? (yield* accrueAwakeSteps(q, itemId, mono, now)).jobReady
+      : false;
   const { agentCloseoutEvent: event } = q.t;
   const output = progress.type === "finished" ? progress.output : undefined;
   const stdout = progress.type === "finished" ? keepTail(progress.stdout) : null;
@@ -116,8 +123,7 @@ export function* recordAgentCloseoutSteps(
           : null,
     }),
   );
-  if (progress.type === "finished")
-    yield* moveAgentTimeToCloseoutSteps(q, itemId, progress.durationMs);
+  return ready;
 }
 
 export async function recordAgentCloseout(
@@ -126,8 +132,12 @@ export async function recordAgentCloseout(
   itemId: string,
   progress: AgentCloseoutProgress,
   now: number,
+  mono?: number,
 ): Promise<void> {
-  await store.transaction((q) => recordAgentCloseoutSteps(q, runId, itemId, progress, now));
+  const ready = await store.transaction((q) =>
+    recordAgentCloseoutSteps(q, runId, itemId, progress, now, mono),
+  );
+  if (ready) emitJobReady(store);
 }
 
 export function* listAgentCloseoutSteps(q: Q, runIds: readonly string[]) {

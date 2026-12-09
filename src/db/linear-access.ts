@@ -9,11 +9,13 @@ import {
   lt,
   ne,
   not,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { ensureLinearSessionSteps } from "./linear-sessions";
+import { jsonField } from "./json-text";
+import { ensureLinearSessionSteps, getLinearSessionSteps } from "./linear-sessions";
 
 export type LinearInstallationScope = {
   organizationId: string;
@@ -59,17 +61,55 @@ function notificationKey(input: LinearNotification): string {
   ]);
 }
 
-export function* dropLinearSessionDeliveriesSteps(q: Q, sessionId: string): Steps<void> {
+const ACCESS_REVOKED = "Linear installation access was revoked.";
+
+export function* dropLinearSessionDeliveriesSteps(
+  q: Q,
+  sessionId: string,
+  restoring = false,
+): Steps<void> {
   const { outbox } = q.t;
+  const session = restoring ? yield* getLinearSessionSteps(q, sessionId) : null;
+  const resumeIntake = session !== null && session.stoppedAt === null;
+  const deliveries = and(eq(outbox.target, "linear"), eq(outbox.orderingKey, sessionId));
+  const acknowledgement = jsonField(outbox.payload, "webhookAcknowledgement");
+  if (resumeIntake)
+    yield* q.exec(
+      q.orm
+        .update(outbox)
+        .set({
+          status: "pending",
+          attempts: 0,
+          notBefore: 0,
+          lockedBy: null,
+          lockedUntil: null,
+          error: null,
+        })
+        .where(
+          and(
+            deliveries,
+            eq(outbox.op, "activity"),
+            eq(acknowledgement, "true"),
+            eq(outbox.deliveryGeneration, session.generation),
+            or(isNull(outbox.lockedUntil), lt(outbox.lockedUntil, Date.now())),
+            or(
+              inArray(outbox.status, ["pending", "dead"]),
+              and(eq(outbox.status, "dropped"), eq(outbox.error, ACCESS_REVOKED)),
+            ),
+          ),
+        ),
+    );
   yield* q.exec(
     q.orm
       .update(outbox)
-      .set({ status: "dropped", error: "Linear installation access was revoked." })
+      .set({ status: "dropped", error: ACCESS_REVOKED })
       .where(
         and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
+          deliveries,
           inArray(outbox.status, ["pending", "dead"]),
+          resumeIntake
+            ? and(eq(outbox.op, "activity"), eq(outbox.deliveryKind, "progress"))
+            : undefined,
         ),
       ),
   );
@@ -466,58 +506,21 @@ export function* getLinearTeamAccessSteps(
   return team === undefined ? "unknown" : team.allowed === 0 ? "removed" : "allowed";
 }
 
-type LinearAppIdentity = { oauthClientId: string | null; appUserId: string | null };
+type LinearAppIdentity = { oauthClientId: string | null; organizationId: string | null };
 
 export function* isLinearAppRevokedSteps(q: Q, input: LinearAppIdentity): Steps<boolean> {
-  const { linearAppRevocation, linearSession } = q.t;
-  const client =
-    input.oauthClientId === null ? undefined : eq(linearSession.oauthClientId, input.oauthClientId);
-  const scopes =
-    input.appUserId === null
-      ? []
-      : yield* q.all(
-          q.orm
-            .selectDistinct({
-              organizationId: sql<string>`${linearSession.organizationId}`,
-              oauthClientId: sql<string>`${linearSession.oauthClientId}`,
-            })
-            .from(linearSession)
-            .where(
-              and(
-                eq(linearSession.appUserId, input.appUserId),
-                isNotNull(linearSession.organizationId),
-                isNotNull(linearSession.oauthClientId),
-                client,
-              ),
-            ),
-        );
-  if (scopes.length > 0) {
-    for (const scope of scopes)
-      if (yield* unrestoredSteps(q, scope.organizationId, scope.oauthClientId)) return true;
-    return false;
-  }
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(linearAppRevocation)
-      .where(
-        and(
-          input.oauthClientId === null
-            ? undefined
-            : eq(linearAppRevocation.oauthClientId, input.oauthClientId),
-          isNull(linearAppRevocation.restoredAfter),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
+  return yield* unrestoredSteps(q, input.organizationId, input.oauthClientId);
 }
 
 export async function isLinearAppRevoked(store: Db, input: LinearAppIdentity): Promise<boolean> {
   return store.run((q) => isLinearAppRevokedSteps(q, input));
 }
 
-function* unrestoredSteps(q: Q, organizationId: string, oauthClientId: string): Steps<boolean> {
+function* unrestoredSteps(
+  q: Q,
+  organizationId: string | null,
+  oauthClientId: string | null,
+): Steps<boolean> {
   const { linearAppRevocation } = q.t;
   const row = yield* q.one(
     q.orm
@@ -525,11 +528,14 @@ function* unrestoredSteps(q: Q, organizationId: string, oauthClientId: string): 
       .from(linearAppRevocation)
       .where(
         and(
-          eq(linearAppRevocation.organizationId, organizationId),
-          eq(linearAppRevocation.oauthClientId, oauthClientId),
+          organizationId === null
+            ? undefined
+            : eq(linearAppRevocation.organizationId, organizationId),
+          oauthClientId === null ? undefined : eq(linearAppRevocation.oauthClientId, oauthClientId),
           isNull(linearAppRevocation.restoredAfter),
         ),
-      ),
+      )
+      .limit(1),
   );
   return row !== undefined;
 }
@@ -627,7 +633,7 @@ export function* restoreLinearInstallationSteps(
         eq(linearSession.oauthClientId, input.oauthClientId),
       ),
     ))
-      yield* dropLinearSessionDeliveriesSteps(q, sessionId);
+      yield* dropLinearSessionDeliveriesSteps(q, sessionId, true);
   return restored;
 }
 

@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { getRunSteps, getWorkItemSteps } from "../../../db";
-import { fullAgentTranscript } from "../live/transcript";
+import { fullAgentTranscript, readLocalAgentTranscript } from "../live/transcript";
 import { dashboardOrigin } from "./request-origin";
 import type { StatusServerOptions } from "./handler";
 
@@ -38,9 +38,19 @@ export async function handleAgentTranscriptRequest(
     ? { ...headers, "Content-Type": "application/json; charset=utf-8" }
     : headers;
   if (request.method === "HEAD") return new Response(null, { headers: bodyHeaders });
+  const home = options.closeoutHome ?? options.env?.PAWS_HOME;
+  const classify = readLocalAgentTranscript(home, `${runId}-classify`);
+  let bytes: Buffer | undefined = readLocalAgentTranscript(home, runId);
+  if (bytes === undefined) {
+    try {
+      bytes = await options.readAgentTranscript?.(runId);
+    } catch (error) {
+      journalCaught(error, "transcript.readAccepted", run.itemId);
+      return new Response(asJson ? "[]" : "", { headers: bodyHeaders });
+    }
+  }
   const entries = fullAgentTranscript(
-    options.closeoutHome ?? options.env?.PAWS_HOME,
-    runId,
+    [classify, bytes],
     new Date(run.createdAt).toISOString(),
     options.env ?? process.env,
   );

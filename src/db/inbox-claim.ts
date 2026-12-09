@@ -214,25 +214,6 @@ export async function releaseInboxClaim(
   return store.run((q) => releaseInboxClaimSteps(q, dedupeKey, owner));
 }
 
-export function* incrementSyncCounterSteps(q: Q, name: string) {
-  const { syncCursor } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .insert(syncCursor)
-      .values({ name, cursorMs: 1 })
-      .onConflictDoUpdate({
-        target: syncCursor.name,
-        set: { cursorMs: sql`${syncCursor.cursorMs} + 1` },
-      })
-      .returning({ count: syncCursor.cursorMs }),
-  );
-  return row!.count;
-}
-
-export async function incrementSyncCounter(store: Db, name: string): Promise<number> {
-  return store.run((q) => incrementSyncCounterSteps(q, name));
-}
-
 export function* clearSyncCursorSteps(q: Q, name: string, through?: number) {
   const cursor = q.t.syncCursor;
   const cutoff = through === undefined ? undefined : lte(cursor.cursorMs, through);

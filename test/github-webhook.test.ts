@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkGitHubSignature, handleGitHubWebhook } from "../src/github";
 import { startPaws } from "../src/index";
+import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
 import { githubDeliveryRows } from "./pglite-fixtures";
 
@@ -20,6 +21,29 @@ function request(payload: string, change: Record<string, string> = {}): Request 
     },
   });
 }
+
+test("a failed GitHub secret refresh is journaled and rejects the delivery", async () => {
+  const journal: string[] = [];
+  const restore = setJournalSink((line) => journal.push(line));
+  let refreshes = 0;
+  try {
+    const response = await handleGitHubWebhook(
+      request("{}"),
+      "stale-secret",
+      undefined,
+      async () => {
+        refreshes += 1;
+        throw new Error("fixture secret refresh failed");
+      },
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ ok: false, reason: "invalid_signature" });
+    expect(refreshes).toBe(1);
+    expect(journal).toEqual([expect.stringContaining("fixture secret refresh failed")]);
+  } finally {
+    restore();
+  }
+});
 
 test("GitHub signature verification matches its published HMAC test vector", () => {
   expect(

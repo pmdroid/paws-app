@@ -1,5 +1,28 @@
 import { expect, test } from "bun:test";
+import { DrizzleQueryError } from "drizzle-orm";
+import { errorSummary } from "../core";
 import { journalCaught, journalItemId, journalRejection, setJournalSink } from "./index";
+
+test("caught query errors put the cause first and omit SQL parameters", () => {
+  const cause = Object.assign(new Error("Failed to connect"), {
+    name: "PostgresError",
+    code: "ERR_POSTGRES_CONNECTION_REFUSED",
+  });
+  const query = 'select "work_item"."id", "work_item"."delegation_id" from "work_item"';
+  const error = new DrizzleQueryError(query, ["ciphertext-from-test"], cause);
+  const summary = `PostgresError: Failed to connect [code=ERR_POSTGRES_CONNECTION_REFUSED] (query: ${query.slice(0, 60)}…)`;
+  expect(errorSummary(error)).toBe(summary);
+  const lines: string[] = [];
+  journalCaught(error, "load-item", null, undefined, (line) => lines.push(line));
+  expect(lines).toEqual([`catch item=none operation=load-item error=${summary}`]);
+});
+
+test("plain errors and legacy stored query errors keep safe message text", () => {
+  expect(errorSummary(new Error("boom"))).toBe("boom");
+  expect(errorSummary("Failed query: select $1\nparams: ciphertext-from-test")).toBe(
+    "Failed query: select $1",
+  );
+});
 
 test("recovered failures write one journal line with operation, item and message", () => {
   const lines: string[] = [];

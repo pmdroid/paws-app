@@ -330,6 +330,17 @@ export const RunnerCommandSchema = z
       ...closeoutFields,
       closeoutRulesFirst: z.literal(true),
       rulecheckMode: z.enum(["shadow", "enforce"]),
+      testRetries: z
+        .array(
+          z.strictObject({
+            id: z.string().min(1).max(200),
+            key: z.string().regex(/^[a-f0-9]{64}$/),
+            attempt: z.number().int().positive(),
+            files: z.array(z.string().min(1).max(1_000)).min(1).max(200),
+          }),
+        )
+        .max(20)
+        .optional(),
     }),
     z.strictObject({
       ...common,

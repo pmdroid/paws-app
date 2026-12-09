@@ -25,7 +25,7 @@ export function outsidePushDelivery(event: string, body: unknown): OutsidePushDe
   const owner = record(repository.owner).login;
   const repo = repository.name;
   const head = record(record(payload.pull_request).head);
-  const headRepository = record(head.repo).full_name;
+  const headRepository = record(head.repo);
   const sender = record(payload.sender);
   if (
     typeof owner !== "string" ||
@@ -33,8 +33,8 @@ export function outsidePushDelivery(event: string, body: unknown): OutsidePushDe
     typeof head.ref !== "string" ||
     typeof head.sha !== "string" ||
     typeof sender.login !== "string" ||
-    (typeof headRepository === "string" &&
-      headRepository.toLowerCase() !== `${owner}/${repo}`.toLowerCase())
+    typeof headRepository.id !== "number" ||
+    headRepository.id !== repository.id
   )
     return null;
   return {

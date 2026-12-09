@@ -119,7 +119,6 @@ export {
   POLL_INTERVAL_LOW_BUDGET_MS,
   POLL_INTERVAL_WEBHOOK_MS,
   WAKE_GAP_MS,
-  WEBHOOK_FAILURES_FAILING,
   createTimerSleeper,
   linearBudgetIsLow,
   persistStopCommand,
@@ -179,7 +178,6 @@ export {
   handleLinearWebhook,
   lastVerifiedWebhookMs,
   parseAgentEvent,
-  webhookVerificationFailures,
 } from "./webhook";
 export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
 export { createSessionStarter } from "./start-session";

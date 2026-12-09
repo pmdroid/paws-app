@@ -11,7 +11,6 @@ import {
   POLL_INTERVAL_LOW_BUDGET_MS,
   POLL_INTERVAL_WEBHOOK_MS,
   WAKE_GAP_MS,
-  WEBHOOK_FAILURES_FAILING,
   createInboxStore,
   handleLinearWebhook,
   lastVerifiedWebhookMs,
@@ -482,10 +481,7 @@ describe("linear intake poll", () => {
     expect(3_600_000 / POLL_INTERVAL_WEBHOOK_MS).toBeLessThanOrEqual(10);
     const quiet = { now: NOW, lastWebhookMs: NOW - 24 * 3_600_000 };
     expect(pollIntervalMs(quiet)).toBe(POLL_INTERVAL_WEBHOOK_MS);
-    expect(pollIntervalMs({ ...quiet, webhookFailures: WEBHOOK_FAILURES_FAILING - 1 })).toBe(
-      POLL_INTERVAL_WEBHOOK_MS,
-    );
-    expect(pollIntervalMs({ ...quiet, webhookFailures: WEBHOOK_FAILURES_FAILING })).toBe(
+    expect(pollIntervalMs({ ...quiet, lastSessionWebhookMs: NOW - 1, missedDeliveryMs: NOW })).toBe(
       POLL_INTERVAL_FAILING_MS,
     );
     expect(pollIntervalMs({ ...quiet, missedDeliveryMs: NOW })).toBe(POLL_INTERVAL_FAILING_MS);

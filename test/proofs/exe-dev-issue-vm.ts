@@ -24,6 +24,7 @@ import {
   createFakeExeDev,
   createFakeInstaBox,
 } from "../../src/provisioning";
+import { setJournalSink } from "../../src/journal";
 import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
@@ -42,7 +43,7 @@ export default {
     "src/provisioning/bootstrap.ts",
   ],
   summary:
-    "An exe.dev issue VM sleeps after merge, wakes for another issue, and expires when idle.",
+    "An exe.dev issue VM sleeps after merge, wakes for another issue, expires when idle, and falls back when a release image is unavailable.",
   clock,
   agent: () => [],
   async run(proof) {
@@ -55,7 +56,9 @@ export default {
     const home = process.env.PAWS_HOME!;
     writeSecretFile(exeDevTokenPath(home), "fake-token");
     const exeDev = createFakeExeDev();
+    const runnerVersion = "1.2.3";
     const bootstrap = createFakeBootstrap({
+      runnerVersion,
       async enroll(name) {
         const runnerId = await pair(name, 1, [REPOSITORY]);
         await db.run((q) => noteRunnerSeenSteps(q, runnerId, now));
@@ -126,12 +129,25 @@ export default {
     await place();
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
-    exeDev.scriptExec(name, /install -y -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },
       { stdout: "exited 0\n" },
     ]);
     await sweep();
+    const packageCommand = exeDev.calls
+      .filter((call) => call.operation === "execVm")
+      .find((call) => call.command.includes("apt-get install"))?.command;
+    proof.expect(
+      "the VM attempts noninteractive dpkg repair before apt installs repository packages",
+      packageCommand?.includes(
+        "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && " +
+          "sudo apt-get update && " +
+          "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+          "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- binutils",
+      ) === true,
+      packageCommand,
+    );
     const provisioned = ["requested", "creating", "packages", "installing", "connecting", "ready"];
     proof.expect(
       "exe.dev reports each provisioning phase",
@@ -193,11 +209,35 @@ export default {
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
+    await seedSettings(db, "[issue_vm]\nper_member = 5\nexe_dev_image = true\n");
     await queue("third");
     await place(40, []);
     const third = await vm("third");
     const thirdName = third && issueVmName(third.id, "exe-dev");
-    await sweep();
+    const journalLines: string[] = [];
+    const restore = setJournalSink((line) => journalLines.push(line));
+    try {
+      exeDev.fail("createVm", "missing");
+      await sweep();
+    } finally {
+      restore();
+    }
+    const attempts = exeDev.calls.flatMap((call) =>
+      call.operation === "createVm" && call.vm === thirdName ? [call.command] : [],
+    );
+    proof.expect(
+      "an unavailable runner image triggers one plain create and records the fallback and startup",
+      attempts.length === 2 &&
+        attempts[0]?.includes(`--image=ghcr.io/pmdroid/paws-runner-vm:${runnerVersion}`) === true &&
+        attempts[1]?.includes("--image=") === false &&
+        journalLines.some((line) =>
+          line.includes(
+            `issue_vm_image_fallback vm=${thirdName} version=${runnerVersion} reason=missing`,
+          ),
+        ) &&
+        journalLines.some((line) => line.includes(`issue_vm_created vm=${thirdName} image=no ms=`)),
+      attempts,
+    );
     const larger = await vm("third");
     const createLarger = exeDev.calls.findLast((call) => call.operation === "createVm");
     proof.expect(
