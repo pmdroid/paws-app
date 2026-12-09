@@ -52,13 +52,21 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     let upgradingTo: string | null = null;
     let diskFull: string | undefined;
-    const reason = yield* reasonSteps();
+    const checkedPause =
+      status === "paused" &&
+      input.checkPaused &&
+      runner.isolation === "none" &&
+      runner.ownerId === input.ownerUserId;
+    const checkedReason = yield* reasonSteps();
+    const readyWhenResumed = checkedPause && checkedReason === "own";
+    const reason = readyWhenResumed ? "paused" : checkedReason;
     runners.push({
       ...runner,
       eligible: reason === "own" || reason === "issue-vm",
       reason,
       ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
+      ...(readyWhenResumed ? { readyWhenResumed: true } : {}),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
@@ -70,7 +78,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (!isWorkspaceAdmin(member.role) && !member.teamIds.includes(input.teamId))
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
-      if (status !== "active") return "paused";
+      if (status !== "active" && !checkedPause) return "paused";
       upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
       if (upgradingTo !== null) return "upgrading";
       if (input.purpose !== "prepare") {
@@ -81,7 +89,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
-        if (input.agent !== undefined) {
+        if (input.agent !== undefined && !checkedPause) {
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;

@@ -45,6 +45,7 @@ export type EligibleRunnersInput = {
   now?: number;
   /** Include revoked runners in rejection diagnostics. They remain ineligible. */
   includeRevoked?: boolean;
+  checkPaused?: boolean;
 };
 export type EligibleRunner = {
   id: string;
@@ -60,6 +61,7 @@ export type EligibleRunner = {
   reason: EligibleRunnerReason;
   upgradingTo?: string;
   diskFull?: string;
+  readyWhenResumed?: true;
 };
 export type RepositoryRefusal = {
   runnerId: string;

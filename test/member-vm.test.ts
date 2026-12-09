@@ -11,6 +11,7 @@ import {
   JobLoop,
   listJobs,
   putWorkspaceUser,
+  recordMemberVmEnrollmentSteps,
   syncWorkspaceMember,
   vmProviderCheckSteps,
   type Db,
@@ -203,6 +204,7 @@ describe("member VM", () => {
     expect(runner.ownerUserId).toBe(f.member.userId);
     expect(runner.workspaceId).toBe(f.workspace.id);
     expect(runner.name).toBe("ada-lovelace-paws");
+    expect(runner.status).toBe("active");
     expect(f.bootstrap.calls.map((call) => call.step)).toEqual([
       "startInstall",
       "installStatus",
@@ -227,6 +229,24 @@ describe("member VM", () => {
     expect((await retryMemberVm(f.db, { ...f.member, id: ready.id })).step).toBe("ready");
     expect(await openJobs(f.db)).toHaveLength(0);
   });
+
+  test.each(["failed", "deleted", "other owner"])(
+    "enrollment stays paused when the member VM link is %s",
+    async (state) => {
+      const f = await fixture();
+      const vm = await startMemberVm(f.db, { ...f.member, now: f.clock.now() });
+      const owner = state === "other owner" ? f.admin : f.member;
+      const { token } = await f.control.createEnrollment(owner, { name: vm.vmName });
+      if (state === "failed")
+        await seed(f.db, (q) => q.orm.update(q.t.memberVm).set({ failure: "Setup failed" }));
+      const memberVmId = state === "deleted" ? "deleted-vm" : vm.id;
+      const link = { tokenHash: workspaceTokenHash(token), memberVmId, now: f.clock.now() };
+      await f.db.run((q) => recordMemberVmEnrollmentSteps(q, link));
+      await f.bootstrap.stageToken(vm.vmName, token);
+      const { runnerId } = await f.bootstrap.enroll(vm.vmName);
+      expect((await getRunner(f.db, runnerId))?.status).toBe("paused");
+    },
+  );
 
   test("a restart mid-step resumes the recorded step without a second VM", async () => {
     const f = await fixture();

@@ -28,6 +28,7 @@ export type ItemWait = {
       kind: "runner";
       position: number;
       noRunner?: string;
+      reminderKey?: string;
       restart: Exclude<RestartReason, "follow_up" | "answer"> | null;
     }
   | { kind: "paused"; by: string | null }
@@ -155,6 +156,7 @@ function bothChange(files: readonly string[]): string {
 }
 
 export function waitingLine(wait: ItemWait): string | null {
+  if (wait.kind === "runner" && wait.reminderKey) return null;
   if (wait.kind === "overlap") return `Still ${overlapLine(wait.blocker, wait.files, wait.start)}.`;
   if (wait.kind === "blocked")
     return `${

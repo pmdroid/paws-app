@@ -106,7 +106,7 @@ test("values outside the ranges are refused", async () => {
   const { db, options } = await instance();
   for (const [body, message] of [
     [{ perMember: 51 }, "issue_vm.per_member must be a whole number from 0 to 50"],
-    [{ workspaceMax: 0 }, "issue_vm.workspace_max must be a whole number from 1 to 500"],
+    [{ workspaceMax: -1 }, "issue_vm.workspace_max must be a whole number from 0 to 500"],
     [{ deleteAfterHours: 0 }, "issue_vm.delete_after_hours must be a whole number from 1 to 1440"],
     [
       { deleteAfterHours: 1441 },
