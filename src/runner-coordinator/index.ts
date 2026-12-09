@@ -163,6 +163,7 @@ export async function openRunnerCoordinator(options: {
     privateKey: signing.privateKey,
     eventKey: options.eventKey,
     readRepositoryVm: options.readRepositoryVm,
+    onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });

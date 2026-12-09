@@ -177,6 +177,7 @@ export function createRunnerWork(options: {
   eventKey: Buffer;
   secretsDir?: string;
   readRepositoryVm?: ReadRepositoryVm;
+  onFirstHeartbeat?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
   const { store } = options;
@@ -1028,8 +1029,8 @@ export function createRunnerWork(options: {
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
         const at = now();
-        const reconnected =
-          ((yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? 0) <= at - 60_000;
+        const lastSeenAt = (yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? null;
+        const reconnected = (lastSeenAt ?? 0) <= at - 60_000;
         const capacityRecorded = yield* recordRunnerCapacityWakingSteps(
           q,
           runnerId,
@@ -1145,11 +1146,16 @@ export function createRunnerWork(options: {
           ...(skills === undefined ? {} : { skills }),
           ...(targets === undefined ? {} : { agents: targets }),
           packageRepositories,
+          firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
       if (woke) emitJobReady(store);
-      const { packageRepositories, ...heartbeat } = reply;
+      const { packageRepositories, firstHeartbeat, ...heartbeat } = reply;
+      if (firstHeartbeat && accounts)
+        await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
+          journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
+        });
       if (packageRepositories === undefined) return heartbeat;
       const readVm = options.readRepositoryVm;
       if (!readVm || packageRepositories.length === 0) return { ...heartbeat, packages: [] };

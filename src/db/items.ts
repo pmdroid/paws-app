@@ -59,6 +59,7 @@ import {
   type WorkItemEventKind,
   type WorkItemState,
   type WorkBrief,
+  type RunnerCapacityWait,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
@@ -1729,6 +1730,7 @@ export type RunnerCapacityWaitState = {
   online?: readonly string[];
   accountLimits?: readonly RunnerAccountLimit[];
   holdMs?: number;
+  modelProbe?: RunnerCapacityWait["modelProbe"];
 };
 
 export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | null {
@@ -1739,6 +1741,9 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
     Array.isArray(wait.runnerIds)
     ? {
         since: wait.since,
+        ...(typeof wait.modelProbe?.agent === "string" && Array.isArray(wait.modelProbe.runnerIds)
+          ? { modelProbe: wait.modelProbe }
+          : {}),
         attempt: wait.attempt,
         runnerIds: wait.runnerIds,
         ...(Array.isArray(wait.accountLimits) ? { accountLimits: wait.accountLimits } : {}),

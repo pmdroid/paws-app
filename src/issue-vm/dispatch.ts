@@ -64,6 +64,7 @@ const LIVE = ["creating", "awake", "asleep", "unknown"];
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
 type IssueVmDispatchInput = {
+  probeAgent?: string;
   workspaceId: string;
   itemId: string;
   memberUserId: string;
@@ -281,7 +282,11 @@ export function* issueVmPlacementSteps(
     return admission.ok ? { prepare: true } : { wait: refusalLine(admission) };
   }
   const request = { workspaceId, itemId, memberUserId, provider, now };
-  const readiness = yield* requestIssueVmAwakeSteps(q, { ...request, hostRunnerId, spec });
+  const readiness = yield* requestIssueVmAwakeSteps(q, {
+    ...request,
+    hostRunnerId,
+    spec: input.probeAgent ? { ...spec, probeAgent: input.probeAgent } : spec,
+  });
   if (!readiness.ok)
     return {
       wait:

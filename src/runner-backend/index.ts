@@ -452,12 +452,10 @@ export function createRemoteAgentRunner(options: {
       placement.session !== undefined &&
       offered.length === 1 &&
       offered[0] === placement.session.runnerId;
-    const modelWait = Boolean(
-      busy.length === 0 &&
-      agent &&
-      model &&
-      rejected.some((refusal) => refusal.code === "model_not_offered"),
-    );
+    const modelProbeRunners = rejected
+      .filter(({ code }) => code === "model_not_offered")
+      .map(({ runnerId }) => runnerId);
+    const modelWait = Boolean(busy.length === 0 && agent && model && modelProbeRunners.length);
     if (
       (resetsAt === null || heldForSession || busy.length > 0) &&
       (busy.length > 0 ||
@@ -473,6 +471,7 @@ export function createRemoteAgentRunner(options: {
         placementReasons,
         modelWait,
         accountLimits(rejected),
+        agent && modelProbeRunners.length ? { agent, runnerIds: modelProbeRunners } : undefined,
       );
     const readyRunners = options.placement
       ? async () => {

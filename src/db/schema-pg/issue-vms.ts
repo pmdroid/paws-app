@@ -21,6 +21,7 @@ export type IssueVmSpec = {
   memoryGb: number;
   diskGb: number | null;
   packages: string[];
+  probeAgent?: string;
 };
 
 export const issueVm = pgTable(
