@@ -837,12 +837,13 @@ describe("merge poll backstop", () => {
     expect(reads).toEqual([0, 15, 30, 45].map((m) => m * 60_000));
   });
 
-  test("a completed check_suite for the waiting head wakes the CI wait at once", async () => {
+  test("a completed check_run for the waiting head wakes the CI wait at once", async () => {
     const { db, clock, id, loop, reads, tickFor } = await ciWait();
     await loop.tick();
     clock.advance(4 * 60_000);
-    const payload = JSON.stringify({ action: "completed", check_suite: { head_sha: "h" } });
-    const delivery = { deliveryId: "c", event: "check_suite", payload };
+    const check_run = { head_sha: "h", conclusion: "failure" };
+    const payload = JSON.stringify({ action: "completed", check_run });
+    const delivery = { deliveryId: "c", event: "check_run", payload };
     expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
     await tickFor(41 * 60_000);

@@ -57,6 +57,7 @@ export async function parkMerge(
   if (wait.debounceUntil !== undefined)
     return park(store, job, wait.debounceUntil, payload, now, true);
   payload.ciWaitReread = wait.reread;
+  if (wait.reread || wait.githubQueue?.queued) delete payload.ciWaitReadHead;
   delete payload.mergeFailure;
   delete payload.ciWaitChecks;
   if (wait.reason)
