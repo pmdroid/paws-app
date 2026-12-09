@@ -1061,8 +1061,11 @@ function runScript(pinned: Pinned): string {
  * config over the installed one when an earlier attempt installed it.
  */
 function stageCommand(pinned: Pinned): string {
-  const write = (format: string, content: string, mode: string, name: string) =>
-    `printf '${format}' ${shellQuote(content)} | sudo install -o root -g root -m ${mode} /dev/stdin ${BOOTSTRAP_STAGE_DIR}/${name}`;
+  const write = (format: string, content: string, mode: string, name: string) => {
+    const file = `${BOOTSTRAP_STAGE_DIR}/${name}`;
+    const script = `umask 077; rm -f ${file}.part && cat > ${file}.part && chmod ${mode} ${file}.part && mv -f ${file}.part ${file}`;
+    return `printf '${format}' ${shellQuote(content)} | sudo bash -c ${shellQuote(script)}`;
+  };
   return [
     `sudo install -d -o root -g root -m 0700 ${BOOTSTRAP_STAGE_DIR}`,
     write("%s", pinned.installer, "0700", "install.sh"),
