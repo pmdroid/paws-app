@@ -88,6 +88,7 @@ import {
   getTaskModeSteps,
   listWorkItemRepositoriesSteps,
   listConfirmedRemoteMergesSteps,
+  mergeCallInFlightSteps,
   getWorkItemSteps,
   latestCandidateRiskSteps,
   LINEAR_WEBHOOK_FIX,
@@ -162,6 +163,8 @@ import {
   type OverviewResponse,
   type RunState,
   type StatusActivity,
+  CI_CHECK_STATES,
+  type StatusCiWait,
   type StatusCiRound,
   type StatusCheck,
   type StatusCloseoutAttempt,
@@ -476,7 +479,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
         now: now.getTime(),
         repo: options.project?.repo,
       })
-    : { mergeQueue: [], mergeHistory: [] };
+    : { mergeQueue: [], mergeHistory: [], mergeStatuses: new Map<string, MergeStatus>() };
   const listed = new Set(issues.map((issue) => issue.id));
   const entries = merge.mergeQueue.filter((entry) => listed.has(entry.itemId));
   const history = (merge.mergeHistory ?? []).filter((entry) => listed.has(entry.itemId));
@@ -487,7 +490,12 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
     project: projectOf(visible, options.project),
     entries,
     history,
-    issues: issues.filter((issue) => shown.has(issue.id)),
+    issues: issues
+      .map((issue, index) => ({
+        ...issue,
+        mergePhase: merge.mergeStatuses.get(records[index]!.id)?.mergePhase,
+      }))
+      .filter((issue) => shown.has(issue.id)),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
   };
 }
@@ -1270,8 +1278,8 @@ async function readIssueScope(
         for (const id of ids) found.push(...(yield* listCloseoutRoundsSteps(q, id)));
         return found;
       });
-  const merge: Pick<IssueScope, "mergeQueue" | "mergeHistory"> = issuesOnly
-    ? { mergeQueue: [] }
+  const merge = issuesOnly
+    ? { mergeQueue: [], mergeHistory: undefined, mergeStatuses: new Map<string, MergeStatus>() }
     : await mergeQueueFor(store, {
         records: visible,
         listed: records,
@@ -1282,6 +1290,10 @@ async function readIssueScope(
         now: now.getTime(),
         repo: options.project?.repo,
       });
+  records.forEach((record, index) => {
+    const status = merge.mergeStatuses.get(record.id);
+    if (status) items[index]!.mergePhase = status.mergePhase;
+  });
   const ciRuns = issuesOnly ? [] : await store.run((q) => listItemCiRunsSteps(q, ids));
   const ciUrl = (itemId: string, kind: "candidate" | "pull_request", head: string | null) =>
     ciRuns.find(
@@ -2780,10 +2792,7 @@ type MergeQueueInput = {
  * merged or went back to the agent in the last 24 hours. A task waiting for a review is listed
  * without a place: it holds none until it is approved.
  */
-async function mergeQueueFor(
-  store: Db,
-  input: MergeQueueInput,
-): Promise<Pick<IssueScope, "mergeQueue" | "mergeHistory">> {
+async function mergeQueueFor(store: Db, input: MergeQueueInput) {
   const { records, jobs, generatedAt } = input;
   const items = new Map(input.items.map((item) => [item.id, item]));
   const places = new Map(input.queues.map((entry) => [entry.itemId, entry]));
@@ -2796,9 +2805,15 @@ async function mergeQueueFor(
           bound: yield* listWorkItemRepositoriesSteps(q, ids),
           kept: yield* listTaskMergeSettingsSteps(q, ids),
           merges: yield* listConfirmedRemoteMergesSteps(q, ids),
+          mergeStatuses: yield* mergeStatusesSteps(q, input.listed ?? records, jobs),
         };
       })
-    : { bound: new Map(), kept: new Map(), merges: new Map() };
+    : {
+        bound: new Map(),
+        kept: new Map(),
+        merges: new Map(),
+        mergeStatuses: new Map<string, MergeStatus>(),
+      };
   const settingsOf = (itemId: string) => mergeSettings(reads.kept.get(itemId));
   const repositoryOf = (record: WorkItemRecord): string | null => {
     const bound = reads.bound.get(record.id);
@@ -2843,7 +2858,9 @@ async function mergeQueueFor(
           : reason === "closeout"
             ? "Re-checking, keeps its place."
             : (wait?.message ?? null));
+    const ciWait = reads.mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
+      ...(ciWait ? { ciWait } : {}),
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
@@ -2902,7 +2919,7 @@ async function mergeQueueFor(
     });
   }
   history.sort((left, right) => right.at.localeCompare(left.at));
-  return { mergeQueue: waiting, mergeHistory: history };
+  return { mergeQueue: waiting, mergeHistory: history, mergeStatuses: reads.mergeStatuses };
 }
 
 /** By name, with entries whose repository is not known last. */
@@ -3035,6 +3052,80 @@ function enqueuedAt(itemId: string, jobs: readonly Job[], generatedAt: string): 
   return oldest === undefined ? generatedAt : iso(oldest.createdAt, generatedAt);
 }
 
+type MergeStatus = Pick<StatusItem, "mergePhase"> & Pick<StatusMergeEntry, "ciWait">;
+
+export function* mergeStatusesSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+  jobs: readonly Job[],
+) {
+  const statuses = new Map<string, MergeStatus>();
+  for (const record of records) {
+    if (record.state !== "merge_queue") continue;
+    const job = mergeJob(record.id, jobs);
+    const merging =
+      mergeSteps(job).every((step) => step.state === "done") ||
+      (yield* mergeCallInFlightSteps(q, record.id));
+    statuses.set(
+      record.id,
+      merging
+        ? { mergePhase: "merging" }
+        : mergeWait(job)?.reason === "ci"
+          ? { mergePhase: "ci", ciWait: ciWaitFor(job?.payload) }
+          : { mergePhase: "queued" },
+    );
+  }
+  return statuses;
+}
+
+function ciWaitFor(input: unknown): StatusCiWait {
+  const payload = isRecord(input) ? input : {};
+  const wait = isRecord(payload.mergeWait) ? payload.mergeWait : {};
+  const checks = waitingChecks(payload.ciWaitChecks);
+  const required = checks.filter((check) => check.required);
+  const counted = required.length ? required : checks;
+  const start = payload.ciWaitStartedAt ?? wait.at;
+  return {
+    head: blank(readString(payload, "ciWaitHead")),
+    startedAt: typeof start === "number" ? iso(start, "") || null : null,
+    checks,
+    passed: counted.filter((check) => check.state === "passed").length,
+    total: counted.length,
+  };
+}
+
+function waitingChecks(input: unknown): StatusCiWait["checks"] {
+  if (!Array.isArray(input)) return [];
+  const checks: StatusCiWait["checks"] = [];
+  for (const check of input as unknown[]) {
+    if (!isRecord(check)) return [];
+    const { name, state, required, url, startedAt, completedAt } = check;
+    const mappedState =
+      state === "queued" ? "running" : CI_CHECK_STATES.find((value) => value === state);
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      mappedState === undefined ||
+      typeof required !== "boolean" ||
+      (url !== null && typeof url !== "string") ||
+      (startedAt !== null && typeof startedAt !== "string") ||
+      (completedAt !== null && typeof completedAt !== "string")
+    )
+      return [];
+    checks.push({
+      name,
+      state: mappedState,
+      required,
+      url,
+      startedAt: state === "queued" ? null : startedAt,
+      completedAt,
+      logTail: null,
+      logSource: null,
+    });
+  }
+  return checks;
+}
+
 function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
   if (job === undefined || job.status === "pending" || job.status === "cancelled") {
     return MERGE_STEPS.map((name) => ({ name, state: "wait" as const, detail: null }));
@@ -3053,11 +3144,7 @@ function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
       { name: MERGE_STEPS[2], state: "wait", detail: null },
     ];
   }
-  return [
-    { name: MERGE_STEPS[0], state: "done", detail: null },
-    { name: MERGE_STEPS[1], state: "done", detail: null },
-    { name: MERGE_STEPS[2], state: "run", detail: null },
-  ];
+  return MERGE_STEPS.map((name) => ({ name, state: "done", detail: null }));
 }
 
 function indexActivityRows(rows: readonly OutboxRow[]) {
