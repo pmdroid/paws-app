@@ -77,6 +77,9 @@ export {
 
 export {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  RunnerTestPermitEventSchema,
+  RunnerTestPermitAnswerSchema,
+  testLaneWaitReason,
   RECALL_LIMITS,
   REMEMBER_LIMITS,
   RunnerEventSchema,

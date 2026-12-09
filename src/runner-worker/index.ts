@@ -10,6 +10,8 @@ import {
 import {
   redactAgentText,
   RunnerResultSchema,
+  RunnerTestPermitAnswerSchema,
+  testLaneWaitReason,
   redactGitHubTokens,
   redactedJson,
   runnerCommandAccount,
@@ -50,6 +52,7 @@ import {
   rmdirSync,
   unlinkSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { executeRetroCommand, type RetroTranscriptRead, type RetroWorkerResult } from "./retro";
@@ -461,6 +464,77 @@ const REMOTE_POLICY_REUSE_MS = 5 * 60_000;
 
 export type RemoteCloseoutPolicy = (() => Promise<PolicyFilesLoad>) & { invalidate(): void };
 
+export function remoteTestPermit(
+  emit: (event: RunnerWorkerEvent) => void,
+  answer: NonNullable<RunnerWorkerOptions["answer"]>,
+  beginWait: ReturnType<typeof agentWaitTracker>["begin"],
+  recordCloseout: (event: CloseoutSessionEvent, testPermit?: boolean) => void,
+  retry: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) =>
+    delay(ms, undefined, { signal }),
+): NonNullable<RunAgentOptions["withTestPermit"]> {
+  let tail = Promise.resolve();
+  return (check, resources, signal, run) => {
+    const next = tail.then(async () => {
+      signal.throwIfAborted();
+      let finished = false;
+      try {
+        const runner = hostname();
+        const endWait = beginWait({
+          kind: "test_permit",
+          title: testLaneWaitReason(runner).slice(0, 256),
+        });
+        try {
+          let shown: string | undefined;
+          for (;;) {
+            signal.throwIfAborted();
+            const requestId = randomUUID();
+            emit({ type: "test_permit", requestId, checkId: check.id, ...resources });
+            const permit = RunnerTestPermitAnswerSchema.parse(
+              JSON.parse((await answer(requestId, signal)).answer),
+            );
+            if (permit.granted) break;
+            const reason = testLaneWaitReason(runner, null, permit.holder);
+            if (shown !== reason) {
+              emit({ type: "progress", text: `${check.id}: ${reason}`, notice: true });
+              shown = reason;
+            }
+            await retry(permit.retryAfterMs, signal);
+          }
+        } finally {
+          endWait();
+        }
+        signal.throwIfAborted();
+        return await run((event) => {
+          const release = event.type === "finished";
+          recordCloseout(event, release);
+          finished ||= release;
+        });
+      } finally {
+        if (!finished)
+          recordCloseout(
+            {
+              ...check,
+              type: "finished",
+              state: "cancelled",
+              exitCode: null,
+              timedOut: false,
+              durationMs: 0,
+              stdout: "",
+              stderr: "",
+              truncated: false,
+            },
+            true,
+          );
+      }
+    });
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+}
+
 export function remoteCiRerun(
   emit: (event: { type: "ci_rerun"; requestId: string; reason: string }) => void,
   answer: (requestId: string, signal: AbortSignal) => Promise<{ answer: string }>,
@@ -675,6 +749,7 @@ export type RunnerWorkerEvent =
       hash?: string;
       includeRulecheckMode?: true;
     }
+  | { type: "test_permit"; requestId: string; checkId: string; cpus: number; memory_gb: number }
   | { type: "ci_rerun"; requestId: string; reason: string }
   | { type: "remember"; requestId: string; operations: readonly RunnerRememberOperation[] }
   | ({ type: "recall"; requestId: string } & RunnerRecallRequest)
@@ -1335,9 +1410,12 @@ export async function executeRunnerCommand(
     fsyncSync(eventJournal);
     journalSize += length;
   }
-  function recordCloseout(progress: CloseoutSessionEvent): void {
-    if (journalSize > 8_388_608) return;
-    const parsed = RunnerEventSchema.safeParse({ type: "closeout", progress });
+  function recordCloseout(progress: CloseoutSessionEvent, testPermit = false): void {
+    if (journalSize > 8_388_608 && !testPermit) return;
+    const parsed = RunnerEventSchema.safeParse({
+      type: "closeout",
+      progress: testPermit && progress.type === "finished" ? { ...progress, testPermit } : progress,
+    });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
     // Keep repeated live snapshots out of the bounded append-only journal.
@@ -1862,6 +1940,10 @@ export async function executeRunnerCommand(
     // person. A call is ask_team when the agent names it so; any other must finish first.
     const toolCalls = new Map<string, { askTeam: boolean }>();
     const waits = agentWaitTracker(emit);
+    const withTestPermit =
+      options.answer && command.type === "run"
+        ? remoteTestPermit(emit, options.answer, waits.begin, recordCloseout)
+        : undefined;
     let waitingForAnswer = 0;
     const safePoint = () =>
       [...toolCalls.values()].every((call) => call.askTeam && waitingForAnswer > 0);
@@ -2141,6 +2223,7 @@ export async function executeRunnerCommand(
               },
             }
           : undefined,
+      ...(withTestPermit ? { withTestPermit } : {}),
       closeoutProgress: command.type === "run" ? { record: recordCloseout } : undefined,
       pullRequest:
         command.type === "run"

@@ -228,7 +228,7 @@ export async function checkRunnerCompatibility(options: {
   root: string;
   unknownHostField?: string;
   refusedIssueVmField?: string;
-  withoutCloseoutOutput?: boolean;
+  pawsFirstPreDeploy?: boolean;
 }): Promise<CompatibilityReport> {
   const paws = await loadPaws(options.pawsTree);
   const runner = await loadRunner(options.runnerTree);
@@ -343,7 +343,7 @@ export async function checkRunnerCompatibility(options: {
     assert(bound, "The fixture account is not bound to the runner.");
     held = [{ bindingId: bound.bindingId, agent: "codex" }];
     const verifyRefresh =
-      typeof daemon.prepareCredentials === "function" && !options.withoutCloseoutOutput;
+      typeof daemon.prepareCredentials === "function" && !options.pawsFirstPreDeploy;
     const files = verifyRefresh
       ? oauthFiles(now / 1000 - 3600, now / 1000 - 1)
       : [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
@@ -400,7 +400,7 @@ export async function checkRunnerCompatibility(options: {
     const events = (eventSamples(eventSchema) as RunnerEvent[]).filter(
       (event) =>
         !(
-          options.withoutCloseoutOutput &&
+          options.pawsFirstPreDeploy &&
           event.type === "closeout" &&
           event.progress.type === "output"
         ),
@@ -416,6 +416,7 @@ export async function checkRunnerCompatibility(options: {
     );
     const eventRefusals: string[] = [];
     for (const [index, event] of events.entries()) {
+      if (options.pawsFirstPreDeploy && event.type === "test_permit") continue;
       const before = logged.length;
       const failure = await daemon
         .sendEvent(
@@ -508,8 +509,8 @@ async function main(args: string[]) {
   try {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
-      const withoutCloseoutOutput = values["paws-first"] && index === 0;
-      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${withoutCloseoutOutput ? " (pre-deploy, excluding Closeout output)" : ""}`;
+      const pawsFirstPreDeploy = values["paws-first"] && index === 0;
+      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output and test permits)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
       const failures = compatibilityFailures(
@@ -517,7 +518,7 @@ async function main(args: string[]) {
           pawsTree: await checkout(pair.paws, dir, "paws"),
           runnerTree: await checkout(pair.runner, dir, "runner"),
           root: dir,
-          withoutCloseoutOutput,
+          pawsFirstPreDeploy,
         }),
         revisions,
       );

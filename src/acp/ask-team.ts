@@ -231,6 +231,7 @@ interface HostToolBridgeOptions {
   startWork?: StartWorkHook;
   publishArtifact?: PublishArtifactHook;
   closeoutProgress?: CloseoutProgressHook;
+  withTestPermit?: RunAgentOptions["withTestPermit"];
   artifactLimits?: ArtifactLimits;
   context: { itemId: string; runId: string; role: AgentRole; worktreePath?: string };
   closeout?: CloseoutSession;
@@ -361,6 +362,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     ? reused.session
     : worktreePath
       ? createCloseoutSession(worktreePath, {
+          withTestPermit: options.withTestPermit,
           policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
           signal: sessionAbort?.signal ?? closeoutSignal,
           probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,

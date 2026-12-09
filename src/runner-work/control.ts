@@ -1219,6 +1219,8 @@ export function createRunnerWork(options: {
             (command.purpose !== "artifact" && input.event.type === "artifact"))
         )
           throw new Error("Response task event is not authorized");
+        if (input.event.type === "test_permit" && command.type !== "run")
+          throw new Error("Test permit requests belong to agent runs.");
         if (saved) {
           if ((saved.payloadSha256 ?? payloadSha256(saved.payload)) !== payloadSha256(event))
             throw new Error("Event replay changed its payload.");
