@@ -98,9 +98,8 @@ test.each([false, true])(
 test("a finish for another attempt leaves the check open until the run ends", async () => {
   const { clock, db, run, accrue, record } = await runningItem();
   await record({ type: "started", ...attempt });
-  clock.advance(10 * MINUTE);
   await record({ ...finished(10 * MINUTE), attempt: 2 });
-  clock.advance(5 * MINUTE);
+  clock.advance(15 * MINUTE);
   expect((await accrue()).item.closeoutMs).toBe(15 * MINUTE);
   await markRun(db, run.id, "ended", clock.now());
   clock.advance(5 * MINUTE);

@@ -428,6 +428,7 @@ import {
   getLinearTurnGenerationSteps,
   getTaskModeGenerationSteps,
   hasLiveJobSteps,
+  hasOpenAgentCloseoutSteps,
   itemContinuedSteps,
   latestRestartEventSteps,
   listAgentCloseoutSteps,
@@ -5256,7 +5257,8 @@ export class Orchestrator {
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
       });
-      await this.settleItemAwake(item.id);
+      if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
+        await this.settleItemAwake(item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
       await this.assertJobCurrent(item.id);

@@ -6,7 +6,6 @@ import type { Proof } from "./harness";
 const minute = 60_000;
 const wallTime = Date.now();
 let mono = 0;
-const clock = { now: () => wallTime, mono: () => mono };
 const check = {
   head: "candidate",
   id: "test",
@@ -19,7 +18,7 @@ const check = {
 export default {
   covers: ["src/db/agent-closeout.ts", "src/db/items.ts", "src/loop/orchestrator.ts"],
   summary: "A 200-minute in-turn check leaves the implementation budget available for agent work.",
-  clock,
+  clock: { now: () => wallTime, mono: () => mono },
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
     agentForItem: (itemId) =>

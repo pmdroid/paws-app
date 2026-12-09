@@ -629,7 +629,7 @@ function addedToFloored(q: Q, columns: readonly ItemColumn[], amount: number) {
   ) as Partial<PgWorkItem>;
 }
 
-function* hasOpenAgentCloseoutSteps(q: Q, runId: string): Steps<boolean> {
+export function* hasOpenAgentCloseoutSteps(q: Q, runId: string): Steps<boolean> {
   const { agentCloseoutEvent: started, run } = q.t;
   const finished = alias(started, "finished");
   const completion = q.orm
