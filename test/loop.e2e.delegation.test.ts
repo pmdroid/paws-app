@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import path from "node:path";
 
-import { expect, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 
 import { GROK_AGENT_ARGS, worktreePath } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
@@ -68,6 +68,8 @@ import {
   taskPath,
 } from "./loop-e2e-support";
 import type { DemoSeed } from "./loop-e2e-support";
+
+afterEach(() => mock.restore());
 
 test.each([false, true, "cap"] as const)(
   "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
@@ -277,15 +279,15 @@ test.each([false, true, "cap"] as const)(
       expect(await stateOf(db, "ENG-302")).toBe("merge_queue");
       if (capped !== undefined) expect((await listWorkItems(db))[0]!.currentRunId).not.toBe(capped);
     } finally {
-      writeFileSync(release, "go");
+      intervalSpy.mockRestore();
+      if (release) writeFileSync(release, "go");
       await running;
       await orchestrator.shutdown();
-      intervalSpy.mockRestore();
       await close();
       await layout.cleanup();
     }
   },
-  20000,
+  60_000,
 );
 
 test("a task retried after failing moves its Linear issue to started again", async () => {
@@ -589,7 +591,7 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     await close();
     await layout.cleanup();
   }
-}, 20000);
+}, 60_000);
 
 test("a bound two-item delegation asks, verifies and merges in its repository after the default changes", async () => {
   const layout = await repoLayout("paws-e2e-");

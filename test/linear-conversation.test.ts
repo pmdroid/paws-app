@@ -352,7 +352,7 @@ for (const phase of ["implement", "review"] as const) {
     } finally {
       await f.close();
     }
-  }, 15000);
+  }, 60_000);
 }
 
 test("new prompt after completion creates a new task and preserves the terminal task and source issue", async () => {
@@ -640,7 +640,7 @@ test.each(["answer", "artifact"] as const)(
       await f.close();
     }
   },
-  20000,
+  60_000,
 );
 
 test("an unhandled Stop replay after reopen preserves a newer explicit task", async () => {

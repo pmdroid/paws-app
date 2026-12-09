@@ -26,6 +26,7 @@ import {
 import { Orchestrator } from "../src/loop";
 import { tempHome } from "./helpers";
 import { pgliteServer } from "./pglite";
+import { waitFor } from "./wait-for";
 
 type LiveTurn = { controller: AbortController; finish(): void };
 
@@ -125,12 +126,11 @@ test("a stop received by instance B aborts the turn on instance A, which owns th
     expect(await stop(b.db, b.orchestrator, "acme-1")).toEqual({ applied: true });
     expect((await getWorkItem(b.db, "acme-1"))?.state).toBe("cancelled");
 
-    await new Promise<void>((resolve) =>
-      turn.controller.signal.addEventListener("abort", () => resolve(), { once: true }),
-    );
-    const deliveries = (await listJobs(a.db)).filter(
-      (job) => job.queue === commandDeliveryQueue(a.id),
-    );
+    const deliveries = await waitFor(async () => {
+      const jobs = (await listJobs(a.db)).filter((job) => job.queue === commandDeliveryQueue(a.id));
+      return jobs.some((job) => job.status === "done") && jobs;
+    });
+    expect(turn.controller.signal.aborted).toBe(true);
     expect(deliveries.map((job) => job.status)).toEqual(["done"]);
     expect((await listJobs(a.db)).some((job) => job.queue === commandDeliveryQueue(b.id))).toBe(
       false,
