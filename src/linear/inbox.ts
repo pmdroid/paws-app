@@ -40,7 +40,7 @@ export type InboxStore = {
   commit(event: AcceptedLinearEvent): Promise<CommitResult>;
   markHandled(dedupeKey: string): Promise<void>;
   listUnhandled(): Promise<AcceptedLinearEvent[]>;
-  claimNext(claim: InboxClaim): Promise<QueuedLinearEvent | null>;
+  claimNext(claim: InboxClaim, acknowledgementOnly?: true): Promise<QueuedLinearEvent | null>;
   claim(dedupeKey: string, claim: InboxClaim): Promise<QueuedLinearEvent | null>;
   renew(dedupeKey: string, claim: InboxClaim): Promise<boolean>;
   release(dedupeKey: string, owner: string): Promise<void>;
@@ -105,8 +105,8 @@ export function createInboxStore(db: Db): InboxStore {
     async listUnhandled() {
       return ((await unhandledInboxEvents(db)) as InboxRow[]).map(mapRow);
     },
-    async claimNext(claim) {
-      return queuedRow(await claimNextInboxEvent(db, claim));
+    async claimNext(claim, acknowledgementOnly) {
+      return queuedRow(await claimNextInboxEvent(db, claim, acknowledgementOnly));
     },
     async claim(dedupeKey, claim) {
       return queuedRow(await claimInboxEvent(db, dedupeKey, claim));

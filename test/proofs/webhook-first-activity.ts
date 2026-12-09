@@ -7,7 +7,12 @@ import {
   revokeLinearInstallation,
   restoreLinearInstallation,
 } from "../../src/db";
-import { createFakeTracker, createInboxStore, createLinearIntake } from "../../src/linear";
+import {
+  INTAKE_CONCURRENCY,
+  createFakeTracker,
+  createInboxStore,
+  createLinearIntake,
+} from "../../src/linear";
 import { attachOrchestrator } from "../../src/loop";
 import { tempHome } from "../helpers";
 import { tempStore } from "../pglite";
@@ -20,12 +25,12 @@ export default {
     "src/loop/linear-task-access.ts",
     "src/db/linear-access.ts",
   ],
-  summary:
-    "Eight sessions are acknowledged before enrichment, including one whose acknowledgement failed before reconnect.",
+  summary: "A new session is acknowledged while every intake slot is held by enrichment.",
   agent: () => [],
   async run(proof) {
     const { db, close } = await tempStore();
-    const ids = Array.from({ length: 8 }, (_, index) => `issue-${index}`);
+    const ids = Array.from({ length: INTAKE_CONCURRENCY + 1 }, (_, index) => `issue-${index}`);
+    const last = ids.at(-1)!;
     const tracker = createFakeTracker(
       ids.map((id) => ({
         linearIssueId: id,
@@ -56,7 +61,6 @@ export default {
       store,
       tracker,
       signal: new AbortController().signal,
-      concurrency: ids.length,
       beforeAcknowledgement: async () => true,
       progressReporter: (event) => loop.sessionProgressReporter(event, true),
       beforeEvent: async (event) => {
@@ -64,7 +68,7 @@ export default {
           throw new Error("Linear read started before acknowledgement");
         reads++;
         await release.promise;
-        return event.issueId !== ids[7];
+        return event.issueId !== last;
       },
       followUp: (event, _tracker, enriched) =>
         loop.onLinearEvent(event, { enriched, awaitAdmission: false }),
@@ -72,6 +76,7 @@ export default {
     });
     try {
       for (const id of ids) {
+        if (id === last) await waitFor(() => reads === INTAKE_CONCURRENCY);
         const issue = { id, identifier: id, title: id };
         const event = {
           dedupeKey: `session:${id}:created`,
@@ -114,11 +119,12 @@ export default {
         queue.arrive(event);
       }
       const acks = () => tracker.progress.filter(({ body }) => body.includes("this reply is late"));
-      await waitFor(() => acks().length === ids.length && reads > 0);
+      await waitFor(() => acks().length === ids.length);
       const accepted = await listWorkItems(db);
       proof.expect(
-        "all eight sessions have one acknowledgement and a queued item",
+        "all sessions have one acknowledgement and a queued item while all intake slots are held",
         new Set(acks().map(({ sessionId }) => sessionId)).size === ids.length &&
+          reads === INTAKE_CONCURRENCY &&
           accepted.length === ids.length &&
           accepted.every(({ state }) => state === "queued"),
         accepted.map(({ id, state }) => ({ id, state })),
@@ -128,14 +134,14 @@ export default {
       const items = await listWorkItems(db);
       proof.expect(
         "the denied item is cancelled and every accepted item keeps its identity",
-        reads === 8 &&
+        reads === ids.length &&
           items.find(({ sessionKey }) => sessionKey === ids[0])?.taskKey?.startsWith("session:") ===
             true &&
-          items.length === 8 &&
+          items.length === ids.length &&
           items.every(
             ({ id, state, linearIssueId }) =>
               accepted.some((item) => item.id === id) &&
-              state === (linearIssueId === ids[7] ? "cancelled" : "queued"),
+              state === (linearIssueId === last ? "cancelled" : "queued"),
           ),
         items.map(({ id, state }) => ({ id, state })),
       );

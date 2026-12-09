@@ -66,6 +66,7 @@ export function createIntakeQueue(options: {
     attempts: number,
     signal: AbortSignal,
   ) => Promise<void | boolean>;
+  acknowledge?: (event: AcceptedLinearEvent, signal: AbortSignal) => Promise<void | boolean>;
   ledger?: LinearLedger;
   concurrency?: number;
   deadline?: (ms: number) => AbortSignal;
@@ -157,8 +158,13 @@ export function createIntakeQueue(options: {
     timer = null;
     const at = now();
     if (pausedUntil > at) return arm(pausedUntil - at);
-    while (intakes.size < concurrency) {
-      const queued = await store.claimNext({ owner, now: at, leaseMs });
+    for (;;) {
+      const acknowledge = intakes.size >= concurrency ? options.acknowledge : undefined;
+      if (intakes.size >= concurrency && (!acknowledge || arrivals.size >= concurrency)) break;
+      const queued = await store.claimNext(
+        { owner, now: at, leaseMs },
+        acknowledge ? true : undefined,
+      );
       if (queued === null) break;
       const hold = options.ledger?.admit("intake", "normal") ?? null;
       if (hold !== null) {
@@ -166,12 +172,12 @@ export function createIntakeQueue(options: {
         pausedUntil = at + hold.retryAfterMs;
         return arm(hold.retryAfterMs);
       }
-      start(queued);
+      start(queued, acknowledge);
     }
     arm(pollMs);
   };
 
-  const start = (queued: QueuedLinearEvent) => {
+  const start = (queued: QueuedLinearEvent, acknowledge?: typeof options.acknowledge) => {
     const event = queued.event;
     held(
       event.dedupeKey,
@@ -197,11 +203,15 @@ export function createIntakeQueue(options: {
             return;
           }
           const signal = deadline(INTAKE_DEADLINE_MS);
-          await untilAborted(
+          const current = (await store.get(event.dedupeKey)) ?? event;
+          const accepted = await untilAborted(
             signal,
-            options.deliver((await store.get(event.dedupeKey)) ?? event, queued.attempts, signal),
+            acknowledge
+              ? acknowledge(current, signal)
+              : options.deliver(current, queued.attempts, signal),
           );
-          await finish(event.dedupeKey).markHandled(event.dedupeKey);
+          if (!acknowledge || accepted === false)
+            await finish(event.dedupeKey).markHandled(event.dedupeKey);
         } catch (error) {
           outcome = "failed";
           journalCaught(error, "intake-queue.createIntakeQueue.deliver", null);
@@ -243,7 +253,7 @@ export function createIntakeQueue(options: {
           metrics.recordDuration("intake.duration", { outcome }, now() - started);
         }
       },
-      intakes,
+      acknowledge ? arrivals : intakes,
     );
   };
 
@@ -442,6 +452,9 @@ export function createLinearIntake(options: {
   const queue = createIntakeQueue({
     store: options.store,
     arrive: (event) => run(event, { phase: "arrive", attempts: 0 }),
+    ...(options.beforeAcknowledgement && progressReporter
+      ? { acknowledge: (event, deadline) => run(event, { phase: "arrive", attempts: 0, deadline }) }
+      : {}),
     deliver: (event, attempts, deadline) => run(event, { phase: "intake", attempts, deadline }),
     ledger: options.ledger,
     concurrency: options.concurrency,
