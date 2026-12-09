@@ -2995,3 +2995,66 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
     grid-template-columns: 18px minmax(0, 1fr) 48px minmax(48px, 85px) auto;
   }
 }
+
+.merge-ci-table {
+  width: 100%;
+  border: 1px solid var(--g3);
+  border-radius: var(--radius-m);
+}
+.merge-ci-table th,
+.merge-ci-table td {
+  padding: var(--s-2) clamp(var(--s-1), 1vw, var(--s-3));
+  text-align: start;
+}
+.merge-ci-table th {
+  background: var(--wait-bg);
+  font-weight: 400;
+}
+.merge-ci-table th .ds-glyph {
+  color: var(--wait);
+}
+.merge-ci-table td {
+  border-top: 1px solid var(--g3);
+}
+.merge-ci-table td:not(:nth-child(2)),
+.merge-ci-progress {
+  white-space: nowrap;
+}
+.merge-ci-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.merge-ci-progress progress {
+  appearance: none;
+  height: var(--s-1);
+  width: clamp(24px, 12vw, 176px);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--wait-bg);
+}
+.merge-ci-progress progress::-webkit-progress-bar {
+  background: var(--wait-bg);
+}
+.merge-ci-progress progress::-webkit-progress-value {
+  background: var(--wait);
+}
+.merge-ci-progress progress::-moz-progress-bar {
+  background: var(--wait);
+}
+.merge-phase-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+@media (max-width: 1000px) {
+  .issue-list:has([data-issue-group="ci"]:not([hidden])) .issue-grid {
+    min-width: 720px;
+  }
+  .issue-list:has([data-issue-group="ci"]:not([hidden])) .issue-columns {
+    grid-template-columns: 16px 64px minmax(136px, 1fr) 64px 60px 220px 48px;
+  }
+  .merge-ci-progress {
+    flex-direction: column;
+  }
+}

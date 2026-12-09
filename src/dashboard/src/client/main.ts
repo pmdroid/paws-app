@@ -892,7 +892,13 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-filter") {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
-    if (filter === "all" || filter === "active" || filter === "needs" || filter === "done")
+    if (
+      filter === "all" ||
+      filter === "active" ||
+      filter === "needs" ||
+      filter === "done" ||
+      filter === "ci"
+    )
       setIssueFilter({ state: filter });
   }
   if (action === "issue-owner") {
@@ -1259,10 +1265,11 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0 };
+  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
+    const groupKey = group.dataset.issueGroup;
     for (const row of group.querySelectorAll<HTMLElement>(".issue-row")) {
       const {
         issueState: state,
@@ -1278,9 +1285,12 @@ function applyIssueFilter(search = router.state.location.search): void {
       );
       if (matches) {
         counts.all += 1;
+        if (groupKey === "ci") counts.ci += 1;
         if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
       }
-      const show = matches && (filter.state === "all" || filter.state === state);
+      const show =
+        matches &&
+        (filter.state === "all" || filter.state === (filter.state === "ci" ? groupKey : state));
       if (show) count += 1;
       row.hidden = !show || (state === "done" && count > 4 && !showAllDone);
       markIssueSelection(row);
