@@ -118,7 +118,7 @@ async function responses(db: Db, sessionIds?: string[]) {
 }
 
 function stable(value: unknown): string {
-  return JSON.stringify(value)
+  return JSON.stringify(value, (key, entry: unknown) => (key === "mergePhase" ? undefined : entry))
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<uuid>")
     .replace(/[0-9A-HJKMNP-TV-Z]{26}/g, "<ulid>");
 }

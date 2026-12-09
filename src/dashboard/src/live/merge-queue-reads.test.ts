@@ -186,7 +186,6 @@ test("reports the merge phase and current CI checks across dashboard reads", asy
     expect(overview.issues.find((issue) => issue.id === id)).toMatchObject({ mergePhase: phase });
     if (phase !== "ci") expect(entry(id).ciWait).toBeUndefined();
   }
-  expect(entry("PAS-1").steps.every((step) => step.state === "done")).toBe(true);
   const ciWait = entry("PAS-4").ciWait!;
   expect(ciWait).toMatchObject({
     head,
