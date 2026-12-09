@@ -408,6 +408,13 @@ export function* pruneWorkspaceAccessAuditSteps(q: Q, cutoff: number, limit: num
       .where(sql`${audit.id} IN (
         SELECT a.id FROM workspace_access_audit a
         WHERE a.created_at < ${cutoff}
+          AND NOT (a.action IN ('runner.active','runner.draining') AND EXISTS (
+            SELECT 1 FROM runner r WHERE r.id = a.subject AND r.status <> 'revoked'
+          ) AND NOT EXISTS (
+            SELECT 1 FROM workspace_access_audit newer
+            WHERE newer.workspace_id = a.workspace_id AND newer.subject = a.subject
+              AND newer.action IN ('runner.active','runner.draining') AND newer.id > a.id
+          ))
           AND NOT (a.action = 'execution.pause' AND EXISTS (
             SELECT 1 FROM work_item i WHERE i.id = a.subject
               AND i.state NOT IN ('merged','completed','cancelled')

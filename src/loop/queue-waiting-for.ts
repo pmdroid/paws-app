@@ -14,6 +14,7 @@ export function queueWaitingFor(
   if (open) return { kind: "slots", text: slots };
   if (!verdicts) return { kind: "runner", text: "Waiting for placement scope to become available" };
   if (verdicts.waitingForMoreMemory) return { kind: "runner", text: verdicts.waitingForMoreMemory };
+  if (verdicts.runnerHold) return { kind: "runner", text: verdicts.runnerHold.text };
   const subject = verdicts.repository ?? "this item";
   if (!verdicts.runners.length)
     return {

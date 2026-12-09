@@ -80,7 +80,7 @@ const BLOCKS: Partial<Record<AccountHealth["state"], BindingUnavailableReason>> 
 
 function* healthBlockSteps(
   q: Q,
-  bindingId: string,
+  binding: string | { accountId: string },
   rows: readonly AccountHealth[],
   now: number,
 ): Steps<HealthBlock> {
@@ -92,7 +92,7 @@ function* healthBlockSteps(
     const scope = row.scope === "account" ? "account" : "binding";
     if (
       row.kind !== "provider" &&
-      (yield* accountAttemptsInFlightSteps(q, bindingId, row.observedAt, scope)) > 0
+      (yield* accountAttemptsInFlightSteps(q, binding, row.observedAt, scope)) > 0
     )
       return { reason, until: null };
   }
@@ -109,6 +109,7 @@ export function* bindingReadinessSteps(
     purpose?: "prepare" | "work" | "helper";
     exceptCommandId?: string;
     refreshable?: boolean;
+    checkPaused?: boolean;
   },
 ): Steps<BindingReadiness> {
   const binding = yield* bindingReadinessRowSteps(q, input.bindingId);
@@ -136,7 +137,8 @@ export function* bindingReadinessSteps(
     input.purpose ?? "work",
   );
   if (blocked) return unavailable(blocked.reason, blocked.until);
-  if (binding.status !== "active") return unavailable("paused");
+  if (binding.status !== "active" && !(input.checkPaused && binding.status === "paused"))
+    return unavailable("paused");
   if (
     input.runnerCapacity !== false &&
     !(yield* runnerHasCapacitySteps(q, binding.runnerId, input.now))
@@ -170,14 +172,14 @@ export function* bindingReadinessSteps(
 
 export function* accountHealthBlockSteps(
   q: Q,
-  bindingId: string,
+  binding: string | { accountId: string },
   rows: readonly AccountHealth[],
   now: number,
   purpose: "prepare" | "work" | "helper",
 ): Steps<HealthBlock> {
   return yield* healthBlockSteps(
     q,
-    bindingId,
+    binding,
     purpose === "prepare" ? rows.filter((row) => row.kind !== "auth") : rows,
     now,
   );

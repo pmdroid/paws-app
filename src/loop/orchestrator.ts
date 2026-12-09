@@ -1,4 +1,5 @@
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
+import { issueVmAllowanceSteps } from "../issue-vm";
 import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
@@ -11082,15 +11083,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
     const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
-    return profile
-      ? yield* itemRunners(
-          q,
-          itemId,
-          profile,
-          this.now(),
-          this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
-        )
-      : null;
+    if (!profile) return null;
+    const verdicts = yield* itemRunners(
+      q,
+      itemId,
+      profile,
+      this.now(),
+      this.repositoryAdmissions.get(itemId)?.repository ?? undefined,
+    );
+    if (!verdicts || !this.options.issueVm) return verdicts;
+    const scope = yield* itemOwnerScopeSteps(q, itemId);
+    if (!scope) return verdicts;
+    const vmOwner = { workspaceId: scope.workspaceId, memberUserId: scope.ownerUserId };
+    if ((yield* issueVmAllowanceSteps(q, { ...vmOwner, at: this.now() })) !== 0) return verdicts;
+    if (!verdicts.noOwnRunner) return { ...verdicts, issueVmsOff: true };
+    const member = yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId);
+    const text = `No runner can take this issue: ${member?.name ?? "Its owner"} has no runner and issue VMs are off.`;
+    return { ...verdicts, issueVmsOff: true, runnerHold: { text } };
   }
 
   private *ownerHasRunnerSteps(
@@ -11273,6 +11282,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (this.waitFaces.get(wait.itemId) === face) return;
     const item = yield* getWorkItemSteps(q, wait.itemId);
     if (!item || item.version !== wait.version || item.sessionKey !== wait.sessionId) return;
+    if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
+      yield* this.postSteps(q, item, "thought", wait.noRunner, wait.reminderKey, {
+        deduplicateThought: false,
+      });
+      this.waitFaces.set(wait.itemId, face);
+      return;
+    }
     const mode = yield* getTaskModeSteps(q, item.id);
     const progress = yield* this.sessionProgressSteps(
       q,
@@ -12278,7 +12294,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(yield* this.canReportProgressSteps(
         q,
         item.id,
-        key === `${item.id}:repository`,
+        key === `${item.id}:repository` || key.startsWith("paused-runner:"),
         closeout,
       )) &&
       (kind === "thought" ||
@@ -12342,7 +12358,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *canReportProgressSteps(
     q: Q,
     itemId: string,
-    repositorySelection = false,
+    whileQueued = false,
     closeoutKeepalive = false,
   ): Steps<boolean> {
     if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
@@ -12350,7 +12366,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (item === null || item.cancelRequested) return false;
     if (
       !["running", "verifying", "merge_queue"].includes(item.state) &&
-      !(repositorySelection && item.state === "queued")
+      !(whileQueued && item.state === "queued")
     )
       return false;
     const sessionId = this.activitySession(item);

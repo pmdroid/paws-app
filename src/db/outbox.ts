@@ -1544,6 +1544,7 @@ const KEPT_SENT_OUTBOX_KEYS = [
   "closed:",
   "parent-summary:",
   "link-ask-reminder:",
+  "paused-runner:",
 ];
 
 export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Steps<number> {

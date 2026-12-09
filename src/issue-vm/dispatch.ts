@@ -217,6 +217,8 @@ export function* issueVmPlacementSteps(
   const { workspaceId, itemId, memberUserId, now } = input;
   const write = input.create !== false;
   let latest = yield* latestItemIssueVmSteps(q, itemId);
+  if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
+    return null;
   if (write && !hasLiveIssueVm(latest)) {
     yield* getWorkItemSteps(q, itemId, true);
     latest = yield* latestItemIssueVmSteps(q, itemId);

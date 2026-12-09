@@ -11,7 +11,7 @@ export type StoredIssueVmSettings = Partial<IssueVmSettings>;
 
 const ISSUE_VM_KEYS = {
   per_member: { field: "perMember", min: 0, max: 50, fallback: 2 },
-  workspace_max: { field: "workspaceMax", min: 1, max: 500, fallback: 10 },
+  workspace_max: { field: "workspaceMax", min: 0, max: 500, fallback: 10 },
   delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
   exe_dev_image: { field: "exeDevImage", fallback: false },
 } as const;
