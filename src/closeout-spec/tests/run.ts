@@ -85,10 +85,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
     }
     const read = ran ? projectPaths(readReport(plan), plan, cwd, item.dir) : { failures: [] };
     if (read.failures.length && (await mayStopEarly(context)))
-      read.failures.push({
-        kind: "skipped-crash",
-        message: "Fail-fast options may have left tests unrun",
-      });
+      read.failures.push({ kind: "skipped-crash", message: "Fail-fast may have left tests unrun" });
     const ok =
       ran &&
       results.every((result) => result.code === 0) &&

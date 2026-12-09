@@ -64,7 +64,9 @@ function invocation(context: TestContext, raw: TestPlan["selection"], retry = fa
           "-o",
           "junit_family=xunit1",
           `--junitxml=${outfile}`,
-          ...files.map((file) => `./${dir === undefined ? file : posix.relative(dir, file)}`),
+          ...files.map(
+            (file) => `${retry ? "./" : ""}${dir === undefined ? file : posix.relative(dir, file)}`,
+          ),
         ],
       },
     ],

@@ -109,6 +109,7 @@ test("the pytest runner runs exec in full with a JUnit report and names failed a
     selection: { mode: "full", files: 2 },
     failures: [
       { file: "tests/test_math.py", name: "tests.test_math.TestAdd > test_bad", kind: "failed" },
+      { kind: "skipped-crash", message: "Fail-fast may have left tests unrun" },
     ],
   });
   const broken = await check(root, writing(COLLECTION, 2));
