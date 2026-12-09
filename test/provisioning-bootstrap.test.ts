@@ -110,11 +110,14 @@ const RUN_SCRIPT = [
   "",
 ].join("\n");
 
+const writeTo = (mode: string, file: string) =>
+  `sudo bash -c ${q(`umask 077; rm -f ${file}.part && cat > ${file}.part && chmod ${mode} ${file}.part && mv -f ${file}.part ${file}`)}`;
+
 const STAGE = [
   "sudo install -d -o root -g root -m 0700 /var/lib/paws-bootstrap",
-  `printf '%s' ${q(INSTALLER)} | sudo install -o root -g root -m 0700 /dev/stdin /var/lib/paws-bootstrap/install.sh`,
-  `printf '%s' ${q(RUN_SCRIPT)} | sudo install -o root -g root -m 0700 /dev/stdin /var/lib/paws-bootstrap/run.sh`,
-  `printf '%s\\n' ${q(CONFIG)} | sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/config.json`,
+  `printf '%s' ${q(INSTALLER)} | ${writeTo("0700", "/var/lib/paws-bootstrap/install.sh")}`,
+  `printf '%s' ${q(RUN_SCRIPT)} | ${writeTo("0700", "/var/lib/paws-bootstrap/run.sh")}`,
+  `printf '%s\\n' ${q(CONFIG)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   "{ sudo test ! -e /etc/paws-runner/config.json || sudo install -o root -g paws-runner -m 0640 /var/lib/paws-bootstrap/config.json /etc/paws-runner/config.json; }",
 ].join(" && ");
 
@@ -761,9 +764,13 @@ test("the staged files land with the right modes and the commands are valid shel
   expect(readFileSync(join(vm.stage, "install.sh"), "utf8")).toBe(INSTALLER);
   expect(readFileSync(join(vm.stage, "run.sh"), "utf8")).toBe(vm.local(RUN_SCRIPT));
   expect(readFileSync(join(vm.stage, "config.json"), "utf8")).toBe(`${CONFIG}\n`);
-  expect(vm.modes()).toBe(
-    ["0700 <stage>/install.sh", "0700 <stage>/run.sh", "0600 <stage>/config.json", ""].join("\n"),
-  );
+  for (const [name, mode] of [
+    ["install.sh", 0o700],
+    ["run.sh", 0o700],
+    ["config.json", 0o600],
+  ] as const)
+    expect(statSync(join(vm.stage, name)).mode & 0o777).toBe(mode);
+  expect(STAGE).not.toContain("/dev/stdin");
   for (const script of [
     RUN_SCRIPT,
     PROBE,
