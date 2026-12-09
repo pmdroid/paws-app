@@ -1,4 +1,5 @@
-import type { RunnerAvailability } from "../db";
+import type { AgentProfiles } from "../config";
+import { answeredItemQuestionSteps, type Q, type RunnerAvailability } from "../db";
 
 /** A runner that has not reported for this long is offline, as in placement. */
 export const RUNNER_OFFLINE_MS = 60_000;
@@ -10,6 +11,31 @@ export const AGENT_HUNG_REASON = "agent_hung";
 export const AGENT_HUNG_RETRY = "Retry";
 export const AGENT_HUNG_STOP = "Stop";
 export const REVIEWER_MODEL_REASON = "reviewer_model_conflict";
+
+export const MISSING_MODEL_REASON = "missing_model:";
+export const missingModelReason = (role: string, agent: string, model: string) =>
+  `${MISSING_MODEL_REASON}${role}:${agent}:${model}`;
+
+export function* applyModelAnswersSteps(q: Q, itemId: string, profiles: AgentProfiles) {
+  for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+    const profile = profiles[role];
+    if (!profile) continue;
+    let model = profile.model;
+    const seen = new Set<string>();
+    while (model && !seen.has(model)) {
+      seen.add(model);
+      const answer = yield* answeredItemQuestionSteps(
+        q,
+        itemId,
+        missingModelReason(role === "implementer" ? role : "reviewer", profile.agent, model),
+      );
+      if (!answer || answer === "Retry") break;
+      model = answer;
+    }
+    if (model !== profile.model) profiles[role] = { ...profile, model };
+  }
+  return profiles;
+}
 
 export type ReviewerRunner = { agent: string; catalog: string | null };
 

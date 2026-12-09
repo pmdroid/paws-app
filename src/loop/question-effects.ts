@@ -27,6 +27,7 @@ import {
   hasLiveJobSteps,
   heldHandoffsSteps,
   listCloseoutRecoveriesSteps,
+  listWorkItemEventRowsSteps,
   markHandoffsCarriedSteps,
   pendingAnswerHandoffsSteps,
   recordReviewRepliesSteps,
@@ -68,7 +69,12 @@ import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
 import { UNCHANGING_ERROR_REASON } from "./unchanging-error";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
-import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, REVIEWER_MODEL_REASON } from "./runner-wait";
+import {
+  AGENT_HUNG_REASON,
+  AGENT_HUNG_STOP,
+  MISSING_MODEL_REASON,
+  REVIEWER_MODEL_REASON,
+} from "./runner-wait";
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {
@@ -516,6 +522,17 @@ export function questionEffects(
       }
       if (question.reason === AGENT_HUNG_REASON) {
         yield* agentHung(q, question);
+        return;
+      }
+      if (question.reason.startsWith(MISSING_MODEL_REASON)) {
+        const item = yield* getWorkItemSteps(q, question.itemId);
+        if (item?.state === "queued") return;
+        const asked = (yield* listWorkItemEventRowsSteps(q, question.itemId)).find(
+          (event) => event.kind === "ask" && event.payloadDigest === question.id,
+        );
+        if (asked?.fromState === "running" || asked?.fromState === "recovering")
+          yield* resume(q, question);
+        else yield* verifyAgainSteps(q, question, { now: input.now, key: "missing-model" });
         return;
       }
       if (question.reason === REVIEWER_MODEL_REASON) {

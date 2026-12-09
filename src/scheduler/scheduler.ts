@@ -55,7 +55,7 @@ import {
   runnerSlotMoveSteps,
   saveRunnerSlotMoveSteps,
   type Db,
-  noRunnerOffersLine,
+  runnerRejectionsLine,
   quotaCooldownLine,
   RUNNER_FULL,
   type ConflictProneRule,
@@ -799,6 +799,7 @@ async function admit(
       if (!options.itemRunners) return { kind: "unconstrained" };
       const verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return { kind: "no_runner" };
+      if (verdicts.awaitingModelAnswer) return { kind: "blocked" };
       const open = (id: string) =>
         (slots?.open.get(id) ?? 0) +
         credit(itemId, id) -
@@ -1082,7 +1083,8 @@ async function admit(
       vmSlots.add(itemId);
     }
     for (const { item, capped } of order) {
-      if (capped || setup.has(item.id)) continue;
+      if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
+        continue;
       countVmSlot(item.id, yield* liveVmFor(item.id));
       const pin = (yield* verdictsFor(item.id))?.pinnedRunnerId;
       if (pin) pinnedQueue.set(pin, (pinnedQueue.get(pin) ?? 0) + 1);
@@ -1093,7 +1095,8 @@ async function admit(
     const attempts = [...order];
     for (const attempt of attempts) {
       const { item, capped } = attempt;
-      if (capped || setup.has(item.id)) continue;
+      if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
+        continue;
       yield* claimPinned(item);
       // The owner's runners come first; a new issue VM is only for overflow or no runner at all,
       // never when the item is pinned to a busy runner or blocked by account/policy refusals.
@@ -1233,14 +1236,10 @@ async function admit(
         return `waiting for a free slot on ${pin.name}, where its session runs (${capacity - Math.max((slots!.open.get(pin.id) ?? 0) + credit(itemId, pin.id), 0)} of ${capacity} busy)`;
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
-      const upgrading = verdicts.runners.filter((runner) => runner.code === "upgrading");
-      if (upgrading.length)
-        return `Waiting for runner upgrades (${upgrading.map((runner) => `${runner.name}: ${runner.rejection}`).join("; ")})`;
-      const unoffered = noRunnerOffersLine(verdicts);
-      if (unoffered) return unoffered;
-      return `No runner can take ${verdicts.repository ?? "this item"}: ${verdicts.runners
-        .map((runner) => `${runner.name}: ${runner.rejection ?? RUNNER_FULL}`)
-        .join("; ")}`;
+      return runnerRejectionsLine(
+        verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection ?? RUNNER_FULL}`),
+        verdicts.repository ?? undefined,
+      );
     }
     const line = [
       ...waiting.filter(({ capped }) => !capped),

@@ -1,5 +1,5 @@
 import {
-  noRunnerOffersLine,
+  runnerRejectionsLine,
   quotaCooldownLine,
   usageLimitLine,
   type ItemRunnerVerdicts,
@@ -38,12 +38,11 @@ export function queueWaitingFor(
       ...(until === undefined ? {} : { until }),
     };
   }
-  const unoffered = noRunnerOffersLine(verdicts);
-  if (unoffered) return { kind: "runner", text: unoffered };
   return {
     kind: "runner",
-    text: `No runner can take ${subject}: ${verdicts.runners
-      .map((runner) => `${runner.name}: ${runner.rejection}`)
-      .join("; ")}`,
+    text: runnerRejectionsLine(
+      verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`),
+      subject,
+    ),
   };
 }
