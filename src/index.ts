@@ -182,6 +182,7 @@ import {
   delegatedLinearUserIdSteps,
   CLOSEOUT_POLICY_REFRESH,
   enqueueCloseoutPolicyRefresh,
+  githubConnectionSteps,
   enqueueJobOnce,
   shortenRecurringJob,
   maintainPglite,
@@ -2969,11 +2970,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           signal: AbortSignal.any([context.signal, abort.signal]),
           now: Date.now(),
           resolveRepository: repositoryBinding,
-          repositoryToken: async (repository) => {
-            const provider = authProvider(runtime, repository, "read", resolveApp);
-            if (!provider) throw new Error("GitHub App is not configured.");
-            return provider.token();
-          },
+          repositoryToken: (repository, workspaceId) =>
+            authProvider(runtime, repository, "read", async () => {
+              const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
+              if (!connection?.secret_id)
+                throw new Error("Connect the workspace GitHub App first.");
+              return {
+                ...appActivation.read<ActiveGitHubApp>(connection.secret_id),
+                generation: connection.generation,
+              };
+            })!.token(),
         });
         if (refreshed && (await context.isCurrent()))
           await enqueueJobOnce(store, {

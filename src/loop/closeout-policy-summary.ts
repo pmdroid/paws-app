@@ -24,7 +24,6 @@ export async function saveMirrorPolicySummary(
   readAt: number,
   refresh = true,
 ) {
-  let summary: PolicySummary | undefined;
   for (;;) {
     const old = await store.run((q) => closeoutPolicySummarySteps(q, workspaceId, repository));
     if (!refresh && old?.commit === commit) return;
@@ -39,10 +38,7 @@ export async function saveMirrorPolicySummary(
     const newer = base !== null && base === old?.commit;
     if (old && ((!newer && readAt <= old.readAt) || (older && !refresh))) return;
     const cached = old?.summary as PolicySummary | undefined;
-    const policy =
-      older && cached
-        ? cached
-        : (summary ??= cached?.commit === commit ? cached : await policySummary(path, commit));
+    const policy = older || cached?.commit === commit ? cached : await policySummary(path, commit);
     const saved = await store.run((q) =>
       saveCloseoutPolicySummarySteps(
         q,
@@ -65,7 +61,7 @@ export async function refreshCloseoutPolicySummary(options: {
   pawsRoot: string;
   signal: AbortSignal;
   now: number;
-  repositoryToken: (repository: RepositoryBinding) => Promise<string>;
+  repositoryToken: (repository: RepositoryBinding, workspaceId: string) => Promise<string>;
   resolveRepository: (name: string) => RepositoryBinding | null;
 }) {
   const { store, now } = options;
@@ -81,10 +77,11 @@ export async function refreshCloseoutPolicySummary(options: {
       pawsRoot: options.pawsRoot,
       networkGit: createRepositoryGit({
         remoteUrl: binding.remoteUrl,
-        token: () => options.repositoryToken(binding),
+        token: () => options.repositoryToken(binding, workspaceId),
         signal,
         assert: async () => signal.throwIfAborted(),
-        onCleanupFailure: () => options.signal.throwIfAborted(),
+        onCleanupFailure: () =>
+          journalCaught("Git cleanup could not be verified", "closeout-policy.refresh", null),
       }),
     });
     const main = await diskMirrorMain(path);
