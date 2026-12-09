@@ -738,10 +738,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
+  let refreshTelemetry: (() => Promise<void>) | undefined;
   const settingsTimer = setInterval(() => {
     void savedSettings
       .refresh()
       .catch((error: unknown) => journalCaught(error, "index.startPaws.refreshSettings", null));
+    void refreshTelemetry?.().catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.refreshTelemetry", null),
+    );
   }, SETTINGS_REFRESH_MS);
   settingsTimer.unref?.();
   const releaseSettings = () => {
@@ -1416,6 +1420,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: runtime.publicUrl === null ? hostname() : new URL(runtime.publicUrl).hostname,
   });
   await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
+  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  const stopTelemetry = () => {
+    refreshTelemetry = undefined;
+    return telemetry.shutdown();
+  };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
   const storageCleanup = createStorageCleanup({
     paths,
@@ -2061,7 +2070,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } catch (error) {
-    return startFailed(error, [{ name: "telemetry", stop: () => telemetry.shutdown() }]);
+    return startFailed(error, [{ name: "telemetry", stop: stopTelemetry }]);
   }
 
   storageUsage.start();
@@ -2071,7 +2080,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startedServer = [
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
-    { name: "telemetry", stop: () => telemetry.shutdown() },
+    { name: "telemetry", stop: stopTelemetry },
   ];
   let running: LinearRunning = linear
     ? await linear.start().catch((error: unknown) => startFailed(error, startedServer))
