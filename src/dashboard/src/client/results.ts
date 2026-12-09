@@ -52,12 +52,14 @@ function pullRequestCard(snapshot: IssueDetailResponse, item: StatusItem, steps:
     ${steps}</div></section>`;
 }
 
-export function issueCi(snapshot: IssueDetailResponse, item: StatusItem): string {
+function issueCi(snapshot: IssueDetailResponse, item: StatusItem): string {
   const entry = snapshot.mergeQueue.find((candidate) => candidate.itemId === item.id);
-  if (entry?.waitingFor === "ci" && (!item.pr?.ci || item.pr.ci.state === "pending")) {
-    const progress = /(\d+ of \d+) checks/.exec(entry.detail ?? "");
-    return progress ? `CI ${progress[1]}` : "CI running";
+  if (entry?.ciWait) {
+    const { passed, total } = entry.ciWait;
+    return total ? `CI ${passed} of ${total}` : "CI running";
   }
+  if (entry?.waitingFor === "ci" && (!item.pr?.ci || item.pr.ci.state === "pending"))
+    return "CI running";
   if (item.pr?.ci) return pullCiLine(item.pr.ci);
   if (pullState(snapshot, item) !== "open") return "";
   const round = snapshot.ciRounds.findLast((candidate) => candidate.itemId === item.id);
