@@ -211,6 +211,36 @@ describe("merge queue page", () => {
     expect(html).toContain('href="https://github.com/acme/web/pull/31"');
   });
 
+  test("groups CI waits before ready entries and counts the merging head", () => {
+    const snapshot = twoRepositories();
+    snapshot.mergeQueue = snapshot.mergeQueue.slice(0, 3);
+    snapshot.mergeQueue[0]!.steps = steps("done");
+    snapshot.items[0]!.mergePhase = "merging";
+    for (const [id, passed, minutes] of [
+      ["ENG-150", 4, 9],
+      ["ENG-151", 1, 2],
+    ] as const) {
+      snapshot.items.push({ ...item(id, "Work in CI", "acme/platform", 422), mergePhase: "ci" });
+      const wait = entry(id, "acme/platform", null, "ci", minutes);
+      snapshot.mergeQueue.push({
+        ...wait,
+        ciWait: { head: null, startedAt: wait.acceptedAt, checks: [], passed, total: 7 },
+      });
+    }
+    const html = page(snapshot);
+    expect(html).toContain("2 waiting for CI · 2 ready · 1 merging");
+    expect(html.indexOf("Closeout accepted, GitHub checks still running")).toBeLessThan(
+      html.indexOf("CI green, merging in order"),
+    );
+    expect(rowText(html, "ENG-150")).toContain("4 of 7 9 min");
+    expect(rowText(html, "ENG-151")).toContain("1 of 7 2 min");
+    expect(html.indexOf('data-merge-item="ENG-102"')).toBeLessThan(
+      html.indexOf('data-merge-item="ENG-107"'),
+    );
+    snapshot.mergeQueue.splice(3);
+    expect(page(snapshot)).not.toContain("Closeout accepted, GitHub checks still running");
+  });
+
   test("the head of a queue is a card with one tile per step, the rest a table", () => {
     const snapshot = twoRepositories();
     snapshot.mergeQueue[0]!.steps = steps("done", "run", "wait");

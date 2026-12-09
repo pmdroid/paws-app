@@ -1,4 +1,10 @@
-import { openedView, fullStatusFixture, pageData, type FullStatus } from "../../test/fixtures";
+import {
+  openedView,
+  fullStatusFixture,
+  mergeQueueOf,
+  pageData,
+  type FullStatus,
+} from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import {
   issueFilterFromSearch,
@@ -476,6 +482,41 @@ describe("status views", () => {
     );
     expect(filtered.length).toBeGreaterThan(0);
     expect(filtered.length).toBeLessThan(rows.length);
+  });
+
+  test("CI waits have their own issue group and split the overview merge tally", () => {
+    const snapshot = fullStatusFixture();
+    const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
+    waiting.mergePhase = "ci";
+    snapshot.items.push({ ...waiting, id: "ENG-110", mergePhase: "queued" });
+    snapshot.items.push({ ...waiting, id: "ENG-111", state: "verifying" });
+    snapshot.mergeQueue.find((entry) => entry.itemId === waiting.id)!.ciWait = {
+      head: null,
+      startedAt: new Date(Date.parse(snapshot.generatedAt) - 9 * 60_000).toISOString(),
+      checks: [],
+      passed: 4,
+      total: 7,
+    };
+
+    const route = { view: "issues", id: null } as const;
+    const issues = render({
+      ...model({ snapshot, route }),
+      mergeQueue: mergeQueueOf(snapshot),
+    }).content;
+    expect(issues.indexOf('data-issue-group="closeout"')).toBeLessThan(
+      issues.indexOf('data-issue-group="ci"'),
+    );
+    expect(issues.indexOf('data-issue-group="ci"')).toBeLessThan(
+      issues.indexOf('data-issue-group="merge"'),
+    );
+    expect(issueRow(issues, "ENG-101")).toContain("issue-ci-status");
+    expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
+    expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
+    const overview = render(model({ snapshot })).content;
+    expect(overview).toContain(
+      '<b>1</b> waiting for CI · <b data-overview-count="merge">1</b> waiting to merge',
+    );
+    expect(overviewRow(overview, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks");
   });
 
   test("the Issues search matches id, title, state and project on top of the filters", () => {
