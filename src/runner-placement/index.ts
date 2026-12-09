@@ -191,4 +191,4 @@ export {
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";
 
-export { sessionHolderSteps, runRunnerSteps } from "./session";
+export { handedOverFromSteps, sessionHolderSteps, runRunnerSteps } from "./session";

@@ -819,7 +819,9 @@ async function admit(
           : { kind: "blocked" };
       }
       if (anyEligible) return { kind: "full" };
-      return verdicts.runners.length === 0 ? { kind: "no_runner" } : { kind: "blocked" };
+      return verdicts.runners.length === 0 && !verdicts.waitingForMoreMemory
+        ? { kind: "no_runner" }
+        : { kind: "blocked" };
     }
     function* openRunner(itemId: string): Steps<string | null | undefined> {
       const available = yield* runnerAvailability(itemId);
@@ -1208,6 +1210,7 @@ async function admit(
       if ((yield* openRunner(itemId)) !== null) return null;
       const verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return "Waiting for placement scope to become available";
+      if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
       const pin = verdicts.runners.find(

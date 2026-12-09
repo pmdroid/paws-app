@@ -37,6 +37,7 @@ export type ItemRunnerVerdicts = {
   runners: ItemRunnerVerdict[];
   pinnedRunnerId?: string;
   placementPinnedRunnerId?: string;
+  waitingForMoreMemory?: string;
 };
 
 export type RunnerHostRefusal = {
