@@ -54,7 +54,7 @@ export async function handleIssueVmSettingsRequest(
   const resolved = issueVmSettings(settings);
   await options.audit(
     "settings.issue_vm",
-    `Set issue VM limits: ${resolved.perMember} per member, ${resolved.workspaceMax} in the workspace, deleted after ${resolved.deleteAfterHours} hour${resolved.deleteAfterHours === 1 ? "" : "s"} asleep`,
+    `Set issue VM limits: ${resolved.perMember} per member, ${resolved.workspaceMax} in the workspace, deleted after ${resolved.deleteAfterHours} hour${resolved.deleteAfterHours === 1 ? "" : "s"} asleep${settings.exeDevImage === undefined ? "" : `, exe.dev runner image ${settings.exeDevImage ? "enabled" : "disabled"}`}`,
   );
   return listing();
 }

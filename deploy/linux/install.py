@@ -968,7 +968,7 @@ def hand_over_agent_state(paths, uid, gid, lstat=os.lstat, lchown=os.lchown):
     return changed
 
 
-def switch_release(unpacked, destination, pointers):
+def switch_release(unpacked, destination, pointers, offline=False):
     """With the runner stopped: put the units, accounts and runtime pointers in place, then point `current` at destination."""
     root_directory(BASE / "bin")
     for name, target in pointers.items():
@@ -1013,6 +1013,8 @@ def switch_release(unpacked, destination, pointers):
     temporary_pointer.symlink_to(destination)
     os.replace(temporary_pointer, current)
     sync_directory(BASE)
+    if offline:
+        return
     release.command(["/usr/bin/systemctl", "daemon-reload"])
     retired = ("paws-runner-broker.socket", "paws-runner-broker.service", "paws-check@.service", "paws-check-witness@.service")
     present = [name for name in retired if pathlib.Path("/etc/systemd/system", name).exists()]
@@ -1135,7 +1137,7 @@ def cleanup_agent_tmp(roots=(pathlib.Path("/tmp"), pathlib.Path("/var/tmp")),
     print(json.dumps(totals), file=sys.stderr)
 
 
-def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None):
+def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None, offline=False):
     """Put the release in place beside the running one and run `prepare`, then stop the runner and switch `current`.
 
     Anything that fails before the stop leaves the runner running on the release it had. Returns what
@@ -1197,16 +1199,19 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
             journal.end("agents")
             if defer is not None and active_executions():
                 return defer(), prepared
-            cleanup_agent_tmp()
+            if not offline:
+                cleanup_agent_tmp()
             # deb-control.py ends this phase once the runner has started again.
             journal.start("stop-to-start")
             try:
-                stop_for_install()
+                if not offline:
+                    stop_for_install()
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "pending"}).encode(), 0o600)
-                switch_release(unpacked, destination, pointers)
+                switch_release(unpacked, destination, pointers, offline=offline)
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "installed"}).encode(), 0o600)
             except BaseException:
-                restart_runner()
+                if not offline:
+                    restart_runner()
                 raise
         login_prefix = "/usr/sbin/runuser --user paws-runner -- /usr/bin/env -i --chdir=/var/lib/paws-agent HOME=/var/lib/paws-agent PATH=/opt/paws-runner/bin:/usr/bin:/bin LANG=C "
         login_commands = {"claude": login_prefix + "/opt/paws-runner/bin/claude auth login", "codex": login_prefix + "/opt/paws-runner/bin/codex login --device-auth"}

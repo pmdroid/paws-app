@@ -224,6 +224,53 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  runner-vm-image:
+    name: exe.dev runner VM image
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: paws-runner-amd64
+          path: ${{ runner.temp }}/runner-packages
+      - name: Build amd64 image
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          package="$RUNNER_TEMP/runner-packages/paws-runner_${version}_amd64.deb"
+          test "$(dpkg-deb --field "$package" Version)" = "$version"
+          cp "$package" deploy/runner-vm/runner.deb
+          bun --no-env-file -e '
+            import { PINNED_MISE, PINNED_TAILSCALE } from "./src/provisioning";
+            for (const [name, pin] of [["MISE", PINNED_MISE["linux-x64"]], ["TAILSCALE", PINNED_TAILSCALE.amd64]] as const) {
+              console.log(`--build-arg=${name}_VERSION=${pin.version}`);
+              console.log(`--build-arg=${name}_SHA256=${pin.sha256}`);
+            }
+          ' > "$RUNNER_TEMP/image-args"
+          mapfile -t args < "$RUNNER_TEMP/image-args"
+          image="ghcr.io/pmdroid/paws-runner-vm:$version"
+          docker build --platform linux/amd64 --tag "$image" "${args[@]}" deploy/runner-vm
+          echo "RUNNER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Push versioned image
+        if: github.event_name == 'release'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$RUNNER_IMAGE"
+
   publish:
     if: github.event_name == 'release'
     name: Attach Debian and RPM packages to release

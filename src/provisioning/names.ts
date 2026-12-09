@@ -33,6 +33,8 @@ export function assertCommand(command: unknown): string {
   return command;
 }
 
+const RUNNER_IMAGE =
+  /^ghcr\.io\/pmdroid\/paws-runner-vm:(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$/;
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
 /** As `[member_vm] pool` takes it: nothing a shell or exe.dev's parser would split on. */
 const POOL = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/;
@@ -56,12 +58,20 @@ export function adoptVmCommand(name: string, pool: string): string {
 }
 
 /** `new --name=<vm>` plus a flag for each size field that is set, then `--pool`. */
-export function newVmCommand(name: string, size: ExeDevVmSize = {}): string {
+export function newVmCommand(name: string, size: ExeDevVmSize = {}, image?: string): string {
   const vm = assertVmName("createVm", name);
   const flags = [`--name=${vm}`];
   if (size.cpu !== undefined) flags.push(`--cpu=${count("cpu", size.cpu)}`);
   if (size.diskGb !== undefined) flags.push(`--disk=${count("disk", size.diskGb)}GB`);
-  if (size.image !== undefined) {
+  if (image !== undefined) {
+    if (!RUNNER_IMAGE.test(image))
+      throw new ProvisioningError(
+        "createVm",
+        "invalid_command",
+        "exe.dev createVm: invalid Paws runner release image.",
+      );
+    flags.push(`--image=${image}`);
+  } else if (size.image !== undefined) {
     if (!IMAGE.test(size.image))
       throw new ProvisioningError(
         "createVm",

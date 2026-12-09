@@ -1868,7 +1868,7 @@ class RunnerUpgrade(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(calls.read_text().splitlines(), ["stop --next-version 0.1.76", "admit", "configure"])
 
-    def switch(self, unpacked, destination, pointers):
+    def switch(self, unpacked, destination, pointers, offline=False):
         self.order.append("switch")
         pending = self.base / ".current-pending"
         pending.symlink_to(destination)
@@ -1927,6 +1927,20 @@ class RunnerUpgrade(unittest.TestCase):
             finally:
                 self.journal = [json.loads(line) for line in errors.getvalue().splitlines() if line.startswith('{"event": "runner_upgrade_phase"')]
         return json.loads(output.getvalue().strip().splitlines()[-1])
+
+    def test_image_install_writes_the_release_and_enables_units_without_a_running_systemd(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(self.record("agents")):
+                stack.enter_context(patch)
+            stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
+            stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
+            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}))
+            self.deb.configure()
+        self.assertEqual((self.base / "current").resolve(), self.base / "releases/1.2.3")
+        self.assertEqual(json.loads((self.state / "release.json").read_text())["status"], "installed")
+        self.assertTrue((self.state / "image-installed").is_file())
+        self.assertEqual(self.systemctl.calls, [("--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path")])
+        self.assertEqual(self.order, ["sync", "agents", "switch", "finish_agents"])
 
     def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
         def prepare_agents(artifact):
@@ -2081,7 +2095,7 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertFalse((self.state / "release.json").exists())
 
     def test_a_failure_after_the_stop_starts_the_runner_again(self):
-        def switch(unpacked, destination, pointers):
+        def switch(unpacked, destination, pointers, offline=False):
             raise OSError("switch failed")
         with mock.patch.object(self, "switch", switch), self.assertRaisesRegex(OSError, "switch failed"):
             self.configure(lambda artifact: {"agents": {}})

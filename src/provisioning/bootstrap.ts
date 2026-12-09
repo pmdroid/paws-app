@@ -130,6 +130,7 @@ export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
 export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
 
 export type ExeDevBootstrap = {
+  readonly runnerVersion?: string;
   /** Stage the installer, mise, config and token, then run the install as a transient unit. */
   startInstall(vm: string, token: string): Promise<StartInstallResult>;
   /** Read the unit's state and confirm the installed runner, config and mise are the pinned ones. */
@@ -347,6 +348,7 @@ export function createExeDevBootstrap(options: ExeDevBootstrapOptions): ExeDevBo
   }
 
   return {
+    runnerVersion: pinned.runnerVersion,
     async startInstall(vm, token) {
       checkVm("install", vm);
       checkToken("install", token);
@@ -1010,23 +1012,29 @@ function runScript(pinned: Pinned): string {
     "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
     "  fi",
     "fi",
+    `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${pinned.runnerVersion}' ]; then`,
+    "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+    "else",
     'installer_log=$(mktemp "$stage/installer.XXXXXX")',
     `trap 'rm -f "$installer_log"' EXIT`,
     `installer_output() { awk -v file="${BOOTSTRAP_TOKEN_FILE}" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
     `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner ${shellQuote(pinned.runnerVersion)} > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
     "installer_output",
     'rm -f "$installer_log"',
+    "fi",
     "tries=0",
     `until detail=$(runuser -u paws-agent -- docker ${docker} info 2>&1 >/dev/null); do`,
     "  tries=$((tries + 1))",
     `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at ${AGENT_DOCKER_SOCKET} ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
     "  sleep 1",
     "done",
+    `if [ ! -x ${BOOTSTRAP_MISE_PATH} ] || ! printf '%s  %s\\n' ${shellQuote(sha256)} ${BOOTSTRAP_MISE_PATH} | sha256sum --strict --check --status; then`,
     "mise=$(mktemp)",
     `trap 'rm -f "$mise"' EXIT`,
     `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$mise" ${shellQuote(url)}`,
     `printf '%s  %s\\n' ${shellQuote(sha256)} "$mise" | sha256sum --strict --check -`,
     `install -o root -g root -m 0755 "$mise" ${BOOTSTRAP_MISE_PATH}`,
+    "fi",
     "install -d -o root -g root -m 0755 /etc/paws-runner",
     `install -o root -g paws-runner -m 0640 "$stage/config.json" ${RUNNER_CONFIG_PATH}`,
     "",
