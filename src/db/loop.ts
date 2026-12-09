@@ -16,6 +16,7 @@ import {
   isJobCurrentSteps,
   nextClaimableRunAtSteps,
   onJobReady,
+  type ClaimOptions,
   type Job,
 } from "./jobs";
 
@@ -129,6 +130,7 @@ export class JobLoop {
   private lastClaimAt: number | null = null;
   /** Set when a claim throws, so the claimer waits out the lock instead of spinning or dying. */
   private claimFailed = false;
+  private heldBackByFairShare = false;
   constructor(
     readonly store: Db,
     readonly clock: Clock,
@@ -251,7 +253,7 @@ export class JobLoop {
   }
 
   private async nextWaitMs(concurrency: number): Promise<number> {
-    if (this.claimFailed) return this.pollMs;
+    if (this.claimFailed || this.heldBackByFairShare) return this.pollMs;
     if (this.anyInFlight >= concurrency && this.controlInFlight > 0) return this.pollMs;
     const queues = [...this.handlers.keys()];
     const eligible = this.anyInFlight < concurrency ? queues : queues.filter(isControlQueue);
@@ -284,13 +286,20 @@ export class JobLoop {
     // already claimed by another slot keeps its lease and its handler.
     let job: Job | null;
     try {
-      const options = {
+      const options: ClaimOptions = {
         workerId: this.options.workerId ?? "job-loop",
         leaseMs: this.options.leaseMs ?? DEFAULT_LEASE_MS,
         now,
         queues,
         mergeParallel: this.options.mergeParallel?.() ?? 1,
       };
+      if (this.options.instanceId !== undefined) {
+        options.observeFairShare = ({ holding, share, workers, heldBack }) => {
+          if (this.heldBackByFairShare === heldBack) return;
+          this.heldBackByFairShare = heldBack;
+          journal(`job_claim_fair_share holding=${holding} share=${share} workers=${workers}`);
+        };
+      }
       job = await trackHostOperation(
         "loop.tick",
         () => this.store.run((q) => claimNextJobSteps(q, options)),
