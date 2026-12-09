@@ -8349,11 +8349,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const { id: jobId, payload } = job as Job & { payload: Record<string, unknown> };
     const { ciWaitNextReadAt, ciWaitReadAt, ciWaitReadHead, ciWaitReread } = payload;
     const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
-    let reason: "wake" | "backstop" | "reread" = woke
-      ? "wake"
-      : ciWaitNextReadAt && !ciWaitReread
-        ? "backstop"
-        : "reread";
+    const reason = woke ? "wake" : ciWaitNextReadAt && !ciWaitReread ? "backstop" : "reread";
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
@@ -8363,9 +8359,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return this.candidatePolicy(item, worktree);
     };
     const markRead = (head: string) => {
+      const readReason = job.payload === payload ? reason : "reread";
       job.payload = { ...payload, ciWaitReadHead: head, ciWaitReadAt: this.now() };
-      const readReason = reason;
-      reason = "reread";
       return readReason;
     };
     const advance = advanceMerge.bind(

@@ -35,7 +35,9 @@ export default {
     const fake = proof.github.client.request.bind(proof.github.client);
     const refused: string[] = [];
     let reads = 0;
+    let ruleReads = 0;
     proof.github.client.request = async (request) => {
+      if (request.path.includes("/rules/branches/")) ruleReads++;
       if (
         (request.body as { query?: string } | undefined)?.query?.startsWith("query MergeReadiness")
       )
@@ -108,16 +110,12 @@ export default {
       proof.waitFor(
         "CI is read and parked",
         async () => reads > before && (await runAt())! > clock.now(),
-        5_000,
       );
     clock.advance(60_000);
     const before = reads;
     const backstop = await runAt();
     for (let n = 0; n < 20; n++) await complete("success");
-    proof.expect(
-      "20 success deliveries leave CI parked",
-      reads === before && (await runAt()) === backstop,
-    );
+    proof.expect("success leaves CI parked", reads === before && (await runAt()) === backstop);
     for (const [offset, conclusion] of [undefined, "failure"].entries()) {
       await complete(conclusion);
       proof.expect(
@@ -129,20 +127,15 @@ export default {
     }
     const due = clock.now() + 50_000;
     await complete();
-    await proof.waitFor(
-      "the early wake parks",
-      async () => (await runAt()) === due || reads > before + 2,
-      5_000,
-    );
     proof.expect(
       "the early wake defers CI until 60 seconds",
-      (await runAt()) === due && reads === before + 2,
+      (await proof.waitFor("the early wake parks", async () => (await runAt()) === due, 5_000)) &&
+        reads === before + 2,
     );
     clock.advance(50_000);
-    proof.expect(
-      "the deferred wake reads CI once",
-      (await waitForRead(before + 2)) && reads === before + 3,
-    );
+    const deferred = await waitForRead(before + 2);
+    proof.expect("the deferred wake reads CI once", deferred && reads === before + 3);
+    proof.expect("merge turns share the branch-rules cache", ruleReads === 1, ruleReads);
     clock.advance(60_000);
     proof.github.ci.pending = false;
     const merged = await proof.waitFor(

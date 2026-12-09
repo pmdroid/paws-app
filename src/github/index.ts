@@ -135,7 +135,7 @@ export type { CiRerunInput, CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { candidateCiResult, CI_TEST_SHARDS } from "./ci-result";
 export type { CandidateCiInput, CandidateCiResult } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
-export { trackReadinessReads } from "./readiness";
+export { readinessClient, trackReadinessReads } from "./readiness";
 export type {
   FailedCheck,
   HeadChecks,

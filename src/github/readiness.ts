@@ -215,6 +215,16 @@ export const LOG_TAIL_CHARS = 6000;
 export type OwnComment = (comment: { author: string | null; body: string }) => boolean;
 type ReadinessRead = (head: string) => "wake" | "backstop" | "reread";
 const readinessReads = new AsyncLocalStorage<ReadinessRead>();
+const readinessClients = new WeakMap<GitHubClient, GitHubClient>();
+
+export function readinessClient(
+  client: GitHubClient,
+  request: GitHubClient["request"],
+): GitHubClient {
+  const wrapped = { request };
+  readinessClients.set(wrapped, readinessClients.get(client) ?? client);
+  return wrapped;
+}
 
 export function trackReadinessReads<T>(read: ReadinessRead, run: () => T): T {
   return readinessReads.run(read, run);
@@ -283,9 +293,8 @@ export async function waitForMergeReadiness(input: ReadinessInput): Promise<Read
  * reported on `head`, and every reported check finished with SUCCESS.
  */
 export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
-  incrementCounter("github.readiness_read", {
-    reason: readinessReads.getStore()?.(input.head) ?? "reread",
-  });
+  const reason = readinessReads.getStore()?.(input.head) ?? "reread";
+  incrementCounter("github.readiness_read", { reason });
   return githubCaller("checks", () => readReadiness(input));
 }
 
@@ -571,6 +580,7 @@ function readinessCache<T>() {
   const clients = new WeakMap<GitHubClient, Map<string, Entry>>();
   return (client: GitHubClient, key: string | undefined, read: () => Promise<T>): Promise<T> => {
     if (!key) return read();
+    client = readinessClients.get(client) ?? client;
     const cache = clients.get(client) ?? new Map<string, Entry>();
     clients.set(client, cache);
     const cached = cache.get(key);
@@ -578,9 +588,7 @@ function readinessCache<T>() {
     if (!cached && cache.size >= 512) cache.delete(cache.keys().next().value!);
     const entry = { until: Infinity, value: read() };
     cache.set(key, entry);
-    const discard = () => {
-      if (cache.get(key) === entry) cache.delete(key);
-    };
+    const discard = () => cache.get(key) === entry && cache.delete(key);
     void entry.value.then((result) => {
       if (result == null) discard();
       else entry.until = Date.now() + 10 * 60_000;
