@@ -131,7 +131,7 @@ test("a stop received by instance B aborts the turn on instance A, which owns th
       return jobs.some((job) => job.status === "done") && jobs;
     });
     expect(turn.controller.signal.aborted).toBe(true);
-    expect(deliveries.map((job) => job.status)).toEqual(["done"]);
+    expect(deliveries).toEqual([expect.objectContaining({ status: "done" })]);
     expect((await listJobs(a.db)).some((job) => job.queue === commandDeliveryQueue(b.id))).toBe(
       false,
     );
