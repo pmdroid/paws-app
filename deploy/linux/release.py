@@ -1,4 +1,5 @@
 import argparse
+import datetime
 import hashlib
 import io
 import json
@@ -11,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+import urllib.parse
 
 
 BUN_VERSION = "1.4.4"
@@ -457,6 +459,39 @@ def parse_agent_manifest(content):
     for agent, entry in agents.items():
         check_agent_entry(agent, entry)
     return manifest
+
+
+def npm_package(package):
+    with urllib.request.urlopen(
+        "https://registry.npmjs.org/" + urllib.parse.quote(package, safe=""), timeout=15
+    ) as response:
+        return json.load(response)
+
+
+def published_at(metadata, version):
+    timestamp = metadata["time"].get(version)
+    return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")) if timestamp else None
+
+
+def newest_stable_version(metadata, cutoff):
+    eligible = []
+    for version, entry in metadata["versions"].items():
+        if not SEMVER.fullmatch(version) or entry.get("deprecated") or not entry.get("dist", {}).get("integrity"):
+            continue
+        published = published_at(metadata, version)
+        if published is not None and published <= cutoff:
+            eligible.append(version)
+    return max(eligible, key=version_parts, default=None)
+
+
+def version_parts(version):
+    return tuple(map(int, version.split("-")[0].split(".")))
+
+
+def stale_agent_pin(pin, latest, metadata):
+    pinned_at = published_at(metadata, pin)
+    latest_at = published_at(metadata, latest)
+    return pinned_at is not None and latest_at is not None and latest_at - pinned_at > datetime.timedelta(days=14)
 
 
 def agent_entry(bun, agent, version, workspace, seed=None, registry=None, pins=None):

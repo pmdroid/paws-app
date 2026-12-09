@@ -22,7 +22,7 @@ test("runner package builds run only for published releases, and publication wai
     { architecture: "amd64", platform: "linux-x64", runner: "ubuntu-24.04" },
     { architecture: "arm64", platform: "linux-arm64", runner: "ubuntu-24.04-arm" },
   ]);
-  expect(workflow.jobs.publish.needs).toBe("build");
+  expect(workflow.jobs.publish.needs).toEqual(["build", "compatibility"]);
   expect(workflow.permissions).toEqual({});
   expect(workflow.jobs.publish.permissions).toEqual({ contents: "write" });
 });
