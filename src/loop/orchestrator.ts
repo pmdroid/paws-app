@@ -8353,7 +8353,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
     };
-    return advanceMerge(
+    const step = await advanceMerge(
       this.store,
       { itemId, payload, jobId },
       {
@@ -8434,6 +8434,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         completed: () => this.dispatch(),
       },
     );
+    if (step.kind === "wait")
+      await this.store.transaction(
+        function* (this: Orchestrator, q: Q) {
+          const item = yield* getWorkItemSteps(q, itemId);
+          if (item?.state === "merge_queue")
+            yield* this.statusAfterPullRequestSteps(q, item, step.message, step.reason);
+        }.bind(this),
+      );
+    return step;
   }
 
   private async rerunCi(
@@ -9410,18 +9419,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ),
       voice: {
         thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
-        status: (q, item, body) => this.statusAfterPullRequestSteps(q, item, body),
+        status: (q, item, body, _key, reason) =>
+          this.statusAfterPullRequestSteps(q, item, body, reason),
         afterPullRequest: (item, body, key) => this.postAfterPullRequest(item, body, key),
         flush: () => this.flush(),
       },
     };
   }
 
-  private *statusAfterPullRequestSteps(q: Q, item: WorkItemRecord, body: string): Steps<void> {
+  private *statusAfterPullRequestSteps(
+    q: Q,
+    item: WorkItemRecord,
+    body: string,
+    reason?: MergeWait["reason"] | "squash",
+  ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
     const progress = yield* this.sessionProgressSteps(q, item);
-    if (progress) yield* progress.mergeStatus(q, body);
+    if (progress) yield* progress.mergeStatus(q, body, reason);
     void this.flush().catch((caughtError10) => {
       journalCaught(
         caughtError10,
