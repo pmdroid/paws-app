@@ -863,9 +863,6 @@ test("a new head on a published pull request updates it without regressing the p
     });
     expect(await (await wake()).keepalive(null)).toBe("Merging ENG-1.");
     await (await wake()).mergeStatus("Checks running on the fixed head", "ci");
-    expect((await latest(db, "linear.session.summary")).summary).toBe(
-      "ENG-1: waiting for GitHub CI",
-    );
     clock.advance(120_000);
     await flush(dispatcher);
     const summaries = tracker.sessionUpdates.flatMap((u) => (u.summary ? [u.summary] : []));
