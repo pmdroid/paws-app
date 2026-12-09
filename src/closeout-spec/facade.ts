@@ -1,3 +1,4 @@
+import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 /**
  * In-process Closeout draft 0.1 operations.
@@ -462,7 +463,8 @@ export async function trustedMainFile(
   path: string,
   remote?: GitReader,
 ): Promise<
-  { ok: true; bytes: Uint8Array | null; commit: string } | { ok: false; message: string }
+  | { ok: true; bytes: Uint8Array | null; commit: string }
+  | ({ ok: false; message: string } & PolicyReadError)
 > {
   const reader = remote ?? gitReader;
   if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
@@ -555,10 +557,7 @@ export async function reviewRequirements(
     }
   | { ok: false; message: string }
 > {
-  const loaded = await loadPolicy({
-    repo,
-    git: reader,
-  });
+  const loaded = await loadOrigin(repo, [], reader);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -905,7 +904,7 @@ export type PolicyDigests = {
   ci?: readonly { id: string; ci: string; selectsTests?: boolean }[];
 };
 
-export type PolicyUnreadable = {
+export type PolicyUnreadable = PolicyReadError & {
   ok: false;
   message: string;
   path: string;
@@ -926,6 +925,8 @@ export async function readMainPolicy(
     message: loaded.ok ? `no ${PUBLIC_POLICY_PATH} on main` : loaded.message,
     path: PUBLIC_POLICY_PATH,
     main,
+    kind: loaded.ok ? "not_found" : (loaded.kind ?? "invalid"),
+    retryAfterMs: loaded.ok ? undefined : loaded.retryAfterMs,
     commit: loaded.ok ? null : await lastPolicyChange(repo, main),
   };
 }
@@ -1576,11 +1577,14 @@ async function resolvePair(
 async function loadOrigin(
   repo: string,
   checkoutExclusions: readonly string[] = [],
+  reader = gitReader,
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
-    git: gitReader,
+    git: reader,
   });
+  if (!loaded.ok && loaded.kind === "unavailable")
+    throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs);
   if (loaded.ok && loaded.policy.source !== "none" && checkoutExclusions.length) {
     loaded.policy = {
       ...loaded.policy,

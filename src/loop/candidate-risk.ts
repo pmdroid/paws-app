@@ -70,13 +70,14 @@ export async function gitHubRiskInputs(
   const changed = await reader.changedPaths(repo, base, head);
   if (!changed?.ok) throw new Error("Candidate changed paths are unavailable");
   let listed = await reader.listBlobs(repo, base, HIGH_RISK_PATHS_FILE);
-  if (!listed.ok && (await reader.fill(repo)))
+  if (!listed.ok && (await reader.fill(repo)) === true)
     listed = await reader.listBlobs(repo, base, HIGH_RISK_PATHS_FILE);
   if (!listed.ok) throw new Error("Base risk policy is unavailable");
   const file = listed.blobs.find((entry) => entry.path === HIGH_RISK_PATHS_FILE);
   if (!file || !file.mode.startsWith("100")) return { changed: changed.paths, fileGlobs: [] };
   let read = await reader.readBlob(repo, file.object);
-  if (!read.ok && (await reader.fill(repo))) read = await reader.readBlob(repo, file.object);
+  if (!read.ok && (await reader.fill(repo)) === true)
+    read = await reader.readBlob(repo, file.object);
   if (!read.ok) throw new Error("Base risk policy blob is unavailable");
   const text = new TextDecoder().decode(read.bytes.slice(0, HIGH_RISK_PATHS_FILE_MAX_BYTES));
   return { changed: changed.paths, fileGlobs: parseHighRiskPathsFile(text) };

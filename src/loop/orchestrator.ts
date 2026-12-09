@@ -84,7 +84,7 @@ import {
 } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
-import { nudgeJobRunAtSteps, parkLeasedJobSteps } from "../db";
+import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
 import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
@@ -291,6 +291,7 @@ import {
   fixChangedPaths,
   samePatch,
   reviewRequirements,
+  PolicyReadUnavailable,
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
@@ -918,7 +919,11 @@ import {
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
-import { policyBlockedRepositories, retryPolicyBlocks } from "./policy-block";
+import {
+  POLICY_BLOCK_CHECK_MS,
+  policyBlockedRepositories,
+  retryPolicyBlocks,
+} from "./policy-block";
 import { classifyPathsRisk, gitHubRiskInputs } from "./candidate-risk";
 import {
   askRiskApproval,
@@ -2517,7 +2522,7 @@ export class Orchestrator {
     jobs.register(JOB_KIND.start, async (job, context) => {
       if (await this.waitingForConversation(job, context)) return;
       if (await this.waitingForRunnerSlot(job)) return;
-      await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
+      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
@@ -2526,7 +2531,7 @@ export class Orchestrator {
       if (await this.waitingForRunnerSlot(job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
       await this.announceFixRound(job);
-      await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
+      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
       await this.finishFixRound(job);
     });
@@ -2578,7 +2583,7 @@ export class Orchestrator {
         )
           return;
         try {
-          await this.runLeasedJob(job, context, () =>
+          const settled = await this.runLeasedJob(job, context, () =>
             this.runOwnedJob(job.payload, () =>
               this.reverify(job.payload, job.id, async () => {
                 const owned = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -2591,7 +2596,7 @@ export class Orchestrator {
               }),
             ),
           );
-          await this.settleVerifying(job, context);
+          if (settled) await this.settleVerifying(job, context);
         } catch (error) {
           if (error instanceof VerificationHeld && (await context.isCurrent())) {
             const held =
@@ -3224,6 +3229,7 @@ export class Orchestrator {
     try {
       await this.executeQueued(job);
     } catch (error) {
+      if (error instanceof PolicyReadUnavailable) throw error;
       const itemId = readString(job.payload, "itemId");
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (
@@ -4396,14 +4402,148 @@ export class Orchestrator {
     });
   }
 
+  private readonly policyReadRetries = new Map<
+    string,
+    {
+      binding: RepositoryBinding;
+      since: number;
+      count: number;
+      at: number;
+      rateLimitedUntil: number;
+      error: PolicyReadUnavailable;
+      probe?: boolean;
+    }
+  >();
+
+  private pendingPolicyRead(key: string) {
+    const retry = this.policyReadRetries.get(key);
+    if (retry && !retry.probe && this.now() > retry.at + POLICY_BLOCK_CHECK_MS) {
+      this.policyReadRetries.delete(key);
+      return undefined;
+    }
+    return retry;
+  }
+
+  private waitForPolicyRead(key: string, rateLimitOnly = false) {
+    const retry = this.policyReadRetries.get(key);
+    if (retry && this.now() < (rateLimitOnly ? retry.rateLimitedUntil : retry.at))
+      throw new PolicyReadUnavailable(retry.error.message, undefined, retry.error.path, true);
+  }
+
+  private async recordPolicyReadFailure(
+    binding: RepositoryBinding,
+    error: PolicyReadUnavailable,
+    probe = false,
+  ) {
+    const repository = `${binding.owner}/${binding.repo}`;
+    const key = `${repository}/${error.path}`;
+    const prior = this.pendingPolicyRead(key);
+    const now = this.now();
+    const since = prior?.since ?? now;
+    const pending = prior && now < prior.at;
+    const count = pending ? prior.count : (prior?.count ?? 0) + 1;
+    const rateLimitedUntil = Math.max(
+      prior?.rateLimitedUntil ?? 0,
+      now + (error.retryAfterMs ?? 0),
+    );
+    const at = Math.max(
+      rateLimitedUntil,
+      pending ? prior.at : now + Math.min(120_000, 15_000 * 2 ** (count - 1)),
+    );
+    const retry = {
+      binding,
+      since,
+      count,
+      at,
+      rateLimitedUntil,
+      error,
+      probe: probe || prior?.probe,
+    };
+    this.policyReadRetries.set(key, retry);
+    if (now - since >= 30 * 60_000)
+      await holdForPolicyOutage(this.store, {
+        repository,
+        unreadable: {
+          path: error.path,
+          main: "",
+          commit: null,
+          message: `GitHub has not answered for 30 min (${error.message})`,
+        },
+        now,
+      });
+    return retry;
+  }
+
+  private async retryPolicyRead(
+    job: Job,
+    context: JobContext,
+    item: WorkItemRecord,
+    error: PolicyReadUnavailable,
+  ) {
+    if (item.cancelRequested || this.shuttingDown || !(await context.isCurrent())) return false;
+    const binding = await this.repositoryForItem(item);
+    if (!binding) return false;
+    const repository = `${binding.owner}/${binding.repo}`;
+    const now = this.now();
+    const attempts = error.cached ? job.attempts - 1 : job.attempts;
+    const exhausted = attempts >= job.maxAttempts;
+    const retry = error.cached
+      ? this.policyReadRetries.get(`${repository}/${error.path}`)
+      : await this.recordPolicyReadFailure(binding, error, exhausted);
+    const at = retry?.at ?? now;
+    const label = error.path === REPOSITORY_CONFIG_PATH ? `\`${error.path}\`` : "Closeout policy";
+    const message = `Couldn't read ${repository}'s ${label} from GitHub (${error.message})`;
+    if (exhausted) {
+      if (await context.isCurrent())
+        await this.fail(item, "run_error", `Stopped after ${attempts} attempts. ${message}.`);
+      return false;
+    }
+    const waiting = `${message}; retrying.`;
+    await this.post(
+      item,
+      "thought",
+      waiting,
+      `${item.id}:policy-read:${error.path}:${retry?.since ?? now}`,
+    );
+    if (
+      (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
+      (item.state === "running" && job.queue === JOB_KIND.start)
+    ) {
+      await this.settleItemAwake(item.id);
+      await deferWorkItem(this.store, item, {
+        retry: 0,
+        delayMs: Math.max(0, at - now),
+        maxAttempts: job.maxAttempts - attempts,
+        handoff: null,
+        message: null,
+        now,
+      });
+      return true;
+    }
+    return this.store.run((q) =>
+      retryLeasedJobSteps(q, job, at, waiting, attempts, {
+        ...(job.payload as Record<string, unknown>),
+        policyReadRetry: true,
+      }),
+    );
+  }
+
   private async startPolicyReady(item: WorkItemRecord): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const signal = (await this.signalForItem(item.id)) ?? AbortSignal.timeout(120_000);
+    const name = `${repository.owner}/${repository.repo}`;
+    this.waitForPolicyRead(`${name}/.agents/closeout.yaml`);
     const policy = await this.readRepositoryMainPolicy(repository, item, signal);
-    if (!("ok" in policy)) return true;
+    if ("ok" in policy && policy.kind === "unavailable")
+      throw new PolicyReadUnavailable(policy.message, policy.retryAfterMs);
+    this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
+    if (!("ok" in policy)) {
+      await policyLoads(this.store, name, this.now());
+      return true;
+    }
     await holdForPolicyOutage(this.store, {
-      repository: `${repository.owner}/${repository.repo}`,
+      repository: name,
       unreadable: policy,
       now: this.now(),
     });
@@ -4414,15 +4554,23 @@ export class Orchestrator {
     if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
+    const name = `${repository.owner}/${repository.repo}`;
+    const key = `${name}/${REPOSITORY_CONFIG_PATH}`;
+    this.waitForPolicyRead(key);
     const admission = this.repositoryAdmissions.get(item.id);
     const file =
       admission?.file &&
+      (admission.file.kind !== "unavailable" || !this.policyReadRetries.has(key)) &&
       admission.repository &&
       sameRepository(admission.repository, repository) &&
       admission.expires > this.now()
         ? admission.file
         : await this.readRepositoryFile(item.id, repository);
+    if (file.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    this.policyReadRetries.delete(key);
     if (!(await this.repositoryConfigReady(item, repository, file))) return false;
+    await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -4437,7 +4585,7 @@ export class Orchestrator {
     repository: RepositoryBinding,
     file: RepositoryConfig,
   ): Promise<boolean> {
-    if (!file.missing && !file.error) return true;
+    if (file.kind === "unavailable" || (!file.missing && !file.error)) return true;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
       return false;
@@ -4467,6 +4615,8 @@ export class Orchestrator {
         locate: () => ({ ...repository, client: github.client, ...this.gitHubCredentials(github) }),
       });
       const main = await reader.fetchOriginMain(path);
+      if (!main.ok && main.kind === "unavailable")
+        throw new PolicyReadUnavailable(main.stderr, main.retryAfterMs);
       if (!main.ok) throw new Error(main.stderr);
       return readMainPolicy(path, main.commit, reader);
     }
@@ -5541,7 +5691,7 @@ export class Orchestrator {
         deferred = true;
         throw error;
       }
-      const githubFault = isGitHubWorkspaceFault(error);
+      const githubFault = isGitHubWorkspaceFault(error) || error instanceof PolicyReadUnavailable;
       if (
         !githubFault &&
         starting &&
@@ -6644,7 +6794,17 @@ export class Orchestrator {
         };
       }
       const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
+      if (repository)
+        this.waitForPolicyRead(
+          `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,
+          true,
+        );
       const verdict = await gate[decide ? "decide" : "run"](evaluated);
+      if (repository && verdict.result?.decision?.policy.digest) {
+        const name = `${repository.owner}/${repository.repo}`;
+        this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
+        await policyLoads(this.store, name, this.now());
+      }
       if (stoppedOnRule === undefined) return verdict;
       const decided = await gate.decide(evaluated);
       const ruleFailed = decided.result?.decision?.items.some(
@@ -8503,6 +8663,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             publicUrl: this.options.publicUrl ?? null,
           }),
         policyLoads: async (repository) => {
+          this.policyReadRetries.delete(`${repository}/.agents/closeout.yaml`);
           await policyLoads(this.store, repository, this.now());
         },
         mergeResultPolicy: async (_, worktree, heads) => {
@@ -10801,32 +10962,59 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async checkPolicyBlocks(): Promise<void> {
-    for (const { repository, questionId, path } of await this.store.run(listPolicyOutagesSteps)) {
+    const outages = new Map(
+      (await this.store.run(listPolicyOutagesSteps)).map((row) => [
+        `${row.repository}/${row.path}`,
+        row,
+      ]),
+    );
+    const keys = new Set([...outages.keys(), ...this.policyReadRetries.keys()]);
+    for (const key of keys) {
+      const outage = outages.get(key);
+      const retry = this.pendingPolicyRead(key);
+      if (!outage && !retry?.probe) continue;
+      const path = outage?.path ?? retry!.error.path;
+      const waitUntil = path === REPOSITORY_CONFIG_PATH ? retry?.at : retry?.rateLimitedUntil;
+      if (waitUntil !== undefined && this.now() < waitUntil) continue;
+      const repository = outage?.repository ?? `${retry!.binding.owner}/${retry!.binding.repo}`;
+      const binding =
+        retry?.binding ?? (await this.store.run((q) => policyOutageBindingSteps(q, repository)));
       try {
         if (path === REPOSITORY_CONFIG_PATH) {
           const [owner, repo] = repository.split("/") as [string, string];
           const file = await this.readRepositoryFile(null, { owner, repo });
           if (!file.missing && !file.error) {
             for (const [id, entry] of this.repositoryAdmissions) {
-              const binding = entry.repository;
-              if (binding && `${binding.owner}/${binding.repo}` === repository)
+              const admitted = entry.repository;
+              if (admitted && `${admitted.owner}/${admitted.repo}` === repository)
                 this.repositoryAdmissions.delete(id);
             }
+            this.policyReadRetries.delete(key);
             await policyLoads(this.store, repository, this.now(), path);
-          }
+          } else if (file.kind === "unavailable") {
+            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, path);
+          } else this.policyReadRetries.delete(key);
           continue;
         }
-        const binding = await this.store.run((q) => policyOutageBindingSteps(q, repository));
         if (!binding) continue;
         const policy = await this.readRepositoryMainPolicy(binding);
-        if (!("ok" in policy)) await policyLoads(this.store, repository, this.now());
-        else if (!questionId)
-          await holdForPolicyOutage(this.store, {
-            repository,
-            unreadable: policy,
-            now: this.now(),
-          });
+        if (!("ok" in policy)) {
+          this.policyReadRetries.delete(key);
+          await policyLoads(this.store, repository, this.now());
+        } else if (policy.kind === "unavailable") {
+          throw new PolicyReadUnavailable(policy.message, policy.retryAfterMs);
+        } else {
+          this.policyReadRetries.delete(key);
+          if (!outage?.questionId)
+            await holdForPolicyOutage(this.store, {
+              repository,
+              unreadable: policy,
+              now: this.now(),
+            });
+        }
       } catch (error) {
+        if (binding && error instanceof PolicyReadUnavailable)
+          await this.recordPolicyReadFailure(binding, error, true);
         journalCaught(
           error,
           "orchestrator.checkPolicyOutages",
@@ -11092,8 +11280,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return null;
     });
-    const file = repository ? await this.readRepositoryFile(item.id, repository) : undefined;
-    if (repository && file) await this.repositoryConfigReady(item, repository, file);
+    let file: RepositoryConfig | undefined;
+    if (repository) {
+      const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+      const retry = this.pendingPolicyRead(key);
+      if (!retry || this.now() >= retry.at) {
+        file = await this.readRepositoryFile(item.id, repository);
+        if (file.kind === "unavailable")
+          await this.recordPolicyReadFailure(
+            repository,
+            new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH),
+          );
+        else {
+          if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
+          if (await this.repositoryConfigReady(item, repository, file))
+            await policyLoads(
+              this.store,
+              `${repository.owner}/${repository.repo}`,
+              this.now(),
+              REPOSITORY_CONFIG_PATH,
+            );
+        }
+      }
+    }
     const previous = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
     const labels = await this.readProfileLabels(
       item,
@@ -11630,6 +11839,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemId: string | null,
     repository: Pick<RepositoryBinding, "owner" | "repo">,
   ): Promise<RepositoryConfig> {
+    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    const retry = this.pendingPolicyRead(key);
+    if (retry && this.now() < retry.at)
+      return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
     try {
       return await (this.options.readRepositoryConfig ?? readMirrorRepositoryConfig)(
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
@@ -12415,7 +12628,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !(yield* this.canReportProgressSteps(
         q,
         item.id,
-        key === `${item.id}:repository` || key.startsWith("paused-runner:"),
+        key === `${item.id}:repository` ||
+          key.startsWith("paused-runner:") ||
+          key.startsWith(`${item.id}:policy-read:`),
         closeout,
       )) &&
       (kind === "thought" ||
@@ -12655,9 +12870,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     job: Job,
     context: JobContext,
     operation: () => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const itemId = readString(job.payload, "itemId");
-    if (!itemId) return;
+    if (!itemId) return false;
     if (this.jobContexts.has(itemId)) throw new Error("Task already has an owned job operation");
     if (!(await context.isCurrent())) throw context.signal.reason;
     this.jobContexts.set(itemId, context);
@@ -12668,6 +12883,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await operation();
       if (!(await context.isCurrent())) throw context.signal.reason;
       if (this.shuttingDown && (await this.stillQueued(itemId))) throw new PawsShutdown();
+      return true;
+    } catch (error) {
+      if (error instanceof PolicyReadUnavailable) {
+        const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+        if (item && (await this.retryPolicyRead(job, context, item, error))) return false;
+      }
+      throw error;
     } finally {
       if (this.jobContexts.get(itemId) === context) {
         this.jobContexts.delete(itemId);

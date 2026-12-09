@@ -85,13 +85,21 @@ export function createRepositoryVmReader(
 }
 
 function repositoryConfigFrom(
-  read: Awaited<ReturnType<typeof upstreamMainFile>>,
+  read: Awaited<ReturnType<typeof trustedMainFile>> | Awaited<ReturnType<typeof upstreamMainFile>>,
 ): RepositoryConfig {
-  if (!read.ok)
+  if (!read.ok) {
+    const kind = "kind" in read ? read.kind : undefined;
     return {
       vm: { packages: [] },
-      error: `\`${REPOSITORY_CONFIG_PATH}\` could not be read: ${read.message}`,
+      ...(kind
+        ? { kind, retryAfterMs: "retryAfterMs" in read ? read.retryAfterMs : undefined }
+        : {}),
+      error:
+        kind === "unavailable"
+          ? read.message
+          : `\`${REPOSITORY_CONFIG_PATH}\` could not be read: ${read.message}`,
     };
+  }
   if (read.bytes === null)
     return {
       vm: { packages: [] },

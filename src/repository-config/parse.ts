@@ -46,7 +46,7 @@ export type RepositoryMerge = {
   suggestedFindings?: SuggestedFindingsMode;
 };
 
-export type RepositoryConfig = {
+export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
   vm: RepositoryVm;
   description?: string;
   agents?: z.infer<typeof agentsSchema>;

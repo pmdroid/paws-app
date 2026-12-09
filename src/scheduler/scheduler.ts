@@ -30,6 +30,7 @@ import {
   listTaskBlocksSteps,
   mergeQueueReadyTimesSteps,
   pendingRunnerWaitsSteps,
+  pendingPolicyReadJobsSteps,
   runnerNameSteps,
   releaseIdleSessionItemSteps,
   runnerTaskSlotsSteps,
@@ -685,7 +686,9 @@ async function admit(
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
           policyHolds.set(
             item.id,
-            `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
+            outage.error.startsWith("GitHub has not answered for 30 min (")
+              ? `item ${item.identifier ?? item.id} held: ${outage.repository}'s ${label} read is waiting for GitHub (${outage.error}).`
+              : `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
           );
         } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
       }
@@ -699,7 +702,11 @@ async function admit(
       entry.pause = pause.line;
     }
     const paused = new Set(starts.filter(({ pause }) => pause).map(({ item }) => item.id));
+    const policyRetries = new Map(
+      (yield* pendingPolicyReadJobsSteps(q)).map((row) => [row.itemId, row]),
+    );
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
+    for (const id of ready) if ((policyRetries.get(id)?.runAt ?? now) > now) ready.delete(id);
     yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
     if (options.sessionFor)
       yield* reportDependencyCycles(q, items, admission, options.sessionFor, now, inputs);
@@ -1160,7 +1167,9 @@ async function admit(
       const handoff = options.handoffForItem
         ? yield* options.handoffForItem(q, item.id)
         : undefined;
-      let jobId = yield* latestItemJobIdSteps(q, item.id, ["run.resume"], ["pending"]);
+      let jobId =
+        policyRetries.get(item.id)?.id ??
+        (yield* latestItemJobIdSteps(q, item.id, [JOB_KIND.resume], ["pending"]));
       if (jobId === null) {
         jobId = yield* enqueueJobSteps(q, {
           queue: JOB_KIND.start,

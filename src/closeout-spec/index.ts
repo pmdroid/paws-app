@@ -226,3 +226,5 @@ export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";
 export { createFakeGitReader, type GitReader } from "./policy/git";
+
+export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
