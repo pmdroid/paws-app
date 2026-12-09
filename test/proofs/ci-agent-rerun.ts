@@ -154,19 +154,18 @@ items:
       head_sha: item!.acceptedHead!,
       head_branch: proof.github.opened[0]!.head,
     };
-    const actions = createFakeCiRuns([
-      {
-        ...check,
-        id: 42,
-        check_suite_id: check.id,
-        head_repository: repository,
-        event: "pull_request",
-        run_attempt: 2,
-        status: "in_progress",
-        conclusion: null,
-        updated_at: new Date().toISOString(),
-      },
-    ]);
+    const run = {
+      ...check,
+      id: 42,
+      check_suite_id: check.id,
+      head_repository: repository,
+      event: "pull_request",
+      run_attempt: 2,
+      status: "in_progress",
+      conclusion: null,
+      updated_at: new Date().toISOString(),
+    };
+    const actions = createFakeCiRuns([run]);
     const release = Promise.withResolvers<void>();
     const itemCi = createItemCiQueue((event, body) =>
       recordItemCiDelivery(proof.store, event, body, () => ({
