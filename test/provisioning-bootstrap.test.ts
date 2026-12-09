@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -126,9 +127,11 @@ const TOKEN_KEY = [
 
 const TOKEN_PREFIX = "printf '%s' '";
 const TOKEN_SUFFIX =
-  "' | base64 -d | sudo openssl pkeyutl -decrypt -inkey /var/lib/paws-bootstrap/token-key.pem " +
+  "' | sudo bash -c 'set -o pipefail; umask 077; rm -f /var/lib/paws-bootstrap/enrollment-token.part" +
+  " && base64 -d | openssl pkeyutl -decrypt -inkey /var/lib/paws-bootstrap/token-key.pem " +
   "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 " +
-  "| sudo install -o root -g root -m 0600 /dev/stdin /var/lib/paws-bootstrap/enrollment-token" +
+  "> /var/lib/paws-bootstrap/enrollment-token.part" +
+  " && mv -f /var/lib/paws-bootstrap/enrollment-token.part /var/lib/paws-bootstrap/enrollment-token'" +
   " && sudo rm -f /var/lib/paws-bootstrap/token-key.pem" +
   " && sudo test -s /var/lib/paws-bootstrap/enrollment-token";
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -774,6 +777,23 @@ test("the staged files land with the right modes and the commands are valid shel
   }
 });
 
+test("a token that doesn't decrypt fails the token command and leaves no token file", async () => {
+  const exe = setup();
+  scriptToken(exe);
+  await createExeDevBootstrap(options(exe)).stageToken(VM, TOKEN);
+  const command = commands(exe).find((sent) => TOKEN_COMMAND.test(sent))!;
+  const vm = localVm();
+  mkdirSync(vm.stage, { recursive: true });
+  writeFileSync(
+    join(vm.stage, "token-key.pem"),
+    KEY.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  );
+  const ciphertext = TOKEN_COMMAND.exec(command)![1]!;
+  const wrong = command.replace(ciphertext, Buffer.from("not a ciphertext").toString("base64"));
+  expect(vm.run(wrong).exitCode).not.toBe(0);
+  expect(existsSync(join(vm.stage, "enrollment-token"))).toBe(false);
+});
+
 test("a second startInstall or enroll puts the config it computes now over an earlier attempt's", async () => {
   const OLD = `${JSON.stringify({ controlPlaneUrl: "https://paws.example.com", allowedRepositories: [] })}\n`;
   for (const second of ["startInstall", "enroll"] as const) {
@@ -1010,7 +1030,8 @@ test("the VM's own openssl key receives the token, and a failed enroll still rem
   expect(sent[1]).toMatch(TOKEN_COMMAND);
   expect(sent.some((command) => command.includes(TOKEN))).toBe(false);
   expect(readFileSync(join(vm.stage, "enrollment-token"), "utf8")).toBe(TOKEN);
-  expect(vm.modes()).toBe("0600 <stage>/enrollment-token\n");
+  expect(statSync(join(vm.stage, "enrollment-token")).mode & 0o777).toBe(0o600);
+  expect(sent[1]).not.toContain("/dev/stdin");
   expect(existsSync(join(vm.stage, "token-key.pem"))).toBe(false);
 
   const error = await bootstrapError(bootstrap.enroll(VM));
