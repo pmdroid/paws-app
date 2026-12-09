@@ -516,7 +516,7 @@ test("answering Retry on another runner after an overloaded check timeout moves 
       await exec(
         sql`INSERT INTO question(id,item_id,run_id,session_id,kind,body,options,status,answer,created_at,answered_at,reason)
           SELECT 'overloaded-' || id, item_id, id, 'session', 'runner-wait', 'Timed out.', '["Retry here","Retry on another runner","Stop"]'::jsonb,
-            'answered', 'Retry on another runner', 0, 1, 'runner_overloaded'
+            'answered', 'Retry on another runner', ${context.now}, ${context.now}, 'runner_overloaded'
           FROM run WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`,
       );
     },
