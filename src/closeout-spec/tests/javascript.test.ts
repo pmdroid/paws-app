@@ -72,6 +72,34 @@ test("the bun runner runs the full exec with the JUnit flags and names the faile
   expect(text).toContain(
     "Failed tests (1):\n- test/math.test.ts: math > adds: expect(received).toBe(expected)",
   );
+  const { testRetryKey: key } = JSON.parse(await failing.report()).required[0].result;
+  const retry = createCloseoutSession(root, {
+    policy: async () => workspacePolicyFiles(root),
+    testRetries: [{ id: "test", key, attempt: 1, files: ["test/math.test.ts"] }],
+  });
+  expect(await retry.run("test")).toContain("rerunning 1 failed files from attempt 1");
+  const safeFlags = ["--parallel=8", "--timeout=20000", "--no-orphans"];
+  for (const flag of [undefined, "--shard=1/2", "--bail=1", "-t=adds", "--unknown"]) {
+    const result = await runTestCheck({
+      item: {
+        id: "test",
+        kind: "command",
+        gate: "beforePR",
+        timeoutSeconds: 60,
+        exec: ["bun", "test", ...safeFlags, ...(flag ? [flag] : [])],
+        select: { runner: "bun" },
+      },
+      cwd: root,
+      base: "origin/main",
+      head: "HEAD",
+      env: {},
+      retry: { attempt: 1, files: ["test/math.test.ts"] },
+      execute: async () => ({ code: 1, timedOut: false }),
+    });
+    expect(result.selection).toMatchObject({
+      targets: flag ? ["test/math.test.ts", "test/ok.test.ts"] : ["test/math.test.ts"],
+    });
+  }
   expect(text.indexOf("Failed tests")).toBeLessThan(text.indexOf("(fail) math > adds"));
   expect(events.at(-1)).toMatchObject({
     type: "finished",
@@ -299,6 +327,25 @@ test("over_max direct runs the change's direct tests when the selection is over 
   expect(targets(under)).toEqual(["lib/math.test.ts", "test/barrel.test.ts", "test/lazy.test.ts"]);
 });
 
+test("CI-only files are omitted from graph and direct plans but run with full_on", async () => {
+  const changed = {
+    "lib/math.ts": "export const add = 2;\n",
+    "lib/math.test.ts": 'import { add } from "./math";\nadd;\n',
+  };
+  const ci_only = ["test/lazy*.test.ts"];
+  const reason = "test/lazy.test.ts matches select.ci_only and runs in CI";
+  const graph = await planned(changed, { ci_only });
+  expect(targets(graph)).toEqual(["lib/math.test.ts", "test/barrel.test.ts"]);
+  expect(graph.selection.reasons).toContain(reason);
+  const direct = await planned(changed, { ci_only, max_selected: 1, over_max: "direct" });
+  expect(direct.selection).toMatchObject({ mode: "selected", direct: true });
+  expect(targets(direct)).toEqual(["lib/math.test.ts"]);
+  expect(direct.selection.reasons).toContain(reason);
+  const full = await planned(changed, { ci_only, full_on: ["lib/math.ts"] });
+  expect(full.selection.mode).toBe("full");
+  expect(full.invocations[0]?.argv.at(-1)).toStartWith("--reporter-outfile=");
+});
+
 test("over_max direct also runs the direct tests when the selection can't be proved", async () => {
   const broken = {
     "lib/math.ts": "export const add = 2;\n",
@@ -476,24 +523,32 @@ test("vitest and jest select what the bun runner selects and name the failed tes
     const plan = await config(jestTestAdapter, ["bunx", "jest"], path);
     expect(plan.selection.reasons).toContain(`${path} changed`);
   }
-  for (const [adapter, report] of [
-    [vitestTestAdapter, VITEST_FAILING],
-    [jestTestAdapter, JEST_FAILING],
+  for (const [runner, adapter, report, exec] of [
+    ["vitest", vitestTestAdapter, VITEST_FAILING, ["vitest", "run"]],
+    ["jest", jestTestAdapter, JEST_FAILING, ["jest"]],
+    ["jest", jestTestAdapter, JEST_FAILING, ["jest", "-b"]],
   ] as const) {
     const root = mkdtempSync(join(tmpdir(), "paws-js-runner-"));
     roots.push(root);
+    git(root, "init", "-b", "main");
+    commit(root, `${runner}.config.ts`, "export default { bail: 1 };\n");
+    const base = git(root, "rev-parse", "HEAD");
+    commit(root, "test/math.test.ts", "export {};\n");
+    commit(root, "test/later.test.ts", "export {};\n");
     JEST_JUNIT(root);
     const result = await runTestCheck({
       item: {
-        ...{ id: "t", kind: "command", gate: "beforePR", exec: ["jest"], timeoutSeconds: 60 },
-        select: { runner: "jest" },
+        ...{ id: "t", kind: "command", gate: "beforePR", exec: [...exec], timeoutSeconds: 60 },
+        select: { runner },
       },
       cwd: root,
-      base: "HEAD",
+      base,
       head: "HEAD",
       env: {},
-      adapter: { plan: (context) => adapter.full(context), full: adapter.full },
+      adapter,
+      retry: { attempt: 1, files: ["test/math.test.ts"] },
       execute: async (invocation) => {
+        expect(invocation.argv.join(" ")).toContain("test/later.test.ts");
         const out = invocation.argv.find((part) => part.startsWith("--outputFile="));
         const dir = invocation.argv.find((part) => part.startsWith("JEST_JUNIT_OUTPUT_DIR="));
         const path = out?.slice(13) ?? join(dir!.slice(22), "junit.xml");

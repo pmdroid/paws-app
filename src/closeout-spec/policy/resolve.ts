@@ -297,6 +297,8 @@ function walk(
       if (raw.select !== undefined) {
         const fullOn = checkPathPatterns(raw.select.full_on ?? []);
         if (!fullOn.ok) return fullOn.message;
+        const ciOnly = checkPathPatterns(raw.select.ci_only ?? []);
+        if (!ciOnly.ok) return `select.ci_only: ${ciOnly.message}`;
         item.select = raw.select;
       }
       if (raw.dir !== undefined) item.dir = raw.dir;

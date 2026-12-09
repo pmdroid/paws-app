@@ -1,7 +1,7 @@
 import { journalCaught } from "../../journal";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { isAbsolute, join, posix, relative } from "node:path";
 import { readAt, snapshotAt, testChanges } from "./git";
 import { MAX_GO_REPORT_BYTES, parseGoJson } from "./go-json";
 import { MAX_REPORT_BYTES, parseJunit } from "./junit";
@@ -13,6 +13,7 @@ import type {
   TestContext,
   TestInvocation,
   TestPlan,
+  TestRetry,
   TestSelection,
 } from "./types";
 
@@ -36,6 +37,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
   execute: (invocation: TestInvocation, timeoutSeconds: number) => Promise<R>;
   adapter?: TestAdapter;
   reportRoot?: string;
+  retry?: TestRetry;
 }): Promise<TestCheckResult<R>> {
   const { item, cwd, base, head, env } = input;
   const reportDir = mkdtempSync(join(input.reportRoot ?? tmpdir(), "paws-test-report-"));
@@ -58,7 +60,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
     const adapter = input.adapter ?? adapterFor(item.select.runner);
     const plan =
       item.dir === undefined || adapter.plansInDir
-        ? await planOf(adapter, context)
+        ? await planOf(adapter, context, input.retry)
         : inDir(adapter, context);
     if (plan.problem !== undefined) {
       return {
@@ -80,7 +82,7 @@ export async function runTestCheck<R extends TestExecuted>(input: {
         break;
       }
     }
-    const read = ran ? underDir(readReport(plan), plan, item.dir) : { failures: [] };
+    const read = ran ? projectPaths(readReport(plan), plan, cwd, item.dir) : { failures: [] };
     const ok =
       ran &&
       results.every((result) => result.code === 0) &&
@@ -146,8 +148,32 @@ export function missingDir(checkout: string, dir: string | undefined, head: stri
   return `dir ${dir} does not exist at ${head}`;
 }
 
-async function planOf(adapter: TestAdapter, context: TestContext): Promise<TestPlan> {
+export function failedTestFiles(failures: readonly FailedTest[]): string[] | undefined {
+  const files = failures.map((failure) => (failure?.kind === "failed" ? failure.file : undefined));
+  if (
+    !files.length ||
+    !files.every((file): file is string => typeof file === "string" && file.length > 0)
+  )
+    return undefined;
+  return [...new Set(files)].sort();
+}
+
+async function planOf(
+  adapter: TestAdapter,
+  context: TestContext,
+  retry?: TestRetry,
+): Promise<TestPlan> {
   try {
+    if (adapter.retryFiles && retry?.files.length) {
+      const { paths } = await context.snapshot(context.head, null);
+      const { dir } = context.item;
+      const targets = [...retry.files];
+      if (targets.every((file) => paths.has(file) && (!dir || file.startsWith(`${dir}/`)))) {
+        const reason = `rerunning ${targets.length} failed files from attempt ${retry.attempt}`;
+        const plan = adapter.retryFiles(context, { mode: "selected", targets, reasons: [reason] });
+        if (plan) return { ...plan, note: reason };
+      }
+    }
     return await adapter.plan(context);
   } catch (error) {
     journalCaught(error, "tests.planOf.plan", context.item.id);
@@ -171,17 +197,20 @@ function inDir(adapter: TestAdapter, context: TestContext): TestPlan {
   };
 }
 
-function underDir(
+function projectPaths(
   read: { failures: FailedTest[]; problem?: string },
   plan: TestPlan,
+  cwd: string,
   dir: string | undefined,
 ): { failures: FailedTest[]; problem?: string } {
-  if (dir === undefined || plan.report.kind !== "junit") return read;
-  const failures = read.failures.map((failure) =>
-    failure.file === undefined || failure.file.startsWith("/")
-      ? failure
-      : { ...failure, file: posix.join(dir, failure.file) },
-  );
+  if (plan.report.kind !== "junit") return read;
+  const failures = read.failures.map((failure) => {
+    if (failure.file === undefined) return failure;
+    const file = isAbsolute(failure.file)
+      ? relative(cwd, failure.file)
+      : posix.join(dir ?? "", failure.file);
+    return { ...failure, file };
+  });
   return { ...read, failures };
 }
 

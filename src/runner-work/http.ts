@@ -91,6 +91,7 @@ export function createRunnerWorkHttp(
           commands: await work.commands(runnerId, {
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             reviewFallback: searchParams.get("reviewFallback") === "1",
+            testRetries: searchParams.get("testRetries") === "1",
           }),
         });
       if (path === "/v1/heartbeat" && request.method === "POST") {

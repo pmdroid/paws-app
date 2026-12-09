@@ -59,6 +59,7 @@ import type {
   TestSelect,
 } from "./types";
 import {
+  failedTestFiles,
   failedTestsText,
   fittedTests,
   missingDir,
@@ -82,6 +83,7 @@ export type SessionCommandResult = {
   stderr: string;
   truncated: boolean;
   failedTests?: FailedTest[];
+  testRetryKey?: string;
   testSelection?: StoredTestSelection;
 };
 
@@ -156,6 +158,7 @@ export type CloseoutSessionOptions = {
   fromCi?: readonly string[];
   carried?: readonly string[];
   builtinRulecheck?: boolean;
+  testRetries?: readonly { id: string; key: string; attempt: number; files: readonly string[] }[];
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
 };
@@ -1459,6 +1462,17 @@ async function execute(
     (options.focus?.since !== undefined && options.focus.policyDigest === policyDigest
       ? options.focus.head
       : base) ?? "";
+  const testRetryKey = createHash("sha256")
+    .update(JSON.stringify([head, testBase, policyDigest, pullRequestDraftKey(draft)]))
+    .digest("hex");
+  const resumed = memory.has(item.id) ? undefined : options.testRetries;
+  const prior = memory.get(item.id);
+  const files = failedTestFiles(prior?.result?.failedTests ?? []);
+  const retry = !cleanBefore
+    ? undefined
+    : prior?.result?.testRetryKey === testRetryKey && files
+      ? { attempt: progress.attempt - 1, files }
+      : resumed?.find((entry) => entry.id === item.id && entry.key === testRetryKey);
   const missing = missingDir(workspace, item.dir, progress.head);
   const ranProbe =
     probe && base && head
@@ -1480,6 +1494,7 @@ async function execute(
           cwd: workspace,
           head,
           base: testBase,
+          retry,
           env: commandEnv({ runtimeBinPaths: options.runtimeBinPaths, basePath: options.basePath }),
           execute: (invocation, seconds) => spawnIn(invocation.cwd, invocation.argv, seconds),
         })
@@ -1546,6 +1561,8 @@ async function execute(
         }
       : {}),
   };
+  if (tests && result.code === 1 && !result.timedOut && cleanBefore && cleanAfter && head === after)
+    state.result.testRetryKey = testRetryKey;
   state.kind = item.kind;
   const finished = (outcome: "passed" | "failed" | "exhausted") => {
     const stdout = lastChars(state.result!.stdout);
@@ -2032,14 +2049,14 @@ function spawnCommand(
       finish({ code: 127, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("close", (code) =>
-      finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) }),
+      finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) }),
     );
     child.on("exit", (code) => {
       stopOutput?.();
       drain = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
-        finish({ code: code ?? 1, timedOut, cancelled, output: output.slice(-6_000) });
+        finish({ code: code ?? 128, timedOut, cancelled, output: output.slice(-6_000) });
       }, OUTPUT_DRAIN_MS);
     });
     if (signal?.aborted) onAbort();

@@ -1,3 +1,4 @@
+import { excludeCiOnly } from "./ci-only";
 import { join, posix } from "node:path";
 import { anyPathMatches, pathMatches } from "../evaluate/paths";
 import {
@@ -24,7 +25,7 @@ const PREFIXES = [
 
 const SHARED =
   /^(conftest\.py|pyproject\.toml|uv\.lock|poetry\.lock|requirements[^/]*\.txt|setup\.py|setup\.cfg|pytest\.ini|tox\.ini)$/;
-const PYTEST_CONFIG = /(^|\/)(pytest\.ini|setup\.cfg|pyproject\.toml|tox\.ini)$/;
+const PYTEST_CONFIG = /(^|\/)(\.?pytest\.(?:ini|toml)|setup\.cfg|pyproject\.toml|tox\.ini)$/;
 const REFUSED = /^--(keyword|junit-?xml)(=|$)/;
 const SHORT_FLAGS = "qvxsl";
 const SHORT_VALUED = "pWrocmn";
@@ -39,7 +40,14 @@ function optionAllowed(part: string): boolean {
   return true;
 }
 
-function invocation(context: TestContext, selection: TestPlan["selection"]): TestPlan {
+function invocation(context: TestContext, raw: TestPlan["selection"]): TestPlan {
+  const selection = raw.mode === "selected" ? excludeCiOnly(context, raw) : raw;
+  if (selection.mode === "selected" && !selection.targets.length)
+    return {
+      selection,
+      invocations: [{ cwd: context.dir, argv: ["true"] }],
+      report: { kind: "none" },
+    };
   const outfile = join(context.reportDir, "junit.xml");
   const dir = context.item.dir;
   const files = selection.mode === "selected" ? selection.targets : [];
