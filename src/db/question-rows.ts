@@ -119,7 +119,7 @@ export function* askedQuestionRowSteps(
 export function* answeredRunQuestionSteps(
   q: Q,
   runId: string,
-  reason: string,
+  selector: { reason: string } | { kind: "agent" },
 ): Steps<string | null> {
   const { question } = q.t;
   const row = yield* q.one(
@@ -129,7 +129,9 @@ export function* answeredRunQuestionSteps(
       .where(
         and(
           eq(question.runId, runId),
-          eq(question.reason, reason),
+          "reason" in selector
+            ? eq(question.reason, selector.reason)
+            : eq(question.kind, selector.kind),
           eq(question.status, "answered"),
         ),
       )

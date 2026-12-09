@@ -400,9 +400,13 @@ export function* itemRunnerVerdictsSteps(
 ): Steps<ItemRunnerVerdicts | null> {
   const found = yield* runnerVerdictsSteps(q, input, checks);
   if (!found) return null;
-  const { repository, runners, precomputed } = found;
+  const { repository, precomputed } = found;
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
+  const runners = found.runners.filter(
+    ({ id }) => id !== placement.handedOverFrom && !placement.excludeRunnerIds?.includes(id),
+  );
+  const pinnedRunnerId = placement.handedOverFrom ? undefined : placement.pinnedRunnerId;
   const pinned = new Set<string>();
   const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
   try {
@@ -432,8 +436,8 @@ export function* itemRunnerVerdictsSteps(
     if (error instanceof PlacementUnavailableError) return null;
     throw error;
   }
-  const pin = placement.pinnedRunnerId
-    ? ((yield* getRunnerSteps(q, placement.pinnedRunnerId))?.name ?? placement.pinnedRunnerId)
+  const pin = pinnedRunnerId
+    ? ((yield* getRunnerSteps(q, pinnedRunnerId))?.name ?? pinnedRunnerId)
     : null;
   for (const runner of runners)
     if (runner.rejection === null && !order.includes(runner.id)) {
@@ -450,13 +454,16 @@ export function* itemRunnerVerdictsSteps(
     agent: input.agent,
     model: input.model ?? null,
     runners,
-    ...(placement.pinnedRunnerId && !placement.handedOverFrom
-      ? { placementPinnedRunnerId: placement.pinnedRunnerId }
+    ...(pinnedRunnerId ? { placementPinnedRunnerId: pinnedRunnerId } : {}),
+    ...(pinnedRunnerId && order.length && order.every((id) => id === pinnedRunnerId)
+      ? { pinnedRunnerId }
       : {}),
-    ...(placement.pinnedRunnerId &&
-    order.length &&
-    order.every((id) => id === placement.pinnedRunnerId)
-      ? { pinnedRunnerId: placement.pinnedRunnerId }
+    ...(placement.needsMoreMemory && placement.handedOverFrom && !runners.length
+      ? {
+          waitingForMoreMemory: `waiting for a runner with more memory than ${
+            (yield* getRunnerSteps(q, placement.handedOverFrom))?.name ?? placement.handedOverFrom
+          }`,
+        }
       : {}),
   };
 }
