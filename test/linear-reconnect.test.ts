@@ -25,8 +25,8 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-const verified = () =>
-  Response.json({ data: { viewer: { id: "app", app: true, organization: { id: "org" } } } });
+const verified = (id = "org") =>
+  Response.json({ data: { viewer: { id: "app", app: true, organization: { id } } } });
 
 async function fixture(known = true) {
   const home = tempHome();
@@ -94,6 +94,18 @@ test("verified host reconnection persists a new credential and restores the same
   expect(String(requests[0]?.init?.body)).toContain("viewer { id app organization { id } }");
 });
 
+test("reconnect stores a grant for another organization without restoring this revocation", async () => {
+  const f = await fixture();
+  const before = await listLinearInstallationRevocations(f.db);
+  const reconnect = await createLinearReconnect({ fetch: async () => verified("other-org") })(
+    f.db,
+    f.home,
+  );
+  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
+  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+  expect(await listLinearInstallationRevocations(f.db)).toEqual(before);
+});
+
 test("an unchanged credential cannot restore access or make a verification request", async () => {
   const f = await fixture();
   let requests = 0;
@@ -121,7 +133,9 @@ test("a claimed OAuth client without a verified app user cannot restore a revoke
     "verified installation",
   );
   expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
-  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", appUserId: null })).toBe(true);
+  expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: null })).toBe(
+    true,
+  );
 });
 
 test.each(["human", "other-app", "unauthorized", "errors", "missing"])(
