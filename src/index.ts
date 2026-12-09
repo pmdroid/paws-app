@@ -1865,12 +1865,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       linearUsage: linear === null ? undefined : () => linear.usage(),
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
-      onboarding: async (request, client) =>
-        reconnectLinear &&
-        !new URL(request.url).pathname.startsWith("/webhooks/") &&
-        (linearReconnect || (await linearRevoked()))
-          ? reconnectLinear(request, client)
-          : null,
+      async onboarding(request, client) {
+        if (!reconnectLinear || new URL(request.url).pathname.startsWith("/webhooks/")) return null;
+        try {
+          return linearReconnect || (await linearRevoked())
+            ? await reconnectLinear(request, client)
+            : null;
+        } catch (error) {
+          journalCaught(error, "index.startPaws.linearOnboarding", null);
+          return new Response("Linear onboarding unavailable.", { status: 503 });
+        }
+      },
       ...(linear?.findingIssues ? { findingGroups: { issues: linear.findingIssues } } : {}),
       hostname: env.host,
       retros: (() => {
