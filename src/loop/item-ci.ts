@@ -16,7 +16,7 @@ import {
   cleanLogLines,
   type GitHubBinding,
 } from "../github";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { redactAgentText } from "../runner-protocol";
 import { taskBranchKey, worktreeBranch } from "./sources";
 
@@ -43,6 +43,80 @@ const activeJobReads = new Set<string>();
 const jobs = z.object({
   jobs: z.array(z.object({ id: z.number(), name: z.string(), conclusion: z.string().nullable() })),
 });
+
+export const ITEM_CI_DEADLINE_MS = 8_000;
+const MAX_ACTIVE = 4;
+const MAX_WAITING = 200;
+const repositoryName = z
+  .string()
+  .regex(/^[\w-]+\/[\w.-]+$/)
+  .refine((name) => !/\/\.{1,2}$/.test(name));
+
+function deliveryKey(event: string, payload: unknown): string | symbol {
+  const body = payload as {
+    repository?: { full_name?: unknown };
+    check_suite?: unknown;
+    check_run?: { check_suite?: { id?: unknown }; head_sha?: unknown };
+  };
+  const repository = repositoryName.safeParse(body?.repository?.full_name);
+  const check = suite.safeParse(
+    event === "check_suite"
+      ? body?.check_suite
+      : { id: body?.check_run?.check_suite?.id, head_sha: body?.check_run?.head_sha },
+  );
+  if (repository.success && check.success)
+    return JSON.stringify([repository.data.toLowerCase(), check.data.id, check.data.head_sha]);
+  return Symbol();
+}
+
+export function createItemCiQueue(record: (event: string, payload: unknown) => Promise<void>) {
+  const waiting = new Map<string | symbol, { event: string; payload: unknown }>();
+  let running = 0;
+  let drain: PromiseWithResolvers<void> | undefined;
+
+  function startNext() {
+    const next = waiting.entries().next().value;
+    if (!next || running === MAX_ACTIVE) return;
+    const [key, { event, payload }] = next;
+    waiting.delete(key);
+    running++;
+    const finish = () => {
+      running--;
+      startNext();
+      if (running === 0) {
+        drain?.resolve();
+        drain = undefined;
+      }
+    };
+    void Promise.resolve()
+      .then(() => record(event, payload))
+      .then(finish, (error: unknown) => {
+        journalCaught(error, "mergeJobs.itemCi", null);
+        finish();
+      });
+  }
+
+  return {
+    enqueue(event: string, payload: unknown): void {
+      if (event !== "check_suite" && event !== "check_run") return;
+      const key = deliveryKey(event, payload);
+      const queued = waiting.get(key);
+      if (queued) {
+        if (queued.event === "check_run" && event === "check_suite")
+          waiting.set(key, { event, payload });
+        return;
+      }
+      if (waiting.size === MAX_WAITING) {
+        journal("mergeJobs.itemCi: dropped delivery because the CI recording queue is full");
+        return;
+      }
+      waiting.set(key, { event, payload });
+      drain ??= Promise.withResolvers<void>();
+      startNext();
+    },
+    idle: () => drain?.promise ?? Promise.resolve(),
+  };
+}
 
 export async function recordItemCiDelivery(
   store: Db,
@@ -75,7 +149,7 @@ export async function recordItemCiDelivery(
   const github = binding(repository);
   if (!github) return;
   const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
-  const signal = AbortSignal.timeout(8_000);
+  const signal = AbortSignal.timeout(ITEM_CI_DEADLINE_MS);
   const get = async (path: string, accept?: "text") => {
     const response = await github.client.request({
       method: "GET",

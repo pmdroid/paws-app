@@ -277,8 +277,7 @@ async function runStep(
         },
       });
       return handleGitHubWebhook(request, SECRET, {
-        accept: (delivery) =>
-          acceptGitHubDelivery(store, delivery, Date.now(), comments, undefined, () => null),
+        accept: (delivery) => acceptGitHubDelivery(store, delivery, Date.now(), comments),
       });
     },
   });

@@ -306,6 +306,9 @@ import {
 } from "./linear";
 import {
   acceptGitHubDelivery,
+  createItemCiQueue,
+  ITEM_CI_DEADLINE_MS,
+  recordItemCiDelivery,
   type PullCommentFilter,
   attachOrchestrator,
   reportIssueVmPhaseSteps,
@@ -1843,6 +1846,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
     });
   let jobLoop: JobLoop | null = null;
+  const itemCi = createItemCiQueue((event, body) =>
+    recordItemCiDelivery(store, event, body, (repository) => {
+      const selected = repositoryBinding(repository);
+      return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
+    }),
+  );
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
@@ -1974,10 +1983,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             commentFilter,
             (itemId, body) =>
               orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-            (repository) => {
-              const selected = repositoryBinding(repository);
-              return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
-            },
+            itemCi,
           );
         },
       },
@@ -3171,7 +3177,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           [abortStage, issueVmStage, { name: "host", stop: () => host.stop() }],
           [{ name: "metrics flush", stop: () => metricsFlush }],
           startedLinear,
-          [{ name: "job and outbox loops", stop: () => loops.stop() }],
+          [
+            { name: "job and outbox loops", stop: () => loops.stop() },
+            { name: "item CI recordings", stop: itemCi.idle, waitMs: ITEM_CI_DEADLINE_MS },
+          ],
         ],
         [instanceTimer, commandTimer, metricsTimer],
       );
