@@ -30,10 +30,11 @@ export function parseJunit(text: string, classnameIsFile = false): JunitReport {
   if (valid !== true) return { ok: false, message: `is not valid XML: ${valid.err.msg}` };
   const document = parser.parse(text) as Node;
   const root = document.testsuites;
-  const suites = lists(isNode(root) ? root.testsuite : document.testsuite);
+  const suites = lists(document.testsuite);
   if (root === undefined && suites.length === 0) return { ok: false, message: "has no testsuite" };
   const found = { cases: 0, failures: [] as FailedTest[] };
-  for (const suite of suites) walk(suite, undefined, found, classnameIsFile);
+  if (isNode(root)) walk(root, undefined, found, classnameIsFile);
+  else for (const suite of suites) walk(suite, undefined, found, classnameIsFile);
   return { ok: true, ...found };
 }
 

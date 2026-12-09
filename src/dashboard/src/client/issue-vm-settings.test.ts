@@ -25,7 +25,12 @@ const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let window: Window;
 let calls: { method: string; path: string; body: unknown }[];
-let limits: Record<string, number>;
+let limits: {
+  perMember: number;
+  workspaceMax: number;
+  deleteAfterHours: number;
+  exeDevImage?: boolean;
+};
 let grant: Record<string, unknown> | null;
 let spend: Record<string, unknown>;
 let host: Record<string, unknown>;
@@ -105,7 +110,7 @@ beforeEach(() => {
             { error: "issue_vm.workspace_max must be a whole number from 1 to 500" },
             { status: 400 },
           );
-        limits = body;
+        limits = { ...limits, ...body };
       }
       return Response.json(limits);
     }
@@ -208,6 +213,35 @@ test("an admin saves each limit and sees an out-of-range value refused", async (
   type(root, "#issue-vm-workspaceMax", "900");
   await submit(root, "[data-limits]");
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("from 1 to 500");
+});
+
+test("the runner image switch defaults off, saves with the limits and reflects the saved value", async () => {
+  const root = await mount();
+  const toggle = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('#issue-vm-runner-image[role="switch"]')!;
+  expect(toggle(root).checked).toBe(false);
+  toggle(root).click();
+  await settle();
+  expect(calls.filter(({ method }) => method === "PUT")).toEqual([
+    {
+      method: "PUT",
+      path: "/api/settings/issue-vm",
+      body: { perMember: 2, workspaceMax: 10, deleteAfterHours: 1, exeDevImage: true },
+    },
+  ]);
+  expect(toggle(root).checked).toBe(true);
+
+  const reloaded = await mount();
+  expect(toggle(reloaded).checked).toBe(true);
+  toggle(reloaded).click();
+  await settle();
+  expect(calls.filter(({ method }) => method === "PUT").at(-1)?.body).toEqual({
+    perMember: 2,
+    workspaceMax: 10,
+    deleteAfterHours: 1,
+    exeDevImage: false,
+  });
+  expect(toggle(reloaded).checked).toBe(false);
 });
 
 test("an issue VM Paws could not delete shows its failure, and none shows no section", async () => {

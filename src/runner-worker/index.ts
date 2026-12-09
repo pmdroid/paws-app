@@ -1783,6 +1783,7 @@ export async function executeRunnerCommand(
           checkoutPolicyFiles(worktree, command.repository.mainSha ?? command.repository.baseSha),
         signal,
         builtinRulecheck: true,
+        testRetries: command.testRetries,
         rulesFirst: command.closeoutRulesFirst,
         fromCi: command.fromCi,
         carried: command.carried,

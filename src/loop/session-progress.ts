@@ -17,6 +17,7 @@ import {
   type Steps,
 } from "../db";
 import type { SessionPlanStep, SessionUpdate } from "../linear";
+import type { MergeWait } from "../merge";
 
 type Phase =
   | "working"
@@ -24,13 +25,21 @@ type Phase =
   | "fixing"
   | "verifying"
   | "publishing"
+  | "waiting_ci"
   | "merging"
   | "completed";
 
 /** At most one plan and one summary per session go to Linear in this window. */
 const METADATA_INTERVAL_MS = 120_000;
 
-const HOST_STEPS = ["Verify changes", "Open pull request", "Merge verified changes"];
+const CI_STEP = "Wait for GitHub CI";
+const MERGE_STEP = "Merge verified changes";
+const HOST_STEPS = ["Verify changes", "Open pull request", CI_STEP, MERGE_STEP];
+type MergeStatusReason = MergeWait["reason"] | "squash";
+function withCiStep(steps: SessionPlanStep[]): SessionPlanStep[] {
+  if (steps[2]?.content !== MERGE_STEP) return steps;
+  return [...steps.slice(0, 2), { content: CI_STEP, status: "pending" }, ...steps.slice(2)];
+}
 
 export const CLOSEOUT_KEEPALIVE_MS = 10 * 60_000;
 
@@ -83,6 +92,7 @@ const PHASE_LINES: Record<Phase, string> = {
   fixing: "Fixing Closeout findings for",
   verifying: "Verifying",
   publishing: "Opening the pull request for",
+  waiting_ci: "Waiting for GitHub CI on",
   merging: "Merging",
   completed: "Finishing",
 };
@@ -111,7 +121,8 @@ export async function createLinearSessionProgress(
     reach: (next: "merging") => store.transaction((q) => progress.reach(q, next)),
     keepalive: (lastLine: string | null) => store.run((q) => progress.keepalive(q, lastLine)),
     status: (text: string) => store.transaction((q) => progress.status(q, text)),
-    mergeStatus: (text: string) => store.transaction((q) => progress.mergeStatus(q, text)),
+    mergeStatus: (text: string, reason?: MergeStatusReason) =>
+      store.transaction((q) => progress.mergeStatus(q, text, reason)),
     restartWait: (text: string) => store.transaction((q) => progress.restartWait(q, text)),
     link: (label: string, url: string) => store.transaction((q) => progress.link(q, label, url)),
   };
@@ -147,14 +158,18 @@ export function* linearSessionProgressSteps(
         waits?: SessionPlanStep[];
       })
     | undefined;
+  const savedHostCount =
+    saved?.plan?.at(-2)?.content === CI_STEP ? HOST_STEPS.length : HOST_STEPS.length - 1;
   let steps: readonly SessionPlanStep[] =
     saved?.agentSteps ??
-    (saved?.plan ?? []).slice(0, hostSteps.length ? -hostSteps.length : undefined);
-  let milestones: SessionPlanStep[] =
-    saved?.hostPlan ??
-    saved?.plan?.slice(-hostSteps.length) ??
-    hostSteps.map((content) => ({ content, status: "pending" as const }));
-  if (!hostSteps.length) milestones = [];
+    (saved?.plan ?? []).slice(0, hostSteps.length ? -savedHostCount : undefined);
+  let milestones = hostSteps.length
+    ? withCiStep(
+        saved?.hostPlan ??
+          saved?.plan?.slice(-savedHostCount) ??
+          hostSteps.map((content) => ({ content, status: "pending" as const })),
+      )
+    : [];
   let phase: Phase = saved?.phase ?? (mode === "code" ? "implementing" : "working");
   let restartVersion = saved?.restartVersion;
   let waits: SessionPlanStep[] = saved?.waits ?? [];
@@ -178,14 +193,15 @@ export function* linearSessionProgressSteps(
       (restartVersion === undefined || latest.restartVersion > restartVersion)
     )
       restartVersion = latest.restartVersion;
-    milestones = latest.hostPlan
+    const latestMilestones = withCiStep(latest.hostPlan);
+    milestones = latestMilestones
       .map((step, index) => {
         const current = milestones[index];
         return step.status === "completed" || !current || current.content !== step.content
           ? step
           : current;
       })
-      .concat(milestones.slice(latest.hostPlan.length));
+      .concat(milestones.slice(latestMilestones.length));
     if ((yield* afterPr(q)) && ["working", "implementing", "fixing", "verifying"].includes(phase))
       phase = latest.phase ?? "merging";
   }
@@ -224,7 +240,9 @@ export function* linearSessionProgressSteps(
     const phaseIndex =
       phase === "fixing"
         ? 1
-        : ["implementing", "verifying", "publishing", "merging", "completed"].indexOf(phase);
+        : ["implementing", "verifying", "publishing", "waiting_ci", "merging", "completed"].indexOf(
+            phase,
+          );
     const agentSteps =
       phase === "implementing" || phase === "working" || phase === "fixing"
         ? steps
@@ -310,7 +328,7 @@ export function* linearSessionProgressSteps(
               ? "Fix merge conflicts"
               : `Fix Closeout findings (${round} of ${limit})`;
       milestones = milestones.map((step) =>
-        step.status === "inProgress" && step.content !== "Merge verified changes"
+        step.status === "inProgress" && step.content !== MERGE_STEP
           ? { ...step, status: "completed" }
           : step,
       );
@@ -341,7 +359,7 @@ export function* linearSessionProgressSteps(
         true,
       );
     },
-    *phase(q: Q, next: Phase): Steps<void> {
+    *phase(q: Q, next: Phase, immediateSummary = false): Steps<void> {
       started = true;
       yield* preserveHostProgress(q);
       const afterPullRequest = yield* afterPr(q);
@@ -361,12 +379,15 @@ export function* linearSessionProgressSteps(
         return;
       }
       if (next === "publishing" && afterPullRequest) return;
-      if (next === "merging")
-        milestones = milestones.map((step, index) =>
-          index >= hostSteps.length ? { ...step, status: "completed" } : step,
-        );
+      if (next === "merging" || next === "waiting_ci")
+        milestones = milestones.map((step, index) => {
+          if (index >= hostSteps.length) return { ...step, status: "completed" };
+          if (next === "waiting_ci" && (step.content === CI_STEP || step.content === MERGE_STEP))
+            return { ...step, status: "pending" };
+          return step;
+        });
       phase = next;
-      yield* publishPlan(q);
+      yield* publishPlan(q, false, true);
       const status =
         next === "working"
           ? mode === "answer"
@@ -376,17 +397,24 @@ export function* linearSessionProgressSteps(
               : "creating files"
           : next === "fixing"
             ? "fixing Closeout findings"
-            : next === "merging" && (yield* afterPr(q))
-              ? "waiting to merge"
-              : next === "completed" && (yield* afterPr(q))
-                ? "merged"
-                : next;
+            : next === "waiting_ci"
+              ? "waiting for GitHub CI"
+              : next === "merging" && afterPullRequest
+                ? "waiting to merge"
+                : next === "completed" && afterPullRequest
+                  ? "merged"
+                  : next;
       const summary = `${identifier}: ${status}`.slice(0, 255);
-      yield* publish(q, "linear.session.summary", { sessionId, summary }, next === "completed");
+      yield* publish(
+        q,
+        "linear.session.summary",
+        { sessionId, summary },
+        immediateSummary || next === "completed",
+      );
     },
     *reach(q: Q, next: "merging"): Steps<void> {
       const current = ((yield* latestPlan(q))?.payload as typeof saved)?.phase ?? phase;
-      if (current === next || current === "completed") return;
+      if (current === next || current === "waiting_ci" || current === "completed") return;
       yield* this.phase(q, next);
     },
     /**
@@ -419,8 +447,12 @@ export function* linearSessionProgressSteps(
     *status(q: Q, text: string): Steps<void> {
       yield* publish(q, "linear.session.summary", { sessionId, summary: text.slice(0, 255) }, true);
     },
-    *mergeStatus(q: Q, text: string): Steps<void> {
-      yield* this.status(q, (yield* afterPr(q)) ? `${identifier}: waiting to merge` : text);
+    *mergeStatus(q: Q, text: string, reason?: MergeStatusReason): Steps<void> {
+      if (!(yield* afterPr(q))) yield* this.status(q, text);
+      else if (reason !== undefined)
+        yield* this.phase(q, reason === "ci" ? "waiting_ci" : "merging", true);
+      else if (((yield* latestPlan(q))?.payload as typeof saved)?.phase !== "waiting_ci")
+        yield* this.status(q, `${identifier}: waiting to merge`);
     },
     *restartWait(q: Q, text: string): Steps<void> {
       if (!(yield* afterPr(q))) yield* this.status(q, text);

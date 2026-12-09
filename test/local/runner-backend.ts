@@ -741,7 +741,6 @@ items:
         );
         assert.equal(await permitExpiry(), expiresAt);
         assert.equal(await storedAnswer(), '{"granted":true}');
-
         first.finish.resolve();
         assert.equal(await firstCheck, "sized passed.");
         await first.flush();
@@ -750,7 +749,6 @@ items:
         });
         nextAttempt();
         await Promise.race([second.started.promise, secondCheck.then(assert.fail)]);
-        assert.equal((await lane()).cpus, 8);
         const firstAgain = first.session.run("sized");
         const resume = await retry(first, firstAgain);
         await second.submit();

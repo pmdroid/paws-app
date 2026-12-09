@@ -10,6 +10,8 @@ import type {
 } from "../contract";
 import { ago, esc, safeHref, statePill } from "./format";
 import { ciWaitLine } from "./closeout-activity";
+import { ciMinutes } from "./github-ci";
+import { statusGlyph } from "./ui/design-markup";
 import { routeHref } from "./route";
 
 export type LaneFilter = "all" | "mine";
@@ -36,7 +38,15 @@ export function renderMergeQueue(
     inLanes.length || query
       ? `<label class="field"><span class="sr-only">Search the merge queue</span><input id="merge-search" type="search" name="q" value="${esc(lanes.query ?? "")}" placeholder="Search issue, title, PR, branch or repository" autocomplete="off" spellcheck="false" data-merge-search /></label>`
       : "";
-  const intro = `<div class="between"><p>Accepted pull requests merge in their lane, in the order Closeout accepted them.</p>${toggle}</div>${search}`;
+  const phases = new Map(queue.issues.map((item) => [item.id, item.mergePhase]));
+  const entries = shown.flatMap((group) => group.waiting);
+  const waiting = entries.filter((entry) => phases.get(entry.itemId) === "ci").length;
+  const merging = entries.filter((entry) => {
+    const phase = phases.get(entry.itemId);
+    return phase === undefined ? isMerging(entry) : phase === "merging";
+  }).length;
+  const counts = `${waiting} waiting for CI · ${entries.length - waiting - merging} ready · ${merging} merging`;
+  const intro = `<div class="between"><p class="text-muted-foreground text-xs" data-merge-counts>${counts}</p>${toggle}</div>${search}`;
   if (inLanes.length && !shown.length)
     return `${intro}<div class="empty" role="status"><p>No pull requests match “${esc(query)}”.</p><p class="muted">Search by issue id, title, pull request number, branch, state or repository.</p><button type="button" class="btn" data-action="merge-search-clear">Clear search</button></div>`;
   if (!shown.length)
@@ -134,17 +144,26 @@ function section(queue: MergeQueueResponse, group: Group): string {
     (entry) =>
       entry.position === 1 || (!queued && repository !== null && group.waiting.length === 1),
   );
-  const rest = group.waiting.filter((entry) => entry !== head);
+  const ci = group.waiting.filter(
+    (entry) => queue.issues.find((item) => item.id === entry.itemId)?.mergePhase === "ci",
+  );
+  const rest = group.waiting.filter((entry) => entry !== head && !ci.includes(entry));
+  const ciTable = ci.length
+    ? `<div data-design-primitive><table class="merge-ci-table"><tbody><tr><th scope="rowgroup" colspan="5"><span class="merge-phase-heading">${statusGlyph({ state: "verifying", label: "Waiting for CI" })} <span>· Closeout accepted, GitHub checks still running</span></span></th></tr>${ci.map((entry) => ciRow(queue, entry)).join("")}</tbody></table></div>`
+    : "";
   const card = head ? headCard(queue, group, head) : "";
+  const readyHeading = `<span class="merge-phase-heading">${statusGlyph({ state: "merge_queue" })} <span>· CI green, merging in order</span></span>`;
   const table = rest.length
-    ? `<table class="run-table merge-table"><thead><tr>${queued ? `<th class="run-cell">#</th>` : ""}<th class="run-cell">Issue</th><th class="run-cell">PR</th><th class="run-cell hide-phone">Waiting</th><th class="run-cell">Step</th><th class="run-cell hide-phone">Detail</th></tr></thead><tbody>${rest.map((entry) => row(queue, group, entry)).join("")}</tbody></table>`
-    : head
-      ? ""
+    ? `<table class="run-table merge-table"><thead><tr><th scope="colgroup" colspan="${queued ? 6 : 5}">${readyHeading}</th></tr><tr>${queued ? `<th class="run-cell">#</th>` : ""}<th class="run-cell">Issue</th><th class="run-cell">PR</th><th class="run-cell hide-phone">Waiting</th><th class="run-cell">Step</th><th class="run-cell hide-phone">Detail</th></tr></thead><tbody>${rest.map((entry) => row(queue, group, entry)).join("")}</tbody></table>`
+    : ci.length || head
+      ? head && !ci.includes(head)
+        ? readyHeading
+        : ""
       : `<p class="muted">No pull requests waiting.</p>`;
   const done = group.history.length
     ? `<h3>Done and stopped</h3><ul class="overview-work" role="list">${group.history.map((entry) => outcome(queue, entry)).join("")}</ul>`
     : "";
-  return `<section class="card col merge-repo min-w-0" data-merge-lane="${esc(group.key)}" aria-labelledby="${esc(id)}"><div class="between"><h2 id="${esc(id)}" class="min-w-0 break-words">${esc(group.title)}</h2><span class="muted min-w-0 break-words">${repository === null ? "Repository not known" : esc(repository)}</span></div>${repository === null ? "" : `<div class="row">${settingsTags(group.settings)}</div>`}${repository === null ? `<p class="muted">Paws has no repository for these tasks.</p>` : queued ? "" : `<p class="muted">No queue here: each pull request merges when green.</p>`}${card}${table}${done}</section>`;
+  return `<section class="card col merge-repo min-w-0" data-merge-lane="${esc(group.key)}" aria-labelledby="${esc(id)}"><div class="between"><h2 id="${esc(id)}" class="min-w-0 break-words">${esc(group.title)}</h2><span class="muted min-w-0 break-words">${repository === null ? "Repository not known" : esc(repository)}</span></div>${repository === null ? "" : `<div class="row">${settingsTags(group.settings)}</div>`}${repository === null ? `<p class="muted">Paws has no repository for these tasks.</p>` : queued ? "" : `<p class="muted">No queue here: each pull request merges when green.</p>`}${ciTable}${card}${table}${done}</section>`;
 }
 
 function settingsTags(settings: StatusMergeSettings): string {
@@ -216,6 +235,14 @@ function row(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): 
     ? `<td class="run-cell">${entry.position === null ? `<span class="muted" aria-label="No place yet">–</span>` : String(entry.position)}</td>`
     : "";
   return `<tr data-merge-item="${esc(entry.itemId)}">${position}<td class="run-cell">${issueLink(item, entry.itemId)}</td><td class="run-cell">${pullLink(item)}</td><td class="run-cell hide-phone"><span class="muted" title="Closeout accepted ${esc(entry.acceptedAt)}">${esc(waited(entry.acceptedAt, queue.generatedAt))}</span></td><td class="run-cell">${stepPill(group, entry)}${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : ""}</td><td class="run-cell hide-phone">${entry.waiting ? "" : esc(detail(group, entry, item))}</td></tr>`;
+}
+
+function ciRow(queue: MergeQueueResponse, entry: StatusMergeEntry): string {
+  const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
+  const href = routeHref({ view: "issues", id: entry.itemId });
+  const { passed = 0, total = 0, startedAt } = entry.ciWait ?? {};
+  const minutes = ciMinutes(startedAt ?? entry.acceptedAt, queue.generatedAt);
+  return `<tr data-merge-item="${esc(entry.itemId)}"><td><a class="lin-id text-[var(--accent-fg)]" href="${href}">${esc(entry.itemId)}</a></td><td>${esc(item?.title ?? "")}</td><td><span class="merge-ci-progress"><progress aria-label="GitHub checks passed" max="${total || 1}" value="${passed}"></progress>${passed} of ${total}</span></td><td>${minutes} min</td><td>${pullLink(item)}</td></tr>`;
 }
 
 function isMerging(entry: StatusMergeEntry): boolean {

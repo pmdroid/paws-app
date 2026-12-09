@@ -159,7 +159,7 @@ describe("rerun and since", () => {
   });
 
   test("select parses on a bun test command and every misuse is a policy error", () => {
-    const select = `    select:\n      runner: bun\n      always: [test/a.test.ts]\n      full_on: [bun.lock]\n      max_selected: 120\n`;
+    const select = `    select:\n      runner: bun\n      always: [test/a.test.ts]\n      full_on: [bun.lock]\n      ci_only: ["test/slow*.test.ts"]\n      max_selected: 120\n`;
     const loaded = load(`${BASE}${TEST}${select}`);
     if (!loaded.ok || loaded.absent) throw new Error("expected a policy");
     expect(loaded.policy.items[2]).toMatchObject({
@@ -167,9 +167,13 @@ describe("rerun and since", () => {
         runner: "bun",
         always: ["test/a.test.ts"],
         full_on: ["bun.lock"],
+        ci_only: ["test/slow*.test.ts"],
         max_selected: 120,
       },
     });
+    expect(
+      failure(`${BASE}${TEST}    select: { runner: bun, ci_only: test/slow.test.ts }\n`),
+    ).toContain("/items/2/select/ci_only must be array");
     const plain = load(`${BASE}${TEST}`);
     expect(plain.ok && !plain.absent && plain.policy.digest).not.toBe(loaded.policy.digest);
     const prefix = `${PUBLIC_POLICY_PATH}: `;

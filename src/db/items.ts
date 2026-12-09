@@ -17,9 +17,11 @@ import {
   max,
   min,
   ne,
+  notExists,
   or,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
@@ -36,6 +38,7 @@ import {
   unacceptedTimeLimitQuestion,
   TIME_LIMIT_EXTENSION_MS,
   TIME_LIMIT_OPTIONS,
+  TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   TIME_LIMIT_VERIFYING_REASON,
   UNACCEPTED_TIME_LIMIT_OPTIONS,
   type AwakeBreakdown,
@@ -236,8 +239,8 @@ export type WorkItemEventRecord =
     }
   | { kind: "ask"; reason: string; payloadDigest?: string; actor?: string; now?: number };
 
-function* requireWorkItemSteps(q: Q, id: string): Steps<WorkItemRecord> {
-  const item = yield* getWorkItemSteps(q, id);
+function* requireWorkItemSteps(q: Q, id: string, lock = false): Steps<WorkItemRecord> {
+  const item = yield* getWorkItemSteps(q, id, lock);
   if (item === null) throw new Error(`work item ${id} not found`);
   return item;
 }
@@ -626,14 +629,38 @@ function addedToFloored(q: Q, columns: readonly ItemColumn[], amount: number) {
   ) as Partial<PgWorkItem>;
 }
 
-export function* moveAgentTimeToCloseoutSteps(q: Q, id: string, ms: number) {
-  if (!(ms > 0)) return;
-  const { workItem } = q.t;
-  const moved = { closeoutMs: sql`${workItem.closeoutMs} + LEAST(${workItem.agentMs}, ${ms})` };
-  yield* setItemSteps(q, id, {
-    ...addedToFloored(q, ["agentMs"], -ms),
-    ...(moved as unknown as Partial<PgWorkItem>),
-  });
+export function* hasOpenAgentCloseoutSteps(q: Q, runId: string): Steps<boolean> {
+  const { agentCloseoutEvent: started, run } = q.t;
+  const finished = alias(started, "finished");
+  const completion = q.orm
+    .select({ sequence: finished.sequence })
+    .from(finished)
+    .where(
+      and(
+        eq(finished.runId, started.runId),
+        eq(finished.type, "finished"),
+        eq(finished.head, started.head),
+        eq(finished.checkId, started.checkId),
+        eq(finished.attempt, started.attempt),
+        gt(finished.sequence, started.sequence),
+      ),
+    );
+  const open = yield* q.one(
+    q.orm
+      .select({ sequence: started.sequence })
+      .from(started)
+      .innerJoin(run, eq(run.id, started.runId))
+      .where(
+        and(
+          eq(started.runId, runId),
+          eq(run.status, "active"),
+          eq(started.type, "started"),
+          notExists(completion),
+        ),
+      )
+      .limit(1),
+  );
+  return open !== undefined;
 }
 
 export function* accrueAwakeSteps(
@@ -664,8 +691,9 @@ function* accrueAwakeTimeSteps(
   liveJob?: boolean,
   forcedHold?: "slot" | "ci",
 ): Steps<TimeStage | null> {
-  const current = yield* requireWorkItemSteps(q, id);
-  const baseline = sinceMono ?? current.lastMonoMs;
+  const current = yield* requireWorkItemSteps(q, id, true);
+  let baseline = current.lastMonoMs;
+  if (sinceMono !== undefined) baseline = Math.max(sinceMono, baseline ?? sinceMono);
   const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
   const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
   // Only an execution job doing agent or Closeout work spends the budget. Idle running,
@@ -678,8 +706,14 @@ function* accrueAwakeTimeSteps(
   // A parked slot wait, or Closeout blocked on CI, is waiting. The caller settles the
   // interval before the wait, so this delta is only the wait itself (PAS-898).
   const hold = forcedHold !== undefined || activity.waiting || activity.usage;
-  const category: AwakeCategory | null =
+  let category: AwakeCategory | null =
     (idle || hold) && (counted === "agent" || counted === "closeout") ? "waiting" : counted;
+  if (
+    category === "agent" &&
+    current.currentRunId !== null &&
+    (yield* hasOpenAgentCloseoutSteps(q, current.currentRunId))
+  )
+    category = "closeout";
   const awake = category === "agent" || category === "closeout";
   const stage: TimeStage | null =
     category === "agent"
@@ -739,8 +773,8 @@ export async function reachTimeLimit(
     const item = yield* requireWorkItemSteps(q, id);
     if (item.state !== "running" || item.cancelRequested)
       return { outcome: { capped: false, stopAgent: true, item }, jobReady: false };
-    yield* accrueAwakeTimeSteps(q, id, mono, now);
-    const stage = yield* agentTurnStageSteps(q, id);
+    const accrued = yield* accrueAwakeTimeSteps(q, id, mono, now);
+    const stage = accrued ?? (yield* agentTurnStageSteps(q, id));
     const result = yield* enforceCapsSteps(q, id, stage, now);
     if (stageReached(result.outcome.item, stage)) result.outcome.stopAgent = true;
     return result;
@@ -1302,7 +1336,11 @@ function* askTimeLimitSteps(
     payload: {
       itemId: item.id,
       kind: "time-limit",
-      reason: verifying ? TIME_LIMIT_VERIFYING_REASON : "time_limit",
+      reason: verifying
+        ? TIME_LIMIT_VERIFYING_REASON
+        : stage === "closeout"
+          ? TIME_LIMIT_IN_TURN_CLOSEOUT_REASON
+          : "time_limit",
       body: accepted
         ? timeLimitQuestion(stage, stageLimits(item), awakeBreakdown(item), held)
         : unacceptedTimeLimitQuestion(

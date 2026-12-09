@@ -56,42 +56,54 @@ const PROBE = `sudo sh -c ${q(
     "printf 'Error=%s\\n' \"$(head -c 400 /var/lib/paws-bootstrap/install-error 2>/dev/null)\"",
 )}`;
 
+const APT_INSTALL =
+  "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
+const DPKG_CONFIGURE =
+  "dpkg frontend=noninteractive --force-confdef --force-confold --configure -a";
+
 const RUN_SCRIPT = [
   "#!/bin/sh",
   "set -eu",
+  "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true",
   "stage=/var/lib/paws-bootstrap",
   `rm -f "$stage/install-error"`,
   `fail() { printf '%s\\n' "$1" | tr '\\n' ' ' > "$stage/install-error"; printf '%s\\n' "$1" >&2; exit 1; }`,
   "if ! command -v dockerd >/dev/null 2>&1; then",
   "  export DEBIAN_FRONTEND=noninteractive",
-  "  { apt-get update && apt-get install -y docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'",
+  `  { apt-get update && ${APT_INSTALL} docker.io; } || fail 'Could not install Docker Engine (the docker.io package), which agent jobs on this runner need.'`,
   "fi",
   "if ! docker compose version >/dev/null 2>&1; then",
   "  export DEBIAN_FRONTEND=noninteractive",
   "  apt-get update || true",
-  "  apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose-v2 ||",
-  "    apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-compose || true",
+  `  ${APT_INSTALL} docker-compose-v2 ||`,
+  `    ${APT_INSTALL} docker-compose || true`,
   "  if ! docker compose version >/dev/null 2>&1; then",
   "    echo 'docker compose is not available on this distribution; agent jobs that need it will fail'",
   "  fi",
   "fi",
+  `if [ -f /var/lib/paws-runner-install/image-installed ] && [ "$(dpkg-query -W -f='\${db:Status-Status} \${Version}' paws-runner 2>/dev/null)" = 'installed ${RUNNER_VERSION}' ]; then`,
+  "  /usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+  "else",
   'installer_log=$(mktemp "$stage/installer.XXXXXX")',
   `trap 'rm -f "$installer_log"' EXIT`,
   `installer_output() { awk -v file="/var/lib/paws-bootstrap/enrollment-token" 'BEGIN { if (getline token < file > 0) close(file) } { if (token ~ /^[A-Za-z0-9_-]+$/) gsub(token, "[redacted]"); print }' "$installer_log"; }`,
   `PAWS_RUNNER_DOCKER_ACCESS=grant sh "$stage/install.sh" --runner '1.4.0' > "$installer_log" 2>&1 || fail "The runner installer failed: $(installer_output | tail -c 270)"`,
   "installer_output",
   'rm -f "$installer_log"',
+  "fi",
   "tries=0",
   "until detail=$(runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
   "  tries=$((tries + 1))",
   `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
   "  sleep 1",
   "done",
+  `if [ ! -x /usr/local/bin/mise ] || ! printf '%s  %s\\n' '${MISE_SHA}' /usr/local/bin/mise | sha256sum --strict --check --status; then`,
   "mise=$(mktemp)",
   `trap 'rm -f "$mise"' EXIT`,
   `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$mise" 'https://github.com/jdx/mise/releases/download/v2026.10.18/mise-v2026.10.18-linux-x64'`,
   `printf '%s  %s\\n' '${MISE_SHA}' "$mise" | sha256sum --strict --check -`,
   `install -o root -g root -m 0755 "$mise" /usr/local/bin/mise`,
+  "fi",
   "install -d -o root -g root -m 0755 /etc/paws-runner",
   `install -o root -g paws-runner -m 0640 "$stage/config.json" /etc/paws-runner/config.json`,
   "",
@@ -800,6 +812,7 @@ function runInstall(
     aptGet: number;
     runuser: number;
     installer?: string;
+    imageVersion?: string;
     composePackage?: "docker-compose-v2" | "docker-compose" | "unavailable";
   },
   stage = STAGE,
@@ -816,6 +829,7 @@ function runInstall(
     const line = `printf '%s\\n' "${name}${echo} $*" >> ${q(log)}`;
     writeFileSync(join(bin, name), `#!/bin/sh\n${line}\n${body}\n`, { mode: 0o755 });
   };
+  stub("dpkg", 1, " frontend=$DEBIAN_FRONTEND");
   if (host.dockerd) stub("dockerd", 0);
   const compose = q(join(bin, "compose-installed"));
   stub("docker", 0, "", host.composePackage ? `test -f ${compose}` : "exit 0");
@@ -833,7 +847,26 @@ function runInstall(
   stub("runuser", host.runuser);
   stub("sleep", 0);
   stub("curl", 1);
-  for (const tool of ["rm", "tr", "tail", "mktemp", "awk"])
+  stub("install", 0);
+  if (host.imageVersion !== undefined) {
+    const marker = join(vm.stage, "image-installed");
+    const mise = join(vm.stage, "mise");
+    const binary = "mise fixture\n";
+    writeFileSync(marker, "");
+    writeFileSync(mise, binary, { mode: 0o755 });
+    stub("dpkg-query", 0, "", `echo 'installed ${host.imageVersion}'`);
+    stub("python3", 0);
+    const script = join(vm.stage, "run.sh");
+    writeFileSync(
+      script,
+      readFileSync(script, "utf8")
+        .replace("/var/lib/paws-runner-install/image-installed", marker)
+        .replace("/usr/bin/python3", "python3")
+        .replaceAll("/usr/local/bin/mise", mise)
+        .replaceAll(MISE_SHA, createHash("sha256").update(binary).digest("hex")),
+    );
+  }
+  for (const tool of ["rm", "tr", "tail", "mktemp", "awk", "sha256sum"])
     writeFileSync(
       join(bin, tool),
       `#!/bin/sh
@@ -851,24 +884,37 @@ exec ${Bun.which(tool)} "$@"
   };
 }
 
+test("the run script reuses the pinned package and mise from a runner image", () => {
+  const run = runInstall({ dockerd: true, aptGet: 100, runuser: 0, imageVersion: "1.4.0" });
+  expect(run.exitCode).toBe(0);
+  expect(run.calls).toContain(
+    "python3 -I -B /usr/lib/paws-runner-package/deb-control.py prepare-vm",
+  );
+  expect(run.calls.some((call) => /^(apt-get |sh access=|curl )/.test(call))).toBe(false);
+  const stale = runInstall({ dockerd: true, aptGet: 0, runuser: 0, imageVersion: "1.3.0" });
+  expect(stale.calls).toContain("sh access=grant <stage>/install.sh --runner 1.4.0");
+});
+
 test("the run script installs docker.io when the image has no Docker Engine and grants Docker to the runner", () => {
   const run = runInstall({ dockerd: false, aptGet: 0, runuser: 0 });
-  expect(run.calls.slice(0, 5)).toEqual([
+  expect(run.calls.slice(0, 6)).toEqual([
+    DPKG_CONFIGURE,
     "apt-get update",
-    "apt-get install -y docker.io",
+    `${APT_INSTALL} docker.io`,
     "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
     "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
   // It goes on to mise, which this stub refuses.
-  expect(run.calls[5]).toStartWith("curl ");
+  expect(run.calls[6]).toStartWith("curl ");
   expect(run.error).toBe("");
 });
 
 test("the run script keeps an installed Docker Engine and fails clearly when the runner's daemon never answers", () => {
   const run = runInstall({ dockerd: true, aptGet: 0, runuser: 1 });
   expect(run.exitCode).toBe(1);
-  expect(run.calls.slice(0, 2)).toEqual([
+  expect(run.calls.slice(0, 3)).toEqual([
+    DPKG_CONFIGURE,
     "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
   ]);
@@ -882,7 +928,7 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
 
   const apt = runInstall({ dockerd: false, aptGet: 100, runuser: 0 });
   expect(apt.exitCode).toBe(1);
-  expect(apt.calls).toEqual(["apt-get update"]);
+  expect(apt.calls).toEqual([DPKG_CONFIGURE, "apt-get update"]);
   expect(apt.error).toStartWith("Could not install Docker Engine (the docker.io package)");
 });
 
@@ -899,13 +945,12 @@ test.each(["docker-compose-v2", "docker-compose", "unavailable"] as const)(
     const stageCommand = commands(exe).find((command) => stage.test(command));
     expect(stageCommand).toBeDefined();
     const run = runInstall({ dockerd: true, aptGet: 0, runuser: 0, composePackage }, stageCommand!);
-    const install =
-      "apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
     const steps = [
+      DPKG_CONFIGURE,
       "docker compose version",
       "apt-get update",
-      `${install} docker-compose-v2`,
-      ...(composePackage === "docker-compose-v2" ? [] : [`${install} docker-compose`]),
+      `${APT_INSTALL} docker-compose-v2`,
+      ...(composePackage === "docker-compose-v2" ? [] : [`${APT_INSTALL} docker-compose`]),
       "docker compose version",
       "sh access=grant <stage>/install.sh --runner 1.4.0",
     ];
@@ -934,6 +979,7 @@ test("installStatus reports bounded, redacted output from a failed runner instal
     });
     expect(run.exitCode).toBe(1);
     expect(run.calls).toEqual([
+      DPKG_CONFIGURE,
       "docker compose version",
       "sh access=grant <stage>/install.sh --runner 1.4.0",
     ]);

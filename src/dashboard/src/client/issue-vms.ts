@@ -60,6 +60,7 @@ export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "d
   title: string;
   memberName: string | null;
   hostRunnerName: string | null;
+  runnerId?: string | null;
   spec: { vcpus: number; memoryGb: number } | null;
 };
 
@@ -67,6 +68,7 @@ export function issueVmsMarkup(
   vms: readonly IssueVmRow[] | null,
   needsSetup: boolean,
   now: number,
+  agentTags?: (runnerId: string) => string,
 ): string {
   const settings = routeHref({ view: "workspace", page: "issue-vms" });
   const message =
@@ -89,12 +91,14 @@ export function issueVmsMarkup(
         vm.hostRunnerName ? `${provider} · ${vm.hostRunnerName}` : provider,
         vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Size unavailable",
       ];
+      const tags = vm.runnerId ? agentTags?.(vm.runnerId) : "";
       const failed = glyph === "needs_human";
       const failure = failed ? (vm.detail ?? vm.failure?.split(/\r?\n/, 1)[0]) : null;
       return `<li class="grid min-w-0 items-start gap-1 border-b border-border py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_9rem] sm:gap-x-4">
       <a class="work-title wrap-anywhere" href="${esc(issue)}"><span class="lin-id mr-1">${esc(vm.identifier)}</span> ${esc(vm.title)}</a>
       <span class="tag justify-self-start sm:col-start-3 sm:row-start-1 ${failed ? "text-state-failed" : ""}"><span aria-hidden="true">${detailGlyph(glyph)}</span>${esc(label)}</span>
       <span class="muted wrap-anywhere sm:col-start-2 sm:row-start-1">${esc(details.join(" · "))}</span>
+      ${tags ? `<div class="flex flex-wrap gap-1.5 sm:col-span-full">${tags}</div>` : ""}
       ${failure ? `<p class="text-state-failed wrap-anywhere sm:col-span-full">${esc(failure)}</p>` : ""}
     </li>`;
     })

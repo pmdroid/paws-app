@@ -20,6 +20,7 @@ export type FakeBootstrapCall =
   | { step: "resetIdentity"; vm: string };
 
 export type FakeBootstrapOptions = {
+  runnerVersion?: string;
   enroll?: (vm: string, token: string) => Promise<EnrolledRunner> | EnrolledRunner;
   installPolls?: number;
   installLogTail?: string;
@@ -82,6 +83,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
   }
 
   return {
+    runnerVersion: options.runnerVersion,
     calls,
     staged,
     tokens,

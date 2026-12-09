@@ -271,7 +271,7 @@ function* pullFeedbackPendingSteps(q: Q, itemId: string): Steps<boolean> {
 
 export type MergeVoice = {
   thought(q: Q, item: WorkItemRecord, body: string, key: string): Steps<unknown>;
-  status(q: Q, item: WorkItemRecord, body: string, key: string): Steps<unknown>;
+  status(q: Q, item: WorkItemRecord, body: string, key: string, reason?: "squash"): Steps<unknown>;
   afterPullRequest(item: WorkItemRecord, body: string, key: string): void;
   flush(): Promise<void>;
 };

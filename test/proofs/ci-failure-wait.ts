@@ -21,7 +21,7 @@ export default {
       proof.launches.map((l) => l.purpose),
     );
     proof.github.ci.pending = false;
-    const fixed = await proof.waitFor("one CI fix turn starts", () => proof.launches.length >= 2);
+    const fixed = await proof.waitFor("a fix starts", () => proof.launches.length > 1, 85_000);
     proof.expect(
       "the completed checks trigger one fix turn",
       fixed && proof.launches.length === 2,

@@ -33,7 +33,7 @@ import {
   type RunnerRetroCommand,
 } from "../runner-protocol";
 import { type Q, type Db } from "./db";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { ulid } from "../core";
@@ -1066,6 +1066,7 @@ export function* activeAccountRunnerWorkSteps(
   runnerId: string,
   accountId: string,
   now: number,
+  commandId?: string,
 ) {
   const {
     runnerCommandAccount: c,
@@ -1075,6 +1076,8 @@ export function* activeAccountRunnerWorkSteps(
     agentAccountBinding: b,
     agentAccount: a,
     runnerCommand: command,
+    retroDispatch: retro,
+    runnerHealthResult: health,
   } = q.t;
   return (
     (yield* q.one(
@@ -1090,13 +1093,18 @@ export function* activeAccountRunnerWorkSteps(
         .leftJoin(w, eq(w.commandId, c.commandId))
         .leftJoin(command, eq(command.id, c.commandId))
         .leftJoin(h, eq(h.id, c.commandId))
+        .leftJoin(retro, eq(retro.commandId, c.commandId))
+        .leftJoin(health, eq(health.commandId, c.commandId))
         .where(
           and(
             eq(r.id, runnerId),
+            commandId === undefined ? undefined : eq(c.commandId, commandId),
             eq(c.accountId, accountId),
             eq(c.workspaceId, r.workspaceId),
             eq(a.workspaceId, r.workspaceId),
-            eq(a.enabled, 1),
+            commandId === undefined
+              ? eq(a.enabled, 1)
+              : or(eq(a.enabled, 1), eq(command.kind, "login_check")),
             isNull(a.removedAt),
             isNull(b.removedAt),
             isNull(r.revokedAt),
@@ -1119,6 +1127,25 @@ export function* activeAccountRunnerWorkSteps(
                 isNull(h.result),
                 gt(h.expiresAt, now),
               ),
+              commandId === undefined
+                ? undefined
+                : and(
+                    eq(command.runnerId, r.id),
+                    or(eq(command.kind, "probe"), eq(command.kind, "login_check")),
+                    gt(command.expiresAt, now),
+                    isNull(health.commandId),
+                  ),
+              commandId === undefined
+                ? undefined
+                : and(
+                    eq(retro.runnerId, r.id),
+                    eq(retro.workspaceId, r.workspaceId),
+                    eq(retro.runnerFence, r.fence),
+                    isNull(retro.releasedAt),
+                    isNull(retro.resultAt),
+                    isNull(retro.cancelRequestedAt),
+                    sql`coalesce(${retro.acknowledgedAt} + ${jsonField(retro.command, "executionLimit", "activeMinutes")}::bigint * 60000, ${retro.expiresAt}) > ${now}`,
+                  ),
             ),
           ),
         )

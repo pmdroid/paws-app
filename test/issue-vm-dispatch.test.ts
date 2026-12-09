@@ -20,6 +20,7 @@ import {
   createIssueVmSweep,
   issueVmPlacementSteps,
   issueVmHourlyUsd,
+  issueVmName,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
   ISSUE_VM_CATALOG,
@@ -36,6 +37,7 @@ import {
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { seedSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
 const closers: (() => Promise<void>)[] = [];
@@ -230,6 +232,66 @@ test.each([
       12,
     );
 });
+
+test.each(["off", "enabled", "fallback", "install failure"] as const)(
+  "exe.dev runner image with setting or outcome %s",
+  async (scenario) => {
+    const db = await world();
+    await member(db);
+    if (scenario !== "off") await seedSettings(db, "[issue_vm]\nexe_dev_image = true\n");
+    const release = "3.4.5";
+    const bootstrap = createFakeBootstrap({ runnerVersion: release });
+    const options = cloud(bootstrap);
+    const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    closers.push(async () => restore());
+    if (scenario === "fallback") options.exeDev.fail("createVm", "missing");
+    if (scenario === "install failure") bootstrap.fail("startInstall", "fixture install error");
+    await tick(db, drivers);
+    await createIssueVmSweep(db, { drivers })();
+    const [vm] = await vms(db);
+    const name = issueVmName(vm!.id, "exe-dev");
+    const expected = `new --name=${name} --cpu=4 --disk=25GB`;
+    const create = options.exeDev.calls.flatMap((call) =>
+      call.operation === "createVm" ? [call.command] : [],
+    );
+    const useImage = scenario !== "off";
+    expect(create).toEqual([
+      `${expected}${useImage ? ` --image=ghcr.io/pmdroid/paws-runner-vm:${release}` : ""} --memory=8GB`,
+      ...(scenario === "fallback" ? [`${expected} --memory=8GB`] : []),
+    ]);
+    expect(lines.filter((line) => line.includes("issue_vm_image_fallback"))).toEqual(
+      scenario === "fallback"
+        ? [
+            expect.stringContaining(
+              `issue_vm_image_fallback vm=${name} version=${release} reason=missing`,
+            ),
+          ]
+        : [],
+    );
+    const created = lines.filter((line) => line.includes("issue_vm_created"));
+    if (scenario === "install failure") {
+      expect(created).toEqual([]);
+      expect(bootstrap.calls.map((call) => call.step)).toEqual(["startInstall"]);
+      return;
+    }
+    const image = scenario === "enabled" ? "yes" : "no";
+    expect(created).toEqual([
+      expect.stringMatching(new RegExp(`^issue_vm_created vm=${name} image=${image} ms=[0-9]+$`)),
+    ]);
+    expect(vm?.state).toBe("awake");
+    expect(bootstrap.calls.map((call) => call.step)).toEqual([
+      "startInstall",
+      "installStatus",
+      "installStatus",
+      "stageToken",
+      "joinTailnet",
+      "enroll",
+      "startRunner",
+    ]);
+  },
+);
 
 test("exe.dev reports its 1000 GB disk limit for an oversized VM", async () => {
   const db = await world();

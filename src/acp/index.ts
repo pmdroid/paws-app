@@ -143,6 +143,8 @@ export {
   createItemCheckout,
   ensureBareMirror,
   ensureCandidateCommits,
+  mergeBaseOf,
+  type MergeBase,
   ensureCandidateRef,
   removeCandidateRef,
   removeWorktree,

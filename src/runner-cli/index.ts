@@ -23,6 +23,7 @@ import { runRunnerWorker } from "../runner-worker";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon } from "./daemon";
+import { refreshAgentCredential } from "./credential-refresh";
 import { hostResources, runnerConcurrency } from "./slots";
 import { ISSUE_VM_CREDENTIALS, runnerSleepLeftovers } from "./sleep-check";
 
@@ -400,6 +401,8 @@ export async function runRunnerCli(
           runnerUid: ids.runnerUid,
           agentGid: ids.agentGid,
         }),
+      refreshAgentCredential: (agent, files) =>
+        refreshAgentCredential(issueVm ? ISSUE_VM_CREDENTIALS : "/dev/shm", agent, files),
       agentCredentials: runnerAgentCredentials(
         "/var/lib/paws-agent",
         { runnerUid: ids.runnerUid, agentGid: ids.agentGid, agentUid: ids.pawsAgentUid },

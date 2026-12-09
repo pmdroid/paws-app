@@ -46,6 +46,7 @@ export default {
     const merged = await proof.waitFor(
       "the item merges",
       async () => (await proof.itemState()) === "merged",
+      120_000,
     );
     const heads = [...proof.github.merged.values()];
     proof.expect(

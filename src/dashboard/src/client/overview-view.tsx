@@ -124,6 +124,10 @@ function statusDetail(item: OverviewIssue): string {
   const pr = item.pr ? `#${item.pr.number}` : "";
   if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
   if (item.state === "merge_queue") {
+    if (item.mergePhase === "ci")
+      return item.ciWait
+        ? `Waiting for CI · ${item.ciWait.passed} of ${item.ciWait.total} checks`
+        : "Waiting for CI";
     const ahead = item.mergeQueue?.ahead;
     const detail = ahead ? `behind ${ahead}` : (item.mergeDetail ?? "Waiting to merge");
     return [pr, detail].filter(Boolean).join(" · ");
@@ -165,6 +169,7 @@ export function viewOverview(
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
   const merge = overview.issues.filter((item) => item.state === "merge_queue");
+  const waitingForCi = merge.filter((item) => item.mergePhase === "ci").length;
   const queued = open.filter((item) => item.state === "queued");
   const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
   const merged = overview.issues
@@ -196,7 +201,15 @@ export function viewOverview(
               .filter((group) => group[3])
               .map(([id, , , tally, rows]) => (
                 <span key={id}>
-                  <b data-overview-count={id}>{rows.length}</b> {tally}
+                  {id === "merge" && (
+                    <>
+                      <b>{waitingForCi}</b> waiting for CI ·{" "}
+                    </>
+                  )}
+                  <b data-overview-count={id}>
+                    {id === "merge" ? rows.length - waitingForCi : rows.length}
+                  </b>{" "}
+                  {tally}
                 </span>
               ))}
           </div>
@@ -248,7 +261,13 @@ function overviewRow(
       : "Review";
   return (
     <GridRow key={id} selected={selected} className="overview-grid">
-      <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
+      {item?.mergePhase === "ci" && item.state === "merge_queue" ? (
+        <span className="issue-ci-status">
+          <StatusGlyph state="verifying" label="Waiting for CI" glyphOnly />
+        </span>
+      ) : (
+        <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
+      )}
       <a className="overview-id" data-overview-open={id} href={href}>
         {id}
       </a>

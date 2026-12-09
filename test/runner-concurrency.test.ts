@@ -7,8 +7,11 @@ import { join } from "node:path";
 import {
   consumeWorkspaceBootstrap,
   insertRun,
+  listAgentBindings,
   putWorkspaceUser,
+  recordAccountObservation,
   runnerHasCapacity,
+  setAgentAccountEnabled,
   syncWorkspaceMember,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
@@ -21,7 +24,7 @@ import {
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
+import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const roots: string[] = [];
@@ -32,6 +35,8 @@ afterEach(async () => {
 });
 
 type Listed = {
+  id: string;
+  agents: { agent: string; state: string }[];
   slots: { used: number; total: number };
   concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
 };
@@ -126,13 +131,14 @@ async function fixture() {
       expect(response.status).toBe(200);
       return (await response.json()) as Record<string, unknown>;
     },
-    async list(as = admin) {
+    async list(as = admin, id = runnerId) {
       const response = await browser.browser(
         new Request("https://paws.invalid/api/runners"),
         as,
         [],
       );
-      return ((await response!.json()) as { runners: Listed[] }).runners[0]!;
+      const { runners } = (await response!.json()) as { runners: Listed[] };
+      return runners.find((row) => row.id === id)!;
     },
     async set(concurrency: unknown, as = admin) {
       const response = (await browser.browser(
@@ -148,6 +154,49 @@ async function fixture() {
     },
   };
 }
+
+test("the runners response gives each runner its own binding readiness", async () => {
+  const { db, now, member, admin, list, workspaceId: workspace } = await fixture();
+  const signedIn = workspaceId();
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runner).values({
+      id: signedIn,
+      name: "Signed-in runner",
+      workspaceId: workspace,
+      ownerUserId: member.userId,
+      status: "active",
+      lastSeenAt: now,
+      createdAt: now,
+    }),
+  );
+  await signInFixtureRunner(db, signedIn, "claude");
+  const [binding] = await listAgentBindings(db, workspace);
+  const claude = (row: Listed) => row.agents.find((entry) => entry.agent === "claude");
+  expect(claude(await list(admin, signedIn))).toEqual({ agent: "claude", state: "signed-in" });
+  expect(claude(await list())).toEqual({ agent: "claude", state: "needs-sign-in" });
+  expect(claude(await list(member, signedIn))).toEqual({ agent: "claude", state: "signed-in" });
+  const resetsAt = now + 60_000;
+  await recordAccountObservation(db, {
+    bindingId: binding!.id,
+    source: "login_check",
+    sourceId: "spent",
+    state: "exhausted",
+    observedAt: now,
+    now,
+    resetsAt,
+  });
+  expect(claude(await list(admin, signedIn))).toMatchObject({ state: "limit", resetsAt });
+  await setAgentAccountEnabled(db, {
+    workspaceId: workspace,
+    accountId: binding!.accountId,
+    enabled: false,
+    now,
+  });
+  expect(claude(await list(admin, signedIn))).toMatchObject({
+    state: "unavailable",
+    reason: "disabled",
+  });
+});
 
 test("the heartbeat reply carries the chosen concurrency only to runners that report a ceiling", async () => {
   const runner = await fixture();

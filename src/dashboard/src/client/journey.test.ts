@@ -100,6 +100,33 @@ describe("issue journey", () => {
     expect(value.reason).toBe("Closeout is verifying the work again before the merge.");
   });
 
+  test("Waiting for CI is the fourth step and shows the time spent waiting", () => {
+    const value = journey(
+      { ...item("merge_queue", accepted), mergePhase: "ci" },
+      undefined,
+      undefined,
+    );
+    const html = journeyStepper(value, {
+      ciWait: {
+        head: "d7aed5e",
+        checks: [],
+        passed: 4,
+        total: 6,
+        startedAt: "2026-11-02T01:00:00Z",
+      },
+      generatedAt: "2026-11-02T01:09:59Z",
+    });
+    expect(
+      [
+        ...html.matchAll(/issue-step-label"><span aria-hidden="true">.*?<\/span><\/span>([^<]+)/g),
+      ].map((match) => match[1]),
+    ).toEqual(["Queued", "Working", "Closeout", "Waiting for CI", "Merge queue", "Merged"]);
+    expect(html).toMatch(/aria-current="step"[^>]*>[^]*?Waiting for CI[^]*?4 of 6 checks · 9 min/);
+    expect(value.reason).toBe(
+      "Closeout accepted this head. Paws merges once the required checks pass.",
+    );
+  });
+
   test("the stepper marks earlier steps done, the current one, and a past fix round", () => {
     const subject = item("merge_queue", [
       event("queued", "running", "dispatched"),
@@ -109,7 +136,7 @@ describe("issue journey", () => {
       event("running", "verifying", "turn_ended"),
       event("verifying", "merge_queue", "closeout_accepted"),
     ]);
-    const value = journey(subject, undefined, undefined);
+    const value = journey({ ...subject, mergePhase: "queued" }, undefined, undefined);
     const html = journeyStepper(value, { queue: 2, timeline: subject.timeline ?? [] });
     expect(html).toContain("2 turns · 1 fix");
     expect(html).toContain("2 rounds");

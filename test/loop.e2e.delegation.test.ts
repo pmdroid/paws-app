@@ -250,7 +250,8 @@ test.each([false, true, "cap"] as const)(
       if (stop === "cap") {
         const item = (await listWorkItems(db))[0]!;
         await configureWorkItem(db, item.id, { limits: { fixes: 1_000 } });
-        expect(await accrueAwake(db, item.id, 1_000, Date.now(), 0)).toMatchObject({
+        const since = item.lastMonoMs ?? systemClock.mono();
+        expect(await accrueAwake(db, item.id, since + 1_000, Date.now(), since)).toMatchObject({
           asked: true,
           stopAgent: true,
         });
@@ -773,6 +774,7 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
         )
         .map((step) => step.content),
     ).toEqual(["Verify changes", "Open pull request", "Merge verified changes"]);
+    expect(completedPlan?.map((step) => step.content)).toContain("Wait for GitHub CI");
     expect(completedPlan?.every((step) => step.status === "completed")).toBe(true);
 
     expect(

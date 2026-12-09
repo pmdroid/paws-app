@@ -62,7 +62,8 @@ test("a blocked item's plan keeps one wait step whatever order its blockers come
     const plans = async () =>
       (await listOutbox(db, "session")).filter((row) => row.op === "linear.session.plan");
     const plan = async () => ((await plans()).at(-1)!.payload as SessionUpdate).plan ?? [];
-    const waitSteps = async () => (await plan()).filter((step) => step.content.startsWith("Wait"));
+    const waitSteps = async () =>
+      (await plan()).filter((step) => step.content.startsWith("Waiting for "));
 
     await noteWaits([wait(["PAS-12", "PAS-3"])]);
     await noteWaits([wait(["PAS-3", "PAS-12"])]);

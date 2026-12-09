@@ -1,9 +1,11 @@
-import { JOB_KIND } from "../../src/core";
+import { FakeClock, JOB_KIND } from "../../src/core";
 import { fixRounds, listCiReruns, listJobs, listWorkItems } from "../../src/db";
 import { fakeMergeReadiness } from "../../src/github";
 import { acceptGitHubDelivery } from "../../src/loop";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
+
+const clock = new FakeClock(Date.now() + 60_000);
 
 export async function waitingForCi(proof: ProofContext) {
   return (await listJobs(proof.store)).some(
@@ -12,6 +14,7 @@ export async function waitingForCi(proof: ProofContext) {
 }
 
 export async function failRerun(proof: ProofContext, deliveryId: string) {
+  clock.advance(60_000);
   proof.github.ci.pending = false;
   await acceptGitHubDelivery(
     proof.store,
@@ -69,6 +72,7 @@ export async function startWithFailedCi(proof: ProofContext) {
   await proof.delegate();
   if (!(await proof.waitFor("the pull request waits on its initial CI", () => waitingForCi(proof))))
     throw new Error("The pull request did not wait for initial CI");
+  clock.advance(60_000);
   github.ci.pending = false;
   if (
     !(await proof.waitFor(
@@ -92,6 +96,7 @@ export default {
   summary:
     "An agent reruns CI after the automatic rerun fails. With the accepted head unchanged, the merge lane waits for CI and the turn uses the last fix round.",
   ciPending: true,
+  clock,
   env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: "1" },
   config: "[merge]\nci_fix_attempts = 5\n",
   policy: `specVersion: "0.1"

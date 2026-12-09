@@ -132,7 +132,7 @@ export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
   createVm(
     name: string,
     size?: ExeDevVmSize,
-    request?: VmCreateRequest,
+    request?: Partial<VmCreateRequest> & { image?: string },
   ): Promise<ExeDevCreatedVm & CreatedVm>;
   getVm(name: string): Promise<ExeDevVm & ProviderVm>;
   pauseVm(name: string): Promise<void>;

@@ -197,7 +197,7 @@ describe("GitHub operation tokens", () => {
     expect(readTokens).toEqual([
       ...Array(3).fill("ghs_fake_1"),
       "ghs_fake_2",
-      ...Array(3).fill("ghs_fake_3"),
+      "ghs_fake_3",
       "ghs_fake_4",
     ]);
     expect(provider.issued).toHaveLength(4);

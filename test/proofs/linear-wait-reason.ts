@@ -56,7 +56,7 @@ export default {
     const summaries = () => updates().flatMap((update) => update.summary ?? []);
     const expectWait = (label: string, content: string) => {
       const plan = updates().findLast((update) => update.plan)?.plan ?? [];
-      const waits = plan.filter((step) => step.content.startsWith("Wait"));
+      const waits = plan.filter((step) => step.content.startsWith("Waiting for "));
       proof.expect(label, Bun.deepEquals(waits, [{ content, status: "inProgress" }]), waits);
     };
 

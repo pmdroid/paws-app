@@ -70,7 +70,7 @@ import {
   markLinearActivitiesListedSteps,
   pausedStoppedSessionItemSteps,
   recentRepositoryNamesSteps,
-  recordAgentCloseoutSteps,
+  recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
   jobStatusByKey,
   restart,
@@ -208,6 +208,8 @@ import {
   createWorktree,
   ensureBareMirror,
   ensureCandidateCommits,
+  mergeBaseOf,
+  type MergeBase,
   ensureCandidateRef,
   removeCandidateRef,
   restoreCandidateRef,
@@ -357,6 +359,7 @@ import {
   queueLine,
   systemClock,
   parseLinearCommand,
+  errorSummary,
   isHostDiskFull,
   isTransient,
   isTransientGitError,
@@ -428,6 +431,7 @@ import {
   getLinearTurnGenerationSteps,
   getTaskModeGenerationSteps,
   hasLiveJobSteps,
+  hasOpenAgentCloseoutSteps,
   itemContinuedSteps,
   latestRestartEventSteps,
   listAgentCloseoutSteps,
@@ -565,6 +569,7 @@ import {
   readHeadCheckRuns,
   readReviewThreads,
   readPullCi,
+  trackReadinessReads,
   candidateCiResult,
   type CiRerunTarget,
   CI_TEST_SHARDS,
@@ -842,7 +847,11 @@ import {
   narrowBackHandoff,
   type CandidateSize,
 } from "./narrow-back";
-import { createDbCloseoutProgress, publishingCloseoutProgress } from "./closeout-progress";
+import {
+  createDbCloseoutProgress,
+  publishingCloseoutProgress,
+  sessionTestRetries,
+} from "./closeout-progress";
 import { itemPathId, taskBranchKey, worktreeBranch, worktreeStartRef } from "./sources";
 import {
   createAcpCodexReviewer,
@@ -3023,7 +3032,7 @@ export class Orchestrator {
     await this.runLeasedJob(job, context, async () => {
       try {
         await this.runOwnedJob(job.payload, async () => {
-          const step = await githubCaller("merge", () => this.merge(job.payload, job.id));
+          const step = await githubCaller("merge", () => this.merge(job));
           if (step.kind === "wait") onWait(step);
           else await this.settleMerge(job.payload, step);
         });
@@ -3462,7 +3471,7 @@ export class Orchestrator {
           handoff: readString(job.payload, "handoff"),
           message: diskFull ? null : retryNote(message, delayMs),
           now: this.now(),
-          ...(diskFull ? { lastError: message } : {}),
+          ...(diskFull ? { lastError: errorSummary(error) } : {}),
         });
 
         journalCaught(
@@ -5256,6 +5265,8 @@ export class Orchestrator {
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
       });
+      if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
+        await this.settleItemAwake(item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
       await this.assertJobCurrent(item.id);
@@ -5813,13 +5824,14 @@ export class Orchestrator {
           now: this.now(),
           ...(options.reverifyJobId !== undefined ? { reverifyJobId: options.reverifyJobId } : {}),
         });
+        const resolve = this.candidateMergeBase(item, worktree);
         if (mergeJob !== null)
           await settleReviewEscapes(this.store, {
             itemId: item.id,
             fixHead: acceptedHead,
             base,
             now: this.now(),
-            read: readFixDiff((args) => git(args), worktree),
+            read: readFixDiff(git, worktree, resolve),
           }).catch((error: unknown) =>
             journalCaught(
               error,
@@ -5830,14 +5842,15 @@ export class Orchestrator {
             ),
           );
         if (mergeJob !== null)
-          await this.recordFindings(item, worktree, base, acceptedHead).catch((error: unknown) =>
-            journalCaught(
-              error,
-              "orchestrator.evaluateHead.recordFindings",
-              item.id,
-              undefined,
-              this.options.journal,
-            ),
+          await this.recordFindings(item, worktree, base, acceptedHead, resolve).catch(
+            (error: unknown) =>
+              journalCaught(
+                error,
+                "orchestrator.evaluateHead.recordFindings",
+                item.id,
+                undefined,
+                this.options.journal,
+              ),
           );
         return;
       }
@@ -5985,7 +5998,9 @@ export class Orchestrator {
     worktree: string,
     base: string,
     head: string,
+    resolve: MergeBase,
   ): Promise<void> {
+    const fork = await resolve(base, head);
     const changed = await git([
       "-C",
       worktree,
@@ -5993,7 +6008,7 @@ export class Orchestrator {
       "--no-renames",
       "--name-only",
       "-z",
-      `${base}...${head}`,
+      `${fork}..${head}`,
     ]);
     await recordAcceptedFindings(this.store, {
       itemId: item.id,
@@ -6188,6 +6203,28 @@ export class Orchestrator {
     return onMain.length > 0 ? mainMergeHandoff(onMain) : null;
   }
 
+  private candidateMergeBase(item: WorkItemRecord, repo: string): MergeBase {
+    const bases = new Map<string, Promise<string>>();
+    const fallback = async (a: string, b: string) => {
+      if (!this.storedCandidates()) throw new Error(`No local merge base for ${a} and ${b}`);
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github)
+        throw new Error(`GitHub comparison unavailable for ${a} and ${b}`);
+      const target = { ...repository, client: github.client, ...this.gitHubCredentials(github) };
+      const view = await createGitHubGitReader({ locate: () => target }).compare(repo, a, b);
+      if (!view.ok) throw new Error(`GitHub comparison failed for ${a} and ${b}`);
+      await this.restoreCandidateCommits(item, repository, [a, b, view.mergeBase]);
+      return view.mergeBase;
+    };
+    return (a, b) => {
+      const key = `${a} ${b}`;
+      const pending = bases.get(key) ?? mergeBaseOf(repo, a, b, fallback);
+      bases.set(key, pending);
+      return pending;
+    };
+  }
+
   private async restoreCandidateCommits(
     item: WorkItemRecord,
     repository: RepositoryBinding,
@@ -6201,9 +6238,7 @@ export class Orchestrator {
       pawsRoot: this.options.pawsRoot,
       commits,
       networkGit,
-    }).catch((error: unknown) =>
-      journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
-    );
+    });
   }
 
   private async checkAttribution(
@@ -6280,7 +6315,9 @@ export class Orchestrator {
           }
         : undefined;
     if (this.storedCandidates() && repository)
-      await this.restoreCandidateCommits(item, repository, [base, head]);
+      await this.restoreCandidateCommits(item, repository, [base, head]).catch((error: unknown) =>
+        journalCaught(error, "orchestrator.restoreCandidateCommits", item.id),
+      );
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
     const sessionProgress = await this.sessionProgress(item);
@@ -6338,6 +6375,13 @@ export class Orchestrator {
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
     const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
+    await this.pullCloseoutEvidence(item, true);
+    const previous = this.options.remoteExecution
+      ? await this.store.run((q) => getCloseoutProgressSteps(q, item.id, head))
+      : null;
+    const priorReport =
+      previous?.finishedAt != null && previous.base === base ? await savedReport(head) : undefined;
+    const testRetries = priorReport && previous ? sessionTestRetries(priorReport, previous) : [];
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
@@ -6369,6 +6413,7 @@ export class Orchestrator {
             head: commit,
             verified: head,
             stepId,
+            ...(commit === head && testRetries.length ? { testRetries } : {}),
             sessionPath,
             policy,
             assertCurrent,
@@ -6410,6 +6455,10 @@ export class Orchestrator {
             const commit = request.expectedHead;
             if (
               heldCheck !== undefined ||
+              (commit === head &&
+                previous?.steps.some(
+                  (step) => step.id === request.itemId && step.state === "failed",
+                )) ||
               !sessionCloseoutResult(await savedReport(commit, request.argv), request)
             ) {
               const reason = await runnerResults(commit, request.itemId);
@@ -6547,7 +6596,6 @@ export class Orchestrator {
       baseSha: base,
       headSha: head,
     };
-    await this.pullCloseoutEvidence(item, true);
     const stopKeepalive =
       live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
     try {
@@ -6626,6 +6674,7 @@ export class Orchestrator {
       since?: CiSince;
       rulesFirst: boolean;
       probeJobId?: number;
+      testRetries?: NonNullable<RunAgentOptions["checksCommand"]>["testRetries"];
       rulecheckScheduled?: boolean;
       rulecheckMode: "shadow" | "enforce";
       rulecheck?: RulecheckResult;
@@ -6653,7 +6702,10 @@ export class Orchestrator {
           itemId: itemPathId(item),
           runId: checksRunId,
           prompt: "",
-          checksCommand: { rulecheckMode: input.rulecheckMode },
+          checksCommand: {
+            rulecheckMode: input.rulecheckMode,
+            ...(input.testRetries ? { testRetries: input.testRetries } : {}),
+          },
           worktreePath: this.runnerWorkspace(checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
@@ -7946,13 +7998,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ).rounds
         .map((round) => round.head)
         .filter((round) => round !== head);
-      const sizes = await this.candidateSizes(item, base, [...earlier, head]);
+      const repo = (await this.itemHead(item)).repo;
+      const resolve = this.candidateMergeBase(item, repo);
+      const sizes = await this.candidateSizes(item, base, [...earlier, head], repo, resolve);
       if (sizes.at(-1)?.head !== head) return null;
       const growth = candidateGrowth(sizes, limit);
       if (growth === null) return null;
-      const repo = (await this.itemHead(item)).repo;
       return {
-        handoff: await narrowBackHandoff((args) => git(args), { repo, base, growth, findings }),
+        handoff: await narrowBackHandoff(git, { repo, base, growth, findings }, resolve),
         head,
         line: growthLine(growth),
       };
@@ -7966,13 +8019,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     base: string,
     heads: readonly string[],
+    repo?: string,
+    resolve?: MergeBase,
   ): Promise<CandidateSize[]> {
     if (base === "") return [];
-    const repo = (await this.itemHead(item)).repo;
+    repo ??= (await this.itemHead(item)).repo;
+    resolve ??= this.candidateMergeBase(item, repo);
     const sizes: CandidateSize[] = [];
     for (const head of heads) {
       try {
-        sizes.push(await candidateSize((args) => git(args), repo, base, head));
+        sizes.push(await candidateSize(git, repo, base, head, resolve));
       } catch (caught) {
         journalCaught(
           caught,
@@ -8307,9 +8363,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { ...settings, policyDigest, policyPaths, policyFiles };
   }
 
-  private async merge(payload: unknown, jobId: number): Promise<MergeStep> {
-    const itemId = readString(payload, "itemId");
+  private async merge(job: Job): Promise<MergeStep> {
+    const itemId = readString(job.payload, "itemId");
     if (itemId === null) return { kind: "obsolete" };
+    const { id: jobId, payload } = job as Job & { payload: Record<string, unknown> };
+    const { ciWaitNextReadAt, ciWaitReadAt, ciWaitReadHead, ciWaitReread } = payload;
+    const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
+    const reason = woke ? "wake" : ciWaitNextReadAt && !ciWaitReread ? "backstop" : "reread";
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
@@ -8318,7 +8378,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const policyDigests = (item: WorkItemRecord, worktree: string) => {
       return this.candidatePolicy(item, worktree);
     };
-    return advanceMerge(
+    const markRead = (head: string) => {
+      const readReason = job.payload === payload ? reason : "reread";
+      job.payload = { ...payload, ciWaitReadHead: head, ciWaitReadAt: this.now() };
+      return readReason;
+    };
+    const advance = advanceMerge.bind(
+      null,
       this.store,
       { itemId, payload, jobId },
       {
@@ -8329,7 +8395,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           if (added) emitJobReady(this.store);
           return added;
         },
-        publish: (item) => this.publishForMerge(item, run),
+        publish: async (item) => {
+          const published = await this.publishForMerge(item, run);
+          if (
+            "kind" in published ||
+            !woke ||
+            published.head !== ciWaitReadHead ||
+            typeof ciWaitReadAt !== "number"
+          )
+            return published;
+          const debounceUntil = ciWaitReadAt + 60_000;
+          return this.now() < debounceUntil
+            ? { kind: "wait", reason: "ci", message: "Waiting to read CI again.", debounceUntil }
+            : published;
+        },
         openPull: (item) => this.openPullForMerge(item, run),
         ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
         settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
@@ -8399,6 +8478,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         completed: () => this.dispatch(),
       },
     );
+    const step = await trackReadinessReads(markRead, advance);
+    if (step.kind === "wait" && step.debounceUntil === undefined)
+      await this.store.transaction(
+        function* (this: Orchestrator, q: Q) {
+          const item = yield* getWorkItemSteps(q, itemId);
+          if (item?.state === "merge_queue")
+            yield* this.statusAfterPullRequestSteps(q, item, step.message, step.reason);
+        }.bind(this),
+      );
+    return step;
   }
 
   private async rerunCi(
@@ -9375,18 +9464,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ),
       voice: {
         thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
-        status: (q, item, body) => this.statusAfterPullRequestSteps(q, item, body),
+        status: (q, item, body, _key, reason) =>
+          this.statusAfterPullRequestSteps(q, item, body, reason),
         afterPullRequest: (item, body, key) => this.postAfterPullRequest(item, body, key),
         flush: () => this.flush(),
       },
     };
   }
 
-  private *statusAfterPullRequestSteps(q: Q, item: WorkItemRecord, body: string): Steps<void> {
+  private *statusAfterPullRequestSteps(
+    q: Q,
+    item: WorkItemRecord,
+    body: string,
+    reason?: MergeWait["reason"] | "squash",
+  ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
     const progress = yield* this.sessionProgressSteps(q, item);
-    if (progress) yield* progress.mergeStatus(q, body);
+    if (progress) yield* progress.mergeStatus(q, body, reason);
     void this.flush().catch((caughtError10) => {
       journalCaught(
         caughtError10,
@@ -11796,9 +11891,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (progress.type === "output") return;
         if (await this.stopped(item.id)) return;
         const stored = await this.storedAgentCloseout(item.id, progress);
-        await this.store.transaction((q) =>
-          recordAgentCloseoutSteps(q, runId, item.id, stored, this.now()),
-        );
+        const clock = this.options.clock ?? systemClock;
+        await recordAgentCloseout(this.store, runId, item.id, stored, clock.now(), clock.mono());
         await this.refreshCloseout(item.id);
       },
     };

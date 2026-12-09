@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { git } from "../acp";
+import { git, mergeBaseOf } from "../acp";
 import {
   beginImplementRun,
   enterMergeQueue,
@@ -170,6 +170,23 @@ describe("review escapes found after the pull request", () => {
     expect(await ciFailed([{ name: "test", url: null }])).toBe(true);
     expect(await listReviewEscapes(db)).toEqual([]);
   });
+});
+
+test("a shallow fix settles with its changed files", async () => {
+  const { db, root, base, head, ciFailed, commit } = await accepted();
+  await ciFailed([{ name: "test", url: null }]);
+  const fix = await commit({ "src/rank.ts": "export const rank = () => 0;\n" });
+  const shallow = path.join(root, "candidate.git");
+  await git(["init", "--bare", "-q", shallow]);
+  await run(shallow, "fetch", "--depth=1", `file://${root}`, base, head, fix);
+  const settle = (read: ReturnType<typeof readFixDiff>) =>
+    settleReviewEscapes(db, { itemId: "eng-1", fixHead: fix, base, now: 3, read });
+  await expect(settle(readFixDiff(git, shallow))).rejects.toThrow();
+  expect((await listReviewEscapes(db))[0]?.escape).toBeNull();
+  const resolve = (a: string, b: string) =>
+    mergeBaseOf(shallow, a, b, () => run(root, "merge-base", a, b));
+  expect(await settle(readFixDiff(git, shallow, resolve))).toBe(1);
+  expect((await listReviewEscapes(db))[0]).toMatchObject({ escape: true, files: ["src/rank.ts"] });
 });
 
 describe("classifyReviewEscape", () => {

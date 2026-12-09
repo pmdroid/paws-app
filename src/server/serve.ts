@@ -364,7 +364,14 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
-    linearWebhook: async () => webhooks && Boolean(await linearWebhookSecret()),
+    linearWebhook: async () =>
+      webhooks &&
+      Boolean(
+        await linearWebhookSecret().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookSecret", null);
+          return null;
+        }),
+      ),
     githubWebhook:
       webhooks &&
       Boolean(
@@ -486,6 +493,10 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
       const observed = observeRequest(metrics, request, operation);
       requests.add(observed);
       return observed.finally(() => requests.delete(observed));
+    },
+    error(error: unknown) {
+      journalCaught(error, "serve.startServer.fetch", null);
+      return new Response("Internal Server Error", { status: 500 });
     },
   };
   const server = options.server ?? Bun.serve(serveOptions);
@@ -1483,7 +1494,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear") {
-      return handleLinearWebhook(request, secrets.linearWebhookSecret, secrets.linearWebhook);
+      try {
+        return await handleLinearWebhook(
+          request,
+          secrets.linearWebhookSecret,
+          secrets.linearWebhook,
+        );
+      } catch (error) {
+        journalCaught(error, "serve.route.linearWebhook", null);
+        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
+      }
     }
     return new Response("not found", { status: 404 });
   }

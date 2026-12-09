@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import {
   and,
+  count,
   desc,
   eq,
   gt,
@@ -21,6 +22,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
+  errorSummary,
   isMergeWork,
   JOB_KIND,
   MERGE_WORK,
@@ -28,6 +30,7 @@ import {
   retryBackoffMs,
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
+import { liveInstancesSteps, roleRunsJobs } from "./instances";
 import { journal } from "./journal";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 
@@ -76,7 +79,10 @@ export type ClaimOptions = {
   /** When set, only these queues are eligible. An empty list claims nothing. */
   queues?: readonly string[];
   mergeParallel?: number;
+  observeFairShare?: (state: FairShare) => void;
 };
+
+type FairShare = { holding: number; share: number; workers: number; heldBack: boolean };
 
 const EXCLUSIVE_QUEUES = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify] as const;
 
@@ -512,6 +518,27 @@ function claimJobQuery(q: Q, options: ClaimOptions) {
     .returning();
 }
 
+function* fairShareSteps(q: Q, workerId: string, now: number): Steps<FairShare> {
+  const live = yield* liveInstancesSteps(q, now);
+  const workers = 1 + live.filter(({ id, role }) => id !== workerId && roleRunsJobs(role)).length;
+  const { job } = q.t;
+  const counts = yield* q.one(
+    q.orm
+      .select({
+        total: count(),
+        holding:
+          drizzleSql<number>`count(*) filter (where starts_with(${job.lockedBy}, ${`${workerId}:`}))`.mapWith(
+            Number,
+          ),
+      })
+      .from(job)
+      .where(and(eq(job.status, "running"), gt(job.lockedUntil, now))),
+  );
+  const holding = counts?.holding ?? 0;
+  const share = Math.ceil((counts?.total ?? 0) / workers) + 1;
+  return { holding, share, workers, heldBack: holding > share };
+}
+
 export function* claimNextJobSteps(q: Q, options: ClaimOptions = {}) {
   if (options.queues !== undefined && options.queues.length === 0) return null;
   return yield* q.transaction(function* (tx) {
@@ -520,7 +547,14 @@ export function* claimNextJobSteps(q: Q, options: ClaimOptions = {}) {
         .select({ lock: drizzleSql`pg_advisory_xact_lock(hashtextextended(${"job-claim"}, 0))` })
         .from(drizzleSql`(SELECT 1) AS lock_scope`),
     );
-    const row = yield* tx.one(claimJobQuery(tx, options));
+    const now = options.now ?? Date.now();
+    const observeFairShare = options.observeFairShare;
+    if (observeFairShare) {
+      const state = yield* fairShareSteps(tx, options.workerId ?? "paws", now);
+      afterCommit(tx, () => observeFairShare(state));
+      if (state.heldBack) return null;
+    }
+    const row = yield* tx.one(claimJobQuery(tx, { ...options, now }));
     return row === undefined ? null : mapJob(tx, row);
   });
 }
@@ -567,7 +601,7 @@ export function* failJobSteps(
   options: { now?: number; baseMs?: number; capMs?: number } = {},
 ) {
   const now = options.now ?? Date.now();
-  const message = errorText(error);
+  const message = errorSummary(error);
   if (job.recurringEveryMs !== null && job.attempts >= job.maxAttempts) {
     const changed = yield* updateLeasedSteps(q, job, {
       status: "pending",
@@ -808,7 +842,7 @@ export function* retryLeasedJobSteps(
   q: Q,
   job: Job,
   runAt: number,
-  error: string,
+  error: unknown,
   attempts = job.attempts,
   payload?: unknown,
 ) {
@@ -819,7 +853,7 @@ export function* retryLeasedJobSteps(
       attempts,
       lockedBy: null,
       lockedUntil: null,
-      lastError: error,
+      lastError: errorSummary(error),
       ...(payload === undefined ? {} : { payload }),
       itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
     })) > 0
@@ -835,8 +869,13 @@ export async function retryLeasedJob(
   return store.run((q) => retryLeasedJobSteps(q, job, runAt, error));
 }
 
-export function* noteJobErrorSteps(q: Q, id: number, message: string) {
-  yield* q.exec(q.orm.update(q.t.job).set({ lastError: message }).where(eq(q.t.job.id, id)));
+export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
+  yield* q.exec(
+    q.orm
+      .update(q.t.job)
+      .set({ lastError: errorSummary(error) })
+      .where(eq(q.t.job.id, id)),
+  );
 }
 
 type CancelOpenJobsInput = {
@@ -902,8 +941,11 @@ function journalOutcome(job: Job): void {
   )
     return;
   const payload = job.payload as { itemId?: unknown } | null;
+  const field = job.status === "done" ? "after_error" : job.status === "dead" ? "error" : null;
   const error =
-    job.lastError === null ? "" : ` error=${job.lastError.replace(/\s+/g, " ").slice(0, 200)}`;
+    field && job.lastError !== null
+      ? ` ${field}=${errorSummary(job.lastError).replace(/\s+/g, " ").slice(0, 200)}`
+      : "";
   journal(
     `job ${job.id} ${job.queue} ${job.status} item=${String(payload?.itemId ?? "-")} attempts=${job.attempts}/${job.maxAttempts}${error}`,
   );

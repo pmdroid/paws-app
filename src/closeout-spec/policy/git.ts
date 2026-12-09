@@ -38,6 +38,11 @@ export type GitReader = {
     base: string,
     head: string,
   ): Promise<{ ok: true; paths: string[] } | GitFailure | null>;
+  compare?(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<{ ok: true; status: string } | GitFailure>;
   mergeView?(
     repo: string,
     main: string,

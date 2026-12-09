@@ -75,6 +75,7 @@ export const TIME_LIMIT_OPTIONS = [TIME_LIMIT_MERGE, TIME_LIMIT_CONTINUE, "Stop"
 export const UNACCEPTED_TIME_LIMIT_OPTIONS = [TIME_LIMIT_CONTINUE, "Stop"] as const;
 
 export const TIME_LIMIT_VERIFYING_REASON = "time_limit_verifying";
+export const TIME_LIMIT_IN_TURN_CLOSEOUT_REASON = "time_limit_in_turn_closeout";
 
 /** How much more awake time resuming accepted work paused at the time limit gives the agent. */
 export const TIME_LIMIT_EXTENSION_MS = 60 * 60 * 1000;
