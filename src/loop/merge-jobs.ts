@@ -42,8 +42,8 @@ import {
 } from "../github";
 import { recordItemCiDelivery } from "./item-ci";
 import { askSteps } from "./operations";
-import { prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
-import { recordReviewDeliverySteps } from "./pull-reviews";
+import { itemForPullSteps, prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
+import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
@@ -166,8 +166,20 @@ export async function acceptGitHubDelivery(
   const body = deliveryBody(delivery);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
-  const wait = comments?.commentWait?.();
-  const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments);
+  const isReview = delivery.event === "pull_request_review";
+  const wait = isReview ? comments?.commentWait?.() : undefined;
+  const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments, {
+    owned: (target) =>
+      store.run(function* (q) {
+        const { owner, repo } = target;
+        const item =
+          "branch" in target
+            ? yield* itemForBranchSteps(q, owner, repo, target.branch)
+            : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
+        return item !== null;
+      }),
+    readWait: isReview ? () => wait : undefined,
+  });
   const pushed = outsidePushDelivery(delivery.event, body);
   const appLogin = pushed ? (comments?.appLogin(`${pushed.owner}/${pushed.repo}`) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
@@ -182,7 +194,10 @@ export async function acceptGitHubDelivery(
       ? yield* resumeToolchainWaitsSteps(q, store, toolchain, delivery.deliveryId, now)
       : [];
     const facts = deliveryFacts(delivery.event, body);
-    for (const job of yield* openMergeJobsSteps(q)) {
+    const hasFacts = facts.shas.size > 0 || facts.branches.size > 0;
+    const canMatchMerge =
+      hasFacts || delivery.event === "merge_group" || (delivery.event === "push" && moved !== null);
+    for (const job of canMatchMerge ? yield* openMergeJobsSteps(q) : []) {
       const payload = payloadRecord(JSON.parse(job.payload));
       if (!(yield* jobVersionCurrentSteps(q, job))) continue;
       const item =
@@ -203,7 +218,7 @@ export async function acceptGitHubDelivery(
       if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];
-    for (const waiting of yield* ciWaitingJobsSteps(q)) {
+    for (const waiting of hasFacts ? yield* ciWaitingJobsSteps(q) : []) {
       const item = waiting.itemId ? yield* getWorkItemSteps(q, waiting.itemId) : null;
       if (
         (waiting.head !== null && facts.shas.has(waiting.head)) ||

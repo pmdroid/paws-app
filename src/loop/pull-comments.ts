@@ -231,6 +231,10 @@ export async function prepareCommentDelivery(
   body: unknown,
   now: number,
   filter: PullCommentFilter = NO_FILTER,
+  options?: {
+    owned(target: CommentTarget): Promise<boolean>;
+    readWait?: () => PullFeedbackWait | undefined;
+  },
 ): Promise<((q: Q) => Steps<CommentReceipt>) | null> {
   const payload = record(body);
   const repository = record(payload.repository);
@@ -247,46 +251,49 @@ export async function prepareCommentDelivery(
   if (comment === null) return null;
   const expected = event === "pull_request_review" ? "submitted" : "created";
   if (payload.action !== expected) return null;
-  const issue = record(payload.issue);
-  if (event === "issue_comment" && issue.pull_request === undefined) return null;
-  const accept = await commentRules(name, filter);
   const source =
     event === "issue_comment" ? "conversation" : expected === "submitted" ? "review" : "inline";
-  const accepted = accept(comment, source);
-  if (!accepted) return null;
-  const wait = filter.commentWait?.();
-  if (event === "issue_comment") {
-    const pullNumber = issue.number;
-    if (typeof pullNumber !== "number") return null;
-    return function* (q: Q): Steps<CommentReceipt> {
-      // A conversation comment names no branch; only a pull request Paws recorded opening counts,
-      // which also leaves out every fork.
-      const item = yield* itemForPullSteps(q, owner, repo, pullNumber);
-      if (item === null) return NOT_RECORDED;
-      return yield* recordAndReactSteps(
-        q,
-        { ...accepted, itemId: item.id, pullNumber, receivedAt: now },
-        wait,
-      );
-    };
-  }
+  const issue = record(payload.issue);
   const pull = record(payload.pull_request);
   const head = record(pull.head);
-  const pullNumber = pull.number;
+  const pullNumber = source === "conversation" ? issue.number : pull.number;
+  if (typeof pullNumber !== "number") return null;
   const branch = head.ref;
-  if (
-    typeof pullNumber !== "number" ||
-    typeof branch !== "string" ||
+  const headRepositoryId = record(head.repo).id;
+  let target: CommentTarget;
+  if (source === "conversation") {
+    if (issue.pull_request === undefined) return null;
+    target = { owner, repo, pullNumber };
+  } else {
     // Paws pushes its branch to the base repository; a fork can reuse the branch name.
-    typeof record(head.repo).id !== "number" ||
-    record(head.repo).id !== repository.id
-  )
-    return null;
+    if (
+      typeof branch !== "string" ||
+      typeof headRepositoryId !== "number" ||
+      headRepositoryId !== repository.id
+    )
+      return null;
+    if (
+      source === "review" &&
+      (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
+    )
+      return null;
+    target = { owner, repo, branch };
+  }
+  if (options && !(await options.owned(target))) return null;
+  const accept = await commentRules(name, filter);
+  const accepted = accept(comment, source);
+  if (!accepted) return null;
+  const wait = options?.readWait ? options.readWait() : filter.commentWait?.();
   return function* (q: Q): Steps<CommentReceipt> {
-    const item = yield* itemForBranchSteps(q, owner, repo, branch);
+    const item =
+      "branch" in target
+        ? yield* itemForBranchSteps(q, owner, repo, target.branch)
+        : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
     if (item === null) return NOT_RECORDED;
-    const opened = yield* getItemPullRequestSteps(q, item.id);
-    if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
+    if ("branch" in target) {
+      const opened = yield* getItemPullRequestSteps(q, item.id);
+      if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
+    }
     return yield* recordAndReactSteps(
       q,
       { ...accepted, itemId: item.id, pullNumber, receivedAt: now },
@@ -294,6 +301,11 @@ export async function prepareCommentDelivery(
     );
   };
 }
+
+type CommentTarget = { owner: string; repo: string } & (
+  | { pullNumber: number }
+  | { branch: string }
+);
 
 export type CommentReceipt = { recorded: boolean; enqueued: boolean };
 
@@ -313,7 +325,7 @@ function* recordAndReactSteps(
   return receipt;
 }
 
-function* itemForPullSteps(
+export function* itemForPullSteps(
   q: Q,
   owner: string,
   repo: string,
