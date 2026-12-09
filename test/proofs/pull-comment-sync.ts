@@ -8,7 +8,7 @@ import mainMoved from "./main-moved";
 const REVIEW = "Explain how the shelf count is calculated.";
 const INLINE = "Cursor found a missing ingress boundary.";
 const EARLY = "Please explain how this will be deployed.";
-const reply = { type: "text", text: "Review replies\nR1 not changed: Checked." };
+const reply = "Review replies\nR1 not changed: Checked.";
 
 export default {
   ...mainMoved,
@@ -18,7 +18,18 @@ export default {
   mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")
-      ? [{ type: "update", update: { sessionUpdate: "agent_message_chunk", content: reply } }]
+      ? [
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: input.prompt.includes(EARLY) ? `${reply}\nR2 not changed: Checked.` : reply,
+              },
+            },
+          },
+        ]
       : mainMoved.agent(input),
   readRepositoryConfig: async () =>
     parseRepositoryConfig(
