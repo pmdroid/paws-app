@@ -1,3 +1,4 @@
+import { mergeBaseOf, type MergeBase } from "../acp";
 import { shortCommit } from "../questions";
 
 export type GitRead = (args: string[]) => Promise<string>;
@@ -23,7 +24,9 @@ export async function candidateSize(
   repo: string,
   base: string,
   head: string,
+  resolve: MergeBase = (a, b) => mergeBaseOf(repo, a, b),
 ): Promise<CandidateSize> {
+  const fork = await resolve(base, head);
   const files = numstat(
     await git([
       "-C",
@@ -31,7 +34,7 @@ export async function candidateSize(
       "diff",
       "--numstat",
       "--no-renames",
-      `${base}...${head}`,
+      `${fork}..${head}`,
       "--",
       ":(exclude,glob)**/drizzle*/meta/*_snapshot.json",
     ]),
@@ -68,12 +71,14 @@ export function candidateGrowth(rounds: readonly CandidateSize[], limit: number)
 export async function narrowBackHandoff(
   git: GitRead,
   input: { repo: string; base: string; growth: Growth; findings: string },
+  resolve: MergeBase = (a, b) => mergeBaseOf(input.repo, a, b),
 ): Promise<string> {
   const { repo, base, growth } = input;
   const { current, smaller } = growth;
+  const fork = await resolve(base, current.head);
   const from = smaller?.head ?? base;
   const [changed, grown, log] = await Promise.all([
-    git(["-C", repo, "diff", "--name-only", "--no-renames", "-z", `${base}...${current.head}`]),
+    git(["-C", repo, "diff", "--name-only", "--no-renames", "-z", `${fork}..${current.head}`]),
     git(["-C", repo, "diff", "--numstat", "--no-renames", from, current.head, "--"]),
     git(["-C", repo, "log", "--no-merges", "--format=%h %s", current.head, `^${from}`, `^${base}`]),
   ]);

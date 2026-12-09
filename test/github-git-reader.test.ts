@@ -1,3 +1,4 @@
+import { candidateSize } from "../src/loop/narrow-back";
 import { classifyPathsRisk, gitHubRiskInputs } from "../src/loop/candidate-risk";
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -24,7 +25,7 @@ import {
   useGitReader,
 } from "../src/closeout-spec/facade";
 import { filled, loadCommitPolicy, loadPolicy } from "../src/closeout-spec/policy/load";
-import { ensureCandidateCommits, mirrorPath } from "../src/acp";
+import { ensureCandidateCommits, git as runGit, mergeBaseOf, mirrorPath } from "../src/acp";
 
 const temps: string[] = [];
 afterAll(() => {
@@ -533,11 +534,12 @@ test("with no local mirror, Closeout's run resolves base and head once, through 
 });
 
 test("a wiped Paws home gets the candidate's base and head back from the remote", async () => {
-  const { work, home } = fixture();
+  const { work, home, client, calls } = fixture();
   const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
   const origin = join(work, "..", "origin.git");
   git("-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true");
-  const base = git("-C", work, "rev-parse", "HEAD");
+  const fork = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "checkout", "-qb", "candidate");
   writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
   git(
     "-C",
@@ -552,14 +554,20 @@ test("a wiped Paws home gets the candidate's base and head back from the remote"
   );
   git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/work");
   const head = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "checkout", "-q", "main");
+  git("-C", work, "config", "user.name", "Acme");
+  git("-C", work, "config", "user.email", "acme@example.com");
+  git("-C", work, "commit", "-qm", "main", "--allow-empty");
+  const base = git("-C", work, "rev-parse", "HEAD");
+  git("-C", work, "push", "-q", "origin", "main");
   const fetches: string[][] = [];
-  const restore = () =>
+  const restore = (commits = [base, head]) =>
     ensureCandidateCommits({
-      remoteUrl: origin,
+      remoteUrl: `file://${origin}`,
       owner: "acme",
       repo: "app",
       pawsRoot: home,
-      commits: [base, head],
+      commits,
       networkGit: async (args) => {
         fetches.push(args);
         return git(...args);
@@ -571,6 +579,25 @@ test("a wiped Paws home gets the candidate's base and head back from the remote"
   expect(git("--git-dir", path, "diff", "--name-only", base, head)).toBe("src/app.ts");
   await restore();
   expect(fetches).toHaveLength(1);
+  const reader = apiReader(client);
+  const fallback = async (a: string, b: string) => {
+    const view = await reader.compare(MIRROR, a, b);
+    if (!view.ok) throw new Error(view.stderr);
+    await restore([view.mergeBase]);
+    return view.mergeBase;
+  };
+  expect(await mergeBaseOf(work, base, head, fallback)).toBe(fork);
+  expect(calls).toEqual([]);
+  await expect(runGit(["-C", path, "diff", `${base}...${head}`])).rejects.toThrow("no merge base");
+  const resolved = await mergeBaseOf(path, base, head, fallback);
+  expect(resolved).toBe(fork);
+  expect(fetches).toHaveLength(2);
+  expect(calls).toEqual([`/repos/acme/app/compare/${base}...${head}?per_page=1`]);
+  expect(git("-C", path, "diff", "--name-only", `${resolved}..${head}`)).toBe(
+    git("-C", work, "diff", "--name-only", `${base}...${head}`),
+  );
+  const sized = await candidateSize(runGit, path, base, head, async () => resolved);
+  expect(sized).toEqual({ head, files: 1, lines: 2 });
 });
 
 async function missingHead(status: number) {
