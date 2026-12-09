@@ -1,10 +1,19 @@
 import { join } from "node:path";
+import { JOB_KIND } from "../../src/core";
+import { listJobs } from "../../src/db";
 import { type Proof } from "./harness";
 
 const QUEUED = 'Required status check "lint, format, types, test, dashboard build" is queued.';
 
 export default {
-  covers: ["src/merge/advance.ts", "src/merge/merge-denied.ts", "src/github/merge.ts"],
+  covers: [
+    "src/merge/advance.ts",
+    "src/merge/merge-denied.ts",
+    "src/merge/step.ts",
+    "src/merge/wait.ts",
+    "src/github/merge.ts",
+    "src/github/readiness.ts",
+  ],
   summary:
     "GitHub refuses the squash merge with 405 because a required check is still queued; Paws waits for CI on the same head and merges once it passes, without asking.",
   agent: (input) =>
@@ -40,18 +49,40 @@ export default {
       "age the Paws publication record",
       await proof.waitFor("publication is recorded", () => proof.ageCandidate()),
     );
+    let payload: { ciWaitHead?: string; ciWaitChecks?: unknown } | undefined;
     const waiting = await proof.waitFor(
-      "GitHub refuses the merge while the check is queued",
-      async () =>
-        refused.length === 1 &&
-        proof.github.calls.filter((call) => call.path === "/graphql").length >= 3 &&
-        (await proof.itemState()) === "merge_queue",
+      "the parked merge job records the queued check",
+      async () => {
+        if (refused.length !== 1) return false;
+        const job = (await listJobs(proof.store)).find(
+          (row) => row.queue === JOB_KIND.merge && row.status === "pending",
+        );
+        payload = job?.payload as typeof payload;
+        return (
+          payload?.ciWaitHead === refused[0] &&
+          Bun.deepEquals(payload?.ciWaitChecks, [
+            {
+              name: "ci",
+              state: "queued",
+              required: false,
+              url: null,
+              startedAt: null,
+              completedAt: null,
+            },
+          ])
+        );
+      },
       120_000,
     );
     proof.expect(
       "the refusal leaves the item waiting in the merge queue, not asking",
-      waiting && proof.linear.questions.length === 0,
+      waiting && (await proof.itemState()) === "merge_queue" && proof.linear.questions.length === 0,
       { state: await proof.itemState(), questions: proof.linear.questions },
+    );
+    proof.expect(
+      "the parked merge job records the queued check on the pending head",
+      waiting,
+      payload,
     );
     proof.github.ci.pending = false;
     const merged = await proof.waitFor(

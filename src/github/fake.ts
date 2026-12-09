@@ -20,6 +20,7 @@ export type FakeGitHub = GitHubApp &
 
 export type FakeCheckContext = {
   name?: string;
+  status?: string;
   conclusion?: string | null;
   detailsUrl?: string | null;
   startedAt?: string | null;

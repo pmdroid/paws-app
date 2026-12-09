@@ -627,6 +627,7 @@ export async function advanceMerge(
   if (turn.kind === "blocked" && turn.block === "ci_failed") {
     const { readiness, head } = turn.pull;
     const checks = readiness.failedChecks ?? [];
+    const roundChecks = readiness.outcome === "ci_failed" ? readiness.checks : undefined;
     if (
       step.kind === "return" &&
       (await sendBack(
@@ -637,7 +638,7 @@ export async function advanceMerge(
         {
           thought: (attempt) => ciFixRoundLine(checks, attempt, ciFixLimit),
           record: (q, _, attempt) =>
-            ciRoundSteps(q, merge, head, readiness.checks, "agent", ciFixLimit, attempt),
+            ciRoundSteps(q, merge, head, roundChecks, "agent", ciFixLimit, attempt),
           failedChecks: checks,
           pullNumber: pull.number,
         },
@@ -645,11 +646,11 @@ export async function advanceMerge(
     )
       return { kind: "returned" };
     if (await askHelp(merge, ciFixQuestion(checks, ciFixLimit, pull.url), "budget_spent")) {
-      await ciRoundAsync(merge, head, readiness.checks, "asked", ciFixLimit, null);
+      await ciRoundAsync(merge, head, roundChecks, "asked", ciFixLimit, null);
       await voice.flush();
       return { kind: "asked" };
     }
-    await ciRoundAsync(merge, head, readiness.checks, "failed", ciFixLimit, null);
+    await ciRoundAsync(merge, head, roundChecks, "failed", ciFixLimit, null);
   }
   // A person merged the pull request on GitHub during the turn, so the lane found it closed.
   const late = await mergedOutsideLane(store, item, caps);

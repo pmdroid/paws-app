@@ -208,6 +208,9 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "ci",
         message: pull.readiness.message || "Waiting for CI on the candidate commit.",
+        ...(pull.readiness.outcome === "pending" && pull.readiness.checks
+          ? { checks: pull.readiness.checks }
+          : {}),
         ...(pull.readiness.pullRunDueAt === undefined
           ? {}
           : { recheckAt: pull.readiness.pullRunDueAt }),

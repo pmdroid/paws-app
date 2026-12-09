@@ -96,6 +96,7 @@ export async function parkForPushOutage(
     typeof job.payload === "object" && job.payload !== null && !Array.isArray(job.payload)
       ? { ...(job.payload as Record<string, unknown>) }
       : {};
+  delete payload.ciWaitChecks;
   const probe = outage.probeJobId === job.id;
   const message = probe
     ? `${pushOutageBanner(outage)} Next try at ${new Date(outage.nextProbeAt).toISOString()}.`

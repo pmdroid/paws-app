@@ -1,5 +1,6 @@
 export { wakeMergesBehind } from "../db";
 import { parkLeasedJobSteps, type Db, type Job } from "../db";
+import type { WaitingCiCheck } from "../github";
 
 const MERGE_RETRY_POLL_MS = 10_000;
 const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
@@ -36,6 +37,7 @@ export type MergeWait = {
   base?: string;
   head?: string;
   summary?: string;
+  checks?: WaitingCiCheck[];
   queued?: boolean;
   reason: MergeWaitReason;
   githubQueue?: GitHubQueueWatch;
@@ -52,6 +54,7 @@ export async function parkMerge(
 ): Promise<"parked" | "expired" | "ask" | "lost"> {
   const payload = payloadRecord(job.payload);
   delete payload.mergeFailure;
+  delete payload.ciWaitChecks;
   if (wait.reason)
     payload.mergeWait = {
       reason: wait.reason,
@@ -123,6 +126,23 @@ export async function parkMerge(
       ...(wait.base === undefined ? {} : { ciWaitBase: wait.base }),
       ...(wait.head === undefined ? {} : { ciWaitHead: wait.head }),
       ...(wait.summary === undefined ? {} : { ciWaitSummary: wait.summary }),
+      ...(wait.reason === "ci" && wait.checks
+        ? {
+            ciWaitChecks: wait.checks
+              .toSorted(
+                (a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
+              )
+              .slice(0, 60)
+              .map(({ name, state, required, url, startedAt, completedAt }) => ({
+                name,
+                state,
+                required,
+                url,
+                startedAt,
+                completedAt,
+              })),
+          }
+        : {}),
       ...(wait.githubQueue === undefined ? {} : { githubQueue: wait.githubQueue }),
     },
     now,
