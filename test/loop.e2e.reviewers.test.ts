@@ -619,6 +619,7 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
+    "ENG-73: waiting for GitHub CI",
     "ENG-73: merged",
   ]);
 }, 120_000);
@@ -636,6 +637,7 @@ test("a Linear label that an old issue rule names merges with the [merge] defaul
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
+    "ENG-73: waiting for GitHub CI",
     "ENG-73: merged",
   ]);
 }, 120_000);

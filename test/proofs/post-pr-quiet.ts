@@ -10,7 +10,7 @@ const clock = new FakeClock(Date.now());
 export default {
   covers: ["src/loop/activity-policy.ts", "src/loop/session-progress.ts", "src/loop/dispatch.ts"],
   summary:
-    "After the pull request opens, Linear shows the CI wait and stays quiet during follow-up and fix turns.",
+    "After the pull request opens, a person's follow-up and a CI fix round post no agent progress to the Linear session, and the title moves only between phases.",
   ciPending: true,
   clock,
   agent: (input) => [
