@@ -1534,6 +1534,7 @@ function advancingQueue(q: Q) {
 type DeferInput = {
   retry: number;
   delayMs: number;
+  maxAttempts?: number;
   handoff: string | null;
   message: string | null;
   now: number;
@@ -1587,7 +1588,10 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
             queue: JOB_KIND.reverify,
             jobKey: `reverify:retry:${item.id}:${current.version}:${input.retry}`,
             runAt: input.now + input.delayMs,
-            maxAttempts: Math.max(1, MAX_TRANSIENT_RETRIES - input.retry + 1),
+            maxAttempts: Math.min(
+              input.maxAttempts ?? Infinity,
+              Math.max(1, MAX_TRANSIENT_RETRIES - input.retry + 1),
+            ),
             payload: {
               itemId: item.id,
               runId: current.currentRunId,
@@ -1603,6 +1607,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
           })
         : yield* enqueueJobOnceSteps(q, {
             queue: JOB_KIND.resume,
+            maxAttempts: input.maxAttempts,
             jobKey:
               current.state === "queued"
                 ? `resume:${item.id}:${current.version}:${current.currentRunId}`

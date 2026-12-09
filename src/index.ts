@@ -181,6 +181,7 @@ import {
   commandInstance,
   delegatedLinearUserIdSteps,
   enqueueJobOnce,
+  shortenRecurringJob,
   maintainPglite,
   jobRunAtByKeySteps,
   getLinearSessionAccessSteps,
@@ -2910,12 +2911,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await store.run((q) => runPendingJobNowSteps(q, sweep, Date.now()));
       }
       created.jobs.register(POLICY_BLOCK_CHECK_JOB, () => attached.checkPolicyBlocks());
-      await enqueueJobOnce(store, {
+      const policyCheck = await enqueueJobOnce(store, {
         queue: POLICY_BLOCK_CHECK_JOB,
         jobKey: POLICY_BLOCK_CHECK_JOB,
         recurringEveryMs: POLICY_BLOCK_CHECK_MS,
         now: Date.now(),
       });
+      await shortenRecurringJob(store, policyCheck, POLICY_BLOCK_CHECK_MS, Date.now());
       created.jobs.register(TRACES_EXPORT_JOB, async () => {
         await exportItemTraces(store, telemetry);
       });

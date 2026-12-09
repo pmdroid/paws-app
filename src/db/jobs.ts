@@ -306,6 +306,21 @@ export async function enqueueJobOnce(store: Db, job: NewJob): Promise<number> {
   return id;
 }
 
+export async function shortenRecurringJob(store: Db, id: number, interval: number, now: number) {
+  await store.run((q) => {
+    const { job } = q.t;
+    return q.exec(
+      q.orm
+        .update(job)
+        .set({
+          recurringEveryMs: interval,
+          runAt: drizzleSql`LEAST(${job.runAt}, ${now + interval})`,
+        })
+        .where(and(eq(job.id, id), gt(job.recurringEveryMs, interval))),
+    );
+  });
+}
+
 /**
  * Explicitly arm a recurring logical operation. Active rows retain their payload and lease;
  * terminal rows receive fresh work and version fencing. Ordinary lifetime dedupe stays separate.
@@ -1038,13 +1053,36 @@ export function* itemJobRunningSteps(q: Q, queue: string, itemId: string) {
   return row !== undefined;
 }
 
+export function* pendingPolicyReadJobsSteps(q: Q) {
+  const { job } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ id: job.id, itemId: jobItemId(q), runAt: job.runAt })
+      .from(job)
+      .where(
+        and(
+          eq(job.status, "pending"),
+          eq(job.queue, JOB_KIND.start),
+          eq(jsonField(job.payload, "policyReadRetry"), "true"),
+        ),
+      ),
+  );
+}
+
 export function* cancelPendingItemJobsSteps(q: Q, queue: string, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
       .set({ status: "cancelled", finishedAt: now })
-      .where(and(eq(job.queue, queue), eq(job.status, "pending"), eq(jobItemId(q), itemId))),
+      .where(
+        and(
+          eq(job.queue, queue),
+          eq(job.status, "pending"),
+          eq(jobItemId(q), itemId),
+          isNull(jsonField(job.payload, "policyReadRetry")),
+        ),
+      ),
   );
 }
 
@@ -1057,6 +1095,7 @@ export function* cancelAdmittedJobSteps(q: Q, id: number, now: number) {
       .where(
         and(
           eq(job.id, id),
+          isNull(jsonField(job.payload, "policyReadRetry")),
           or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
         ),
       ),

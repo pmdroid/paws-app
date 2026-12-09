@@ -10,7 +10,25 @@ export type GitBlob = {
   size?: number;
 };
 
-export type GitFailure = { ok: false; stderr: string };
+export type PolicyReadError = {
+  kind?: "not_found" | "invalid" | "unavailable";
+  retryAfterMs?: number;
+};
+
+export type GitFailure = { ok: false; stderr: string } & PolicyReadError;
+
+export class PolicyReadUnavailable extends Error {
+  override readonly name = "PolicyFetchError";
+
+  constructor(
+    message: string,
+    readonly retryAfterMs?: number,
+    readonly path = ".agents/closeout.yaml",
+    readonly cached = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Git reads the loader is allowed to perform. The loader does not invoke git
@@ -30,7 +48,7 @@ export type GitReader = {
     prefix: string,
   ): Promise<{ ok: true; blobs: GitBlob[] } | GitFailure>;
   readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | GitFailure>;
-  fill?(repo: string): Promise<boolean>;
+  fill?(repo: string): Promise<boolean | GitFailure>;
   mainCommit?(repo: string): string | undefined;
   resolveCommit?(repo: string, rev: string): Promise<CommitLookup>;
   changedPaths?(

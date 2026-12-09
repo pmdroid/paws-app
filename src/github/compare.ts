@@ -1,5 +1,5 @@
 import { repoApiPath } from "./client";
-import type { GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
 
 export const COMPARE_FILE_LIMIT = 300;
 
@@ -19,7 +19,12 @@ export function repositoryGet(input: {
       token: input.token,
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    if (response.status !== 200 || typeof response.body !== "object" || response.body === null)
+    if (response.status !== 200)
+      throw new GitHubHttpError(
+        response,
+        `GitHub GET ${suffix} failed with status ${response.status}`,
+      );
+    if (typeof response.body !== "object" || response.body === null)
       throw new Error(`GitHub GET ${suffix} failed with status ${response.status}`);
     return response.body as Record<string, unknown>;
   };

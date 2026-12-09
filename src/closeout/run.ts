@@ -774,6 +774,7 @@ async function startParallelReviews(
       }),
     );
   } catch (caughtError3) {
+    if (isTransient(caughtError3)) throw caughtError3;
     journalCaught(caughtError3, "run.startParallelReviews.decide", input.taskId);
     return undefined;
   }

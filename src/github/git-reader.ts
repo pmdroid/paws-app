@@ -3,7 +3,7 @@ import { journalCaught } from "../journal";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { compareChangedPaths, readTree, repositoryGet } from "./compare";
-import type { GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
 
 export type GitHubGitRepository = {
   client: GitHubClient;
@@ -21,8 +21,15 @@ export type GitHubBlobCache = {
 };
 
 type Entry = Awaited<ReturnType<typeof readTree>>[number];
-type Failure = { ok: false; stderr: string };
+type Failure = {
+  ok: false;
+  stderr: string;
+  kind?: "not_found" | "invalid" | "unavailable";
+  retryAfterMs?: number;
+};
 type Comparison = { ok: true; mergeBase: string; status: string } | Failure;
+
+class InvalidBlob extends Error {}
 
 export type GitHubGitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | Failure>;
@@ -33,7 +40,7 @@ export type GitHubGitReader = {
     prefix: string,
   ): Promise<{ ok: true; blobs: Entry[] } | Failure>;
   readBlob(repo: string, object: string): Promise<{ ok: true; bytes: Uint8Array } | Failure>;
-  fill(repo: string): Promise<boolean>;
+  fill(repo: string): Promise<boolean | Failure>;
   mainCommit(repo: string): string | undefined;
   changedPaths(
     repo: string,
@@ -95,7 +102,7 @@ export function createGitHubGitReader(options: {
     if (cached) return cached;
     const body = await get(target, `/git/blobs/${sha}`);
     if (body.encoding !== "base64" || typeof body.content !== "string")
-      throw new Error(`blob ${sha.slice(0, 7)} has no base64 content`);
+      throw new InvalidBlob(`blob ${sha.slice(0, 7)} has no base64 content`);
     const bytes = new Uint8Array(Buffer.from(body.content, "base64"));
     await options.blobs?.put(sha, bytes);
     return bytes;
@@ -111,6 +118,27 @@ export function createGitHubGitReader(options: {
     ok: false,
     stderr: caught instanceof Error ? caught.message : String(caught),
   });
+  const readFailure = (caught: unknown): Failure => {
+    if (caught instanceof GitHubHttpError) {
+      const { status, retryAfterMs } = caught;
+      return {
+        ok: false,
+        kind:
+          status === 404
+            ? "not_found"
+            : status === 429 || status >= 500
+              ? "unavailable"
+              : "invalid",
+        stderr: `HTTP ${status}`,
+        retryAfterMs,
+      };
+    }
+    return {
+      ...failure(caught),
+      kind: caught instanceof InvalidBlob ? "invalid" : "unavailable",
+      stderr: caught instanceof InvalidBlob ? caught.message : "network error or timeout",
+    };
+  };
   return {
     async fetchOriginMain(repo) {
       const target = await options.locate(repo);
@@ -124,7 +152,7 @@ export function createGitHubGitReader(options: {
         mains.set(repo, commit);
         return { ok: true, commit };
       } catch (caught) {
-        return failure(caught);
+        return readFailure(caught);
       }
     },
     async lsRemoteOriginMain(repo) {
@@ -165,7 +193,7 @@ export function createGitHubGitReader(options: {
         return true;
       } catch (caught) {
         journalCaught(caught, "github.gitReader.fill", null);
-        return false;
+        return readFailure(caught);
       }
     },
     mainCommit: (repo) => mains.get(repo),

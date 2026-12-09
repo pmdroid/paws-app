@@ -521,6 +521,8 @@ export type PolicyLoadResult =
       source: "repo";
       message: string;
       main?: string;
+      kind: "not_found" | "invalid" | "unavailable";
+      retryAfterMs?: number;
     };
 
 export type Finding = {

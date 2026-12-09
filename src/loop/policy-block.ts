@@ -5,7 +5,7 @@ import { POLICY_LOADS_ANSWER } from "./closeout-recovery";
 import { retryCloseoutSteps } from "./question-effects";
 
 export const POLICY_BLOCK_CHECK_JOB = "closeout.policy-block.check";
-export const POLICY_BLOCK_CHECK_MS = 5 * 60_000;
+export const POLICY_BLOCK_CHECK_MS = 2 * 60_000;
 
 export async function policyBlockedRepositories(
   store: Db,
