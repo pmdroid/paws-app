@@ -56,6 +56,7 @@ test("ACP plans preserve status and append host verification and publication ste
     { content: "Add coverage", status: "pending" },
     { content: "Verify changes", status: "pending" },
     { content: "Open pull request", status: "pending" },
+    { content: "Wait for GitHub CI", status: "pending" },
     { content: "Merge verified changes", status: "pending" },
   ]);
   const recovered = await createLinearSessionProgress(db, "session", "ENG-1", () => clock.now());
@@ -337,6 +338,7 @@ test("a new delegation child starts its own plan without requiring an ACP plan e
     plan: [
       { content: "Verify changes", status: "pending" },
       { content: "Open pull request", status: "pending" },
+      { content: "Wait for GitHub CI", status: "pending" },
       { content: "Merge verified changes", status: "pending" },
     ],
   });
@@ -471,6 +473,7 @@ test("post-PR reconstruction refuses backwards phases and appends rebase verific
     expect(plan.plan).toEqual([
       { content: "Verify changes", status: "completed" },
       { content: "Open pull request", status: "completed" },
+      { content: "Wait for GitHub CI", status: "completed" },
       { content: "Merge verified changes", status: "inProgress" },
       { content: "Re-verify after rebase", status: "inProgress" },
     ]);
@@ -604,6 +607,7 @@ test("a waiting item leads its plan with a Wait step that completes when it star
       { content: "Wait for PAS-618", status: "inProgress" },
       { content: "Verify changes", status: "pending" },
       { content: "Open pull request", status: "pending" },
+      { content: "Wait for GitHub CI", status: "pending" },
       { content: "Merge verified changes", status: "pending" },
     ]);
     // Another tick with the same wait changes nothing; a new wait completes the previous one.
@@ -627,6 +631,7 @@ test("a waiting item leads its plan with a Wait step that completes when it star
       { content: "Rank runners", status: "inProgress" },
       { content: "Verify changes", status: "pending" },
       { content: "Open pull request", status: "pending" },
+      { content: "Wait for GitHub CI", status: "pending" },
       { content: "Merge verified changes", status: "pending" },
     ]);
     expect((await latest(db, "linear.session.summary")).summary).toBe("PAS-619: implementing");
@@ -651,7 +656,9 @@ test("a restarted item waiting for a runner shows its appended step, once, not a
     expect(plan.filter((step) => step.content.startsWith("Fix Closeout findings"))).toEqual([
       { content: "Fix Closeout findings (1 of 3)", status: "inProgress" },
     ]);
-    expect(plan.some((step) => step.content.startsWith("Wait"))).toBe(false);
+    expect(
+      plan.filter((step) => step.content.startsWith("Wait")).map((step) => step.content),
+    ).toEqual(["Wait for GitHub CI"]);
   } finally {
     await close();
   }
@@ -798,22 +805,34 @@ test("repeated merge wakes on a published pull request keep a stable title withi
     expect(summaries).toEqual(["ENG-1: verifying", "ENG-1: waiting to merge"]);
     expect(await (await wake()).keepalive(null)).toBe("Merging ENG-1.");
 
-    // A stable CI wait stays the title through further wakes.
-    await (await wake()).status("ENG-1: CI 4 of 6 done");
-    for (let tick = 0; tick < 5; tick++) {
-      await (await wake()).reach("merging");
-      await (await wake()).status("ENG-1: CI 4 of 6 done");
-      clock.advance(30_000);
-      await flush(dispatcher);
-    }
-    expect(tracker.sessionUpdates.flatMap((u) => (u.summary ? [u.summary] : [])).at(-1)).toBe(
-      "ENG-1: CI 4 of 6 done",
+    const plans = () =>
+      tracker.sessionUpdates.flatMap((update) => (update.plan ? [update.plan] : []));
+    const before = plans().length;
+    await (await wake()).mergeStatus("CI 4 of 6 done", "ci");
+    clock.advance(120_000);
+    await flush(dispatcher);
+    expect(plans().at(-1)).toEqual([
+      { content: "Verify changes", status: "completed" },
+      { content: "Open pull request", status: "completed" },
+      { content: "Wait for GitHub CI", status: "inProgress" },
+      { content: "Merge verified changes", status: "pending" },
+    ]);
+    expect((await latest(db, "linear.session.summary")).summary).toBe(
+      "ENG-1: waiting for GitHub CI",
     );
-    expect(
-      (await listOutbox(db, "session")).filter(
-        (row) => row.op === "linear.session.summary" && row.status !== "dropped",
-      ),
-    ).toHaveLength(3);
+    await (await wake()).reach("merging");
+    await (await wake()).mergeStatus("CI 5 of 6 done", "ci");
+    clock.advance(120_000);
+    await flush(dispatcher);
+    expect(plans()).toHaveLength(before + 1);
+    await (await wake()).mergeStatus("Waiting behind ENG-2", "ahead");
+    clock.advance(120_000);
+    await flush(dispatcher);
+    expect(plans().at(-1)?.slice(-2)).toEqual([
+      { content: "Wait for GitHub CI", status: "completed" },
+      { content: "Merge verified changes", status: "inProgress" },
+    ]);
+    expect((await latest(db, "linear.session.summary")).summary).toBe("ENG-1: waiting to merge");
   } finally {
     await close();
   }
@@ -845,18 +864,21 @@ test("a new head on a published pull request updates it without regressing the p
       status: "inProgress",
     });
     expect(await (await wake()).keepalive(null)).toBe("Merging ENG-1.");
-    await (await wake()).phase("merging");
-    expect((await latest(db, "linear.session.summary")).summary).toBe("ENG-1: waiting to merge");
+    await (await wake()).mergeStatus("Checks running on the fixed head", "ci");
+    expect((await latest(db, "linear.session.summary")).summary).toBe(
+      "ENG-1: waiting for GitHub CI",
+    );
     clock.advance(120_000);
     await flush(dispatcher);
     const summaries = tracker.sessionUpdates.flatMap((u) => (u.summary ? [u.summary] : []));
     expect(summaries).not.toContain("ENG-1: updating the pull request");
-    expect(summaries.at(-1)).toBe("ENG-1: waiting to merge");
-    expect(
-      (await latest(db, "linear.session.plan")).plan
-        ?.slice(3)
-        .every((step) => step.status === "completed"),
-    ).toBe(true);
+    expect(summaries.at(-1)).toBe("ENG-1: waiting for GitHub CI");
+    expect((await latest(db, "linear.session.plan")).plan?.slice(2)).toEqual([
+      { content: "Wait for GitHub CI", status: "inProgress" },
+      { content: "Merge verified changes", status: "pending" },
+      { content: "Fix CI", status: "completed" },
+      { content: "Verify fixes", status: "completed" },
+    ]);
     await (await wake()).phase("completed");
     await flush(dispatcher);
     expect(tracker.sessionUpdates.at(-1)?.summary).toBe("ENG-1: merged");

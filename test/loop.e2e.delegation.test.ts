@@ -773,6 +773,7 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
         )
         .map((step) => step.content),
     ).toEqual(["Verify changes", "Open pull request", "Merge verified changes"]);
+    expect(completedPlan?.map((step) => step.content)).toContain("Wait for GitHub CI");
     expect(completedPlan?.every((step) => step.status === "completed")).toBe(true);
 
     expect(

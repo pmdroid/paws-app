@@ -1,3 +1,6 @@
+import { JOB_KIND } from "../../src/core";
+import { listJobs, listOutbox } from "../../src/db";
+import type { SessionUpdate } from "../../src/linear";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
@@ -7,7 +10,7 @@ const ALLOWED_THOUGHTS =
 export default {
   covers: ["src/loop/activity-policy.ts", "src/loop/session-progress.ts", "src/loop/dispatch.ts"],
   summary:
-    "After the pull request opens, a person's follow-up and a CI fix round post no agent progress to the Linear session, and the title moves only between phases.",
+    "After the pull request opens, Linear shows the CI wait and stays quiet during follow-up and fix turns.",
   ciPending: true,
   agent: (input) => [
     { type: "post_update", text: `Counting the shelves (${input.purpose}).` },
@@ -16,12 +19,34 @@ export default {
   async run(proof) {
     await proof.delegate();
     const opened = await proof.waitFor(
-      "the pull request response is posted",
+      "the pull request response is posted and the merge job parks for CI",
       async () =>
         (await proof.itemState()) === "merge_queue" &&
-        proof.linear.progress.some((update) => update.kind === "response"),
+        proof.linear.progress.some((update) => update.kind === "response") &&
+        (await listJobs(proof.store)).some(
+          (job) =>
+            job.queue === JOB_KIND.merge &&
+            job.status === "pending" &&
+            (job.payload as { mergeWait?: { reason: string } }).mergeWait?.reason === "ci",
+        ),
     );
     proof.expect("the pull request opens", opened, await proof.itemState());
+    await proof.flushLinear();
+    const queuedPlan = (await listOutbox(proof.store)).findLast(
+      (row) => row.op === "linear.session.plan" && row.status !== "dropped",
+    );
+    const plan = (queuedPlan?.payload as SessionUpdate | undefined)?.plan;
+    const summary = proof.linear.sessionUpdates.findLast((update) => update.summary)?.summary;
+    proof.expect(
+      "Linear shows the GitHub CI wait",
+      opened &&
+        Bun.deepEquals(plan?.slice(-2), [
+          { content: "Wait for GitHub CI", status: "inProgress" },
+          { content: "Merge verified changes", status: "pending" },
+        ]) &&
+        summary?.endsWith(": waiting for GitHub CI") === true,
+      { plan, summary },
+    );
     const prResponse = proof.linear.progress.findIndex((update) => update.kind === "response");
     const titlesBefore = proof.linear.sessionUpdates.length;
 
@@ -58,7 +83,7 @@ export default {
     proof.expect(
       "after the pull request the title names only phases",
       titles.every((title) =>
-        /: (waiting to merge|fixing CI|fixing review comments|fixing merge conflicts|merged)$/.test(
+        /: (waiting for GitHub CI|waiting to merge|fixing CI|fixing review comments|fixing merge conflicts|merged)$/.test(
           title,
         ),
       ) && titles.at(-1)?.endsWith(": merged") === true,
