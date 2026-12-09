@@ -78,6 +78,28 @@ test("the bun runner runs the full exec with the JUnit flags and names the faile
     testRetries: [{ id: "test", key, attempt: 1, files: ["test/math.test.ts"] }],
   });
   expect(await retry.run("test")).toContain("rerunning 1 failed files from attempt 1");
+  const safeFlags = ["--parallel=8", "--timeout=20000", "--no-orphans"];
+  for (const flag of [undefined, "--shard=1/2", "--bail=1", "-t=adds", "--unknown"]) {
+    const result = await runTestCheck({
+      item: {
+        id: "test",
+        kind: "command",
+        gate: "beforePR",
+        timeoutSeconds: 60,
+        exec: ["bun", "test", ...safeFlags, ...(flag ? [flag] : [])],
+        select: { runner: "bun" },
+      },
+      cwd: root,
+      base: "origin/main",
+      head: "HEAD",
+      env: {},
+      retry: { attempt: 1, files: ["test/math.test.ts"] },
+      execute: async () => ({ code: 1, timedOut: false }),
+    });
+    expect(result.selection).toMatchObject({
+      targets: flag ? ["test/math.test.ts", "test/ok.test.ts"] : ["test/math.test.ts"],
+    });
+  }
   expect(text.indexOf("Failed tests")).toBeLessThan(text.indexOf("(fail) math > adds"));
   expect(events.at(-1)).toMatchObject({
     type: "finished",

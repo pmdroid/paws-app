@@ -184,12 +184,6 @@ export function javascriptAdapter(runner: JavaScriptRunner): TestAdapter {
             }),
       };
     },
-    ...(runner.name === "bun" && {
-      files: (context, selection) => ({
-        selection,
-        ...runner.invocation(context, selection.targets),
-      }),
-    }),
     full: (context) => fullPlan(runner, context),
     fullFiles: async (context) => {
       const { item } = context;

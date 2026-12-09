@@ -164,21 +164,14 @@ async function planOf(
   retry?: TestRetry,
 ): Promise<TestPlan> {
   try {
-    if (adapter.files && retry && !context.item.exec.some((arg) => /^--bail(?:=|$)/.test(arg))) {
+    if (adapter.retryFiles && retry?.files.length) {
       const { paths } = await context.snapshot(context.head, null);
       const { dir } = context.item;
       const targets = [...retry.files];
-      if (
-        targets.length &&
-        targets.every(
-          (file) => paths.has(file) && (dir === undefined || file.startsWith(`${dir}/`)),
-        )
-      ) {
+      if (targets.every((file) => paths.has(file) && (!dir || file.startsWith(`${dir}/`)))) {
         const reason = `rerunning ${targets.length} failed files from attempt ${retry.attempt}`;
-        return {
-          ...adapter.files(context, { mode: "selected", targets, reasons: [reason] }),
-          note: reason,
-        };
+        const plan = adapter.retryFiles(context, { mode: "selected", targets, reasons: [reason] });
+        if (plan) return { ...plan, note: reason };
       }
     }
     return await adapter.plan(context);

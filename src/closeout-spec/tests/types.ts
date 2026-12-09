@@ -44,7 +44,10 @@ export type TestContext = {
 export type TestAdapter = {
   plan(context: TestContext): TestPlan | Promise<TestPlan>;
   full(context: TestContext): TestPlan;
-  files?(context: TestContext, selection: Extract<TestSelection, { mode: "selected" }>): TestPlan;
+  retryFiles?(
+    context: TestContext,
+    selection: Extract<TestSelection, { mode: "selected" }>,
+  ): TestPlan | undefined;
   fullFiles?(context: TestContext): Promise<number | undefined>;
   plansInDir?: true;
 };
