@@ -33,14 +33,8 @@ import {
   mainMovedSteps,
   type QueueConflictSweep,
 } from "../merge";
-import {
-  deliveryBody,
-  PULL_RUN_MISSING,
-  SquashServerError,
-  type GitHubBinding,
-  type GitHubDelivery,
-} from "../github";
-import { recordItemCiDelivery } from "./item-ci";
+import { deliveryBody, PULL_RUN_MISSING, SquashServerError, type GitHubDelivery } from "../github";
+import type { createItemCiQueue } from "./item-ci";
 import { askSteps } from "./operations";
 import { itemForPullSteps, prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
 import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
@@ -153,16 +147,15 @@ export async function acceptGitHubDelivery(
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
-  ciBinding?: (repository: string) => GitHubBinding | null,
+  itemCi?: ReturnType<typeof createItemCiQueue>,
 ): Promise<boolean> {
   // Avoid provider callbacks for successful duplicates. The transactional insert remains
   // authoritative when another connection accepts this delivery after the read.
-  const recordCi = (body: unknown) =>
-    ciBinding &&
-    recordItemCiDelivery(store, delivery.event, body, ciBinding).catch((error: unknown) =>
-      journalCaught(error, "mergeJobs.itemCi", null),
-    );
-  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) return false;
+  if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
+    if (itemCi && (delivery.event === "check_run" || delivery.event === "check_suite"))
+      itemCi.enqueue(delivery.event, deliveryBody(delivery));
+    return false;
+  }
   const body = deliveryBody(delivery);
   // Callbacks can resolve credentials and start an identity-cache refresh. Run them
   // before taking the write lock; only synchronous database effects belong below.
@@ -234,6 +227,7 @@ export async function acceptGitHubDelivery(
       woken,
     };
   });
+  itemCi?.enqueue(delivery.event, body);
   if (accepted === null) return false;
   if (accepted.ready) emitJobReady(store);
   for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();
@@ -241,7 +235,6 @@ export async function acceptGitHubDelivery(
     await Promise.resolve(
       followUp(accepted.outside.itemId, outsidePushFollowUp(accepted.outside)),
     ).catch((error: unknown) => journalCaught(error, "mergeJobs.outsidePush.followUp", null));
-  await recordCi(body);
   return true;
 }
 
