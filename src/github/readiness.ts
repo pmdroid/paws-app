@@ -295,7 +295,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     const allChecks: Check[] = [];
     const baseChecks: Check[] = [];
     let baseBranch = "";
-    let baseCommit: string | undefined;
+    let baseSha: string | undefined;
     let pullCreatedAt = Number.NaN;
     let unresolved = 0;
     const cursors = {
@@ -374,7 +374,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         return { outcome: "blocked", message: "pull request base branch no longer exists" };
       }
       baseBranch = pull.baseRefName;
-      baseCommit = pull.baseRef.target.oid;
+      baseSha = pull.baseRef.target.oid;
       pullCreatedAt = Date.parse(pull.createdAt ?? "");
       const rollups = {
         checks: commit.statusCheckRollup,
@@ -400,21 +400,13 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
         if (!advance("threads", pull.reviewThreads.pageInfo)) return unreadable();
       }
     }
-    const cacheKey =
-      baseCommit && JSON.stringify([input.owner, input.repo, baseBranch, baseCommit]);
+    const cacheKey = baseSha && JSON.stringify([input.owner, input.repo, baseBranch, baseSha]);
     const required = await requiredChecksCache(input.client, cacheKey, () =>
       readRequiredChecks(input, token, baseBranch),
     );
     if (required === null) return unreadable();
     const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
-    const pullRuns = await pullRequestChecks(
-      input,
-      token,
-      baseBranch,
-      baseCommit,
-      required,
-      allChecks,
-    );
+    const pullRuns = await pullChecks(input, token, baseBranch, baseSha, required, allChecks);
     if (pullRuns === null) return unreadable();
     const checks = latestPerName(pullRuns.checks, (check) => check);
     const ci = judgeChecks(
@@ -583,8 +575,7 @@ function readinessCache<T>() {
     clients.set(client, cache);
     const cached = cache.get(key);
     if (cached && Date.now() < cached.until) return cached.value;
-    cache.delete(key);
-    if (cache.size >= 512) cache.delete(cache.keys().next().value!);
+    if (!cached && cache.size >= 512) cache.delete(cache.keys().next().value!);
     const entry = { until: Infinity, value: read() };
     cache.set(key, entry);
     const discard = () => {
@@ -601,7 +592,7 @@ function readinessCache<T>() {
 const requiredChecksCache = readinessCache<Set<string> | null>();
 const pullTriggerCache = readinessCache<boolean | null | undefined>();
 
-async function pullRequestChecks(
+async function pullChecks(
   input: ReadinessInput,
   token: string,
   base: string,

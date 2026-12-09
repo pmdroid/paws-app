@@ -14,7 +14,6 @@ export default {
     "src/merge/wait.ts",
     "src/github/merge.ts",
     "src/github/readiness.ts",
-    "src/loop/merge-jobs.ts",
   ],
   summary:
     "A pending check holds the merge. Success deliveries leave it parked, a completed suite wakes it, and repeat wakes on the same head share a readiness read before it merges.",
@@ -99,10 +98,11 @@ export default {
         (job) => job.queue === JOB_KIND.merge && job.status === "pending",
       )?.runAt;
     const complete = (conclusion?: string) => {
-      const check = { head_sha: refused[0], conclusion };
-      return conclusion
-        ? proof.deliverGitHub("check_run", { action: "completed", check_run: check })
-        : proof.deliverGitHub("check_suite", { action: "completed", check_suite: check });
+      const event = conclusion ? "check_run" : "check_suite";
+      return proof.deliverGitHub(event, {
+        action: "completed",
+        [event]: { head_sha: refused[0], conclusion },
+      });
     };
     const waitForRead = (before: number) =>
       proof.waitFor(
@@ -145,7 +145,6 @@ export default {
     );
     clock.advance(60_000);
     proof.github.ci.pending = false;
-    await complete();
     const merged = await proof.waitFor(
       "the item is merged",
       async () =>

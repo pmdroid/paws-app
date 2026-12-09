@@ -3302,16 +3302,13 @@ function repositoryBinding(value: string | null): RepositoryBinding | null {
   }
 }
 
-function githubBinding(
-  auth: AuthTokenProvider | null,
-  client = createFetchGitHubClient(),
-): GitHubBinding | null {
+function githubBinding(auth: AuthTokenProvider | null, client?: GitHubBinding["client"]) {
   if (auth === null) return null;
   return {
     appId: "",
     installationId: "",
     privateKeyPem: "",
-    client,
+    client: client ?? createFetchGitHubClient(),
     tokenProvider: gitHostToken(auth),
   };
 }

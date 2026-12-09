@@ -95,12 +95,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       access: "read",
     });
     const binding = { ...credentials, client, tokenProvider };
-    const deliver = (
-      deliveryId: string,
-      id: number,
-      event = "check_suite",
-      action = "completed",
-    ) => {
+    const deliver = (key: string, id: number, event = "check_suite", action = "completed") => {
       const suite = { id, head_sha };
       const payload = JSON.stringify({
         repository: { full_name },
@@ -111,7 +106,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       });
       return acceptGitHubDelivery(
         db,
-        { deliveryId, event, payload },
+        { deliveryId: key, event, payload },
         2,
         undefined,
         undefined,
