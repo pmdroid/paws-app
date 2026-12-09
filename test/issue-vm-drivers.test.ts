@@ -293,7 +293,10 @@ describePglite((connect) => {
       expect(subject.sizeOf(created.id)).toMatchObject(SUBJECTS[provider].size);
       if (provider === "host") expect(subject.commands()).toEqual(["libc6-dev", "binutils"]);
       else
-        expect(subject.commands().join("\n")).toContain("apt-get install -y -- libc6-dev binutils");
+        expect(subject.commands().join("\n")).toContain(
+          "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && sudo apt-get update && " +
+            "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- libc6-dev binutils",
+        );
       expect(await subject.driver.reconcile(created.id, call)).toBe("awake");
 
       await want(false);

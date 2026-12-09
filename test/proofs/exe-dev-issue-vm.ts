@@ -129,12 +129,25 @@ export default {
     await place();
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
-    exeDev.scriptExec(name, /install -y -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },
       { stdout: "exited 0\n" },
     ]);
     await sweep();
+    const packageCommand = exeDev.calls
+      .filter((call) => call.operation === "execVm")
+      .find((call) => call.command.includes("apt-get install"))?.command;
+    proof.expect(
+      "the VM attempts noninteractive dpkg repair before apt installs repository packages",
+      packageCommand?.includes(
+        "DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; } && " +
+          "sudo apt-get update && " +
+          "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y " +
+          "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- binutils",
+      ) === true,
+      packageCommand,
+    );
     const provisioned = ["requested", "creating", "packages", "installing", "connecting", "ready"];
     proof.expect(
       "exe.dev reports each provisioning phase",
