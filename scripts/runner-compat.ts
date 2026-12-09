@@ -297,6 +297,16 @@ export async function checkRunnerCompatibility(options: {
   });
   let held: { bindingId: string; agent: "codex" }[] = [];
   const received: string[] = [];
+  const oauthFiles = (iat: number, exp: number) => {
+    const claims = Buffer.from(JSON.stringify({ iat, exp })).toString("base64url");
+    const tokens = { access_token: `e30.${claims}.test`, refresh_token: "fixture-refresh" };
+    return [
+      {
+        path: ".codex/auth.json",
+        data: Buffer.from(JSON.stringify({ tokens })).toString("base64"),
+      },
+    ];
+  };
   const sample = runner.daemon.createRunnerHostSampler({ workRoot: options.root });
   const daemon = runner.daemon.openRunnerDaemon({
     root: join(options.root, "runner"),
@@ -312,8 +322,11 @@ export async function checkRunnerCompatibility(options: {
         ...(options.unknownHostField ? { [options.unknownHostField]: null } : {}),
       }) as never,
     accountBindings: () => held,
+    refreshAgentCredential: async () => oauthFiles(now / 1000, now / 1000 + 3600),
     agentCredentials: {
-      write: (account) => void received.push(account.bindingId),
+      write: (account, _agent, files) => {
+        if (files.length) received.push(account.bindingId);
+      },
       busy: () => false,
       remove: () => {},
     },
@@ -329,7 +342,11 @@ export async function checkRunnerCompatibility(options: {
     const [bound] = await paws.db.runnerNamedBindings(db, paired.runnerId, workspace.id);
     assert(bound, "The fixture account is not bound to the runner.");
     held = [{ bindingId: bound.bindingId, agent: "codex" }];
-    const files = [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
+    const verifyRefresh =
+      typeof daemon.prepareCredentials === "function" && !options.withoutCloseoutOutput;
+    const files = verifyRefresh
+      ? oauthFiles(now / 1000 - 3600, now / 1000 - 1)
+      : [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
     let written = "stale_version";
     for (let version = 1; written !== "written" && version <= 4; version++)
       written = await db.transaction((q) =>
@@ -367,6 +384,14 @@ export async function checkRunnerCompatibility(options: {
       agent: "codex",
     });
     const polled = await daemon.pollCommands();
+    const rejected = polled.rejected.map(String);
+    if (verifyRefresh && polled.commands.some((entry) => entry.id === command.commandId)) {
+      try {
+        await daemon.prepareCredentials(command.commandId);
+      } catch (error) {
+        rejected.push(`Leased credential refresh failed: ${error}`);
+      }
+    }
     const issueVmError = await daemon.issueVmHost([], [], ["01JVM00000000000000000000A"]).then(
       () => null,
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -419,7 +444,7 @@ export async function checkRunnerCompatibility(options: {
       refusals,
       heartbeatError,
       delivered: polled.commands.some((entry) => entry.id === command.commandId),
-      rejected: polled.rejected.map(String),
+      rejected,
       credentialDelivered: received.includes(bound.bindingId),
       issueVmError,
       issueVmBodies,

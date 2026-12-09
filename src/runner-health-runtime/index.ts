@@ -116,6 +116,7 @@ export async function openRunnerHealthRuntime(options: {
         | "carriesCredential"
         | "credentialRecipient"
         | "restoreCredentials"
+        | "prepareCredentials"
         | "returnCredentials"
       >
     >;
@@ -156,6 +157,7 @@ export async function openRunnerHealthRuntime(options: {
       results: options.results,
       agentUser: options.agentUser,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
+      prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
   const now = options.now ?? Date.now;
   const monotonic = options.monotonic ?? (() => performance.now());

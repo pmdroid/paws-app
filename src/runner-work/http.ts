@@ -7,6 +7,8 @@ import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
   RunnerAccountCapabilitySchema,
   RunnerAgentCredentialUploadSchema,
+  RunnerCredentialRefreshRequestSchema,
+  RunnerCredentialRefreshReturnSchema,
   RunnerHostStatusSchema,
   RunnerFilesystemsSchema,
   RunnerReleaseVersionSchema,
@@ -140,6 +142,18 @@ export function createRunnerWorkHttp(
           await readBoundedJson(request, WORK_BODY_LIMIT),
         );
         return jsonResponse(await work.currentCredential(runnerId, input.accountId));
+      }
+      if (path === "/v1/agent-credentials/refresh" && request.method === "POST") {
+        const input = RunnerCredentialRefreshRequestSchema.parse(
+          await readBoundedJson(request, WORK_BODY_LIMIT),
+        );
+        return jsonResponse(await work.refreshCredential(runnerId, input));
+      }
+      if (path === "/v1/agent-credentials/refresh-result" && request.method === "POST") {
+        const input = RunnerCredentialRefreshReturnSchema.parse(
+          await readBoundedJson(request, 1_310_720),
+        );
+        return jsonResponse({ result: await work.finishCredentialRefresh(runnerId, input) });
       }
       if (path === "/v1/agent-credentials" && request.method === "POST") {
         const upload = RunnerAgentCredentialUploadSchema.parse(
