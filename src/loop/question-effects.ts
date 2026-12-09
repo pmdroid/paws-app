@@ -6,6 +6,7 @@ import {
   OUT_OF_MEMORY_REASON,
   RUNNER_OVERLOADED_REASON,
   TIME_LIMIT_CONTINUE,
+  TIME_LIMIT_IN_TURN_CLOSEOUT_REASON,
   TIME_LIMIT_MERGE,
   TIME_LIMIT_VERIFYING_REASON,
   type StageLimits,
@@ -334,7 +335,8 @@ export function questionEffects(
         stage:
           question.reason === SLOW_CI_REASON
             ? undefined
-            : question.reason === TIME_LIMIT_VERIFYING_REASON
+            : question.reason === TIME_LIMIT_VERIFYING_REASON ||
+                question.reason === TIME_LIMIT_IN_TURN_CLOSEOUT_REASON
               ? "closeout"
               : yield* agentTurnStageSteps(q, question.itemId),
         now: input.now,

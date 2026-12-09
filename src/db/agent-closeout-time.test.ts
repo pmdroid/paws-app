@@ -1,14 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
-import { seed } from "../../test/pglite-fixtures";
+import { FakeClock, JOB_KIND } from "../core";
 import { tempStore } from "../../test/pglite";
 import {
+  accrueAwake,
+  applyWorkItemEvent,
   beginImplementRun,
+  claimNextJob,
+  enqueueJob,
   getWorkItem,
   insertQueuedItem,
+  listJobs,
+  markRun,
+  reachTimeLimit,
   recordAgentCloseout,
   type AgentCloseoutProgress,
-  type Db,
 } from "./index";
 
 const closers: (() => Promise<void>)[] = [];
@@ -25,7 +30,7 @@ const attempt = {
   maxAttempts: 3,
 };
 
-const finished = (durationMs: number): AgentCloseoutProgress => ({
+const finished = (durationMs: number): Extract<AgentCloseoutProgress, { type: "finished" }> => ({
   type: "finished",
   ...attempt,
   state: "passed",
@@ -37,55 +42,82 @@ const finished = (durationMs: number): AgentCloseoutProgress => ({
   truncated: false,
 });
 
-async function itemWithTime(): Promise<{ db: Db; id: string; runId: string }> {
+const MINUTE = 60_000;
+
+async function runningItem(fixes = false, closeout = 0) {
   const { db, close } = await tempStore();
   closers.push(close);
-  const item = await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses", now: 1_000 });
-  const { run } = await beginImplementRun(db, item.id, 1_000);
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ agentMs: 600_000, closeoutMs: 30_000, awakeMs: 630_000, implementMs: 600_000 })
-      .where(eq(q.t.workItem.id, item.id)),
-  );
-  return { db, id: item.id, runId: run.id };
+  const clock = new FakeClock(1_000);
+  const { id } = await insertQueuedItem(db, {
+    sessionKey: "ses",
+    limits: { implementation: 180 * MINUTE, fixes: fixes ? 60 * MINUTE : 0, closeout },
+    now: clock.now(),
+  });
+  let { run } = await beginImplementRun(db, id, clock.now());
+  if (fixes) {
+    await applyWorkItemEvent(db, id, "restart", { kind: "restart", reason: "review" });
+    ({ run } = await beginImplementRun(db, id, clock.now()));
+  }
+  await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: id }, now: clock.now() });
+  await claimNextJob(db, { now: clock.now(), leaseMs: 500 * MINUTE, queues: [JOB_KIND.resume] });
+  const accrue = () => accrueAwake(db, id, clock.mono(), clock.now());
+  await accrue();
+  const record = (progress: AgentCloseoutProgress) =>
+    recordAgentCloseout(db, run.id, id, progress, clock.now(), clock.mono());
+  const question = async () =>
+    (await listJobs(db)).find((job) => job.queue === "item.ask")?.payload;
+  return { clock, db, id, run, accrue, record, question };
 }
 
-const times = async (db: Db, id: string) => {
-  const { agentMs, closeoutMs, awakeMs, implementMs, fixMs } = (await getWorkItem(db, id))!;
-  return { agentMs, closeoutMs, awakeMs, implementMs, fixMs };
-};
+test.each([false, true])(
+  "in-turn check time is excluded from the agent stage with fixes=%s",
+  async (fixes) => {
+    const { clock, db, id, accrue, record, question } = await runningItem(fixes);
+    clock.advance(10 * MINUTE);
+    await record({ type: "started", ...attempt });
+    clock.advance(190 * MINUTE);
+    expect((await accrue()).item.closeoutMs).toBe(190 * MINUTE);
+    clock.advance(10 * MINUTE);
+    await record(finished(200 * MINUTE));
+    expect(await getWorkItem(db, id)).toMatchObject({
+      awakeMs: 210 * MINUTE,
+      agentMs: 10 * MINUTE,
+      implementMs: fixes ? 0 : 10 * MINUTE,
+      fixMs: fixes ? 10 * MINUTE : 0,
+      closeoutMs: 200 * MINUTE,
+    });
+    expect(await question()).toBeUndefined();
+    clock.advance(5 * MINUTE);
+    expect((await accrue()).item).toMatchObject({
+      [fixes ? "fixMs" : "implementMs"]: 15 * MINUTE,
+      closeoutMs: 200 * MINUTE,
+    });
+  },
+);
 
-test("a finished in-turn check moves its duration from agent time to Closeout time", async () => {
-  const { db, id, runId } = await itemWithTime();
-  await recordAgentCloseout(db, runId, id, finished(120_000), 2_000);
-  expect(await times(db, id)).toEqual({
-    agentMs: 480_000,
-    closeoutMs: 150_000,
-    awakeMs: 630_000,
-    implementMs: 600_000,
-    fixMs: 0,
+test("a finish for another attempt leaves the check open until the run ends", async () => {
+  const { clock, db, run, accrue, record } = await runningItem();
+  await record({ type: "started", ...attempt });
+  await record({ ...finished(10 * MINUTE), attempt: 2 });
+  clock.advance(15 * MINUTE);
+  expect((await accrue()).item.closeoutMs).toBe(15 * MINUTE);
+  await markRun(db, run.id, "ended", clock.now());
+  clock.advance(5 * MINUTE);
+  expect((await accrue()).item).toMatchObject({ closeoutMs: 15 * MINUTE, implementMs: 5 * MINUTE });
+});
+
+test("the Closeout limit applies during the check and names the counted stage", async () => {
+  const { clock, db, id, record, question } = await runningItem(false, 20 * MINUTE);
+  clock.advance(10 * MINUTE);
+  await record({ type: "started", ...attempt });
+  clock.advance(20 * MINUTE);
+  expect(await reachTimeLimit(db, id, clock.mono(), clock.now())).toMatchObject({
+    asked: true,
+    stopAgent: true,
+    item: { implementMs: 10 * MINUTE, closeoutMs: 20 * MINUTE, awakeMs: 30 * MINUTE },
   });
-});
-
-test("a check longer than the remaining agent time moves only what is left", async () => {
-  const { db, id, runId } = await itemWithTime();
-  await recordAgentCloseout(db, runId, id, finished(900_000), 2_000);
-  expect(await times(db, id)).toMatchObject({ agentMs: 0, closeoutMs: 630_000, awakeMs: 630_000 });
-  await recordAgentCloseout(db, runId, id, finished(60_000), 3_000);
-  expect(await times(db, id)).toMatchObject({ agentMs: 0, closeoutMs: 630_000 });
-});
-
-test("started and report events change no time column", async () => {
-  const { db, id, runId } = await itemWithTime();
-  const before = await times(db, id);
-  await recordAgentCloseout(db, runId, id, { type: "started", ...attempt }, 2_000);
-  await recordAgentCloseout(
-    db,
-    runId,
-    id,
-    { type: "report", head: "abc", maxAttempts: 3, checks: [], blocked: null },
-    3_000,
-  );
-  expect(await times(db, id)).toEqual(before);
+  expect(await question()).toMatchObject({
+    reason: "time_limit_in_turn_closeout",
+    body: expect.stringContaining("Counted: implementation 10 min, Closeout 20 min."),
+  });
 });
