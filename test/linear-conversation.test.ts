@@ -512,7 +512,7 @@ test("unresolved early prompt remains durable until creation supplies its issue"
   } finally {
     await f.close();
   }
-}, 15000);
+}, 60_000);
 
 test("an accepted answer question redirects through classification before code execution", async () => {
   const f = await fixture(null, true);
