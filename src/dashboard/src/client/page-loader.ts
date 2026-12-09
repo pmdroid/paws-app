@@ -28,17 +28,14 @@ import {
   type SetupResponse,
 } from "../contract";
 import { journalCaught } from "../journal";
-import { readHealthAlerts, type HealthAlert } from "./health-alerts";
 import { createResourceReader, type ResourceReader } from "./resource-reader";
 import { routeResource, type Route } from "./route";
-import { settingsAreEditable } from "./settings-pages";
 
 export interface PageResources {
   issues: IssueListResponse | null;
   issue: IssueDetailResponse | null;
   overview: OverviewResponse | null;
   setup: SetupResponse | null;
-  alerts: HealthAlert[];
   mergeQueue: MergeQueueResponse | null;
   questions: QuestionListResponse | null;
   question: QuestionDetailResponse | null;
@@ -54,7 +51,6 @@ export interface PageLoaderOptions {
   reader: () => string;
   signedIn: (response: Response) => Promise<boolean>;
   resources?: ResourceReader;
-  alerts?: () => Promise<HealthAlert[]>;
 }
 
 function parseList(input: unknown) {
@@ -104,14 +100,11 @@ function parseDetail(input: unknown) {
 
 export function createPageLoader(options: PageLoaderOptions) {
   const resources = options.resources ?? createResourceReader();
-  const alerts =
-    options.alerts ?? (() => (settingsAreEditable() ? readHealthAlerts() : Promise.resolve([])));
   const data: PageResources = {
     issues: null,
     issue: null,
     overview: null,
     setup: null,
-    alerts: [],
     mergeQueue: null,
     questions: null,
     question: null,
@@ -156,9 +149,8 @@ export function createPageLoader(options: PageLoaderOptions) {
         });
       }
       if (resource === "overview") {
-        const [read, active, setup] = await Promise.all([
+        const [read, setup] = await Promise.all([
           resources.read(OVERVIEW_API_PATH, reader, parseOverview),
-          alerts(),
           resources.read(SETUP_API_PATH, reader, parseSetup).catch((caught) => {
             journalCaught(caught, "pageLoader.load.setup", null);
             return null;
@@ -167,7 +159,6 @@ export function createPageLoader(options: PageLoaderOptions) {
         if (read.kind === "response") return await refused(read.response);
         return apply(() => {
           data.overview = read.body;
-          data.alerts = active;
           data.setup = setup?.kind === "loaded" ? setup.body : null;
         });
       }
@@ -256,7 +247,6 @@ export function createPageLoader(options: PageLoaderOptions) {
       data.issue = null;
       data.overview = null;
       data.setup = null;
-      data.alerts = [];
       data.mergeQueue = null;
       data.questions = null;
       data.question = null;

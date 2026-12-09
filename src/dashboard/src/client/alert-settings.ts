@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { readHealthAlerts, renderHealthAlerts, type HealthAlert } from "./health-alerts";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 
@@ -49,6 +50,7 @@ export function createAlertSettings() {
   let busy = false;
   let message: Test | null = null;
   let test: Test | null = null;
+  let active: HealthAlert[] | null | undefined;
   const key = (settings: Settings | null) =>
     settings && JSON.stringify({ ...settings, muted: settings.muted.toSorted() });
   const dirty = () => key(saved) !== key(draft);
@@ -83,17 +85,25 @@ export function createAlertSettings() {
 
   const paint = () => {
     if (!root) return;
+    const activeList =
+      active === undefined
+        ? note({ text: "Loading active alerts…", failed: false }, "")
+        : active === null
+          ? note({ text: "Alerts couldn't be loaded.", failed: true }, "")
+          : renderHealthAlerts(active, new Date().toISOString()) ||
+            '<p class="sub">No active alerts.</p>';
+    const activeSection = `<section class="settings-section"><div class="settings-label"><h2>Active</h2></div><div class="col">${activeList}</div></section>`;
     if (!draft) {
       renderMarkup(
         root,
-        `<section class="settings-section"><div class="col">${note(message ?? { text: "Loading alert settings…", failed: false }, "")}</div></section>`,
+        `${engine ? activeSection : ""}<section class="settings-section"><div class="col">${note(message ?? { text: "Loading alert settings…", failed: false }, "")}</div></section>`,
       );
       return;
     }
     const { slack, muted } = draft;
     renderMarkup(
       root,
-      `<form id="alert-settings-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}>
+      `${activeSection}<form id="alert-settings-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}>
       ${note(message, "")}
       <div class="row"><button class="btn primary" type="submit"${dirty() && !busy ? "" : " disabled"}>Save</button></div>
       <section class="settings-section"><div class="settings-label"><h2>Slack</h2></div><div class="col">${slackSection(slack)}</div></section>
@@ -107,11 +117,13 @@ export function createAlertSettings() {
     const started = ++generation;
     message = null;
     paint();
-    const [settings, slack] = await Promise.all([
+    const [settings, slack, alerts] = await Promise.all([
       request<Settings & { kinds: Kind[] }>(engine, ""),
       request<{ channels?: Channel[] }>(engine, "/slack-channels"),
+      readHealthAlerts(),
     ]);
     if (started !== generation) return;
+    active = alerts;
     if (!settings.ok) {
       message = { text: settings.data.error ?? "Could not load alert settings.", failed: true };
       return paint();
@@ -207,6 +219,7 @@ export function createAlertSettings() {
       root = next;
       engine = nextEngine;
       [saved, draft, channels, message, test, busy] = [null, null, [], null, null, false];
+      active = undefined;
       if (engine) void load();
       else {
         generation += 1;

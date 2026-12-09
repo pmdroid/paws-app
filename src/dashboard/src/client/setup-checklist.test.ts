@@ -20,7 +20,6 @@ async function overview(setup: Response) {
   const pages = createPageLoader({
     reader: () => "viewer",
     signedIn: async () => true,
-    alerts: async () => [],
     resources: createResourceReader(async (path) =>
       path === SETUP_API_PATH ? setup : Response.json(emptyOverview()),
     ),
