@@ -32,7 +32,12 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
+import {
+  createFakeCloseoutGate,
+  sessionCloseoutPath,
+  writeSessionCloseout,
+  type CloseoutVerdict,
+} from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
@@ -488,6 +493,8 @@ for (const hold of ["sibling", "live-decide"] as const)
         f.release();
         await f.turn;
       }
+      const { taskId: id, headSha: head } = f.gate.runs[0]!;
+      writeSessionCloseout(sessionCloseoutPath(f.paws, id), head, '{"required":[{"id":"test"}]}');
       await setJob(f.db, jobId, { runAt: 0 });
       await f.tickReverify();
       expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
@@ -1383,6 +1390,7 @@ async function verifyingWithHeldGate(
   return {
     db,
     gate,
+    paws: layout.pawsRoot,
     jobId,
     release: () => release(),
     /** The held run throws this instead of returning its verdict. */

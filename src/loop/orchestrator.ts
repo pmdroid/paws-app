@@ -6672,11 +6672,18 @@ export class Orchestrator {
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
+    let loggedRunnerFallback = false;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
+        if (decide && !loggedRunnerFallback) {
+          (this.options.journal ?? journal)(
+            `${item.linearIdentifier}: no recorded Closeout results at ${commit}, running checks again`,
+          );
+          loggedRunnerFallback = true;
+        }
         const probes =
           commit === head && checkoutExclusions.length === 0
             ? (carriedProbes ??= trustedProbePassIds(
@@ -6886,8 +6893,13 @@ export class Orchestrator {
       live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
     try {
       let rulecheck: GateResult["rulecheck"];
+      const recordedReport =
+        decide && this.options.remoteExecution ? await savedReport(head) : undefined;
+      let decideFromReport = decide && (!this.options.remoteExecution || Boolean(recordedReport));
       if (rulecheckScheduled && repository) {
-        const reason = await runnerResults(head);
+        const recordedRulecheck = recordedReport ? readRulecheckResult(recordedReport) : undefined;
+        decideFromReport &&= recordedRulecheck !== undefined;
+        const reason = recordedRulecheck ? undefined : await runnerResults(head);
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {
@@ -6904,8 +6916,9 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
-        const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
-        const result = saved?.head === head ? readRulecheckResult(saved.report) : undefined;
+        const latestReport = recordedRulecheck ? undefined : await savedReport(head);
+        const result =
+          recordedRulecheck ?? (latestReport ? readRulecheckResult(latestReport) : undefined);
         rulecheck = {
           ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
           mode: rulecheckMode,
@@ -6917,7 +6930,8 @@ export class Orchestrator {
           `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,
           true,
         );
-      const verdict = await gate[decide ? "decide" : "run"](evaluated);
+      const verdict = await gate[decideFromReport ? "decide" : "run"](evaluated);
+      if (decideFromReport && this.options.remoteExecution) await assertCurrent();
       if (repository && verdict.result?.decision?.policy.digest) {
         const name = `${repository.owner}/${repository.repo}`;
         this.policyReadRetries.delete(`${name}/.agents/closeout.yaml`);
