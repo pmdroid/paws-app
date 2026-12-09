@@ -1,4 +1,5 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { ulid } from "../core";
 import * as pgSchema from "./schema-pg";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
@@ -14,6 +15,7 @@ type Body<T> = (q: Q) => Steps<T>;
 export type Q = {
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
+  readonly instanceId?: string;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
   one<R>(query: PromiseLike<R[]>): Steps<R | undefined>;
   exec(query: PromiseLike<unknown>): Steps<void>;
@@ -29,6 +31,17 @@ export type Db = Runs & {
   readonly orm: PgOrm;
 };
 
+const boundInstances = new WeakMap<PgOrm, string>();
+const localInstanceId = ulid();
+
+export function commandInstance(source: Db): string | undefined {
+  return boundInstances.get(source.orm);
+}
+
+export function bindInstance(store: Db, instanceId: string): void {
+  boundInstances.set(store.orm, instanceId);
+}
+
 const committedHooks = new WeakMap<Q, (() => void)[]>();
 
 export function afterCommit(q: Q, hook: () => void): void {
@@ -37,10 +50,11 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-function queries(handle: unknown, hooks: (() => void)[]): Q {
+function queries(handle: unknown, hooks: (() => void)[], instanceId: string): Q {
   const q: Q = {
     orm: handle as PgOrm,
     t: pgSchema,
+    instanceId,
     *all<R>(query: PromiseLike<R[]>) {
       return (yield { kind: "all", query }) as R[];
     },
@@ -58,12 +72,17 @@ function queries(handle: unknown, hooks: (() => void)[]): Q {
   return q;
 }
 
-async function drivePg<T>(pg: PgOrm, body: Body<T>, hooks: (() => void)[]): Promise<T> {
-  const steps = body(queries(pg, hooks));
+async function drivePg<T>(
+  pg: PgOrm,
+  body: Body<T>,
+  hooks: (() => void)[],
+  instanceId: string,
+): Promise<T> {
+  const steps = body(queries(pg, hooks, instanceId));
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner));
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, instanceId));
       hooks.push(...inner);
       return value;
     }
@@ -100,10 +119,12 @@ async function committed<T>(
 }
 
 export function postgresDb(pg: PgOrm): Db {
+  const instanceId = () => boundInstances.get(pg) ?? localInstanceId;
   return {
     orm: pg,
-    run: (body) => committed((hooks) => drivePg(pg, body, hooks), true),
-    transaction: (body) => committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks))),
+    run: (body) => committed((hooks) => drivePg(pg, body, hooks, instanceId()), true),
+    transaction: (body) =>
+      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, instanceId()))),
   };
 }
 

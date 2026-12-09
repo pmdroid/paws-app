@@ -683,7 +683,7 @@ describe("hard caps", () => {
     await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
     await applyWorkItemEvent(db, item.id, "blocking_question");
     clock.advance(10_000);
-    await syncClock(db, item.id, clock.mono());
+    await syncClock(db, item.id, clock.mono(), clock.now());
     await applyWorkItemEvent(db, item.id, "answer_received");
     clock.advance(100);
     expect(

@@ -7,6 +7,7 @@ import {
   type Db,
 } from "../db";
 import {
+  AWAKE_ACCRUAL_INTERVAL_MS,
   awakeCapReached,
   countsAwakeTime,
   JOB_KIND,
@@ -15,8 +16,6 @@ import {
   type Clock,
 } from "../core";
 import { WakeDetector, type WakeSample } from "./wake";
-
-const AWAKE_ACCRUAL_INTERVAL_MS = 5_000;
 
 export function restartDelayMs(failures: number): number {
   return Math.min(1000 * 2 ** (failures - 1), 30_000);
@@ -82,11 +81,11 @@ export class HostSupervisor {
         observed.set(item.id, mono);
         if (!countsAwakeTime(item.state, item.checkpoint, item.acceptedHead)) continue;
         // Skipped ticks still advance the baseline in memory, excluding parked time.
-        const since = Math.max(
-          item.lastMonoMs ?? lastObservedMono.get(item.id) ?? mono,
-          lastObservedMono.get(item.id) ?? -Infinity,
-        );
-        if (mono <= since && !awakeCapReached(item)) continue;
+        const localBaseline = item.lastMonoInstance === q.instanceId ? item.lastMonoMs : null;
+        const observedMono = lastObservedMono.get(item.id);
+        const since = Math.max(localBaseline ?? observedMono ?? mono, observedMono ?? -Infinity);
+        const foreignBaseline = localBaseline === null && item.lastMonoMs !== null;
+        if (!foreignBaseline && mono <= since && !awakeCapReached(item)) continue;
         const accrued = yield* q.transaction((tx) =>
           accrueAwakeSteps(tx, item.id, mono, now, since),
         );

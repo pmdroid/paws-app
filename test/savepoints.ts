@@ -5,6 +5,7 @@ export function countSavepoints(db: Db): { store: Db; count: () => number } {
   const wrap = (q: Q): Q => ({
     orm: q.orm,
     t: q.t,
+    instanceId: q.instanceId,
     all: (query) => q.all(query),
     one: (query) => q.one(query),
     exec: (query) => q.exec(query),

@@ -1,11 +1,13 @@
 import { runAgent } from "../../src/acp";
-import { accrueAwake, configureWorkItem } from "../../src/db";
+import { accrueAwake, bindInstance, configureWorkItem, type CapOutcome } from "../../src/db";
 import { cloneRunnerPg } from "../e2e-harness";
 import type { Proof } from "./harness";
 
 const minute = 60_000;
 const wallTime = Date.now();
 let mono = 0;
+let continuing = false;
+let resumed: CapOutcome | undefined;
 const check = {
   head: "candidate",
   id: "test",
@@ -17,7 +19,8 @@ const check = {
 
 export default {
   covers: ["src/db/agent-closeout.ts", "src/db/items.ts", "src/loop/orchestrator.ts"],
-  summary: "A 200-minute in-turn check leaves the implementation budget available for agent work.",
+  summary:
+    "In-turn Closeout leaves the implementation budget intact, and Continue survives a process handoff.",
   clock: { now: () => wallTime, mono: () => mono },
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
@@ -27,6 +30,14 @@ export default {
         async (options) => {
           if (options.prepareOnly || !options.closeoutProgress || options.checksCommand)
             return runAgent(options);
+          if (continuing) {
+            bindInstance(db, "web");
+            await accrueAwake(db, itemId, mono, wallTime, undefined, true);
+            bindInstance(db, "worker");
+            mono += 226 * minute;
+            resumed = await accrueAwake(db, itemId, mono, wallTime + 5_000, undefined, true);
+            return runAgent(options);
+          }
           await configureWorkItem(db, itemId, { limits: { implementation: 180 * minute } });
           mono += 10 * minute;
           await options.closeoutProgress.record({ type: "started", ...check });
@@ -59,6 +70,24 @@ export default {
       "Linear asks once and reports both totals",
       proof.linear.questions.length === 1 && !!question?.body.includes(breakdown),
       question?.body,
+    );
+    continuing = true;
+    await proof.answerInLinear("Continue");
+    const didResume = await proof.waitFor(
+      "the worker accrues on the resumed turn",
+      () => !!resumed,
+    );
+    proof.expect(
+      "The resumed implementation spends five seconds without asking again",
+      didResume &&
+        resumed?.item.implementMs === 5_000 &&
+        !resumed.asked &&
+        proof.linear.questions.length === 1,
+      {
+        spent: resumed?.item.implementMs,
+        asked: resumed?.asked,
+        questions: proof.linear.questions.length,
+      },
     );
   },
 } satisfies Proof;

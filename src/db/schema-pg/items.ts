@@ -369,6 +369,8 @@ export const workItem = pgTable(
     recoveryAttempts: bigint("recovery_attempts", { mode: "number" }).default(0).notNull(),
     awakeMs: bigint("awake_ms", { mode: "number" }).default(0).notNull(),
     lastMonoMs: bigint("last_mono_ms", { mode: "number" }),
+    lastMonoInstance: text("last_mono_instance"),
+    lastWallMs: bigint("last_wall_ms", { mode: "number" }),
     turnCount: bigint("turn_count", { mode: "number" }).default(0).notNull(),
     maxAwakeMs: bigint("max_awake_ms", { mode: "number" }).default(2700000).notNull(),
     cancelRequested: bigint("cancel_requested", { mode: "number" }).default(0).notNull(),

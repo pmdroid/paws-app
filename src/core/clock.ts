@@ -1,3 +1,5 @@
+export const AWAKE_ACCRUAL_INTERVAL_MS = 5_000;
+
 /** Wall time jumps across laptop sleep. Monotonic time does not. */
 export interface Clock {
   now(): number;

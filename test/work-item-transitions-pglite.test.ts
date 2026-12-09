@@ -60,6 +60,7 @@ async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkIt
         .update(q.t.workItem)
         .set({
           ...columns,
+          ...(columns.lastMonoMs == null ? {} : { lastMonoInstance: q.instanceId }),
           ...(checkpoint === undefined ? {} : { checkpoint: json(db, checkpoint) }),
         })
         .where(eq(q.t.workItem.id, id)),

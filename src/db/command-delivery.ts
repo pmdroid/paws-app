@@ -56,15 +56,7 @@ export function* finishOrphanedCommandDeliveriesSteps(q: Q, now: number) {
 
 export const COMMAND_DELIVERY_MS = 1_000;
 
-const boundInstances = new WeakMap<Db, string>();
-
-export function commandInstance(source: Db): string | undefined {
-  return boundInstances.get(source);
-}
-
-export function bindInstance(store: Db, instanceId: string): void {
-  boundInstances.set(store, instanceId);
-}
+export { bindInstance, commandInstance } from "./db";
 
 type DeliveredCommand = { command: LinearCommand; stoppedAtVersion: number };
 

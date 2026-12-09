@@ -5,6 +5,7 @@ import {
   accrueAtJobBoundary,
   applyWorkItemEvent,
   beginImplementRun,
+  bindInstance,
   claimNextJob,
   completeJob,
   configureWorkItem,
@@ -34,6 +35,39 @@ import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const MINUTE = 60_000;
+
+test("the awake clock settles elapsed time across process handoffs", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const a = new FakeClock(1_000);
+    const b = new FakeClock(10_000_000);
+    const accrue = async (instance: string, clock: FakeClock, origin: number) => {
+      bindInstance(db, instance);
+      return (await accrueAwake(db, "handoff", clock.mono(), clock.now() - origin, undefined, true))
+        .item.implementMs;
+    };
+    await insertQueuedItem(db, { id: "handoff", now: 0 });
+    await beginImplementRun(db, "handoff", 0);
+    expect(await accrue("a", a, 1_000)).toBe(0);
+    a.advance(MINUTE);
+    a.sleep(MINUTE);
+    expect(await accrue("a", a, 1_000)).toBe(MINUTE);
+    b.advance(5_000);
+    expect(await accrue("b", b, 10_000_000 - 2 * MINUTE)).toBe(MINUTE + 5_000);
+    a.advance(30_000);
+    expect(await accrue("a", a, 1_000)).toBe(MINUTE + 5_000);
+    for (let elapsed = 5_000; elapsed <= 10 * MINUTE; elapsed += 5_000) {
+      const wall = 150_000 + elapsed;
+      const clock = elapsed % 10_000 ? b : a;
+      clock.advance(5_000);
+      expect(await accrue(clock === a ? "a" : "b", clock, clock.now() - wall)).toBe(
+        MINUTE + 5_000 + elapsed,
+      );
+    }
+  } finally {
+    await close();
+  }
+});
 
 const updateItem = (db: Db, id: string, set: { sessionKey: null }) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));

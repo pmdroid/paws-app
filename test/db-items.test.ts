@@ -150,7 +150,7 @@ describePglite((open) => {
       );
       await db.run((q) => setRecoveryAttemptsSteps(q, "a", 3));
       await db.run((q) => setCurrentRunSteps(q, "a", "run-1"));
-      await db.run((q) => syncClockSteps(q, "a", 42));
+      await db.run((q) => syncClockSteps(q, "a", 42, 100));
       await db.run((q) => markCloseoutAcceptedSteps(q, "a", "head"));
       expect(await db.run((q) => getWorkItemSteps(q, "a"))).toMatchObject({
         sessionKey: "session",

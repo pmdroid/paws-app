@@ -10,7 +10,9 @@ import {
   type WorkItemEvent,
 } from "../core";
 import {
+  accrueAwake,
   applyWorkItemEvent as applyEvent,
+  bindInstance,
   beginImplementRun as beginRun,
   beginMergeCall,
   claimNextJob,
@@ -165,6 +167,23 @@ describe("supervisor accrual writes", () => {
       expect((await getWorkItem(db, "eng-9"))?.awakeMs).toBe(10_000);
     } finally {
       transaction.mockRestore();
+    }
+  });
+
+  test("a supervisor takes over a baseline from a much older process", async () => {
+    const { db, clock, host } = await boot();
+    await startRun(db, clock);
+    bindInstance(db, "older");
+    await accrueAwake(db, "eng-9", 100_000_000, clock.now());
+    bindInstance(db, "younger");
+    for (const spent of [5_000, 10_000]) {
+      clock.advance(5_000);
+      await host.tick();
+      expect(await getWorkItem(db, "eng-9")).toMatchObject({
+        implementMs: spent,
+        lastMonoInstance: "younger",
+        lastMonoMs: clock.mono(),
+      });
     }
   });
 

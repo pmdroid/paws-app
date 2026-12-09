@@ -1,3 +1,4 @@
+import { eq, sql } from "drizzle-orm";
 import { askSteps } from "./operations";
 import { afterEach, expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../core";
@@ -5,6 +6,7 @@ import {
   accrueAwake,
   applyWorkItemEvent,
   beginImplementRun,
+  bindInstance,
   claimNextJob,
   enqueueJob,
   getWorkItem,
@@ -12,6 +14,7 @@ import {
   listJobs,
   listOutbox,
   markCloseoutAccepted,
+  PG_MIGRATIONS_FOLDER,
   reachTimeLimit,
   saveCheckpoint,
 } from "../db";
@@ -270,9 +273,28 @@ test("Continue after the time limit stopped Closeout checks the same head again 
   ]);
 });
 
-test("Continue after the time limit stopped an agent without an accepted head resumes it", async () => {
+test("Continue resumes an item repaired by the migration across a process handoff", async () => {
   const { clock, db, item } = await askedBeforeAcceptance("running");
   const runId = (await getWorkItem(db, item.id))!.currentRunId;
+  const repair = await Bun.file(`${PG_MIGRATIONS_FOLDER}/0120_clamp_awake_to_item_age.sql`).text();
+  await db.transaction(function* (q) {
+    yield* q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          createdAt: sql`floor(extract(epoch FROM current_timestamp) * 1000)::bigint - ${30 * MINUTE}`,
+          implementMs: 226 * MINUTE,
+        })
+        .where(eq(q.t.workItem.id, item.id)),
+    );
+    yield* q.exec(q.orm.execute(sql.raw(repair)));
+  });
+  expect(await getWorkItem(db, item.id)).toMatchObject({
+    implementMs: 30 * MINUTE,
+    lastMonoMs: null,
+    lastMonoInstance: null,
+    lastWallMs: null,
+  });
   expect((await reply(db, "Continue", clock.now())).status).toBe("answered");
   expect(await getWorkItem(db, item.id)).toMatchObject({
     state: "queued",
@@ -282,6 +304,19 @@ test("Continue after the time limit stopped an agent without an accepted head re
   expect(
     (await listJobs(db)).find((job) => job.queue === "run.resume" && job.status === "pending"),
   ).toMatchObject({ payload: { reason: "answer", runId, freshRun: true } });
+  await applyWorkItemEvent(db, item.id, "dispatched");
+  bindInstance(db, "web");
+  await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
+  bindInstance(db, "worker");
+  const worker = new FakeClock(226 * MINUTE);
+  clock.advance(5_000);
+  expect(await accrueAwake(db, item.id, worker.mono(), clock.now(), undefined, true)).toMatchObject(
+    {
+      capped: false,
+      item: { state: "running", implementMs: 5_000 },
+    },
+  );
+  expect((await listJobs(db)).filter((job) => job.queue === "item.ask")).toHaveLength(1);
 });
 
 test("a remote timeout asks at the counted time limit, and Continue starts a new run", async () => {

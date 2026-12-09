@@ -28,6 +28,7 @@ import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
 import {
+  AWAKE_ACCRUAL_INTERVAL_MS,
   awakeCategory,
   agentStage,
   capActivityText,
@@ -78,6 +79,9 @@ import { enqueueIssueStatusSteps } from "./linear-delegation";
 import type { workItem as pgWorkItem } from "./schema-pg";
 import { runnerLeaseCutoff } from "./runner-lease";
 
+const MAX_CROSS_INSTANCE_MS = 2 * AWAKE_ACCRUAL_INTERVAL_MS;
+const clearedClock = { lastMonoMs: null, lastMonoInstance: null, lastWallMs: null };
+
 type PgWorkItem = typeof pgWorkItem.$inferSelect;
 
 export type WorkItemRecord = {
@@ -100,6 +104,8 @@ export type WorkItemRecord = {
   resumedAt: number | null;
   awakeMs: number;
   lastMonoMs: number | null;
+  lastMonoInstance: string | null;
+  lastWallMs: number | null;
   maxAwakeMs: number;
   maxFixMs: number;
   maxCloseoutMs: number;
@@ -205,6 +211,7 @@ export function* listAwakeAccrualItemsSteps(q: Q) {
         checkpoint: workItem.checkpoint,
         acceptedHead: workItem.acceptedHead,
         lastMonoMs: workItem.lastMonoMs,
+        lastMonoInstance: workItem.lastMonoInstance,
         implementMs: workItem.implementMs,
         fixMs: workItem.fixMs,
         closeoutMs: workItem.closeoutMs,
@@ -272,7 +279,7 @@ export function* applyWorkItemEventSteps(
         state: result.to,
         version: sql`${workItem.version} + 1`,
         ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
-        ...(untracked ? { lastMonoMs: null } : {}),
+        ...(untracked ? clearedClock : {}),
       })
       .where(and(eq(workItem.id, id), eq(workItem.state, current.state)))
       .returning({ id: workItem.id }),
@@ -585,12 +592,16 @@ export async function setCurrentRun(store: Db, id: string, runId: string | null)
   await store.run((q) => setCurrentRunSteps(q, id, runId));
 }
 
-export function* syncClockSteps(q: Q, id: string, mono: number) {
-  yield* setItemSteps(q, id, { lastMonoMs: mono });
+export function* syncClockSteps(q: Q, id: string, mono: number, now: number) {
+  yield* setItemSteps(q, id, {
+    lastMonoMs: mono,
+    lastMonoInstance: q.instanceId ?? null,
+    lastWallMs: now,
+  });
 }
 
-export async function syncClock(store: Db, id: string, mono: number): Promise<void> {
-  await store.run((q) => syncClockSteps(q, id, mono));
+export async function syncClock(store: Db, id: string, mono: number, now: number): Promise<void> {
+  await store.run((q) => syncClockSteps(q, id, mono, now));
 }
 
 export type CapOutcome = {
@@ -692,9 +703,17 @@ function* accrueAwakeTimeSteps(
   forcedHold?: "slot" | "ci",
 ): Steps<TimeStage | null> {
   const current = yield* requireWorkItemSteps(q, id, true);
-  let baseline = current.lastMonoMs;
-  if (sinceMono !== undefined) baseline = Math.max(sinceMono, baseline ?? sinceMono);
-  const delta = baseline === null ? 0 : Math.max(0, mono - baseline);
+  const sameInstance = current.lastMonoInstance === q.instanceId;
+  const hasBaseline = current.lastMonoMs !== null || current.lastWallMs !== null;
+  const wallDelta = current.lastWallMs === null ? 0 : now - current.lastWallMs;
+  let delta = 0;
+  if (sameInstance || !hasBaseline) {
+    const storedMono = sameInstance ? current.lastMonoMs : null;
+    const baseline = Math.max(storedMono ?? sinceMono ?? mono, sinceMono ?? -Infinity);
+    delta = Math.max(0, mono - baseline);
+  } else if (wallDelta >= 0 && wallDelta <= MAX_CROSS_INSTANCE_MS) {
+    delta = wallDelta;
+  }
   const counted = awakeCategory(current.state, current.checkpoint, current.acceptedHead);
   // Only an execution job doing agent or Closeout work spends the budget. Idle running,
   // recovering and verifying items are waiting. Job claims
@@ -721,7 +740,8 @@ function* accrueAwakeTimeSteps(
       : category === "closeout"
         ? "closeout"
         : null;
-  if (delta > 0 || (current.lastMonoMs === null && sinceMono === undefined)) {
+  const canRebase = hasBaseline ? !sameInstance && wallDelta >= 0 : sinceMono === undefined;
+  if (delta > 0 || canRebase) {
     const columns =
       category === null
         ? []
@@ -730,6 +750,8 @@ function* accrueAwakeTimeSteps(
           : [BREAKDOWN_COLUMN[category]];
     yield* setItemSteps(q, id, {
       lastMonoMs: mono,
+      lastMonoInstance: q.instanceId ?? null,
+      lastWallMs: now,
       ...addedTo(q, columns, delta),
       ...(awake ? addedToFloored(q, ["awakeMs"], delta) : {}),
     });
@@ -1207,7 +1229,7 @@ export function* resetAwakeTimeSteps(q: Q, id: string) {
     closeoutMs: 0,
     waitingMs: 0,
     recheckMs: 0,
-    lastMonoMs: null,
+    ...clearedClock,
   });
 }
 
@@ -1861,6 +1883,8 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     resumedAt: row.resumedAt,
     awakeMs: row.awakeMs,
     lastMonoMs: row.lastMonoMs,
+    lastMonoInstance: row.lastMonoInstance,
+    lastWallMs: row.lastWallMs,
     maxAwakeMs: row.maxAwakeMs,
     maxFixMs: row.maxFixMs ?? 0,
     maxCloseoutMs: row.maxCloseoutMs ?? 0,
