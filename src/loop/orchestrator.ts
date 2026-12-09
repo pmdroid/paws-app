@@ -70,7 +70,7 @@ import {
   markLinearActivitiesListedSteps,
   pausedStoppedSessionItemSteps,
   recentRepositoryNamesSteps,
-  recordAgentCloseoutSteps,
+  recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
   jobStatusByKey,
   restart,
@@ -5256,6 +5256,7 @@ export class Orchestrator {
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
       });
+      await this.settleItemAwake(item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
       await this.assertJobCurrent(item.id);
@@ -11796,9 +11797,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (progress.type === "output") return;
         if (await this.stopped(item.id)) return;
         const stored = await this.storedAgentCloseout(item.id, progress);
-        await this.store.transaction((q) =>
-          recordAgentCloseoutSteps(q, runId, item.id, stored, this.now()),
-        );
+        const clock = this.options.clock ?? systemClock;
+        await recordAgentCloseout(this.store, runId, item.id, stored, clock.now(), clock.mono());
         await this.refreshCloseout(item.id);
       },
     };
