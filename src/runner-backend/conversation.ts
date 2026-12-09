@@ -41,7 +41,6 @@ export function conversationTurns(options: {
   helpers: RunnerHelpers;
   holder: (q: Q, itemId: string) => Steps<Holder | undefined>;
   now?: () => number;
-  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -59,7 +58,7 @@ export function conversationTurns(options: {
     if (!runners.some((runner) => runner.id === holder.runnerId && runner.eligible))
       return "unavailable";
     if (!holder.account) return "ready";
-    const { accountId, bindingId } = holder.account;
+    const { bindingId } = holder.account;
     const agent = holder.agent as RunnerProfile["agent"];
     if (yield* runnerAccountUnsupportedSteps(q, holder.runnerId, bindingId, agent))
       return "unavailable";
@@ -69,7 +68,6 @@ export function conversationTurns(options: {
       now: at,
       purpose: "helper",
       runnerCapacity: false,
-      refreshable: options.refreshableSteps ? yield* options.refreshableSteps(q, accountId) : true,
     });
     return readiness.ready ? "ready" : readiness.reason === "busy" ? "busy" : "unavailable";
   }

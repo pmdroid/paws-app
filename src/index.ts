@@ -217,7 +217,6 @@ import {
   githubBlobCache,
   memberVmProviderId,
   observeDb,
-  readAgentAuthSteps,
   onCommittedTransition,
 } from "./db";
 import {
@@ -376,7 +375,6 @@ import { createAdmission, registerScheduler, saveSchedulingContextSteps } from "
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
-  credentialRefreshable,
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
   itemRunnerVerdictsSteps,
@@ -855,19 +853,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
   const signInChecks = {
-    requiresOAuthSteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return stored?.blob?.includes(".claude/paws-oauth.json") ?? false;
-    },
     apiKeySteps: function* (q: Q, accountId: string) {
       const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
       return stored?.blob?.includes(".paws/api-key.json") ?? false;
-    },
-    refreshableSteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      if (stored?.agent !== "claude" && (yield* readAgentAuthSteps(q, accountId)) !== null)
-        return false;
-      return credentialRefreshable(stored?.blob);
     },
   };
   const repositorySummaries = createRepositorySummaries({
@@ -1447,7 +1435,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? Promise.resolve(undefined)
       : openRunnerCoordinator({
           db: store,
-          refreshableSteps: signInChecks.refreshableSteps,
           hostWarnings: runnerHostRefusals.lines,
           latestRunnerVersion,
           discoverModels: false,

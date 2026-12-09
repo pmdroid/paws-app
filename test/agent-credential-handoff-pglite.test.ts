@@ -31,7 +31,13 @@ import {
   type RunnerCommand,
 } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
-import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import {
+  CURRENT_RUNNER_RELEASE,
+  describePglite,
+  seed,
+  withoutForeignKeys,
+  type PgliteTestDb,
+} from "./pglite-fixtures";
 import { seedRunner, seedCommand } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -538,6 +544,30 @@ describePglite((connect) => {
       const old = signIn(NOW - 7200_000, NOW - 3600_000);
       const ready = signIn(NOW, NOW + 3600_000);
       const runners = await bound(agent, `rotating-${agent}`, old);
+      const delivery = envelope(
+        "new",
+        "login_check",
+        runners[1]!.input.commandId,
+        agent,
+        runners[1]!.input.accountId,
+      );
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.runnerHostStatus)
+          .values({ runnerId: "new", runnerVersion: "0.1.132", reportedAt: NOW })
+          .onConflictDoUpdate({
+            target: q.t.runnerHostStatus.runnerId,
+            set: { runnerVersion: "0.1.132" },
+          }),
+      );
+      expect(await work.attachCredentials("new", [delivery])).toEqual([]);
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ runnerVersion: CURRENT_RUNNER_RELEASE })
+          .where(eq(q.t.runnerHostStatus.runnerId, "new")),
+      );
+      expect((await work.attachCredentials("new", [delivery]))[0]?.credential?.version).toBe(1);
       const request = ({ runnerId, input }: (typeof runners)[number]) =>
         work.refreshCredential(runnerId, input);
       const replies = await Promise.all(runners.map(request));
@@ -566,6 +596,9 @@ describePglite((connect) => {
       if (refreshed.state !== "ready") throw new Error("Missing refreshed access");
       expect(unseal(waiter.input, refreshed)).toEqual(
         rotatingRunnerCredential(ready)!.accessFiles(),
+      );
+      expect((await work.attachCredentials("new", [delivery]))[0]?.credential?.version).toBe(
+        refreshed.version,
       );
       if (agent === "claude") {
         const [lost, next] = await bound(agent, "abandoned", old);

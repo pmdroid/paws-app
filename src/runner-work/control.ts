@@ -85,6 +85,7 @@ import {
   type RunnerHostSample,
   currentRunnerCertificatePemSteps,
   getAgentAccountSteps,
+  runnerHostVersionSteps,
   runnerSignInsOnDiskSteps,
 } from "../db";
 import {
@@ -118,6 +119,8 @@ import {
   withoutJournalTime,
   accessCredentialFiles,
   rotatingRunnerCredential,
+  MINIMUM_RUNNER_VERSION,
+  runnerReleaseAtLeast,
   RUNNER_CREDENTIAL_REFRESH_MS,
   RunnerAgentCredentialFilesSchema,
   type RunnerCredentialRefreshRequestSchema,
@@ -460,11 +463,7 @@ export function createRunnerWork(options: {
       privateKey: options.privateKey,
       command,
     });
-    yield* q.transaction((savepoint) =>
-      recordCommandAccountSteps(savepoint, command, now(), {
-        placed: command.type === "run" || command.type === "review" || command.type === "task",
-      }),
-    );
+    yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     yield* insertRunnerCommandSteps(q, {
       id: command.id,
       runnerId: command.runnerId,
@@ -768,6 +767,10 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         const onDisk = yield* runnerSignInsOnDiskSteps(q, runnerId);
+        const supportsRefresh = runnerReleaseAtLeast(
+          yield* runnerHostVersionSteps(q, runnerId),
+          MINIMUM_RUNNER_VERSION,
+        );
         const sent: SignedRunnerCommand[] = [];
         for (const envelope of envelopes) {
           const command = JSON.parse(
@@ -791,11 +794,13 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            sealed = sealForRunner(
-              pem,
-              central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob,
-              context,
-            );
+            const blob = central ? JSON.stringify(accessCredentialFiles(stored.blob)) : stored.blob;
+            if (
+              !supportsRefresh &&
+              rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
+            )
+              continue;
+            sealed = sealForRunner(pem, blob, context);
           } catch (error) {
             const accountId = named.account.accountId;
             const last = unsealableJournaledAt.get(accountId);

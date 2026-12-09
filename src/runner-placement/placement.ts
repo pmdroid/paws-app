@@ -48,7 +48,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
-import { REVIEW_COMMAND_OAUTH_RUNNER_VERSION, type RunnerCodingAgent } from "../runner-protocol";
+import type { RunnerCodingAgent } from "../runner-protocol";
 import type {
   EligibleRunner,
   PlacementAccount,
@@ -82,7 +82,6 @@ const UNUSABLE_PIN = new Set([
   BINDING_REASON_TEXT.revoked,
   BINDING_REASON_TEXT.disabled,
   BINDING_REASON_TEXT["auth-required"],
-  `Claude OAuth credentials need runner ${REVIEW_COMMAND_OAUTH_RUNNER_VERSION.join(".")} or later`,
 ]);
 
 const RETRYABLE_OUTCOMES = new Set([
@@ -128,8 +127,6 @@ export type PlacementPrecomputed = {
 
 type PlacementOptions = {
   store: Db;
-  requiresOAuthSteps?: (q: Q, accountId: string) => Steps<boolean>;
-  refreshableSteps?: (q: Q, accountId: string) => Steps<boolean>;
   apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   sessionActorSteps?: (q: Q, sessionId: string) => Steps<string | undefined>;
   now?: () => number;

@@ -83,8 +83,7 @@ type AgentAccountErrorCode =
   | "removed"
   | "disabled"
   | "binding_mismatch"
-  | "runner_unsupported"
-  | "busy";
+  | "runner_unsupported";
 
 export class AgentAccountError extends Error {
   override readonly name = "AgentAccountError";
@@ -837,7 +836,6 @@ export function* recordCommandAccountSteps(
   q: Q,
   command: RunnerCommand | RunnerRetroCommand,
   at: number,
-  options: { placed?: boolean } = {},
 ) {
   const agent = commandAgent(command);
   if (!agent) return null;
@@ -852,23 +850,6 @@ export function* recordCommandAccountSteps(
   const unsupported = yield* runnerAccountUnsupportedSteps(q, command.runnerId, row.id, agent);
   if (unsupported) throw new AgentAccountError("runner_unsupported", unsupported);
   yield* lockAgentAccountSteps(q, row.accountId);
-  const { runner: r } = q.t;
-  const target = yield* q.one(
-    q.orm.select({ isolation: r.isolation }).from(r).where(eq(r.id, command.runnerId)),
-  );
-  if (
-    !options.placed &&
-    (yield* accountSlotsInUseSteps(
-      q,
-      row.accountId,
-      at,
-      command.id,
-      target?.isolation === "issue_vm"
-        ? { except: command.runnerId }
-        : { except: command.runnerId, issueVm: true },
-    )) > 0
-  )
-    throw new AgentAccountError("busy", "The agent account is in use in another issue VM");
   const owner = (yield* accountRowSteps(q, row.accountId))!;
   if (row.removedAt !== null || owner.removedAt !== null)
     throw new AgentAccountError("removed", "Agent account was removed");
@@ -893,9 +874,8 @@ export async function recordCommandAccount(
   store: Db,
   command: RunnerCommand | RunnerRetroCommand,
   at: number,
-  options: { placed?: boolean } = {},
 ): Promise<CommandAccount | null> {
-  return store.transaction((q) => recordCommandAccountSteps(q, command, at, options));
+  return store.transaction((q) => recordCommandAccountSteps(q, command, at));
 }
 
 export function* commandAccountSteps(q: Q, commandId: string) {
@@ -937,28 +917,20 @@ export function* accountSlotsInUseSteps(
   accountId: string,
   at: number,
   exceptCommandId: string | null = null,
-  runners: { except?: string; issueVm?: boolean } = {},
 ) {
   const { retroDispatch: d, runnerCommandAccount: a, runnerExecutionUsage: u } = q.t;
-  const { runnerHelper: h, runnerCommand: c, runner: r } = q.t;
+  const { runnerHelper: h, runnerCommand: c } = q.t;
   const w = aliasedTable(q.t.runnerWork, "w");
-  const onRunner = (id: AnyColumn) =>
-    and(
-      runners.except === undefined ? undefined : ne(id, runners.except),
-      runners.issueVm ? eq(r.isolation, "issue_vm") : undefined,
-    );
   const retros = yield* q.one(
     q.orm
       .select({ count: count() })
       .from(d)
       .innerJoin(a, eq(a.commandId, d.commandId))
-      .innerJoin(r, eq(r.id, d.runnerId))
       .where(
         and(
           eq(a.accountId, accountId),
           exceptCommandId === null ? undefined : ne(d.commandId, exceptCommandId),
           isNull(d.releasedAt),
-          onRunner(d.runnerId),
         ),
       ),
   );
@@ -967,7 +939,6 @@ export function* accountSlotsInUseSteps(
       .select({ count: count() })
       .from(u)
       .innerJoin(a, eq(a.commandId, u.commandId))
-      .innerJoin(r, eq(r.id, u.runnerId))
       .leftJoin(h, eq(h.id, u.commandId))
       .leftJoin(c, eq(c.id, u.commandId))
       .leftJoin(w, and(eq(w.runId, c.runId), eq(w.commandId, u.commandId)))
@@ -975,7 +946,6 @@ export function* accountSlotsInUseSteps(
         and(
           eq(a.accountId, accountId),
           exceptCommandId === null ? undefined : ne(u.commandId, exceptCommandId),
-          onRunner(u.runnerId),
           or(
             and(isNotNull(h.id), gt(h.expiresAt, at), isNull(h.endedAt)),
             and(
@@ -1001,14 +971,12 @@ export function* accountSlotsInUseSteps(
       .select({ count: count() })
       .from(h)
       .innerJoin(a, eq(a.commandId, h.id))
-      .innerJoin(r, eq(r.id, h.runnerId))
       .leftJoin(u, eq(u.commandId, h.id))
       .where(
         and(
           eq(a.accountId, accountId),
           isNull(u.commandId),
           exceptCommandId === null ? undefined : ne(h.id, exceptCommandId),
-          onRunner(h.runnerId),
           gt(h.expiresAt, at),
           isNull(h.endedAt),
         ),
