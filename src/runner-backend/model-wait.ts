@@ -14,6 +14,19 @@ export function busyRunners(rejected: readonly PlacementRefusal[]): string[] {
   return [...new Set(rejected.filter(isBusyRefusal).map((refusal) => refusal.runnerId))];
 }
 
+export const EXCLUDED_AFTER_FAILURE = "excluded after failed attempt";
+
+const TEMPORARY_CODES = new Set<PlacementRefusal["code"]>([
+  ...BUSY_CODES,
+  "upgrading",
+  "model_not_offered",
+]);
+
+export function waitsOutRefusals(rejected: readonly PlacementRefusal[]): boolean {
+  const waitable = rejected.filter(({ detail }) => detail !== EXCLUDED_AFTER_FAILURE);
+  return waitable.length > 0 && waitable.every(({ code }) => TEMPORARY_CODES.has(code));
+}
+
 export function accountLimits(
   rejected: readonly PlacementRefusal[],
   slotWaits: readonly string[] = [],
