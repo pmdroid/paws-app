@@ -80,7 +80,7 @@ function respond(): Promise<number> {
   });
 }
 
-async function wait(minutes = 25): Promise<boolean | undefined> {
+async function elapse(minutes = 25): Promise<boolean | undefined> {
   now += minutes * 60_000;
   const before = posts.length;
   ticks.at(-1)?.();
@@ -109,7 +109,7 @@ test("a re-check waiting on CI for 25 minutes after the PR response posts one re
   const before = await open();
   lines.note(ITEM, recheck());
   lines.note(ITEM, recheck());
-  expect(await wait()).toBe(true);
+  expect(await elapse()).toBe(true);
   expect(await status()).toEqual([
     {
       key: `status:0:${ITEM}:de8345e:1`,
@@ -133,9 +133,9 @@ test("a wait that ends before 25 minutes posts nothing", async () => {
 test("one head gets at most 8 lines, and a new head starts again at 1", async () => {
   await respond();
   lines.note(ITEM, recheck());
-  for (let round = 0; round < 8; round++) expect(await wait()).toBe(true);
-  expect(await wait()).toBe(false);
-  expect(await wait()).toBeUndefined();
+  for (let round = 0; round < 8; round++) expect(await elapse()).toBe(true);
+  expect(await elapse()).toBe(false);
+  expect(await elapse()).toBeUndefined();
   const posted = await status();
   expect(posted.map((row) => row.key)).toEqual(
     [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `status:0:${ITEM}:de8345e:${n}`),
@@ -143,19 +143,19 @@ test("one head gets at most 8 lines, and a new head starts again at 1", async ()
   expect(posted.at(-1)?.body).toEndWith("No more updates on this head until something changes.");
   expect(posted.at(-2)?.body).not.toContain("No more updates");
   lines.note(ITEM, recheck(OTHER));
-  await wait();
+  await elapse();
   expect((await status()).at(-1)?.key).toBe(`status:0:${ITEM}:ffb270d:1`);
 });
 
 test("Closeout names its running step and the merge lane names the pull request", async () => {
   await respond();
   lines.note(ITEM, { phase: "closeout", head: HEAD, steps: [] });
-  await wait();
+  await elapse();
   lines.note(ITEM, { phase: "closeout", head: HEAD, steps: ["test", "review"] });
-  await wait();
+  await elapse();
   await item({ state: "merge_queue" });
   lines.note(ITEM, { phase: "merge", head: OTHER, pullNumber: 42, message: CI });
-  await wait(52);
+  await elapse(52);
   expect((await status()).map((row) => row.body)).toEqual([
     "Closeout is checking de8345e for 50 min: test, review still running.",
     `Merging #42: waiting for CI on ffb270d for 52 min. ${CI}`,
@@ -164,14 +164,14 @@ test("Closeout names its running step and the merge lane names the pull request"
 
 test("nothing posts before the PR response, with an open question or once cancel is requested", async () => {
   lines.note(ITEM, recheck());
-  expect(await wait()).toBe(true);
+  expect(await elapse()).toBe(true);
   await respond();
   await db.run((q) =>
     openQuestionSteps(q, { itemId: ITEM, sessionId: SESSION, body: "Which one?", now }),
   );
-  expect(await wait()).toBe(true);
+  expect(await elapse()).toBe(true);
   await db.run((q) => q.exec(q.orm.delete(q.t.question)));
   await item({ cancelRequested: 1 });
-  expect(await wait()).toBe(false);
+  expect(await elapse()).toBe(false);
   expect(await status()).toEqual([]);
 });
