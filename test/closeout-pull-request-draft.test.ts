@@ -293,3 +293,31 @@ function git(cwd: string, args: string[]): string {
   if (result.status !== 0) throw new Error(result.stderr);
   return result.stdout.trim();
 }
+
+test("draft labels reach the check as PAWS_PR_LABELS only while it runs", async () => {
+  const root = initRepo();
+  writePolicy(root, [
+    command("labels", ["bash", "-c", 'printf "%s" "$PAWS_PR_LABELS"']),
+    command("no-labels", ["bash", "-c", 'test -z "${PAWS_PR_LABELS+x}"']),
+  ]);
+  const inherited = process.env.PAWS_PR_LABELS;
+  delete process.env.PAWS_PR_LABELS;
+  let draft: PullRequestDraft = { title: "fix: a", body: "B", labels: ["backport:skip", "ci"] };
+  const events: CloseoutSessionEvent[] = [];
+  try {
+    const session = createCloseoutSession(root, {
+      policy: async () => workspacePolicyFiles(root),
+      pullRequest: async () => draft,
+      onProgress: (event) => events.push(event),
+    });
+    await session.report();
+    expect(await session.run("labels")).toBe("labels passed.");
+    const finished = events.find((event) => event.type === "finished");
+    expect(finished?.type === "finished" && finished.stdout).toBe("backport:skip\nci");
+    expect(process.env.PAWS_PR_LABELS).toBeUndefined();
+    draft = { title: "fix: a", body: "B" };
+    expect(await session.run("no-labels")).toBe("no-labels passed.");
+  } finally {
+    if (inherited !== undefined) process.env.PAWS_PR_LABELS = inherited;
+  }
+});

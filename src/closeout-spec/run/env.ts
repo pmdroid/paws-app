@@ -84,7 +84,7 @@ function urlPasswords(value: string): string[] {
 
 export type PullRequestDraft = { title: string; body: string; labels?: readonly string[] };
 
-const DRAFT_VARIABLES = ["PAWS_PR_TITLE", "PAWS_PR_BODY_FILE"];
+const DRAFT_VARIABLES = ["PAWS_PR_TITLE", "PAWS_PR_BODY_FILE", "PAWS_PR_LABELS"];
 
 export function usesPullRequestDraft(argv: readonly string[]): boolean {
   return argv.some((arg) => DRAFT_VARIABLES.some((name) => arg.includes(name)));
@@ -106,7 +106,10 @@ export async function withPullRequestDraft<T>(
   try {
     const body = join(folder, "body.md");
     writeFileSync(body, draft.body, { mode: 0o600 });
-    return await work({ ...env, PAWS_PR_TITLE: draft.title, PAWS_PR_BODY_FILE: body });
+    const labels: Record<string, string> = draft.labels?.length
+      ? { PAWS_PR_LABELS: draft.labels.join("\n") }
+      : {};
+    return await work({ ...env, PAWS_PR_TITLE: draft.title, ...labels, PAWS_PR_BODY_FILE: body });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
