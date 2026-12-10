@@ -5258,7 +5258,7 @@ export class Orchestrator {
       }
       activity.flush();
       if (mode === "plan") {
-        await this.proposePlan(item, run.id, activity.resultBody());
+        await this.proposePlan(item, run.id, activity.resultBody(), handoff);
         return;
       }
       const finish = {
@@ -5328,8 +5328,38 @@ export class Orchestrator {
    * proposal and its Create, Edit and Discard options; the drafts are stored
    * under the question id, which keys the filing.
    */
-  private async proposePlan(item: WorkItemRecord, runId: string, body: string): Promise<void> {
-    const plan = parsePlanResult(body);
+  private async proposePlan(
+    item: WorkItemRecord,
+    runId: string,
+    body: string,
+    handoff?: string,
+  ): Promise<void> {
+    let plan: ReturnType<typeof parsePlanResult>;
+    try {
+      plan = parsePlanResult(body);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      await this.assertJobCurrent(item.id);
+      const prefix = `plan-format:${item.id}:`;
+      const retries = await this.store.run((q) => restartsSinceHumanTurnSteps(q, item.id, prefix));
+      if (retries === 0) {
+        await restart(this.store, item, {
+          reason: "follow_up",
+          body: [handoff, "Return the complete plan with these problems fixed:", error.message]
+            .filter(Boolean)
+            .join("\n\n"),
+          jobKey: `${prefix}${runId}`,
+          now: this.now(),
+        });
+      } else {
+        await this.requestTaskClarification(
+          item,
+          runId,
+          `The plan still has problems after one retry:\n\n${error.message}\n\nWhat should change in the plan?`,
+        );
+      }
+      return;
+    }
     const sessionId = this.activitySession(item);
     if (!sessionId) throw new Error("A plan proposal requires a Linear session");
     const parentIssueId = (await this.delegationIssueId(item)) ?? item.linearIssueId;
