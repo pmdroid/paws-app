@@ -12,12 +12,13 @@ import type { LinearSessionDetail } from "../config";
  * comment-only GitHub review's threads, posted once per review id, what a person decided on
  * the risk approval, the record of a question answered in Paws, and the merge queue's review
  * wait, once per generation, head and reason (`merge-review:`), and the wait behind another item
- * after a conflict, once per generation and blocker (`merge-hold:`). The PR response of a later
+ * after a conflict, once per generation and blocker (`merge-hold:`), and the status line of a
+ * re-check, Closeout or merge lane wait, every 25 minutes and at most 8 per head (`status:`). The PR response of a later
  * generation, once per generation, completes the session a person's message reopened. A response
  * keeps the session complete, so none reopens it.
  */
 export const AFTER_PULL_REQUEST_RESPONSE =
-  /^(pull-request-ready:|merged:|closed:|command:stop:|pull-review:|risk-approval:|paws-answer:|merge-review:|merge-hold:|reply:)/;
+  /^(pull-request-ready:|merged:|closed:|command:stop:|pull-review:|risk-approval:|paws-answer:|merge-review:|merge-hold:|reply:|status:)/;
 
 /**
  * Thoughts that may follow the PR response: a change request on the risk approval, from the
