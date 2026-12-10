@@ -241,6 +241,7 @@ import {
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
+  planningSettings,
   mergeLaneKey,
   readMergeSettings,
   readQueueSettings,
@@ -474,6 +475,8 @@ import {
   savePlanProposalSteps,
   saveRunResultSteps,
   saveTaskModeSteps,
+  getTaskSteps,
+  readSettingSectionsSteps,
   setItemBranchNameSteps,
   taskRequiresRepositorySteps,
   commandInstance,
@@ -4890,7 +4893,7 @@ export class Orchestrator {
   private async resolveTaskMode(item: WorkItemRecord, handoff?: string): Promise<boolean> {
     if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
       throw new Error("ACP process cleanup could not be verified");
-    const saved = await this.store.run((q) => getTaskModeSteps(q, item.id));
+    const saved = (await this.store.run((q) => getTaskSteps(q, item.id)))?.mode ?? null;
     const sessionKey = item.sessionKey;
     const sessionGeneration = (key: string) =>
       this.store.run((q) => getLinearSessionGenerationSteps(q, key));
@@ -4922,6 +4925,32 @@ export class Orchestrator {
         );
         return true;
       }
+      const issue = () =>
+        item.brief && !item.brief.epic && item.brief.issue.issueId === delegatedIssueId
+          ? {
+              linearIssueId: item.brief.issue.issueId,
+              identifier: item.brief.issue.identifier,
+              title: item.brief.issue.title,
+              description: item.brief.issue.description,
+              acceptanceCriteria: item.brief.issue.acceptanceCriteria,
+              subIssues: deferredSnapshot?.subIssues ?? [],
+            }
+          : this.tracker!.loadEpic(delegatedIssueId);
+      if (
+        planningSettings(
+          (await this.store.run((q) => readSettingSectionsSteps(q, ["planning"])))["planning"],
+        ).enabled
+      ) {
+        const snapshot = await issue();
+        if (!snapshot.description?.trim() && !snapshot.acceptanceCriteria?.trim()) {
+          if ((await this.stopped(item.id)) || (await sessionGeneration(sessionKey)) !== generation)
+            return false;
+          await this.store.transaction((q) =>
+            saveTaskModeSteps(q, item.id, "plan", generation, true, "project"),
+          );
+          return true;
+        }
+      }
       const config = loadSettings(this.options.pawsRoot);
       const profiles = this.repositoryAdmissions.has(item.id)
         ? await this.store.run((q) => this.admissionProfilesSteps(q, item, config))
@@ -4934,21 +4963,7 @@ export class Orchestrator {
           ? profiles.helper
           : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
         agentRunner: this.helperRunner(item, "classify"),
-        request: async (signal) =>
-          this.classificationRequest(
-            sessionKey,
-            item.brief && !item.brief.epic && item.brief.issue.issueId === delegatedIssueId
-              ? {
-                  linearIssueId: item.brief.issue.issueId,
-                  identifier: item.brief.issue.identifier,
-                  title: item.brief.issue.title,
-                  description: item.brief.issue.description,
-                  acceptanceCriteria: item.brief.issue.acceptanceCriteria,
-                  subIssues: deferredSnapshot?.subIssues ?? [],
-                }
-              : await this.tracker!.loadEpic(delegatedIssueId),
-            signal,
-          ),
+        request: async (signal) => this.classificationRequest(sessionKey, await issue(), signal),
       });
     }
     if (

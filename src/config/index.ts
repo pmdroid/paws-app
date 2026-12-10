@@ -50,6 +50,8 @@ export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./i
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export { parseSplitSettings, splitSettings, writeSplitSettings } from "./splits";
 export type { SplitSettings } from "./splits";
+export { parsePlanningSettings, planningSettings, writePlanningSettings } from "./planning";
+export type { PlanningSettings } from "./planning";
 export {
   isLinearSessionDetail,
   linearSessionDetail,

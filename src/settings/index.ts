@@ -58,6 +58,8 @@ export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm
 export type { IssueVmSettingsOptions } from "./issue-vm";
 export { SPLIT_SETTINGS_PATH, handleSplitSettingsRequest } from "./splits";
 export type { SplitSettingsOptions } from "./splits";
+export { PLANNING_SETTINGS_PATH, handlePlanningSettingsRequest } from "./planning";
+export type { PlanningSettingsOptions } from "./planning";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
 export type { LinearSessionSettingsOptions } from "./linear-session";
 export { LINEAR_WEBHOOK_SECRET_SETTINGS_PATH, linearWebhookSecret } from "./linear-client";

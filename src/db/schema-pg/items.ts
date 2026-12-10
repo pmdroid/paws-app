@@ -468,10 +468,12 @@ export const workItemTask = pgTable(
     response: text(),
     generation: bigint({ mode: "number" }).default(0).notNull(),
     repositoryContext: integer("repository_context").default(0).notNull(),
+    planScope: text("plan_scope"),
   },
   () => [
     check("work_item_task_check_1", sql`mode IN ('code', 'answer', 'artifact', 'plan')`),
     check("work_item_task_check_2", sql`repository_context IN (0,1)`),
+    check("work_item_task_check_3", sql`plan_scope IN ('project')`),
   ],
 );
 

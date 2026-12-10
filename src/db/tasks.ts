@@ -11,6 +11,10 @@ import { enqueueIssueStatusSteps } from "./linear-delegation";
 
 type TaskRow = typeof workItemTask.$inferSelect;
 
+export type PlanScope = "project";
+
+export type SavedTask = { mode: TaskMode; planScope: PlanScope | null };
+
 function* taskColumnSteps<K extends "mode" | "generation" | "repositoryContext">(
   q: Q,
   itemId: string,
@@ -25,6 +29,17 @@ function* taskColumnSteps<K extends "mode" | "generation" | "repositoryContext">
 
 export function* getTaskModeSteps(q: Q, itemId: string) {
   return ((yield* taskColumnSteps(q, itemId, "mode")) as TaskMode | undefined) ?? null;
+}
+
+export function* getTaskSteps(q: Q, itemId: string) {
+  const { workItemTask: task } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ mode: task.mode, planScope: task.planScope })
+      .from(task)
+      .where(eq(task.itemId, itemId)),
+  );
+  return (row ?? null) as SavedTask | null;
 }
 
 export function* getTaskModesSteps(q: Q, itemIds: readonly string[]) {
@@ -48,11 +63,12 @@ export function* saveTaskModeSteps(
   mode: TaskMode,
   generation = 0,
   repository = false,
+  planScope: PlanScope | null = null,
 ) {
   yield* q.exec(
     q.orm
       .insert(q.t.workItemTask)
-      .values({ itemId, mode, generation, repositoryContext: repository ? 1 : 0 })
+      .values({ itemId, mode, generation, repositoryContext: repository ? 1 : 0, planScope })
       .onConflictDoNothing(),
   );
   const saved = yield* getTaskModeSteps(q, itemId);

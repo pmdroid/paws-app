@@ -305,6 +305,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     "hooks",
     "issue-vm",
     "splits",
+    "planning",
     "linear-session",
     "vm-sizes",
     "merging",
