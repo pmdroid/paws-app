@@ -18,7 +18,8 @@ const now = 121_000;
 
 describePglite((open) => {
   test.each([
-    ["pending start", "pending", "active"],
+    ["pending start", "pending", "lost"],
+    ["expired start lease", "running", "lost"],
     ["running reverify", "running", "active"],
     ["runner work", "done", "active"],
     ["runner command", "done", "active"],
@@ -43,7 +44,12 @@ describePglite((open) => {
           payload: { itemId: "item" },
           now: 0,
         });
-        yield* q.exec(q.orm.update(q.t.job).set({ status }).where(eq(q.t.job.id, jobId)));
+        yield* q.exec(
+          q.orm
+            .update(q.t.job)
+            .set({ status, lockedUntil: scenario === "expired start lease" ? now - 1 : null })
+            .where(eq(q.t.job.id, jobId)),
+        );
         yield* saveSchedulerAdmissionSteps(q, {
           itemId: "item",
           jobId,
@@ -107,7 +113,9 @@ describePglite((open) => {
       const admitted = await dispatch(db, { now });
       expect(admitted).toEqual([]);
       expect((await getRun(db, run.id))?.status).toBe(expected);
-      if (scenario === "runner setup") {
+      if (expected === "lost" && scenario !== "runner setup") {
+        expect(await db.run(listSchedulerAdmissionsSteps)).toEqual([]);
+      } else if (scenario === "runner setup") {
         expect(await db.run((q) => takeRunnerSetupResumeSteps(q, "item", run.id))).toBe(true);
       } else {
         expect(await db.run(listSchedulerAdmissionsSteps)).toEqual(old);
