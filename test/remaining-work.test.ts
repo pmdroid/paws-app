@@ -15,6 +15,7 @@ import {
   recordConfirmedRemoteMerge,
   savePullRequestDraft,
   type Db,
+  type PullRequestDraft,
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
 import { deliverLinearOutbox } from "../src/loop";
@@ -28,7 +29,7 @@ afterEach(async () => {
 
 const PULL_URL = "https://github.com/acme/app/pull/7";
 
-async function itemWithReport(report: Record<string, unknown>) {
+async function itemWithDraft(draft: PullRequestDraft) {
   const { db, close } = await tempStore();
   closes.push(close);
   const { item } = await beginImplementRun(
@@ -38,7 +39,7 @@ async function itemWithReport(report: Record<string, unknown>) {
   );
   await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: item.id }, now: 1 });
   await enterMergeQueue(db, item.id, { phase: "merge_queue" });
-  await savePullRequestDraft(db, item.id, parsePullRequest(report), 2);
+  await savePullRequestDraft(db, item.id, draft, 2);
   const tracker = createFakeTracker([
     {
       linearIssueId: item.linearIssueId,
@@ -69,8 +70,8 @@ async function deliverAll(db: Db, tracker: ReturnType<typeof createFakeTracker>)
     await deliverLinearOutbox(row, tracker, async () => {}, undefined, db);
 }
 
-test("two parts left for later become two delegated sub-issues after the merge, not before", async () => {
-  const { db, item, tracker } = await itemWithReport({
+test("two legacy stored parts become two delegated sub-issues after the merge, not before", async () => {
+  const { db, item, tracker } = await itemWithDraft({
     title: "Move acme pull queries to Steps, part 1",
     body: "Moved `pull-drafts.ts`.",
     remaining: [
@@ -117,7 +118,7 @@ test("two parts left for later become two delegated sub-issues after the merge, 
 });
 
 test("a report without remaining files nothing after the merge", async () => {
-  const { db, item, tracker } = await itemWithReport({ title: "Fix acme", body: "Fixed it." });
+  const { db, item, tracker } = await itemWithDraft({ title: "Fix acme", body: "Fixed it." });
   expect(await getPullRequestDraft(db, item.id)).toEqual({
     title: "Fix acme",
     body: "Fixed it.",
@@ -128,8 +129,18 @@ test("a report without remaining files nothing after the merge", async () => {
   expect(tracker.subIssueRequests).toEqual([]);
 });
 
+const part = (n: number) => ({
+  title: `Move query ${n} to Steps`,
+  problem: "The query bypasses Steps.",
+  evidence: `src/acme-${n}.ts contains the query.`,
+  change: ["decided: Move the query to Steps."],
+  hardCases: "Keep callers that use a transaction working.",
+  acceptance: ["The query works inside a transaction."],
+  leaveAlone: "Other queries.",
+  sizeBudget: 100,
+});
+
 test("a fourth part is refused and tells the agent to ask a person", () => {
-  const part = (n: number) => ({ title: `Part ${n}`, scope: `\`src/acme-${n}.ts\`` });
   expect(() =>
     parsePullRequest({ title: "Acme", body: "Body", remaining: [1, 2, 3, 4].map(part) }),
   ).toThrow(
@@ -138,4 +149,13 @@ test("a fourth part is refused and tells the agent to ask a person", () => {
   expect(
     parsePullRequest({ title: "Acme", body: "Body", remaining: [1, 2, 3].map(part) }).remaining,
   ).toHaveLength(3);
+});
+
+test("remaining titles must satisfy the sub-issue title rule and the 120-character limit", () => {
+  const parseTitle = (title: string) =>
+    parsePullRequest({ title: "Acme", body: "Body", remaining: [{ ...part(1), title }] });
+  expect(() => parseTitle("Task for later")).toThrow("Sub-issue 1: title");
+  const title = `Move ${"x".repeat(115)}`;
+  expect(parseTitle(title).remaining?.[0]?.title).toBe(title);
+  expect(() => parseTitle(`${title}x`)).toThrow("remaining part 1 needs a one-line title");
 });
