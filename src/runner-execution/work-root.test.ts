@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pruneAgentDocker, removeSweepRoot } from "./agent-sweep";
+import { pruneAgentDocker, removeSweepRoot, trimAgentCache } from "./agent-sweep";
 import { setJournalSink } from "../journal";
 import {
   createRunnerWorkCleaner,
@@ -366,4 +366,89 @@ test("permission failures reach the unit and Docker is pruned daily across resta
   now += HOUR;
   await open().sweep();
   expect(commands).toEqual([...expected, ...expected]);
+});
+
+function cacheHome(freeShare: number, trim = trimAgentCache) {
+  const { root: home, lines } = fixture();
+  const workRoot = join(home, "work");
+  mkdirSync(workRoot);
+  const old = (path: string, ageHours: number) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, "x".repeat(10_000));
+    utimesSync(path, new Date(NOW - ageHours * HOUR), new Date(NOW - ageHours * HOUR));
+    return path;
+  };
+  const cleaner = createRunnerWorkCleaner({
+    workRoot,
+    holds: () => new Set(),
+    now: () => NOW,
+    freeShare: () => freeShare,
+    agentSweep: {
+      stamp: join(home, "docker-sweep"),
+      remove: async () => undefined,
+      docker: async () => ({ bytes: 0, failures: 0 }),
+      trim: async (cache) => trim(home, cache, NOW),
+    },
+  });
+  return { home, workRoot, lines, old, cleaner };
+}
+
+test("below a quarter free, build cache files unused for a day are trimmed", async () => {
+  const { home, lines, old, cleaner } = cacheHome(0.2);
+  const stale = old(join(home, ".cache/go-build/ab/stale-a"), 48);
+  const fresh = old(join(home, ".cache/go-build/cd/fresh-a"), 1);
+  const lint = old(join(home, ".cache/golangci-lint/ef/stale"), 48);
+  const kept = [".paws-accounts/a/.cache/go-build/x", ".cache/mise/x", ".bun/x"].map((path) =>
+    old(join(home, path), 480),
+  );
+  const bytes = [stale, lint].map((path) => statSync(path).blocks * 512);
+  await cleaner.sweep();
+  expect([stale, lint].map(existsSync)).toEqual([false, false]);
+  expect(existsSync(join(home, ".cache/go-build/ab"))).toBe(false);
+  expect([fresh, ...kept].map(existsSync)).toEqual([true, true, true, true]);
+  expect(lines).toContain(
+    `runner cache trimmed path=${join(home, ".cache/go-build")} files=1 bytes=${bytes[0]} failed=0`,
+  );
+  expect(lines).toContain(
+    `runner cache trimmed path=${join(home, ".cache/golangci-lint")} files=1 bytes=${bytes[1]} failed=0`,
+  );
+});
+
+test("with a quarter or more free, nothing is trimmed", async () => {
+  const { home, lines, old, cleaner } = cacheHome(0.3);
+  const stale = old(join(home, ".cache/go-build/ab/stale-a"), 48);
+  await cleaner.sweep();
+  expect(existsSync(stale)).toBe(true);
+  expect(lines.some((line) => line.includes("runner cache"))).toBe(false);
+});
+
+test("an undeletable cache file is counted and the trim goes on", async () => {
+  if (process.getuid?.() === 0) return;
+  const { home, lines, old, cleaner } = cacheHome(0.2);
+  const locked = old(join(home, ".cache/go-build/00/locked"), 48);
+  const next = old(join(home, ".cache/go-build/01/next"), 48);
+  const bytes = statSync(next).blocks * 512;
+  chmodSync(join(home, ".cache/go-build/00"), 0o500);
+  try {
+    await cleaner.sweep();
+  } finally {
+    chmodSync(join(home, ".cache/go-build/00"), 0o700);
+  }
+  expect([existsSync(locked), existsSync(next)]).toEqual([true, false]);
+  expect(lines.find((line) => line.includes("cache/go-build "))).toContain(
+    `files=1 bytes=${bytes} failed=1`,
+  );
+});
+
+test("a failed trim still sweeps worktrees, and no agent sweep skips the trim", async () => {
+  const { workRoot, lines, cleaner } = cacheHome(0.2, () => {
+    throw new Error("trim failed");
+  });
+  const path = checkout(workRoot, RUN, 25);
+  await cleaner.sweep();
+  expect(existsSync(path)).toBe(false);
+  expect(lines.at(-1)).toContain("runner work root swept removed=1");
+  const bare = createRunnerWorkCleaner({ workRoot, holds: () => new Set(), freeShare: () => 0.2 });
+  await bare.sweep();
+  expect(lines).toContain("runner cache trim skipped reason=no_agent_sweep");
 });

@@ -1,9 +1,9 @@
 import { chmodSync, closeSync, constants, lstatSync, openSync, readdirSync } from "node:fs";
-import { utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { statfsSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { journal, journalCaught } from "../journal";
-import { EXECUTION_FOLDER, RUN_FOLDER, removeSweepRoot } from "./agent-sweep";
+import { AGENT_CACHES, EXECUTION_FOLDER, RUN_FOLDER, removeSweepRoot } from "./agent-sweep";
 import { removeRunnerTreeSteps } from "./accounts";
 
 export const RUNNER_WORK_SWEEP_EVERY_MS = 3_600_000;
@@ -11,6 +11,12 @@ const CHECKOUT_IDLE_MS = 24 * 3_600_000;
 const RUN_STATE_IDLE_MS = 3 * CHECKOUT_IDLE_MS;
 const RUN_STATE_SWEEP_LIMIT = 5_000;
 const PACE_ENTRIES = 1_000;
+const CACHE_TRIM_BELOW_FREE = 0.25;
+
+function rootFreeShare(): number {
+  const disk = statfsSync("/");
+  return Number(disk.bavail) / Number(disk.blocks);
+}
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
 const unreadable = (error: unknown) => ["ENOENT", "EACCES"].includes(errorCode(error));
@@ -123,8 +129,13 @@ export function createRunnerWorkCleaner(options: {
   holds: () => ReadonlySet<string>;
   now?: () => number;
   signal?: AbortSignal;
+  freeShare?: () => number;
   agentSweep?: {
     remove: (name: string, stop: () => boolean) => Promise<number | undefined>;
+    trim?: (
+      cache: string,
+      stop: () => boolean,
+    ) => Promise<{ bytes: number; files: number; failures: number } | undefined>;
     docker: () => Promise<{ bytes: number; failures: number }>;
     stamp: string;
   };
@@ -189,6 +200,21 @@ export function createRunnerWorkCleaner(options: {
     }
   }
 
+  async function trimCaches(): Promise<void> {
+    const stop = () => options.signal?.aborted === true;
+    if (stop() || (options.freeShare ?? rootFreeShare)() >= CACHE_TRIM_BELOW_FREE) return;
+    const trim = options.agentSweep?.trim;
+    if (!trim) return journal("runner cache trim skipped reason=no_agent_sweep");
+    for (const cache of AGENT_CACHES) {
+      const result = await trim(cache, stop);
+      if (!result) return;
+      const path = join(dirname(options.workRoot), ".cache", cache);
+      journal(
+        `runner cache trimmed path=${path} files=${result.files} bytes=${result.bytes} failed=${result.failures}`,
+      );
+    }
+  }
+
   async function drain(): Promise<void> {
     for (const name of queue) {
       queue.delete(name);
@@ -230,6 +256,12 @@ export function createRunnerWorkCleaner(options: {
       }
     } finally {
       if (runs !== undefined) closeSync(runs);
+    }
+    try {
+      await trimCaches();
+    } catch (error) {
+      failures++;
+      journalCaught(error, "runner-execution.workRoot.cache", null);
     }
     let dockerBytes = 0;
     const agent = options.agentSweep;

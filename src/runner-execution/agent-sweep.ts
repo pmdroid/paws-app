@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { RUNNER_AGENT_ENV_ROOT, runnerSystemctl } from "./agent-unit";
 import { AGENT_DOCKER_SOCKET } from "./supervisor";
 
@@ -7,9 +7,56 @@ export const RUNNER_WORK_ROOT = "/var/lib/paws-agent/work";
 export const RUN_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const EXECUTION_FOLDER = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
+export const AGENT_CACHES = ["go-build", "golangci-lint"];
+const CACHE_IDLE_MS = 24 * 3_600_000;
+const CACHE_TRIM_LIMIT = 100_000;
 const requestPath = (name: string) => join(RUNNER_AGENT_ENV_ROOT, `sweep-${name}`);
 const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
 const validName = (name: string) => RUN_FOLDER.test(name) || EXECUTION_FOLDER.test(name);
+const sweepName = (name: string) =>
+  name === "docker" || AGENT_CACHES.includes(name) || validName(name);
+
+export function trimAgentCache(home: string, cache: string, now: number) {
+  const counts = { bytes: 0, files: 0, failures: 0 };
+  const top = fs.lstatSync(join(home, ".cache", cache), { throwIfNoEntry: false });
+  if (!AGENT_CACHES.includes(cache) || !top?.isDirectory()) return counts;
+  let seen = 0;
+  const visit = (dir: string): boolean => {
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      counts.failures++;
+      return false;
+    }
+    let kept = 0;
+    for (const name of names) {
+      if (++seen > CACHE_TRIM_LIMIT) return false;
+      const path = join(dir, name);
+      const info = fs.lstatSync(path, { throwIfNoEntry: false });
+      if (!info) continue;
+      const old = info.isFile() && info.mtimeMs < now - CACHE_IDLE_MS;
+      if (!old && !(info.isDirectory() && info.dev === top.dev && visit(path))) {
+        kept++;
+        continue;
+      }
+      try {
+        if (old) fs.unlinkSync(path);
+        else fs.rmdirSync(path);
+      } catch {
+        counts.failures++;
+        kept++;
+        continue;
+      }
+      if (!old) continue;
+      counts.files++;
+      counts.bytes += info.nlink > 1 ? 0 : info.blocks * 512;
+    }
+    return kept === 0;
+  };
+  visit(join(home, ".cache", cache));
+  return counts;
+}
 export function* removeSweepRoot(
   root: string,
   name: string,
@@ -50,7 +97,7 @@ export function* removeSweepRoot(
 }
 
 export async function startAgentSweep(name: string) {
-  if (name !== "docker" && !validName(name)) throw new Error("Invalid sweep work root name");
+  if (!sweepName(name)) throw new Error("Invalid sweep work root name");
   const request = requestPath(name);
   fs.writeFileSync(request, "", { mode: 0o660 });
   try {
@@ -59,9 +106,9 @@ export async function startAgentSweep(name: string) {
       305_000,
     );
     if (code !== 0) throw new Error(output.trim().slice(0, 300) || "Agent sweep unit failed");
-    const result = /^(\d+) ([0-2])\n$/.exec(fs.readFileSync(request, "utf8"));
+    const result = /^(\d+) (\d+)(?: (\d+))?\n$/.exec(fs.readFileSync(request, "utf8"));
     if (!result) throw new Error("Invalid agent sweep result");
-    return { bytes: Number(result[1]), failures: Number(result[2]) };
+    return { bytes: Number(result[1]), failures: Number(result[2]), files: Number(result[3] ?? 0) };
   } finally {
     fs.unlinkSync(request);
   }
@@ -88,13 +135,16 @@ export function pruneAgentDocker(
 }
 
 export function runAgentSweep(name: string) {
-  if (name !== "docker" && !validName(name)) throw new Error("Invalid sweep work root name");
+  if (!sweepName(name)) throw new Error("Invalid sweep work root name");
   const fd = fs.openSync(requestPath(name), fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error("Invalid agent sweep request");
     let bytes = 0;
     let failures = 0;
-    if (name === "docker") {
+    let files = 0;
+    if (AGENT_CACHES.includes(name)) {
+      ({ bytes, failures, files } = trimAgentCache(dirname(RUNNER_WORK_ROOT), name, Date.now()));
+    } else if (name === "docker") {
       ({ bytes, failures } = pruneAgentDocker((argv) => {
         const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "inherit", timeout: 140_000 });
         return { status: result.exitCode, stdout: result.stdout.toString() };
@@ -102,7 +152,7 @@ export function runAgentSweep(name: string) {
     } else {
       for (const size of removeSweepRoot(RUNNER_WORK_ROOT, name, 0o770)) bytes += size;
     }
-    fs.writeFileSync(fd, `${bytes} ${failures}\n`);
+    fs.writeFileSync(fd, `${bytes} ${failures} ${files}\n`);
   } finally {
     fs.closeSync(fd);
   }

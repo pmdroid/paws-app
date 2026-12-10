@@ -192,6 +192,16 @@ export async function runPairedDaemon(
         ...healthNow.holds(),
         ...retroNow.status().active.map((entry) => entry.executionId),
       ]);
+    const queueSweep = (name: string, held: () => boolean) =>
+      new Promise<Awaited<ReturnType<typeof startAgentSweep>> | undefined>((resolve, reject) => {
+        sweeps.push(async (closing) => {
+          try {
+            resolve(closing || held() ? undefined : await startAgentSweep(name));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
     cleaner = createRunnerWorkCleaner({
       workRoot: RUNNER_WORK_ROOT,
       signal,
@@ -199,16 +209,8 @@ export async function runPairedDaemon(
       ...(ids.agentUser === "paws-agent"
         ? {
             agentSweep: {
-              remove: (name, held) =>
-                new Promise((resolve, reject) => {
-                  sweeps.push(async (closing) => {
-                    try {
-                      resolve(closing || held() ? undefined : (await startAgentSweep(name)).bytes);
-                    } catch (error) {
-                      reject(error);
-                    }
-                  });
-                }),
+              remove: async (name, held) => (await queueSweep(name, held))?.bytes,
+              trim: queueSweep,
               docker: () => startAgentSweep("docker"),
               stamp: join(root, "docker-sweep"),
             },
