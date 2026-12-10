@@ -5,7 +5,7 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
-type IssueVmSettings = Limits & { exeDevImage?: boolean };
+type IssueVmSettings = Limits & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Grant = { id: string; memberUserId: string; limit: number; endsAt: number };
 type Member = {
   userId: string;
@@ -166,6 +166,13 @@ export function createIssueVmSettings() {
           `<div class="opts"><div data-design-primitive><label class="ds-choice"><input id="issue-vm-runner-image" type="checkbox" role="switch" aria-describedby="issue-vm-runner-image-hint"${limits.exeDevImage ? " checked" : ""}${off()}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">Start <a href="http://exe.dev">exe.dev</a> VMs from the Paws runner image</span></label></div><p class="sub" id="issue-vm-runner-image-hint">Faster starts: the runner, Docker and Tailscale come preinstalled. When no image exists for the runner version, Paws installs as before.</p></div>${note("runner-image")}`,
         )
       : "";
+  const standaloneSection = () =>
+    limits && vm && !vm.offProviders?.includes("exe-dev")
+      ? section(
+          "Standalone VMs",
+          `<div class="opts"><div data-design-primitive><label class="ds-choice"><input id="issue-vm-standalone" type="checkbox" role="switch" aria-describedby="issue-vm-standalone-hint"${limits.exeDevStandalone ? " checked" : ""}${off()}><span class="ds-choice-mark ds-choice-toggle" aria-hidden="true"></span><span class="min-w-0">Standalone VMs</span></label></div><p class="sub" id="issue-vm-standalone-hint">Give each issue VM its own reserved capacity on <a href="http://exe.dev">exe.dev</a> instead of sharing your team's pool. Needs a plan with standalone VMs.</p></div>${note("standalone")}`,
+        )
+      : "";
   const spendSection = () => {
     if (!spend) return admin() ? section("Cost", note("spend")) : "";
     const { spentUsd, monthlyLimitUsd: limit, catalog } = spend;
@@ -301,7 +308,7 @@ export function createIssueVmSettings() {
     renderMarkup(
       root,
       admin()
-        ? `${deletesSection()}${limitsSection()}${runnerImageSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
+        ? `${deletesSection()}${limitsSection()}${runnerImageSection()}${standaloneSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
         : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
     );
   };
@@ -491,6 +498,14 @@ export function createIssueVmSettings() {
       const exeDevImage = (target as unknown as HTMLInputElement).checked;
       const body = { ...limits, exeDevImage };
       void run("runner-image", "Runner image setting saved.", async () => {
+        limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
+      });
+      return;
+    }
+    if (target.id === "issue-vm-standalone" && limits) {
+      const exeDevStandalone = (target as unknown as HTMLInputElement).checked;
+      const body = { ...limits, exeDevStandalone };
+      void run("standalone", "Standalone VMs setting saved.", async () => {
         limits = await request<IssueVmSettings>(engine!, "/api/settings/issue-vm", "PUT", body);
       });
       return;
