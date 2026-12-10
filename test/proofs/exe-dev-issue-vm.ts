@@ -43,7 +43,7 @@ export default {
     "src/provisioning/bootstrap.ts",
   ],
   summary:
-    "An exe.dev issue VM sleeps after merge, wakes for another issue, expires when idle, and falls back when a release image is unavailable.",
+    "An exe.dev issue VM sleeps after merge, wakes for another issue, expires when idle, and keeps standalone placement when a release image is unavailable.",
   clock,
   agent: () => [],
   async run(proof) {
@@ -209,7 +209,10 @@ export default {
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(boatTokenPath(home), "fake-boat-token");
-    await seedSettings(db, "[issue_vm]\nper_member = 5\nexe_dev_image = true\n");
+    await seedSettings(
+      db,
+      "[issue_vm]\nper_member = 5\nexe_dev_image = true\nexe_dev_standalone = true\n",
+    );
     await queue("third");
     await place(40, []);
     const third = await vm("third");
@@ -226,10 +229,11 @@ export default {
       call.operation === "createVm" && call.vm === thirdName ? [call.command] : [],
     );
     proof.expect(
-      "an unavailable runner image triggers one plain create and records the fallback and startup",
+      "an unavailable runner image triggers one image-free create and both attempts use standalone placement",
       attempts.length === 2 &&
         attempts[0]?.includes(`--image=ghcr.io/pmdroid/paws-runner-vm:${runnerVersion}`) === true &&
         attempts[1]?.includes("--image=") === false &&
+        attempts.every((attempt) => attempt?.endsWith(" --standalone")) &&
         journalLines.some((line) =>
           line.includes(
             `issue_vm_image_fallback vm=${thirdName} version=${runnerVersion} reason=missing`,
