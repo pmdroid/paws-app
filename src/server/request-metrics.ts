@@ -46,6 +46,7 @@ const ROUTES = `
 /api/runners/agent-accounts/:id /api/runners/agent-accounts/:id/sign-in
 /api/runners/agent-accounts/:id/device /api/runners/agent-accounts/:id/credential
 /api/runners/agent-accounts/:id/token /api/runners/agent-accounts/:id/api-key
+/api/runners/agent-accounts/:id/google-sign-in /api/runners/agent-accounts/:id/google-terms
 /api/runner-enrollments /api/auth/session /api/auth/logout /api/workspaces /api/workspaces/select
 /api/workspaces/members /api/workspaces/repositories /api/workspaces/audit
 /api/workspaces/decisions /api/workspaces/github-attribution /api/workspaces/github-integration

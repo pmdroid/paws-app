@@ -5,6 +5,7 @@ import {
   legacyAgentCredentialsSteps,
   putAgentCredentialSecretSteps,
   resumeAccountCredentialSteps,
+  setAgentAccountSignInMethodSteps,
   writeAgentCredentialCiphertextSteps,
   type AgentCredentialCiphertext,
   type AgentCredentialWrite,
@@ -16,6 +17,7 @@ import { journal, journalCaught } from "../journal";
 import { openSecret, sealSecret } from "./files";
 
 export const API_KEY_FILE = ".paws/api-key.json";
+export const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
 
 export function agentCredentialAuth(files: { path: string }[]) {
   return files.some((file) => file.path === API_KEY_FILE) ? "api_key" : "subscription";
@@ -61,6 +63,12 @@ export function* writeAgentCredentialSteps(
     ...write,
     ciphertext: sealSecret(secretsDir, agentCredentialSecretName(input.accountId), blob),
   });
+  if (result === "written")
+    yield* setAgentAccountSignInMethodSteps(
+      q,
+      input.accountId,
+      blob.includes(GOOGLE_AI_PLAN_FILE) ? "google-ai-plan" : null,
+    );
   if (result === "written" && replaced)
     yield* resumeAccountCredentialSteps(q, input.accountId, input.now);
   return result;
