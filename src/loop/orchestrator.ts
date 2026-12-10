@@ -7055,7 +7055,7 @@ export class Orchestrator {
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
       ...(carried.length > 0 ? { carried } : {}),
       ...(since ? { since } : {}),
-      ...(commands ? { commandRunner: commands } : {}),
+      ...(commands ? { commandRunner: commands, policyAtBase: true } : {}),
       signal: deps.signal,
       pullRequest: () => this.savedDraft(item.id),
       reviewer: {
