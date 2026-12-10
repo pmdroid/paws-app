@@ -205,11 +205,7 @@ export {
   type RunnerInstalledAgent,
 } from "./agents";
 
-export {
-  GOOGLE_AI_PLAN_RUNNER_VERSION,
-  MINIMUM_RUNNER_VERSION,
-  type RunnerVersion,
-} from "./versions";
+export { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
 export {
   CONTROL_PLANE_PROTOCOL_LEVEL,
   takeRejectedFields,

@@ -5,6 +5,4 @@
  */
 export type RunnerVersion = readonly [major: number, minor: number, patch: number];
 
-export const MINIMUM_RUNNER_VERSION: RunnerVersion = [0, 1, 133];
-
-export const GOOGLE_AI_PLAN_RUNNER_VERSION: RunnerVersion = [0, 1, 134];
+export const MINIMUM_RUNNER_VERSION: RunnerVersion = [0, 1, 134];
