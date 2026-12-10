@@ -80,6 +80,8 @@ test("the polkit rule lets paws-runner start, stop and reset agent units and not
     id = "org.freedesktop.systemd1.manage-units",
   ) => rules[0]!({ id, lookup: (name) => ({ verb, unit })[name] }, { user });
   expect(decide("paws-runner", "start", "paws-agent-sweep@docker.service")).toBe("yes");
+  expect(decide("paws-runner", "start", "paws-agent-sweep@go-build.service")).toBe("yes");
+  expect(decide("paws-runner", "start", "paws-agent-sweep@mise.service")).toBeUndefined();
   expect(decide("paws-runner", "start", "paws-agent-sweep@..service")).toBeUndefined();
   const execution = "paws-agent@01K00000000000000000000000.service";
   expect(decide("paws-runner", "start", execution)).toBe("yes");

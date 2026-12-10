@@ -2,7 +2,7 @@ polkit.addRule(function (action, subject) {
   if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "paws-runner") return;
   var unit = action.lookup("unit");
   var verb = action.lookup("verb");
-  if (verb === "start" && /^paws-agent-sweep@(docker|[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.service$/.test(unit || ""))
+  if (verb === "start" && /^paws-agent-sweep@(docker|go-build|golangci-lint|[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.service$/.test(unit || ""))
     return polkit.Result.YES;
   if ((verb === "start" || verb === "stop" || verb === "reset-failed") && /^paws-agent@[0-7][0-9A-HJKMNP-TV-Z]{25}\.service$/.test(unit || ""))
     return polkit.Result.YES;
