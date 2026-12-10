@@ -38,6 +38,17 @@ export function attributionRejectionLines(
 }
 
 export const FOREIGN_COMMITS_REASON = "foreign_commits";
+export const KEEP_FOREIGN_COMMITS = "Keep their commits";
+export const RESET_FOREIGN_COMMITS = "Reset to Paws's head";
+export const FOREIGN_COMMITS_OPTIONS = [KEEP_FOREIGN_COMMITS, RESET_FOREIGN_COMMITS];
+
+/** Commits a person chose to keep, listed in the questions they answered with Keep. */
+export function keptForeignCommits(bodies: readonly string[]): (sha: string) => boolean {
+  const kept = bodies.flatMap((body) =>
+    identityRejectedCommits(IDENTITY_REJECTION + body, undefined),
+  );
+  return (sha) => kept.some((prefix) => sha.startsWith(prefix));
+}
 
 export function foreignCommitsQuestion(branch: string, errorMessage: string): string {
   const commits = [...errorMessage.matchAll(REJECTED_COMMIT)].map(([commit]) => `- \`${commit}\``);

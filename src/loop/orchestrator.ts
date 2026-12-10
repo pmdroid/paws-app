@@ -22,6 +22,7 @@ import {
   saveCandidateRiskSteps,
   workspaceForOrganizationSteps,
   itemWorkspaceGitHubMembers,
+  answeredItemQuestionBodiesSteps,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -135,8 +136,11 @@ import {
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
 import {
+  FOREIGN_COMMITS_OPTIONS,
   FOREIGN_COMMITS_REASON,
+  KEEP_FOREIGN_COMMITS,
   foreignCommitsQuestion,
+  keptForeignCommits,
   attributionRejectionLines,
   attributionReturnHandoff,
   identityRejectedCommits,
@@ -6609,11 +6613,28 @@ export class Orchestrator {
     const adopted = checkpoint?.adoptedPatchIds ?? [];
     const signal = await this.signalForItem(item.id);
     const members = await itemWorkspaceGitHubMembers(this.store, item.id);
-    let pull: ReturnType<Orchestrator["branchRead"]> | undefined;
+    const kept = keptForeignCommits(
+      await this.store.run((q) =>
+        answeredItemQuestionBodiesSteps(q, item.id, FOREIGN_COMMITS_REASON, KEEP_FOREIGN_COMMITS),
+      ),
+    );
+    let pull: Awaited<ReturnType<Orchestrator["branchRead"]>> | undefined;
+    // A GitHub read that fails leaves the commit to the ordinary check, which may ask about it.
     const memberCommit = async (sha: string) => {
+      if (kept(sha)) return true;
       if (members.length === 0) return false;
-      const branch = await (pull ??= this.branchRead(item, signal ?? AbortSignal.timeout(30_000)));
-      return branch !== null && (await remoteMemberCommit({ ...branch.read, sha }, members));
+      try {
+        pull ??= await this.branchRead(item, signal ?? AbortSignal.timeout(30_000));
+        return pull !== null && (await remoteMemberCommit({ ...pull.read, sha }, members));
+      } catch (caught) {
+        journalCaught(
+          caught,
+          "orchestrator.checkAttribution.memberCommit",
+          item.id,
+          "not a member's",
+        );
+        return false;
+      }
     };
     const main =
       (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
@@ -6650,16 +6671,21 @@ export class Orchestrator {
 
   /**
    * Ask once about commits someone other than Paws pushed to the pull request branch. A rejected
-   * commit that isn't on the remote branch is the agent's own, so its rejection stands.
+   * commit that isn't on the remote branch, or is in a head Paws published, is the agent's own, so
+   * its rejection stands; so does one found after the item left verification.
    */
   private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
     const message = error instanceof Error ? error.message : "";
     const rejected = identityRejectedCommits(message, undefined);
     if (rejected.length === 0) throw error;
     const branch = await this.branchRead(item, AbortSignal.timeout(30_000)).catch(() => null);
-    const onBranch = async (sha: string) =>
-      branch !== null && (await branchContains({ ...branch.read, sha })).contains;
-    for (const sha of rejected) if (!(await onBranch(sha).catch(() => false))) throw error;
+    const published = await this.store.run((q) => getPublishedHeadSteps(q, item.id));
+    // Someone else's commit is on the remote branch but not in a head Paws published itself.
+    const foreign = async (sha: string) =>
+      branch !== null &&
+      (await branchContains({ ...branch.read, sha })).contains &&
+      !(published && (await branchContains({ ...branch.read, branch: published, sha })).contains);
+    for (const sha of rejected) if (!(await foreign(sha).catch(() => false))) throw error;
     const now = this.now();
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -6681,17 +6707,18 @@ export class Orchestrator {
         },
         "ci-help",
         foreignCommitsQuestion(current.branchName || worktreeBranch(current), message),
-        { now, reason: FOREIGN_COMMITS_REASON },
+        { now, reason: FOREIGN_COMMITS_REASON, options: FOREIGN_COMMITS_OPTIONS },
       );
       return true;
     });
+    if (asked === null) throw error;
     if (asked === false)
       await this.fail(
         item,
         "error",
         `Someone else committed to this branch and Paws has no Linear session to ask about it.\n\n${message}`,
       );
-    else if (asked) await this.flush();
+    else await this.flush();
     return null;
   }
 
