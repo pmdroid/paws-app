@@ -153,10 +153,10 @@ export function createCloudIssueVmDrivers(
         ...vms("exe-dev"),
         exeDev: options.exeDev,
         loadBootstrap: () => options.bootstrap("exe-dev"),
-        useImage: () =>
+        loadSettings: () =>
           store.run(function* (q) {
             const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
-            return issueVmSettings(configFromSections(sections).issueVm).exeDevImage;
+            return issueVmSettings(configFromSections(sections).issueVm);
           }),
       }),
       shared("exe-dev", (name) => options.exeDev.getVm(name)),

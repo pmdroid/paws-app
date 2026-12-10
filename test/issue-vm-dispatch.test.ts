@@ -28,6 +28,7 @@ import {
 } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import {
+  createExeDev,
   createFakeBoat,
   createFakeBootstrap,
   createFakeExeDev,
@@ -238,7 +239,11 @@ test.each(["off", "enabled", "fallback", "install failure"] as const)(
   async (scenario) => {
     const db = await world();
     await member(db);
-    if (scenario !== "off") await seedSettings(db, "[issue_vm]\nexe_dev_image = true\n");
+    const standalone = scenario === "fallback";
+    await seedSettings(
+      db,
+      `[issue_vm]\nexe_dev_image = ${scenario !== "off"}\nexe_dev_standalone = ${standalone}\n`,
+    );
     const release = "3.4.5";
     const bootstrap = createFakeBootstrap({ runnerVersion: release });
     const options = cloud(bootstrap);
@@ -257,9 +262,10 @@ test.each(["off", "enabled", "fallback", "install failure"] as const)(
       call.operation === "createVm" ? [call.command] : [],
     );
     const useImage = scenario !== "off";
+    const flags = `--memory=8GB${standalone ? " --standalone" : ""}`;
     expect(create).toEqual([
-      `${expected}${useImage ? ` --image=ghcr.io/pmdroid/paws-runner-vm:${release}` : ""} --memory=8GB`,
-      ...(scenario === "fallback" ? [`${expected} --memory=8GB`] : []),
+      `${expected}${useImage ? ` --image=ghcr.io/pmdroid/paws-runner-vm:${release}` : ""} ${flags}`,
+      ...(scenario === "fallback" ? [`${expected} ${flags}`] : []),
     ]);
     expect(lines.filter((line) => line.includes("issue_vm_image_fallback"))).toEqual(
       scenario === "fallback"
@@ -292,6 +298,35 @@ test.each(["off", "enabled", "fallback", "install failure"] as const)(
     ]);
   },
 );
+
+test("a standalone refusal fails issue VM creation without trying pool placement", async () => {
+  const db = await world();
+  await member(db);
+  await seedSettings(db, "[issue_vm]\nexe_dev_image = true\nexe_dev_standalone = true\n");
+  const bootstrap = createFakeBootstrap({ runnerVersion: "3.4.5" });
+  const attempts: string[] = [];
+  const exeDev = createExeDev({
+    readToken: () => "fake-token",
+    fetch: async (_url, init) => {
+      attempts.push(String(init.body));
+      return Response.json({ error: "standalone VMs require team approval" }, { status: 422 });
+    },
+  });
+  const drivers = {
+    "exe-dev": createIssueVmDrivers(db, undefined, { ...cloud(bootstrap), exeDev })["exe-dev"]!,
+  };
+  await tick(db, drivers);
+  await createIssueVmSweep(db, { drivers })();
+  const [vm] = await vms(db);
+  expect(vm?.state).toBe("failed");
+  expect(vm?.failure).toContain(
+    "standalone VMs require team approval. Turn off standalone issue VMs in Settings, or ask exe.dev to enable them for your team.",
+  );
+  const creates = attempts.filter((command) => command.startsWith("new "));
+  expect(creates).toHaveLength(2);
+  expect(creates.every((command) => command.endsWith(" --standalone"))).toBe(true);
+  expect(bootstrap.calls).toEqual([]);
+});
 
 test("exe.dev reports its 1000 GB disk limit for an oversized VM", async () => {
   const db = await world();

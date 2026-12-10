@@ -5,6 +5,7 @@ export type IssueVmSettings = {
   workspaceMax: number;
   deleteAfterHours: number;
   exeDevImage: boolean;
+  exeDevStandalone: boolean;
 };
 
 export type StoredIssueVmSettings = Partial<IssueVmSettings>;
@@ -14,6 +15,7 @@ const ISSUE_VM_KEYS = {
   workspace_max: { field: "workspaceMax", min: 0, max: 500, fallback: 10 },
   delete_after_hours: { field: "deleteAfterHours", min: 1, max: 1440, fallback: 1 },
   exe_dev_image: { field: "exeDevImage", fallback: false },
+  exe_dev_standalone: { field: "exeDevStandalone", fallback: false },
 } as const;
 
 type IssueVmKey = keyof typeof ISSUE_VM_KEYS;
@@ -70,9 +72,9 @@ export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
     throw new Error(`issue_vm has an unknown field: ${unknown} (use ${fields.join(", ")})`);
   const settings: StoredIssueVmSettings = {};
   for (const key of KEYS) {
-    const { field } = ISSUE_VM_KEYS[key];
-    const raw = (value as Record<string, unknown>)[field];
-    if (raw !== undefined && (raw !== null || field === "exeDevImage"))
+    const spec = ISSUE_VM_KEYS[key];
+    const raw = (value as Record<string, unknown>)[spec.field];
+    if (raw !== undefined && (raw !== null || !("min" in spec)))
       assignIssueVmValue(settings, key, raw);
   }
   return settings;
@@ -87,14 +89,13 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
   );
   return saveSettingsSections(path, (stored) => {
     const previous = stored["issue_vm"];
-    if (
-      settings.exeDevImage === undefined &&
-      previous !== null &&
-      typeof previous === "object" &&
-      "exe_dev_image" in previous &&
-      typeof previous.exe_dev_image === "boolean"
-    )
-      section.exe_dev_image = previous.exe_dev_image;
+    if (previous !== null && typeof previous === "object" && !Array.isArray(previous)) {
+      for (const key of ["exe_dev_image", "exe_dev_standalone"] as const) {
+        const value = (previous as Record<string, unknown>)[key];
+        if (settings[ISSUE_VM_KEYS[key].field] === undefined && typeof value === "boolean")
+          section[key] = value;
+      }
+    }
     return { issue_vm: Object.keys(section).length ? section : undefined };
   });
 }
