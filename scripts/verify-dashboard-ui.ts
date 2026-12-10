@@ -1696,7 +1696,7 @@ async function verifyDashboard() {
     );
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
+    await expect(admin.locator('[data-note="limits"]')).toContainText("from 1 to 500");
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
@@ -1750,6 +1750,12 @@ async function verifyDashboard() {
       await route.fulfill({ json: { ...splits, approvedSplits: 1 } });
     };
     await admin.route("**/api/settings/splits", splitRoute);
+    let planning = { enabled: false };
+    const planningRoute = async (route: Route) => {
+      if (route.request().method() === "PUT") planning = route.request().postDataJSON();
+      await route.fulfill({ json: planning });
+    };
+    await admin.route("**/api/settings/planning", planningRoute);
     await visit(admin, width, "splits", "/dashboard/workspace/splits", "Issue splits");
     await expect(admin.locator("#split-progress")).toHaveText(
       "1 approved split so far; splits are automatic after 2.",
@@ -1767,12 +1773,6 @@ async function verifyDashboard() {
     expect(splits).toEqual({ enabled: false, maxSubIssues: 4, approvalsBeforeAuto: 5 });
     await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
     await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
-    let planning = { enabled: false };
-    const planningRoute = async (route: Route) => {
-      if (route.request().method() === "PUT") planning = route.request().postDataJSON();
-      await route.fulfill({ json: planning });
-    };
-    await admin.route("**/api/settings/planning", planningRoute);
     await visit(admin, width, "planning", "/dashboard/workspace/splits", "Issue splits");
     const planningSwitch = admin.getByRole("switch", { name: "Planning sessions (experimental)" });
     await expect(planningSwitch).not.toBeChecked();
