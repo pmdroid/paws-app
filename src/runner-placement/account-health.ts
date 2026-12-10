@@ -184,3 +184,10 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   "provider-restricted": "agent provider restricted",
   "unsupported-model": "model unavailable to the agent account",
 };
+
+export function quotaOnlyRefusal(codes: readonly string[]): boolean {
+  return (
+    codes.includes("quota_cooldown") &&
+    codes.every((code) => code === "quota_cooldown" || code === "pinned_elsewhere")
+  );
+}
