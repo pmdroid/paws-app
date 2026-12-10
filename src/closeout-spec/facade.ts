@@ -133,6 +133,7 @@ export type DecisionInput = {
   published?: readonly PublishedEvidence[];
   /** Visual reviews of those files, for `approval: human` requirements. */
   approvals?: readonly EvidenceApproval[];
+  policyCommit?: string;
 };
 
 export type RunRequest = {
@@ -161,6 +162,7 @@ export type RunRequest = {
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
+  policyCommit?: string;
 };
 
 export type ReviewIntake = Reviewer;
@@ -180,6 +182,7 @@ export type AddReviewInput = {
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
+  policyCommit?: string;
 };
 
 export type AddReviewResult = { ok: true; record: ReviewRecord } | { ok: false; message: string };
@@ -543,6 +546,7 @@ export async function policySummary(repo: string, pinned?: string): Promise<Poli
 export async function reviewRequirements(
   repo: string,
   reader: GitReader = gitReader,
+  policyCommit?: string,
 ): Promise<
   | {
       ok: true;
@@ -558,7 +562,7 @@ export async function reviewRequirements(
     }
   | { ok: false; message: string }
 > {
-  const loaded = await loadOrigin(repo, [], reader);
+  const loaded = await loadOrigin(repo, [], reader, policyCommit);
   if (!loaded.ok) return { ok: false, message: loaded.message };
   return {
     ok: true,
@@ -741,7 +745,12 @@ export async function fixesLeft(
   input: DecisionInput,
   failed: readonly string[],
 ): Promise<number | null> {
-  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
+  const loaded = await loadOrigin(
+    input.repo,
+    input.checkoutExclusions,
+    gitReader,
+    input.policyCommit,
+  );
   if (!loaded.ok || loaded.policy.source === "none") return null;
   const policy = loaded.policy;
   const items = [
@@ -945,7 +954,12 @@ async function lastPolicyChange(repo: string, main: string): Promise<string | nu
 
 /** Judge the evidence already stored for this candidate. Does not run commands. */
 export async function decision(input: DecisionInput): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
+  const loaded = await loadOrigin(
+    input.repo,
+    input.checkoutExclusions,
+    gitReader,
+    input.policyCommit,
+  );
   const candidate = input.candidate ?? blankCandidate();
   if (!loaded.ok) {
     return evaluate(
@@ -963,7 +977,12 @@ export async function decision(input: DecisionInput): Promise<DecisionDocument> 
  * Review requirements stay missing until {@link addReview}.
  */
 export async function run(input: RunRequest): Promise<DecisionDocument> {
-  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
+  const loaded = await loadOrigin(
+    input.repo,
+    input.checkoutExclusions,
+    gitReader,
+    input.policyCommit,
+  );
   if (loaded.ok && input.since) loaded.policy = withSince(loaded.policy, input.since);
   const candidate = withTask(input.candidate, input.task);
   if (!loaded.ok) {
@@ -1063,7 +1082,12 @@ export async function preExistingFindings<T extends Finding>(
 
 /** Run the reviewer and store the next review record. Does not decide acceptance. */
 export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
-  const loaded = await loadOrigin(input.repo, input.checkoutExclusions);
+  const loaded = await loadOrigin(
+    input.repo,
+    input.checkoutExclusions,
+    gitReader,
+    input.policyCommit,
+  );
   if (!loaded.ok) return { ok: false, message: loaded.message };
   if (loaded.policy.source === "none" || loaded.policy.digest === null) {
     return { ok: false, message: "no closeout policy" };
@@ -1579,10 +1603,18 @@ async function loadOrigin(
   repo: string,
   checkoutExclusions: readonly string[] = [],
   reader = gitReader,
+  commit?: string,
 ): ReturnType<typeof loadPolicy> {
   const loaded = await loadPolicy({
     repo,
-    git: reader,
+    git:
+      commit === undefined
+        ? reader
+        : {
+            ...reader,
+            fetchOriginMain: async () => ({ ok: true, commit }),
+            lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
+          },
   });
   if (!loaded.ok && loaded.kind === "unavailable")
     throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs);

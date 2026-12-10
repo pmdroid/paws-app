@@ -86,6 +86,7 @@ export type EvaluateInput = {
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
+  policyAtBase?: boolean;
 };
 
 export type Evaluation = {
@@ -134,6 +135,7 @@ export type GateInput = {
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
+  policyAtBase?: boolean;
 };
 
 /**
@@ -255,6 +257,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
       base: input.base,
+      ...policyAt(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -324,6 +327,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
       base: input.base,
+      ...policyAt(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -441,6 +445,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
       base: input.base,
+      ...policyAt(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -480,7 +485,11 @@ async function loadReviewFindings(
     records = await reviewRecordsSince(evidenceDir, []);
   } catch (error) {
     journalCaught(error, "run.reviewOutputUnreadable", input.taskId);
-    const required = await reviewRequirements(decisionRepo(input));
+    const required = await reviewRequirements(
+      decisionRepo(input),
+      undefined,
+      policyAt(input).policyCommit,
+    );
     const setAside = required.ok
       ? await setAsideUnreadableReviews(
           evidenceDir,
@@ -753,7 +762,11 @@ async function startParallelReviews(
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(decisionRepo(input));
+  const required = await reviewRequirements(
+    decisionRepo(input),
+    undefined,
+    policyAt(input).policyCommit,
+  );
   if (!required.ok) return undefined;
   const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
   if (parallel.size === 0) return undefined;
@@ -764,6 +777,7 @@ async function startParallelReviews(
         checkoutExclusions: input.checkoutExclusions,
         repo: decisionRepo(input),
         base: input.base,
+        ...policyAt(input),
         head: input.head,
         gate: CLOSEOUT_GATE,
         task: input.taskId,
@@ -869,6 +883,7 @@ async function addReviewEvidence(
         checkoutExclusions: input.checkoutExclusions,
         repo: input.worktree,
         base: input.base,
+        ...policyAt(input),
         head: input.head,
         gate: CLOSEOUT_GATE,
         task: input.taskId,
@@ -945,6 +960,7 @@ async function addReviewEvidence(
           checkoutExclusions: input.checkoutExclusions,
           repo: decisionRepo(input),
           base: input.base,
+          ...policyAt(input),
           head: input.head,
           gate: CLOSEOUT_GATE,
           task: input.taskId,
@@ -1045,7 +1061,11 @@ async function publishReviews(
   metrics: ReviewMetrics,
 ): Promise<void> {
   const identity = progressIdentity(input.taskId, decision);
-  const required = await reviewRequirements(decisionRepo(input));
+  const required = await reviewRequirements(
+    decisionRepo(input),
+    undefined,
+    policyAt(input).policyCommit,
+  );
   const failOn = new Map(required.ok ? required.items.map((item) => [item.id, item.failOn]) : []);
   for (const item of decision.items) {
     if (item.kind !== "review") continue;
@@ -1290,6 +1310,7 @@ async function fixesLeft(
         checkoutExclusions: input.checkoutExclusions,
         repo: decisionRepo(input),
         base: input.base,
+        ...policyAt(input),
         head,
         gate: CLOSEOUT_GATE,
         task: input.taskId,
@@ -1325,6 +1346,10 @@ function assertTaskId(taskId: string): string | null {
 }
 
 type DecisionSource = { worktree: string; mirror?: CloseoutMirror };
+
+function policyAt(input: Pick<EvaluateInput, "base" | "policyAtBase">): { policyCommit?: string } {
+  return input.policyAtBase ? { policyCommit: input.base } : {};
+}
 
 function decisionRepo(input: DecisionSource): string {
   return input.mirror?.path ?? input.worktree;
