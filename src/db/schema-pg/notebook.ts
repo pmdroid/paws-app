@@ -1,5 +1,14 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+} from "drizzle-orm/pg-core";
 
 export const notebook = pgTable(
   "notebook",
@@ -50,5 +59,25 @@ export const notebookChange = pgTable(
   (table) => [
     check("notebook_change_action", sql`action IN ('add', 'patch', 'remove')`),
     index("notebook_change_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
+  ],
+);
+
+export const notebookUse = pgTable(
+  "notebook_use",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    itemId: text("item_id").notNull(),
+    scopeKind: text("scope_kind").notNull(),
+    scopeId: text("scope_id").notNull(),
+    kind: text().notNull(),
+    entryIds: jsonb("entry_ids").$type<string[]>().notNull(),
+    chars: integer().notNull(),
+    at: bigint({ mode: "number" }).notNull(),
+  },
+  (table) => [
+    check("notebook_use_kind", sql`kind IN ('brief', 'read')`),
+    index("notebook_use_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.at),
+    index("notebook_use_item").on(table.itemId),
   ],
 );
