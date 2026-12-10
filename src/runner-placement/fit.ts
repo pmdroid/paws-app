@@ -7,6 +7,7 @@ import {
 } from "./placement";
 import {
   accountSlotsInUseSteps,
+  agentAccountSignInMethodSteps,
   agentCredentialCiphertextSteps,
   bindingAccountHealthSteps,
   getAgentAccountSteps,
@@ -14,10 +15,12 @@ import {
   pendingRunnerAgentUpdatesSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
+  itemAllowsGoogleAiPlanSteps,
   latestModelCatalogRowSteps,
   listAgentBindingsSteps,
   modelUnofferedReason,
   runnerAccountUnsupportedSteps,
+  runnerHostVersionSteps,
   runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
   slotWaitRunnersSteps,
@@ -34,7 +37,10 @@ import {
 import {
   CENTRAL_CREDENTIAL_AGENTS,
   catalogModelId,
+  GOOGLE_AI_PLAN_RUNNER_VERSION,
+  googleAiPlanModel,
   RunnerHealthResultSchema,
+  runnerReleaseAtLeast,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import {
@@ -54,7 +60,13 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index
 
 export type AccountRefusal = {
   reason: string;
-  code?: BindingUnavailableReason | "account-home" | "model" | "not_signed_in" | "upgrading";
+  code?:
+    | BindingUnavailableReason
+    | "account-home"
+    | "model"
+    | "not_signed_in"
+    | "upgrading"
+    | "repository";
   until?: number;
   account?: string;
   resetsAt?: number | null;
@@ -81,6 +93,8 @@ type SignInInput = {
   model: string | null | undefined;
   purpose: PlacementPurpose;
   at: number;
+  itemId?: string;
+  admitting?: boolean;
   exceptCommandId?: string;
   excludeBindingIds?: readonly string[];
   bindingId?: string;
@@ -140,11 +154,46 @@ export function* modelRefusalSteps(
     );
   if (updating || (version && catalog && catalog.agentVersion !== version))
     return { reason: `${agent} is updating on this runner`, code: "upgrading" };
+  if (googleAiPlanModel(model)) return null;
   if (routed && openRouterModel(agent, model)) return null;
   if (!catalog && (model || version))
     return { reason: `${agent} models are not probed yet on this runner`, code: "model" };
   if (model && catalog && !catalogModelId(model, catalog.entries))
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
+  return null;
+}
+
+function* googleAiPlanRefusalSteps(
+  q: Q,
+  runnerId: string,
+  accountId: string,
+  model: string | null | undefined,
+  itemId: string | undefined,
+  admitting = false,
+): Steps<AccountRefusal | null> {
+  const plan = (yield* agentAccountSignInMethodSteps(q, accountId)) === "google-ai-plan";
+  if (!plan)
+    return googleAiPlanModel(model)
+      ? { reason: "Google AI plan models need a Google AI plan account", code: "model" }
+      : null;
+  if (model && !googleAiPlanModel(model))
+    return { reason: "a Google AI plan account runs only Google AI plan models", code: "model" };
+  const allowed = itemId ? yield* itemAllowsGoogleAiPlanSteps(q, itemId) : false;
+  if (allowed === false || (allowed === null && !admitting))
+    return {
+      reason:
+        allowed === false
+          ? "the repository refuses Google AI plan accounts"
+          : "Google AI plan accounts run only items whose repository settings are stored",
+      code: "repository",
+    };
+  if (
+    !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), GOOGLE_AI_PLAN_RUNNER_VERSION)
+  )
+    return {
+      reason: `Google AI plan models need runner ${GOOGLE_AI_PLAN_RUNNER_VERSION.join(".")} or newer`,
+      code: "model",
+    };
   return null;
 }
 
@@ -179,6 +228,18 @@ export function* resolveRunnerAccountSteps(
       continue;
     if (routed && !(yield* routed(q, binding.accountId))) {
       refusals.push({ reason: "OpenRouter models need an API-key account", code: "model" });
+      continue;
+    }
+    const planRefusal = yield* googleAiPlanRefusalSteps(
+      q,
+      runner.id,
+      binding.accountId,
+      input.model,
+      input.itemId,
+      input.admitting,
+    );
+    if (planRefusal) {
+      refusals.push(planRefusal);
       continue;
     }
     const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent, {
@@ -313,6 +374,8 @@ function* canBindOnResumeSteps(
     )
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
+    if (yield* googleAiPlanRefusalSteps(q, runnerId, accountId, model, input.itemId, true))
+      continue;
     if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now)) continue;
     const health = yield* bindingAccountHealthSteps(
       q,
@@ -394,6 +457,8 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         role: input.role ?? "implementer",
         checkPaused: runner.readyWhenResumed,
         at: input.now,
+        itemId: input.itemId,
+        admitting: true,
       },
       checks,
     );

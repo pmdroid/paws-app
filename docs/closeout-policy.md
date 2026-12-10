@@ -153,6 +153,8 @@ Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulechec
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
 
+Set `agents.google_ai_plan: false` to keep the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. Paws then never places the repository's items on such an account, even when it is the only free one. When the key is omitted, these accounts are allowed.
+
 The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
 
 ```yaml

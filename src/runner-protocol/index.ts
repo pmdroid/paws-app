@@ -169,7 +169,13 @@ export {
   type RunnerStrayProcess,
 } from "./host";
 
-export { catalogModelId, labelModels, longContextModel } from "./models";
+export {
+  catalogModelId,
+  GOOGLE_AI_PLAN_MODELS,
+  googleAiPlanModel,
+  labelModels,
+  longContextModel,
+} from "./models";
 
 export {
   RUNNER_SKILL_BUNDLE_LIMIT,
@@ -199,7 +205,11 @@ export {
   type RunnerInstalledAgent,
 } from "./agents";
 
-export { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
+export {
+  GOOGLE_AI_PLAN_RUNNER_VERSION,
+  MINIMUM_RUNNER_VERSION,
+  type RunnerVersion,
+} from "./versions";
 export {
   CONTROL_PLANE_PROTOCOL_LEVEL,
   takeRejectedFields,

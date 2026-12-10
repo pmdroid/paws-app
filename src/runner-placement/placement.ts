@@ -347,6 +347,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         model: input.profile?.model,
         purpose: input.purpose,
         at: now(),
+        itemId: input.itemId,
         exceptCommandId: input.commandId,
         bindingId: account.bindingId,
         role: input.role,
@@ -431,6 +432,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               excludeBindingIds: input.excludeRunnerIds,
               role: "reviewer",
               at,
+              itemId: input.itemId,
             },
             options,
           )
@@ -554,6 +556,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                   excludeBindingIds: input.excludeRunnerIds,
                   role: input.role,
                   at,
+                  itemId: input.itemId,
                 },
                 options,
               );

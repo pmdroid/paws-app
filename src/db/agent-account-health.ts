@@ -58,6 +58,7 @@ export const ACCOUNT_RECHECK_BASE_MS = 15 * 60_000;
 export const ACCOUNT_RECHECK_MAX_MS = 4 * 60 * 60_000;
 export const ACCOUNT_RESET_SLACK_MS = 60_000;
 export const ACCOUNT_MODEL_RECHECK_MS = 6 * 60 * 60_000;
+const GOOGLE_AI_PLAN_RECHECK_MS = 24 * 60 * 60_000;
 
 export function accountRecheckDelay(scopeId: string, failures: number): number {
   const exponent = Math.min(Math.max(failures, 1) - 1, 16);
@@ -77,6 +78,7 @@ type Binding = {
   agent: RunnerCodingAgent;
   runnerId: string;
   quotaScope: "account" | "unknown";
+  signInMethod?: string | null;
   live: number;
 };
 
@@ -91,6 +93,7 @@ function* bindingForSteps(q: Q, bindingId: string) {
         agent: b.agent,
         runnerId: b.runnerId,
         quotaScope: b.quotaScope,
+        signInMethod: agentAccount.signInMethod,
         live: sql<number>`CASE WHEN ${b.removedAt} IS NULL AND ${agentAccount.removedAt} IS NULL
           AND ${agentAccount.enabled}=1 AND ${runner.revokedAt} IS NULL
           AND ${runner.status}<>'revoked' THEN 1 ELSE 0 END`.mapWith(Number),
@@ -171,9 +174,11 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
           ? observation.observedAt + ACCOUNT_MODEL_RECHECK_MS
           : resetsAt !== null
             ? resetsAt + ACCOUNT_RESET_SLACK_MS
-            : failure
-              ? observation.observedAt + accountRecheckDelay(scopeId, failures)
-              : observation.observedAt;
+            : state === "exhausted" && binding.signInMethod === "google-ai-plan"
+              ? observation.observedAt + GOOGLE_AI_PLAN_RECHECK_MS
+              : failure
+                ? observation.observedAt + accountRecheckDelay(scopeId, failures)
+                : observation.observedAt;
     const update = {
       scope,
       state,

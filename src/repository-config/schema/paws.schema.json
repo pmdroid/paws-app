@@ -33,7 +33,8 @@
         "implementer": true,
         "reviewer": true,
         "reviewer_fallback": true,
-        "helper": true
+        "helper": true,
+        "google_ai_plan": { "type": "boolean" }
       }
     },
     "rulecheck": { "$ref": "#/$defs/rulecheck" },

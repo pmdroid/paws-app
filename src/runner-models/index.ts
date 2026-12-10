@@ -46,7 +46,13 @@ import {
   type AgentProfiles,
   type AgentSettings,
 } from "../config";
-import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
+import {
+  GOOGLE_AI_PLAN_MODELS,
+  RunnerHealthResultSchema,
+  catalogModelId,
+  googleAiPlanModel,
+  labelModels,
+} from "../runner-protocol";
 import type { z } from "zod";
 import {
   BUNDLED_MODELS,
@@ -145,7 +151,11 @@ export function* repositoryProfileSteps(
     const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
     if (!candidates.length) return "no usable agent account";
     if (model === null && effort === undefined && !workspaceModels) return profile;
-    if (model !== null && openRouterModel(agent, model) && effort === undefined) {
+    if (
+      model !== null &&
+      (openRouterModel(agent, model) || googleAiPlanModel(model)) &&
+      effort === undefined
+    ) {
       if (!workspaceAllowsModel(model)) return WORKSPACE_PROFILE_REFUSAL;
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
         ? profile
@@ -486,10 +496,19 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     };
     const catalogs: AgentModelCatalog[] = [];
     const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const routed =
-      apiKey && (yield* apiKey(q, principal, "opencode"))
-        ? openRouter.map((model) => ({ ...model, efforts: null, defaultEffort: null }))
-        : [];
+    const plan = (yield* agentAccountOverviewSteps(
+      q,
+      principal.workspaceId,
+      now(),
+      principal.userId,
+    )).some(
+      (account) =>
+        account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
+    );
+    const routed = [
+      ...(apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : []),
+      ...(plan ? GOOGLE_AI_PLAN_MODELS.map((id) => ({ id, name: id, longContext: false })) : []),
+    ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
     for (const agent of ["claude", "codex", "grok", "opencode"] as const) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
