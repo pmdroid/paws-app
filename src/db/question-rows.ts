@@ -174,6 +174,24 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string)
   return values.find((value) => value.toLowerCase() === answer) ?? null;
 }
 
+/** Bodies of an item's answered questions with `reason` whose answer was `answer`. */
+export function* answeredItemQuestionBodiesSteps(
+  q: Q,
+  itemId: string,
+  reason: string,
+  answer: string,
+) {
+  const { question: x } = q.t;
+  const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
+  const rows = yield* q.all(
+    q.orm.select({ body: x.body, answer: x.answer }).from(x).where(answered),
+  );
+  const wanted = answer.trim().toLowerCase();
+  return rows
+    .filter((row) => (row.answer ?? "").trim().toLowerCase() === wanted)
+    .map((row) => row.body);
+}
+
 export function* nextQueuedQuestionRowSteps(q: Q, sessionId: string): Steps<QuestionRow | null> {
   const { question } = q.t;
   const row = yield* q.one(

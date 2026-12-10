@@ -1,3 +1,4 @@
+import { memberGitHubCommit, type MemberGitHubIdentity } from "../core";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
@@ -112,6 +113,33 @@ export async function branchContains(
       subject: String(entry.commit?.message ?? "").split("\n")[0]!,
     })),
   };
+}
+
+/**
+ * Whether `sha` is already on `branch` on GitHub and GitHub records it as a workspace member's
+ * commit: authored by the member's account and committed by them, or signed by GitHub's web-flow.
+ * The agent can't push to the branch, so a commit it made never passes.
+ */
+export async function remoteMemberCommit(
+  input: HeadRead & { branch: string; sha: string },
+  members: readonly MemberGitHubIdentity[],
+): Promise<boolean> {
+  if (members.length === 0 || !(await branchContains(input)).contains) return false;
+  const token = await acquireOperationToken(input, "pr");
+  const read = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/commits/${encodeURIComponent(input.sha)}`),
+    token,
+    signal: input.signal,
+  });
+  const body = read.body as {
+    author?: { id?: unknown } | null;
+    committer?: { id?: unknown; login?: unknown } | null;
+    commit?: { verification?: { verified?: unknown } };
+  } | null;
+  if (read.status !== 200 || !body) return false;
+  const verified = body.commit?.verification?.verified === true;
+  return memberGitHubCommit(members, body.author, body.committer, verified);
 }
 
 export type BranchArrival = { sha: string; author: string; subject: string };

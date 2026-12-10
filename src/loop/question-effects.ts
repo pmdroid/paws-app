@@ -23,6 +23,7 @@ import {
   enqueueOutboxOnceSteps,
   failWorkItemSteps,
   getPlanProposalSteps,
+  getPublishedHeadSteps,
   getWorkItemSteps,
   hasLiveJobSteps,
   heldHandoffsSteps,
@@ -68,6 +69,11 @@ import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
 import { UNCHANGING_ERROR_REASON } from "./unchanging-error";
+import {
+  FOREIGN_COMMITS_REASON,
+  KEEP_FOREIGN_COMMITS,
+  RESET_FOREIGN_COMMITS,
+} from "./attribution-return";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
 import {
   AGENT_HUNG_REASON,
@@ -298,6 +304,28 @@ export function questionEffects(
         input.now,
         { stoppedByAnswer: true },
       );
+      return;
+    }
+    const foreign = question.reason === FOREIGN_COMMITS_REASON;
+    const answer = (question.answer ?? "").trim().toLowerCase();
+    // Keep verifies again, accepting the listed commits; Reset stops; a typed reply goes to the agent.
+    if (foreign && answer === RESET_FOREIGN_COMMITS.toLowerCase()) {
+      yield* consumeTurn(q, question);
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.state !== "awaiting_input") return;
+      const head = yield* getPublishedHeadSteps(q, item.id);
+      yield* failWorkItemSteps(
+        q,
+        item,
+        "review",
+        `Stopped, as asked in Linear, instead of building on someone else's commits. Paws doesn't force-push over them: reset \`${item.branchName || worktreeBranch(item)}\` to ${head ? `\`${head.slice(0, 12)}\`` : "Paws's last head"} on GitHub, then restart the task.`,
+        input.now,
+        { stoppedByAnswer: true },
+      );
+      return;
+    }
+    if (foreign && answer === KEEP_FOREIGN_COMMITS.toLowerCase()) {
+      yield* verifyAgainSteps(q, question, { now: input.now, key: "keep-commits" });
       return;
     }
     if (question.reason === NOTHING_TO_PUBLISH_REASON && completesWithoutPull(question)) {

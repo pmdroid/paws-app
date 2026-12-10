@@ -2,6 +2,7 @@ import {
   auditWorkspaceAccessSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  workspaceMemberUsableWhere,
 } from "./workspace";
 import { and, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
@@ -296,4 +297,32 @@ export async function attributionItemScope(
   teamId: string;
 } | null> {
   return store.run((q) => attributionItemScopeSteps(q, itemId));
+}
+
+export function* itemWorkspaceGitHubMembersSteps(q: Q, itemId: string) {
+  const scope = yield* attributionItemScopeSteps(q, itemId);
+  if (!scope) return [];
+  const { verifiedGithubAttribution: v, workspaceMember: m } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: v.githubId, login: v.login })
+      .from(v)
+      .innerJoin(m, and(eq(m.workspaceId, v.workspaceId), eq(m.userId, v.userId)))
+      .where(
+        and(
+          eq(v.workspaceId, scope.workspaceId),
+          isNotNull(v.consentedAt),
+          isNull(v.revokedAt),
+          workspaceMemberUsableWhere(m),
+        ),
+      ),
+  );
+  return rows.flatMap(({ id, login }) => (id && login ? [{ id, login }] : []));
+}
+
+export async function itemWorkspaceGitHubMembers(
+  store: Db,
+  itemId: string,
+): Promise<{ id: number; login: string }[]> {
+  return store.run((q) => itemWorkspaceGitHubMembersSteps(q, itemId));
 }

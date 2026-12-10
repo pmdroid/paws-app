@@ -7,14 +7,19 @@ import { FakeClock, IDENTITY_REJECTION, type GitCommitPolicy } from "../src/core
 import {
   JobLoop,
   OutboxDispatcher,
+  beginImplementRun,
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
+  recordItemPullRequest,
   saveCheckpoint,
 } from "../src/db";
 import { createFakeGitHub, type GitHubClient } from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
+import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
+import { questionEffects } from "../src/loop/question-effects";
+import { answerSteps, findOpenQuestion } from "../src/questions";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { tempStore } from "./pglite";
 
@@ -102,8 +107,87 @@ async function fixture(client?: GitHubClient) {
       `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
       handoff,
     ) as Promise<string | null>;
-  return { run, commit, main, head, check, returned };
+  return { db, internal, run, commit, main, head, check, returned };
 }
+
+test("a non-member's commit on the pull request branch asks once, and Keep verifies it again as accepted; Paws's own commits are not a question", async () => {
+  const published = "e".repeat(40);
+  const ours = new Set(["0123456789ab"]);
+  const onBranch = new Set([...ours]);
+  let inner: GitHubClient | undefined;
+  const f = await fixture({
+    async request(input) {
+      if (input.path.includes("/git/ref/heads/paws/"))
+        return { status: 200, body: { object: { type: "commit", sha: "f".repeat(40) } } };
+      const compared = /\/compare\/([a-f0-9]+)\.\.\.(.+)$/.exec(input.path);
+      if (compared) {
+        const [, sha, branch] = compared;
+        const has = branch === published ? ours.has(sha!) : onBranch.has(sha!);
+        return { status: 200, body: { status: has ? "ahead" : "diverged", commits: [] } };
+      }
+      inner ??= githubClient("/nonexistent", createFakeGitHub());
+      return inner.request(input);
+    },
+  });
+  await beginImplementRun(f.db, "item", 1_000);
+  await recordItemPullRequest(f.db, {
+    itemId: "item",
+    pullNumber: 7,
+    pullUrl: null,
+    openedAt: 1_000,
+    published: { head: published, line: "" },
+  });
+  await f.run(["checkout", "-q", "paws/item"]);
+  const foreign = await f.commit("theirs.txt", { name: "Other", email: "other@example.com" });
+  const error = await f.check(foreign).then(
+    () => null,
+    (caught: Error) => caught,
+  );
+  expect(error?.message).toContain(`commit=${foreign.slice(0, 12)} author=Other`);
+  const ask = async (rejected: Error) =>
+    f.internal.askForeignCommits!((await getWorkItem(f.db, "item"))!, rejected);
+  const rejection = (sha: string) => new Error(error!.message.replace(foreign.slice(0, 12), sha));
+  // Not on the remote branch, or in a head Paws published: the agent's own commit.
+  await expect(ask(error!)).rejects.toThrow("attribution rejected");
+  await expect(ask(rejection("0123456789ab"))).rejects.toThrow("attribution rejected");
+  expect(await findOpenQuestion(f.db, "session")).toBeNull();
+  onBranch.add(foreign.slice(0, 12));
+  expect(await ask(error!)).toBeNull();
+  const question = (await findOpenQuestion(f.db, "session"))!;
+  expect(question.body).toContain("Someone else committed to `paws/item`");
+  expect(question.options).toEqual([KEEP_FOREIGN_COMMITS, "Reset to Paws's head"]);
+  expect((await getWorkItem(f.db, "item"))!.state).toBe("awaiting_input");
+  // Asked already: the item no longer verifies, so the rejection stands instead of a second ask.
+  await expect(ask(error!)).rejects.toThrow("attribution rejected");
+  await expect(ask(new Error("GitHub is down"))).rejects.toThrow("GitHub is down");
+  const reply = { sessionId: "session", deliveryId: "keep", body: KEEP_FOREIGN_COMMITS };
+  await f.db.transaction((q) =>
+    answerSteps(
+      q,
+      { ...reply, answeredBy: "pascal", now: 2_000 },
+      questionEffects(f.db, { now: 2_000 }),
+    ),
+  );
+  expect((await getWorkItem(f.db, "item"))!.state).toBe("verifying");
+  await f.check(foreign);
+  // Reset stops the item; Paws never force-pushes over the person's commits.
+  onBranch.add("0a0a0a0a0a0a");
+  expect(await ask(rejection("0a0a0a0a0a0a"))).toBeNull();
+  await f.db.transaction((q) =>
+    answerSteps(
+      q,
+      {
+        ...reply,
+        deliveryId: "reset",
+        body: "Reset to Paws's head",
+        answeredBy: "pascal",
+        now: 3_000,
+      },
+      questionEffects(f.db, { now: 3_000 }),
+    ),
+  );
+  expect((await getWorkItem(f.db, "item"))!.state).toBe("failed");
+});
 
 test("a candidate that merged main newer than the stored snapshot passes once main is refreshed, and a non-bot commit off main is rejected", async () => {
   const f = await fixture();

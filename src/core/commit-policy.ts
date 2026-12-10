@@ -110,6 +110,19 @@ export function commitUsesAppBot(
   return commitIdentityViolation(policy, metadata) === null;
 }
 
+export type MemberGitHubIdentity = { id: number; login: string };
+
+export function memberGitHubCommit(
+  members: readonly MemberGitHubIdentity[],
+  author: { id?: unknown } | null | undefined,
+  committer: { id?: unknown; login?: unknown } | null | undefined,
+  verified: boolean,
+): boolean {
+  const id = author?.id;
+  if (typeof id !== "number" || !members.some((member) => member.id === id)) return false;
+  return committer?.id === id || (committer?.login === "web-flow" && verified);
+}
+
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
   let trailer: string | null = null;
@@ -118,6 +131,11 @@ export function commitAttributionCheck(policy: GitCommitPolicy) {
       const identity = commitIdentityViolation(policy, metadata, commit);
       if (identity) identities.push(identity);
       else trailer ??= commitTrailerRejection(policy, trailers, commit);
+    },
+    /** A member's commit keeps its own identity; only unexpected Co-authored-by trailers fail. */
+    member(trailers: readonly string[], commit?: string) {
+      const expected = policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`);
+      trailer ??= commitTrailerRejection(policy, [...trailers, ...expected], commit);
     },
     assert() {
       if (identities.length > 0) throw new Error(commitIdentityRejection(identities));

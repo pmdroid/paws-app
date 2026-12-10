@@ -20,6 +20,7 @@ export async function validateCandidateAttribution(
   signal?: AbortSignal,
   adoptedPatchIds: readonly string[] = [],
   identityAtPublish = false,
+  memberCommit: (sha: string) => Promise<boolean> = async () => false,
 ): Promise<void> {
   policyCoauthors(policy);
   const bases = typeof base === "string" ? [base] : base;
@@ -69,9 +70,12 @@ export async function validateCandidateAttribution(
       .trimEnd()
       .split("\n");
     if (identityAtPublish && !commitUsesAppBot(policy, metadata)) continue;
-    if (!commitUsesAppBot(policy, metadata) && (await mainMerge(sha))) continue;
+    const bot = commitUsesAppBot(policy, metadata);
+    const member = !bot && (await memberCommit(sha));
+    if (!bot && !member && (await mainMerge(sha))) continue;
     const message = await invoke(["show", "-s", "--format=%B", sha]);
-    check.add(metadata, commitCoauthorTrailers(message), sha);
+    if (member) check.member(commitCoauthorTrailers(message), sha);
+    else check.add(metadata, commitCoauthorTrailers(message), sha);
   }
   check.assert();
 }
