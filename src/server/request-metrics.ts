@@ -12,7 +12,7 @@ const ROUTES = `
 /api/link-asks /api/questions/answer /api/execution-controls /api/blocker-checks /api/fix-records
 /api/findings /api/finding-groups /api/review-findings/issues /api/visual-review-changes
 /api/settings/agents /api/settings/brief /api/settings/brief/preview
-/api/settings/agent-updates /api/settings/alerts /api/settings/alerts/slack-channels /api/settings/alerts/test /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits /api/settings/planning
+/api/settings/agent-updates /api/settings/alerts /api/settings/alerts/slack-channels /api/settings/alerts/test /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits /api/settings/planning /api/settings/experimental
 /api/settings/linear-session
 /api/settings/model-prices /api/settings/runner-prices /api/settings/cost-export /api/settings/cost-export/check /api/settings/cost-export/run /api/settings/cost-export/runs /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
 /api/settings/github-access /api/settings/storage /api/settings/closeout-summary

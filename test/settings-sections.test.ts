@@ -71,6 +71,10 @@ max_sub_issues = 3
 [planning]
 enabled = true
 
+[experimental]
+pr_label_tool = true
+linked_pull_requests = false
+
 [linear_session]
 detail = "quiet"
 `;
