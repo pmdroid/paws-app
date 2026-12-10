@@ -122,6 +122,7 @@ export function notebookHostTool(input: {
   actor: () => Promise<NotebookToolActor>;
   now: () => number;
   description?: string;
+  used?: (scope: NotebookScope, read: { entryIds: string[]; chars: number }) => Promise<void>;
 }): NotebookHostTool {
   const { db, scopes, now } = input;
   const kinds = scopes.map((scope) => scope.kind);
@@ -132,7 +133,15 @@ export function notebookHostTool(input: {
     if (selected.id === null) return selected.absent ?? `There is no ${kind} notebook.`;
     const actor = await input.actor();
     const scope: NotebookScope = { workspaceId: actor.workspaceId, kind, id: selected.id };
-    if (args["operations"] === undefined) return shown(kind, await readNotebook(db, scope));
+    if (args["operations"] === undefined) {
+      const notebook = await readNotebook(db, scope);
+      const reply = shown(kind, notebook);
+      await input.used?.(scope, {
+        entryIds: notebook.entries.map((entry) => entry.id),
+        chars: reply.length,
+      });
+      return reply;
+    }
     const raw = Array.isArray(args["operations"]) ? args["operations"] : [];
     let operations: NotebookOperation[];
     try {

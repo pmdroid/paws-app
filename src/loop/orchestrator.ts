@@ -14450,17 +14450,26 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async notebookToolsFor(item: WorkItemRecord) {
     const repository = await this.repositoryForItem(item);
-    return repository
-      ? notebookToolsFor({ store: this.store, item, repository, now: () => this.now() })
-      : undefined;
+    return repository ? notebookToolsFor(this.notebookInput(item, repository)) : undefined;
+  }
+
+  private notebookInput(
+    item: WorkItemRecord,
+    repository: Pick<RepositoryBinding, "owner" | "repo">,
+  ) {
+    return {
+      store: this.store,
+      item,
+      repository,
+      now: () => this.now(),
+      journal: this.options.journal,
+    };
   }
 
   private async projectOverviewFor(item: WorkItemRecord): Promise<string> {
     const linear = await this.linearOverviewFor(item);
     const repository = await this.repositoryForItem(item);
-    const notebooks = repository
-      ? await notebookBrief({ store: this.store, item, repository })
-      : "";
+    const notebooks = repository ? await notebookBrief(this.notebookInput(item, repository)) : "";
     return [linear, notebooks].filter(Boolean).join("\n\n");
   }
 
@@ -15734,9 +15743,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           })
         : undefined,
       repositories,
-      working
-        ? await notebookToolsFor({ store: this.store, item, repository, now: () => this.now() })
-        : undefined,
+      working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
       working
         ? await splitToolsFor({
             store: this.store,

@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
-import type { notebookChange, notebookEntry } from "./schema-pg";
+import type { notebookChange, notebookEntry, notebookUse } from "./schema-pg";
 import { ulid } from "../core";
 
 export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
@@ -218,4 +218,45 @@ export function* notebookChangeLabelsSteps(
     actors: new Map(actors.map((row) => [row.id, row.name])),
     items: new Map(items.map((row) => [row.id, row.linearIdentifier])),
   };
+}
+
+export type NotebookUseRow = Omit<typeof notebookUse.$inferSelect, "kind"> & {
+  kind: "brief" | "read";
+};
+
+export function* recordNotebookUseSteps(
+  q: Q,
+  scope: NotebookScope,
+  use: {
+    readonly itemId: string;
+    readonly kind: NotebookUseRow["kind"];
+    readonly entryIds: readonly string[];
+    readonly chars: number;
+    readonly now: number;
+  },
+): Steps<NotebookUseRow | null> {
+  const { notebookUse: table } = q.t;
+  const entryIds = [...use.entryIds];
+  if (use.kind === "brief") {
+    const last = yield* q.one(
+      q.orm
+        .select({ entryIds: table.entryIds })
+        .from(table)
+        .where(scoped(table, scope, and(eq(table.itemId, use.itemId), eq(table.kind, "brief"))))
+        .orderBy(desc(table.at), desc(table.id))
+        .limit(1),
+    );
+    if (last && Bun.deepEquals(last.entryIds, entryIds)) return null;
+  }
+  const row: NotebookUseRow = {
+    id: ulid(use.now),
+    ...columns(scope),
+    itemId: use.itemId,
+    kind: use.kind,
+    entryIds,
+    chars: use.chars,
+    at: use.now,
+  };
+  yield* q.exec(q.orm.insert(table).values(row));
+  return row;
 }

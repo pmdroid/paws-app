@@ -869,6 +869,13 @@
       "when": 1796883764004,
       "tag": "0123_agent_account_label_per_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1796900549739,
+      "tag": "0124_notebook_use",
+      "breakpoints": true
     }
   ]
 }

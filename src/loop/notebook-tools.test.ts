@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { RunAgentOptions } from "../acp";
 import { FakeClock } from "../core";
 import {
@@ -25,6 +25,7 @@ import {
   NOTEBOOK_TOOL_DESCRIPTION,
   NOTEBOOK_BRIEF_NOTE,
   NO_PROJECT_NOTEBOOK,
+  notebookBrief,
   notebookToolsFor,
 } from "./notebook-tools";
 import { Orchestrator } from "./orchestrator";
@@ -488,4 +489,114 @@ test("an issue without a project stores no teams", async () => {
   } finally {
     await orchestrator.shutdown();
   }
+});
+
+const uses = (db: Db) =>
+  db.run((q) =>
+    q.all(
+      q.orm
+        .select()
+        .from(q.t.notebookUse)
+        .orderBy(q.t.notebookUse.at, desc(q.t.notebookUse.scopeKind)),
+    ),
+  );
+
+const usesBy = async (db: Db) =>
+  (await uses(db)).map((row) => [
+    row.kind,
+    row.itemId,
+    `${row.workspaceId}/${row.scopeKind}:${row.scopeId}`,
+    row.entryIds,
+    row.chars,
+    row.at,
+  ]);
+
+const ids = async (db: Db, kind: "repository" | "project") =>
+  (
+    await readNotebook(db, kind === "project" ? { ...repoScope, kind, id: "project-1" } : repoScope)
+  ).entries.map((entry) => entry.id);
+
+const add = (
+  call: (args: Record<string, unknown>) => Promise<string>,
+  notebook: string,
+  content: string,
+) => call({ notebook, operations: [{ action: "add", content }] });
+
+test("a turn records each rendered notebook once until its entries change", async () => {
+  const { db, item, call } = await setup({ project: "project-1" });
+  await add(call, "repository", "Run bun check.");
+  await add(call, "project", "Counts are whole.");
+  const journal: string[] = [];
+  const clock = new FakeClock(1_000);
+  const orchestrator = await orchestratorFor(db, createFakeTracker(), clock, journal);
+  try {
+    await orchestrator.workContext(item, true);
+    const first = [
+      ["brief", "item", "ws/repository:acme/widgets", await ids(db, "repository"), 16, 1_000],
+      ["brief", "item", "ws/project:project-1", await ids(db, "project"), 19, 1_000],
+    ];
+    expect(await usesBy(db)).toEqual(first);
+    expect(journal.filter((line) => line.startsWith("notebook used"))).toEqual([
+      "notebook used item=item kind=brief scope=repository:acme/widgets entries=1 chars=16",
+      "notebook used item=item kind=brief scope=project:project-1 entries=1 chars=19",
+    ]);
+    clock.advance(1_000);
+    await orchestrator.workContext(item, true);
+    expect(await usesBy(db)).toEqual(first);
+    await add(call, "project", "Prices in cents.");
+    clock.advance(1_000);
+    await orchestrator.workContext(item, true);
+    expect(await usesBy(db)).toEqual([
+      ...first,
+      ["brief", "item", "ws/project:project-1", await ids(db, "project"), 38, 3_000],
+    ]);
+  } finally {
+    await orchestrator.shutdown();
+  }
+});
+
+test("a read without operations records one read row and an edit records none", async () => {
+  const { db, call } = await setup();
+  await add(call, "repository", "Run bun check.");
+  expect(await uses(db)).toEqual([]);
+  const reply = await call({ notebook: "repository" });
+  expect(await usesBy(db)).toEqual([
+    ["read", "item", "ws/repository:acme/widgets", await ids(db, "repository"), reply.length, 7],
+  ]);
+});
+
+test("an item without notebook entries or a member delegator records nothing", async () => {
+  const { db, item, call } = await setup({ project: "project-1" });
+  expect(await notebookBrief({ store: db, item, repository })).toBe("");
+  await add(call, "repository", "Run bun check.");
+  await db.run((q) =>
+    syncWorkspaceMemberSteps(q, {
+      ...{ workspaceId: "ws", userId: "ann", role: "member", active: false },
+      ...{ teamIds: ["eng"], now: 2 },
+    }),
+  );
+  expect(await notebookBrief({ store: db, item, repository })).toBe("");
+  expect(await uses(db)).toEqual([]);
+});
+
+test("a failing notebook_use insert still returns the brief and the read, and journals the error", async () => {
+  const { db, item, call } = await setup();
+  await add(call, "repository", "Run bun check.");
+  const journal: string[] = [];
+  const input = { store: db, item, repository, journal: (line: string) => journal.push(line) };
+  await db.orm.execute(sql`ALTER TABLE notebook_use RENAME TO notebook_use_hidden`);
+  try {
+    expect(await notebookBrief(input)).toContain(
+      "Repository notebook (Acme/Widgets):\n- Run bun check.",
+    );
+    const tools = await notebookToolsFor(input);
+    expect((await tools!.call("notebook", { notebook: "repository" })).text).toBe(
+      "Repository notebook: 14 of 12,000 characters.\n- Run bun check.",
+    );
+  } finally {
+    await db.orm.execute(sql`ALTER TABLE notebook_use_hidden RENAME TO notebook_use`);
+  }
+  expect(journal.filter((line) => line.includes("notebook.recordUse"))).toHaveLength(2);
+  expect(journal.some((line) => line.startsWith("notebook used"))).toBe(false);
+  expect(await uses(db)).toEqual([]);
 });
