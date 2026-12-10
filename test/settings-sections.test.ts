@@ -68,6 +68,9 @@ exclude = ["node_modules"]
 enabled = false
 max_sub_issues = 3
 
+[planning]
+enabled = true
+
 [linear_session]
 detail = "quiet"
 `;
