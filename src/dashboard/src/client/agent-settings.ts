@@ -8,6 +8,7 @@ import type {
   AgentSettings,
 } from "../agent-settings";
 import { esc } from "./format";
+import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
 import { workspaceReader } from "./workspace";
 
@@ -244,12 +245,17 @@ export function renderAgentSettings(view: SettingsView): string {
     <fieldset class="settings-fields" ${view.busy ? "disabled" : ""}>
       <section class="settings-section"><div class="settings-label"><h2>Global defaults</h2><p class="sub">Used by every issue without a preset label.</p></div><div class="settings-roles">${ROLES.map(
         (role) => {
-          const { agent, model, effort, source } = view.data!.defaults[role];
+          const { agent, model, effort, source, sources = {} } = view.data!.defaults[role];
           const summary = `${agent} · ${model ?? "Agent default model"} · ${effort ?? "Agent default effort"}`;
           const variable = source?.variable.replace(/_AGENT$/, "_*");
-          const hint = variable
-            ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
-            : "";
+          const fromEnvironment = (["agent", "model", "effort"] as const).filter(
+            (field) => sources[field]?.source === "environment",
+          );
+          const hint = fromEnvironment.length
+            ? `<dl class="m-0">${fromEnvironment.map((field) => `<div data-env-source="${field}"><dt class="sub">${FIELD_LABELS[field]}</dt><dd class="m-0">${esc(view.data!.defaults[role][field] ?? "")}${environmentHint(sources[field]!.variable)}</dd></div>`).join("")}</dl><p class="ds-hint">A repository's <code>.agents/paws.yaml</code> can override it.</p>`
+            : variable
+              ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
+              : "";
           return `<div class="row"><div><h3>${LABELS[role]}</h3><p>${esc(summary)}</p>${hint}</div></div>`;
         },
       ).join(
@@ -274,6 +280,7 @@ export function renderAgentSettings(view: SettingsView): string {
 }
 
 const LABELS: Record<AgentRole, string> = { implementer: "Implementer", reviewer: "Reviewer" };
+const FIELD_LABELS = { agent: "Agent", model: "Model", effort: "Effort" };
 
 function optionalDefaultRow(view: SettingsView, role: OptionalDefault, error: string): string {
   const key = `defaults-${role}`;
@@ -636,7 +643,19 @@ export function createAgentSettings(
           "PUT",
           editableSettings(view.data!),
           readCsrfToken(document),
-        );
+        ).catch(async (error: unknown) => {
+          if (error instanceof SettingsError && error.cause === 409) {
+            const fresh = await settingsRequest<AgentSettings>(engine!, "GET").catch(() => null);
+            if (fresh && "defaults" in fresh && started === generation) {
+              view.data = fresh;
+              view.presetRows = Object.entries(fresh.presets ?? {}).map(([name, preset]) => ({
+                name,
+                preset,
+              }));
+            }
+          }
+          throw error;
+        });
         if (started !== generation) return;
         const { warnings, ...settings } = data;
         view.data = settings;

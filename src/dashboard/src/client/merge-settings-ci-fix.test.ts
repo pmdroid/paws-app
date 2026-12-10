@@ -8,7 +8,7 @@ import { unmountReactRoots } from "./react-roots";
 const MERGING: MergeSettingsView = {
   default: { order: "queue", mainMoved: "overlap" },
   ciFixAttempts: 5,
-  source: { variable: "FIXTURE_CI_FIX_ATTEMPTS" },
+  source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
 };
 
 let window: Window;
@@ -73,9 +73,11 @@ test("Merging displays the host CI fix count and saves only editable settings", 
 
   const checks = root.querySelector("#merge-pull-request-checks-group")!;
   expect(checks.querySelector("summary")?.textContent).toContain("5 CI fix attempts");
-  expect(checks.querySelector("code")?.textContent).toBe("FIXTURE_CI_FIX_ATTEMPTS");
+  expect(checks.querySelector("[data-env-source] .ds-hint")?.textContent).toBe(
+    "Set by PAWS_DEFAULT_CI_FIX_ATTEMPTS. Change it in the service environment.",
+  );
   expect(checks.textContent).toContain("limits.ci_fix_attempts in paws.yaml overrides it.");
-  expect(checks.querySelector("input, select, textarea")).toBeNull();
+  expect(checks.querySelector("input, select, textarea, button")).toBeNull();
 
   setValue(root, "default-main", "green");
   completed = Promise.withResolvers<void>();
@@ -181,4 +183,27 @@ test("the conflict hold switch and rule save from the form, and an out-of-range 
     conflictProneAfter: 4,
     conflictProneDays: 14,
   });
+});
+
+test("a 409 on save shows the API's message and reloads the settings", async () => {
+  const message = "Set by PAWS_DEFAULT_CI_FIX_ATTEMPTS. Change it in the service environment.";
+  let completed = Promise.withResolvers<void>();
+  const root = mount(() => completed.resolve());
+  await completed.promise;
+  expect(root.querySelector("#merge-pull-request-checks [data-env-source]")).not.toBeNull();
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
+    if (init.method === "PUT") {
+      requests.push({ url: new URL(String(url)).pathname, method: "PUT", body: init.body });
+      return Response.json({ error: message }, { status: 409 });
+    }
+    return original(url, { ...init, method: "GET" });
+  }) as typeof fetch;
+  setValue(root, "default-main", "green");
+  completed = Promise.withResolvers<void>();
+  submit(root);
+  await completed.promise;
+  expect(requests.map(({ method }) => method)).toEqual(["GET", "PUT", "GET"]);
+  expect(document.querySelector("#merge-feedback [role=alert]")?.textContent).toBe(message);
+  expect(root.querySelector<HTMLSelectElement>('[name="default-main"]')?.value).toBe("overlap");
 });

@@ -14,6 +14,7 @@ import type {
   MergeSettingsView,
 } from "../merge-settings";
 import { esc } from "./format";
+import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
 import {
@@ -430,7 +431,7 @@ function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
     "Pull request checks",
     tally(ciFixAttempts, "CI fix attempt", "CI fix attempts"),
     false,
-    `<section class="settings-section" id="merge-pull-request-checks">${label}${source ? `<div class="col"><p class="ds-hint">Set by <code>${esc(source.variable)}</code>; <code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p></div>` : ""}</section>`,
+    `<section class="settings-section" id="merge-pull-request-checks">${label}${source?.source === "environment" ? `<div class="col" data-env-source="ciFixAttempts">${environmentHint(source.variable)}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in <code>paws.yaml</code> overrides it.</p></div>` : ""}</section>`,
   );
 }
 
@@ -741,7 +742,13 @@ export function createMergeSettings(invalidate: () => void): {
         "PUT",
         mergeSettingsBody(view.data!),
         readCsrfToken(document),
-      );
+      ).catch(async (error: unknown) => {
+        if (error instanceof Error && error.cause === 409) {
+          const fresh = await mergeSettingsRequest(engine!, "GET").catch(() => null);
+          if (fresh && started === generation) view.data = fresh;
+        }
+        throw error;
+      });
       if (started !== generation) return;
       view.data = {
         ...data,
