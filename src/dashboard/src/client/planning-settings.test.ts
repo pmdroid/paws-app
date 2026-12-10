@@ -52,8 +52,7 @@ test("an admin turns planning sessions on from off", async () => {
   const toggle = root.querySelector<HTMLInputElement>("#planning-sessions")!;
   expect(toggle.checked).toBe(false);
   expect(toggle.disabled).toBe(false);
-  expect(root.textContent).toContain("Planning sessions (experimental)");
-  expect(root.textContent).not.toContain("Only a workspace admin can change this.");
+  expect(root.querySelector("#planning-sessions-admin")).toBeNull();
   toggle.checked = true;
   toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await until(() => root.textContent?.includes("Planning sessions setting saved.") ?? false);

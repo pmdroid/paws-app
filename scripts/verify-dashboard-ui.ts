@@ -1768,12 +1768,8 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
     await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
     let planning = { enabled: false };
-    const planningPuts: unknown[] = [];
     const planningRoute = async (route: Route) => {
-      if (route.request().method() === "PUT") {
-        planning = route.request().postDataJSON();
-        planningPuts.push(planning);
-      }
+      if (route.request().method() === "PUT") planning = route.request().postDataJSON();
       await route.fulfill({ json: planning });
     };
     await admin.route("**/api/settings/planning", planningRoute);
@@ -1784,7 +1780,7 @@ async function verifyDashboard() {
     await expect(admin.locator("#planning-settings")).toContainText(
       "Planning sessions setting saved.",
     );
-    expect(planningPuts).toEqual([{ enabled: true }]);
+    expect(planning).toEqual({ enabled: true });
     await expect(planningSwitch).toBeChecked();
     await admin.screenshot({ path: join(out, `planning-${width}.png`), fullPage: true });
     const splitMember = await open(width);

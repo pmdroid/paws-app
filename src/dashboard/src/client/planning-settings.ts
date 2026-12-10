@@ -13,7 +13,7 @@ type PlanningView = {
 const HINT =
   "Delegate an idea or a rough request to Paws, for example from Workbench, and it starts a planning session. Paws drafts a project, issues and mocks with other agents, and creates them after you approve.";
 
-export function renderPlanningSettings(view: PlanningView, admin: boolean): string {
+function renderPlanningSettings(view: PlanningView, admin: boolean): string {
   const note = view.note
     ? `<p class="settings-message${view.note.failed ? " err" : ""}" role="${view.note.failed ? "alert" : "status"}">${esc(view.note.text)}</p>`
     : "";
@@ -37,10 +37,7 @@ async function planningRequest(engine: string, body?: { enabled: boolean }) {
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const data = await response.json().catch((error: unknown) => {
-    journalCaught(error, "planning-settings.request.json", null);
-    return {};
-  });
+  const data = await response.json();
   if (!response.ok)
     throw new Error(
       typeof data.error === "string" ? data.error : `Request failed (${response.status}).`,
@@ -48,29 +45,23 @@ async function planningRequest(engine: string, body?: { enabled: boolean }) {
   return data as { enabled: boolean };
 }
 
-export function createPlanningSettings(): {
-  mount(root: HTMLElement, engine: string | null): void;
-} {
+export function createPlanningSettings() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
-  let generation = 0;
   let view: PlanningView = { enabled: null, busy: false, note: null };
   const paint = () => {
     if (root) renderMarkup(root, renderPlanningSettings(view, settingsAreEditable()));
   };
   const run = async (body?: { enabled: boolean }) => {
     if (!engine) return;
-    const started = generation;
     view = { ...view, busy: true, note: body ? { text: "Saving…", failed: false } : null };
     paint();
     try {
       const data = await planningRequest(engine, body);
-      if (started !== generation) return;
       view.enabled = data.enabled;
       view.note = body ? { text: "Planning sessions setting saved.", failed: false } : null;
     } catch (error) {
       journalCaught(error, "planning-settings.createPlanningSettings.request", null);
-      if (started !== generation) return;
       view.note = {
         text: error instanceof Error ? error.message : "Could not load planning sessions.",
         failed: true,
@@ -85,23 +76,14 @@ export function createPlanningSettings(): {
     void run({ enabled: input.checked });
   };
   return {
-    mount(next, nextEngine) {
+    mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("change", change);
-      if (engine !== nextEngine) {
-        generation += 1;
-        view = { enabled: null, busy: false, note: null };
-      }
+      if (engine !== nextEngine) view = { enabled: null, busy: false, note: null };
       root = next;
       engine = nextEngine;
       root.addEventListener("change", change);
-      if (!engine) {
-        view.note = {
-          text: "Connect to your Paws dashboard to manage planning sessions.",
-          failed: true,
-        };
-        paint();
-      } else if (view.enabled === null && !view.busy) void run();
+      if (engine && view.enabled === null && !view.busy) void run();
       else paint();
     },
   };
