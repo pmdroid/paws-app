@@ -42,7 +42,7 @@ export const agentAccount = pgTable(
     }),
     unique().on(table.id, table.workspaceId, table.agent),
     uniqueIndex("agent_account_label")
-      .on(table.workspaceId, table.agent, sql`lower(label)`)
+      .on(table.workspaceId, sql`coalesce(owner_user_id, '')`, table.agent, sql`lower(label)`)
       .where(sql`removed_at IS NULL`),
     check("agent_account_check_1", sql`length(id) BETWEEN 1 AND 128`),
     check("agent_account_check_2", sql`agent IN ('claude','codex','grok','opencode')`),

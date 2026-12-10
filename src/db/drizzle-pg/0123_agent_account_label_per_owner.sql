@@ -1,0 +1,2 @@
+DROP INDEX "agent_account_label";--> statement-breakpoint
+CREATE UNIQUE INDEX "agent_account_label" ON "agent_account" USING btree ("workspace_id",coalesce(owner_user_id, ''),"agent",lower(label)) WHERE removed_at IS NULL;

@@ -235,6 +235,7 @@ function parseLabel(value: string): string {
 function* labelTakenSteps(
   q: Q,
   workspaceId: string,
+  ownerUserId: string | null,
   agent: RunnerCodingAgent,
   label: string,
   except: string | null,
@@ -247,6 +248,7 @@ function* labelTakenSteps(
       .where(
         and(
           eq(a.workspaceId, workspaceId),
+          ownerUserId === null ? isNull(a.ownerUserId) : eq(a.ownerUserId, ownerUserId),
           eq(a.agent, agent),
           sql`lower(${a.label})=lower(${label})`,
           isNull(a.removedAt),
@@ -254,7 +256,14 @@ function* labelTakenSteps(
         ),
       ),
   );
-  return row !== undefined;
+  if (row === undefined) return;
+  const name = AGENT_ACCOUNT_NAMES[agent];
+  throw new AgentAccountError(
+    "duplicate",
+    ownerUserId === null
+      ? `The workspace already has a ${name} account with that name`
+      : `You already have a ${name} account with that name`,
+  );
 }
 
 export function* createAgentAccountSteps(
@@ -277,8 +286,7 @@ export function* createAgentAccountSteps(
       .where(eq(workspace.id, input.workspaceId)),
   );
   if (!found) throw new AgentAccountError("not_found", "Workspace is unavailable");
-  if (yield* labelTakenSteps(q, input.workspaceId, input.agent, label, null))
-    throw new AgentAccountError("duplicate", "Another account for this agent has that label");
+  yield* labelTakenSteps(q, input.workspaceId, input.ownerUserId, input.agent, label, null);
   const id = ulid(input.now);
   const last = yield* q.one(
     q.orm
@@ -375,8 +383,7 @@ export function* renameAgentAccountSteps(
   const { agentAccount } = q.t;
   const label = parseLabel(input.label);
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  if (yield* labelTakenSteps(q, row.workspaceId, row.agent, label, row.id))
-    throw new AgentAccountError("duplicate", "Another account for this agent has that label");
+  yield* labelTakenSteps(q, row.workspaceId, row.ownerUserId, row.agent, label, row.id);
   yield* q.exec(
     q.orm
       .update(agentAccount)

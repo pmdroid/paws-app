@@ -219,6 +219,64 @@ describePglite((connect) => {
     ).toBe("removed");
   });
 
+  test("account names are unique per owner and agent", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await workspace(db);
+    const create = (ownerUserId: string, label: string, agent: "claude" | "codex" = "claude") =>
+      db.transaction((q) =>
+        createAgentAccountSteps(q, { ownerUserId, workspaceId: "acme", agent, label, now: NOW }),
+      );
+    const rename = (accountId: string, label: string) =>
+      db.transaction((q) =>
+        renameAgentAccountSteps(q, { workspaceId: "acme", accountId, label, now: NOW }),
+      );
+    const refusal = async (run: Promise<unknown>) => {
+      try {
+        await run;
+      } catch (error) {
+        if (error instanceof AgentAccountError) return [error.code, error.message];
+        throw error;
+      }
+      return null;
+    };
+    const shared = (id: string, label: string) =>
+      seed(db, (q) =>
+        q.orm.insert(q.t.agentAccount).values({
+          id,
+          workspaceId: "acme",
+          ownerUserId: null,
+          agent: "claude",
+          label,
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+      );
+
+    const mine = await create("alice", "main");
+    expect((await create("bob", "main")).label).toBe("main");
+    expect((await create("alice", "main", "codex")).label).toBe("main");
+    const taken = ["duplicate", "You already have a Claude account with that name"];
+    expect(await refusal(create("alice", "main"))).toEqual(taken);
+    expect(await refusal(create("alice", "Main"))).toEqual(taken);
+
+    await shared("W1", "main");
+    await shared("W2", "team");
+    expect(await refusal(rename("W2", "MAIN"))).toEqual([
+      "duplicate",
+      "The workspace already has a Claude account with that name",
+    ]);
+    await expect(shared("W3", "Team")).rejects.toThrow();
+
+    const other = await create("alice", "home");
+    expect(await refusal(rename(other.id, "Main"))).toEqual(taken);
+    await db.transaction((q) =>
+      removeAgentAccountSteps(q, { workspaceId: "acme", accountId: mine.id, now: NOW + 1 }),
+    );
+    expect((await rename(other.id, "Main")).label).toBe("Main");
+  });
+
   test("bindings are made, listed, found live and removed with their account", async () => {
     const handle = await connect();
     open.push(handle);
