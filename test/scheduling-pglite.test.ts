@@ -207,6 +207,7 @@ describePglite((connect) => {
       turn: "",
       mergePosition: 1,
       mergeAt: 50,
+      planning: 0,
     });
     expect(byId.returned).toMatchObject({
       absent: 1,

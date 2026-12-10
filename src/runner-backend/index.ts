@@ -1,5 +1,5 @@
 import { recoveryPrompt, type FailoverContext } from "./recovery-note";
-import { clearPlacementRace, recordPlacementRace } from "../scheduler";
+import { PLANNING_PLACES, clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
@@ -46,6 +46,8 @@ import {
   setRunnerWorkCursorSteps,
   usageLimitResetSteps,
   getTaskModeSteps,
+  getTaskSteps,
+  runnerPlanningSessionsSteps,
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getWorkItemSteps,
@@ -697,6 +699,12 @@ export function createRemoteAgentRunner(options: {
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
         const runId = item!.currentRunId!;
+        if ((yield* getTaskSteps(q, itemId))?.planScope === "project") {
+          const sessions = (yield* runnerPlanningSessionsSteps(q, now(), runId)).get(runner.id);
+          return (sessions ?? 0) < PLANNING_PLACES
+            ? null
+            : { code: "no_free_capacity", detail: `${RUNNER_FULL} (planning ${sessions})` };
+        }
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
         const between = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId);

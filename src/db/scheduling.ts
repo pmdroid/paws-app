@@ -17,7 +17,7 @@ import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
-import { runnerSlotOccupancySql } from "./runner-capacity";
+import { planningRunSql, runnerSlotOccupancySql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
@@ -47,6 +47,7 @@ export type SchedulerItem = {
   turn: string;
   mergePosition: number | null;
   mergeAt: number | null;
+  planning: number;
 };
 
 type ItemScheduling = {
@@ -252,6 +253,9 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         owner: r.owner,
         repo: r.repo,
         turn: sql<string>`COALESCE('user:'||i.owner_user_id,'')`,
+        planning: num(
+          sql`EXISTS(SELECT 1 FROM work_item_task t WHERE t.item_id=i.id AND t.plan_scope='project')`,
+        ),
         mergePosition:
           num(sql`CASE WHEN e.item_id IS NULL THEN NULL ELSE (SELECT count(*) FROM merge_queue_entry o
           JOIN work_item ow ON ow.id=o.item_id WHERE o.repository=e.repository
@@ -292,7 +296,8 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
         capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
         used: num(sql`${runnerSlotOccupancySql(sql`r.id`, now)} +
           (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}
-            AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
+            AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id)
+            AND NOT ${planningRunSql(sql`v.run_id`)})`),
       })
       .from(r)
       .leftJoin(c, eq(c.runnerId, r.id))

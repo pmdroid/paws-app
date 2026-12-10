@@ -1,6 +1,7 @@
 import { and, eq, exists, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Db, Q } from "./db";
 import { INSTANCE_DEAD_MS, ownerGoneSteps } from "./instances";
+import { planningRunSql } from "./runner-capacity";
 
 export const RUNNER_RESERVATION_MS = 120_000;
 
@@ -168,6 +169,7 @@ export function* unassignedRunnerReservationsSteps(
             : ne(runnerReservation.instanceId, exceptInstanceId),
           sql`NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=runner_reservation.run_id
             AND w.runner_id=runner_reservation.runner_id)`,
+          sql`NOT ${planningRunSql(sql`runner_reservation.run_id`)}`,
         ),
       )
       .groupBy(runnerReservation.runnerId),

@@ -3,6 +3,7 @@ export {
   dispatch,
   recordPlacementRace,
   hintedPaths,
+  PLANNING_PLACES,
   projectLeadId,
   registerScheduler,
   saveSchedulingContextSteps,

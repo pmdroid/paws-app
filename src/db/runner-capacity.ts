@@ -12,6 +12,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  ne,
   notInArray,
   or,
   sql,
@@ -127,9 +128,14 @@ export async function runnerHasCapacity(
 
 const SLOT_WORK_KINDS = ["run", "review", "task", "check"];
 
+export const planningRunSql = (runId: SQL) =>
+  sql`EXISTS(SELECT 1 FROM run pr JOIN work_item_task pt ON pt.item_id=pr.item_id
+    WHERE pr.id=${runId} AND pt.plan_scope='project')`;
+
 const occupiedWorkSql = (now: number, excludeRunId = "") =>
   sql`NOT EXISTS(SELECT 1 FROM runner_command command WHERE command.id=w.command_id
     AND command.kind NOT IN ${SLOT_WORK_KINDS})
+  AND NOT ${planningRunSql(sql`w.run_id`)}
   AND ((w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)} AND w.run_id<>${excludeRunId})
     OR ${teardownUnresolved})`;
 
@@ -243,6 +249,7 @@ function* betweenCommandHoldersSteps(q: Q, runnerIds: string[], now: number) {
           ),
           inArray(r.status, ["active", "provisioning"]),
           sql`NOT ${teardownUnresolved}`,
+          sql`NOT ${planningRunSql(sql`w.run_id`)}`,
           sql`NOT ${ciWaitingSql(q, "r")}`,
           sql`NOT EXISTS(SELECT 1 FROM runner_execution_usage u WHERE u.run_id=w.run_id
             AND u.runner_id<>w.runner_id AND u.ended_at IS NOT NULL AND NOT EXISTS(
@@ -300,6 +307,35 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
   for (const row of yield* betweenCommandHoldersSteps(q, runnerIds, now))
     fleet.get(row.runnerId)!.holderRunIds.push(row.runId);
   return fleet;
+}
+
+/** Planning sessions per runner: leased work and reservations not yet assigned there. */
+export function* runnerPlanningSessionsSteps(q: Q, now: number, excludeRunId = "") {
+  const { runnerWork: w, runnerReservation: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinct({ runnerId: w.runnerId, runId: w.runId })
+      .from(w)
+      .where(
+        and(
+          isNull(w.endedAt),
+          gt(w.leaseUntil, runnerLeaseCutoff(now)),
+          ne(w.runId, excludeRunId),
+          planningRunSql(sql`${w.runId}`),
+        ),
+      )
+      .union(
+        q.orm
+          .select({ runnerId: v.runnerId, runId: v.runId })
+          .from(v)
+          .where(
+            and(gt(v.expiresAt, now), ne(v.runId, excludeRunId), planningRunSql(sql`${v.runId}`)),
+          ),
+      ),
+  );
+  const sessions = new Map<string, number>();
+  for (const row of rows) sessions.set(row.runnerId, (sessions.get(row.runnerId) ?? 0) + 1);
+  return sessions;
 }
 
 function* runnerOccupancyCapacitySteps(q: Q, runnerId: string) {
