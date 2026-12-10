@@ -1,5 +1,5 @@
 import { providerUsageSteps } from "./account-provider-usage";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthFailureSteps, setAgentAccountSignInMethodSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
@@ -20,6 +20,7 @@ export type AgentAccountOverview = {
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
+  signInMethod?: "google-ai-plan";
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -46,6 +47,7 @@ export function* agentAccountOverviewSteps(
         position: a.position,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
+        signInMethod: a.signInMethod,
         signedOut: s.ciphertext,
         refreshedAt: c.updatedAt,
         refreshedBy: c.runnerId,
@@ -102,6 +104,7 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
+    ...(row.signInMethod ? { signInMethod: row.signInMethod } : {}),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null
@@ -222,4 +225,5 @@ export function* signOutAgentAccountSteps(
       .onConflictDoUpdate({ target: c.accountId, set: signedOut }),
   );
   yield* putAgentCredentialSecretSteps(q, row.id, null, input.now);
+  yield* setAgentAccountSignInMethodSteps(q, row.id, null);
 }

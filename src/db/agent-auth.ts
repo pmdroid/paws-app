@@ -87,3 +87,42 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
     ? { ...state, updatedAt: credential.updatedAt }
     : null;
 }
+export function* googleSignInAccountSteps(q: Q, workspaceId: string, id: string) {
+  const a = q.t.agentAccount;
+  const row = yield* q.one(
+    q.orm
+      .select({ acceptedAt: a.googleTermsAcceptedAt })
+      .from(a)
+      .where(
+        and(
+          eq(a.id, id),
+          eq(a.workspaceId, workspaceId),
+          eq(a.agent, "opencode"),
+          isNull(a.removedAt),
+        ),
+      ),
+  );
+  if (!row) throw new AgentAccountError("not_found", "Only OpenCode accounts use a Google AI plan");
+  return row;
+}
+export function* acceptGoogleTermsSteps(
+  q: Q,
+  input: { workspaceId: string; accountId: string; userId: string; now: number },
+) {
+  yield* googleSignInAccountSteps(q, input.workspaceId, input.accountId);
+  const a = q.t.agentAccount;
+  yield* q.exec(
+    q.orm
+      .update(a)
+      .set({ googleTermsAcceptedBy: input.userId, googleTermsAcceptedAt: input.now })
+      .where(eq(a.id, input.accountId)),
+  );
+}
+export function* setAgentAccountSignInMethodSteps(
+  q: Q,
+  id: string,
+  signInMethod: "google-ai-plan" | null,
+) {
+  const a = q.t.agentAccount;
+  yield* q.exec(q.orm.update(a).set({ signInMethod }).where(eq(a.id, id)));
+}

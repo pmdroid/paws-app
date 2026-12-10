@@ -521,6 +521,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     ["DELETE", "/api/runners/agent-accounts/:id/credential"],
     ["PUT", "/api/runners/agent-accounts/:id/token"],
     ["PUT", "/api/runners/agent-accounts/:id/api-key"],
+    ["POST PUT", "/api/runners/agent-accounts/:id/google-sign-in"],
+    ["POST", "/api/runners/agent-accounts/:id/google-terms"],
   ].map(([method, pattern]) =>
     api(method!, pattern!, "delegated", "src/account-management", {
       via: "/api/runners/agent-accounts",

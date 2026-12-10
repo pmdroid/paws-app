@@ -155,3 +155,53 @@ export function fakeXaiOAuth(now: () => number) {
     close: () => server.stop(true),
   };
 }
+export function fakeGoogleOAuth(now: () => number) {
+  const calls: { path: string; form: Record<string, string>; dpop: string | null }[] = [];
+  const quota = "https://www.googleapis.com/auth/generative-language.peruserquota";
+  const options = { nonce: "", scope: `openid email profile ${quota}`, refresh: true, revoked: "" };
+  let refreshToken = "";
+  let generation = 0;
+  const jwt = (body: object) =>
+    "header." + Buffer.from(JSON.stringify(body)).toString("base64url") + ".signature";
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      const form = Object.fromEntries(new URLSearchParams(await request.text()));
+      calls.push({ path, form, dpop: request.headers.get("dpop") });
+      if (path === "/revoke") return new Response(null, { status: 200 });
+      if (form.grant_type === "refresh_token" && form.refresh_token !== refreshToken)
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      refreshToken = options.refresh ? "google-refresh-" + ++generation : refreshToken;
+      return Response.json(
+        {
+          access_token: "google-access-" + generation,
+          ...(options.refresh ? { refresh_token: refreshToken } : {}),
+          expires_in: 3600,
+          scope: options.scope,
+          id_token: jwt({
+            iss: "https://accounts.google.com",
+            aud: "680186431664-n77kagmc2shlutibutg718vdv027dpl1.apps.googleusercontent.com",
+            exp: Math.floor(now() / 1000) + 3600,
+            nonce: options.nonce,
+            email: "plan@test.invalid",
+            sub: "google-sub",
+          }),
+        },
+        { headers: { "dpop-nonce": "nonce-" + generation } },
+      );
+    },
+  });
+  return {
+    calls,
+    options,
+    endpoints: {
+      authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+      token: server.url.origin + "/token",
+      revoke: server.url.origin + "/revoke",
+    },
+    revokeRefresh: () => (refreshToken = "revoked"),
+    close: () => server.stop(true),
+  };
+}
