@@ -20,6 +20,12 @@ export const PLAN_PROMPT = [
   '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
 ].join("\n\n");
 
+export const PLAN_MOCKS_PROMPT = [
+  "Mocks: when the idea has a user interface, write each screen as a self-contained HTML file in this workspace, outside ./repository, which stays read-only.",
+  "Render each screen to a PNG at 1440x900 with a headless browser if this runner has one, for example `bunx playwright screenshot --viewport-size=1440,900 screen.html screen.png`, and publish each PNG with publish_artifact.",
+  "If no browser works, publish the HTML file with publish_artifact instead and say so. Make no mocks for an idea without a user interface.",
+].join("\n");
+
 export type PlanResult = { summary: string; drafts: SubIssueDraft[] };
 
 /** Read the summary and the drafts from the plan turn's final message. */
