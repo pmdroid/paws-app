@@ -1,6 +1,7 @@
 import { writeAgentSettings } from "../fixture-agent-defaults";
 import { AgentServiceError } from "../../src/core";
 import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
+import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { seed } from "../pglite-fixtures";
 import { workspaceWithRunners } from "../runner-slot-fixture";
@@ -86,15 +87,21 @@ agents:
       { reads, first },
     );
     availableAgent = "claude";
-    await proof.delegate(ACME_B);
     const thoughts = () =>
       proof.linear.progress.filter(
         ({ kind, body }) => kind === "thought" && body.startsWith("`.agents/paws.yaml` asks for "),
       );
-    await proof.waitFor(
-      "second issue starts and reports both fallbacks",
-      () => turns >= 3 && thoughts().length === 2,
-    );
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => void lines.push(line));
+    try {
+      await proof.delegate(ACME_B);
+      await proof.waitFor(
+        "second issue starts and reports both fallbacks",
+        () => turns >= 3 && thoughts().length === 2,
+      );
+    } finally {
+      restore();
+    }
     const second = await snapshot(ACME_B.issueId);
     proof.expect(
       "the second issue reads the updated file, uses both workspace defaults and explains why",
@@ -107,6 +114,22 @@ agents:
         thoughts().some(({ body }) => body.includes("the model is missing")) &&
         thoughts().some(({ body }) => body.includes("no usable agent account")),
       { second, thoughts: thoughts() },
+    );
+    const refused = lines.filter((line) => line.startsWith("repository profile refused "));
+    proof.expect(
+      "the second run journals one refusal line per role",
+      refused.length === 2 &&
+        refused.some(
+          (line) =>
+            line.includes("role=implementer") &&
+            line.includes('requested="codex missing high"') &&
+            line.includes(`reason="the model is missing from eligible runners' probed catalogs"`) &&
+            line.includes('using="claude (default model)"'),
+        ) &&
+        refused.some(
+          (line) => line.includes("role=reviewer") && line.includes("no usable agent account"),
+        ),
+      refused,
     );
     await writeAgentSettings(process.env.PAWS_HOME!, {
       defaults: {

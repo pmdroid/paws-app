@@ -46,7 +46,7 @@ import {
   type AgentProfiles,
   type AgentSettings,
 } from "../config";
-import { RunnerHealthResultSchema, labelModels } from "../runner-protocol";
+import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import {
   BUNDLED_MODELS,
@@ -158,9 +158,11 @@ export function* repositoryProfileSteps(
       if (!row) continue;
       const header = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
       const ids = model === null ? [header.identity?.model] : header.models?.map(({ id }) => id);
+      const alias = model === null ? undefined : catalogModelId(model, header.models ?? []);
       for (const id of ids ?? []) {
         if (!id) continue;
-        listed.add(id);
+        const key = model !== null && id === alias ? model : id;
+        listed.add(key);
         if (effort !== undefined) {
           const probe = yield* latestModelCatalogRowSteps(q, runner.id, agent, id);
           const result = probe
@@ -170,8 +172,8 @@ export function* repositoryProfileSteps(
               : null;
           if (!result?.efforts?.some((choice) => choice.id === effort)) continue;
         }
-        let runners = supported.get(id);
-        if (!runners) supported.set(id, (runners = new Set()));
+        let runners = supported.get(key);
+        if (!runners) supported.set(key, (runners = new Set()));
         runners.add(runner.id);
       }
     }
@@ -299,7 +301,10 @@ export function createRunnerModels(
     if (!ids.length) return undefined;
     const eligible = new Set<string>();
     for (const { agent, model } of yield* modelsInUse()) {
-      if (agent === source.agent && model) eligible.add(resolveModelFamily(model, ids));
+      if (agent === source.agent && model)
+        eligible.add(
+          catalogModelId(model, catalog?.models ?? []) ?? resolveModelFamily(model, ids),
+        );
     }
     for (const model of ids) {
       if (!eligible.has(model)) continue;
