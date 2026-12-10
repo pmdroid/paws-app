@@ -2,7 +2,7 @@ version: 1
 closeout: { test: runner, check_results: notify }
 agents:
   implementer: { agent: claude, model: claude-opus-5-5, effort: medium }
-  reviewer: { agent: codex, model: gpt-6.2-sol, effort: medium }
+  reviewer: { agent: claude, model: claude-sonnet-5-5, effort: medium }
 vm:
   packages:
     - libnspr4
