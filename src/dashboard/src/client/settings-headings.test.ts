@@ -9,6 +9,7 @@ import { createHookSettings } from "./hooks";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
+import { createPlanningSettings } from "./planning-settings";
 import { createQueueSettings } from "./queue-settings";
 import { unmountReactRoots } from "./react-roots";
 import { mountRepositorySettings } from "./repository-settings";
@@ -57,6 +58,7 @@ const RESPONSES: Record<string, unknown> = {
     approvalsBeforeAuto: 2,
     approvedSplits: 1,
   },
+  "/api/settings/planning": { enabled: false },
   "/api/settings/storage": {
     kind: "local",
     source: "settings",
@@ -98,6 +100,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "agent-account-settings": createAgentAccountSettings,
   "queue-settings": () => createQueueSettings(),
   "split-settings": createSplitSettings,
+  "planning-settings": createPlanningSettings,
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,

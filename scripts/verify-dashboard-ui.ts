@@ -1397,7 +1397,7 @@ async function verifyIssuesList() {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
     await expect(groups.first()).toHaveText("Needs you1");
-    await expect(tabs.nth(2)).toHaveText("Needs you1");
+    await expect(tabs.nth(3)).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
@@ -1696,7 +1696,7 @@ async function verifyDashboard() {
     );
     await admin.locator("#issue-vm-workspaceMax").fill("900");
     await admin.getByRole("button", { name: "Save limits", exact: true }).click();
-    await expect(admin.getByRole("alert")).toContainText("from 1 to 500");
+    await expect(admin.locator('[data-note="limits"]')).toContainText("from 1 to 500");
     for (const [key, value] of [
       ["perMember", "3"],
       ["workspaceMax", "20"],
@@ -1750,6 +1750,12 @@ async function verifyDashboard() {
       await route.fulfill({ json: { ...splits, approvedSplits: 1 } });
     };
     await admin.route("**/api/settings/splits", splitRoute);
+    let planning = { enabled: false };
+    const planningRoute = async (route: Route) => {
+      if (route.request().method() === "PUT") planning = route.request().postDataJSON();
+      await route.fulfill({ json: planning });
+    };
+    await admin.route("**/api/settings/planning", planningRoute);
     await visit(admin, width, "splits", "/dashboard/workspace/splits", "Issue splits");
     await expect(admin.locator("#split-progress")).toHaveText(
       "1 approved split so far; splits are automatic after 2.",
@@ -1759,7 +1765,7 @@ async function verifyDashboard() {
     await expect(admin.getByRole("alert")).toHaveText(
       "splits.maxSubIssues must be a whole number from 1 to 5",
     );
-    await admin.getByRole("switch").uncheck();
+    await admin.locator("#split-settings").getByRole("switch").uncheck();
     await admin.locator("#split-max-sub-issues").fill("4");
     await admin.locator("#split-approvals").fill("5");
     await admin.getByRole("button", { name: "Save split settings", exact: true }).click();
@@ -1767,13 +1773,30 @@ async function verifyDashboard() {
     expect(splits).toEqual({ enabled: false, maxSubIssues: 4, approvalsBeforeAuto: 5 });
     await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
     await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
+    await visit(admin, width, "planning", "/dashboard/workspace/splits", "Issue splits");
+    const planningSwitch = admin.getByRole("switch", { name: "Planning sessions (experimental)" });
+    await expect(planningSwitch).not.toBeChecked();
+    await planningSwitch.check();
+    await expect(admin.locator("#planning-settings")).toContainText(
+      "Planning sessions setting saved.",
+    );
+    expect(planning).toEqual({ enabled: true });
+    await expect(planningSwitch).toBeChecked();
+    await admin.screenshot({ path: join(out, `planning-${width}.png`), fullPage: true });
     const splitMember = await open(width);
     await splitMember.route("**/api/settings/splits", splitRoute);
+    await splitMember.route("**/api/settings/planning", planningRoute);
     await visit(splitMember, width, "splits-member", "/dashboard/workspace/splits", "Issue splits");
     await expect(splitMember.locator("#split-settings input:disabled")).toHaveCount(3);
     await expect(splitMember.getByRole("button", { name: "Save split settings" })).toHaveCount(0);
     await expect(splitMember.locator("#split-settings")).toContainText(
       "Only workspace admins can change splits.",
+    );
+    await expect(
+      splitMember.getByRole("switch", { name: "Planning sessions (experimental)" }),
+    ).toBeDisabled();
+    await expect(splitMember.locator("#planning-settings")).toContainText(
+      "Only a workspace admin can change this.",
     );
     await splitMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
