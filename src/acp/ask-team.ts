@@ -1043,6 +1043,7 @@ export function parsePullRequest(value: {
   title?: unknown;
   body?: unknown;
   remaining?: unknown;
+  labels?: unknown;
 }): PullRequestDescription {
   if (typeof value.title !== "string" || typeof value.body !== "string")
     throw new Error("open_pull_request requires a title and a body");
@@ -1053,7 +1054,23 @@ export function parsePullRequest(value: {
   if (body.length < 1 || body.length > 12_000)
     throw new Error("open_pull_request needs a body of 1 to 12000 characters");
   const remaining = parseRemainingSubIssues(value.remaining);
-  return remaining.length ? { title, body, remaining } : { title, body };
+  const labels = parsePullRequestLabels(value.labels);
+  return {
+    title,
+    body,
+    ...(remaining.length ? { remaining } : {}),
+    ...(labels.length ? { labels } : {}),
+  };
+}
+
+function parsePullRequestLabels(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 10)
+    throw new Error("open_pull_request labels must be a list of at most 10 labels");
+  for (const label of value)
+    if (typeof label !== "string" || label.length < 1 || label.length > 50 || !oneLine(label))
+      throw new Error("open_pull_request labels must each be one line of 1 to 50 characters");
+  return [...new Set<string>(value)];
 }
 
 export function parsePostUpdate(value: { text?: unknown }): string {

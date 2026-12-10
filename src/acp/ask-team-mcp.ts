@@ -188,6 +188,13 @@ const PULL_REQUEST_TOOL = {
           additionalProperties: false,
         },
       },
+      labels: {
+        type: "array",
+        maxItems: 10,
+        items: { type: "string", minLength: 1, maxLength: 50 },
+        description:
+          "Labels the repository's rules require when a pull request opens (for example a backport label). Paws adds them when it publishes; it never creates labels.",
+      },
     },
     required: ["title", "body"],
     additionalProperties: false,

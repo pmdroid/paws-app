@@ -252,7 +252,11 @@ const closeoutFields = {
     })
     .optional(),
   pullRequestDraft: z
-    .strictObject({ title: oneLine(256), body: z.string().min(1).max(12_000) })
+    .strictObject({
+      title: oneLine(256),
+      body: z.string().min(1).max(12_000),
+      labels: PullRequestLabelsSchema.optional(),
+    })
     .optional(),
 };
 
