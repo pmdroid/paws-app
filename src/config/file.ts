@@ -149,7 +149,9 @@ function assignTable(config: PawsConfigFile, section: string, table: Record<stri
   if (!knownConfigSection(section) && !(values.length > 0 && values.every(isTable)))
     throw new Error(`Saved settings have an unknown section: ${section}`);
   if (
-    /^(brief|time_limits|member_vm|splits|planning|experimental|linear_session)(\.|$)/.test(section) ||
+    /^(brief|time_limits|member_vm|splits|planning|experimental|linear_session)(\.|$)/.test(
+      section,
+    ) ||
     section.startsWith("vm_sizes.")
   )
     return;
