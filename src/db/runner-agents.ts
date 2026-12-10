@@ -186,7 +186,7 @@ function* targets(q: Q, runnerId: string) {
  * Why Paws no longer sends a target, or null. It must still be eligible in the catalog with the
  * integrity it was chosen with.
  */
-function* blocked(q: Q, target: TargetRecord) {
+function* blocked(q: Q, target: Pick<TargetRecord, "agent" | "version" | "integrity">) {
   const row = yield* readAgentVersionSteps(q, target.agent, target.version);
   if (!row || row.status !== "eligible" || row.integrity !== target.integrity)
     return `Paws no longer offers ${name(target.agent)} ${target.version}${row?.reason ? `: ${row.reason}` : "."}`;
@@ -291,6 +291,74 @@ export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: s
       ),
   );
   return row?.version ?? null;
+}
+
+export const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
+
+export type PendingRunnerAgentUpdate = {
+  runnerId: string;
+  runner: string;
+  agent: string;
+  id: string;
+  version: string;
+  stalled: boolean;
+};
+
+export function* pendingRunnerAgentUpdatesSteps(
+  q: Q,
+  at: number,
+  only?: { runnerId: string; agent: string },
+) {
+  const { runner, runnerAgent, runnerAgentTarget } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        runnerId: runnerAgentTarget.runnerId,
+        runner: runner.name,
+        agent: runnerAgentTarget.agent,
+        id: runnerAgentTarget.id,
+        version: runnerAgentTarget.version,
+        integrity: runnerAgentTarget.integrity,
+        requestedAt: runnerAgentTarget.requestedAt,
+      })
+      .from(runnerAgentTarget)
+      .innerJoin(runner, eq(runner.id, runnerAgentTarget.runnerId))
+      .where(
+        and(
+          only && eq(runnerAgentTarget.runnerId, only.runnerId),
+          only && eq(runnerAgentTarget.agent, only.agent),
+        ),
+      )
+      .orderBy(runnerAgentTarget.runnerId, runnerAgentTarget.agent),
+  );
+  const pending: PendingRunnerAgentUpdate[] = [];
+  for (const row of rows) {
+    const current = yield* runnerAgentCurrentVersionSteps(q, row.runnerId, row.agent);
+    if (current === null || Bun.semver.order(row.version, current) <= 0) continue;
+    if ((yield* blocked(q, row)) !== null) continue;
+    const reports = yield* q.all(
+      q.orm
+        .select({ status: runnerAgent.status })
+        .from(runnerAgent)
+        .where(
+          and(
+            eq(runnerAgent.runnerId, row.runnerId),
+            eq(runnerAgent.agent, row.agent),
+            eq(runnerAgent.targetId, row.id),
+          ),
+        ),
+    );
+    if (reports.some((report) => report.status === "failed")) continue;
+    pending.push({
+      runnerId: row.runnerId,
+      runner: row.runner,
+      agent: row.agent,
+      id: row.id,
+      version: row.version,
+      stalled: reports.length === 0 && at - row.requestedAt >= AGENT_UPDATE_STALL_MS,
+    });
+  }
+  return pending;
 }
 
 function* saveTarget(

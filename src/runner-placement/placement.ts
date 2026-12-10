@@ -444,6 +444,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           agent,
           input.profile?.model,
           !!options.apiKeySteps,
+          at,
         ))) &&
       !(
         pinnedFit &&

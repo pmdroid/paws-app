@@ -11,7 +11,7 @@ import {
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
-  agentCatalogSummarySteps,
+  pendingRunnerAgentUpdatesSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
   latestModelCatalogRowSteps,
@@ -129,16 +129,16 @@ export function* modelRefusalSteps(
   agent: string,
   model: string | null | undefined,
   routed: boolean,
+  at: number,
 ): Steps<AccountRefusal | null> {
   const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
-  const offered = version
-    ? (yield* agentCatalogSummarySteps(q)).find((entry) => entry.agent === agent)?.offered
-    : null;
-  if (
-    (offered && version && Bun.semver.order(version, offered) < 0) ||
-    (version && catalog && catalog.agentVersion !== version)
-  )
+  const updating =
+    version !== null &&
+    (yield* pendingRunnerAgentUpdatesSteps(q, at, { runnerId, agent })).some(
+      (update) => !update.stalled,
+    );
+  if (updating || (version && catalog && catalog.agentVersion !== version))
     return { reason: `${agent} is updating on this runner`, code: "upgrading" };
   if (routed && openRouterModel(agent, model)) return null;
   if (!catalog && (model || version))
@@ -205,7 +205,7 @@ export function* resolveRunnerAccountSteps(
       const refusal =
         input.catalog === false
           ? null
-          : yield* modelRefusalSteps(q, runner.id, input.agent, input.model, !!routed);
+          : yield* modelRefusalSteps(q, runner.id, input.agent, input.model, !!routed, input.at);
       if (refusal) return refusal;
       return {
         account: { accountId: binding.accountId, bindingId: binding.id, named: true },
@@ -313,7 +313,7 @@ function* canBindOnResumeSteps(
     )
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
-    if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed)) continue;
+    if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now)) continue;
     const health = yield* bindingAccountHealthSteps(
       q,
       { ...account, workspaceId, agent, runnerId },
