@@ -4,8 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { returnRunnerAgentCredentials } from "../runner-execution";
-import type { RunnerAgentCredentialFiles } from "../runner-protocol";
 import {
+  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+  type RunnerAgentCredentialFiles,
+} from "../runner-protocol";
+import {
+  GOOGLE_AI_PLAN_TOO_OLD,
+  googleAiPlanAllowance,
+  googleAiPlanModel,
   OPENCODE_CREDENTIAL_FILE,
   OPENCODE_DATABASE,
   collectOpenCodeCredential,
@@ -159,4 +165,69 @@ test("stops when the CLI does not create its database", async () => {
   await expect(placeOpenCodeCredential(root, "opencode", async () => {})).rejects.toThrow(
     "OpenCode did not create its database",
   );
+});
+
+const google = {
+  type: "oauth",
+  methodID: "google-ai-plan",
+  access: "ya29.access",
+  refresh: "",
+  expires: 1_900_000_000_000,
+  metadata: { email: "a@example.com", sub: "1", dpopKey: { kty: "EC" }, dpopNonce: "n" },
+};
+
+function googleHome(): string {
+  const root = home(null);
+  mkdirSync(dirname(join(root, GOOGLE_AI_PLAN_CREDENTIAL_FILE)), { recursive: true });
+  writeFileSync(join(root, GOOGLE_AI_PLAN_CREDENTIAL_FILE), JSON.stringify(google));
+  return root;
+}
+
+test("writes a Google AI plan credential as its own integration and drops the OpenCode row", async () => {
+  const root = googleHome();
+  await migrate(root)();
+  insert(root, "cred_zen", "opencode", credential);
+  expect(
+    await placeOpenCodeCredential(root, "opencode", migrate(root), async () => "2.5.1"),
+  ).toBeNull();
+  const stored = rows(root);
+  expect(stored.map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
+  expect(stored[0]?.active).toBe(1);
+  expect(JSON.parse(stored[0]!.value)).toEqual({ ...google, methodID: "google" });
+});
+
+test("refuses a Google AI plan turn on OpenCode older than v2.5.0", async () => {
+  for (const version of [async () => "2.4.5", async () => null]) {
+    const root = googleHome();
+    const calls: string[] = [];
+    await expect(
+      placeOpenCodeCredential(root, "opencode", migrate(root, calls), version),
+    ).rejects.toThrow(GOOGLE_AI_PLAN_TOO_OLD);
+    expect(calls).toEqual([]);
+  }
+});
+
+test("passes the Google AI plan model with its provider", () => {
+  expect(googleAiPlanModel("gemini-4-neon")).toBe("google-ai-plan/gemini-4-neon");
+  expect(googleAiPlanModel("google-ai-plan/gemini-4-neon")).toBe("google-ai-plan/gemini-4-neon");
+  expect(googleAiPlanModel(null)).toBeNull();
+});
+
+test("reports the monthly allowance with its reset time and ignores a burst", () => {
+  const now = 1_800_000_000_000;
+  const text = (reset: string) =>
+    `You've reached your monthly Google AI Ultra plan allowance in third-party apps.${reset} Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Learn more: https://ai.dev/connect`;
+  expect(googleAiPlanAllowance(text(" It resets in 5h 18m."), now)).toEqual({
+    window: "monthly allowance",
+    usedPercent: 100,
+    resetsAt: now + 318 * 60_000,
+  });
+  expect(googleAiPlanAllowance(text(" It resets in 2d 3h."), now)?.resetsAt).toBe(
+    now + (2 * 1440 + 180) * 60_000,
+  );
+  expect(googleAiPlanAllowance(text(""), now)?.resetsAt).toBeNull();
+  expect(
+    googleAiPlanAllowance("Google is limiting requests right now. Retrying shortly.", now),
+  ).toBeNull();
+  expect(googleAiPlanAllowance(undefined, now)).toBeNull();
 });

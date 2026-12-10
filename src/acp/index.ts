@@ -92,7 +92,11 @@ export {
 } from "./lifecycle";
 export { accountAgentEnv, accountHomeEnv, isBlockedEnv, minimalAgentEnv } from "./env";
 export { executeItem } from "./executor";
-export { readOpenCodeCredential, writeOpenCodeCredential } from "./opencode-turn";
+export {
+  readGoogleAiPlanCredential,
+  readOpenCodeCredential,
+  writeOpenCodeCredential,
+} from "./opencode-turn";
 export type { PolicyFilesLoad } from "./ask-team";
 export { GitError, git } from "./git";
 export { prepareRepositorySnapshot } from "./repository-snapshot";

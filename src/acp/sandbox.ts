@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   ftruncateSync,
   lstatSync,
@@ -22,6 +23,7 @@ const SESSION_DIRECTORIES: Partial<Record<AgentProfile["agent"], string>> = {
 };
 
 const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";
+const GOOGLE_AI_PLAN_CREDENTIAL = ".paws/opencode-google-ai-plan.json";
 const OPENCODE_TURN = fileURLToPath(new URL("./opencode-turn.ts", import.meta.url));
 
 const runtimeDirectory = () => `/run/user/${process.getuid!()}`;
@@ -82,7 +84,9 @@ export function sandboxedLaunch(input: {
       "--no-env-file",
       "--config=/dev/null",
       OPENCODE_TURN,
-      join(input.home, OPENCODE_CREDENTIAL),
+      existsSync(join(input.home, GOOGLE_AI_PLAN_CREDENTIAL))
+        ? join(input.home, GOOGLE_AI_PLAN_CREDENTIAL)
+        : join(input.home, OPENCODE_CREDENTIAL),
       env.OPENCODE_DB!,
       input.cwd,
       ...command,

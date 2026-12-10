@@ -16,6 +16,7 @@ import type { RunnerAccount } from "./accounts";
 import type { RunnerCodingAgent } from "./agents";
 
 const API_KEY_FILE = ".paws/api-key.json";
+export const GOOGLE_AI_PLAN_CREDENTIAL_FILE = ".paws/opencode-google-ai-plan.json";
 
 export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly string[]> = {
   claude: [
@@ -26,7 +27,12 @@ export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly s
   ],
   codex: [".codex/auth.json", API_KEY_FILE],
   grok: [".grok/auth.json", API_KEY_FILE],
-  opencode: [".local/share/opencode/auth.json", ".paws/opencode-credential.json", API_KEY_FILE],
+  opencode: [
+    ".local/share/opencode/auth.json",
+    ".paws/opencode-credential.json",
+    GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+    API_KEY_FILE,
+  ],
 };
 
 export type RunnerAgentSignIn = "central" | "api_key" | "oauth_token";
@@ -183,10 +189,15 @@ const GROK_AUTH = ".grok/auth.json";
 
 export function accessCredentialFiles(blob: string): RunnerAgentCredentialFiles {
   return RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)).map((file) => {
-    if (![".codex/auth.json", OPENCODE_AUTH, GROK_AUTH].includes(file.path))
+    if (
+      ![".codex/auth.json", OPENCODE_AUTH, GOOGLE_AI_PLAN_CREDENTIAL_FILE, GROK_AUTH].includes(
+        file.path,
+      )
+    )
       throw new Error("Unsupported central credential");
     const auth = JSON.parse(Buffer.from(file.data, "base64").toString());
-    if (file.path === OPENCODE_AUTH) auth.refresh = "";
+    if (file.path === OPENCODE_AUTH || file.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE)
+      auth.refresh = "";
     else if (file.path === GROK_AUTH) auth.refresh_token = null;
     else auth.tokens.refresh_token = "";
     return { ...file, data: Buffer.from(JSON.stringify(auth)).toString("base64") };
@@ -199,7 +210,9 @@ export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): numbe
     const oauth = parseCredentialJson(Buffer.from(claude.data, "base64").toString())?.claudeAiOauth;
     return oauth?.refreshToken === null ? time(oauth.expiresAt) : null;
   }
-  const opencode = files.find((entry) => entry.path === OPENCODE_AUTH);
+  const opencode = files.find(
+    (entry) => entry.path === OPENCODE_AUTH || entry.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+  );
   if (opencode) {
     const auth = JSON.parse(Buffer.from(opencode.data, "base64").toString());
     if (auth.type !== "oauth" || auth.refresh !== "") return null;
