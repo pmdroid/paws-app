@@ -13,3 +13,7 @@ export function envVariable(sources: FieldSources | undefined, key: string): str
 export function envNote(variable: string): string {
   return `<small class="sub font-normal" data-env-source>Set by <code>${esc(variable)}</code> in the service environment</small>`;
 }
+
+export function environmentHint(variable: string): string {
+  return `<p class="ds-hint">Set by <code>${esc(variable)}</code>. Change it in the service environment.</p>`;
+}

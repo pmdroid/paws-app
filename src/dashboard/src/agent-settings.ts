@@ -11,8 +11,15 @@ export type AccountLists = {
   reviewer?: string[];
   reviewerFallback?: string[];
 };
+export type EnvironmentSource = { source: "environment"; variable: string };
 export type AgentSettings = {
-  defaults: Record<AgentRole, AgentProfile & { source?: { variable: string } }> & {
+  defaults: Record<
+    AgentRole,
+    AgentProfile & {
+      source?: { variable: string };
+      sources?: Partial<Record<"agent" | "model" | "effort", EnvironmentSource>>;
+    }
+  > & {
     reviewerFallback?: AgentProfile;
     helper?: AgentProfile;
     accounts?: AccountLists;

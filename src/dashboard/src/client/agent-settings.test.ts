@@ -604,3 +604,64 @@ test("optional defaults load, save, report field errors and clear", async () => 
     }
   });
 });
+
+test("an environment-set reviewer model shows as text with its variable while preset effort stays editable", () => {
+  const data: AgentSettings = {
+    ...settings(),
+    presets: {
+      Opus: {
+        implementer: { agent: "claude", model: "sonnet", effort: "high" },
+        reviewer: { agent: "codex", model: "gpt-5.4" },
+      },
+    },
+  };
+  data.defaults.reviewer.sources = {
+    model: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_MODEL" },
+  };
+  const html = renderAgentSettings(view(data));
+  expect(html).toContain(
+    '<div class="mt-2" data-env-source="model"><dt class="text-sm text-muted-foreground">Model</dt><dd class="m-0 text-sm">gpt-5.4<p class="ds-hint">Set by <code>PAWS_DEFAULT_REVIEWER_MODEL</code>. Change it in the service environment.</p></dd></div>',
+  );
+  expect(html.match(/data-env-source=/g)).toHaveLength(1);
+  expect(html).not.toMatch(/(?:id|name)="defaults-(implementer|reviewer)-/);
+  expect(html).toMatch(/<select id="preset-0-implementer-effort"/);
+});
+
+test("a 409 on save shows the API's message and reloads the settings", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const message = "Set by PAWS_DEFAULT_REVIEWER_MODEL. Change it in the service environment.";
+    let data: AgentSettings = settings();
+    const methods: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
+      methods.push(init?.method ?? "GET");
+      if (init?.method !== "PUT") return Response.json(data);
+      data = settings();
+      data.defaults.reviewer.sources = {
+        model: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_MODEL" },
+      };
+      return Response.json({ error: message }, { status: 409 });
+    }) as typeof fetch;
+    const root = win.document.createElement("div") as unknown as HTMLElement;
+    win.document.body.appendChild(root as never);
+    let completed = Promise.withResolvers<void>();
+    const controller = createAgentSettings(() => completed.resolve());
+    try {
+      controller.mount(root, "http://localhost:8787");
+      await completed.promise;
+      completed = Promise.withResolvers<void>();
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("submit", { bubbles: true }) as never);
+      await completed.promise;
+      expect(methods).toEqual(["GET", "PUT", "GET"]);
+      expect(root.querySelector('#settings-feedback [role="alert"]')?.textContent).toBe(message);
+      expect(root.querySelector('[data-env-source="model"]')?.textContent).toContain(
+        "PAWS_DEFAULT_REVIEWER_MODEL",
+      );
+    } finally {
+      controller.mount(root, null);
+    }
+  });
+});
