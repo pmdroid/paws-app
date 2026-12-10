@@ -108,7 +108,7 @@ export function* getAdmissionLabelsSteps(
   return row ?? null;
 }
 
-export function* itemRefusesGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean> {
+export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean | null> {
   const { workItem, runProfile } = q.t;
   const row = yield* q.one(
     q.orm
@@ -117,8 +117,11 @@ export function* itemRefusesGoogleAiPlanSteps(q: Q, itemId: string): Steps<boole
       .innerJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
       .where(eq(workItem.id, itemId)),
   );
-  const snapshot = row?.snapshot as
-    | { repositoryConfig?: { agents?: { google_ai_plan?: boolean } } }
-    | undefined;
-  return snapshot?.repositoryConfig?.agents?.google_ai_plan === false;
+  if (!row) return null;
+  const config = (
+    row.snapshot as {
+      repositoryConfig?: { kind?: string; agents?: { google_ai_plan?: boolean } };
+    }
+  ).repositoryConfig;
+  return config?.kind !== "unavailable" && config?.agents?.google_ai_plan !== false;
 }

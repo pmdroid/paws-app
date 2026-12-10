@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const MODEL = "google-ai-plan/gemini-4-neon";
 
-async function fixture() {
+async function fixture(stored = true) {
   const store = await tempStore();
   close = store.close;
   const { db } = store;
@@ -38,6 +38,24 @@ async function fixture() {
     setAgentAccountSignInMethodSteps(q, binding.accountId, "google-ai-plan"),
   );
   await queue("item");
+  const profile = (agents?: object) =>
+    db.transaction(function* (q) {
+      const run = yield* insertRunSteps(q, {
+        itemId: "item",
+        now: NOW,
+        status: "active",
+        kind: "implement",
+        agent: "opencode",
+      });
+      yield* setCurrentRunSteps(q, "item", run.id);
+      yield* saveRunProfileSteps(
+        q,
+        run.id,
+        { repositoryConfig: { vm: { packages: [] }, ...(agents ? { agents } : {}) } },
+        NOW,
+      );
+    });
+  if (stored) await profile();
   const runnerVersion = (version: string) =>
     seed(db, (q) => q.orm.update(q.t.runnerHostStatus).set({ runnerVersion: version }));
   const candidates = async (at: number, model = MODEL) => {
@@ -52,7 +70,7 @@ async function fixture() {
     });
     return { ids: found.map((runner) => runner.id), rejected };
   };
-  return { db, workspace, userId, runnerId, binding, runnerVersion, candidates };
+  return { db, workspace, userId, runnerId, binding, profile, runnerVersion, candidates };
 }
 
 test("a signed-in Google AI plan account lists its five models; a signed-out one lists none", async () => {
@@ -75,7 +93,7 @@ test("a signed-in Google AI plan account lists its five models; a signed-out one
 });
 
 test("Google AI plan models need a plan account on a runner at 0.1.134 or newer", async () => {
-  const { runnerVersion, candidates, runnerId } = await fixture();
+  const { profile, runnerVersion, candidates, runnerId } = await fixture();
   expect(await candidates(NOW)).toEqual({
     ids: [],
     rejected: ["model_not_offered: Google AI plan models need runner 0.1.134 or newer"],
@@ -85,10 +103,11 @@ test("Google AI plan models need a plan account on a runner at 0.1.134 or newer"
   expect((await candidates(NOW, "opencode/big-pickle")).rejected).toEqual([
     "model_not_offered: a Google AI plan account runs only Google AI plan models",
   ]);
+  expect((await candidates(NOW, null as unknown as string)).ids).toEqual([runnerId]);
 });
 
 test("a reached allowance holds the account until its reset, or for 24 hours without one", async () => {
-  const { db, workspace, binding, runnerVersion, candidates, runnerId } = await fixture();
+  const { db, workspace, binding, profile, runnerVersion, candidates, runnerId } = await fixture();
   await runnerVersion("0.1.134");
   const resetsAt = NOW + 60 * 60_000;
   const observe = (sourceId: string, at: number, reset: number | null) =>
@@ -124,25 +143,17 @@ test("a reached allowance holds the account until its reset, or for 24 hours wit
 });
 
 test("a repository with google_ai_plan: false is never placed on a plan account", async () => {
-  const { db, runnerVersion, candidates } = await fixture();
+  const { profile, runnerVersion, candidates } = await fixture(false);
   await runnerVersion("0.1.134");
-  expect((await candidates(NOW)).ids).toHaveLength(1);
-  await db.transaction(function* (q) {
-    const run = yield* insertRunSteps(q, {
-      itemId: "item",
-      now: NOW,
-      status: "active",
-      kind: "implement",
-      agent: "opencode",
-    });
-    yield* setCurrentRunSteps(q, "item", run.id);
-    yield* saveRunProfileSteps(
-      q,
-      run.id,
-      { repositoryConfig: { vm: { packages: [] }, agents: { google_ai_plan: false } } },
-      NOW,
-    );
+  expect(await candidates(NOW)).toEqual({
+    ids: [],
+    rejected: [
+      "other: Google AI plan accounts run only items whose repository settings are stored",
+    ],
   });
+  await profile();
+  expect((await candidates(NOW)).ids).toHaveLength(1);
+  await profile({ google_ai_plan: false });
   expect(await candidates(NOW)).toEqual({
     ids: [],
     rejected: ["other: the repository refuses Google AI plan accounts"],

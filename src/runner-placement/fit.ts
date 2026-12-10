@@ -15,7 +15,7 @@ import {
   pendingRunnerAgentUpdatesSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
-  itemRefusesGoogleAiPlanSteps,
+  itemAllowsGoogleAiPlanSteps,
   latestModelCatalogRowSteps,
   listAgentBindingsSteps,
   modelUnofferedReason,
@@ -60,7 +60,13 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index
 
 export type AccountRefusal = {
   reason: string;
-  code?: BindingUnavailableReason | "account-home" | "model" | "not_signed_in" | "upgrading";
+  code?:
+    | BindingUnavailableReason
+    | "account-home"
+    | "model"
+    | "not_signed_in"
+    | "upgrading"
+    | "repository";
   until?: number;
   account?: string;
   resetsAt?: number | null;
@@ -88,6 +94,7 @@ type SignInInput = {
   purpose: PlacementPurpose;
   at: number;
   itemId?: string;
+  admitting?: boolean;
   exceptCommandId?: string;
   excludeBindingIds?: readonly string[];
   bindingId?: string;
@@ -162,18 +169,24 @@ function* googleAiPlanRefusalSteps(
   accountId: string,
   model: string | null | undefined,
   itemId: string | undefined,
+  admitting = false,
 ): Steps<AccountRefusal | null> {
   const plan = (yield* agentAccountSignInMethodSteps(q, accountId)) === "google-ai-plan";
-  if (plan !== googleAiPlanModel(model))
+  if (!plan)
+    return googleAiPlanModel(model)
+      ? { reason: "Google AI plan models need a Google AI plan account", code: "model" }
+      : null;
+  if (model && !googleAiPlanModel(model))
+    return { reason: "a Google AI plan account runs only Google AI plan models", code: "model" };
+  const allowed = itemId ? yield* itemAllowsGoogleAiPlanSteps(q, itemId) : false;
+  if (allowed === false || (allowed === null && !admitting))
     return {
-      reason: plan
-        ? "a Google AI plan account runs only Google AI plan models"
-        : "Google AI plan models need a Google AI plan account",
-      code: "model",
+      reason:
+        allowed === false
+          ? "the repository refuses Google AI plan accounts"
+          : "Google AI plan accounts run only items whose repository settings are stored",
+      code: "repository",
     };
-  if (!plan) return null;
-  if (itemId && (yield* itemRefusesGoogleAiPlanSteps(q, itemId)))
-    return { reason: "the repository refuses Google AI plan accounts" };
   if (
     !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), GOOGLE_AI_PLAN_RUNNER_VERSION)
   )
@@ -223,6 +236,7 @@ export function* resolveRunnerAccountSteps(
       binding.accountId,
       input.model,
       input.itemId,
+      input.admitting,
     );
     if (planRefusal) {
       refusals.push(planRefusal);
@@ -360,7 +374,8 @@ function* canBindOnResumeSteps(
     )
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
-    if (yield* googleAiPlanRefusalSteps(q, runnerId, accountId, model, input.itemId)) continue;
+    if (yield* googleAiPlanRefusalSteps(q, runnerId, accountId, model, input.itemId, true))
+      continue;
     if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now)) continue;
     const health = yield* bindingAccountHealthSteps(
       q,
@@ -443,6 +458,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
         checkPaused: runner.readyWhenResumed,
         at: input.now,
         itemId: input.itemId,
+        admitting: true,
       },
       checks,
     );
