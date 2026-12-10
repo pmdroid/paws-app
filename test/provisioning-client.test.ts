@@ -190,6 +190,24 @@ describe("createVm", () => {
     }
   });
 
+  test("standalone placement sends the flag last and reports exe.dev's refusal", async () => {
+    const { exe, sent } = client(() =>
+      json({ error: "standalone VMs require team approval" }, 422),
+    );
+    const error = await failure(exe.createVm("ada-paws", { cpu: 4, standalone: true }));
+    expect(error.message).toBe(
+      "exe.dev refused Create VM for ada-paws with --cpu=4 --standalone: standalone VMs require team approval. Turn off standalone issue VMs in Settings, or ask exe.dev to enable them for your team.",
+    );
+    expectCode(
+      await failure(exe.createVm("ada-paws", { pool: "build", standalone: true })),
+      "createVm",
+      "invalid_command",
+    );
+    expect(sent.map((request) => request.body)).toEqual([
+      "new --name=ada-paws --cpu=4 --standalone",
+    ]);
+  });
+
   test("an invalid size fails before any request", async () => {
     const { exe, sent } = client(() => json(CREATED));
     for (const size of [

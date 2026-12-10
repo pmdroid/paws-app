@@ -51,6 +51,7 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     workspaceMax: 10,
     deleteAfterHours: 1,
     exeDevImage: false,
+    exeDevStandalone: false,
   });
 
   await seedSettings(
@@ -64,6 +65,7 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     workspaceMax: 10,
     deleteAfterHours: 1,
     exeDevImage: false,
+    exeDevStandalone: false,
   });
 
   const saved = await handleIssueVmSettingsRequest(
@@ -76,6 +78,7 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     workspaceMax: 500,
     deleteAfterHours: 1440,
     exeDevImage: false,
+    exeDevStandalone: false,
   });
   const stored = await savedSettingsText(db);
   expect(stored).toContain(
@@ -142,4 +145,27 @@ test("an admin can toggle exe.dev runner images and older clients preserve the c
     expect(await refused!.json()).toEqual({ error: "issue_vm.exe_dev_image must be a boolean" });
   }
   expect(await savedSettingsText(db)).toContain("exe_dev_image = false");
+});
+
+test("an admin can toggle standalone exe.dev issue VMs and other saves preserve the choice", async () => {
+  const { db, options } = await instance();
+  for (const exeDevStandalone of [true, false]) {
+    const saved = await handleIssueVmSettingsRequest(put({ exeDevStandalone }), options("admin"));
+    expect(saved!.status).toBe(200);
+    expect(await saved!.json()).toMatchObject({ exeDevStandalone });
+    const limits = await handleIssueVmSettingsRequest(put({ perMember: 3 }), options("admin"));
+    expect(await limits!.json()).toMatchObject({ perMember: 3, exeDevStandalone });
+    expect(await savedSettingsText(db)).toContain(`exe_dev_standalone = ${exeDevStandalone}`);
+  }
+  const denied = await handleIssueVmSettingsRequest(
+    put({ exeDevStandalone: true }),
+    options("member"),
+  );
+  expect(denied!.status).toBe(403);
+  const refused = await handleIssueVmSettingsRequest(
+    put({ exeDevStandalone: null }),
+    options("admin"),
+  );
+  expect(refused!.status).toBe(400);
+  expect(await refused!.json()).toEqual({ error: "issue_vm.exe_dev_standalone must be a boolean" });
 });

@@ -57,9 +57,14 @@ export function adoptVmCommand(name: string, pool: string): string {
   return `pool adopt --vm=${assertVmName("adoptVm", name)} --pool=${assertPoolName("adoptVm", pool)}`;
 }
 
-/** `new --name=<vm>` plus a flag for each size field that is set, then `--pool`. */
 export function newVmCommand(name: string, size: ExeDevVmSize = {}, image?: string): string {
   const vm = assertVmName("createVm", name);
+  if (size.standalone && size.pool !== undefined)
+    throw new ProvisioningError(
+      "createVm",
+      "invalid_command",
+      "exe.dev createVm: --standalone and --pool cannot be combined.",
+    );
   const flags = [`--name=${vm}`];
   if (size.cpu !== undefined) flags.push(`--cpu=${count("cpu", size.cpu)}`);
   if (size.diskGb !== undefined) flags.push(`--disk=${count("disk", size.diskGb)}GB`);
@@ -82,6 +87,7 @@ export function newVmCommand(name: string, size: ExeDevVmSize = {}, image?: stri
   }
   if (size.memoryGb !== undefined) flags.push(`--memory=${count("memory", size.memoryGb)}GB`);
   if (size.pool !== undefined) flags.push(`--pool=${assertPoolName("createVm", size.pool)}`);
+  if (size.standalone) flags.push("--standalone");
   return `new ${flags.join(" ")}`;
 }
 

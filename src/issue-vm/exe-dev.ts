@@ -1,3 +1,4 @@
+import type { IssueVmSettings } from "../config";
 import { journal } from "../journal";
 import {
   isProvisioningError,
@@ -21,13 +22,13 @@ const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PAC
 export function createExeDevIssueVms({
   exeDev,
   loadBootstrap,
-  useImage,
+  loadSettings,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
   exeDev: ExeDev;
   loadBootstrap: () => Promise<ExeDevBootstrap>;
-  useImage: () => Promise<boolean>;
+  loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
@@ -76,9 +77,13 @@ export function createExeDevIssueVms({
   return {
     async create(input) {
       const bootstrap = await loadBootstrap();
-      const version = (await useImage()) ? bootstrap.runnerVersion : undefined;
+      const { exeDevImage, exeDevStandalone } = await loadSettings();
+      const version = exeDevImage ? bootstrap.runnerVersion : undefined;
+      const size: ExeDevVmSize = exeDevStandalone
+        ? { ...input.size, standalone: true }
+        : input.size;
       const started = clock.now();
-      const { vm: created, image } = await createVm(input.name, input.size, version);
+      const { vm: created, image } = await createVm(input.name, size, version);
       await remember(input.name, created.id);
       if (input.packages?.length) {
         await input.recordPackages?.();

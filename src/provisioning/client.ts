@@ -425,7 +425,7 @@ function httpError(
   );
 }
 
-const SIZE_FLAGS = /^--(?:cpu|memory|disk|image|pool)=/;
+const SIZE_FLAGS = /^--(?:(?:cpu|memory|disk|image|pool)=|standalone$)/;
 const MAX_DETAIL = 300;
 
 /**
@@ -454,9 +454,12 @@ export function sizeRefused(
   token: string | null,
 ): ProvisioningError {
   const flags = command.split(" ").filter((flag) => SIZE_FLAGS.test(flag));
-  const change = flags.some((flag) => flag.startsWith("--pool="))
-    ? "Change the VM size in Settings or choose another pool."
-    : "Change the VM size in Settings.";
+  let change = "Change the VM size in Settings.";
+  if (flags.includes("--standalone"))
+    change =
+      "Turn off standalone issue VMs in Settings, or ask exe.dev to enable them for your team.";
+  else if (flags.some((flag) => flag.startsWith("--pool=")))
+    change = "Change the VM size in Settings or choose another pool.";
   return new ProvisioningError(
     "createVm",
     error.code,
