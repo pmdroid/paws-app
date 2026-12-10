@@ -1,9 +1,13 @@
 import type { Db, NotebookScope, NotebookScopeKind } from "../db";
 import {
+  NOTEBOOK_MARKS,
   editNotebook,
+  markNotebook,
+  notebookMarkCounts,
   readNotebook,
   renderNotebook,
   type Notebook,
+  type NotebookMarkCounts,
   type NotebookOperation,
 } from "./notebook";
 
@@ -32,6 +36,8 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
     "Required for add and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain.",
   old_text:
     "Required for patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. It selects the whole entry to replace or delete.",
+  marks:
+    "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
 } as const;
 
 export const NOTEBOOK_TITLES: Record<NotebookToolKind, string> = {
@@ -57,7 +63,7 @@ export type NotebookHostTool = {
 const listed = (kinds: readonly string[]) =>
   kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}` : (kinds[0] ?? "");
 
-function definition(kinds: readonly NotebookToolKind[], description: string) {
+function definition(kinds: readonly NotebookToolKind[], description: string, marks: boolean) {
   const described = (key: keyof typeof NOTEBOOK_PARAMETER_DESCRIPTIONS, rest: object) => ({
     ...rest,
     description: NOTEBOOK_PARAMETER_DESCRIPTIONS[key],
@@ -88,6 +94,23 @@ function definition(kinds: readonly NotebookToolKind[], description: string) {
             additionalProperties: false,
           },
         }),
+        ...(marks && {
+          marks: described("marks", {
+            type: "array",
+            minItems: 1,
+            maxItems: NOTEBOOK_MARKS,
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                verdict: { type: "string", enum: ["useful", "wrong"] },
+                note: { type: "string", maxLength: 200 },
+              },
+              required: ["id", "verdict"],
+              additionalProperties: false,
+            },
+          }),
+        }),
       },
       required: ["notebook"],
       additionalProperties: false,
@@ -103,6 +126,13 @@ const shown = (
   notebook: Notebook,
   entries: readonly { body: string }[] = notebook.entries,
 ) => [size(kind, notebook), renderNotebook(entries) || "No entries yet."].join("\n");
+
+const counted = (entries: readonly { id: string; body: string }[], counts: NotebookMarkCounts) =>
+  entries.map(({ id, body }) => {
+    const { useful = 0, wrong = 0 } = counts.get(id) ?? {};
+    const marked = useful || wrong ? ` (useful ${useful}, wrong ${wrong})` : "";
+    return { body: `[${id}]${marked} ${body}` };
+  });
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -123,6 +153,7 @@ export function notebookHostTool(input: {
   now: () => number;
   description?: string;
   used?: (scope: NotebookScope, read: { entryIds: string[]; chars: number }) => Promise<void>;
+  marks?: boolean;
 }): NotebookHostTool {
   const { db, scopes, now } = input;
   const kinds = scopes.map((scope) => scope.kind);
@@ -133,9 +164,53 @@ export function notebookHostTool(input: {
     if (selected.id === null) return selected.absent ?? `There is no ${kind} notebook.`;
     const actor = await input.actor();
     const scope: NotebookScope = { workspaceId: actor.workspaceId, kind, id: selected.id };
+    const marked =
+      args["marks"] === undefined || !input.marks ? [] : await storeMarks(scope, actor, args);
+    if (args["operations"] === undefined && marked.length > 0) return marked.join("\n");
+    const reply = await edit(kind, scope, actor, args);
+    return [...marked, reply].join("\n");
+  };
+  const storeMarks = async (
+    scope: NotebookScope,
+    actor: NotebookToolActor,
+    args: Record<string, unknown>,
+  ) => {
+    const raw = args["marks"];
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > NOTEBOOK_MARKS)
+      return [`Not marked: a call carries 1 to ${NOTEBOOK_MARKS} marks.`];
+    if (actor.itemId === null) return ["Not marked: marks need an issue."];
+    const marks = raw.map((value) => {
+      const mark = (typeof value === "object" && value !== null ? value : {}) as Record<
+        string,
+        unknown
+      >;
+      const note = mark["note"];
+      return {
+        id: text(mark["id"]),
+        verdict: text(mark["verdict"]),
+        ...(typeof note === "string" && { note }),
+      };
+    });
+    const result = await markNotebook(db, scope, marks, { itemId: actor.itemId, now: now() });
+    return [
+      ...(result.marked
+        ? [`Marked ${result.marked} ${result.marked === 1 ? "entry" : "entries"}.`]
+        : []),
+      ...result.refused.map((reason) => `Not marked: ${reason}.`),
+    ];
+  };
+  const edit = async (
+    kind: NotebookToolKind,
+    scope: NotebookScope,
+    actor: NotebookToolActor,
+    args: Record<string, unknown>,
+  ) => {
     if (args["operations"] === undefined) {
       const notebook = await readNotebook(db, scope);
-      const reply = shown(kind, notebook);
+      const entries = input.marks
+        ? counted(notebook.entries, await notebookMarkCounts(db, scope))
+        : notebook.entries;
+      const reply = shown(kind, notebook, entries);
       await input.used?.(scope, {
         entryIds: notebook.entries.map((entry) => entry.id),
         chars: reply.length,
@@ -175,7 +250,9 @@ export function notebookHostTool(input: {
     return [`Saved. ${size(kind, result)}`, ...duplicates].join("\n");
   };
   return {
-    definitions: [definition(kinds, input.description ?? NOTEBOOK_TOOL_DESCRIPTION)],
+    definitions: [
+      definition(kinds, input.description ?? NOTEBOOK_TOOL_DESCRIPTION, input.marks === true),
+    ],
     async call(name, args) {
       if (name !== "notebook") return { text: `Unknown tool ${name}.`, isError: true };
       try {

@@ -1,7 +1,7 @@
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
-import type { notebookChange, notebookEntry, notebookUse } from "./schema-pg";
+import type { notebookChange, notebookEntry, notebookMark, notebookUse } from "./schema-pg";
 import { ulid } from "../core";
 
 export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
@@ -259,4 +259,52 @@ export function* recordNotebookUseSteps(
   };
   yield* q.exec(q.orm.insert(table).values(row));
   return row;
+}
+
+export type NotebookMarkRow = Omit<typeof notebookMark.$inferSelect, "verdict"> & {
+  verdict: "useful" | "wrong";
+};
+
+export function* putNotebookMarksSteps(
+  q: Q,
+  scope: NotebookScope,
+  marks: readonly Pick<NotebookMarkRow, "entryId" | "itemId" | "verdict" | "note" | "at">[],
+): Steps<void> {
+  if (marks.length === 0) return;
+  const { notebookMark: table } = q.t;
+  yield* q.exec(
+    q.orm
+      .insert(table)
+      .values(marks.map((mark) => ({ ...mark, ...columns(scope) })))
+      .onConflictDoUpdate({
+        target: [table.entryId, table.itemId],
+        set: {
+          ...columns(scope),
+          verdict: sql`excluded.verdict`,
+          note: sql`excluded.note`,
+          at: sql`excluded.at`,
+        },
+      }),
+  );
+}
+
+export function* notebookMarkCountsSteps(
+  q: Q,
+  scope: NotebookScope,
+): Steps<Map<string, { useful: number; wrong: number }>> {
+  const { notebookMark: table } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ entryId: table.entryId, verdict: table.verdict, marks: count() })
+      .from(table)
+      .where(scoped(table, scope))
+      .groupBy(table.entryId, table.verdict),
+  );
+  const counts = new Map<string, { useful: number; wrong: number }>();
+  for (const { entryId, verdict, marks } of rows) {
+    const entry = counts.get(entryId) ?? { useful: 0, wrong: 0 };
+    if (verdict === "useful" || verdict === "wrong") entry[verdict] = marks;
+    counts.set(entryId, entry);
+  }
+  return counts;
 }

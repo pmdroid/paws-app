@@ -81,3 +81,22 @@ export const notebookUse = pgTable(
     index("notebook_use_item").on(table.itemId),
   ],
 );
+
+export const notebookMark = pgTable(
+  "notebook_mark",
+  {
+    entryId: text("entry_id").notNull(),
+    itemId: text("item_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    scopeKind: text("scope_kind").notNull(),
+    scopeId: text("scope_id").notNull(),
+    verdict: text().notNull(),
+    note: text(),
+    at: bigint({ mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.entryId, table.itemId] }),
+    check("notebook_mark_verdict", sql`verdict IN ('useful', 'wrong')`),
+    index("notebook_mark_scope").on(table.workspaceId, table.scopeKind, table.scopeId),
+  ],
+);
