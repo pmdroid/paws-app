@@ -333,8 +333,14 @@ export async function handleMergeSettingsRequest(
   }
   for (const change of mergeChanges(before, policy))
     await options.audit?.("settings.merging", change);
-  if (ciFixAttempts !== undefined)
-    await options.audit?.("settings.merging", `CI fix attempts: ${ciFixBefore} → ${ciFixAttempts}`);
+  let ciFixSaved = ciFixBefore;
+  try {
+    ciFixSaved = readMergeSettings(loadSettings(options.home)).ciFixAttempts;
+  } catch (error) {
+    journalCaught(error, "merging.handleMergeSettingsRequest.ciFixAttempts", null);
+  }
+  if (ciFixSaved !== ciFixBefore)
+    await options.audit?.("settings.merging", `CI fix attempts: ${ciFixBefore} → ${ciFixSaved}`);
   if (lanes !== undefined && lanes.join() !== before?.lanes.join())
     await options.audit?.(
       "settings.merging",
