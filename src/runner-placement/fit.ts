@@ -174,7 +174,9 @@ function* googleAiPlanRefusalSteps(
   if (!plan) return null;
   if (itemId && (yield* itemRefusesGoogleAiPlanSteps(q, itemId)))
     return { reason: "the repository refuses Google AI plan accounts" };
-  if (!runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), GOOGLE_AI_PLAN_RUNNER_VERSION))
+  if (
+    !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), GOOGLE_AI_PLAN_RUNNER_VERSION)
+  )
     return {
       reason: `Google AI plan models need runner ${GOOGLE_AI_PLAN_RUNNER_VERSION.join(".")} or newer`,
       code: "model",

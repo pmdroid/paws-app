@@ -18,6 +18,14 @@ test("a repository without an agents section has no repository reviewer", () => 
   expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
 });
 
+test("agents.google_ai_plan accepts only a boolean", () => {
+  const file = parseRepositoryConfig("version: 1\nagents: { google_ai_plan: false }");
+  expect(file).toEqual({ vm: { packages: [] }, agents: { google_ai_plan: false } });
+  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: no }").error).toBe(
+    "`.agents/paws.yaml` is invalid: /agents/google_ai_plan must be boolean",
+  );
+});
+
 test("repository agent settings GET and PUT return the server's 404 for an admin", async () => {
   const fixture = await startDashboardFixture({
     readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),

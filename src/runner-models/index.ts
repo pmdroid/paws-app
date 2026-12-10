@@ -496,9 +496,12 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     };
     const catalogs: AgentModelCatalog[] = [];
     const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const plan = (
-      yield* agentAccountOverviewSteps(q, principal.workspaceId, now(), principal.userId)
-    ).some(
+    const plan = (yield* agentAccountOverviewSteps(
+      q,
+      principal.workspaceId,
+      now(),
+      principal.userId,
+    )).some(
       (account) =>
         account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
     );

@@ -1,0 +1,150 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  agentAccountOverviewSteps,
+  insertRunSteps,
+  listAgentBindings,
+  recordAccountObservation,
+  saveRunProfileSteps,
+  setAgentAccountSignInMethodSteps,
+  setCurrentRunSteps,
+  signOutAgentAccountSteps,
+} from "../src/db";
+import { createRunnerPlacement } from "../src/runner-placement";
+import { createRunnerModelCatalog } from "../src/runner-models";
+import { GOOGLE_AI_PLAN_MODELS } from "../src/runner-protocol";
+import { tempStore } from "./pglite";
+import { seed, signInFixtureRunner } from "./pglite-fixtures";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+
+let close: (() => Promise<void>) | undefined;
+afterEach(async () => {
+  await close?.();
+  close = undefined;
+});
+
+const MODEL = "google-ai-plan/gemini-4-neon";
+
+async function fixture() {
+  const store = await tempStore();
+  close = store.close;
+  const { db } = store;
+  const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+  const runnerId = await pair("plan", 2, null);
+  await signInFixtureRunner(db, runnerId, "opencode");
+  const binding = (await listAgentBindings(db, workspace.id)).find(
+    (row) => row.agent === "opencode",
+  )!;
+  await db.transaction((q) =>
+    setAgentAccountSignInMethodSteps(q, binding.accountId, "google-ai-plan"),
+  );
+  await queue("item");
+  const runnerVersion = (version: string) =>
+    seed(db, (q) => q.orm.update(q.t.runnerHostStatus).set({ runnerVersion: version }));
+  const candidates = async (at: number, model = MODEL) => {
+    await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: at }));
+    const rejected: string[] = [];
+    const found = await createRunnerPlacement({ store: db, now: () => at }).candidates({
+      itemId: "item",
+      profile: { agent: "opencode", model },
+      role: "implementer",
+      purpose: "work",
+      onRejected: ({ code, detail }) => void rejected.push(`${code}: ${detail}`),
+    });
+    return { ids: found.map((runner) => runner.id), rejected };
+  };
+  return { db, workspace, userId, runnerId, binding, runnerVersion, candidates };
+}
+
+test("a signed-in Google AI plan account lists its five models; a signed-out one lists none", async () => {
+  const { db, workspace, userId, binding } = await fixture();
+  const catalog = createRunnerModelCatalog({ store: db, now: () => NOW });
+  const plan = async () =>
+    (await catalog.read({ workspaceId: workspace.id, userId }))
+      .find((entry) => entry.agent === "opencode")
+      ?.models.map(({ id }) => id)
+      .filter((id) => id.startsWith("google-ai-plan/"));
+  expect(await plan()).toEqual(GOOGLE_AI_PLAN_MODELS);
+  await db.transaction((q) =>
+    signOutAgentAccountSteps(q, {
+      workspaceId: workspace.id,
+      accountId: binding.accountId,
+      now: NOW,
+    }),
+  );
+  expect((await plan()) ?? []).toEqual([]);
+});
+
+test("Google AI plan models need a plan account on a runner at 0.1.134 or newer", async () => {
+  const { runnerVersion, candidates, runnerId } = await fixture();
+  expect(await candidates(NOW)).toEqual({
+    ids: [],
+    rejected: ["model_not_offered: Google AI plan models need runner 0.1.134 or newer"],
+  });
+  await runnerVersion("0.1.134");
+  expect((await candidates(NOW)).ids).toEqual([runnerId]);
+  expect((await candidates(NOW, "opencode/big-pickle")).rejected).toEqual([
+    "model_not_offered: a Google AI plan account runs only Google AI plan models",
+  ]);
+});
+
+test("a reached allowance holds the account until its reset, or for 24 hours without one", async () => {
+  const { db, workspace, binding, runnerVersion, candidates, runnerId } = await fixture();
+  await runnerVersion("0.1.134");
+  const resetsAt = NOW + 60 * 60_000;
+  const observe = (sourceId: string, at: number, reset: number | null) =>
+    recordAccountObservation(db, {
+      bindingId: binding.id,
+      source: "result",
+      sourceId,
+      observedAt: at,
+      now: at,
+      state: "exhausted",
+      resetsAt: reset,
+    });
+  const allowance = async (at: number) =>
+    (await db.run((q) => agentAccountOverviewSteps(q, workspace.id, at))).find(
+      (account) => account.id === binding.accountId,
+    )?.allowance;
+  expect(await allowance(NOW)).toEqual({ reached: false, resetsAt: null, recheckAt: null });
+  await observe("turn-1", NOW, resetsAt);
+  expect(await candidates(NOW + 1)).toEqual({
+    ids: [],
+    rejected: ["quota_cooldown: agent account quota cooldown"],
+  });
+  expect(await allowance(NOW + 1)).toEqual({
+    reached: true,
+    resetsAt,
+    recheckAt: resetsAt + 60_000,
+  });
+  expect((await candidates(resetsAt + 60_001)).ids).toEqual([runnerId]);
+  const later = resetsAt + 120_000;
+  await observe("turn-2", later, null);
+  expect((await allowance(later))?.recheckAt).toBe(later + 24 * 60 * 60_000);
+  expect((await candidates(later + 23 * 60 * 60_000)).ids).toEqual([]);
+});
+
+test("a repository with google_ai_plan: false is never placed on a plan account", async () => {
+  const { db, runnerVersion, candidates } = await fixture();
+  await runnerVersion("0.1.134");
+  expect((await candidates(NOW)).ids).toHaveLength(1);
+  await db.transaction(function* (q) {
+    const run = yield* insertRunSteps(q, {
+      itemId: "item",
+      now: NOW,
+      status: "active",
+      kind: "implement",
+      agent: "opencode",
+    });
+    yield* setCurrentRunSteps(q, "item", run.id);
+    yield* saveRunProfileSteps(
+      q,
+      run.id,
+      { repositoryConfig: { vm: { packages: [] }, agents: { google_ai_plan: false } } },
+      NOW,
+    );
+  });
+  expect(await candidates(NOW)).toEqual({
+    ids: [],
+    rejected: ["other: the repository refuses Google AI plan accounts"],
+  });
+});

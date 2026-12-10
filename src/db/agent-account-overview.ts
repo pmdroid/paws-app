@@ -111,7 +111,11 @@ export function* agentAccountOverviewSteps(
         ),
       ),
   ))
-    allowances.set(row.accountId, { reached: true, ...row });
+    allowances.set(row.accountId, {
+      reached: true,
+      resetsAt: row.resetsAt,
+      recheckAt: row.recheckAt,
+    });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
   return accounts.map((row) => ({

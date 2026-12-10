@@ -177,8 +177,8 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
             : state === "exhausted" && binding.signInMethod === "google-ai-plan"
               ? observation.observedAt + GOOGLE_AI_PLAN_RECHECK_MS
               : failure
-              ? observation.observedAt + accountRecheckDelay(scopeId, failures)
-              : observation.observedAt;
+                ? observation.observedAt + accountRecheckDelay(scopeId, failures)
+                : observation.observedAt;
     const update = {
       scope,
       state,
