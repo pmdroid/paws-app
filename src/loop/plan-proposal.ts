@@ -105,7 +105,7 @@ export function planEditHandoff(drafts: readonly SubIssueDraft[], change: string
     "The team asked to change the proposed sub-issues before filing them.",
     `Current proposal: ${JSON.stringify({ subIssues: drafts })}`,
     `Requested change: ${change.trim()}`,
-    "Propose the complete revised list using the required fields in the planning instructions.",
+    "Each current description holds its sections as Markdown headings. Propose the complete revised list using the required fields in the planning instructions: move each heading's text into its own field (problem, evidence, change, hardCases, leaveAlone, sizeBudget) and acceptanceCriteria into acceptance.",
   ].join("\n");
 }
 
