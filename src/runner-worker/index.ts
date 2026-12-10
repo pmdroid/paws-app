@@ -59,8 +59,12 @@ import { executeRetroCommand, type RetroTranscriptRead, type RetroWorkerResult }
 import { missingToolchainQuestion } from "./toolchain";
 import {
   collectOpenCodeCredential,
+  googleAiPlanAllowance,
+  googleAiPlanModel,
   migrateOpenCodeDatabase,
   placeOpenCodeCredential,
+  readOpenCodeVersion,
+  usesGoogleAiPlan,
 } from "./opencode-credential";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -1297,6 +1301,7 @@ export async function executeRunnerCommand(
     : options.workRoot;
   let credentialsReturned = false;
   let placedOpenCode: string | null = null;
+  const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
   const returnCredentials = () => {
     const recipient = job.credentials?.certificate;
     if (credentialsReturned || !recipient || !binding) return;
@@ -1867,8 +1872,11 @@ export async function executeRunnerCommand(
     // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
     if (!options.preserveStalled)
-      placedOpenCode = await placeOpenCodeCredential(home, binding.agent, () =>
-        migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
+      placedOpenCode = await placeOpenCodeCredential(
+        home,
+        binding.agent,
+        () => migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
+        () => readOpenCodeVersion(resolveOpencodeCommand().command),
       );
     const toolchainQuestion =
       command.type === "run" && !options.preserveStalled
@@ -2007,7 +2015,11 @@ export async function executeRunnerCommand(
           : undefined,
       checkpointExcludePaths: inputFiles.map((file) => file.path),
       profile:
-        command.type === "login_check" ? { agent: command.agent, model: null } : command.profile,
+        command.type === "login_check"
+          ? { agent: command.agent, model: null }
+          : googlePlan
+            ? { ...command.profile, model: googleAiPlanModel(command.profile.model) }
+            : command.profile,
       role: command.type === "review" ? "reviewer" : "implementer",
       readOnly:
         command.type === "task"
@@ -2967,6 +2979,8 @@ export async function executeRunnerCommand(
               : "other",
       };
     }
+    const allowance = googlePlan ? googleAiPlanAllowance(run.errorMessage, Date.now()) : null;
+    if (allowance) agentLimits = [allowance];
     if (agentLimits.length) result.run = { ...result.run, agentLimits };
     if (tokens > 0) result.run = { ...result.run, tokens };
     const clean = run.stopReason === "end_turn" && !run.errorMessage;
