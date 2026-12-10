@@ -3403,15 +3403,11 @@ export class Orchestrator {
         return;
       if (await this.askAboutModel(item.id, error)) return;
       const capacityWait = capacityWaitIn(error);
+      const modelWait = capacityWait?.modelWait ? await this.nextRunnerWait(job, error) : null;
       if (
-        capacityWait?.modelWait &&
-        (await this.requeueForModel(
-          item,
-          job,
-          undefined,
-          undefined,
-          await this.nextRunnerWait(job, error),
-        ))
+        modelWait &&
+        !(item.state === "queued" && sameRunnerWait(runnerCapacityWait(job.payload), modelWait)) &&
+        (await this.requeueForModel(item, job, undefined, undefined, modelWait))
       ) {
         journalCaught(
           error,
@@ -4077,6 +4073,7 @@ export class Orchestrator {
       ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
       online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
       ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
+      ...(error.modelWait ? { reason: error.message } : {}),
     };
   }
 
@@ -16946,6 +16943,21 @@ function savedWorkRewrittenIn(error: unknown): SavedWorkRewritten | null {
     current = current.cause;
   }
   return null;
+}
+
+function sameRunnerWait(
+  previous: RunnerCapacityWaitState | null,
+  next: RunnerCapacityWaitState,
+): boolean {
+  const key = (wait: RunnerCapacityWaitState) =>
+    JSON.stringify([
+      wait.reason,
+      wait.runnerIds,
+      wait.accountLimits ?? [],
+      wait.modelProbe ?? null,
+      wait.holdMs ?? null,
+    ]);
+  return previous?.reason !== undefined && key(previous) === key(next);
 }
 
 function capacityWaitIn(error: unknown): RunnerCapacityWait | null {
