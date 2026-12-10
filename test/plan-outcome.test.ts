@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git } from "../src/acp";
-import { systemClock, type SubIssueDraft } from "../src/core";
+import { renderSubIssue, systemClock, type SubIssueSections } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -20,41 +20,54 @@ import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-const drafts: SubIssueDraft[] = [
+const sections = [
   {
     title: "Add the plan task mode",
-    description: "The classifier returns plan for requests to split work.",
-    acceptanceCriteria: ["Closeout test passes with classifier fixtures"],
+    problem: "The classifier needs to return plan for requests to split work.",
+    acceptance: ["Closeout test passes with classifier fixtures"],
     blockedBy: [],
   },
   {
     title: "File approved sub-issues",
-    description: "createSubIssues files drafts under the parent.",
-    acceptanceCriteria: ["Closeout test passes", "Screenshot of the filed sub-issues in Linear"],
+    problem: "Approved drafts need to be filed under the parent.",
+    acceptance: ["Closeout test passes", "Screenshot of the filed sub-issues in Linear"],
     blockedBy: [0],
   },
   {
     title: "Record the smoke run",
-    description: "",
-    acceptanceCriteria: ["docs/smoke-test.md lists the plan outcome"],
+    problem: "The plan outcome needs a smoke test.",
+    acceptance: ["docs/smoke-test.md lists the plan outcome"],
     blockedBy: [0, 1],
   },
-];
+].map((entry) => ({
+  ...entry,
+  evidence: "The plan fixture exercises these three steps.",
+  change: [`decided: ${entry.title}.`],
+  hardCases: "A duplicate Linear reply must be idempotent.",
+  leaveAlone: "The parent issue's existing sub-issues.",
+  sizeBudget: 200,
+}));
+const drafts = sections.map((entry) => ({
+  title: entry.title,
+  description: renderSubIssue(entry),
+  acceptanceCriteria: entry.acceptance,
+  blockedBy: entry.blockedBy,
+}));
 
-const planMessage = (subIssues: readonly SubIssueDraft[]) =>
+const planMessage = (subIssues: readonly (SubIssueSections & { blockedBy: number[] })[]) =>
   `Three steps, each one pull request.\n\n\`\`\`json\n${JSON.stringify({ subIssues })}\n\`\`\``;
 
 test("a plan turn's message yields its summary and validated drafts", () => {
-  expect(parsePlanResult(planMessage(drafts))).toEqual({
+  expect(parsePlanResult(planMessage(sections))).toEqual({
     summary: "Three steps, each one pull request.",
     drafts,
   });
   expect(() => parsePlanResult("No plan here.")).toThrow("JSON block");
-  expect(() => parsePlanResult(planMessage([{ ...drafts[0]!, blockedBy: [0] }]))).toThrow(
+  expect(() => parsePlanResult(planMessage([{ ...sections[0]!, blockedBy: [0] }]))).toThrow(
     "earlier sub-issues",
   );
-  expect(() => parsePlanResult(planMessage([{ ...drafts[0]!, acceptanceCriteria: [] }]))).toThrow(
-    "acceptance criteria",
+  expect(() => parsePlanResult(planMessage([{ ...sections[0]!, acceptance: [] }]))).toThrow(
+    "Sub-issue 1: acceptance",
   );
   const replies = {
     "Create 3 sub-issues": "create",
@@ -139,7 +152,7 @@ async function setupPlan() {
                 text:
                   input.purpose === "classify"
                     ? JSON.stringify({ mode: "plan" })
-                    : planMessage(plans === 1 ? drafts : drafts.slice(0, 2)),
+                    : planMessage(plans === 1 ? sections : sections.slice(0, 2)),
               },
             },
           },

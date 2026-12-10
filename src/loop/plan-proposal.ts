@@ -1,14 +1,23 @@
-import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "../core";
+import {
+  checkSubIssueSections,
+  renderSubIssue,
+  validateSubIssueDrafts,
+  type FiledSubIssue,
+  type SubIssueDraft,
+  type SubIssueSections,
+} from "../core";
 import type { QuestionOption } from "../questions";
 
 /** The instruction for a read-only plan turn. The drafts come back as one JSON block. */
 export const PLAN_PROMPT = [
   "Plan the requested work as sub-issues of this Linear issue. Do not change any files; this turn is read-only.",
   "Read the repository first, including its Closeout policy in .agents/closeout.yaml when it exists, so every sub-issue is small enough for one pull request and names how Closeout proves it done.",
-  "For each sub-issue give a one-line title, a description of the change and why, and acceptance criteria. The criteria name the Closeout checks the change must pass and any visual proof (screenshots of which screens) it needs.",
+  "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.",
+  "For each sub-issue, give the problem, supporting evidence, the change as a list of lines with at least one starting with decided:, hard cases, acceptance criteria, what to leave alone, and a size budget as an integer from 1 to 1000 changed lines.",
+  "The acceptance criteria name the Closeout checks the change must pass and any visual proof (screenshots of which screens) it needs.",
   "Order the sub-issues so each one only depends on earlier ones, and list in blockedBy the zero-based positions of the earlier sub-issues that must merge first.",
   "End your final message with exactly one fenced json block in this shape, after a short summary of the plan:",
-  '```json\n{"subIssues":[{"title":"...","description":"...","acceptanceCriteria":["..."],"blockedBy":[]}]}\n```',
+  '```json\n{"subIssues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200,"blockedBy":[]}]}\n```',
 ].join("\n\n");
 
 export type PlanResult = { summary: string; drafts: SubIssueDraft[] };
@@ -28,7 +37,18 @@ export function parsePlanResult(text: string): PlanResult {
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as { subIssues?: unknown }).subIssues
       : value;
-  const drafts = validateSubIssueDrafts(subIssues);
+  if (!Array.isArray(subIssues)) throw new Error("A plan proposes at least one sub-issue");
+  const problems = subIssues.flatMap(checkSubIssueSections);
+  if (problems.length) throw new Error(problems.join("\n"));
+  const sections = subIssues as (SubIssueSections & { blockedBy?: unknown })[];
+  const drafts = validateSubIssueDrafts(
+    sections.map((entry) => ({
+      title: entry.title,
+      description: renderSubIssue(entry),
+      acceptanceCriteria: entry.acceptance,
+      blockedBy: entry.blockedBy,
+    })),
+  );
   const summary = block ? text.slice(0, block.index).trim() : "";
   return { summary, drafts };
 }
@@ -85,7 +105,7 @@ export function planEditHandoff(drafts: readonly SubIssueDraft[], change: string
     "The team asked to change the proposed sub-issues before filing them.",
     `Current proposal: ${JSON.stringify({ subIssues: drafts })}`,
     `Requested change: ${change.trim()}`,
-    "Propose the complete revised list in the same JSON format.",
+    "Propose the complete revised list using the required fields in the planning instructions.",
   ].join("\n");
 }
 
