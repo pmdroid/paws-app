@@ -93,7 +93,7 @@ test("a signed-in Google AI plan account lists its five models; a signed-out one
 });
 
 test("Google AI plan models need a plan account on a runner at 0.1.134 or newer", async () => {
-  const { profile, runnerVersion, candidates, runnerId } = await fixture();
+  const { runnerVersion, candidates, runnerId } = await fixture();
   expect(await candidates(NOW)).toEqual({
     ids: [],
     rejected: ["model_not_offered: Google AI plan models need runner 0.1.134 or newer"],
@@ -107,7 +107,7 @@ test("Google AI plan models need a plan account on a runner at 0.1.134 or newer"
 });
 
 test("a reached allowance holds the account until its reset, or for 24 hours without one", async () => {
-  const { db, workspace, binding, profile, runnerVersion, candidates, runnerId } = await fixture();
+  const { db, workspace, binding, runnerVersion, candidates, runnerId } = await fixture();
   await runnerVersion("0.1.134");
   const resetsAt = NOW + 60 * 60_000;
   const observe = (sourceId: string, at: number, reset: number | null) =>
