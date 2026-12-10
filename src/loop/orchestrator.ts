@@ -21,6 +21,7 @@ import {
   replaceLinearProjectTeamsSteps,
   saveCandidateRiskSteps,
   workspaceForOrganizationSteps,
+  itemWorkspaceGitHubMembers,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -134,6 +135,8 @@ import {
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
 import {
+  FOREIGN_COMMITS_REASON,
+  foreignCommitsQuestion,
   attributionRejectionLines,
   attributionReturnHandoff,
   identityRejectedCommits,
@@ -6145,7 +6148,8 @@ export class Orchestrator {
         fromCiFix?.since,
         options.heldCheck,
         options.reverifyJobId,
-      );
+      ).catch((error: unknown) => this.askForeignCommits(item, error));
+      if (result === null) return;
       // A finished verdict may decide an aborted but still-owned run (PAS-771).
       await assertOwned();
       const owner = this.options.remoteExecution
@@ -6602,6 +6606,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const checkpoint = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint;
     const adopted = checkpoint?.adoptedPatchIds ?? [];
+    const members = await itemWorkspaceGitHubMembers(this.store, item.id);
     const main =
       (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
       (repository && this.trustedMains.get(`${repository.owner}/${repository.repo}`)) ??
@@ -6619,6 +6624,7 @@ export class Orchestrator {
         adopted,
         main ?? undefined,
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
+        members,
       );
     } else
       await validateCandidateAttribution(
@@ -6629,7 +6635,42 @@ export class Orchestrator {
         undefined,
         await this.signalForItem(item.id),
         adopted,
+        false,
+        members,
       );
+  }
+
+  private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
+    const message = error instanceof Error ? error.message : "";
+    if (!message.includes(IDENTITY_REJECTION)) throw error;
+    const now = this.now();
+    const asked = await this.store.transaction(function* (q) {
+      const current = yield* getWorkItemSteps(q, item.id);
+      const sessionId = current?.sessionKey;
+      if (
+        !current ||
+        !sessionId ||
+        current.cancelRequested ||
+        (current.state !== "running" && current.state !== "verifying")
+      )
+        return false;
+      yield* askSteps(
+        q,
+        {
+          itemId: current.id,
+          runId: current.currentRunId,
+          sessionId,
+          version: current.version,
+        },
+        "ci-help",
+        foreignCommitsQuestion(current.branchName || worktreeBranch(current), message),
+        { now, reason: FOREIGN_COMMITS_REASON },
+      );
+      return true;
+    });
+    if (!asked) throw error;
+    await this.flush();
+    return null;
   }
 
   private async verifyCandidate(

@@ -7,6 +7,7 @@ import { FakeClock, IDENTITY_REJECTION, type GitCommitPolicy } from "../src/core
 import {
   JobLoop,
   OutboxDispatcher,
+  beginImplementRun,
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
@@ -15,6 +16,7 @@ import {
 import { createFakeGitHub, type GitHubClient } from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
+import { findOpenQuestion } from "../src/questions";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { tempStore } from "./pglite";
 
@@ -102,8 +104,26 @@ async function fixture(client?: GitHubClient) {
       `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
       handoff,
     ) as Promise<string | null>;
-  return { run, commit, main, head, check, returned };
+  return { db, internal, run, commit, main, head, check, returned };
 }
+
+test("a non-member's commit on the branch asks once and leaves the item waiting, not retrying", async () => {
+  const f = await fixture();
+  await beginImplementRun(f.db, "item", 1_000);
+  const rejection = new Error(
+    `${IDENTITY_REJECTION} Rejected commit=0123456789ab author=Other <other@example.com> committer=Other <other@example.com> failed=author,committer.`,
+  );
+  const ask = async (error: Error) =>
+    f.internal.askForeignCommits!((await getWorkItem(f.db, "item"))!, error);
+  expect(await ask(rejection)).toBeNull();
+  const question = (await findOpenQuestion(f.db, "session"))!;
+  expect(question.body).toContain("Someone else committed to `paws/item`");
+  expect(question.body).toContain("commit=0123456789ab author=Other");
+  expect((await getWorkItem(f.db, "item"))!.state).toBe("awaiting_input");
+  await expect(ask(rejection)).rejects.toThrow("attribution rejected");
+  expect((await findOpenQuestion(f.db, "session"))!.id).toBe(question.id);
+  await expect(ask(new Error("GitHub is down"))).rejects.toThrow("GitHub is down");
+});
 
 test("a candidate that merged main newer than the stored snapshot passes once main is refreshed, and a non-bot commit off main is rejected", async () => {
   const f = await fixture();

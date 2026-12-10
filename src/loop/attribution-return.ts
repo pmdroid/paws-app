@@ -36,3 +36,10 @@ export function attributionRejectionLines(
     ([commit]) => `commit_attribution_rejected item=${itemId} run=${runId ?? "none"} ${commit}`,
   );
 }
+
+export const FOREIGN_COMMITS_REASON = "foreign_commits";
+
+export function foreignCommitsQuestion(branch: string, errorMessage: string): string {
+  const commits = [...errorMessage.matchAll(REJECTED_COMMIT)].map(([commit]) => `- \`${commit}\``);
+  return `Someone else committed to \`${branch}\`; keep their commit or reset to Paws's head?\n\n${commits.join("\n")}\n\nPaws accepts commits from workspace members with a linked GitHub account, and GitHub's own commits on their behalf. These commits aren't from one, so Paws won't verify the branch until you decide.`;
+}

@@ -110,6 +110,34 @@ export function commitUsesAppBot(
   return commitIdentityViolation(policy, metadata) === null;
 }
 
+export type MemberGitHubIdentity = { id: number; login: string };
+
+export function memberCommit(
+  members: readonly MemberGitHubIdentity[],
+  metadata: readonly (string | undefined)[],
+): boolean {
+  const [, author = "", , committer = ""] = metadata.map((field) => field?.toLowerCase());
+  const emails = members.flatMap(({ id, login }) =>
+    [`${id}+${login}`, login].map((local) => `${local}@users.noreply.github.com`.toLowerCase()),
+  );
+  return (
+    metadata.length === 4 &&
+    emails.includes(author) &&
+    (committer === author || committer === "noreply@github.com")
+  );
+}
+
+export function memberGitHubCommit(
+  members: readonly MemberGitHubIdentity[],
+  author: { id?: unknown } | null | undefined,
+  committer: { id?: unknown; login?: unknown } | null | undefined,
+  verified: boolean,
+): boolean {
+  const id = author?.id;
+  if (typeof id !== "number" || !members.some((member) => member.id === id)) return false;
+  return committer?.id === id || (committer?.login === "web-flow" && verified);
+}
+
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
   let trailer: string | null = null;

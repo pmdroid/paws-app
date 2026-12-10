@@ -4,7 +4,9 @@ import {
   commitUsesAppBot,
   policyCoauthors,
   commitAttributionCheck,
+  memberGitHubCommit,
   type GitCommitPolicy,
+  type MemberGitHubIdentity,
 } from "../core";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -26,6 +28,7 @@ export async function validateGitHubCandidateAttribution(
   adoptedPatchIds: readonly string[] = [],
   main?: string,
   mirror?: string,
+  members: readonly MemberGitHubIdentity[] = [],
 ): Promise<void> {
   policyCoauthors(policy);
   const adopted = new Set(adoptedPatchIds);
@@ -78,7 +81,14 @@ export async function validateGitHubCandidateAttribution(
         commit.committer?.name,
         commit.committer?.email,
       ];
+      const member = memberGitHubCommit(
+        members,
+        entry.author,
+        entry.committer,
+        commit.verification?.verified === true,
+      );
       const merged =
+        !member &&
         !commitUsesAppBot(policy, metadata) &&
         (await cleanMainMerge({
           parents: (Array.isArray(entry.parents) ? entry.parents : []).map(
@@ -90,7 +100,7 @@ export async function validateGitHubCandidateAttribution(
           mergeTree,
         }));
       if (typeof entry.sha === "string") firstParents.add(entry.sha);
-      if (merged) continue;
+      if (member || merged) continue;
       check.add(
         metadata,
         commitCoauthorTrailers(commit.message),

@@ -6,6 +6,7 @@ import {
   consumeGitHubAttributionRequest,
   githubAttribution,
   insertQueuedItem,
+  itemWorkspaceGitHubMembers,
   putWorkspaceUser,
   recordLinearInstallation,
   revokeGitHubAttribution,
@@ -106,6 +107,30 @@ test("credit is the delegating member's linked GitHub identity, never the projec
     });
     expect(await githubAttribution(f.db, "workspace", "lead")).not.toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+test("the item's workspace members with linked, unrevoked GitHub accounts may commit to its branch", async () => {
+  const f = await fixture();
+  try {
+    const logins = async () =>
+      (await itemWorkspaceGitHubMembers(f.db, f.item.id)).map((member) => member.login).sort();
+    expect(await itemWorkspaceGitHubMembers(f.db, f.item.id)).toContainEqual({
+      id: 1,
+      login: "lead",
+    });
+    expect(await logins()).toEqual(["lead", "steerer"]);
+    await revokeGitHubAttribution(f.db, f.bindings.get("lead")!, f.now);
+    expect(await logins()).toEqual(["steerer"]);
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(eq(q.t.workspaceMember.userId, "steerer")),
+    );
+    expect(await logins()).toEqual([]);
   } finally {
     await f.close();
   }

@@ -300,3 +300,42 @@ test("API attribution accepts a clean merge of main from the mirror and rejects 
   r.run(["commit", "-qa", "--amend", "--no-edit"]);
   await expect(r.validate(r.run(["rev-parse", "HEAD"]))).rejects.toThrow("attribution rejected");
 });
+
+test("API attribution accepts a member's commit, or GitHub's signed web commit for them", async () => {
+  const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
+  const github = { name: "GitHub", email: "noreply@github.com" };
+  const members = [{ id: 434505, login: "pmdroid" }];
+  const range = (committer: { id: number; login: string }, verified: boolean) => ({
+    status: "ahead",
+    total_commits: 1,
+    commits: [
+      {
+        sha: before,
+        author: { id: 434505, login: "pmdroid" },
+        committer,
+        parents: [{ sha: base }, { sha: after }],
+        commit: { author: person, committer: github, message: "Merge", verification: { verified } },
+      },
+    ],
+  });
+  const validate = (body: unknown, who = members) =>
+    validateGitHubCandidateAttribution(
+      fixture([body]).repository,
+      base,
+      before,
+      policy,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      who,
+    );
+  const webFlow = { id: 19864447, login: "web-flow" };
+  await validate(range(webFlow, true));
+  await validate(range({ id: 434505, login: "pmdroid" }, false));
+  await expect(validate(range(webFlow, false))).rejects.toThrow("attribution rejected");
+  await expect(validate(range(webFlow, true), [])).rejects.toThrow("attribution rejected");
+  await expect(validate(range({ id: 7, login: "other" }, true))).rejects.toThrow(
+    "attribution rejected",
+  );
+});
