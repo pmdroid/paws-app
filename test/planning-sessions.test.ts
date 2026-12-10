@@ -216,7 +216,9 @@ test("a project plan turn publishes a mock as an image thought and its prompt as
   expect(planPrompts[0]).toContain(MOCKS);
   expect(planPrompts[0]).toContain("1440x900");
   expect(trace(2).artifact?.ok).toBe(true);
-  const bodies = (await listOutbox(db, "session")).map((row) => row.payload.body);
+  const bodies = (await listOutbox(db, "session")).map(
+    (row) => (row.payload as { body?: string }).body,
+  );
   expect(bodies).toContain(`![mock.png](<${ASSET}>)`);
 });
 
@@ -226,7 +228,9 @@ test("a plain plan turn gets no publisher and today's prompt", async () => {
   expect(planPrompts[0]).not.toContain(MOCKS);
   expect(planPrompts[0]).toContain(PLAN_END);
   expect(trace(2).artifact?.ok).toBe(false);
-  const bodies = (await listOutbox(db, "session")).map((row) => row.payload.body);
+  const bodies = (await listOutbox(db, "session")).map(
+    (row) => (row.payload as { body?: string }).body,
+  );
   expect(bodies.some((body) => String(body).includes(ASSET))).toBe(false);
 });
 
