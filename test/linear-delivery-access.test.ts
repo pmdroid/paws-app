@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { join } from "node:path";
-import { parsePullRequest } from "../src/acp";
 import { systemClock } from "../src/core";
 import {
   advanceLinearSessionGeneration,
@@ -265,7 +264,7 @@ async function mergeWithRemaining(f: Awaited<ReturnType<typeof fixture>>) {
   await savePullRequestDraft(
     f.db,
     f.item.id,
-    parsePullRequest({ title: "Part 1", body: "Body", remaining: [part(2), part(3)] }),
+    { title: "Part 1", body: "Body", remaining: [part(2), part(3)] },
     2,
   );
   await recordConfirmedRemoteMerge(f.db, {

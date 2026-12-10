@@ -16,6 +16,7 @@ export { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./
 export {
   MAX_REMAINING_PARTS,
   parseRemainingParts,
+  parseRemainingSubIssues,
   withLeftForLater,
   type RemainingPart,
 } from "./remaining";

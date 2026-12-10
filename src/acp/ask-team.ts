@@ -1,6 +1,6 @@
 import { childArgs } from "../assets";
 import { journal, journalCaught } from "../journal";
-import { parseRemainingParts, type RemainingPart } from "../core";
+import { parseRemainingSubIssues, type RemainingPart } from "../core";
 import { createServer, type Server, type Socket } from "node:net";
 import { chmod, mkdir, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -1051,7 +1051,7 @@ export function parsePullRequest(value: {
     throw new Error("open_pull_request needs a one-line title of at most 256 characters");
   if (body.length < 1 || body.length > 12_000)
     throw new Error("open_pull_request needs a body of 1 to 12000 characters");
-  const remaining = parseRemainingParts(value.remaining);
+  const remaining = parseRemainingSubIssues(value.remaining);
   return remaining.length ? { title, body, remaining } : { title, body };
 }
 

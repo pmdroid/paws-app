@@ -133,19 +133,58 @@ const PULL_REQUEST_TOOL = {
       remaining: {
         type: "array",
         description:
-          "Work left for later pull requests. The item ends when this pull request merges; Paws then files each part as a sub-issue delegated to Paws. More than 3 parts: ask_team instead.",
+          "Work left for later pull requests. Paws files and delegates each part as a sub-issue after this pull request merges. Each part's rendered Markdown can be at most 4000 characters. For more than 3 parts, call ask_team.",
         items: {
           type: "object",
           properties: {
-            title: { type: "string", minLength: 1, maxLength: 120, description: "One-line title." },
-            scope: {
+            title: {
               type: "string",
               minLength: 1,
-              maxLength: 4000,
-              description: "The files and what is left in them.",
+              maxLength: 120,
+              description: "One-line title starting with an imperative verb.",
+            },
+            problem: {
+              type: "string",
+              minLength: 1,
+              description: "What is wrong and why it matters.",
+            },
+            evidence: {
+              type: "string",
+              minLength: 1,
+              description: "Files, lines, logs or measurements.",
+            },
+            change: {
+              type: "array",
+              minItems: 1,
+              items: { type: "string", minLength: 1 },
+              description:
+                "One change per line. At least one line starts with `decided:` and names the change and files.",
+            },
+            hardCases: { type: "string", minLength: 1, description: "Edge cases to handle." },
+            acceptance: {
+              type: "array",
+              minItems: 1,
+              items: { type: "string", minLength: 1 },
+              description: "Checks that prove the work is done.",
+            },
+            leaveAlone: { type: "string", minLength: 1, description: "What to leave alone." },
+            sizeBudget: {
+              type: "integer",
+              minimum: 1,
+              maximum: 1000,
+              description: "Maximum changed lines.",
             },
           },
-          required: ["title", "scope"],
+          required: [
+            "title",
+            "problem",
+            "evidence",
+            "change",
+            "hardCases",
+            "acceptance",
+            "leaveAlone",
+            "sizeBudget",
+          ],
           additionalProperties: false,
         },
       },
