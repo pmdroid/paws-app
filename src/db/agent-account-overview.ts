@@ -105,17 +105,19 @@ export function* agentAccountOverviewSteps(
       .where(
         and(
           inArray(b.accountId, ids),
+          isNull(b.removedAt),
           eq(health.kind, "quota"),
           eq(health.state, "exhausted"),
           gt(health.nextCheckAt, now),
         ),
       ),
   ))
-    allowances.set(row.accountId, {
-      reached: true,
-      resetsAt: row.resetsAt,
-      recheckAt: row.recheckAt,
-    });
+    if ((allowances.get(row.accountId)?.recheckAt ?? 0) <= (row.recheckAt ?? 0))
+      allowances.set(row.accountId, {
+        reached: true,
+        resetsAt: row.resetsAt,
+        recheckAt: row.recheckAt,
+      });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
   return accounts.map((row) => ({
