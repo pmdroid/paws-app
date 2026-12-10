@@ -293,9 +293,9 @@ export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: s
   return row?.version ?? null;
 }
 
-export const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
+const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
 
-export type PendingRunnerAgentUpdate = {
+type PendingRunnerAgentUpdate = {
   runnerId: string;
   runner: string;
   agent: string;
