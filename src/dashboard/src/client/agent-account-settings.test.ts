@@ -30,6 +30,8 @@ let deviceState: string;
 let polls: number;
 let keyed: boolean;
 let accountLabel: string;
+let admin: boolean;
+let google: { accepted: boolean; signedIn: boolean };
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/settings/agent-accounts` });
@@ -52,6 +54,8 @@ beforeEach(() => {
   polls = 0;
   keyed = false;
   accountLabel = "Work";
+  admin = true;
+  google = { accepted: false, signedIn: false };
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -86,12 +90,27 @@ beforeEach(() => {
     }
     if (method === "PATCH") accountLabel = JSON.parse(String(init.body)).label;
     if (pathname.endsWith("/api-key")) keyed = true;
+    if (pathname.endsWith("/google-terms")) google.accepted = true;
+    if (pathname.endsWith("/google-sign-in") && method === "POST")
+      return Response.json({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" });
+    if (pathname.endsWith("/google-sign-in")) google.signedIn = true;
     if (method === "POST" && pathname === "/api/runners/agent-accounts")
       return Response.json({ id: "A1" }, { status: 201 });
     if (method !== "GET") return Response.json({ ok: true });
-    const first = { ...account("A1", accountLabel), agent };
+    const first = {
+      ...account("A1", accountLabel),
+      agent,
+      ...(google.accepted ? { googleTermsAccepted: true } : {}),
+      ...(google.signedIn
+        ? { signInMethod: "google-ai-plan", email: "plan@test.invalid" }
+        : agent === "opencode"
+          ? { credential: null, usage: null }
+          : {}),
+    };
     return Response.json({
       canManage,
+      admin,
+      googleNotice: { text: "Google logs prompts.", url: "https://ai.google.dev/terms" },
       accounts: [
         keyed
           ? {
@@ -755,4 +774,88 @@ test("a rejected rename keeps the draft editable and shows the error on its acco
   await settle();
   expect(accountRow().querySelector(".acct-title strong")?.textContent).toBe("Studio");
   expect(accountRow().querySelector("[data-account-error]")).toBeNull();
+});
+
+test("an admin accepts Google's notice, opens the sign-in link and sends the pasted address", async () => {
+  agent = "opencode";
+  const root = await mount();
+  await click(root, "A1", "google");
+  const card = () => root.querySelector('[data-account-id="A1"]')!;
+  expect(card().querySelector("[data-google-notice]")?.textContent).toContain(
+    "Google logs prompts.",
+  );
+  expect(card().querySelector("[data-google-admin]")).toBeNull();
+  await click(root, "A1", "google-accept");
+  const link = card().querySelector("[data-google-link]") as unknown as HTMLAnchorElement;
+  expect(link.href).toBe("https://accounts.google.com/o/oauth2/v2/auth?state=s");
+  expect(link.target).toBe("_blank");
+  const form = card().querySelector("[data-google-address]")!;
+  expect(form.textContent).toContain("it starts with http://127.0.0.1:8085");
+  failure = "The address does not match this sign-in.";
+  status = 400;
+  (form.querySelector("input") as unknown as HTMLInputElement).value = " http://127.0.0.1:8085/x ";
+  (form.querySelector("button") as unknown as HTMLButtonElement).click();
+  await settle();
+  expect(card().querySelector("[data-account-error]")?.textContent).toBe(failure);
+  expect(card().querySelector("[data-google-address]")).not.toBeNull();
+  failure = null;
+  (card().querySelector("[data-google-address] button") as unknown as HTMLButtonElement).click();
+  await settle();
+  expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    "POST /api/runners/agent-accounts/A1/google-terms",
+    "POST /api/runners/agent-accounts/A1/google-sign-in",
+    "PUT /api/runners/agent-accounts/A1/google-sign-in",
+    "PUT /api/runners/agent-accounts/A1/google-sign-in",
+  ]);
+  expect(requests.at(-1)!.body).toEqual({ address: "http://127.0.0.1:8085/x" });
+  expect(card().querySelector("[data-google-sign-in]")).toBeNull();
+  expect(card().querySelector("[data-account-usage]")?.textContent).toBe(
+    "plan@test.invalid · Google AI plan",
+  );
+});
+
+test("a member sees Google's notice without an accept button", async () => {
+  agent = "opencode";
+  admin = false;
+  const root = await mount();
+  await click(root, "A1", "google");
+  const card = root.querySelector('[data-account-id="A1"]')!;
+  expect(card.querySelector("[data-google-notice]")).not.toBeNull();
+  expect(card.querySelector("[data-google-admin]")?.textContent).toBe(
+    "An admin must accept Google's terms first.",
+  );
+  expect(card.querySelector('[data-account-action="google-accept"]')).toBeNull();
+  expect(requests).toEqual([]);
+});
+
+test("a Google AI plan account shows its allowance instead of usage bars", () => {
+  const resetsAt = Date.UTC(2030, 0, 1, 9);
+  const plan = (id: string, allowance: CentralAccount["allowance"]): CentralAccount => ({
+    ...account(id, id),
+    agent: "opencode",
+    signInMethod: "google-ai-plan",
+    email: `${id}@test.invalid`,
+    allowance,
+  });
+  window.document.body.innerHTML = renderAgentAccountSettings({
+    canManage: true,
+    accounts: [
+      plan("A1", { reached: false, resetsAt: null, recheckAt: null }),
+      plan("A2", { reached: true, resetsAt, recheckAt: resetsAt }),
+    ],
+    runners: {},
+    busy: null,
+    error: null,
+    confirm: null,
+  });
+  const card = (id: string) => window.document.querySelector(`[data-account-id="${id}"]`)!;
+  expect(card("A1").querySelector("[data-account-allowance]")?.textContent).toBe(
+    "Allowance available",
+  );
+  expect(card("A2").querySelector("[data-account-allowance]")?.textContent).toStartWith(
+    "Monthly allowance reached, resets ",
+  );
+  expect(card("A2").querySelector(".ds-status")?.textContent).toBe("Limit reached");
+  expect(window.document.querySelector("progress")).toBeNull();
+  expect(card("A1").querySelector(".acct-title")?.textContent).not.toContain("Updated");
 });
