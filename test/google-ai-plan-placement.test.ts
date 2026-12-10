@@ -56,8 +56,6 @@ async function fixture(stored = true) {
       );
     });
   if (stored) await profile();
-  const runnerVersion = (version: string) =>
-    seed(db, (q) => q.orm.update(q.t.runnerHostStatus).set({ runnerVersion: version }));
   const candidates = async (at: number, model = MODEL) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: at }));
     const rejected: string[] = [];
@@ -70,7 +68,7 @@ async function fixture(stored = true) {
     });
     return { ids: found.map((runner) => runner.id), rejected };
   };
-  return { db, workspace, userId, runnerId, binding, profile, runnerVersion, candidates };
+  return { db, workspace, userId, runnerId, binding, profile, candidates };
 }
 
 test("a signed-in Google AI plan account lists its five models; a signed-out one lists none", async () => {
@@ -92,13 +90,8 @@ test("a signed-in Google AI plan account lists its five models; a signed-out one
   expect((await plan()) ?? []).toEqual([]);
 });
 
-test("Google AI plan models need a plan account on a runner at 0.1.134 or newer", async () => {
-  const { runnerVersion, candidates, runnerId } = await fixture();
-  expect(await candidates(NOW)).toEqual({
-    ids: [],
-    rejected: ["model_not_offered: Google AI plan models need runner 0.1.134 or newer"],
-  });
-  await runnerVersion("0.1.134");
+test("a Google AI plan account runs only Google AI plan models", async () => {
+  const { candidates, runnerId } = await fixture();
   expect((await candidates(NOW)).ids).toEqual([runnerId]);
   expect((await candidates(NOW, "opencode/big-pickle")).rejected).toEqual([
     "model_not_offered: a Google AI plan account runs only Google AI plan models",
@@ -107,8 +100,7 @@ test("Google AI plan models need a plan account on a runner at 0.1.134 or newer"
 });
 
 test("a reached allowance holds the account until its reset, or for 24 hours without one", async () => {
-  const { db, workspace, binding, runnerVersion, candidates, runnerId } = await fixture();
-  await runnerVersion("0.1.134");
+  const { db, workspace, binding, candidates, runnerId } = await fixture();
   const resetsAt = NOW + 60 * 60_000;
   const observe = (sourceId: string, at: number, reset: number | null) =>
     recordAccountObservation(db, {
@@ -143,8 +135,7 @@ test("a reached allowance holds the account until its reset, or for 24 hours wit
 });
 
 test("a repository with google_ai_plan: false is never placed on a plan account", async () => {
-  const { profile, runnerVersion, candidates } = await fixture(false);
-  await runnerVersion("0.1.134");
+  const { profile, candidates } = await fixture(false);
   expect(await candidates(NOW)).toEqual({
     ids: [],
     rejected: [

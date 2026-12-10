@@ -20,7 +20,6 @@ import {
   listAgentBindingsSteps,
   modelUnofferedReason,
   runnerAccountUnsupportedSteps,
-  runnerHostVersionSteps,
   runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
   slotWaitRunnersSteps,
@@ -37,10 +36,8 @@ import {
 import {
   CENTRAL_CREDENTIAL_AGENTS,
   catalogModelId,
-  GOOGLE_AI_PLAN_RUNNER_VERSION,
   googleAiPlanModel,
   RunnerHealthResultSchema,
-  runnerReleaseAtLeast,
   type RunnerCodingAgent,
 } from "../runner-protocol";
 import {
@@ -165,7 +162,6 @@ export function* modelRefusalSteps(
 
 function* googleAiPlanRefusalSteps(
   q: Q,
-  runnerId: string,
   accountId: string,
   model: string | null | undefined,
   itemId: string | undefined,
@@ -186,13 +182,6 @@ function* googleAiPlanRefusalSteps(
           ? "the repository refuses Google AI plan accounts"
           : "Google AI plan accounts run only items whose repository settings are stored",
       code: "repository",
-    };
-  if (
-    !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), GOOGLE_AI_PLAN_RUNNER_VERSION)
-  )
-    return {
-      reason: `Google AI plan models need runner ${GOOGLE_AI_PLAN_RUNNER_VERSION.join(".")} or newer`,
-      code: "model",
     };
   return null;
 }
@@ -232,7 +221,6 @@ export function* resolveRunnerAccountSteps(
     }
     const planRefusal = yield* googleAiPlanRefusalSteps(
       q,
-      runner.id,
       binding.accountId,
       input.model,
       input.itemId,
@@ -374,8 +362,7 @@ function* canBindOnResumeSteps(
     )
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
-    if (yield* googleAiPlanRefusalSteps(q, runnerId, accountId, model, input.itemId, true))
-      continue;
+    if (yield* googleAiPlanRefusalSteps(q, accountId, model, input.itemId, true)) continue;
     if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now)) continue;
     const health = yield* bindingAccountHealthSteps(
       q,
