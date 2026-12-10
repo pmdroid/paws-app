@@ -166,7 +166,13 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import { accountLimits, busyRunners, modelMissWait } from "./model-wait";
+import {
+  accountLimits,
+  busyRunners,
+  EXCLUDED_AFTER_FAILURE,
+  modelMissWait,
+  waitsOutRefusals,
+} from "./model-wait";
 import {
   AgentHungError,
   RemoteRunTimedOut,
@@ -429,7 +435,12 @@ export function createRemoteAgentRunner(options: {
       )
         throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
     }
-    if (!offered.length && !busy.length && rejected.some(({ code }) => code === "upgrading"))
+    if (
+      !busy.length &&
+      (offered.length
+        ? !limit && waitsOutRefusals(rejected)
+        : rejected.some(({ code }) => code === "upgrading"))
+    )
       throw new RunnerCapacityWait([], undefined, placementReasons);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
@@ -677,7 +688,7 @@ export function createRemoteAgentRunner(options: {
         (placement.excludeRunnerIds?.includes(runner.id) && !pinnedOnline) ||
         (runner.account && placement.excludeRunnerIds?.includes(runner.account.bindingId))
       ) {
-        refuse({ code: "other", detail: "excluded after failed attempt" });
+        refuse({ code: "other", detail: EXCLUDED_AFTER_FAILURE });
         continue;
       }
       if (await reserved(item.currentRunId)) {
