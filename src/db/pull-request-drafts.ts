@@ -6,6 +6,7 @@ export type PullRequestDraft = {
   title: string;
   body: string;
   remaining?: readonly RemainingPart[];
+  labels?: readonly string[];
 };
 
 export function* savePullRequestDraftSteps(
@@ -23,6 +24,7 @@ export function* savePullRequestDraftSteps(
         title: draft.title,
         body: draft.body,
         remainingJson: draft.remaining?.length ? JSON.stringify(draft.remaining) : null,
+        labelsJson: draft.labels?.length ? JSON.stringify(draft.labels) : null,
         updatedAt: now,
       })
       .onConflictDoUpdate({
@@ -31,6 +33,7 @@ export function* savePullRequestDraftSteps(
           title: sql`excluded.title`,
           body: sql`excluded.body`,
           remainingJson: sql`excluded.remaining_json`,
+          labelsJson: sql`excluded.labels_json`,
           updatedAt: sql`excluded.updated_at`,
         },
       }),
@@ -65,15 +68,20 @@ export function* getPullRequestDraftSteps(q: Q, itemId: string) {
         title: pullRequestDraft.title,
         body: pullRequestDraft.body,
         remainingJson: pullRequestDraft.remainingJson,
+        labelsJson: pullRequestDraft.labelsJson,
       })
       .from(pullRequestDraft)
       .where(eq(pullRequestDraft.itemId, itemId)),
   );
   if (!row) return null;
   const remaining = row.remainingJson ? parseRemainingParts(JSON.parse(row.remainingJson)) : [];
-  return remaining.length
-    ? { title: row.title, body: row.body, remaining }
-    : { title: row.title, body: row.body };
+  const labels: string[] = row.labelsJson ? JSON.parse(row.labelsJson) : [];
+  return {
+    title: row.title,
+    body: row.body,
+    ...(remaining.length ? { remaining } : {}),
+    ...(labels.length ? { labels } : {}),
+  };
 }
 
 export async function getPullRequestDraft(

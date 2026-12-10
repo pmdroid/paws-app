@@ -40,6 +40,7 @@ export {
   RunnerRepositoryBranchSchema,
   RunnerRepositoryCommandResultSchema,
   RunnerRepositoryNameSchema,
+  PullRequestLabelsSchema,
   RUNNER_HELPER_REPOSITORIES,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,

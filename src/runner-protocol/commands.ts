@@ -145,6 +145,11 @@ const oneLine = (max: number) =>
     .min(1)
     .max(max)
     .refine((value) => !/[\0\r\n]/.test(value));
+
+export const PullRequestLabelsSchema = z
+  .array(oneLine(50))
+  .max(10)
+  .transform((labels) => [...new Set(labels)]);
 const hookEvent = z.enum(["after_edit", "before_shell", "before_tool", "stop", "session_start"]);
 
 /** A workspace hook Paws signed into the run. The runner merges it after Closeout's Stop hook. */

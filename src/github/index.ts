@@ -87,6 +87,7 @@ export {
   readPullRequestText,
   updatePullRequestText,
 } from "./pulls";
+export { addPullRequestLabels } from "./pull-labels";
 export { EVIDENCE_REF, EVIDENCE_REF_ATTEMPTS, storeEvidenceFiles } from "./evidence-ref";
 export type { StoredEvidenceFiles } from "./evidence-ref";
 export {

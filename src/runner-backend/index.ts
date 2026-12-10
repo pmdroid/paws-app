@@ -996,7 +996,12 @@ export function createRemoteAgentRunner(options: {
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
                     Bun.deepEquals(open.closeoutFocus ?? null, input.closeoutFocus ?? null) &&
-                    Bun.deepEquals(open.pullRequestDraft ?? null, input.pullRequestDraft ?? null)
+                    Bun.deepEquals(
+                      open.pullRequestDraft ?? null,
+                      input.pullRequestDraft
+                        ? { title: input.pullRequestDraft.title, body: input.pullRequestDraft.body }
+                        : null,
+                    )
                 : undefined,
             );
         const chosen = attached
@@ -2681,6 +2686,7 @@ export function createRemoteAgentRunner(options: {
                   title: event.title,
                   body: event.body,
                   ...(event.remaining ? { remaining: event.remaining } : {}),
+                  ...(event.labels?.length ? { labels: event.labels } : {}),
                 });
               if (event.type === "closeout") {
                 if (

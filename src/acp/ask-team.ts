@@ -76,6 +76,7 @@ export interface PullRequestDescription {
   title: string;
   body: string;
   remaining?: readonly RemainingPart[];
+  labels?: readonly string[];
 }
 
 export interface PullRequestHook {
