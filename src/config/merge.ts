@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
+import { envSetting } from "./env-settings";
 
 export const DEFAULT_CI_FIX_ATTEMPTS = 3;
 export const MAX_CI_FIX_ATTEMPTS = 10;
@@ -159,12 +160,37 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     projectLanes: stored.projectLanes ?? {},
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
-    ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
+    ciFixAttempts: ciFixAttempts(config, stored),
     parallel: stored.parallel ?? 1,
     conflictProneAfter: stored.conflictProneAfter ?? DEFAULT_CONFLICT_PRONE_AFTER,
     conflictProneDays: stored.conflictProneDays ?? DEFAULT_CONFLICT_PRONE_DAYS,
     commentWait: commentWait(stored),
   };
+}
+
+function ciFixAttemptsFromEnvironment(config: PawsConfigFile): boolean {
+  return envSetting(config.deploymentDefaults.env ?? {}, "merge", "ciFixAttempts") !== undefined;
+}
+
+function ciFixAttempts(config: PawsConfigFile, stored: StoredMerge): number {
+  const saved = stored.ciFixAttempts;
+  return ciFixAttemptsFromEnvironment(config) ||
+    saved === undefined ||
+    saved < 1 ||
+    saved > MAX_CI_FIX_ATTEMPTS
+    ? config.deploymentDefaults.ciFixAttempts
+    : saved;
+}
+
+export function parseCiFixAttempts(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_CI_FIX_ATTEMPTS
+  )
+    throw new Error(`ciFixAttempts must be a whole number from 1 to ${MAX_CI_FIX_ATTEMPTS}`);
+  return value;
 }
 
 /** The stored comment wait, within bounds, with the longest wait never below the quiet time. */

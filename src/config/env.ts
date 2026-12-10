@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDefaultProfiles } from "./agents";
 import { DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS } from "./merge";
-import { ENV_SETTINGS, envSetting } from "./env-settings";
+import { deploymentEnv, ENV_SETTINGS, envSetting } from "./env-settings";
 
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 8787;
@@ -37,16 +37,20 @@ export function loadEnv(source: EnvSource = process.env): PawsEnv {
   };
 }
 
-export type DeploymentDefaults = ReturnType<typeof loadDeploymentDefaults>;
+export type DeploymentDefaults = {
+  profiles: ReturnType<typeof readDefaultProfiles>;
+  ciFixAttempts: number;
+  env?: EnvSource;
+};
 
-export function loadDeploymentDefaults(source: EnvSource = process.env) {
+export function loadDeploymentDefaults(source: EnvSource = process.env): DeploymentDefaults {
   const raw = envSetting(source, "merge", "ciFixAttempts");
   const ciFixAttempts = raw === undefined ? DEFAULT_CI_FIX_ATTEMPTS : Number(raw);
   if (!Number.isInteger(ciFixAttempts) || ciFixAttempts < 1 || ciFixAttempts > MAX_CI_FIX_ATTEMPTS)
     throw new Error(
       `${ENV_SETTINGS.merge.ciFixAttempts} must be an integer from 1 to ${MAX_CI_FIX_ATTEMPTS}`,
     );
-  return { profiles: readDefaultProfiles(source), ciFixAttempts };
+  return { profiles: readDefaultProfiles(source), ciFixAttempts, env: deploymentEnv(source) };
 }
 
 function readPort(value: string | undefined): number {

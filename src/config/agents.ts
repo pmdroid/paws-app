@@ -335,10 +335,19 @@ export function writeAgentSettings(
   path: string,
   input: AgentSettings,
   queue?: QueueSettings,
+  ciFixAttempts?: number,
 ): Promise<void> {
   return saveSettingsSections(path, (stored) => ({
     agents: agentsSection(stored["agents"], input),
     ...(queue === undefined ? {} : { queue: queueSection(queue) }),
+    ...(ciFixAttempts === undefined
+      ? {}
+      : {
+          merge: {
+            ...(stored["merge"] as Record<string, unknown> | undefined),
+            ci_fix_attempts: ciFixAttempts,
+          },
+        }),
   }));
 }
 

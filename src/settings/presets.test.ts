@@ -73,10 +73,6 @@ test("agents settings save and return presets and refuse duplicate names", async
   const options = { home: tempHome(), csrfToken: "test" };
   useMemorySettings(options.home);
   const settings = {
-    defaults: {
-      implementer: { agent: "claude", model: "opus" },
-      reviewer: { agent: "codex", model: "review" },
-    },
     presets: {
       Opus: {
         implementer: { agent: "claude", model: "opus" },
