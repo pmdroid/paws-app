@@ -76,24 +76,31 @@ export function ciFixRefusal(
     : envSettingChangeRefusal(env, "merge", "ciFixAttempts");
 }
 
+type DefaultProfiles = DeploymentDefaults["profiles"];
+
+function sameField(sent: Record<string, unknown>, shown: object | undefined, field: string) {
+  const value = (shown ?? {}) as Record<string, unknown>;
+  return field === "fast"
+    ? (sent.fast === true) === (value.fast === true)
+    : (sent[field] ?? null) === (value[field] ?? null);
+}
+
 function profileRefusal(
   deployment: DeploymentDefaults,
   defaults: Record<string, unknown>,
+  shown: Partial<DefaultProfiles> | undefined,
 ): string | null {
   for (const role of ["implementer", "reviewer"] as const) {
     if (defaults[role] === undefined) continue;
     const sent: Record<string, unknown> = isRecord(defaults[role]) ? defaults[role] : {};
-    const current = deployment.profiles[role];
     for (const field of ["agent", "model", "effort", "fast"] as const) {
-      const same =
-        field === "fast"
-          ? (sent.fast === true) === (current.fast === true)
-          : (sent[field] ?? null) === (current[field] ?? null);
-      if (same) continue;
-      const variable = field === "fast" ? "agent" : field;
+      if (sameField(sent, deployment.profiles[role], field)) continue;
+      if (sameField(sent, shown?.[role], field)) continue;
+      if (field === "fast")
+        return `Comes from ${Object.values(ENV_SETTINGS[role]).join(", ")}. Set them in the service environment.`;
       return (
-        envSettingChangeRefusal(deployment.env ?? {}, role, variable) ??
-        `Comes from ${ENV_SETTINGS[role][variable]}. Set it in the service environment.`
+        envSettingChangeRefusal(deployment.env ?? {}, role, field) ??
+        `Comes from ${ENV_SETTINGS[role][field]}. Set it in the service environment.`
       );
     }
   }
@@ -148,7 +155,7 @@ export async function handleAgentSettingsRequest(
   let confirmed = false;
   let expectedRevision: string | undefined;
   let ciFixAttempts: number | undefined;
-  let refusal: string | null = null;
+  let profileDefaults: Record<string, unknown> = {};
   try {
     const {
       merge,
@@ -184,7 +191,7 @@ export async function handleAgentSettingsRequest(
       throw new Error("merge must contain only ciFixAttempts and its source");
     if (isRecord(merge) && merge.ciFixAttempts !== undefined)
       ciFixAttempts = parseCiFixAttempts(merge.ciFixAttempts);
-    refusal = profileRefusal(deployment, defaults);
+    profileDefaults = defaults;
     settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
     queueBody = queue;
   } catch (error) {
@@ -203,7 +210,9 @@ export async function handleAgentSettingsRequest(
   } catch (caughtError3) {
     journalCaught(caughtError3, "handler.handleAgentSettingsRequest.loadSettings", null);
   }
-  refusal ??= ciFixRefusal(deployment.env ?? {}, ciFixAttempts, previousCiFix);
+  const refusal =
+    profileRefusal(deployment, profileDefaults, previousSettings?.defaults) ??
+    ciFixRefusal(deployment.env ?? {}, ciFixAttempts, previousCiFix);
   if (refusal !== null) return json({ error: refusal }, 409);
   if (ciFixAttempts === previousCiFix) ciFixAttempts = undefined;
   let queue: QueueSettings | undefined;
@@ -275,10 +284,7 @@ export async function handleAgentSettingsRequest(
     return json({ error: "Agent settings could not be saved" }, 503);
   }
   if (savedCiFix !== previousCiFix)
-    await options.audit?.(
-      "settings.ci-fix-attempts",
-      `CI fix attempts ${previousCiFix} → ${savedCiFix}`,
-    );
+    await options.audit?.("settings.merging", `CI fix attempts: ${previousCiFix} → ${savedCiFix}`);
   const hoursBefore = previousQueue?.startTimeoutHours ?? DEFAULT_QUEUE_START_TIMEOUT_HOURS;
   if (queue !== undefined && queue.startTimeoutHours !== hoursBefore)
     await options.audit?.(

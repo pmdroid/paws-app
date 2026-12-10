@@ -249,7 +249,7 @@ describe("local agent settings API", () => {
     expect(readMergeSettings(loadSettings(options.home)).ciFixAttempts).toBe(5);
     await put({ ciFixAttempts: 5 });
     await put({});
-    expect(audits).toEqual([["settings.ci-fix-attempts", "CI fix attempts 3 → 5"]]);
+    expect(audits).toEqual([["settings.merging", "CI fix attempts: 3 → 5"]]);
   });
 
   test("refuses CI fix attempts the environment sets and accepts the shown value", async () => {
@@ -541,6 +541,39 @@ describe("reviewer profile validation", () => {
     const project = await put({ ...settings, projects: [] }, options);
     expect(project?.status).toBe(400);
     expect(readConfigText(options.home)).toContain('[findings]\ngrouping_time = "07:00"\n');
+  });
+
+  test("accepts the saved profiles the GET shows and refuses a fast toggle naming every variable", async () => {
+    const { options } = fixture();
+    useMemorySettings(
+      options.home,
+      '[agents.defaults.implementer]\nagent = "claude"\nmodel = "opus"\n\n[agents.defaults.reviewer]\nagent = "codex"\n',
+    );
+    const shown = (await (await handleAgentSettingsRequest(request(), options))!.json()) as {
+      defaults: unknown;
+    };
+    const saved = await put(
+      {
+        defaults: shown.defaults,
+        presets: {
+          Quick: {
+            implementer: { agent: "claude", model: "opus" },
+            reviewer: { agent: "codex", model: null },
+          },
+        },
+      },
+      options,
+    );
+    expect(saved?.status).toBe(200);
+    const fast = await put(
+      { defaults: { implementer: { agent: "claude", model: null, fast: true } } },
+      options,
+    );
+    expect(fast?.status).toBe(409);
+    expect(await fast!.json()).toEqual({
+      error:
+        "Comes from PAWS_DEFAULT_IMPLEMENTER_AGENT, PAWS_DEFAULT_IMPLEMENTER_MODEL, PAWS_DEFAULT_IMPLEMENTER_EFFORT. Set them in the service environment.",
+    });
   });
 
   test("saves a reviewer that no active runner has signed in, with a warning naming the runners", async () => {
