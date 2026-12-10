@@ -33,9 +33,11 @@ const part = (title: string) => ({
   title,
   problem: "Too big",
   evidence: "900 lines",
-  change: "Half of it",
+  change: ["decided: Change half of it"],
+  hardCases: "n/a, because the halves are independent",
   acceptance: ["Tests pass"],
   leaveAlone: "The rest",
+  sizeBudget: 500,
 });
 
 async function workspace(splits?: Record<string, unknown>) {

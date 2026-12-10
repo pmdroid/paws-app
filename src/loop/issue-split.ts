@@ -1,5 +1,11 @@
 import { splitSettings, type SplitSettings } from "../config";
-import type { SubIssueDraft } from "../core";
+import {
+  checkSubIssueSections,
+  renderSubIssue,
+  ulid,
+  type SubIssueDraft,
+  type SubIssueSections,
+} from "../core";
 import {
   applyWorkItemEventSteps,
   approvedSplitCountSteps,
@@ -19,7 +25,6 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { ulid } from "../core";
 import type { TrackerAdapter } from "../linear";
 import type { StoredQuestion } from "../questions";
 import { delegatorSteps, type HostTools } from "./linear-tools";
@@ -27,14 +32,12 @@ import { askSteps, restartSteps } from "./operations";
 
 export const SPLIT_TOOL = "propose_split";
 
-const SECTIONS = ["problem", "evidence", "change", "leaveAlone"] as const;
-
 const text = (description: string) => ({ type: "string", description });
 
 function definition(settings: SplitSettings) {
   return {
     name: SPLIT_TOOL,
-    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues in the plan-paws format. Paws files them as Linear children that block this issue and delegates them, after a person approves when the workspace asks for that. This issue then stops its own work. End your turn after a successful call.`,
+    description: `Propose splitting this issue, when it is too big for one pull request, into at most ${settings.maxSubIssues} sub-issues. Fill every section. Each title is one line of at most 255 characters and starts with an imperative verb. Include a change line starting with "decided:", describe the hard cases or explain why they do not apply, and give a size budget of 1 to 1000 changed lines. Paws files the sub-issues as Linear children that block this issue and delegates them, after a person approves when the workspace asks for that. This issue then stops its own work. End your turn after a successful call.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -47,21 +50,48 @@ function definition(settings: SplitSettings) {
         },
         subIssues: {
           type: "array",
+          minItems: 1,
+          maxItems: settings.maxSubIssues,
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["title", "problem", "evidence", "change", "acceptance", "leaveAlone"],
+            required: [
+              "title",
+              "problem",
+              "evidence",
+              "change",
+              "hardCases",
+              "acceptance",
+              "leaveAlone",
+              "sizeBudget",
+            ],
             properties: {
-              title: text("A one-line title, at most 255 characters."),
+              title: text(
+                "Start with a capitalized verb made of letters, such as Add or Probe. Avoid words ending in ing or ed and labels such as Bug, Feature, or WIP.",
+              ),
               problem: text("Problem: what is wrong or missing, and why it matters."),
               evidence: text("Evidence: files, lines, logs or measurements behind the problem."),
-              change: text("Change: the decided change, and the files it touches."),
+              change: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  'List the changes and the files they touch. Start at least one line with "decided:".',
+              },
+              hardCases: text(
+                'Describe the hard cases, or write "n/a, because …" with the reason.',
+              ),
               acceptance: {
                 type: "array",
                 items: { type: "string" },
                 description: "Acceptance: checks that prove the change done.",
               },
               leaveAlone: text("Leave alone: what this sub-issue must not change."),
+              sizeBudget: {
+                type: "integer",
+                minimum: 1,
+                maximum: 1000,
+                description: "Maximum changed lines for this sub-issue.",
+              },
             },
           },
         },
@@ -106,28 +136,16 @@ export function splitDrafts(args: Record<string, unknown>, max: number): SubIssu
     throw new Error(
       `A split names at most ${max} sub-issue${max === 1 ? "" : "s"}; this one names ${parts.length}.`,
     );
+  const problems = parts.flatMap(checkSubIssueSections);
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+
   const chain = args["sameFiles"] === true;
-  return parts.map((part: Record<string, unknown>, index) => {
-    const missing = SECTIONS.find(
-      (key) => typeof part?.[key] !== "string" || !(part[key] as string).trim(),
-    );
-    if (missing) throw new Error(`Sub-issue ${index + 1} needs ${missing}.`);
-    const acceptance = Array.isArray(part["acceptance"])
-      ? part["acceptance"].filter((line) => typeof line === "string" && line.trim())
-      : [];
-    if (acceptance.length === 0) throw new Error(`Sub-issue ${index + 1} needs acceptance.`);
-    return {
-      title: typeof part["title"] === "string" ? part["title"].trim() : "",
-      description: [
-        `## Problem\n\n${String(part["problem"]).trim()}`,
-        `## Evidence\n\n${String(part["evidence"]).trim()}`,
-        `## Change\n\n${String(part["change"]).trim()}`,
-        `## Leave alone\n\n${String(part["leaveAlone"]).trim()}`,
-      ].join("\n\n"),
-      acceptanceCriteria: acceptance as string[],
-      blockedBy: chain && index > 0 ? [index - 1] : [],
-    };
-  });
+  return (parts as SubIssueSections[]).map((part, index) => ({
+    title: part.title.trim(),
+    description: renderSubIssue(part),
+    acceptanceCriteria: part.acceptance.map((line) => line.trim()),
+    blockedBy: chain && index > 0 ? [index - 1] : [],
+  }));
 }
 
 export const splitApprove = (count: number) =>

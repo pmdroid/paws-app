@@ -35,9 +35,13 @@ test("a delegated sub-issue is created with the app user as its delegate", async
   expect(created[0]).toMatchObject({ delegateId: "paws-app-user", projectId: "p" });
 });
 
-test("a sub-issue without delegate has no delegate", async () => {
+test("a legacy draft files with its original title and description and without a delegate", async () => {
   const created: Record<string, unknown>[] = [];
   await createLinearSubIssueMethods(client(created)).createSubIssues(request);
+  expect(created[0]).toMatchObject({
+    title: "Part 2",
+    description: "Scope\n\n## Acceptance criteria\n\n- [ ] Done",
+  });
   expect(created[0]).not.toHaveProperty("delegateId");
 });
 
