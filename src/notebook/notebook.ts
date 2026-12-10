@@ -9,7 +9,6 @@ import {
   type Db,
   type NotebookChangeRow,
   type NotebookEntryRow,
-  type NotebookMarkRow,
   type NotebookScope,
   type NotebookWrite,
   type Q,

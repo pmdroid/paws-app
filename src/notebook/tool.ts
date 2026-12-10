@@ -165,12 +165,12 @@ export function notebookHostTool(input: {
     const actor = await input.actor();
     const scope: NotebookScope = { workspaceId: actor.workspaceId, kind, id: selected.id };
     const marked =
-      args["marks"] === undefined || !input.marks ? [] : await mark(scope, actor, args);
+      args["marks"] === undefined || !input.marks ? [] : await storeMarks(scope, actor, args);
     if (args["operations"] === undefined && marked.length > 0) return marked.join("\n");
     const reply = await edit(kind, scope, actor, args);
     return [...marked, reply].join("\n");
   };
-  const mark = async (
+  const storeMarks = async (
     scope: NotebookScope,
     actor: NotebookToolActor,
     args: Record<string, unknown>,
