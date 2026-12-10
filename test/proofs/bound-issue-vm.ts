@@ -55,6 +55,7 @@ import { RunnerCommandSchema } from "../../src/runner-protocol";
 import {
   createRunnerPlacement,
   itemOwnerHasEligibleRunnerSteps,
+  ownRunnerFreeSteps,
   itemOwnerScopeSteps,
 } from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
@@ -197,6 +198,8 @@ export default {
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
+        ownRunnerFree: (q, itemId, profile, at) =>
+          ownRunnerFreeSteps(q, store, { itemId, ...profile, now: at }),
         eligibleRunner: async () => null,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
@@ -953,6 +956,103 @@ export default {
         text: '{"mode":"plan"}',
       });
       await receiving;
+
+      await seedSettings(store, "[issue_vm]\nper_member = 10\n");
+      proof.linear.epics.set("late-runner", {
+        ...epic,
+        linearIssueId: "late-runner",
+        identifier: "ACME-33",
+        subIssues: [
+          { linearIssueId: "late-child", identifier: "ACME-34", title: "Child", description: null },
+        ],
+      });
+      await setAgentAccountEnabled(store, {
+        workspaceId: workspace.id,
+        accountId: memberAccounts[1]!,
+        enabled: true,
+        now: now(),
+      });
+      await delegate("late-runner", "member", "late-runner");
+      proof.linear.epics.set("late-runner", {
+        ...epic,
+        linearIssueId: "late-runner",
+        identifier: "ACME-33",
+      });
+      await orchestrator.reconcileExecution();
+      while (await jobs.tick([JOB_KIND.start])) await outbox.idle();
+      const lateItem = (await listWorkItems(store)).find(
+        ({ sessionKey }) => sessionKey === "late-runner",
+      );
+      const [lateVm] = lateItem ? await vms(lateItem.id) : [];
+      proof.expect(
+        "With no runner of their own, the member's item waits for a VM that is still being created",
+        lateItem?.brief?.issueVmIntake === true &&
+          lateVm?.state === "creating" &&
+          lateVm.want === "awake" &&
+          (await listItemHolds(store)).some(
+            ({ itemId, blockers }) =>
+              itemId === lateItem.id && blockers.includes("Waiting for its issue VM to be created"),
+          ),
+        lateVm,
+      );
+      if (!lateItem || !lateVm) return;
+      const memberRunner = await pair("member-late", 1, [repository]);
+      await seed(store, (q) =>
+        q.orm
+          .update(q.t.runner)
+          .set({ ownerUserId: member })
+          .where(eq(q.t.runner.id, memberRunner)),
+      );
+      for (const memberAccount of memberAccounts)
+        await bindAgentAccount(store, {
+          workspaceId: workspace.id,
+          userId: member,
+          accountId: memberAccount,
+          runnerId: memberRunner,
+          now: now(),
+        });
+      await store.run((q) => noteRunnerSeenSteps(q, memberRunner, now()));
+      await reportFixtureBindings(store, workspace.id, memberRunner, now());
+      runnerProbes.length = 0;
+      await orchestrator.reconcileExecution();
+      const lateTurn = jobs.tick([JOB_KIND.start]);
+      const lateHelper = await waitFor(
+        () => store.run((q) => helpers.openSteps(q, "late-runner")),
+        { observe: () => journal.filter((line) => line.includes(`item=${lateItem.id} `)) },
+      );
+      if (lateHelper)
+        await helpers.submit(lateHelper.runnerId, {
+          executionId: "01J00000000000000000000002",
+          commandId: lateHelper.id,
+          account: lateHelper.account,
+          role: "implementer",
+          stopReason: "end_turn",
+          cancelled: false,
+          timedOut: false,
+          authRequired: false,
+          agentExited: true,
+          text: '{"mode":"code"}',
+        });
+      await lateTurn;
+      const [released] = await vms(lateItem.id);
+      proof.expect(
+        "Once the member's runner is eligible, classification and the first turn go to it",
+        lateHelper?.runnerId === memberRunner && Bun.deepEquals(runnerProbes, [memberRunner]),
+        { helper: lateHelper?.runnerId, memberRunner, runnerProbes },
+      );
+      proof.expect(
+        "The unused VM is told to sleep and no longer belongs to the item",
+        released?.want === "asleep" &&
+          released.releasedAt !== null &&
+          (await store.run((q) => latestItemIssueVmSteps(q, lateItem.id))) === null,
+        released,
+      );
+      const [boundVm] = await vms(boundId);
+      proof.expect(
+        "The item that already ran on its issue VM keeps it",
+        boundVm?.releasedAt === null && boundVm.runnerId === vmRunner,
+        boundVm,
+      );
     } finally {
       await intake.queue.stop();
       await intake.onEvent.close();

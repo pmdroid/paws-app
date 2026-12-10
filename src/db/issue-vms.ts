@@ -59,6 +59,7 @@ export type IssueVm = {
   deadlineAt: number | null;
   generation: number;
   failure: string | null;
+  releasedAt?: number | null;
   spec?: IssueVmSpec | null;
   provisionedSize?: { vcpus: number; memoryGb: number; diskGb: number } | null;
 };
@@ -178,7 +179,7 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
     q.orm
       .select()
       .from(v)
-      .where(eq(v.itemId, itemId))
+      .where(and(eq(v.itemId, itemId), isNull(v.releasedAt)))
       .orderBy(desc(notInArray(v.state, ENDED_STATES)!), desc(v.createdAt), desc(v.id))
       .limit(1),
   );
@@ -217,7 +218,7 @@ export function* reusableIssueVmSteps(
         isNull(r.revokedAt),
         ne(r.status, "revoked"),
         ne(v.itemId, input.itemId),
-        notInArray(i.state, ISSUE_VM_KEEP_ITEM_STATES),
+        or(notInArray(i.state, ISSUE_VM_KEEP_ITEM_STATES), isNotNull(v.releasedAt)),
       ),
     )
     .orderBy(desc(inArray(i.state, TERMINAL_WORK_ITEM_STATES)!), desc(v.stateAt), v.id)
@@ -241,6 +242,7 @@ export function* reuseIssueVmSteps(
         itemId: input.itemId,
         want: "awake",
         stateAt: input.now,
+        releasedAt: null,
         generation: candidate.generation + 1,
       })
       .where(
@@ -251,7 +253,13 @@ export function* reuseIssueVmSteps(
             q.orm
               .select({ id: live.id })
               .from(live)
-              .where(and(eq(live.itemId, input.itemId), notInArray(live.state, ENDED_STATES))),
+              .where(
+                and(
+                  eq(live.itemId, input.itemId),
+                  notInArray(live.state, ENDED_STATES),
+                  isNull(live.releasedAt),
+                ),
+              ),
           ),
         ),
       )
@@ -309,6 +317,20 @@ export function* moveIssueVmSteps(
           eq(v.generation, input.generation),
           notInArray(v.state, ENDED_STATES),
         ),
+      )
+      .returning({ id: v.id }),
+  );
+  return rows.length > 0;
+}
+
+export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
+  const { issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(v)
+      .set({ want: "asleep", releasedAt: input.now })
+      .where(
+        and(eq(v.id, input.id), eq(v.state, "creating"), isNull(v.runnerId), isNull(v.releasedAt)),
       )
       .returning({ id: v.id }),
   );
@@ -748,7 +770,7 @@ export function* liveIssueVmItemsSteps(q: Q) {
       .select({ vm: v, itemState: i.state })
       .from(v)
       .innerJoin(i, eq(i.id, v.itemId))
-      .where(notInArray(v.state, [...ENDED_STATES, "deleting"]))
+      .where(and(notInArray(v.state, [...ENDED_STATES, "deleting"]), isNull(v.releasedAt)))
       .orderBy(v.id),
   );
   return rows.map((row) => ({ vm: row.vm as IssueVm, itemState: row.itemState }));
@@ -758,11 +780,14 @@ export function* issueVmRunnersSteps(q: Q) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ itemId: v.itemId, runnerId: v.runnerId })
+      .select({ itemId: v.itemId, runnerId: v.runnerId, releasedAt: v.releasedAt })
       .from(v)
       .where(and(notInArray(v.state, ENDED_STATES), isNotNull(v.runnerId))),
   );
-  return rows as { itemId: string; runnerId: string }[];
+  return rows.map(({ itemId, runnerId, releasedAt }) => ({
+    itemId: releasedAt === null ? itemId : "",
+    runnerId: runnerId!,
+  }));
 }
 
 export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {
