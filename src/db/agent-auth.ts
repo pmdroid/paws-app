@@ -126,3 +126,10 @@ export function* setAgentAccountSignInMethodSteps(
   const a = q.t.agentAccount;
   yield* q.exec(q.orm.update(a).set({ signInMethod }).where(eq(a.id, id)));
 }
+export function* agentAccountSignInMethodSteps(q: Q, accountId: string) {
+  const a = q.t.agentAccount;
+  const row = yield* q.one(
+    q.orm.select({ signInMethod: a.signInMethod }).from(a).where(eq(a.id, accountId)),
+  );
+  return row?.signInMethod ?? null;
+}

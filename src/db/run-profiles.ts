@@ -107,3 +107,18 @@ export function* getAdmissionLabelsSteps(
   );
   return row ?? null;
 }
+
+export function* itemRefusesGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean> {
+  const { workItem, runProfile } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ snapshot: runProfile.snapshot })
+      .from(workItem)
+      .innerJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
+      .where(eq(workItem.id, itemId)),
+  );
+  const snapshot = row?.snapshot as
+    | { repositoryConfig?: { agents?: { google_ai_plan?: boolean } } }
+    | undefined;
+  return snapshot?.repositoryConfig?.agents?.google_ai_plan === false;
+}

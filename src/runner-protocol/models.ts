@@ -38,3 +38,14 @@ export function catalogModelId(model: string, models: readonly ModelChoice[]): s
   return models.find((entry) => entry.id === family && entry.name.trim().toLowerCase() === name)
     ?.id;
 }
+
+export const GOOGLE_AI_PLAN_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-4-carbon",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+].map((id) => `google-ai-plan/${id}`);
+
+export const googleAiPlanModel = (model: string | null | undefined) =>
+  model?.startsWith("google-ai-plan/") ?? false;

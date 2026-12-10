@@ -28,6 +28,7 @@ export type AgentAccountOverview = {
     stale?: boolean;
     unavailable?: string;
   } | null;
+  allowance?: { reached: boolean; resetsAt: number | null; recheckAt: number | null };
 };
 
 export function* agentAccountOverviewSteps(
@@ -94,6 +95,23 @@ export function* agentAccountOverviewSteps(
     const stored = yield* providerUsageSteps(q, id);
     if (stored?.limitsJson) providerUsage.set(id, JSON.parse(stored.limitsJson));
   }
+  const health = q.t.agentAccountHealth;
+  const allowances = new Map<string, NonNullable<AgentAccountOverview["allowance"]>>();
+  for (const row of yield* q.all(
+    q.orm
+      .select({ accountId: b.accountId, resetsAt: health.resetsAt, recheckAt: health.nextCheckAt })
+      .from(health)
+      .innerJoin(b, eq(b.id, health.bindingId))
+      .where(
+        and(
+          inArray(b.accountId, ids),
+          eq(health.kind, "quota"),
+          eq(health.state, "exhausted"),
+          gt(health.nextCheckAt, now),
+        ),
+      ),
+  ))
+    allowances.set(row.accountId, { reached: true, ...row });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
   return accounts.map((row) => ({
@@ -104,7 +122,12 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
-    ...(row.signInMethod ? { signInMethod: row.signInMethod } : {}),
+    ...(row.signInMethod
+      ? {
+          signInMethod: row.signInMethod,
+          allowance: allowances.get(row.id) ?? { reached: false, resetsAt: null, recheckAt: null },
+        }
+      : {}),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null

@@ -79,6 +79,7 @@ const agentsSchema = z.object({
     .extend({ agent: z.enum(["claude", "codex"]) })
     .optional(),
   helper: repositoryAgentProfileSchema.optional(),
+  google_ai_plan: z.boolean().optional(),
 });
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
