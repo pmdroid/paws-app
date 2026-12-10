@@ -195,6 +195,7 @@ import {
   handedOverFromSteps,
   runRunnerSteps,
   PlacementRaceError,
+  quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
   SESSION_GRACE_MS,
   type PlacementAccount,
@@ -519,6 +520,7 @@ export function createRemoteAgentRunner(options: {
       resetsAt,
       null,
       readyRunners,
+      quotaOnlyRefusal(rejected.map(({ code }) => code)),
     );
   }
   /**

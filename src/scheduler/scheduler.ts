@@ -58,6 +58,8 @@ import {
   type Db,
   runnerRejectionsLine,
   quotaCooldownLine,
+  usageLimitLine,
+  usageLimitWaitsSteps,
   RUNNER_FULL,
   type ConflictProneRule,
   type ItemHold,
@@ -1312,6 +1314,16 @@ async function admit(
             ? `waiting for a free slot on ${names.join(", ")}`
             : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
         ],
+      });
+    }
+    for (const wait of yield* usageLimitWaitsSteps(q)) {
+      const at = holds.findIndex((hold) => hold.itemId === wait.itemId);
+      if (overlaps.has(wait.itemId) || (at >= 0 && holds[at]!.reason !== "slot")) continue;
+      if (at >= 0) holds.splice(at, 1);
+      holds.push({
+        itemId: wait.itemId,
+        reason: "slot",
+        blockers: [usageLimitLine(wait.agent, wait.until)],
       });
     }
     holds.push(

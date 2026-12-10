@@ -1543,6 +1543,8 @@ type DeferInput = {
   retryCandidateCi?: boolean;
   capacityWait?: RunnerCapacityWaitState;
   usageLimitAgent?: string;
+  usageLimitUntil?: number | null;
+  usageLimitSwitch?: { agent: string; until: number };
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
 };
 
@@ -1564,6 +1566,8 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
   const waits = {
     ...(input.capacityWait ? { capacityWait: input.capacityWait } : {}),
     ...(input.usageLimitAgent ? { usageLimitAgent: input.usageLimitAgent } : {}),
+    ...(input.usageLimitUntil ? { usageLimitUntil: input.usageLimitUntil } : {}),
+    ...(input.usageLimitSwitch ? { freshRun: true, usageLimitSwitch: input.usageLimitSwitch } : {}),
   };
   const lastError = input.lastError === undefined ? {} : { lastError: input.lastError };
   const fault = input.closeoutFault;

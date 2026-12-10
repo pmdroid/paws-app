@@ -3,6 +3,7 @@ import { issueVmAllowanceSteps } from "../issue-vm";
 import {
   capacityWaitReadySteps,
   itemOwnerScopeSteps,
+  quotaOnlyRefusal,
   type RunnerPlacement,
 } from "../runner-placement";
 import {
@@ -3434,9 +3435,11 @@ export class Orchestrator {
       if (await this.askRecoveryBudget(item.id, error)) return;
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
-        const agent = (error as Error & { agent: string }).agent;
+        const { agent, resetsAt } = error as Error & { agent: string; resetsAt: number | null };
+        if (await this.leaveCoolingAgent(item, job, error)) return;
         await this.settleItemAwake(item.id);
         await deferWorkItem(this.store, item, {
+          usageLimitUntil: resetsAt,
           retry: retryCount(job.payload),
           delayMs: Math.min(Math.max(0, resetAt - this.now()), USAGE_LIMIT_RETRY_MS),
           handoff: readString(job.payload, "handoff"),
@@ -7484,6 +7487,50 @@ export class Orchestrator {
     if (found) throw new ReviewerModelConflict(found.implementation, found.alternatives);
   }
 
+  private async replaceCoolingReviewer(
+    item: WorkItemRecord,
+    runId: string,
+    agent: string,
+    until: number,
+  ): Promise<boolean> {
+    const snapshot = await this.readProfileSnapshot(runId);
+    if (!snapshot) return false;
+    const labels = await this.readProfileLabels(
+      item,
+      snapshot.profileLabels,
+      snapshot.defaultRoles,
+    );
+    const { profiles, sources } = await this.selectRunProfiles(
+      item.id,
+      loadSettings(this.options.pawsRoot),
+      labels,
+      snapshot.repositoryConfig,
+    );
+    const next = profiles.reviewer;
+    const { implementer } = snapshot.profiles;
+    if (
+      next.agent === agent ||
+      (next.agent === implementer.agent && next.model === implementer.model)
+    )
+      return false;
+    const now = this.now();
+    const sessionId = this.activitySession(item);
+    const updated: ProfileSnapshot = {
+      ...snapshot,
+      profiles: { ...snapshot.profiles, reviewer: next },
+      sources: {
+        implementer: "workspace",
+        ...snapshot.sources,
+        reviewer: sources?.reviewer ?? "workspace",
+      },
+    };
+    await this.store.transaction(function* (q) {
+      yield* saveRunProfileSteps(q, runId, updated, now);
+      yield* usageLimitSwitchSteps(q, sessionId, `${runId}:reviewer`, { agent, until }, next, now);
+    });
+    return true;
+  }
+
   private async reviewerBlocked(
     item: WorkItemRecord,
     job: Job,
@@ -7499,7 +7546,7 @@ export class Orchestrator {
     if (conflict) return (await this.askAboutModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
-    const [codes, reasons]: [string[], string[]] = [[], []];
+    const [codes, reasons, untils]: [string[], string[], number[]] = [[], [], []];
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
       const verdicts = await this.store.run((q) =>
         itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
@@ -7519,7 +7566,16 @@ export class Orchestrator {
       if (!verdicts.runners.length) codes.push("offline");
       codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
       reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
+      untils.push(...verdicts.runners.flatMap((runner) => runner.cooldown?.until ?? []));
     }
+    const until = Math.min(...untils);
+    if (
+      quotaOnlyRefusal(codes) &&
+      until - this.now() > USAGE_LIMIT_SWITCH_MS &&
+      until !== Infinity &&
+      (await this.replaceCoolingReviewer(item, runId, reviewer.agent, until))
+    )
+      return null;
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
     if (wait) return wait;
     if (codes.includes("upgrading")) {
@@ -11912,6 +11968,46 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
+  private async leaveCoolingAgent(
+    item: WorkItemRecord,
+    job: Job,
+    error: unknown,
+  ): Promise<boolean> {
+    const pause = error as Error & { agent: string; resetsAt: number | null; quotaOnly?: boolean };
+    if (
+      !pause.quotaOnly ||
+      pause.resetsAt === null ||
+      pause.resetsAt - this.now() <= USAGE_LIMIT_SWITCH_MS ||
+      (item.state !== "queued" && item.state !== "running") ||
+      item.currentRunId === null
+    )
+      return false;
+    const previous = await this.readProfileSnapshot(item.currentRunId);
+    if (previous?.profiles.implementer.agent !== pause.agent) return false;
+    const labels = await this.readProfileLabels(
+      item,
+      previous.profileLabels,
+      previous.defaultRoles,
+    );
+    const selection = await this.selectRunProfiles(
+      item.id,
+      loadSettings(this.options.pawsRoot),
+      labels,
+      await this.readRunRepositoryConfig(item),
+    );
+    if (selection.profiles.implementer.agent === pause.agent) return false;
+    await this.settleItemAwake(item.id);
+    await deferWorkItem(this.store, item, {
+      retry: 0,
+      delayMs: 0,
+      handoff: readString(job.payload, "handoff"),
+      message: null,
+      now: this.now(),
+      usageLimitSwitch: { agent: pause.agent, until: pause.resetsAt },
+    });
+    return true;
+  }
+
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
@@ -11986,7 +12082,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       profilesAt: now,
     };
     const ownerInstance = this.options.instanceId ?? null;
+    const cooled = fresh ? usageLimitSwitchIn(payload) : null;
+    const previousRunId = item.currentRunId;
+    const sessionId = this.activitySession(item);
+    const implementer = selection.profiles.implementer;
     return this.store.transaction(function* (q) {
+      if (cooled && previousRunId) yield* markRunSteps(q, previousRunId, "ended", now);
       const run = yield* insertRunSteps(q, {
         itemId: item.id,
         now,
@@ -11998,6 +12099,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
       yield* setCurrentRunSteps(q, item.id, run.id);
+      if (cooled) yield* usageLimitSwitchSteps(q, sessionId, run.id, cooled, implementer, now);
       return run;
     });
   }
@@ -16827,6 +16929,40 @@ function slotsBusy(error: unknown): boolean {
     current = current.cause;
   }
   return false;
+}
+
+const USAGE_LIMIT_SWITCH_MS = 60 * 60_000;
+
+function* usageLimitSwitchSteps(
+  q: Q,
+  sessionId: string | null,
+  key: string,
+  cooled: { agent: string; until: number },
+  next: { agent: string; model: string | null },
+  now: number,
+): Steps<void> {
+  if (!sessionId) return;
+  const name = `${next.agent.charAt(0).toUpperCase()}${next.agent.slice(1)}`;
+  yield* enqueueOutboxOnceSteps(q, {
+    target: OUTBOX_ACTIVITY.target,
+    op: OUTBOX_ACTIVITY.op,
+    orderingKey: sessionId,
+    idempotencyKey: `usage-limit-switch:${key}`,
+    payload: {
+      sessionId,
+      kind: "thought",
+      body: `${usageLimitLine(cooled.agent, cooled.until)}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
+    },
+    now,
+  });
+}
+
+function usageLimitSwitchIn(payload: unknown): { agent: string; until: number } | null {
+  const value = (payload as { usageLimitSwitch?: { agent?: unknown; until?: unknown } } | undefined)
+    ?.usageLimitSwitch;
+  return typeof value?.agent === "string" && typeof value.until === "number"
+    ? { agent: value.agent, until: value.until }
+    : null;
 }
 
 function usageResetAt(error: unknown): number | null {

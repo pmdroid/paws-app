@@ -13,8 +13,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonText } from "./json-text";
-import { ulid } from "../core";
+import { jsonField, jsonText } from "./json-text";
+import { JOB_KIND, ulid } from "../core";
 
 export type ItemHoldReason =
   | "blocked"
@@ -137,6 +137,35 @@ export function* pinnedHoldsSteps(q: Q) {
       .where(isNotNull(itemHold.pinnedRunnerId)),
   );
   return new Map(rows.map((row) => [row.itemId, row]));
+}
+
+export function* usageLimitWaitsSteps(q: Q) {
+  const { job, workItem } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: workItem.id,
+        agent: jsonField(job.payload, "usageLimitAgent"),
+        until: jsonField(job.payload, "usageLimitUntil"),
+      })
+      .from(job)
+      .innerJoin(workItem, eq(workItem.id, jsonField(job.payload, "itemId")))
+      .where(
+        and(
+          eq(job.queue, JOB_KIND.resume),
+          eq(job.status, "pending"),
+          isNotNull(jsonField(job.payload, "usageLimitAgent")),
+          eq(workItem.state, "queued"),
+          eq(workItem.cancelRequested, 0),
+        ),
+      )
+      .orderBy(asc(workItem.id)),
+  );
+  return rows.map((row) => ({
+    itemId: row.itemId,
+    agent: row.agent!,
+    until: row.until === null ? null : Number(row.until),
+  }));
 }
 
 export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date.now()) {

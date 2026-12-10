@@ -9,6 +9,7 @@ export {
   BINDING_REASON_TEXT,
   bindingReadinessSteps,
   classifyAgentFailure,
+  quotaOnlyRefusal,
   type AgentFailure,
   type AgentFailureKind,
   type BindingReadiness,
