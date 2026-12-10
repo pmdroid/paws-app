@@ -1397,7 +1397,7 @@ async function verifyIssuesList() {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
     await expect(groups.first()).toHaveText("Needs you1");
-    await expect(tabs.nth(2)).toHaveText("Needs you1");
+    await expect(tabs.nth(3)).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
