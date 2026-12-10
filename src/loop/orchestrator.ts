@@ -476,6 +476,7 @@ import {
   saveRunResultSteps,
   saveTaskModeSteps,
   getTaskSteps,
+  type PlanScope,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
   taskRequiresRepositorySteps,
@@ -1366,6 +1367,7 @@ export class Orchestrator {
         ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
+      planning: () => this.planningSessions(),
     });
     this.catchUpFn = options.catchUp ?? (() => Promise.resolve());
     this.bus.subscribe((command) => {
@@ -2353,10 +2355,10 @@ export class Orchestrator {
           const generation = sessionId
             ? await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId))
             : 0;
-          const { mode } = classification;
+          const { mode, planScope = null } = classification;
           const repository = classification.repository === true;
           await this.store.transaction((q) =>
-            saveTaskModeSteps(q, item.id, mode, generation, repository),
+            saveTaskModeSteps(q, item.id, mode, generation, repository, planScope),
           );
         }
       }
@@ -4324,7 +4326,8 @@ export class Orchestrator {
         item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
         if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
           return;
-        const mode = await this.store.run((q) => getTaskModeSteps(q, loaded.id));
+        const task = await this.store.run((q) => getTaskSteps(q, loaded.id));
+        const mode = task?.mode ?? null;
         if (isResponseTaskMode(mode)) {
           if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
             if (!(await this.selectRepository(item, "read"))) return;
@@ -4334,7 +4337,12 @@ export class Orchestrator {
             item = await this.beginQueuedItem(item);
             if (!item) return;
           }
-          await this.runResponse(item, mode, handoff, freshRun(item));
+          await this.runResponse(
+            item,
+            { mode, planScope: task?.planScope ?? null },
+            handoff,
+            freshRun(item),
+          );
           return;
         }
       }
@@ -4893,7 +4901,7 @@ export class Orchestrator {
   private async resolveTaskMode(item: WorkItemRecord, handoff?: string): Promise<boolean> {
     if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
       throw new Error("ACP process cleanup could not be verified");
-    const saved = (await this.store.run((q) => getTaskSteps(q, item.id)))?.mode ?? null;
+    const saved = await this.store.run((q) => getTaskModeSteps(q, item.id));
     const sessionKey = item.sessionKey;
     const sessionGeneration = (key: string) =>
       this.store.run((q) => getLinearSessionGenerationSteps(q, key));
@@ -4925,32 +4933,6 @@ export class Orchestrator {
         );
         return true;
       }
-      const issue = () =>
-        item.brief && !item.brief.epic && item.brief.issue.issueId === delegatedIssueId
-          ? {
-              linearIssueId: item.brief.issue.issueId,
-              identifier: item.brief.issue.identifier,
-              title: item.brief.issue.title,
-              description: item.brief.issue.description,
-              acceptanceCriteria: item.brief.issue.acceptanceCriteria,
-              subIssues: deferredSnapshot?.subIssues ?? [],
-            }
-          : this.tracker!.loadEpic(delegatedIssueId);
-      if (
-        planningSettings(
-          (await this.store.run((q) => readSettingSectionsSteps(q, ["planning"])))["planning"],
-        ).enabled
-      ) {
-        const snapshot = await issue();
-        if (!snapshot.description?.trim() && !snapshot.acceptanceCriteria?.trim()) {
-          if ((await this.stopped(item.id)) || (await sessionGeneration(sessionKey)) !== generation)
-            return false;
-          await this.store.transaction((q) =>
-            saveTaskModeSteps(q, item.id, "plan", generation, true, "project"),
-          );
-          return true;
-        }
-      }
       const config = loadSettings(this.options.pawsRoot);
       const profiles = this.repositoryAdmissions.has(item.id)
         ? await this.store.run((q) => this.admissionProfilesSteps(q, item, config))
@@ -4963,7 +4945,21 @@ export class Orchestrator {
           ? profiles.helper
           : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
         agentRunner: this.helperRunner(item, "classify"),
-        request: async (signal) => this.classificationRequest(sessionKey, await issue(), signal),
+        request: async (signal) =>
+          this.classificationRequest(
+            sessionKey,
+            item.brief && !item.brief.epic && item.brief.issue.issueId === delegatedIssueId
+              ? {
+                  linearIssueId: item.brief.issue.issueId,
+                  identifier: item.brief.issue.identifier,
+                  title: item.brief.issue.title,
+                  description: item.brief.issue.description,
+                  acceptanceCriteria: item.brief.issue.acceptanceCriteria,
+                  subIssues: deferredSnapshot?.subIssues ?? [],
+                }
+              : await this.tracker!.loadEpic(delegatedIssueId),
+            signal,
+          ),
       });
     }
     if (
@@ -5010,6 +5006,7 @@ export class Orchestrator {
           classification?.mode ?? "code",
           generation,
           classification?.repository === true,
+          classification?.planScope ?? null,
         ),
       );
       return true;
@@ -5043,6 +5040,7 @@ export class Orchestrator {
         launch: (input) => this.launchAgent(input),
         agentRunner: this.helperRunner(item, "classify"),
         onCleanupFailure: () => this.blockConversation(item.id),
+        planning: await this.planningSessions(),
       });
       controller.signal.throwIfAborted();
       if (
@@ -5083,16 +5081,29 @@ export class Orchestrator {
             resolved.mode,
             generation,
             resolved.repository === true,
+            resolved.planScope ?? null,
           ),
         );
       else
         await this.store.transaction((q) =>
-          saveTaskModeSteps(q, item.id, resolved.mode, generation, resolved.repository === true),
+          saveTaskModeSteps(
+            q,
+            item.id,
+            resolved.mode,
+            generation,
+            resolved.repository === true,
+            resolved.planScope ?? null,
+          ),
         );
       return true;
     } finally {
       this.endLive(run.id, live);
     }
+  }
+
+  private async planningSessions(): Promise<boolean> {
+    const sections = await this.store.run((q) => readSettingSectionsSteps(q, ["planning"]));
+    return planningSettings(sections["planning"]).enabled;
   }
 
   private async requestTaskClarification(
@@ -5137,10 +5148,11 @@ export class Orchestrator {
 
   private async runResponse(
     item: WorkItemRecord,
-    mode: ResponseTaskMode,
+    task: { mode: ResponseTaskMode; planScope: PlanScope | null },
     handoff: string | undefined,
     freshRun: boolean,
   ): Promise<void> {
+    const { mode } = task;
     const run = await this.ensureRun(item, freshRun);
     if (!(await this.checkProfileLabels(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;

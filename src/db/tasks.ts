@@ -108,6 +108,7 @@ export function* selectTaskModeForTurnSteps(
   mode: TaskMode,
   generation: number,
   repository = false,
+  planScope: PlanScope | null = null,
 ) {
   const item = yield* getWorkItemSteps(q, itemId);
   if (
@@ -126,7 +127,7 @@ export function* selectTaskModeForTurnSteps(
   yield* q.exec(
     q.orm
       .update(task)
-      .set({ mode, generation, repositoryContext: repository ? 1 : 0, response: null })
+      .set({ mode, generation, repositoryContext: repository ? 1 : 0, planScope, response: null })
       .where(eq(task.itemId, itemId)),
   );
   return mode;

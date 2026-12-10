@@ -27,6 +27,7 @@ export function createTaskPlanner(options: {
     itemId?: string,
   ) => typeof runAgent;
   profile: () => AgentProfile;
+  planning?: () => Promise<boolean>;
 }) {
   const store = options.store;
   let stopVersion = 0;
@@ -89,6 +90,7 @@ export function createTaskPlanner(options: {
       const work = (async () => {
         await current();
         const request = await input.request(controller.signal);
+        const planning = (await options.planning?.()) === true;
         await current();
         const classification = await classifyTask({
           itemId: createHash("sha256").update(input.taskKey).digest("hex"),
@@ -102,6 +104,7 @@ export function createTaskPlanner(options: {
           launch: options.launch,
           agentRunner: input.agentRunner ?? options.agentForSession?.(input.sessionId),
           onCleanupFailure: () => blockLinearSessionCleanup(store, input.sessionId),
+          planning,
         });
         await current();
         const understood =
