@@ -72,6 +72,18 @@ test("members read experimental switches, only admins change them, and planning 
   ]);
   expect(experimentalSettings(home)).toEqual({ prLabelTool: true, linkedPullRequests: false });
 
+  const raced = await Promise.all([
+    call(put(path, { prLabelTool: false }), "admin"),
+    call(put(path, { linkedPullRequests: true }), "admin"),
+  ]);
+  expect(raced.map((response) => response.status)).toEqual([200, 200]);
+  expect(experimentalSettings(home)).toEqual({ prLabelTool: false, linkedPullRequests: true });
+  expect(audits.slice(1).toSorted()).toEqual([
+    "settings.experimental: Set linked pull requests (experimental) from off to on",
+    "settings.experimental: Set the pull request label tool (experimental) from on to off",
+  ]);
+  await call(put(path, { prLabelTool: true, linkedPullRequests: false }), "admin");
+
   await handlePlanningSettingsRequest(put("/api/settings/planning", { enabled: true }), {
     ...options("admin"),
     audit: async () => {},

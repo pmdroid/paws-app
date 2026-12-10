@@ -1,5 +1,5 @@
-import { saveSettingsSection } from "./file";
-import { readSettingSections } from "./settings-store";
+import { saveSettingsSections } from "./file";
+import { readSettingSections, type SettingSections } from "./settings-store";
 
 export type ExperimentalSettings = { prLabelTool: boolean; linkedPullRequests: boolean };
 
@@ -9,7 +9,11 @@ const KEYS = {
 } as const;
 
 export function experimentalSettings(home: string): ExperimentalSettings {
-  const section = readSettingSections(home)["experimental"];
+  return storedExperimental(readSettingSections(home));
+}
+
+function storedExperimental(sections: SettingSections): ExperimentalSettings {
+  const section = sections["experimental"];
   const table =
     typeof section === "object" && section !== null && !Array.isArray(section)
       ? (section as Record<string, unknown>)
@@ -32,12 +36,21 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
 
-export function writeExperimentalSettings(
+export async function writeExperimentalSettings(
   home: string,
-  settings: ExperimentalSettings,
-): Promise<void> {
-  return saveSettingsSection(home, "experimental", {
-    [KEYS.prLabelTool]: settings.prLabelTool,
-    [KEYS.linkedPullRequests]: settings.linkedPullRequests,
+  change: Partial<ExperimentalSettings>,
+): Promise<{ before: ExperimentalSettings; after: ExperimentalSettings }> {
+  let applied = { before: experimentalSettings(home), after: experimentalSettings(home) };
+  await saveSettingsSections(home, (stored) => {
+    const before = storedExperimental(stored);
+    const after = { ...before, ...change };
+    applied = { before, after };
+    return {
+      experimental: {
+        [KEYS.prLabelTool]: after.prLabelTool,
+        [KEYS.linkedPullRequests]: after.linkedPullRequests,
+      },
+    };
   });
+  return applied;
 }

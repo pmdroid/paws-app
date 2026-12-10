@@ -53,9 +53,7 @@ export async function handleExperimentalSettingsRequest(
     journalCaught(error, "experimental.handleExperimentalSettingsRequest.parse", null);
     return json({ error: error instanceof Error ? error.message : "Invalid settings" }, 400);
   }
-  const before = experimentalSettings(options.home);
-  const after = { ...before, ...change };
-  await writeExperimentalSettings(options.home, after);
+  const { before, after } = await writeExperimentalSettings(options.home, change);
   for (const key of Object.keys(NAMES) as (keyof ExperimentalSettings)[])
     if (before[key] !== after[key])
       await options.audit(
