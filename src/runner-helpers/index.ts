@@ -5,6 +5,7 @@ import {
   workspaceMemberUsable,
   getLinearSessionSteps,
   insertRunnerHelperSteps,
+  latestModelCatalogRowSteps,
   linearSessionClientIdSteps,
   openSessionHelperSteps,
   recordCommandAccountSteps,
@@ -35,6 +36,8 @@ import {
   HostToolArgumentsSchema,
   HostToolNameSchema,
   RunnerCommandSchema,
+  RunnerHealthResultSchema,
+  catalogModelId,
   RunnerHelperResultSchema,
   MINIMUM_RUNNER_VERSION,
   RUNNER_RESULT_BODY_LIMIT,
@@ -343,6 +346,19 @@ export function createRunnerHelpers(options: {
       throw error;
     }
   }
+  function* claudeAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
+    if (profile.agent !== "claude" || !profile.model) return undefined;
+    const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
+    let parsed: unknown = null;
+    try {
+      parsed = catalog && JSON.parse(catalog.resultJson);
+    } catch (caught) {
+      journalCaught(caught, "helpers.dispatch.catalog", null);
+    }
+    const models = RunnerHealthResultSchema.safeParse(parsed).data?.models;
+    const alias = models ? catalogModelId(profile.model, models) : undefined;
+    return alias === profile.model ? undefined : alias;
+  }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
     const slack = input.purpose === "slack_reply";
     const sessionless =
@@ -384,9 +400,11 @@ export function createRunnerHelpers(options: {
     );
     if (availability.held) throw new RunnerHelperBusyError(input.runnerId);
     if (!availability.available) throw new RunnerHelperBusyError();
+    const model = yield* claudeAliasSteps(q, input.runnerId, input.profile);
     const at = now();
     const command = RunnerCommandSchema.parse({
       ...input,
+      ...(model ? { profile: { ...input.profile, model } } : {}),
       id: Bun.randomUUIDv7(),
       type: "helper",
       workspaceId: runner.workspaceId,
