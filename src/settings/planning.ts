@@ -38,10 +38,7 @@ export async function handlePlanningSettingsRequest(
     settings = parsePlanningSettings(await readJson(request));
   } catch (error) {
     journalCaught(error, "planning.handlePlanningSettingsRequest.parse", null);
-    return json(
-      { error: error instanceof Error ? error.message : "Invalid planning settings" },
-      400,
-    );
+    return json({ error: error instanceof Error ? error.message : "Invalid settings" }, 400);
   }
   await writePlanningSettings(options.home, settings);
   await options.audit(
