@@ -614,3 +614,69 @@ test("a recognised provider failure keeps the agent's own message beside its cau
     "Run failed during agent: api_error: temporary provider failure. API Error: 500 database unavailable. The turn ran 4 seconds.",
   );
 });
+
+for (const publishArtifacts of [true, false]) {
+  test(`a plan task ${publishArtifacts ? "with" : "without"} publishArtifacts ${publishArtifacts ? "publishes" : "has no"} mocks`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "paws-task-worker-"));
+    try {
+      const input = {
+        ...command("answer"),
+        purpose: "plan" as const,
+        ...(publishArtifacts ? { publishArtifacts: true as const } : {}),
+      };
+      const workRoot = join(root, "work");
+      const worktree = join(workRoot, executionId);
+      const outputDirectory = join(root, "output");
+      const home = join(root, "home");
+      for (const path of [worktree, outputDirectory, home])
+        mkdirSync(path, { recursive: true, mode: 0o700 });
+      signInRunnerAccount(home, input.profile.agent);
+      chmodSync(worktree, 0o770);
+      writeFileSync(join(worktree, "screen.png"), "png");
+      const script = join(root, "script.json");
+      const recorded = join(root, "agent.json");
+      writeFileSync(
+        script,
+        JSON.stringify({
+          model: "fixture-model",
+          steps: [
+            { type: "publish_artifact", path: "screen.png", displayName: "Screen" },
+            { type: "end" },
+          ],
+        }),
+      );
+      const result = await executeRunnerCommand({
+        job: { executionId, command: input },
+        outputDirectory,
+        workRoot,
+        home,
+        resultsGid: process.getgid!(),
+        launch: {
+          command: process.execPath,
+          args: [
+            "--no-env-file",
+            fileURLToPath(new URL("../src/acp/testing/fake-agent.ts", import.meta.url)),
+            recorded,
+            script,
+          ],
+          env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+        },
+        async answer(requestId) {
+          expect(readFileSync(join(outputDirectory, `artifact-${requestId}.bytes`), "utf8")).toBe(
+            "png",
+          );
+          return { answer: JSON.stringify({ url: "https://fixture.invalid/screen" }) };
+        },
+      });
+      expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+      const trace = JSON.parse(readFileSync(recorded, "utf8"));
+      expect(trace.artifact.ok).toBe(publishArtifacts);
+      expect(trace.tools.includes("publish_artifact")).toBe(publishArtifacts);
+      expect(
+        readFileSync(join(outputDirectory, "events.jsonl"), "utf8").includes('"type":"artifact"'),
+      ).toBe(publishArtifacts);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

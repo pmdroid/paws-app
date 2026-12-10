@@ -116,6 +116,15 @@ test.each<RunnerCommand>([
     taskModeGeneration: 1,
   },
   {
+    ...run,
+    type: "task",
+    purpose: "plan",
+    publishArtifacts: true,
+    sessionId: "session",
+    sessionGeneration: 1,
+    taskModeGeneration: 1,
+  },
+  {
     ...common,
     type: "rebase",
     itemId: "item-1",

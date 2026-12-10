@@ -389,6 +389,7 @@ export const RunnerCommandSchema = z
       sessionGeneration: generation,
       taskModeGeneration: generation,
       purpose: z.enum(["answer", "artifact", "plan"]),
+      publishArtifacts: z.literal(true).optional(),
       repository: RunnerRepositorySchema.optional(),
       profile: RunnerProfileSchema,
       prompt: agentWork.prompt,

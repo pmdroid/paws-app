@@ -26,6 +26,7 @@ import {
   getRunSteps,
   getTaskModeGenerationSteps,
   getTaskModeSteps,
+  getTaskSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerCommandSteps,
@@ -154,6 +155,7 @@ type ResponseTask = {
   sessionGeneration: number;
   taskModeGeneration: number;
   purpose: string | null;
+  publishArtifacts: boolean;
   repository: { owner: string; repo: string; remoteUrl: string } | undefined;
 };
 
@@ -311,6 +313,9 @@ export function createRunnerWork(options: {
       sessionGeneration: session.generation,
       taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
       purpose,
+      publishArtifacts:
+        purpose === "artifact" ||
+        (purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project"),
       repository: (yield* taskRequiresRepositorySteps(q, item.id))
         ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion)).repository
         : undefined,
@@ -323,6 +328,7 @@ export function createRunnerWork(options: {
       command.sessionGeneration !== current.sessionGeneration ||
       command.taskModeGeneration !== current.taskModeGeneration ||
       command.purpose !== current.purpose ||
+      (command.publishArtifacts === true && !current.publishArtifacts) ||
       (command.repository === undefined) !== (current.repository === undefined) ||
       (command.repository &&
         (!current.repository ||
@@ -1249,7 +1255,9 @@ export function createRunnerWork(options: {
         if (
           command.type === "task" &&
           (input.event.type === "candidate" ||
-            (command.purpose !== "artifact" && input.event.type === "artifact"))
+            (command.purpose !== "artifact" &&
+              command.publishArtifacts !== true &&
+              input.event.type === "artifact"))
         )
           throw new Error("Response task event is not authorized");
         if (input.event.type === "test_permit" && command.type !== "run")
