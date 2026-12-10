@@ -15,7 +15,7 @@ export type StatusWait =
   | { phase: "closeout"; head: string; steps: readonly string[] }
   | { phase: "merge"; head: string; pullNumber: number; message: string };
 
-export const STATUS_LINE_LIMIT = 8;
+const STATUS_LINE_LIMIT = 8;
 const LAST_LINE = "No more updates on this head until something changes.";
 
 export function statusLine(wait: StatusWait, minutes: number, n: number): string {
