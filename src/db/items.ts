@@ -1735,6 +1735,7 @@ export type RunnerCapacityWaitState = {
   accountLimits?: readonly RunnerAccountLimit[];
   holdMs?: number;
   modelProbe?: RunnerCapacityWait["modelProbe"];
+  reason?: string;
 };
 
 export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | null {
@@ -1753,6 +1754,7 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         ...(Array.isArray(wait.accountLimits) ? { accountLimits: wait.accountLimits } : {}),
         ...(Array.isArray(wait.online) ? { online: wait.online } : {}),
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
+        ...(typeof wait.reason === "string" ? { reason: wait.reason } : {}),
       }
     : null;
 }
