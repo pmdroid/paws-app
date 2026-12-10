@@ -8,6 +8,7 @@ import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
+import { createPlanningSettings } from "./planning-settings";
 import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { createSkillSettings } from "./skills";
@@ -37,6 +38,7 @@ export function createSettingsMounts(paint: () => void) {
   const timeLimitSettings = createTimeLimitSettings();
   const queueSettings = createQueueSettings(() => settings.stale());
   const splitSettings = createSplitSettings();
+  const planningSettings = createPlanningSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
 
@@ -57,6 +59,8 @@ export function createSettingsMounts(paint: () => void) {
       if (queueRoot) queueSettings.mount(queueRoot, engine);
       const splitRoot = document.querySelector<HTMLElement>("#split-settings");
       if (splitRoot) splitSettings.mount(splitRoot, engine);
+      const planningRoot = document.querySelector<HTMLElement>("#planning-settings");
+      if (planningRoot) planningSettings.mount(planningRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");

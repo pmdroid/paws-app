@@ -1759,7 +1759,7 @@ async function verifyDashboard() {
     await expect(admin.getByRole("alert")).toHaveText(
       "splits.maxSubIssues must be a whole number from 1 to 5",
     );
-    await admin.getByRole("switch").uncheck();
+    await admin.locator("#split-settings").getByRole("switch").uncheck();
     await admin.locator("#split-max-sub-issues").fill("4");
     await admin.locator("#split-approvals").fill("5");
     await admin.getByRole("button", { name: "Save split settings", exact: true }).click();
@@ -1767,13 +1767,40 @@ async function verifyDashboard() {
     expect(splits).toEqual({ enabled: false, maxSubIssues: 4, approvalsBeforeAuto: 5 });
     await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
     await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
+    let planning = { enabled: false };
+    const planningPuts: unknown[] = [];
+    const planningRoute = async (route: Route) => {
+      if (route.request().method() === "PUT") {
+        planning = route.request().postDataJSON();
+        planningPuts.push(planning);
+      }
+      await route.fulfill({ json: planning });
+    };
+    await admin.route("**/api/settings/planning", planningRoute);
+    await visit(admin, width, "planning", "/dashboard/workspace/splits", "Issue splits");
+    const planningSwitch = admin.getByRole("switch", { name: "Planning sessions (experimental)" });
+    await expect(planningSwitch).not.toBeChecked();
+    await planningSwitch.check();
+    await expect(admin.locator("#planning-settings")).toContainText(
+      "Planning sessions setting saved.",
+    );
+    expect(planningPuts).toEqual([{ enabled: true }]);
+    await expect(planningSwitch).toBeChecked();
+    await admin.screenshot({ path: join(out, `planning-${width}.png`), fullPage: true });
     const splitMember = await open(width);
     await splitMember.route("**/api/settings/splits", splitRoute);
+    await splitMember.route("**/api/settings/planning", planningRoute);
     await visit(splitMember, width, "splits-member", "/dashboard/workspace/splits", "Issue splits");
     await expect(splitMember.locator("#split-settings input:disabled")).toHaveCount(3);
     await expect(splitMember.getByRole("button", { name: "Save split settings" })).toHaveCount(0);
     await expect(splitMember.locator("#split-settings")).toContainText(
       "Only workspace admins can change splits.",
+    );
+    await expect(
+      splitMember.getByRole("switch", { name: "Planning sessions (experimental)" }),
+    ).toBeDisabled();
+    await expect(splitMember.locator("#planning-settings")).toContainText(
+      "Only a workspace admin can change this.",
     );
     await splitMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
