@@ -79,7 +79,14 @@ export {
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
-export { ENV_SETTINGS, envSetting, envSettingRefusal, settingSources } from "./env-settings";
+export {
+  ENV_SETTINGS,
+  envSetting,
+  envSettingChangeRefusal,
+  envSettingRefusal,
+  environmentSources,
+  settingSources,
+} from "./env-settings";
 export type { EnvSettingField, EnvSettingGroup, SettingSource } from "./env-settings";
 export type { GitHubAppCredentials } from "./github-app";
 
@@ -112,6 +119,7 @@ export {
   MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
+  parseCiFixAttempts,
   parseCommentWait,
   parseMergePolicy,
   parseMergeLanes,

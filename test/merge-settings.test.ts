@@ -50,7 +50,7 @@ packages = ["apps/*", "packages/*"]
       projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 3,
+      ciFixAttempts: 2,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
@@ -220,7 +220,6 @@ describe("Merging settings API", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ciFixAttempts: 3,
-      source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
       autoApproveHighRisk: false,
       overlapHold: true,
       commentWait: { quietSeconds: 60, maxWaitSeconds: 300, reviewWaitMaxSeconds: 900 },
@@ -335,8 +334,7 @@ describe("Merging settings API", () => {
     );
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toEqual({
-      ciFixAttempts: 3,
-      source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+      ciFixAttempts: 9,
       autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
@@ -362,7 +360,7 @@ describe("Merging settings API", () => {
       projectLanes: {},
       autoApproveHighRisk: false,
       overlapHold: true,
-      ciFixAttempts: 3,
+      ciFixAttempts: 9,
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
@@ -373,11 +371,12 @@ describe("Merging settings API", () => {
         "settings.merging",
         "Workspace default when main moved: Always update the branch and run Closeout again → Always update the branch and wait for CI",
       ],
+      ["settings.merging", "CI fix attempts: 5 → 9"],
     ]);
 
     // Saving the same settings again is not a change.
     await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(audits).toHaveLength(1);
+    expect(audits).toHaveLength(2);
   });
 
   test("PUT saves the lane splits and the no-project choice, and refuses unknown ones", async () => {

@@ -83,13 +83,53 @@ export function settingSources<G extends EnvSettingGroup>(
   return Object.fromEntries(fields.map((field) => [field, source(field)])) as never;
 }
 
-export function envSettingRefusal<G extends EnvSettingGroup>(
+export function envSettingVariable<G extends EnvSettingGroup>(
   env: EnvSource,
   group: G,
   fields: readonly EnvSettingField<G>[] = Object.keys(ENV_SETTINGS[group]) as EnvSettingField<G>[],
 ): string | null {
   const field = fields.find((name) => envSetting(env, group, name) !== undefined);
-  return field === undefined
+  return field === undefined ? null : variableOf(group, field);
+}
+
+export function envSettingRefusal<G extends EnvSettingGroup>(
+  env: EnvSource,
+  group: G,
+  fields?: readonly EnvSettingField<G>[],
+): string | null {
+  const variable = envSettingVariable(env, group, fields);
+  return variable === null
     ? null
-    : `Set by environment variable ${variableOf(group, field)}; remove it from the service environment to edit here`;
+    : `Set by environment variable ${variable}; remove it from the service environment to edit here`;
+}
+
+export function envSettingChangeRefusal<G extends EnvSettingGroup>(
+  env: EnvSource,
+  group: G,
+  field: EnvSettingField<G>,
+): string | null {
+  const variable = envSettingVariable(env, group, [field]);
+  return variable === null ? null : `Set by ${variable}. Change it in the service environment.`;
+}
+
+export function environmentSources<G extends EnvSettingGroup>(
+  env: EnvSource,
+  group: G,
+): Partial<Record<EnvSettingField<G>, SettingSource>> {
+  return Object.fromEntries(
+    Object.entries(settingSources(env, group, {})).filter(
+      ([, source]) => (source as SettingSource).source === "environment",
+    ),
+  ) as never;
+}
+
+export function deploymentEnv(env: EnvSource): EnvSource {
+  const groups = ["implementer", "reviewer", "merge"] as const;
+  return Object.fromEntries(
+    groups.flatMap((group) =>
+      Object.values(ENV_SETTINGS[group]).flatMap((variable) =>
+        env[variable] ? [[variable, env[variable]]] : [],
+      ),
+    ),
+  );
 }

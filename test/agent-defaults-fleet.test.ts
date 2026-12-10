@@ -94,11 +94,11 @@ describe("agent defaults checked against the fleet when repairing settings", () 
     expect((await put({}, options))?.status).toBe(200);
   });
 
-  test("submitted implementer and reviewer are ignored", async () => {
+  test("submitted implementer and reviewer changes are refused", async () => {
     const options = fixture(fleet);
     useFixtureSettings(options.home, "");
     const response = await put(defaults(SOL, SOL), options);
-    expect(response?.status).toBe(200);
+    expect(response?.status).toBe(409);
     expect(saved(options).implementer).toEqual({ agent: "claude", model: null });
   });
 
@@ -113,7 +113,7 @@ describe("agent defaults checked against the fleet when repairing settings", () 
         { identifier: "PAS-2449", model: null },
       ],
     });
-    const response = await put(defaults("gpt-6.1", SOL), options);
+    const response = await put({}, options);
     expect(response?.status).toBe(409);
     expect(((await response!.json()) as { warnings: string[] }).warnings).toEqual([
       "These runners' model catalogs are more than 24 hours old: studio.",

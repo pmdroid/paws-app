@@ -464,16 +464,22 @@ try {
             model: "opus",
             effort: "medium",
             source: { variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
+            sources: {
+              agent: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
+              model: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_MODEL" },
+              effort: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_EFFORT" },
+            },
           },
           reviewer: {
             agent: "codex",
             model: null,
             source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" },
+            sources: {},
           },
         }) &&
         Bun.deepEquals(merge, {
           ciFixAttempts: 4,
-          source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+          source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
         }),
       { defaults, merge },
     );

@@ -13,8 +13,10 @@ import {
 } from "../src/db";
 import { workspaceId } from "../src/workspace";
 import {
+  loadDeploymentDefaults,
   loadSettings,
   readAgentSettings,
+  readMergeSettings,
   useMemorySettings,
   type AgentSettings,
 } from "../src/config";
@@ -37,7 +39,7 @@ function fixture() {
 
 const settings: AgentSettings = {
   defaults: {
-    implementer: { agent: "grok", model: "grok-4", effort: "high" },
+    implementer: { agent: "claude", model: null },
     reviewer: { agent: "codex", model: null },
   },
 };
@@ -48,11 +50,17 @@ const effective = {
       agent: "claude",
       model: null,
       source: { variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
+      sources: {},
     },
-    reviewer: { agent: "codex", model: null, source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" } },
+    reviewer: {
+      agent: "codex",
+      model: null,
+      source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" },
+      sources: {},
+    },
   },
 };
-const ciDefault = { ciFixAttempts: 3, source: { variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" } };
+const ciDefault = { ciFixAttempts: 3 };
 
 function request(
   path = "/api/settings/agents",
@@ -134,10 +142,7 @@ describe("local agent settings API", () => {
     const stale = await handleAgentSettingsRequest(
       request(undefined, "PUT", {
         ...settings,
-        defaults: {
-          ...settings.defaults,
-          implementer: { agent: "claude", model: "claude-opus-5" },
-        },
+        failoverContext: "full",
         revision: loaded.revision,
       }),
       options,
@@ -217,64 +222,97 @@ describe("local agent settings API", () => {
     });
   });
 
-  test("agent settings ignore CI fix attempts and keep the Merging default", async () => {
-    const { options } = fixture();
-    useMemorySettings(
-      options.home,
-      '[findings]\ngrouping_time = "07:00"\n\n[merge]\nmain_moved = "closeout"\n\n[[merge.rules]]\nlabel = "Bug"\norder = "ci-green"\n',
-    );
-    for (const merge of [{ closeoutAfterUpdate: true }, { other: true }, true]) {
-      const rejected = await handleAgentSettingsRequest(
-        request(undefined, "PUT", { ...settings, merge }),
-        options,
-      );
-      expect(rejected?.status).toBe(400);
-    }
-    const saved = await handleAgentSettingsRequest(
-      request(undefined, "PUT", { ...settings, merge: { ciFixAttempts: 4 } }),
-      options,
-    );
-    expect(((await saved!.json()) as { merge: unknown }).merge).toEqual(ciDefault);
-    const text = readConfigText(options.home);
-    expect(text).toContain('[merge]\nmain_moved = "closeout"');
-    expect(text).not.toContain("ci_fix_attempts");
-    expect(readAgentSettings(loadSettings(options.home)).defaults.implementer).toEqual({
-      agent: "claude",
-      model: null,
-    });
-  });
-
-  test("ignores CI fix attempt writes without auditing a change", async () => {
+  test("saves CI fix attempts the environment leaves unset and keeps the other merge keys", async () => {
     const { options } = fixture();
     const audits: [string, string][] = [];
     options.audit = async (action, subject) => {
       audits.push([action, subject]);
     };
-    useMemorySettings(options.home, '[merge]\nmain_moved = "closeout"\n');
-    const read = async () =>
-      ((await (await handleAgentSettingsRequest(request(), options))!.json()) as { merge: unknown })
-        .merge;
-    expect(await read()).toEqual(ciDefault);
-
+    useMemorySettings(
+      options.home,
+      '[findings]\ngrouping_time = "07:00"\n\n[merge]\nmain_moved = "closeout"\n\n[[merge.rules]]\nlabel = "Bug"\norder = "ci-green"\n',
+    );
     const put = (merge: unknown) =>
       handleAgentSettingsRequest(request(undefined, "PUT", { ...settings, merge }), options);
-    expect((await put({ ciFixAttempts: 5 }))?.status).toBe(200);
-    expect(await read()).toEqual(ciDefault);
+    for (const merge of [{ closeoutAfterUpdate: true }, { other: true }, true])
+      expect((await put(merge))?.status).toBe(400);
+    for (const ciFixAttempts of [0, -1, 11, 2.5, "3", null])
+      expect((await put({ ciFixAttempts }))?.status).toBe(400);
     expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
-    expect((await put({ ciFixAttempts: 0 }))?.status).toBe(200);
-    expect(await read()).toEqual(ciDefault);
-    // Saving the same value, or no merge settings, is not a change.
-    await put({ ciFixAttempts: 0 });
+    const saved = await put({ ciFixAttempts: 5 });
+    expect(saved?.status).toBe(200);
+    expect(((await saved!.json()) as { merge: unknown }).merge).toEqual({ ciFixAttempts: 5 });
+    const text = readConfigText(options.home);
+    expect(text).toContain('main_moved = "closeout"');
+    expect(text).toContain("ci_fix_attempts = 5");
+    expect(text).toContain("[[merge.rules]]");
+    expect(readMergeSettings(loadSettings(options.home)).ciFixAttempts).toBe(5);
+    await put({ ciFixAttempts: 5 });
     await put({});
-    expect(await read()).toEqual(ciDefault);
-    expect(audits).toEqual([]);
+    expect(audits).toEqual([["settings.merging", "CI fix attempts: 3 → 5"]]);
+  });
 
-    for (const ciFixAttempts of [-1, 11, 2.5, "3", null]) {
-      const rejected = await put({ ciFixAttempts });
-      expect(rejected?.status).toBe(200);
-    }
-    expect(await read()).toEqual(ciDefault);
-    expect(audits).toHaveLength(0);
+  test("refuses CI fix attempts the environment sets and accepts the shown value", async () => {
+    const { options } = fixture();
+    useMemorySettings(
+      options.home,
+      '[merge]\nmain_moved = "closeout"\n',
+      loadDeploymentDefaults({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: "3" }),
+    );
+    const before = readConfigText(options.home);
+    const put = (body: Record<string, unknown>) =>
+      handleAgentSettingsRequest(request(undefined, "PUT", { ...settings, ...body }), options);
+    const refused = await put({ merge: { ciFixAttempts: 5 } });
+    expect(refused?.status).toBe(409);
+    expect(await refused!.json()).toEqual({
+      error: "Set by PAWS_DEFAULT_CI_FIX_ATTEMPTS. Change it in the service environment.",
+    });
+    expect(readConfigText(options.home)).toBe(before);
+    const resent = await put({ merge: { ciFixAttempts: 3 }, failoverContext: "recent" });
+    expect(resent?.status).toBe(200);
+    expect(await resent!.json()).toMatchObject({ failoverContext: "recent" });
+    expect(readConfigText(options.home)).not.toContain("ci_fix_attempts");
+    const read = await handleAgentSettingsRequest(request(), options);
+    expect(((await read!.json()) as { merge: unknown }).merge).toEqual({
+      ciFixAttempts: 3,
+      source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
+    });
+  });
+
+  test("refuses a changed default profile field the environment sets", async () => {
+    const { options } = fixture();
+    useMemorySettings(
+      options.home,
+      '[findings]\ngrouping_time = "07:00"\n',
+      loadDeploymentDefaults({
+        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
+        PAWS_DEFAULT_REVIEWER_MODEL: "sonnet",
+      }),
+    );
+    const before = readConfigText(options.home);
+    const reviewer = (model: string) => ({ agent: "claude", model });
+    const put = (body: unknown) =>
+      handleAgentSettingsRequest(request(undefined, "PUT", body), options);
+    const refused = await put({ defaults: { ...settings.defaults, reviewer: reviewer("opus") } });
+    expect(refused?.status).toBe(409);
+    expect(await refused!.json()).toEqual({
+      error: "Set by PAWS_DEFAULT_REVIEWER_MODEL. Change it in the service environment.",
+    });
+    expect(readConfigText(options.home)).toBe(before);
+    const resent = await put({
+      defaults: { ...settings.defaults, reviewer: reviewer("sonnet") },
+      failoverContext: "full",
+    });
+    expect(resent?.status).toBe(200);
+    expect(await resent!.json()).toMatchObject({ failoverContext: "full" });
+    const read = (await (await handleAgentSettingsRequest(request(), options))!.json()) as {
+      defaults: Record<string, { sources: unknown }>;
+    };
+    expect(read.defaults.reviewer!.sources).toEqual({
+      agent: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_AGENT" },
+      model: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_MODEL" },
+    });
+    expect(read.defaults.implementer!.sources).toEqual({});
   });
 
   test("reads and writes the queue start timeout from 1 to 720 hours and audits each change", async () => {
@@ -303,7 +341,7 @@ describe("local agent settings API", () => {
     expect(text).toContain("ci_fix_attempts = 5");
     // Saving profiles or merge settings without the queue keeps the stored value.
     await handleAgentSettingsRequest(
-      request(undefined, "PUT", { ...settings, merge: { ciFixAttempts: 4 } }),
+      request(undefined, "PUT", { ...settings, merge: { ciFixAttempts: 5 } }),
       options,
     );
     expect(await read()).toEqual({ startTimeoutHours: 6, maxRunningPerOwner: null });
@@ -486,7 +524,7 @@ describe("reviewer profile validation", () => {
   const put = (body: unknown, options: AgentSettingsOptions) =>
     handleAgentSettingsRequest(request(undefined, "PUT", body), options);
 
-  test("ignores conflicting legacy profile writes", async () => {
+  test("refuses default profile writes that only the environment controls", async () => {
     const { options } = fixture();
     useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
     const same = {
@@ -496,11 +534,46 @@ describe("reviewer profile validation", () => {
       },
     };
     const response = await put(same, options);
-    expect(response?.status).toBe(200);
-    expect(await response!.json()).toMatchObject(effective);
+    expect(response?.status).toBe(409);
+    expect(await response!.json()).toEqual({
+      error: "Comes from PAWS_DEFAULT_IMPLEMENTER_MODEL. Set it in the service environment.",
+    });
     const project = await put({ ...settings, projects: [] }, options);
     expect(project?.status).toBe(400);
     expect(readConfigText(options.home)).toContain('[findings]\ngrouping_time = "07:00"\n');
+  });
+
+  test("accepts the saved profiles the GET shows and refuses a fast toggle naming every variable", async () => {
+    const { options } = fixture();
+    useMemorySettings(
+      options.home,
+      '[agents.defaults.implementer]\nagent = "claude"\nmodel = "opus"\n\n[agents.defaults.reviewer]\nagent = "codex"\n',
+    );
+    const shown = (await (await handleAgentSettingsRequest(request(), options))!.json()) as {
+      defaults: unknown;
+    };
+    const saved = await put(
+      {
+        defaults: shown.defaults,
+        presets: {
+          Quick: {
+            implementer: { agent: "claude", model: "opus" },
+            reviewer: { agent: "codex", model: null },
+          },
+        },
+      },
+      options,
+    );
+    expect(saved?.status).toBe(200);
+    const fast = await put(
+      { defaults: { implementer: { agent: "claude", model: null, fast: true } } },
+      options,
+    );
+    expect(fast?.status).toBe(409);
+    expect(await fast!.json()).toEqual({
+      error:
+        "Comes from PAWS_DEFAULT_IMPLEMENTER_AGENT, PAWS_DEFAULT_IMPLEMENTER_MODEL, PAWS_DEFAULT_IMPLEMENTER_EFFORT. Set them in the service environment.",
+    });
   });
 
   test("saves a reviewer that no active runner has signed in, with a warning naming the runners", async () => {
