@@ -9,7 +9,7 @@ test("paws-app configures its implementer and reviewer", async () => {
   expect(config.error).toBeUndefined();
   expect(config.agents).toEqual({
     implementer: { agent: "claude", model: "claude-opus-5-5", effort: "medium" },
-    reviewer: { agent: "codex", model: "gpt-6.2-sol", effort: "medium" },
+    reviewer: { agent: "claude", model: "claude-sonnet-5-5", effort: "medium" },
   });
 });
 
