@@ -87,6 +87,7 @@ import {
   getAgentAccountSteps,
   runnerHostVersionSteps,
   runnerSignInsOnDiskSteps,
+  latestModelCatalogRowSteps,
 } from "../db";
 import {
   agentCredentialAuth,
@@ -126,6 +127,8 @@ import {
   type RunnerCredentialRefreshRequestSchema,
   type RunnerCredentialRefreshReturnSchema,
   agentCredentialContext,
+  catalogModelId,
+  RunnerHealthResultSchema,
   runnerCommandAccount,
   sealForRunner,
   type RunnerAgentCredentialFiles,
@@ -725,13 +728,25 @@ export function createRunnerWork(options: {
                 continue;
               }
             }
+            const profile = "profile" in payload ? payload.profile : undefined;
+            let alias: string | undefined;
+            if (profile?.agent === "claude" && profile.model) {
+              const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
+              const models = catalog
+                ? RunnerHealthResultSchema.safeParse(JSON.parse(catalog.resultJson)).data?.models
+                : undefined;
+              alias = models && catalogModelId(profile.model, models);
+              if (alias === profile.model) alias = undefined;
+            }
+            if (profile && alias && "profile" in payload)
+              payload.profile = { ...profile, model: alias };
             const omitStopLimits =
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
             const omitFallback =
               payload.type === "review" && payload.fallback && !supports.reviewFallback;
             const omitTestRetries =
               payload.type === "checks" && payload.testRetries && !supports.testRetries;
-            if (omitStopLimits || omitFallback || omitTestRetries) {
+            if (alias || omitStopLimits || omitFallback || omitTestRetries) {
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
               if (omitFallback) delete payload.fallback;

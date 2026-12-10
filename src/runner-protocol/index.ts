@@ -169,7 +169,7 @@ export {
   type RunnerStrayProcess,
 } from "./host";
 
-export { labelModels, longContextModel } from "./models";
+export { catalogModelId, labelModels, longContextModel } from "./models";
 
 export {
   RUNNER_SKILL_BUNDLE_LIMIT,

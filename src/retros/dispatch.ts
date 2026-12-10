@@ -55,6 +55,7 @@ import {
   eligibleRunnersSteps,
   resolveRunnerAccountSteps,
   RETRO_ACCOUNT_CHECKS,
+  runnerModelCatalogSteps,
   type AccountRefusal,
   type BindingUnavailableReason,
   type EligibleRunner,
@@ -69,6 +70,7 @@ import {
   RUNNER_RETRO_CAPABILITY,
   RUNNER_RETRO_LIMITS,
   RunnerRetroCommandSchema,
+  catalogModelId,
   runnerRetroInputGrant,
   type RunnerCodingAgent,
   type RunnerRetroCommand,
@@ -767,6 +769,12 @@ export function createRetroDispatcher(options: {
         maxAttempts + notStarted,
       );
       if (attempt === null) return;
+      const catalog = profile.model
+        ? yield* runnerModelCatalogSteps(q, runnerId, profile.agent)
+        : null;
+      const catalogModel =
+        (profile.model && catalog && catalogModelId(profile.model, catalog.entries)) ??
+        profile.model;
       const command: RunnerRetroCommand = {
         id: commandId,
         runnerId,
@@ -781,7 +789,7 @@ export function createRetroDispatcher(options: {
         account,
         profile: {
           agent: profile.agent,
-          model: profile.model,
+          model: catalogModel,
           ...(profile.effort ? { effort: profile.effort } : {}),
         },
         executionLimit: { activeMinutes: activeExecutionMs / 60_000 },

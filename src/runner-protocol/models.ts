@@ -28,3 +28,13 @@ export function labelModels<T extends ModelChoice>(
     return { ...model, name: `${name} · 1M context`, longContext: true };
   });
 }
+
+export function catalogModelId(model: string, models: readonly ModelChoice[]): string | undefined {
+  if (models.some((entry) => entry.id === model)) return model;
+  const match = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(model);
+  if (!match || match[1] === "default") return undefined;
+  const [, family, major, minor] = match as unknown as [string, string, string, string?];
+  const name = `${family} ${minor === undefined ? major : `${major}.${minor}`}`;
+  return models.find((entry) => entry.id === family && entry.name.trim().toLowerCase() === name)
+    ?.id;
+}

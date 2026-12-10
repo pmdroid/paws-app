@@ -33,6 +33,7 @@ import {
 } from "../db";
 import {
   CENTRAL_CREDENTIAL_AGENTS,
+  catalogModelId,
   RunnerHealthResultSchema,
   type RunnerCodingAgent,
 } from "../runner-protocol";
@@ -105,12 +106,18 @@ export function* runnerModelCatalogSteps(
   q: Q,
   runnerId: string,
   agent: string,
-): Steps<{ models: string[]; updatedAt: number; agentVersion: string | null } | null> {
+): Steps<{
+  models: string[];
+  entries: Array<{ id: string; name: string }>;
+  updatedAt: number;
+  agentVersion: string | null;
+} | null> {
   const row = yield* latestModelCatalogRowSteps(q, runnerId, agent);
   if (!row) return null;
   const parsed = RunnerHealthResultSchema.safeParse(JSON.parse(row.resultJson));
-  const models = (parsed.success ? (parsed.data.models ?? []) : []).map((entry) => entry.id);
-  return { models, updatedAt: row.updatedAt, agentVersion: row.agentVersion };
+  const entries = parsed.success ? (parsed.data.models ?? []) : [];
+  const models = entries.map((entry) => entry.id);
+  return { models, entries, updatedAt: row.updatedAt, agentVersion: row.agentVersion };
 }
 
 export const openRouterModel = (agent: string, model: string | null | undefined) =>
@@ -136,7 +143,7 @@ export function* modelRefusalSteps(
   if (routed && openRouterModel(agent, model)) return null;
   if (!catalog && (model || version))
     return { reason: `${agent} models are not probed yet on this runner`, code: "model" };
-  if (model && catalog && !catalog.models.includes(model))
+  if (model && catalog && !catalogModelId(model, catalog.entries))
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
   return null;
 }

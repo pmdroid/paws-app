@@ -12045,6 +12045,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       readString(payload, "reason") === "transient_failure" &&
       readString(payload, "runId") === item.currentRunId;
     const profileLabels = await this.readProfileLabels(item, previous?.profileLabels, defaultRoles);
+    const refusals: string[] = [];
     const selection = await this.selectRunProfiles(
       item.id,
       config,
@@ -12053,6 +12054,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? (previous?.repositoryConfig ?? (await this.readRunRepositoryConfig(item)))
         : await this.readRunRepositoryConfig(item),
       retry ? (previous ?? undefined) : undefined,
+      false,
+      refusals,
     );
     // Only an unannounced switch carries over, while it still changes the agent. A changed
     // Implementer label that changes the agent is announced the same way.
@@ -12093,7 +12096,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const previousRunId = item.currentRunId;
     const sessionId = this.activitySession(item);
     const implementer = selection.profiles.implementer;
-    return this.store.transaction(function* (q) {
+    const created = await this.store.transaction(function* (q) {
       if (cooled && previousRunId) yield* markRunSteps(q, previousRunId, "ended", now);
       const run = yield* insertRunSteps(q, {
         itemId: item.id,
@@ -12109,6 +12112,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (cooled) yield* usageLimitSwitchSteps(q, sessionId, run.id, cooled, implementer, now);
       return run;
     });
+    for (const line of refusals) journal(line);
+    return created;
   }
 
   private async readRunRepositoryConfig(
@@ -12182,6 +12187,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: RepositoryConfig | undefined,
     previous?: ProfileSnapshot,
     keepRepository = false,
+    refusals?: string[],
   ) {
     return this.store.run((q) =>
       this.selectRunProfileSteps(
@@ -12193,6 +12199,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         previous,
         undefined,
         keepRepository,
+        refusals,
       ),
     );
   }
@@ -12206,7 +12213,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     previous?: ProfileSnapshot,
     binding?: RepositoryBinding,
     keepRepository = false,
+    refusals?: string[],
   ): Steps<ProfileSnapshot> {
+    refusals?.splice(0);
     const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
@@ -12304,6 +12313,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               : "implementer and reviewer must use different agents or models";
           thoughts.push(
             `\`.agents/paws.yaml\` asks for ${role} ${profileDescription(profile)}; ${reason}. Using ${profileDescription(base[role])}.`,
+          );
+          refusals?.push(
+            `repository profile refused item=${itemId} role=${role} requested=${JSON.stringify(profileDescription(profile))} reason=${JSON.stringify(reason)} using=${JSON.stringify(profileDescription(base[role]))}`,
           );
         }
       }

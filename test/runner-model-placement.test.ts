@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { generateKeyPairSync } from "node:crypto";
+import { eq, ne } from "drizzle-orm";
 import {
   getWorkItem,
   listItemHolds,
@@ -12,6 +13,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { repositoryProfileSteps } from "../src/runner-models";
+import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -304,4 +306,73 @@ test("an OpenRouter OpenCode model places only on an API-key account, without a 
   expect((await placement.candidates(input)).map((runner) => runner.id)).toEqual([runnerId]);
   expect(await select()).toEqual(profile);
   expect(await createRunnerPlacement({ store: db, now: () => NOW }).candidates(input)).toEqual([]);
+});
+
+test("full Claude ids select and place against a catalog of aliases", async () => {
+  const { db, pair, queue, userId, workspace } = await fixture();
+  const runnerId = await pair("runner", 2, null);
+  await queue("item");
+  await offer(db, runnerId, []);
+  const header = JSON.parse((await db.run((q) => latestModelCatalogSteps(q, runnerId, "claude")))!);
+  await saveAgentModelCatalog(db, {
+    agent: "claude",
+    runnerId,
+    userId,
+    model: "",
+    updatedAt: NOW,
+    resultJson: JSON.stringify({
+      ...header,
+      models: [
+        { id: "default", name: "Opus 5.5" },
+        { id: "opus", name: "Opus 5.5" },
+        { id: "sonnet", name: "Sonnet 5.5" },
+      ],
+    }),
+  });
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const select = (role: "implementer" | "reviewer", model: string) =>
+    db.run((q) =>
+      repositoryProfileSteps(q, placement, "item", role, { agent: "claude" as const, model }),
+    );
+  expect(await select("implementer", "claude-opus-5-5")).toEqual({
+    agent: "claude",
+    model: "claude-opus-5-5",
+  });
+  expect(await select("reviewer", "claude-sonnet-5-5")).toEqual({
+    agent: "claude",
+    model: "claude-sonnet-5-5",
+  });
+  expect(await select("implementer", "claude-opus-4-8")).toBe(
+    "the model is missing from eligible runners' probed catalogs",
+  );
+  expect(await select("implementer", "opus")).toEqual({ agent: "claude", model: "opus" });
+  expect(await select("reviewer", "sonnet")).toEqual({ agent: "claude", model: "sonnet" });
+  const place = (model: string) =>
+    placement.candidates({ ...request, profile: { agent: "claude", model } });
+  expect((await place("claude-opus-5-5")).map(({ id }) => id)).toEqual([runnerId]);
+  expect(await place("claude-opus-4-8")).toEqual([]);
+  const work = createRunnerWork({
+    store: db,
+    keyId: "fixture",
+    privateKey: generateKeyPairSync("ed25519").privateKey,
+    eventKey: Buffer.alloc(32, 7),
+    now: () => NOW,
+  });
+  const delivered = async (id: string, model: string) => {
+    await work.enqueue({
+      id,
+      type: "probe",
+      runnerId,
+      workspaceId: workspace.id,
+      issuedAt: NOW,
+      expiresAt: NOW + 60_000,
+      profile: { agent: "claude", model },
+    });
+    await seed(db, (q) => q.orm.delete(q.t.runnerCommand).where(ne(q.t.runnerCommand.id, id)));
+    const [envelope] = await work.commands(runnerId);
+    return JSON.parse(Buffer.from(envelope!.payload, "base64url").toString()).profile.model;
+  };
+  expect(await delivered("probe-full", "claude-opus-5-5")).toBe("opus");
+  expect(await delivered("probe-alias", "sonnet")).toBe("sonnet");
+  expect(await delivered("probe-missing", "claude-opus-4-8")).toBe("claude-opus-4-8");
 });
