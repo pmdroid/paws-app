@@ -113,7 +113,7 @@ function accountUsage(account: CentralAccount): string {
     const line = !allowance?.reached
       ? "Allowance available"
       : resets
-        ? `Monthly allowance reached, resets ${when(resets, true)}`
+        ? `Monthly allowance reached, resets ${new Date(resets).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
         : "Monthly allowance reached";
     return `<p class="ds-hint" data-account-usage>${account.email ? `${esc(account.email)} · ` : ""}Google AI plan</p><p class="sub" data-account-allowance>${esc(line)}</p>`;
   }
@@ -188,7 +188,7 @@ function googleForm(account: CentralAccount, view: AccountsView, busy: string): 
   }
   const url = view.google?.url;
   const link = url
-    ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-google-link>Open Google sign-in</a>`
+    ? `<div class="row"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-google-link>Open Google sign-in</a></div>`
     : "";
   const fieldId = `google-address-${esc(account.id)}`;
   return `<div class="acct-token" data-google-sign-in>${notice}${link}<form class="acct-token-form" data-google-address><label class="field" for="${fieldId}"><span>Paste the address your browser shows after signing in (it starts with http://127.0.0.1:8085).</span><input id="${fieldId}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8085/oauth2callback?…"></label><div class="row"><button class="btn primary" type="submit"${busy}>Finish sign-in</button>${cancel}</div></form></div>`;
