@@ -526,6 +526,7 @@ import {
   resetAwakeTimeSteps,
   assignUnownedItemSteps,
   bumpItemVersionSteps,
+  releaseStrandedQueuedRunsSteps,
   cancelItemPendingJobsSteps,
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
@@ -13405,6 +13406,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (this.shuttingDown && (await this.stillQueued(itemId))) throw new PawsShutdown();
       return true;
     } catch (error) {
+      if (this.shuttingDown)
+        await this.store
+          .transaction((q) =>
+            releaseStrandedQueuedRunsSteps(q, this.now(), { itemId, jobId: job.id }),
+          )
+          .catch((caught: unknown) =>
+            journalCaught(caught, "orchestrator.runLeasedJob.release", itemId),
+          );
       if (error instanceof PolicyReadUnavailable) {
         const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
         if (item && (await this.retryPolicyRead(job, context, item, error))) return false;

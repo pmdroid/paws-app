@@ -501,8 +501,12 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
 
 const UNPLACED_HANDOFF = "Start the task once a runner is available.";
 
-export function* releaseStrandedQueuedRunsSteps(q: Q, now: number): Steps<void> {
-  const cutoff = now - UNPLACED_RUN_MS;
+export function* releaseStrandedQueuedRunsSteps(
+  q: Q,
+  now: number,
+  interrupted?: { itemId: string; jobId: number },
+): Steps<void> {
+  const cutoff = interrupted ? now + 1 : now - UNPLACED_RUN_MS;
   const rows = yield* q.all(
     q.orm
       .select({
@@ -512,19 +516,21 @@ export function* releaseStrandedQueuedRunsSteps(q: Q, now: number): Steps<void> 
       })
       .from(sql`work_item i JOIN run r ON r.id = i.current_run_id`)
       .where(
-        sql`i.state = 'queued' AND i.cancel_requested = 0
+        sql`i.state = 'queued' AND i.cancel_requested = 0${interrupted ? sql` AND i.id = ${interrupted.itemId}` : sql``}
          AND r.status IN ('active', 'provisioning') AND r.created_at < ${cutoff}
          AND NOT EXISTS (SELECT 1 FROM work_item_event e WHERE e.item_id = i.id AND e.at >= ${cutoff})
          AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = r.id)
          AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = r.id)
          AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
-           AND j.status IN ('pending', 'running')
-           AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}, ${JOB_KIND.reverify}))`,
+           AND j.id <> ${interrupted?.jobId ?? -1}
+           AND ((j.status = 'running' AND (j.locked_until IS NULL OR j.locked_until > ${now})
+             AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}, ${JOB_KIND.reverify}))
+           OR (j.status = 'pending' AND j.queue = ${JOB_KIND.reverify})))`,
       ),
   );
   for (const { itemId, identifier, runId } of rows) {
     yield* markRunSteps(q, runId, "lost", now);
-    yield* dropSchedulerAdmissionSteps(q, itemId);
+    if (!interrupted) yield* dropSchedulerAdmissionSteps(q, itemId);
     journal(`item ${identifier} was queued with an active run and no work; released it`);
   }
 }
