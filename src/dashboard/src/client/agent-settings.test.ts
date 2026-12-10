@@ -620,7 +620,7 @@ test("an environment-set reviewer model shows as text with its variable while pr
   };
   const html = renderAgentSettings(view(data));
   expect(html).toContain(
-    '<div data-env-source="model"><dt class="sub">Model</dt><dd class="m-0">gpt-5.4<p class="ds-hint">Set by <code>PAWS_DEFAULT_REVIEWER_MODEL</code>. Change it in the service environment.</p></dd></div>',
+    '<div class="mt-2" data-env-source="model"><dt class="text-sm text-muted-foreground">Model</dt><dd class="m-0 text-sm">gpt-5.4<p class="ds-hint">Set by <code>PAWS_DEFAULT_REVIEWER_MODEL</code>. Change it in the service environment.</p></dd></div>',
   );
   expect(html.match(/data-env-source=/g)).toHaveLength(1);
   expect(html).not.toMatch(/(?:id|name)="defaults-(implementer|reviewer)-/);

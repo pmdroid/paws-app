@@ -252,7 +252,7 @@ export function renderAgentSettings(view: SettingsView): string {
             (field) => sources[field]?.source === "environment",
           );
           const hint = fromEnvironment.length
-            ? `<dl class="m-0">${fromEnvironment.map((field) => `<div data-env-source="${field}"><dt class="sub">${FIELD_LABELS[field]}</dt><dd class="m-0">${esc(view.data!.defaults[role][field] ?? "")}${environmentHint(sources[field]!.variable)}</dd></div>`).join("")}</dl><p class="ds-hint">A repository's <code>.agents/paws.yaml</code> can override it.</p>`
+            ? `<dl class="m-0">${fromEnvironment.map((field) => `<div class="mt-2" data-env-source="${field}"><dt class="text-sm text-muted-foreground">${FIELD_LABELS[field]}</dt><dd class="m-0 text-sm">${esc(view.data!.defaults[role][field] ?? "")}${environmentHint(sources[field]!.variable)}</dd></div>`).join("")}</dl><p class="ds-hint">A repository's <code>.agents/paws.yaml</code> can override it.</p>`
             : variable
               ? `<p class="ds-hint">Set by <code>${esc(variable)}</code> on the Paws host. A repository's <code>.agents/paws.yaml</code> can override it.</p>`
               : "";
