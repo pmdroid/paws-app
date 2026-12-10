@@ -21,6 +21,7 @@ export type AgentAccountOverview = {
   enabled: boolean;
   signingIn: boolean;
   signInMethod?: "google-ai-plan";
+  googleTermsAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -49,6 +50,7 @@ export function* agentAccountOverviewSteps(
         extraUsage: a.extraUsage,
         enabled: a.enabled,
         signInMethod: a.signInMethod,
+        googleTermsAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
         refreshedAt: c.updatedAt,
         refreshedBy: c.runnerId,
@@ -128,6 +130,7 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
+    ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
     ...(row.signInMethod
       ? {
           signInMethod: row.signInMethod,

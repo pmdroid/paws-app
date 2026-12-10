@@ -179,7 +179,12 @@ export function createAccountManagement(
           }
           return result;
         });
-        return json({ canManage: true, accounts: metadata });
+        return json({
+          canManage: true,
+          admin: isWorkspaceAdmin(principal.role),
+          googleNotice: GOOGLE_AI_PLAN_NOTICE,
+          accounts: metadata,
+        });
       }
       if (action === "device" && (method === "POST" || method === "GET")) {
         if (!options.agentAuth) return json({ error: "Device sign-in is unavailable." }, 503);
