@@ -82,7 +82,7 @@ function urlPasswords(value: string): string[] {
   }
 }
 
-export type PullRequestDraft = { title: string; body: string };
+export type PullRequestDraft = { title: string; body: string; labels?: readonly string[] };
 
 const DRAFT_VARIABLES = ["PAWS_PR_TITLE", "PAWS_PR_BODY_FILE"];
 
@@ -92,7 +92,8 @@ export function usesPullRequestDraft(argv: readonly string[]): boolean {
 
 export function pullRequestDraftKey(draft: PullRequestDraft | undefined): string {
   if (draft === undefined) return "";
-  return createHash("sha256").update(`${draft.title}\0${draft.body}`).digest("hex");
+  const labels = draft.labels?.length ? `\0${JSON.stringify(draft.labels)}` : "";
+  return createHash("sha256").update(`${draft.title}\0${draft.body}${labels}`).digest("hex");
 }
 
 export async function withPullRequestDraft<T>(

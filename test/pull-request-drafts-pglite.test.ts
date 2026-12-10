@@ -25,6 +25,10 @@ describePglite((open) => {
       });
       expect(await db.run((q) => pullRequestDraftSavedAtSteps(q, "item"))).toBe(20);
 
+      const labeled = { title: "c", body: "d", labels: ["backport:skip", "bug"] };
+      await db.run((q) => savePullRequestDraftSteps(q, "item", labeled, 30));
+      expect(await db.run((q) => getPullRequestDraftSteps(q, "item"))).toEqual(labeled);
+
       const text = { title: "t", body: "b", evidence: "e" };
       await db.run((q) => savePullRequestTextSteps(q, "item", text, 10));
       await db.run((q) => savePullRequestTextSteps(q, "item", { ...text, evidence: "f" }, 20));

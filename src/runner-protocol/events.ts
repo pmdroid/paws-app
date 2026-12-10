@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { RUNNER_HANDOVER_FAILURES, RunnerRepositoryNameSchema } from "./commands";
+import {
+  PullRequestLabelsSchema,
+  RUNNER_HANDOVER_FAILURES,
+  RunnerRepositoryNameSchema,
+} from "./commands";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RunnerActivitySchema, RunnerPermissionSchema } from "./activity";
 import { RunnerPreviewEventSchema } from "./preview";
@@ -307,6 +311,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .min(1)
       .max(3)
       .optional(),
+    labels: PullRequestLabelsSchema.optional(),
   }),
   z.object({ type: z.literal("closeout"), progress: RunnerCloseoutProgressSchema }),
   z.object({ type: z.literal("candidate"), sha: z.string().regex(/^[a-f0-9]{40}$/) }),

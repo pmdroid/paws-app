@@ -565,6 +565,7 @@ import {
 } from "../db";
 import { incrementCounter, recordDuration } from "../metrics";
 import {
+  addPullRequestLabels,
   publishAccepted,
   pushBranch,
   publishedPullRequestBody,
@@ -9261,6 +9262,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return this.askNothingToPublish(item, published, live.controller.signal);
     if (published === null) return { kind: "returned" };
     const refused = published.published ? published.pull.memberRefused : undefined;
+    if (published.published)
+      await this.addDraftLabels(
+        item,
+        repository,
+        github,
+        published.pull.number,
+        draft?.labels,
+        live.controller.signal,
+      );
     if (refused && published.published)
       await this.post(
         item,
@@ -12511,7 +12521,41 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async savedDraft(itemId: string): Promise<PullRequestDraft | undefined> {
     const draft = await getPullRequestDraft(this.store, itemId);
-    return draft ? { title: draft.title, body: draft.body } : undefined;
+    if (!draft) return undefined;
+    return {
+      title: draft.title,
+      body: draft.body,
+      ...(draft.labels ? { labels: draft.labels } : {}),
+    };
+  }
+
+  private async addDraftLabels(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    github: GitHubBinding,
+    pullNumber: number,
+    labels: readonly string[] | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!labels?.length) return;
+    const line = await addPullRequestLabels({
+      client: github.client,
+      owner: repository.owner,
+      repo: repository.repo,
+      number: pullNumber,
+      labels,
+      ...(signal ? { signal } : {}),
+      ...this.gitHubCredentials(github),
+    }).then(
+      ({ missing }) =>
+        missing.length
+          ? `Skipped pull request labels missing from ${repository.owner}/${repository.repo}: ${missing.join(", ")}.`
+          : null,
+      (error: unknown) =>
+        `Couldn't add pull request labels: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    if (line)
+      await this.post(item, "thought", line, `${item.id}:pull-request-labels:${this.now()}`);
   }
 
   private pullRequestHook(item: WorkItemRecord): PullRequestHook {
@@ -12523,7 +12567,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.run((q) => savePullRequestDraftSteps(q, item.id, description, this.now()));
         const repository = await this.repositoryForItem(item);
         const signal = await this.signalForItem(item.id);
-        await applyPullRequestDraft({
+        const github = repository ? this.githubForRepository(repository) : null;
+        const applied = await applyPullRequestDraft({
           store: this.store,
           itemId: item.id,
           issue: item.linearIdentifier,
@@ -12532,7 +12577,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           stopped: () => this.stopped(item.id),
           ...(signal ? { signal } : {}),
           repository,
-          github: repository ? this.githubForRepository(repository) : null,
+          github,
           now: this.now(),
           status: (line) => {
             for (const live of this.live.values())
@@ -12540,6 +12585,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           },
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
+        const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+        if (pull && repository && github && (applied === "updated" || applied === "unchanged"))
+          await this.addDraftLabels(
+            item,
+            repository,
+            github,
+            pull.pullNumber,
+            description.labels,
+            signal,
+          );
       },
     };
   }
