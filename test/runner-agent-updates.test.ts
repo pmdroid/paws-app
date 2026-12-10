@@ -593,3 +593,34 @@ test("daily updates run once at the configured UTC hour, including across restar
   for (const id of [f.runnerId, second]) expect(await f.report(id)).toEqual([]);
   expect(f.journal).toEqual(["agent updates: requested 2 coding agent updates (daily)"]);
 });
+
+test("a newly offered version is requested for every runner, except agents with updates off", async () => {
+  const f = await automaticFixture(DAY);
+  f.advance(DAY + 60 * 60 * 1000);
+  const updates = f.create();
+  await f.settings(true, false, (new Date(f.now()).getUTCHours() + 1) % 24);
+  expect(await f.report(f.runnerId)).toEqual([]);
+  await updates.tick();
+  expect(await f.report(f.runnerId)).toEqual([]);
+
+  f.advance(DAY);
+  await saveAgentVersions(f.db, [
+    {
+      agent: "claude",
+      version: "2.1.5",
+      publishedAt: f.now() - 5 * DAY,
+      integrity: integrity("Q"),
+      status: "eligible",
+      firstSeenAt: f.now() - 5 * DAY,
+      reason: null,
+      nativeVersion: "2.1.0-native",
+      checkedAt: f.now(),
+    },
+  ]);
+  await updates.tick();
+  expect(await f.report(f.runnerId)).toEqual([
+    expect.objectContaining({ agent: "codex", version: "2.13.0" }),
+  ]);
+  await updates.tick();
+  expect(f.journal).toEqual(["agent updates: requested 1 coding agent update (new version)"]);
+});
