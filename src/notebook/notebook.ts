@@ -2,11 +2,14 @@ import {
   lockNotebookSteps,
   notebookChangeCountsSteps,
   notebookChangesSteps,
+  notebookMarkCountsSteps,
   notebookStateSteps,
+  putNotebookMarksSteps,
   writeNotebookSteps,
   type Db,
   type NotebookChangeRow,
   type NotebookEntryRow,
+  type NotebookMarkRow,
   type NotebookScope,
   type NotebookWrite,
   type Q,
@@ -278,4 +281,56 @@ export function undoNotebookChange(
 
 export function renderNotebook(entries: readonly { body: string }[]): string {
   return entries.map((entry) => `- ${entry.body}`).join("\n");
+}
+
+export const NOTEBOOK_MARKS = 8;
+
+const NOTEBOOK_MARK_NOTE = 200;
+
+export type NotebookMark = {
+  readonly id: string;
+  readonly verdict: string;
+  readonly note?: string;
+};
+
+export type NotebookMarkCounts = ReadonlyMap<string, { useful: number; wrong: number }>;
+
+export function notebookMarkCounts(db: Db, scope: NotebookScope): Promise<NotebookMarkCounts> {
+  return db.run((q) => notebookMarkCountsSteps(q, scope));
+}
+
+export function markNotebook(
+  db: Db,
+  scope: NotebookScope,
+  marks: readonly NotebookMark[],
+  actor: { readonly itemId: string; readonly now: number },
+): Promise<{ marked: number; refused: string[] }> {
+  return db.transaction(function* (q) {
+    const { entries } = yield* notebookStateSteps(q, scope);
+    const ids = new Set(entries.map((entry) => entry.id));
+    const refused: string[] = [];
+    const rows = new Map<string, Parameters<typeof putNotebookMarksSteps>[2][number]>();
+    for (const [index, mark] of marks.entries()) {
+      const note = mark.note === undefined ? null : sanitizedContextText(mark.note, 2_000);
+      const verdict = mark.verdict === "useful" || mark.verdict === "wrong" ? mark.verdict : null;
+      const reason = !verdict
+        ? "verdict must be useful or wrong"
+        : !ids.has(mark.id)
+          ? `no entry ${mark.id} in this notebook`
+          : note !== null && note.length > NOTEBOOK_MARK_NOTE
+            ? `note is ${note.length} characters, over the ${NOTEBOOK_MARK_NOTE} limit`
+            : null;
+      if (reason || !verdict) refused.push(`mark ${index + 1}: ${reason}`);
+      else
+        rows.set(mark.id, {
+          entryId: mark.id,
+          itemId: actor.itemId,
+          verdict,
+          note: note || null,
+          at: actor.now,
+        });
+    }
+    yield* putNotebookMarksSteps(q, scope, [...rows.values()]);
+    return { marked: rows.size, refused };
+  });
 }
