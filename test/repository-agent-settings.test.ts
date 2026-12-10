@@ -8,8 +8,8 @@ test("paws-app configures its implementer and reviewer", async () => {
 
   expect(config.error).toBeUndefined();
   expect(config.agents).toEqual({
-    implementer: { agent: "claude", model: "claude-opus-5-5", effort: "medium" },
-    reviewer: { agent: "claude", model: "claude-sonnet-5-5", effort: "medium" },
+    implementer: { agent: "claude", model: "opus", effort: "medium" },
+    reviewer: { agent: "claude", model: "sonnet", effort: "medium" },
   });
 });
 

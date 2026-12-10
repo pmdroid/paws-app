@@ -1,8 +1,8 @@
 version: 1
 closeout: { test: runner, check_results: notify }
 agents:
-  implementer: { agent: claude, model: claude-opus-5-5, effort: medium }
-  reviewer: { agent: claude, model: claude-sonnet-5-5, effort: medium }
+  implementer: { agent: claude, model: opus, effort: medium }
+  reviewer: { agent: claude, model: sonnet, effort: medium }
 vm:
   packages:
     - libnspr4
