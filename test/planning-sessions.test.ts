@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { git } from "../src/acp";
 import { systemClock } from "../src/core";
 import { useSettingsStore, writePlanningSettings } from "../src/config";
 import { JobLoop, OutboxDispatcher, getTaskSteps, getWorkItem, type Db } from "../src/db";
@@ -10,7 +9,7 @@ import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { handlePlanningSettingsRequest, type PlanningSettingsOptions } from "../src/settings";
 import { workspaceAdmission } from "./fake-workspace";
-import { tempHome } from "./helpers";
+import { policyFixtureRepo, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
 
@@ -20,51 +19,27 @@ afterEach(async () => {
 });
 
 const plan = [
-  "One step.",
-  "```json",
-  JSON.stringify({
-    subIssues: [
-      {
-        title: "Draft the project",
-        problem: "The idea needs a project.",
-        evidence: "The empty issue.",
-        change: ["decided: Draft the project."],
-        hardCases: "None.",
-        acceptance: ["Closeout test passes"],
-        leaveAlone: "Everything else.",
-        sizeBudget: 100,
-        blockedBy: [],
-      },
-    ],
-  }),
-  "```",
-].join("\n");
+  'One step.\n```json\n{"subIssues":[{"title":"Draft the project","problem":"An idea.",',
+  '"evidence":"An empty issue.","change":["decided: Draft it."],"hardCases":"None.",',
+  '"acceptance":["Closeout test passes"],"leaveAlone":"Nothing.","sizeBudget":100,"blockedBy":[]}]}\n```',
+].join("");
 
-async function instance(description: string | null, planning: boolean | null) {
-  const home = tempHome();
-  const root = join(home, "paws");
-  const source = join(home, "source");
-  mkdirSync(root);
-  await git(["init", "-b", "main", source]);
-  writeFileSync(join(source, "app.txt"), "Application source");
-  await git(["-C", source, "add", "."]);
-  await git([
-    "-C",
-    source,
-    "-c",
-    "user.name=T",
-    "-c",
-    "user.email=t@example.com",
-    "commit",
-    "-m",
-    "Seed",
-  ]);
+async function storeHome(home: string) {
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
   cleanups.push(close, () => {
     settings.release();
     rmSync(home, { recursive: true, force: true });
   });
+  return db;
+}
+
+async function instance(description: string | null, planning: boolean | null) {
+  const home = tempHome();
+  const root = join(home, "paws");
+  mkdirSync(root);
+  const source = policyFixtureRepo(home);
+  const db = await storeHome(home);
   if (planning !== null) await writePlanningSettings(home, { enabled: planning });
   const tracker = createFakeTracker([
     {
@@ -212,12 +187,7 @@ test("a later edit of the description keeps the project plan scope", async () =>
 
 test("members read planning sessions, only admins change them, and a fresh workspace reads off", async () => {
   const home = tempHome();
-  const { db, close } = await tempStore();
-  const settings = await useSettingsStore(home, sectionSettings(db));
-  cleanups.push(close, () => {
-    settings.release();
-    rmSync(home, { recursive: true, force: true });
-  });
+  await storeHome(home);
   const url = "http://127.0.0.1:8787/api/settings/planning";
   const audits: string[] = [];
   const options = (role: string): PlanningSettingsOptions => ({
@@ -234,17 +204,13 @@ test("members read planning sessions, only admins change them, and a fresh works
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
       body: JSON.stringify(body),
     });
-  const read = await handlePlanningSettingsRequest(new Request(url), options("member"));
-  expect(await read!.json()).toEqual({ enabled: false });
-  expect(
-    (await handlePlanningSettingsRequest(put({ enabled: true }), options("member")))!.status,
-  ).toBe(403);
+  const call = async (request: Request, role: string) =>
+    (await handlePlanningSettingsRequest(request, options(role)))!;
+  expect(await (await call(new Request(url), "member")).json()).toEqual({ enabled: false });
+  expect((await call(put({ enabled: true }), "member")).status).toBe(403);
+  expect((await call(put({ enabled: "yes" }), "admin")).status).toBe(400);
   expect(audits).toEqual([]);
-  const invalid = await handlePlanningSettingsRequest(put({ enabled: "yes" }), options("admin"));
-  expect(invalid!.status).toBe(400);
-  const saved = await handlePlanningSettingsRequest(put({ enabled: true }), options("admin"));
-  expect(await saved!.json()).toEqual({ enabled: true });
+  expect(await (await call(put({ enabled: true }), "admin")).json()).toEqual({ enabled: true });
   expect(audits).toEqual(["settings.planning: Set planning sessions (experimental) on"]);
-  const again = await handlePlanningSettingsRequest(new Request(url), options("member"));
-  expect(await again!.json()).toEqual({ enabled: true });
+  expect(await (await call(new Request(url), "member")).json()).toEqual({ enabled: true });
 });
