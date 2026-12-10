@@ -1676,6 +1676,19 @@ async function verifyDashboard() {
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
     await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
+    const standalone = admin.getByRole("switch", { name: "Standalone VMs" });
+    await expect(standalone).not.toBeChecked();
+    await standalone.check();
+    await expect(admin.locator("#content")).toContainText("Standalone VMs setting saved.");
+    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
+    await expect(standalone).toBeChecked();
+    await admin.screenshot({
+      path: join(out, `issue-vms-standalone-${width}.png`),
+      fullPage: true,
+    });
+    await standalone.uncheck();
+    await expect(standalone).not.toBeChecked();
+    await expect.poll(() => issueVmLimits).toMatchObject({ exeDevStandalone: false });
     await admin.locator("#issue-vm-limits-edit > summary").click();
     await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
       "max",
