@@ -173,12 +173,12 @@ test("a merge of a branch that isn't on main, or one with resolved conflicts, is
   );
 });
 
-test("a workspace member's commit, by them or by GitHub on their behalf, is a base for the agent", async () => {
-  const members = [{ id: 434505, login: "pmdroid" }];
+test("a member's commit GitHub holds on the branch is a base for the agent; the same identity made locally is not", async () => {
   const github = { name: "GitHub", email: "noreply@github.com" };
   const r = await updatedBranch(true);
-  const check = (base: string, head: string, who = members) =>
-    validateCandidateAttribution(r.tree, base, head, policy, r.env, undefined, [], false, who);
+  const remote = new Set<string>();
+  const check = (base: string, head: string, member = async (sha: string) => remote.has(sha)) =>
+    validateCandidateAttribution(r.tree, base, head, policy, r.env, undefined, [], false, member);
   expect(await r.merge("main")).toBe("conflict");
   writeFileSync(join(r.tree, "item.txt"), "Resolved by hand");
   await r.run(["add", "."]);
@@ -192,10 +192,16 @@ test("a workspace member's commit, by them or by GitHub on their behalf, is a ba
     },
   });
   const merged = (await r.run(["rev-parse", "HEAD"])).trim();
+  await expect(check(r.main, merged)).rejects.toThrow("attribution rejected");
+  remote.add(merged);
   await check(r.main, merged);
-  await expect(check(r.main, merged, [])).rejects.toThrow("attribution rejected");
   const own = await r.commit("member.txt", "A member's own fix");
+  remote.add(own);
   await check(r.main, own);
+  const coauthored = await r.commit("eve.txt", "Fix\n\nCo-authored-by: Eve <eve@example.com>");
+  remote.add(coauthored);
+  await expect(check(r.main, coauthored)).rejects.toThrow("unexpected Co-authored-by");
+  await r.run(["reset", "-q", "--hard", own]);
   const outsider = await r.commit("outsider.txt", "An outsider's fix", {
     name: "Other",
     email: "other@example.com",

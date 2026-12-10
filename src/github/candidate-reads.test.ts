@@ -11,6 +11,7 @@ import {
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
 } from "./candidate-reads";
+import { remoteMemberCommit } from "./pull-head";
 import type { GitHubClient } from "./types";
 
 const base = "a".repeat(40);
@@ -301,26 +302,17 @@ test("API attribution accepts a clean merge of main from the mirror and rejects 
   await expect(r.validate(r.run(["rev-parse", "HEAD"]))).rejects.toThrow("attribution rejected");
 });
 
-test("API attribution accepts a member's commit, or GitHub's signed web commit for them", async () => {
+test("API attribution lets a member's commit on the branch through, but not its unexpected co-author", async () => {
   const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
   const github = { name: "GitHub", email: "noreply@github.com" };
-  const members = [{ id: 434505, login: "pmdroid" }];
-  const range = (committer: { id: number; login: string }, verified: boolean) => ({
+  const range = (message: string) => ({
     status: "ahead",
     total_commits: 1,
-    commits: [
-      {
-        sha: before,
-        author: { id: 434505, login: "pmdroid" },
-        committer,
-        parents: [{ sha: base }, { sha: after }],
-        commit: { author: person, committer: github, message: "Merge", verification: { verified } },
-      },
-    ],
+    commits: [{ sha: before, commit: { author: person, committer: github, message } }],
   });
-  const validate = (body: unknown, who = members) =>
+  const validate = (message: string, member: boolean) =>
     validateGitHubCandidateAttribution(
-      fixture([body]).repository,
+      fixture([range(message)]).repository,
       base,
       before,
       policy,
@@ -328,14 +320,39 @@ test("API attribution accepts a member's commit, or GitHub's signed web commit f
       [],
       undefined,
       undefined,
+      async (sha) => member && sha === before,
+    );
+  await validate("Merge main", true);
+  await expect(validate("Merge main", false)).rejects.toThrow("attribution rejected");
+  await expect(validate("Fix\n\nCo-authored-by: Eve <eve@example.com>", true)).rejects.toThrow(
+    "unexpected Co-authored-by",
+  );
+});
+
+test("a remote member commit is on the branch and GitHub records the member, or its signed web-flow", async () => {
+  const members = [{ id: 434505, login: "pmdroid" }];
+  const webFlow = { id: 19864447, login: "web-flow" };
+  const check = (
+    contains: string,
+    committer: { id: number; login: string },
+    verified: boolean,
+    who = members,
+  ) =>
+    remoteMemberCommit(
+      {
+        ...fixture([
+          { status: contains, commits: [] },
+          { author: { id: 434505 }, committer, commit: { verification: { verified } } },
+        ]).repository,
+        branch: "paws/item",
+        sha: before,
+      },
       who,
     );
-  const webFlow = { id: 19864447, login: "web-flow" };
-  await validate(range(webFlow, true));
-  await validate(range({ id: 434505, login: "pmdroid" }, false));
-  await expect(validate(range(webFlow, false))).rejects.toThrow("attribution rejected");
-  await expect(validate(range(webFlow, true), [])).rejects.toThrow("attribution rejected");
-  await expect(validate(range({ id: 7, login: "other" }, true))).rejects.toThrow(
-    "attribution rejected",
-  );
+  expect(await check("ahead", webFlow, true)).toBe(true);
+  expect(await check("identical", { id: 434505, login: "pmdroid" }, false)).toBe(true);
+  expect(await check("ahead", webFlow, false)).toBe(false);
+  expect(await check("diverged", webFlow, true)).toBe(false);
+  expect(await check("ahead", { id: 7, login: "other" }, true)).toBe(false);
+  expect(await check("ahead", webFlow, true, [])).toBe(false);
 });

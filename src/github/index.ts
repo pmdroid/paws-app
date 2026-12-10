@@ -209,6 +209,7 @@ export { deleteHiddenRef } from "./hidden-ref";
 export { mergedPullHeads, readPullMerge, type PullMerge } from "./merged-pulls";
 export {
   branchContains,
+  remoteMemberCommit,
   hasOpenPullOnPrefix,
   type BranchArrival,
   readBranchTip,

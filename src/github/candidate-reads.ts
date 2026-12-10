@@ -4,9 +4,7 @@ import {
   commitUsesAppBot,
   policyCoauthors,
   commitAttributionCheck,
-  memberGitHubCommit,
   type GitCommitPolicy,
-  type MemberGitHubIdentity,
 } from "../core";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -28,7 +26,7 @@ export async function validateGitHubCandidateAttribution(
   adoptedPatchIds: readonly string[] = [],
   main?: string,
   mirror?: string,
-  members: readonly MemberGitHubIdentity[] = [],
+  memberCommit: (sha: string) => Promise<boolean> = async () => false,
 ): Promise<void> {
   policyCoauthors(policy);
   const adopted = new Set(adoptedPatchIds);
@@ -81,31 +79,25 @@ export async function validateGitHubCandidateAttribution(
         commit.committer?.name,
         commit.committer?.email,
       ];
-      const member = memberGitHubCommit(
-        members,
-        entry.author,
-        entry.committer,
-        commit.verification?.verified === true,
-      );
+      const bot = commitUsesAppBot(policy, metadata);
+      const sha = typeof entry.sha === "string" ? entry.sha : undefined;
+      const member = !bot && sha !== undefined && (await memberCommit(sha));
       const merged =
+        !bot &&
         !member &&
-        !commitUsesAppBot(policy, metadata) &&
         (await cleanMainMerge({
           parents: (Array.isArray(entry.parents) ? entry.parents : []).map(
             (parent: { sha?: unknown }) => (typeof parent?.sha === "string" ? parent.sha : ""),
           ),
           tree: typeof commit.tree?.sha === "string" ? commit.tree.sha : "",
           firstParents,
-          onMain: async (sha) => onMain.has(sha),
+          onMain: async (second) => onMain.has(second),
           mergeTree,
         }));
-      if (typeof entry.sha === "string") firstParents.add(entry.sha);
-      if (member || merged) continue;
-      check.add(
-        metadata,
-        commitCoauthorTrailers(commit.message),
-        typeof entry.sha === "string" ? entry.sha : undefined,
-      );
+      if (sha !== undefined) firstParents.add(sha);
+      if (merged) continue;
+      if (member) check.member(commitCoauthorTrailers(commit.message), sha);
+      else check.add(metadata, commitCoauthorTrailers(commit.message), sha);
     }
   }
   if (validated !== total) throw new Error("GitHub returned an inconsistent candidate range");

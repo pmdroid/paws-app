@@ -600,6 +600,7 @@ import {
   mergedPullHeads,
   readPullMerge,
   branchContains,
+  remoteMemberCommit,
   hasOpenPullOnPrefix,
   readOpenPullHead,
   createGitHubGitReader,
@@ -6606,7 +6607,14 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const checkpoint = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint;
     const adopted = checkpoint?.adoptedPatchIds ?? [];
+    const signal = await this.signalForItem(item.id);
     const members = await itemWorkspaceGitHubMembers(this.store, item.id);
+    let pull: ReturnType<Orchestrator["branchRead"]> | undefined;
+    const memberCommit = async (sha: string) => {
+      if (members.length === 0) return false;
+      const branch = await (pull ??= this.branchRead(item, signal ?? AbortSignal.timeout(30_000)));
+      return branch !== null && (await remoteMemberCommit({ ...branch.read, sha }, members));
+    };
     const main =
       (await this.refreshMain(item, "orchestrator.checkAttribution.fetchUpstreamMain")) ??
       (repository && this.trustedMains.get(`${repository.owner}/${repository.repo}`)) ??
@@ -6620,11 +6628,11 @@ export class Orchestrator {
         base,
         head,
         policy,
-        await this.signalForItem(item.id),
+        signal,
         adopted,
         main ?? undefined,
         mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
-        members,
+        memberCommit,
       );
     } else
       await validateCandidateAttribution(
@@ -6633,27 +6641,36 @@ export class Orchestrator {
         head,
         policy,
         undefined,
-        await this.signalForItem(item.id),
+        signal,
         adopted,
         false,
-        members,
+        memberCommit,
       );
   }
 
+  /**
+   * Ask once about commits someone other than Paws pushed to the pull request branch. A rejected
+   * commit that isn't on the remote branch is the agent's own, so its rejection stands.
+   */
   private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
     const message = error instanceof Error ? error.message : "";
-    if (!message.includes(IDENTITY_REJECTION)) throw error;
+    const rejected = identityRejectedCommits(message, undefined);
+    if (rejected.length === 0) throw error;
+    const branch = await this.branchRead(item, AbortSignal.timeout(30_000)).catch(() => null);
+    const onBranch = async (sha: string) =>
+      branch !== null && (await branchContains({ ...branch.read, sha })).contains;
+    for (const sha of rejected) if (!(await onBranch(sha).catch(() => false))) throw error;
     const now = this.now();
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      const sessionId = current?.sessionKey;
       if (
         !current ||
-        !sessionId ||
         current.cancelRequested ||
         (current.state !== "running" && current.state !== "verifying")
       )
-        return false;
+        return null;
+      const sessionId = current.sessionKey;
+      if (!sessionId) return false;
       yield* askSteps(
         q,
         {
@@ -6668,8 +6685,13 @@ export class Orchestrator {
       );
       return true;
     });
-    if (!asked) throw error;
-    await this.flush();
+    if (asked === false)
+      await this.fail(
+        item,
+        "error",
+        `Someone else committed to this branch and Paws has no Linear session to ask about it.\n\n${message}`,
+      );
+    else if (asked) await this.flush();
     return null;
   }
 

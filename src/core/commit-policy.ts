@@ -112,21 +112,6 @@ export function commitUsesAppBot(
 
 export type MemberGitHubIdentity = { id: number; login: string };
 
-export function memberCommit(
-  members: readonly MemberGitHubIdentity[],
-  metadata: readonly (string | undefined)[],
-): boolean {
-  const [, author = "", , committer = ""] = metadata.map((field) => field?.toLowerCase());
-  const emails = members.flatMap(({ id, login }) =>
-    [`${id}+${login}`, login].map((local) => `${local}@users.noreply.github.com`.toLowerCase()),
-  );
-  return (
-    metadata.length === 4 &&
-    emails.includes(author) &&
-    (committer === author || committer === "noreply@github.com")
-  );
-}
-
 export function memberGitHubCommit(
   members: readonly MemberGitHubIdentity[],
   author: { id?: unknown } | null | undefined,
@@ -146,6 +131,11 @@ export function commitAttributionCheck(policy: GitCommitPolicy) {
       const identity = commitIdentityViolation(policy, metadata, commit);
       if (identity) identities.push(identity);
       else trailer ??= commitTrailerRejection(policy, trailers, commit);
+    },
+    /** A member's commit keeps its own identity; only unexpected Co-authored-by trailers fail. */
+    member(trailers: readonly string[], commit?: string) {
+      const expected = policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`);
+      trailer ??= commitTrailerRejection(policy, [...trailers, ...expected], commit);
     },
     assert() {
       if (identities.length > 0) throw new Error(commitIdentityRejection(identities));

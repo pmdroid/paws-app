@@ -107,20 +107,38 @@ async function fixture(client?: GitHubClient) {
   return { db, internal, run, commit, main, head, check, returned };
 }
 
-test("a non-member's commit on the branch asks once and leaves the item waiting, not retrying", async () => {
-  const f = await fixture();
+test("a non-member's commit on the pull request branch asks once; the agent's own rejected commit is not a question", async () => {
+  const pushed = new Set(["0123456789ab"]);
+  let inner: GitHubClient | undefined;
+  const f = await fixture({
+    async request(input) {
+      if (input.path.includes("/git/ref/heads/paws/"))
+        return { status: 200, body: { object: { type: "commit", sha: "f".repeat(40) } } };
+      const compared = /\/compare\/([a-f0-9]+)\.\.\./.exec(input.path);
+      if (compared)
+        return {
+          status: 200,
+          body: { status: pushed.has(compared[1]!) ? "ahead" : "diverged", commits: [] },
+        };
+      inner ??= githubClient("/nonexistent", createFakeGitHub());
+      return inner.request(input);
+    },
+  });
   await beginImplementRun(f.db, "item", 1_000);
-  const rejection = new Error(
-    `${IDENTITY_REJECTION} Rejected commit=0123456789ab author=Other <other@example.com> committer=Other <other@example.com> failed=author,committer.`,
-  );
+  const rejection = (sha: string) =>
+    new Error(
+      `${IDENTITY_REJECTION} Rejected commit=${sha} author=Other <other@example.com> committer=Other <other@example.com> failed=author,committer.`,
+    );
   const ask = async (error: Error) =>
     f.internal.askForeignCommits!((await getWorkItem(f.db, "item"))!, error);
-  expect(await ask(rejection)).toBeNull();
+  await expect(ask(rejection("abcdef012345"))).rejects.toThrow("attribution rejected");
+  expect(await findOpenQuestion(f.db, "session")).toBeNull();
+  expect(await ask(rejection("0123456789ab"))).toBeNull();
   const question = (await findOpenQuestion(f.db, "session"))!;
   expect(question.body).toContain("Someone else committed to `paws/item`");
   expect(question.body).toContain("commit=0123456789ab author=Other");
   expect((await getWorkItem(f.db, "item"))!.state).toBe("awaiting_input");
-  await expect(ask(rejection)).rejects.toThrow("attribution rejected");
+  expect(await ask(rejection("0123456789ab"))).toBeNull();
   expect((await findOpenQuestion(f.db, "session"))!.id).toBe(question.id);
   await expect(ask(new Error("GitHub is down"))).rejects.toThrow("GitHub is down");
 });

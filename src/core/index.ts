@@ -124,7 +124,6 @@ export {
   COAUTHOR_REJECTION,
   commitAttributionCheck,
   commitUsesAppBot,
-  memberCommit,
   memberGitHubCommit,
   type MemberGitHubIdentity,
   commitCoauthorTrailers,
