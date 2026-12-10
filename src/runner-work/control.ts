@@ -694,6 +694,7 @@ export function createRunnerWork(options: {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
         const signed: SignedRunnerCommand[] = [];
+        let claudeModels: Array<{ id: string; name: string }> | null | undefined;
         // A sign-in someone is waiting on goes out before probes and sign-in checks queued earlier.
         const routine = yield* nextRoutineHealthCommandSteps(q, runnerId, now());
         let ordinal = 0;
@@ -731,11 +732,17 @@ export function createRunnerWork(options: {
             const profile = "profile" in payload ? payload.profile : undefined;
             let alias: string | undefined;
             if (profile?.agent === "claude" && profile.model) {
-              const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
-              const models = catalog
-                ? RunnerHealthResultSchema.safeParse(JSON.parse(catalog.resultJson)).data?.models
-                : undefined;
-              alias = models && catalogModelId(profile.model, models);
+              if (claudeModels === undefined) {
+                const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
+                let parsed: unknown = null;
+                try {
+                  parsed = catalog && JSON.parse(catalog.resultJson);
+                } catch (caught) {
+                  journalCaught(caught, "control.commands.catalog", null);
+                }
+                claudeModels = RunnerHealthResultSchema.safeParse(parsed).data?.models ?? null;
+              }
+              alias = claudeModels ? catalogModelId(profile.model, claudeModels) : undefined;
               if (alias === profile.model) alias = undefined;
             }
             if (profile && alias && "profile" in payload)
