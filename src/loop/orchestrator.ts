@@ -185,10 +185,11 @@ import {
   workItemForSessionSteps,
 } from "../db";
 import { journal, journalCaught } from "../journal";
-import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor } from "./linear-tools";
+import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
+import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import { existsSync, mkdirSync } from "node:fs";
@@ -256,6 +257,7 @@ import {
   type AgentProfiles,
   type LinearSessionDetail,
   type MergeSettings,
+  experimentalSettings,
 } from "../config";
 import {
   readMirrorRepositoryConfig,
@@ -580,6 +582,7 @@ import {
 import { incrementCounter, recordDuration } from "../metrics";
 import {
   addPullRequestLabels,
+  removePullRequestLabels,
   publishAccepted,
   pushBranch,
   publishedPullRequestBody,
@@ -15920,6 +15923,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             onProposed: (runId) => this.askedRuns.add(runId),
           })
         : undefined,
+      working ? await this.labelTools(item, repository) : undefined,
     );
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
@@ -15981,6 +15985,52 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : load;
       },
     };
+  }
+
+  private async labelTools(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+  ): Promise<HostTools | undefined> {
+    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
+    if (
+      (mode !== null && mode !== "code") ||
+      !experimentalSettings(this.options.pawsRoot).prLabelTool
+    )
+      return undefined;
+    const github = this.githubForRepository(repository);
+    if (!github) return undefined;
+    return pullRequestLabelTools({
+      pullNumber: async () =>
+        (await this.store.run((q) => getItemPullRequestSteps(q, item.id)))?.pullNumber ?? null,
+      change: async (number, { add, remove }) => {
+        const target = {
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          number,
+          ...this.gitHubCredentials(github),
+        };
+        const added = add.length
+          ? await addPullRequestLabels({ ...target, labels: add })
+          : { added: [], missing: [] };
+        const removed = remove.length
+          ? await removePullRequestLabels({ ...target, labels: remove })
+          : { removed: [], missing: [] };
+        return {
+          added: added.added,
+          removed: removed.removed,
+          missing: [...added.missing, ...removed.missing],
+        };
+      },
+      thought: async (number, line) => {
+        await this.post(
+          item,
+          "thought",
+          line,
+          `${item.id}:pull-request-labels:${number}:${this.now()}`,
+        );
+      },
+    });
   }
 
   private async failedReviewFindings(item: WorkItemRecord): Promise<ReviewFindings[]> {

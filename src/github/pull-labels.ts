@@ -27,16 +27,23 @@ type GraphQLBody = {
   errors?: { message?: string }[];
 };
 
-export async function addPullRequestLabels(
-  input: {
-    owner: string;
-    repo: string;
-    number: number;
-    labels: readonly string[];
-    client: GitHubClient;
-    signal?: AbortSignal;
-  } & GitHubCredentialInput,
-): Promise<{ added: string[]; missing: string[] }> {
+const removeLabelsMutation = `mutation RemovePullRequestLabels($id: ID!, $labels: [ID!]!) {
+  removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labels }) { clientMutationId }
+}`;
+
+type LabelInput = {
+  owner: string;
+  repo: string;
+  number: number;
+  labels: readonly string[];
+  client: GitHubClient;
+  signal?: AbortSignal;
+} & GitHubCredentialInput;
+
+async function changePullRequestLabels(
+  input: LabelInput,
+  mutation: string,
+): Promise<{ changed: string[]; missing: string[] }> {
   const labels = input.labels.slice(0, 10);
   const token = await acquireOperationToken(input, "pr");
   const send = async (query: string, variables: Record<string, unknown>) => {
@@ -66,15 +73,29 @@ export async function addPullRequestLabels(
   const pull = repository?.pullRequest?.id;
   if (!pull) throw new Error(`pull request #${input.number} was not found`);
   const ids: string[] = [];
-  const added: string[] = [];
+  const changed: string[] = [];
   const missing: string[] = [];
   labels.forEach((name, index) => {
     const id = repository[`l${index}`]?.id;
     if (id) {
       ids.push(id);
-      added.push(name);
+      changed.push(name);
     } else missing.push(name);
   });
-  if (ids.length) await send(addLabelsMutation, { id: pull, labels: ids });
-  return { added, missing };
+  if (ids.length) await send(mutation, { id: pull, labels: ids });
+  return { changed, missing };
+}
+
+export async function addPullRequestLabels(
+  input: LabelInput,
+): Promise<{ added: string[]; missing: string[] }> {
+  const { changed, missing } = await changePullRequestLabels(input, addLabelsMutation);
+  return { added: changed, missing };
+}
+
+export async function removePullRequestLabels(
+  input: LabelInput,
+): Promise<{ removed: string[]; missing: string[] }> {
+  const { changed, missing } = await changePullRequestLabels(input, removeLabelsMutation);
+  return { removed: changed, missing };
 }
