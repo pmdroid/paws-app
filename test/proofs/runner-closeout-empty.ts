@@ -9,7 +9,7 @@ const checks: { item: string; command: boolean; atBase: boolean; mode?: string }
 export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/incomplete-report.ts"],
   summary:
-    "An empty checks command report asks about an unchanged head and asks for a Closeout retry on a changed head.",
+    "An empty checks command report completes an unchanged head without asking and asks for a Closeout retry on a changed head.",
   secondIssue: true,
   files: {
     ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
@@ -61,31 +61,27 @@ export default {
   }),
   async run(proof) {
     await proof.delegate();
-    const questionForUnchangedHead = () =>
-      proof.linear.questions.find(({ sessionId }) => sessionId === ACME.sessionId);
-    const asked = await proof.waitFor(
-      "Paws asks the team about the unchanged head",
-      async () =>
-        (await proof.itemState(ACME)) === "awaiting_input" && !!questionForUnchangedHead(),
+    const completed = await proof.waitFor(
+      "Paws completes the unchanged head without asking",
+      async () => (await proof.itemState(ACME)) === "completed",
     );
-    const question = questionForUnchangedHead();
-    const branch = await proof.itemBranch();
     const [unchangedCheck] = checks;
+    const transitions = await proof.transitions();
     proof.expect(
-      "The command runs once and Paws asks the usual question without an agent check turn",
-      asked &&
+      "The command runs once and the item completes with no question and no pull request",
+      completed &&
         checks.length === 1 &&
         unchangedCheck !== undefined &&
         unchangedCheck.item.startsWith(ACME.identifier) &&
         unchangedCheck.command &&
         unchangedCheck.atBase &&
         unchangedCheck.mode === "enforce" &&
-        question?.body.split("\n\n")[0] ===
-          `Branch \`${branch}\` has no commits ahead of main, so there is no pull request to open. Complete without a pull request, or send back to the agent?` &&
-        JSON.stringify(question.options) ===
-          JSON.stringify(["Complete without a pull request", "Send back to the agent"]) &&
+        !proof.linear.questions.some(({ sessionId }) => sessionId === ACME.sessionId) &&
+        transitions.at(-1)?.event === "answer_completed" &&
+        transitions.at(-1)?.from === "verifying" &&
+        proof.linear.issueStateTypes.get(ACME.issueId) === "completed" &&
         proof.github.opened.length === 0,
-      { question, checks: [...checks] },
+      { checks: [...checks], transitions },
     );
 
     await proof.delegate(ACME_B);

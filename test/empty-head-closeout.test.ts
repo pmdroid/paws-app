@@ -15,6 +15,7 @@ import {
   getRun,
   getWorkItem,
   listWorkItems,
+  listWorkItemEventRows,
   postgresDb,
   putWorkspaceUser,
   syncWorkspaceMember,
@@ -160,6 +161,7 @@ async function scenario(commits: boolean) {
     checksRuns,
     gates,
     github,
+    tracker,
     orchestrator,
     flush,
     close: async () => {
@@ -170,19 +172,25 @@ async function scenario(commits: boolean) {
   };
 }
 
-test("a turn that ends at its base asks the nothing-to-publish question and runs no Closeout, and completing ends the item", async () => {
+test("a turn that ends at its base completes without a question, a Linear line or Closeout", async () => {
   const s = await scenario(false);
   try {
-    expect((await getWorkItem(s.db, s.item.id))?.state).toBe("awaiting_input");
-    const question = (await findOpenQuestion(s.db, "ses_1"))!;
-    expect(question.reason).toBe("nothing_to_publish");
-    expect(question.options).toEqual(["Complete without a pull request", "Send back to the agent"]);
-    expect(question.body).toContain("has no commits ahead of main");
-    expect(s.checksRuns).toEqual([]);
-    expect(s.gates).toEqual([]);
-    await s.orchestrator.onLinearEvent(event("prompted", "Complete without a pull request"));
     await waitFor(async () => (await getWorkItem(s.db, s.item.id))?.state === "completed");
     await s.flush();
+    const item = (await getWorkItem(s.db, s.item.id))!;
+    expect((await listWorkItemEventRows(s.db, s.item.id)).at(-1)).toMatchObject({
+      fromState: "verifying",
+      event: "answer_completed",
+    });
+    expect(await findOpenQuestion(s.db, "ses_1")).toBeNull();
+    expect(s.tracker.questions).toEqual([]);
+    expect(s.tracker.progress.some((update) => update.body.startsWith("Completed without"))).toBe(
+      false,
+    );
+    expect(s.tracker.issueStateTypes.get("issue")).toBe("completed");
+    expect((await getRun(s.db, item.currentRunId!))?.status).toBe("ended");
+    expect(s.checksRuns).toEqual([]);
+    expect(s.gates).toEqual([]);
     expect(s.github.opened).toEqual([]);
   } finally {
     await s.close();

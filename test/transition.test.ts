@@ -55,10 +55,8 @@ describe("transition", () => {
       "verifying",
     ] as const)
       expect(transition(state, "closeout_accepted")).toMatchObject({ ok: true, to: "merge_queue" });
-    expect(transition("awaiting_input", "answer_completed")).toMatchObject({
-      ok: true,
-      to: "completed",
-    });
+    for (const state of ["awaiting_input", "running", "verifying"] as const)
+      expect(transition(state, "answer_completed")).toMatchObject({ ok: true, to: "completed" });
     expect(transition("awaiting_input", "answer_stopped")).toMatchObject({
       ok: true,
       to: "failed",
