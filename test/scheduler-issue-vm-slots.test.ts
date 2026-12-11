@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
   insertIssueVmSteps,
   latestItemIssueVmSteps,
@@ -8,6 +9,7 @@ import {
   saveVmHostSteps,
   syncSteps,
   updateLiveIssueVmStateSteps,
+  type ItemRunnerVerdict,
   type ItemRunnerVerdicts,
   type Q,
 } from "../src/db";
@@ -278,6 +280,108 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
     expect(setupItems).toEqual([]);
     expect(await db.run((q) => latestItemIssueVmSteps(q, "a-first"))).toBeNull();
     expect(await db.run((q) => latestItemIssueVmSteps(q, "b-overlap"))).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
+type Refusal = ItemRunnerVerdict["code"] | null;
+const refusals: {
+  name: string;
+  owner: Refusal | "none";
+  foreignVm?: true;
+  pinned?: true;
+  admitted: string[];
+  requested: string[];
+}[] = [
+  { name: "full owner runner", owner: "no_free_capacity", admitted: [], requested: ["a"] },
+  {
+    name: "full owner runner and another item's asleep VM",
+    owner: "no_free_capacity",
+    foreignVm: true,
+    admitted: [],
+    requested: ["a"],
+  },
+  {
+    name: "only another item's asleep VM",
+    owner: "none",
+    foreignVm: true,
+    admitted: [],
+    requested: ["a"],
+  },
+  { name: "account limit", owner: "account_concurrency_limit", admitted: [], requested: [] },
+  { name: "not yours", owner: "not_yours", admitted: [], requested: [] },
+  { name: "paused", owner: "paused", admitted: [], requested: [] },
+  {
+    name: "pinned full runner",
+    owner: "no_free_capacity",
+    pinned: true,
+    admitted: [],
+    requested: [],
+  },
+  { name: "free owner runner", owner: null, admitted: ["a"], requested: [] },
+];
+
+test.each(refusals)("issue VM overflow with $name", async (input) => {
+  const { db, close } = await tempStore();
+  try {
+    const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+    const owner = await pair("owner", 1, null);
+    const runners: ItemRunnerVerdict[] = [];
+    if (input.foreignVm) {
+      const vmRunner = await pair("paws-iv-other", 1, null);
+      await queue("other");
+      await db.run(function* (q) {
+        yield* q.exec(
+          q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "other")),
+        );
+        const id = yield* insertIssueVmSteps(q, {
+          workspaceId: workspace.id,
+          memberUserId: userId,
+          itemId: "other",
+          provider: "boat",
+          now: NOW,
+        });
+        yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now: NOW });
+        yield* q.exec(
+          q.orm.update(q.t.issueVm).set({ runnerId: vmRunner }).where(eq(q.t.issueVm.id, id)),
+        );
+      });
+      runners.push({
+        id: vmRunner,
+        name: "paws-iv-other",
+        rejection: "offline",
+        code: "offline",
+        hostConfig: null,
+      });
+    }
+    if (input.owner !== "none")
+      runners.push({
+        id: owner,
+        name: "owner",
+        rejection: input.owner === null ? null : String(input.owner),
+        ...(input.owner === null ? {} : { code: input.owner }),
+        hostConfig: null,
+      });
+    await queue("a");
+    const requested: string[] = [];
+    const admitted = await dispatch(db, {
+      now: NOW,
+      admission: workspaceAdmission(db),
+      itemRunners: () =>
+        syncSteps(() => ({
+          repository: "pmdroid/paws-app",
+          agent: "claude",
+          runners,
+          ...(input.pinned ? { pinnedRunnerId: owner } : {}),
+        })),
+      issueVm: (_q, itemId) => {
+        requested.push(itemId);
+        return syncSteps(() => ({ wait: "Waiting for its issue VM" }));
+      },
+    });
+    expect(admitted).toEqual(input.admitted);
+    expect(requested).toEqual(input.requested);
   } finally {
     await close();
   }
