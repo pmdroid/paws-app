@@ -126,3 +126,76 @@ async function sandboxed(input: Helper) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test("a consult helper reads its prepared repositories, writes nothing and returns its final text", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-consult-helper-worker-"));
+  try {
+    const outputDirectory = join(root, "output");
+    const home = join(root, "home");
+    const commit = "c".repeat(40);
+    const snapshot = join(root, "spool", "acme/app", commit);
+    for (const path of [outputDirectory, home, snapshot]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(snapshot, "README.md"), "Totals round half up.\n");
+    signInRunnerAccount(home, "claude");
+    const script = join(root, "script.json");
+    const recorded = join(root, "agent.json");
+    writeFileSync(
+      script,
+      JSON.stringify({
+        model: "fixture-model",
+        steps: [
+          { type: "fs_read", path: "repositories/acme/app/README.md" },
+          { type: "fs_write", path: "repositories/acme/app/README.md", content: "denied" },
+          { type: "fs_write", path: "note.txt", content: "denied" },
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Keep the plan; it rounds half up." },
+            },
+          },
+          { type: "end" },
+        ],
+      }),
+    );
+    const input: Helper = {
+      ...base,
+      expiresAt: now + runnerHelperLifetime("consult"),
+      sessionId: "consult-request",
+      sessionGeneration: 1,
+      purpose: "consult",
+      prompt: "Does the plan get rounding right?",
+      repositories: ["acme/app"],
+    };
+    const result = await executeRunnerCommand({
+      job: { executionId: "0".repeat(26), command: input },
+      outputDirectory,
+      workRoot: join(root, "work"),
+      home,
+      resultsGid: process.getgid!(),
+      helperRepositories: () => [{ repository: "acme/app", commit, path: snapshot }],
+      launch: {
+        command: process.execPath,
+        args: [
+          "--no-env-file",
+          fileURLToPath(new URL("../src/acp/testing/fake-agent.ts", import.meta.url)),
+          recorded,
+          script,
+        ],
+        env: { PATH: "/usr/bin:/bin" },
+      },
+    });
+    expect(result.text).toBe("Keep the plan; it rounds half up.");
+    const calls = JSON.parse(readFileSync(recorded, "utf8"));
+    expect(calls.mcpServers).toEqual([]);
+    expect(calls.fs).toMatchObject([
+      { op: "read", ok: true, content: "Totals round half up.\n" },
+      { op: "write", ok: false },
+      { op: "write", ok: false },
+    ]);
+    expect(JSON.stringify(calls.prompts)).toContain(input.prompt);
+    expect(readFileSync(join(snapshot, "README.md"), "utf8")).toBe("Totals round half up.\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 15_000);

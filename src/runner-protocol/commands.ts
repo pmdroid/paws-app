@@ -390,6 +390,7 @@ export const RunnerCommandSchema = z
       taskModeGeneration: generation,
       purpose: z.enum(["answer", "artifact", "plan"]),
       publishArtifacts: z.literal(true).optional(),
+      tools: HostToolDefinitionsSchema.optional(),
       repository: RunnerRepositorySchema.optional(),
       profile: RunnerProfileSchema,
       prompt: agentWork.prompt,
@@ -412,6 +413,7 @@ export const RunnerCommandSchema = z
         "repository_summary",
         "probe_distill",
         "probe_write",
+        "consult",
       ]),
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
@@ -525,7 +527,9 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "slack_reply" || probeHelper(command.purpose)
+      (command.purpose === "slack_reply" ||
+      command.purpose === "consult" ||
+      probeHelper(command.purpose)
         ? Buffer.byteLength(command.prompt) <= RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES
         : command.prompt.length <= 65_536),
     { path: ["prompt"], message: "prompt is too long" },
@@ -566,8 +570,9 @@ export const RunnerCommandSchema = z
     (command) =>
       command.type !== "helper" ||
       command.purpose === "slack_reply" ||
+      command.purpose === "consult" ||
       command.repositories === undefined,
-    { path: ["repositories"], message: "only slack_reply carries repositories" },
+    { path: ["repositories"], message: "only slack_reply and consult carry repositories" },
   );
 
 type HelperPurpose =
@@ -578,7 +583,8 @@ type HelperPurpose =
   | "slack_reply"
   | "repository_summary"
   | "probe_distill"
-  | "probe_write";
+  | "probe_write"
+  | "consult";
 
 const probeHelper = (purpose: HelperPurpose) =>
   purpose === "probe_distill" || purpose === "probe_write";
@@ -587,7 +593,7 @@ export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
   if (purpose === "slack_reply") return RUNNER_SLACK_REPLY_MS;
   if (purpose === "repository_summary") return 120_000;
-  if (probeHelper(purpose)) return 900_000;
+  if (probeHelper(purpose) || purpose === "consult") return 900_000;
   return purpose === "finding_groups" ? 600_000 : 60_000;
 }
 

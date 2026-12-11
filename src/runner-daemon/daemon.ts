@@ -1737,7 +1737,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     async helperRepositoryCredential(id: string, repository: string) {
       const command = helperCommand(id);
       if (
-        command.purpose !== "slack_reply" ||
+        (command.purpose !== "slack_reply" && command.purpose !== "consult") ||
         !command.repositories ||
         !RunnerRepositoryNameSchema.safeParse(repository).success
       )

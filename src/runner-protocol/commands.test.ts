@@ -8,6 +8,7 @@ import {
   RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES,
   RUNNER_SLACK_REPLY_MS,
   RunnerHelperResultSchema,
+  runnerHelperLifetime,
   signRunnerCommand,
   verifyRunnerCommand,
   type RunnerCommand,
@@ -123,6 +124,26 @@ test.each<RunnerCommand>([
     sessionId: "session",
     sessionGeneration: 1,
     taskModeGeneration: 1,
+  },
+  {
+    ...run,
+    type: "task",
+    purpose: "plan",
+    tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
+    sessionId: "session",
+    sessionGeneration: 1,
+    taskModeGeneration: 1,
+  },
+  {
+    ...common,
+    type: "helper",
+    expiresAt: common.issuedAt + 900_000,
+    sessionId: "session",
+    sessionGeneration: 2,
+    purpose: "consult",
+    profile,
+    prompt: "What would you change in this plan?",
+    repositories: ["acme/project"],
   },
   {
     ...common,
@@ -744,4 +765,79 @@ test("run commands accept optional Closeout skip lists", () => {
   expect(RunnerCommandSchema.parse(withSkips)).toEqual(withSkips);
   expect(RunnerCommandSchema.safeParse({ ...run, fromCi: [""] }).success).toBe(false);
   expect(RunnerCommandSchema.safeParse({ ...run, carried: "lint" }).success).toBe(false);
+});
+
+test("a task carries offered tools under the host tool rules, and refuses any other key", () => {
+  const task = {
+    ...common,
+    type: "task",
+    runId: "run-1",
+    itemId: "item-1",
+    generation: 2,
+    sessionId: "session",
+    sessionGeneration: 1,
+    taskModeGeneration: 1,
+    purpose: "plan",
+    profile,
+    prompt: "Plan the project.",
+    tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
+  };
+  expect(RunnerCommandSchema.safeParse(task).success).toBe(true);
+  expect(RunnerCommandSchema.parse(task)).toEqual(task as RunnerCommand);
+  for (const refused of [
+    { ...task, offeredTools: task.tools },
+    { ...task, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
+    { ...task, tools: [{ name: "Bad Name", description: "", inputSchema: {} }] },
+  ]) {
+    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+    const claimCommand = mock(() => true);
+    expect(
+      verifyRunnerCommand(
+        signPayload("first", first.privateKey, refused),
+        context({ claimCommand }),
+      ),
+    ).toEqual({ ok: false, reason: "invalid_payload" });
+    expect(claimCommand).not.toHaveBeenCalled();
+  }
+});
+
+test("a consult helper reads up to five repositories and carries no tools, conversation or Slack thread", () => {
+  const helper = {
+    ...common,
+    type: "helper",
+    expiresAt: common.issuedAt + 900_000,
+    sessionId: "session",
+    sessionGeneration: 2,
+    purpose: "consult",
+    profile,
+    prompt: "é".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES / 2),
+    repositories: ["acme/web", "acme/api"],
+  };
+  expect(runnerHelperLifetime("consult")).toBe(900_000);
+  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
+  expect(RunnerCommandSchema.safeParse({ ...helper, repositories: undefined }).success).toBe(true);
+  for (const refused of [
+    { ...helper, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
+    {
+      ...helper,
+      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
+    },
+    {
+      ...helper,
+      slack: {
+        requestId: "session",
+        teamId: "T0ACME",
+        channelId: "C0GENERAL",
+        threadTs: "1795053091.151000",
+        memberUserId: "member-ada",
+        installGeneration: 2,
+      },
+    },
+    { ...helper, summary: { repository: "acme/web" } },
+    { ...helper, prompt: "é".repeat(RUNNER_SLACK_REPLY_ACCEPTED_PROMPT_BYTES / 2 + 1) },
+    { ...helper, expiresAt: common.issuedAt + 900_001 },
+    { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },
+    { ...helper, repositories: ["acme/web", "acme/web"] },
+  ])
+    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });

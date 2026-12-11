@@ -592,7 +592,8 @@ export function commandTools(
   signal: AbortSignal | undefined,
 ): Pick<RunAgentOptions, "hostTools"> {
   const helper = command.type === "helper" && command.purpose === "slack_reply";
-  if ((command.type !== "run" && !helper) || !command.tools || !answer) return {};
+  if ((command.type !== "run" && command.type !== "task" && !helper) || !command.tools || !answer)
+    return {};
   return {
     hostTools: remoteTools(
       command.tools,
@@ -633,16 +634,25 @@ export function commandRepositories(
   const done = (repository: string) => ({
     text: `Added at ${run ? join(worktree, "repositories", repository) : `repositories/${repository}`} (commit ${copied.get(repository)}).`,
   });
+  const consult = command.type === "helper" && command.purpose === "consult";
   const preloaded =
-    command.type === "helper" && command.purpose === "slack_reply" ? command.repositories : [];
-  if ((command.type === "run" ? !command.addRepositories : !preloaded) || !answer || !published)
+    command.type === "helper" && (command.purpose === "slack_reply" || consult)
+      ? command.repositories
+      : [];
+  if (
+    (command.type === "run" ? !command.addRepositories : !preloaded) ||
+    (!answer && !consult) ||
+    !published
+  )
     return { preload() {} };
+  const preload = () => {
+    for (const added of published())
+      if (preloaded?.includes(added.repository) && !copied.has(added.repository)) copy(added);
+  };
+  if (consult || !answer) return { preload };
   const asked = new Set<string>();
   return {
-    preload() {
-      for (const added of published())
-        if (preloaded?.includes(added.repository) && !copied.has(added.repository)) copy(added);
-    },
+    preload,
     async addRepository(input) {
       const parsed = RunnerRepositoryNameSchema.safeParse(input);
       if (!parsed.success) return { text: "Pass repository as owner/name.", isError: true };
@@ -1979,7 +1989,7 @@ export async function executeRunnerCommand(
       ...options.launch,
       hostAccess: !(
         command.type === "helper" &&
-        ["slack_reply", "repository_summary", "probe_distill", "probe_write"].includes(
+        ["slack_reply", "repository_summary", "probe_distill", "probe_write", "consult"].includes(
           command.purpose,
         )
       ),
