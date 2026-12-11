@@ -179,6 +179,7 @@ import {
   getLinearSessionSteps,
   getTaskModeSteps,
   getCloseoutProgressSteps,
+  activeCloseoutChecksSteps,
   getWorkItemSteps,
   isWorkItemRepositoryQuestionSteps,
   recordLinearTurnSteps,
@@ -823,6 +824,7 @@ import {
   withDecisions,
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
+import { StatusLines, statusLineSteps, type StatusWait } from "./status-lines";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -1282,6 +1284,10 @@ export class Orchestrator {
   private executionPass: Promise<void> | null = null;
   private executionAgain = false;
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
+  private readonly statusLines = new StatusLines(
+    () => this.now(),
+    (itemId, wait, since) => this.postStatusLine(itemId, wait, since),
+  );
   private readonly intakeReads = new Map<
     string,
     { snapshot: EpicSnapshot; edges: DependencyEdge[] }
@@ -1750,6 +1756,7 @@ export class Orchestrator {
     ]);
     for (const held of this.heldFlushes) clearTimeout(held);
     this.heldFlushes.clear();
+    this.statusLines.close();
     await Promise.allSettled([
       ...this.linearEvents,
       ...(this.executionPass === null ? [] : [this.executionPass]),
@@ -2780,7 +2787,9 @@ export class Orchestrator {
         await this.mergeAttempt(job, context, (wait) => {
           waiting = wait;
         });
+        if (ownerId !== null) await this.noteMergeWait(ownerId, waiting);
       } catch (error) {
+        if (ownerId !== null) this.statusLines.end(ownerId, "merge");
         if (
           !this.shuttingDown &&
           (await context.isCurrent()) &&
@@ -7120,15 +7129,18 @@ export class Orchestrator {
       ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
       : null;
     const recordedProgress = publishing ?? recorded;
+    let gateOpen = true;
     const progress = {
       ...recordedProgress,
       step: async (...args: Parameters<typeof recorded.step>) => {
         await recordedProgress.step(...args);
         await live?.refreshCloseout?.();
+        await this.noteCloseoutWait(item.id, head, () => gateOpen);
       },
       finish: async (...args: Parameters<typeof recorded.finish>) => {
         await recordedProgress.finish(...args);
         await live?.refreshCloseout?.();
+        await this.noteCloseoutWait(item.id, head, () => gateOpen);
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
@@ -7255,6 +7267,8 @@ export class Orchestrator {
       return await gate.run(evaluated);
     } finally {
       stopKeepalive?.();
+      gateOpen = false;
+      this.statusLines.end(item.id, "closeout");
       recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
       await publishing?.settled();
@@ -8155,12 +8169,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         waitForDelivery: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
         now: () => this.now(),
         ...(this.options.ciRecheckWait ?? {}),
-        onWait: (message) =>
+        onWait: (message) => {
+          this.statusLines.note(item.id, { phase: "recheck", head, message });
           this.options.journal?.(
             `item ${item.linearIdentifier} re-check at ${short} waits for CI: ${message}`,
-          ),
+          );
+        },
       }),
-    );
+    ).finally(() => this.statusLines.end(item.id, "recheck"));
   }
 
   /**
@@ -13217,6 +13233,60 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         break;
     }
     return true;
+  }
+
+  private postStatusLine(itemId: string, wait: StatusWait, since: number): Promise<boolean> {
+    const now = this.now();
+    const post = (q: Q, item: WorkItemRecord, body: string, key: string) =>
+      this.postSteps(q, item, "response", body, key, {}, "ordered");
+    return this.queuePost(itemId, function* (q) {
+      const line = yield* statusLineSteps(q, itemId, wait, since, now);
+      const item = yield* getWorkItemSteps(q, itemId);
+      if (typeof line !== "object" || !item) return line;
+      return (yield* post(q, item, line.body, line.key)) === undefined ? "skip" : "posted";
+    })
+      .then(async (line) => {
+        if (line === "posted") await this.flush();
+        return line !== "end";
+      })
+      .catch((error: unknown) => {
+        journalCaught(error, "orchestrator.statusLine", itemId, undefined, this.options.journal);
+        return true;
+      });
+  }
+
+  private async noteCloseoutWait(itemId: string, head: string, open: () => boolean): Promise<void> {
+    try {
+      if (!open()) return;
+      const checks = await this.store.run((q) => activeCloseoutChecksSteps(q, itemId));
+      const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
+      if (open()) this.statusLines.note(itemId, { phase: "closeout", head, steps });
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.noteCloseoutWait",
+        itemId,
+        undefined,
+        this.options.journal,
+      );
+    }
+  }
+
+  private async noteMergeWait(itemId: string, wait: MergeWait | undefined): Promise<void> {
+    try {
+      const pull =
+        wait?.reason === "ci" && wait.head
+          ? await this.store.run((q) => getItemPullRequestSteps(q, itemId))
+          : null;
+      this.statusLines.note(
+        itemId,
+        pull && wait?.head
+          ? { phase: "merge", head: wait.head, pullNumber: pull.pullNumber, message: wait.message }
+          : null,
+      );
+    } catch (error) {
+      journalCaught(error, "orchestrator.noteMergeWait", itemId, undefined, this.options.journal);
+    }
   }
 
   private *postSteps(
