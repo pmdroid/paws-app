@@ -152,6 +152,7 @@ import {
   NOTHING_TO_PUBLISH_REASON,
   UNCHANGED_PULL_OPTIONS,
   closedPullQuestion,
+  completeWithoutPullSteps,
   nothingToPublishQuestion,
   saysNoChangeNeeded,
   unchangedPullQuestion,
@@ -16355,13 +16356,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       session: (current: WorkItemRecord) => this.activitySession(current),
       ask: askSteps,
     };
+    const closed = error instanceof ClosedPullAtHeadError;
     const asked =
       item.state === "running" || item.state === "verifying"
         ? await this.store.transaction(function* (q) {
             const current = yield* getWorkItemSteps(q, item.id);
-            const sessionId = current ? help.session(current) : null;
-            if (!current || current.state !== item.state || current.cancelRequested || !sessionId)
-              return false;
+            if (!current || current.state !== item.state || current.cancelRequested) return false;
+            if (!closed && !(yield* getItemPullRequestSteps(q, item.id)))
+              return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
+                ? "completed"
+                : false;
+            const sessionId = help.session(current);
+            if (!sessionId) return false;
             yield* askSteps(
               q,
               {
@@ -16379,7 +16385,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : await askMergeHelp(this.store, help);
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
-    return { kind: "asked" };
+    return asked === "completed" ? { kind: "obsolete" } : { kind: "asked" };
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {

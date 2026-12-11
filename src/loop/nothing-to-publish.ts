@@ -1,4 +1,4 @@
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
@@ -52,9 +52,14 @@ export function keepsPull(question: Pick<StoredQuestion, "answer">): boolean {
   return (question.answer ?? "").trim().toLowerCase() === KEEP_PULL_AND_MERGE.toLowerCase();
 }
 
-export function* completeWithoutPullSteps(q: Q, itemId: string, now: number): Steps<void> {
+export function* completeWithoutPullSteps(
+  q: Q,
+  itemId: string,
+  now: number,
+  from: WorkItemState = "awaiting_input",
+): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (!item || item.state !== "awaiting_input" || item.cancelRequested) return;
+  if (!item || item.state !== from || item.cancelRequested) return false;
   const pull = yield* getItemPullRequestSteps(q, itemId);
   yield* applyWorkItemEventSteps(q, itemId, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
@@ -70,7 +75,7 @@ export function* completeWithoutPullSteps(q: Q, itemId: string, now: number): St
       },
       now,
     });
-  if (item.sessionKey)
+  if (item.sessionKey && from === "awaiting_input")
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
@@ -87,4 +92,5 @@ export function* completeWithoutPullSteps(q: Q, itemId: string, now: number): St
       now,
     });
   yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
+  return true;
 }
