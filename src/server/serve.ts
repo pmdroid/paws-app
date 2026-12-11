@@ -140,6 +140,8 @@ import {
   handleTelemetrySettingsRequest,
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
+  MCP_SERVERS_SETTINGS_PATH,
+  handleMcpServersSettingsRequest,
   type TelemetrySettingsOptions,
   handleStorageCleanupRequest,
   handleStorageUsageRequest,
@@ -1114,6 +1116,30 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
+  }
+  if (
+    (path === MCP_SERVERS_SETTINGS_PATH || path.startsWith(`${MCP_SERVERS_SETTINGS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    return (
+      (await handleMcpServersSettingsRequest(request, {
+        home: secrets.agentSettings.home,
+        store,
+        csrfToken,
+        ...(principal === undefined ? {} : { role: principal.role }),
+        audit: (action, subject) =>
+          auditWorkspaceAccess(store, {
+            workspaceId: principal?.workspaceId ?? null,
+            userId: principal?.userId ?? null,
+            action,
+            subject,
+            now: Date.now(),
+          }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
   }
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {

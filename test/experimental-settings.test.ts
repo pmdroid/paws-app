@@ -53,6 +53,7 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
+    mcpServers: false,
     planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -63,6 +64,7 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
+    mcpServers: false,
     planningSessions: false,
   });
   expect(audits).toEqual([]);
@@ -71,6 +73,7 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: false,
+    mcpServers: false,
     planningSessions: false,
   });
   expect(audits).toEqual([
@@ -113,6 +116,7 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: true,
+    mcpServers: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);

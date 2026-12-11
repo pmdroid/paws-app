@@ -44,6 +44,8 @@ export {
   handleTelemetrySettingsRequest,
 } from "./telemetry";
 export type { TelemetrySettingsOptions } from "./telemetry";
+export { MCP_SERVERS_SETTINGS_PATH, handleMcpServersSettingsRequest } from "./mcp-servers";
+export type { McpServersSettingsOptions } from "./mcp-servers";
 export {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
