@@ -100,6 +100,15 @@ export const RunnerResultSchema = z.strictObject({
       conflicts: z.array(z.string().min(1).max(4096)).max(100).optional(),
     })
     .optional(),
+  missingObjects: z
+    .strictObject({
+      commit: z.string().regex(/^[a-f0-9]{40}$/),
+      objects: z
+        .array(z.string().regex(/^[a-f0-9]{40,64}$/))
+        .min(1)
+        .max(100),
+    })
+    .optional(),
 });
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
@@ -120,6 +129,7 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
   closeoutReport: true,
   handedOver: true,
   handoverFailure: true,
+  missingObjects: true,
 }).extend({
   role: z.literal("implementer"),
   text: z

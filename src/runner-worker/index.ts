@@ -196,6 +196,7 @@ import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { agentWaitTracker } from "./agent-wait";
 import { compactAcpEvent } from "./compact";
+import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
   CLAUDE_SESSION_TOO_LARGE,
   CODEX_SESSION_TOO_LARGE,
@@ -802,7 +803,8 @@ export type RunnerWorkerEvent =
 export interface RunnerWorkerResult {
   executionId: string;
   commandId: string;
-  run: Omit<RunAgentResult, "usage"> & Pick<RunnerResult, "usage"> & { agentLimits?: AgentLimit[] };
+  run: Omit<RunAgentResult, "usage"> &
+    Pick<RunnerResult, "usage" | "missingObjects"> & { agentLimits?: AgentLimit[] };
   candidateSha?: string;
   reviewText?: string;
   text?: string;
@@ -2604,6 +2606,15 @@ export async function executeRunnerCommand(
               run.repository.baseSha,
               ...(run.repository.mainSha ? [run.repository.mainSha] : []),
             ];
+            await fillMissingObjects({
+              worktree,
+              head: saved.sha,
+              bases,
+              remoteUrl: run.repository.remoteUrl,
+              token: githubRead?.tokens().at(-1),
+              env,
+              signal: options.signal,
+            });
             await invokeGit([
               "-C",
               worktree,
@@ -3025,6 +3036,16 @@ export async function executeRunnerCommand(
           if (options.preserveStalled) rmSync(candidatePath, { force: true });
           const fd = outputFile(options.outputDirectory, "candidate.bundle", options.resultsGid);
           closeSync(fd);
+          const excluded = bases.filter((base) => base !== sha);
+          await fillMissingObjects({
+            worktree,
+            head: sha,
+            bases: excluded,
+            remoteUrl: command.repository.remoteUrl,
+            token: githubRead?.tokens().at(-1),
+            env,
+            signal: options.signal,
+          });
           await invokeGit([
             "-C",
             worktree,
@@ -3032,7 +3053,7 @@ export async function executeRunnerCommand(
             "create",
             candidatePath,
             "HEAD",
-            ...bases.filter((base) => base !== sha).map((base) => `^${base}`),
+            ...excluded.map((base) => `^${base}`),
           ]);
           const candidate = openSync(candidatePath, constants.O_RDONLY | constants.O_NOFOLLOW);
           try {
@@ -3166,6 +3187,9 @@ export async function executeRunnerCommand(
         errorMessage: installFailure
           ? error.message
           : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
+        ...(error instanceof MissingObjectsError
+          ? { missingObjects: { commit: error.commit, objects: error.objects.slice(0, 100) } }
+          : {}),
         cancelled: false,
         timedOut: false,
         authRequired: false,
