@@ -939,9 +939,8 @@ import { classifyTask, helperProfile } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import {
-  PLAN_MOCKS_PROMPT,
-  PLAN_PROJECT_PROMPT,
   PLAN_PROMPT,
+  PROJECT_PLAN_PROMPT,
   parsePlanResult,
   parseProjectPlanResult,
   planOptions,
@@ -5317,7 +5316,7 @@ export class Orchestrator {
           ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
           : mode === "plan"
             ? projectPlan
-              ? `${PLAN_PROJECT_PROMPT}\n\n${PLAN_MOCKS_PROMPT}`
+              ? PROJECT_PLAN_PROMPT
               : PLAN_PROMPT
             : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
         "Use ask_team when a product decision is required.",

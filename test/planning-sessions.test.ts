@@ -219,10 +219,24 @@ for (const planning of [false, null])
 const MOCKS = "Mocks: when the idea has a user interface";
 const PLAN_END = '"blockedBy":[]}]}\n```\n\nUse ask_team when a product decision is required.';
 
-test("a project plan turn publishes a mock as an image thought and its prompt asks for mocks", async () => {
+test("a project plan turn gets the project prompt, publishes a mock and posts the approval question", async () => {
   const { db, planPrompts, trace } = await instance({ mode: "planning" }, true);
-  expect(planPrompts[0]).toContain(MOCKS);
-  expect(planPrompts[0]).toContain("1440x900");
+  const prompt = planPrompts[0]!;
+  expect(prompt.startsWith("Plan the requested idea as a new Linear project with issues.")).toBe(
+    true,
+  );
+  expect(prompt).toContain(MOCKS);
+  expect(prompt).toContain("1440x900");
+  for (const name of ["consult_agent", "publish_artifact", "ask_team", '{"project":{"name":'])
+    expect(prompt).toContain(name);
+  expect(prompt).toContain("No other agent was available to consult");
+  expect(prompt).toContain("How this was planned");
+  expect(prompt).not.toContain('"subIssues"');
+  expect(prompt.indexOf("consult_agent")).toBeLessThan(prompt.indexOf("publish_artifact"));
+  expect(await findOpenQuestion(db, "session")).toMatchObject({
+    kind: "plan-approval",
+    options: ["Create project with 1 issue", "Discard"],
+  });
   expect(trace(2).artifact?.ok).toBe(true);
   const bodies = (await listOutbox(db, "session")).map(
     (row) => (row.payload as { body?: string }).body,
@@ -234,6 +248,10 @@ test("a plain plan turn gets no publisher and today's prompt", async () => {
   const { db, planPrompts, trace, itemId } = await instance({ mode: "plan" }, true);
   expect(await db.run((q) => getTaskSteps(q, itemId))).toEqual({ mode: "plan", planScope: null });
   expect(planPrompts[0]).not.toContain(MOCKS);
+  expect(planPrompts[0]).not.toContain("consult_agent");
+  expect(
+    planPrompts[0]!.startsWith("Plan the requested work as sub-issues of this Linear issue."),
+  ).toBe(true);
   expect(planPrompts[0]).toContain(PLAN_END);
   expect(trace(2).artifact?.ok).toBe(false);
   const bodies = (await listOutbox(db, "session")).map(
