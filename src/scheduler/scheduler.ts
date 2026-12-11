@@ -22,6 +22,8 @@ import {
   hotFilesSteps,
   itemLinearIdentifierSteps,
   hasLiveIssueVm,
+  issueVmRunnersSteps,
+  modelsNotProbedReason,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
   listBlocksOfSteps,
@@ -95,6 +97,7 @@ const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 export const PLANNING_PLACES = 4;
 const PLANNING_OFFLINE = "Waiting for one of your runners to come online";
+const VM_STARTING = "Waiting for its issue VM to start.";
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 type Item = SchedulerItem;
 type Admission = {
@@ -1258,16 +1261,35 @@ async function admit(
         !vmWaits.has(item.id),
     );
     const runnerReminders = new Map<string, string>();
+    let vmOwners: { itemId: string; runnerId: string }[] | null = null;
     function* noRunnerLine(itemId: string): Steps<string | null> {
       const planning = planningWaits.get(itemId);
       if (planning) return planning;
       if ((yield* openRunner(itemId)) !== null) return null;
-      const verdicts = yield* verdictsFor(itemId);
+      let verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return "Waiting for placement scope to become available";
       if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
       const hold = verdicts.runnerHold;
       if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
       if (hold) return hold.text;
+      const ownVm = yield* latestItemIssueVmSteps(q, itemId);
+      if (ownVm && hasLiveIssueVm(ownVm) && !["failed", "deleting"].includes(ownVm.state)) {
+        const own = verdicts.runners.find((runner) => runner.id === ownVm.runnerId);
+        if (ownVm.state !== "awake" || !own) return VM_STARTING;
+        if (own.rejection === null)
+          return "Its issue VM is starting: waiting for its slot to free up.";
+        if (own.rejection === modelsNotProbedReason(verdicts.agent))
+          return "Its issue VM is starting: checking the agent's models.";
+        return `Its issue VM ${own.name} can't take it: ${own.rejection}`;
+      }
+      vmOwners ??= yield* issueVmRunnersSteps(q);
+      const foreign = new Set(
+        vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
+      );
+      verdicts = {
+        ...verdicts,
+        runners: verdicts.runners.filter((runner) => !foreign.has(runner.id)),
+      };
       if (!verdicts.runners.length)
         return `No runner can take ${verdicts.repository ?? "this item"}: no paired runners available to its owner`;
       const pin = verdicts.runners.find(

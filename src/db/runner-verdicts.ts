@@ -57,6 +57,10 @@ export function modelUnofferedReason(agent: string, model: string): string {
   return `${agent} doesn't offer ${model}`;
 }
 
+export function modelsNotProbedReason(agent: string): string {
+  return `${agent} models are not probed yet on this runner`;
+}
+
 export function runnerRejectionsLine(details: readonly string[], subject = "this item"): string {
   const lines = [...new Set(details)];
   return `No runner can take ${subject}: ${[
