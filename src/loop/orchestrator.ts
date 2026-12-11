@@ -533,6 +533,7 @@ import {
   ownerHasSignedInAgentAccountSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
+  releaseIssueVmSteps,
   workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
@@ -2094,6 +2095,26 @@ export class Orchestrator {
     } finally {
       if (this.activityRequests.get(id) === request?.signal) this.activityRequests.delete(id);
     }
+  }
+
+  private *ownerRunnerInsteadSteps(q: Q, itemId: string): Steps<boolean> {
+    const preview = this.options.intakePlacement?.previewSteps;
+    const item = yield* getWorkItemSteps(q, itemId);
+    if (!preview || !item?.brief?.issueVmIntake || !item.sessionKey || item.state !== "queued")
+      return false;
+    const vm = yield* latestItemIssueVmSteps(q, itemId);
+    const live = hasLiveIssueVm(vm);
+    if (live && (vm!.state !== "creating" || vm!.runnerId !== null)) return false;
+    const candidates = yield* preview(q, {
+      sessionId: item.sessionKey,
+      purpose: "helper",
+      role: "implementer",
+      profile: helperProfile(resolveAgentProfiles(loadSettings(this.options.pawsRoot)).implementer),
+    });
+    if (!candidates.length) return false;
+    if (live && !(yield* releaseIssueVmSteps(q, { id: vm!.id, now: this.now() }))) return false;
+    if (live) afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${itemId}`));
+    return true;
   }
 
   private async needsIssueVmForIntake(sessionId: string) {
@@ -4449,6 +4470,8 @@ export class Orchestrator {
     )
       await this.readRepositoryAdmission(item);
     const now = this.now();
+    if (ownFirst && item.brief?.issueVmIntake)
+      await this.store.transaction((q) => this.ownerRunnerInsteadSteps(q, item.id));
     if (ownFirst && (await this.ownRunnerFree(item, config, now))) return null;
     const prepared = await this.store.transaction(
       function* (this: Orchestrator, q: Q) {
@@ -4817,14 +4840,19 @@ export class Orchestrator {
       const vm = item.brief?.issueVmIntake
         ? await this.store.run((q) => latestItemIssueVmSteps(q, item.id))
         : null;
-      if (item.brief?.issueVmIntake && (vm?.state !== "awake" || vm.operation || !vm.runnerId))
+      const vmReady = vm?.state === "awake" && !vm.operation && vm.runnerId;
+      if (
+        item.brief?.issueVmIntake &&
+        !vmReady &&
+        !(await this.store.transaction((q) => this.ownerRunnerInsteadSteps(q, item.id)))
+      )
         throw new RunnerUnavailableError("Waiting for its issue VM to be created");
       return remoteExecution.agentForSession(
         sessionId,
         purpose,
         this.helperLaneWait(item.id),
         item.id,
-        vm?.runnerId ?? undefined,
+        vmReady || undefined,
       )(input);
     };
   }
@@ -11586,7 +11614,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               opts?: { create?: boolean },
             ) {
               const item = yield* getWorkItemSteps(q, itemId);
-              if (!item) return null;
+              if (!item || (yield* this.ownerRunnerInsteadSteps(q, itemId))) return null;
               const now = this.now();
               if (
                 (this.repositoryAdmission(q, item) === undefined ||
@@ -11782,7 +11810,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     modelVerdicts: Map<string, ItemRunnerVerdicts>,
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
-    if (!item || !config || item.brief?.issueVmIntake) return null;
+    if (!item || !config) return null;
+    if (item.brief?.issueVmIntake && !(yield* this.ownerRunnerInsteadSteps(q, itemId))) return null;
     const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
     if (!profile) return null;
     const verdicts = yield* itemRunners(

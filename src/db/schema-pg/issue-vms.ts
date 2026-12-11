@@ -60,11 +60,12 @@ export const issueVm = pgTable(
       Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }
     >(),
     providerVmId: text("provider_vm_id"),
+    releasedAt: bigint("released_at", { mode: "number" }),
   },
   (table) => [
     uniqueIndex("issue_vm_item_live")
       .on(table.itemId)
-      .where(sql`state NOT IN ('deleted','failed')`),
+      .where(sql`state NOT IN ('deleted','failed') AND released_at IS NULL`),
     index("issue_vm_workspace_member").on(table.workspaceId, table.memberUserId),
     check("issue_vm_provider", sql`provider IN ('exe-dev','boat','instabox','host')`),
     check(
