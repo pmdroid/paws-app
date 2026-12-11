@@ -1,6 +1,8 @@
 import type { RepositoryBinding } from "../core";
 import {
+  applyWorkItemEventSteps,
   getLinkedPullSteps,
+  getWorkItemSteps,
   saveLinkedPullSteps,
   type Db,
   type LinkedPullCandidate,
@@ -21,7 +23,6 @@ export type LinkedPullInput = {
   enabled: () => Promise<boolean>;
   tracker: Pick<TrackerAdapter, "listIssuePullRequests"> | null;
   github: GitHubAccess | null;
-  begin: (item: WorkItemRecord) => Promise<WorkItemRecord | null>;
   post: (body: string) => Promise<unknown>;
   now: number;
 };
@@ -34,8 +35,8 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
     );
   const saved = await store.run((q) => getLinkedPullSteps(q, item.id));
   if (saved?.candidates) {
-    if (saved.answer === null) return false;
-    await save(chosenPull(saved.answer, saved.candidates));
+    if (saved.waiting) return false;
+    await save(saved.answer === null ? undefined : chosenPull(saved.answer, saved.candidates));
     return true;
   }
   if (saved) return true;
@@ -51,28 +52,32 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
     await save(eligible[0]);
     return true;
   }
-  const running = await input.begin(item);
-  if (!running) return false;
-  const sessionId = running.sessionKey;
-  if (!sessionId) {
-    await save();
-    return true;
-  }
-  await store.transaction(function* (q) {
+  return store.transaction(function* (q) {
+    const current = yield* getWorkItemSteps(q, item.id);
+    if (!current || current.version !== item.version || current.cancelRequested) return false;
+    if (!current.sessionKey) {
+      yield* saveLinkedPullSteps(q, item.id, {});
+      return true;
+    }
+    if (current.state !== "queued" && current.state !== "running") return false;
+    const running =
+      current.state === "queued"
+        ? yield* applyWorkItemEventSteps(q, item.id, "dispatched")
+        : current;
     const { question } = yield* askSteps(
       q,
-      { itemId: item.id, runId: null, sessionId, version: running.version },
+      { itemId: item.id, runId: null, sessionId: current.sessionKey, version: running.version },
       "clarification",
       "Several open pull requests are linked to this issue. Which one should Paws continue?",
       {
         reason: "linked_pull_request",
-        options: [...eligible.map((pull) => `#${pull.number} ${pull.title}`), NEW_BRANCH_OPTION],
+        options: [...eligible.map(option), NEW_BRANCH_OPTION],
         now: input.now,
       },
     );
     yield* saveLinkedPullSteps(q, item.id, { question: { id: question.id, candidates: eligible } });
+    return false;
   });
-  return false;
 }
 
 async function linkedPulls(input: LinkedPullInput, github: GitHubAccess) {
@@ -80,7 +85,23 @@ async function linkedPulls(input: LinkedPullInput, github: GitHubAccess) {
   const own = `${repository.owner}/${repository.repo}`.toLowerCase();
   const eligible: LinkedPullCandidate[] = [];
   const reasons: string[] = [];
-  let pushable: boolean | undefined;
+  const access = () => ({
+    ...github,
+    ...repository,
+    signal: AbortSignal.any([
+      ...(github.signal ? [github.signal] : []),
+      AbortSignal.timeout(10_000),
+    ]),
+  });
+  const read = async <T>(call: () => Promise<T>) => {
+    try {
+      return { value: await call() };
+    } catch (error) {
+      if (github.signal?.aborted) throw error;
+      return null;
+    }
+  };
+  let pushable: { value: boolean } | null | undefined;
   for (const link of await input.tracker!.listIssuePullRequests!(item.linearIssueId, {
     signal: github.signal,
   })) {
@@ -89,18 +110,33 @@ async function linkedPulls(input: LinkedPullInput, github: GitHubAccess) {
       reasons.push(`${link.repository}#${number} is in another repository`);
       continue;
     }
-    const pull = await readLinkedPull({ ...github, ...repository, number });
+    const result = await read(() => readLinkedPull({ ...access(), number }));
+    const pull = result?.value;
     if (pull?.headBranch === item.branchName && !pull.fork) continue;
-    if (pull === null) reasons.push(`#${number} could not be found`);
+    if (!result) reasons.push(`#${number} could not be read from GitHub`);
+    else if (!pull) reasons.push(`#${number} could not be found`);
     else if (!pull.open) reasons.push(`#${number} is closed`);
     else if (pull.fork) reasons.push(`#${number} is from a fork`);
-    else if (!(pushable ??= await canPushToRepository({ ...github, ...repository })))
+    else if (!(pushable ??= await read(() => canPushToRepository(access())))?.value)
       reasons.push(`Paws's GitHub App can't push to #${number}`);
-    else eligible.push({ ...pull, number });
+    else
+      eligible.push({
+        number,
+        title: pull.title,
+        headBranch: pull.headBranch,
+        headSha: pull.headSha,
+      });
   }
   return { eligible, reasons };
 }
 
+function option(pull: LinkedPullCandidate) {
+  return `#${pull.number} ${pull.title}`;
+}
+
 function chosenPull(answer: string, candidates: readonly LinkedPullCandidate[]) {
-  return candidates.find((pull) => /^\s*#?(\d+)\b/.exec(answer)?.[1] === String(pull.number));
+  const exact = candidates.find((pull) => answer.trim() === option(pull));
+  if (exact) return exact;
+  const named = candidates.filter((pull) => new RegExp(`#${pull.number}\\b`).test(answer));
+  return named.length === 1 ? named[0] : undefined;
 }

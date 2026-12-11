@@ -2,7 +2,7 @@ import { memberGitHubCommit, type MemberGitHubIdentity } from "../core";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, GitHubTokenError, type GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
 
 type HeadRead = {
   client: GitHubClient;
@@ -68,17 +68,8 @@ export async function readLinkedPull(input: HeadRead & { number: number }) {
 
 export async function canPushToRepository(input: HeadRead): Promise<boolean> {
   input.signal?.throwIfAborted();
-  try {
-    await acquireOperationToken(input, "push");
-    return true;
-  } catch (error) {
-    if (
-      (error instanceof GitHubTokenError || error instanceof GitHubHttpError) &&
-      [403, 404, 422].includes(error.status ?? 0)
-    )
-      return false;
-    throw error;
-  }
+  await acquireOperationToken(input, "push");
+  return true;
 }
 
 export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }): Promise<boolean> {

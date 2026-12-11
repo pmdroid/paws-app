@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { applyWorkItemEventSteps, getLinkedPullSteps, getWorkItemSteps } from "../db";
+import { getLinkedPullSteps, getWorkItemSteps } from "../db";
 import { GitHubTokenError, type GitHubClient } from "../github";
 import { createFakeTracker } from "../linear";
 import { findOpenQuestion } from "../questions";
@@ -14,7 +14,14 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-type Pull = { state?: string; title?: string; ref?: string; sha?: string; fork?: boolean };
+type Pull = {
+  state?: string;
+  title?: string;
+  ref?: string;
+  sha?: string;
+  fork?: boolean;
+  status?: number;
+};
 
 async function fixture(
   enabled: boolean,
@@ -41,10 +48,10 @@ async function fixture(
     async request({ path }) {
       const pull = pulls[Number(/\/pulls\/(\d+)$/.exec(path)?.[1])];
       if (!pull) return { status: 404, body: null };
-      const { ref = "feature", sha = "abc123", fork, ...rest } = pull;
+      const { ref = "feature", sha = "abc123", fork, status = 200, ...rest } = pull;
       const full_name = fork ? "someone/paws" : "acme/paws";
       return {
-        status: 200,
+        status,
         body: { state: "open", title: "Fix", ...rest, head: { ref, sha, repo: { full_name } } },
       };
     },
@@ -68,7 +75,6 @@ async function fixture(
           },
         },
       },
-      begin: (item) => db.transaction((q) => applyWorkItemEventSteps(q, item.id, "dispatched")),
       post: async (body) => void posts.push(body),
       now: 10,
     });
@@ -84,12 +90,13 @@ test("one open pull request in the item's repository is recorded with its branch
 });
 
 test("a linked pull request from a fork, closed, elsewhere or unpushable is ignored with a reason", async () => {
-  const links = ["acme/paws#12", "acme/paws#13", "acme/docs#4"];
-  const f = await fixture(true, links, { 12: { fork: true }, 13: { state: "closed" } });
+  const links = ["acme/paws#12", "acme/paws#13", "acme/docs#4", "acme/paws#14"];
+  const pulls = { 12: { fork: true }, 13: { state: "closed" }, 14: { status: 502 } };
+  const f = await fixture(true, links, pulls);
   expect(await f.run()).toBe(true);
   expect((await f.linked())?.number).toBeNull();
   expect(f.posts).toEqual([
-    "#12 is from a fork; #13 is closed; acme/docs#4 is in another repository, so Paws starts a new branch.",
+    "#12 is from a fork; #13 is closed; acme/docs#4 is in another repository; #14 could not be read from GitHub, so Paws starts a new branch.",
   ]);
   const denied = await fixture(true, ["acme/paws#12"], { 12: {} }, false);
   expect(await denied.run()).toBe(true);
@@ -108,15 +115,35 @@ test("two eligible pull requests ask which to continue, and the answer is record
   const question = await findOpenQuestion(f.db, "session");
   expect(question?.options).toEqual(["#12 First", "#15 Second", NEW_BRANCH_OPTION]);
   expect((await f.db.run((q) => getWorkItemSteps(q, "item")))?.state).toBe("awaiting_input");
-  expect((await f.linked())?.number).toBeNull();
-  await seed(f.db, (q) =>
-    q.orm
-      .update(q.t.question)
-      .set({ status: "answered", answer: "#15 Second" })
-      .where(eq(q.t.question.id, question!.id)),
-  );
+  expect((await f.linked())?.candidates).toEqual([
+    { number: 12, title: "First", headBranch: "one", headSha: "a1" },
+    { number: 15, title: "Second", headBranch: "two", headSha: "b2" },
+  ]);
+  expect(await f.run()).toBe(false);
+  const answer = (value: string) =>
+    seed(f.db, (q) =>
+      q.orm
+        .update(q.t.question)
+        .set({ status: "answered", answer: value })
+        .where(eq(q.t.question.id, question!.id)),
+    );
+  await answer("3 commits ago, so use #15");
   expect(await f.run()).toBe(true);
   expect(await f.linked()).toMatchObject({ number: 15, headBranch: "two", headSha: "b2" });
+});
+
+test("a linked pull request question that is gone starts a new branch", async () => {
+  const f = await fixture(true, ["acme/paws#12", "acme/paws#15"], { 12: {}, 15: {} });
+  expect(await f.run()).toBe(false);
+  const question = await findOpenQuestion(f.db, "session");
+  await seed(f.db, (q) =>
+    q.orm
+      .update(q.t.workItemLinkedPull)
+      .set({ questionId: null })
+      .where(eq(q.t.workItemLinkedPull.questionId, question!.id)),
+  );
+  expect(await f.run()).toBe(true);
+  expect(await f.linked()).toMatchObject({ number: null, candidates: null });
 });
 
 test("with the switch off no attachment is read and nothing is recorded", async () => {

@@ -22,6 +22,7 @@ export function* getLinkedPullSteps(q: Q, itemId: string) {
   return {
     ...pull,
     candidates: candidates as readonly LinkedPullCandidate[] | null,
+    waiting: status === "queued" || status === "open",
     answer: status === "answered" ? answer : null,
   };
 }
