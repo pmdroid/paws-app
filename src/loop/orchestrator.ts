@@ -5161,7 +5161,7 @@ export class Orchestrator {
         ...this.gitHubCredentials(github),
         signal: AbortSignal.any([this.authRecoveryController.signal, AbortSignal.timeout(10_000)]),
       },
-      begin: (current) => this.beginQueuedItem(current),
+      begin: (next) => this.beginQueuedItem(next),
       post: (body) => this.post(item, "thought", body, `${item.id}:linked-pull`),
       now: this.now(),
     });
