@@ -1927,6 +1927,9 @@ export function createRemoteAgentRunner(options: {
                         sessionGeneration: taskScope.sessionGeneration,
                         taskModeGeneration: taskScope.taskModeGeneration,
                         purpose: taskScope.purpose,
+                        ...(taskScope.purpose === "plan" && taskScope.publishArtifacts
+                          ? { publishArtifacts: true as const }
+                          : {}),
                         ...(taskScope.repository
                           ? {
                               repository: {

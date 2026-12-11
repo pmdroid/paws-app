@@ -924,7 +924,13 @@ import { createTaskPlanner } from "./task-planner";
 import { classifyTask, helperProfile } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { PLAN_PROMPT, parsePlanResult, planOptions, planProposalBody } from "./plan-proposal";
+import {
+  PLAN_MOCKS_PROMPT,
+  PLAN_PROMPT,
+  parsePlanResult,
+  planOptions,
+  planProposalBody,
+} from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
 import { applyPullRequestDraft } from "./pull-request-text";
@@ -5182,6 +5188,7 @@ export class Orchestrator {
     freshRun: boolean,
   ): Promise<void> {
     const { mode } = task;
+    const projectPlan = mode === "plan" && task.planScope === "project";
     const run = await this.ensureRun(item, freshRun);
     if (!(await this.checkProfileLabels(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
@@ -5250,7 +5257,9 @@ export class Orchestrator {
         mode === "answer"
           ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
           : mode === "plan"
-            ? PLAN_PROMPT
+            ? projectPlan
+              ? `${PLAN_PROMPT}\n\n${PLAN_MOCKS_PROMPT}`
+              : PLAN_PROMPT
             : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
         "Use ask_team when a product decision is required.",
         "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
@@ -5285,7 +5294,8 @@ export class Orchestrator {
           home: this.options.home,
           prompt: text,
           readOnly: isReadOnlyTaskMode(mode),
-          publishArtifact: mode === "artifact" ? await this.artifactPublisher(item) : undefined,
+          publishArtifact:
+            mode === "artifact" || projectPlan ? await this.artifactPublisher(item) : undefined,
           checkpoint: false,
           signal: controller.signal,
           askTeam: this.askHook(item, run.id),

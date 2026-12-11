@@ -12,6 +12,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   saveTaskMode,
+  saveTaskModeSteps,
   type Q,
 } from "../../src/db";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
@@ -516,6 +517,83 @@ export async function probeRunnerTaskAuthority(
         );
         now = Date.now();
       }
+    }
+    for (const planScope of [null, "project"] as const) {
+      const sessionId = `task-session-${++taskCount}`;
+      const item = await insertQueuedItem(db, {
+        id: `task-item-${taskCount}`,
+        now,
+        sessionKey: sessionId,
+      });
+      const { run } = await beginImplementRun(db, item.id, now);
+      await recordLinearInstallation(db, {
+        organizationId: "task-org",
+        oauthClientId: "fixture",
+        appUserId: "app",
+        sessionId,
+        teamId: "team",
+        observedAtMs: now,
+      });
+      await bindLinearSessionTask(db, sessionId, item.delegationId, { actorId: "task-owner" });
+      await db.transaction((q) => saveTaskModeSteps(q, item.id, "plan", 0, false, planScope));
+      const scope = await coordinator.work.scopeTask(run.id, workspace.id);
+      assert.equal(scope.publishArtifacts, planScope === "project");
+      const command: Extract<RunnerCommand, { type: "task" }> = {
+        id: workspaceId(),
+        type: "task",
+        runnerId,
+        workspaceId: workspace.id,
+        issuedAt: now,
+        expiresAt: now + 300_000,
+        runId: run.id,
+        itemId: item.id,
+        generation: 1,
+        sessionId,
+        sessionGeneration: scope.sessionGeneration,
+        taskModeGeneration: scope.taskModeGeneration,
+        purpose: "plan",
+        ...(planScope ? { publishArtifacts: true as const } : {}),
+        profile: { agent: "codex", model: "scripted" },
+        prompt: "Plan in Linear",
+      };
+      if (!planScope)
+        await assert.rejects(coordinator.work.assign({ ...command, publishArtifacts: true }));
+      await coordinator.work.assign(command);
+      assert((await daemon.pollCommands()).commands.some((value) => value.id === command.id));
+      const grant = await daemon.issueRunGrant(run.id, { commandId: command.id, generation: 1 });
+      const bytes = Buffer.from("mock");
+      const artifact = {
+        id: randomUUID(),
+        path: "mocks/screen.png",
+        displayName: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: bytes.length,
+        sha256: hash(bytes),
+        attachToIssue: false,
+      };
+      const event = {
+        runId: run.id,
+        generation: 1,
+        sequence: 1,
+        event: { type: "artifact" as const, artifact },
+      };
+      if (planScope) {
+        await daemon.uploadArtifact(
+          run.id,
+          { generation: 1, artifact, index: 0, data: bytes.toString("base64") },
+          grant.token,
+        );
+        await daemon.sendEvent(event, grant.token);
+        assert.deepEqual(
+          Buffer.from(
+            await (await coordinator.artifacts.snapshot(run.id, 1, artifact)).bytes.arrayBuffer(),
+          ),
+          bytes,
+        );
+      } else await assert.rejects(daemon.sendEvent(event, grant.token), status(403));
+      await coordinator.work.finish(run.id, 1);
+      await daemon.acknowledgeCommand(command.id);
+      now = Date.now();
     }
     assert(mints.every((value) => value === "read"));
     assert.equal(mints.length, 4);

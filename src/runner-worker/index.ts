@@ -2166,7 +2166,9 @@ export async function executeRunnerCommand(
           throw error;
         }
       },
-      publishArtifact: (task ? command.purpose === "artifact" : repository)
+      publishArtifact: (
+        task ? command.purpose === "artifact" || command.publishArtifacts === true : repository
+      )
         ? {
             async publish(snapshot, context) {
               if (!options.answer) throw new Error("Runner artifact publication is unavailable");

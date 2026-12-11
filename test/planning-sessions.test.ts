@@ -1,10 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { systemClock } from "../src/core";
 import { useSettingsStore, writePlanningSettings } from "../src/config";
-import { JobLoop, OutboxDispatcher, getTaskSteps, getWorkItem, type Db } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getTaskSteps,
+  getWorkItem,
+  listOutbox,
+  type Db,
+} from "../src/db";
+import {
+  createFakeTracker,
+  createLinearFileTransfer,
+  type AcceptedLinearEvent,
+} from "../src/linear";
 import { attachOrchestrator, classifyTask, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { handlePlanningSettingsRequest, type PlanningSettingsOptions } from "../src/settings";
@@ -24,10 +35,29 @@ const plan = [
   '"acceptance":["Closeout test passes"],"leaveAlone":"Nothing.","sizeBudget":100,"blockedBy":[]}]}\n```',
 ].join("");
 
-function fakeTurn(home: string, name: string, text: string) {
+const ASSET = "https://uploads.linear.app/workspace/mock.png";
+
+const files = createLinearFileTransfer({
+  client: {
+    async query() {
+      return {
+        fileUpload: {
+          success: true,
+          uploadFile: { uploadUrl: "https://storage.example/upload", assetUrl: ASSET, headers: [] },
+        },
+      };
+    },
+  },
+  auth: { ensureFresh: async () => "host-only-token" },
+  fetch: async (_url, request) =>
+    new Response(null, { status: request?.method === "PUT" ? 200 : 404 }),
+});
+
+function fakeTurn(home: string, name: string, text: string, before: unknown[] = []) {
   const script = join(home, `${name}.script.json`);
   const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
-  writeFileSync(script, JSON.stringify({ steps: [{ type: "update", update }, { type: "end" }] }));
+  const steps = [...before, { type: "update", update }, { type: "end" }];
+  writeFileSync(script, JSON.stringify({ steps }));
   const agent = resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts");
   return {
     command: process.execPath,
@@ -64,16 +94,23 @@ async function instance(answer: unknown, planning: boolean | null) {
   ]);
   const purposes: string[] = [];
   const prompts: string[] = [];
+  const planPrompts: string[] = [];
   const launch: AgentLaunch = (input) => {
     purposes.push(input.purpose);
     if (input.purpose === "classify") prompts.push(input.prompt);
+    if (input.purpose === "plan") {
+      planPrompts.push(input.prompt);
+      writeFileSync(join(input.worktree, "mock.png"), "PNG bytes");
+    }
     const text =
       input.purpose === "classify"
         ? JSON.stringify(answer)
         : input.purpose === "plan"
           ? plan
           : "Done.";
-    return fakeTurn(home, `${purposes.length}`, text);
+    const publish =
+      input.purpose === "plan" ? [{ type: "publish_artifact", path: "mock.png" }] : [];
+    return fakeTurn(home, `${purposes.length}`, text, publish);
   };
   const jobs = new JobLoop(db, systemClock);
   const orchestrator = attachOrchestrator({
@@ -88,6 +125,7 @@ async function instance(answer: unknown, planning: boolean | null) {
     linearTaskModes: true,
     repositories: [{ owner: "acme", repo: "app", remoteUrl: source }],
     repositoryAccess: async () => true,
+    files,
     launch,
   });
   const created: AcceptedLinearEvent = {
@@ -107,7 +145,22 @@ async function instance(answer: unknown, planning: boolean | null) {
   await orchestrator.onLinearEvent(created);
   await jobs.tick();
   const itemId = await onlyItem(db);
-  return { db, tracker, purposes, prompts, jobs, orchestrator, created, itemId };
+  const trace = (name: number) =>
+    JSON.parse(readFileSync(join(home, `${name}.trace.json`), "utf8")) as {
+      artifact?: { ok: boolean };
+    };
+  return {
+    db,
+    tracker,
+    purposes,
+    prompts,
+    planPrompts,
+    trace,
+    jobs,
+    orchestrator,
+    created,
+    itemId,
+  };
 }
 
 async function onlyItem(db: Db): Promise<string> {
@@ -154,6 +207,32 @@ for (const planning of [false, null])
     expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
     expect((await findOpenQuestion(db, "session"))?.body).toContain("Which idea should I plan?");
   });
+
+const MOCKS = "Mocks: when the idea has a user interface";
+const PLAN_END = '"blockedBy":[]}]}\n```\n\nUse ask_team when a product decision is required.';
+
+test("a project plan turn publishes a mock as an image thought and its prompt asks for mocks", async () => {
+  const { db, planPrompts, trace } = await instance({ mode: "planning" }, true);
+  expect(planPrompts[0]).toContain(MOCKS);
+  expect(planPrompts[0]).toContain("1440x900");
+  expect(trace(2).artifact?.ok).toBe(true);
+  const bodies = (await listOutbox(db, "session")).map(
+    (row) => (row.payload as { body?: string }).body,
+  );
+  expect(bodies).toContain(`![mock.png](<${ASSET}>)`);
+});
+
+test("a plain plan turn gets no publisher and today's prompt", async () => {
+  const { db, planPrompts, trace, itemId } = await instance({ mode: "plan" }, true);
+  expect(await db.run((q) => getTaskSteps(q, itemId))).toEqual({ mode: "plan", planScope: null });
+  expect(planPrompts[0]).not.toContain(MOCKS);
+  expect(planPrompts[0]).toContain(PLAN_END);
+  expect(trace(2).artifact?.ok).toBe(false);
+  const bodies = (await listOutbox(db, "session")).map(
+    (row) => (row.payload as { body?: string }).body,
+  );
+  expect(bodies.some((body) => String(body).includes(ASSET))).toBe(false);
+});
 
 test("with planning on, an answer keeps today's mode without a plan scope", async () => {
   const { db, itemId } = await instance({ mode: "answer" }, true);
