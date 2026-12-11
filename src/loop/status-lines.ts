@@ -67,7 +67,7 @@ export class StatusLines {
 
   note(itemId: string, wait: StatusWait | null): void {
     const current = this.waits.get(itemId);
-    if (wait && current?.wait.phase === wait.phase && current.wait.head === wait.head) {
+    if (wait && current?.wait.head === wait.head) {
       current.wait = wait;
       return;
     }
@@ -76,9 +76,12 @@ export class StatusLines {
     const timer = setInterval(() => {
       const entry = this.waits.get(itemId);
       if (entry?.timer !== timer) return;
+      const stop = () => {
+        if (this.waits.get(itemId)?.timer === timer) this.end(itemId);
+      };
       void this.post(itemId, entry.wait, entry.since).then((more) => {
-        if (!more && this.waits.get(itemId)?.timer === timer) this.end(itemId);
-      });
+        if (!more) stop();
+      }, stop);
     }, WAIT_KEEPALIVE_MS);
     timer.unref?.();
     this.waits.set(itemId, { wait, since: this.now(), timer });

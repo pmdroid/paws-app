@@ -2752,6 +2752,7 @@ export class Orchestrator {
         });
         if (ownerId !== null) await this.noteMergeWait(ownerId, waiting);
       } catch (error) {
+        if (ownerId !== null) this.statusLines.end(ownerId, "merge");
         if (
           !this.shuttingDown &&
           (await context.isCurrent()) &&
@@ -7038,17 +7039,18 @@ export class Orchestrator {
       ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
       : null;
     const recordedProgress = publishing ?? recorded;
+    let gateOpen = true;
     const progress = {
       ...recordedProgress,
       step: async (...args: Parameters<typeof recorded.step>) => {
         await recordedProgress.step(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head);
+        await this.noteCloseoutWait(item.id, head, () => gateOpen);
       },
       finish: async (...args: Parameters<typeof recorded.finish>) => {
         await recordedProgress.finish(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head);
+        await this.noteCloseoutWait(item.id, head, () => gateOpen);
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
@@ -7175,6 +7177,7 @@ export class Orchestrator {
       return await gate.run(evaluated);
     } finally {
       stopKeepalive?.();
+      gateOpen = false;
       this.statusLines.end(item.id, "closeout");
       recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
@@ -13161,11 +13164,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
   }
 
-  private async noteCloseoutWait(itemId: string, head: string): Promise<void> {
+  private async noteCloseoutWait(itemId: string, head: string, open: () => boolean): Promise<void> {
     try {
+      if (!open()) return;
       const checks = await this.store.run((q) => activeCloseoutChecksSteps(q, itemId));
       const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
-      this.statusLines.note(itemId, { phase: "closeout", head, steps });
+      if (open()) this.statusLines.note(itemId, { phase: "closeout", head, steps });
     } catch (error) {
       journalCaught(
         error,

@@ -175,3 +175,16 @@ test("nothing posts before the PR response, with an open question or once cancel
   expect(await elapse()).toBe(false);
   expect(await status()).toEqual([]);
 });
+
+test("switching phase on the same head keeps the wait's start and its timer", async () => {
+  await respond();
+  lines.note(ITEM, recheck());
+  now += 10 * 60_000;
+  lines.note(ITEM, { phase: "closeout", head: HEAD, steps: ["test"] });
+  lines.end(ITEM, "recheck");
+  expect(ticks).toHaveLength(1);
+  expect(await elapse()).toBe(true);
+  expect((await status()).map((row) => row.body)).toEqual([
+    "Closeout is checking de8345e for 35 min: test still running.",
+  ]);
+});
