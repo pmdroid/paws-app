@@ -4,10 +4,17 @@ import type { TrackerRequestOptions } from "./adapter";
 import type { LinearIssueClosed } from "./administration";
 import type { IssuePullRequest } from "./issue-pulls";
 import type { LinearIssueContext } from "./issue-context";
-import type { FiledSubIssue } from "../core";
+import type { FiledSubIssue, PlanProjectFiled } from "../core";
 import { projectOverviewText } from "./project-scope";
 import type { LinearProject, ProjectOverview, ProjectOverviewRead } from "./project-scope";
 import { subIssueId, validateSubIssueRequest, type SubIssueRequest } from "./sub-issues";
+import {
+  planProjectContent,
+  planProjectId,
+  planProjectIssueId,
+  validatePlanProjectRequest,
+  type PlanProjectRequest,
+} from "./plan-project";
 import {
   findingIssueId,
   findingIssueState,
@@ -44,6 +51,7 @@ import type {
 
 export type FakeTracker = LinearSessionAdapter &
   LinearRepositoryAdapter &
+  ReturnType<typeof fakePlanProjects> &
   FakeAgentIssues & {
     attachments: IssueAttachment[];
     issueClosures: Map<string, LinearIssueClosed>;
@@ -128,6 +136,70 @@ export type FakeTracker = LinearSessionAdapter &
     issueSessions: SessionOnIssue[];
     commentSessions: SessionOnComment[];
   };
+
+function fakePlanProjects(
+  byId: Map<string, EpicSnapshot>,
+  repositoryLabels: { issueId: string; repository: string }[],
+) {
+  const fake = {
+    planProjectRequests: [] as Omit<PlanProjectRequest, "saved">[],
+    planProjects: [] as { id: string; key: string; name: string; content: string; url: string }[],
+    planProjectIssues: [] as (FiledSubIssue & { projectId: string; title: string })[],
+    planProjectRelations: [] as { issueId: string; relatedIssueId: string }[],
+    completedPlaceholders: [] as { issueId: string; projectId: string }[],
+    planProjectFailures: new Map<number, Error>(),
+    async createPlanProject(
+      request: PlanProjectRequest,
+      options?: TrackerRequestOptions,
+    ): Promise<PlanProjectFiled> {
+      options?.signal?.throwIfAborted();
+      const drafts = validatePlanProjectRequest(request);
+      const { saved, ...recorded } = request;
+      fake.planProjectRequests.push(structuredClone(recorded));
+      const placeholder = byId.get(request.placeholderIssueId);
+      if (!placeholder) throw new Error("Linear returned no placeholder issue");
+      const id = request.filed?.id ?? planProjectId(request.key);
+      let project = fake.planProjects.find((entry) => entry.id === id);
+      if (!project) {
+        const url = `https://linear.app/fake/project/${id}`;
+        project = { id, key: request.key, name: request.project.name, url, content: "" };
+        project.content = planProjectContent(request.project);
+        fake.planProjects.push(project);
+      }
+      const filed: PlanProjectFiled = { id, url: project.url, issues: [] };
+      await saved?.(structuredClone(filed));
+      for (const [index, draft] of drafts.entries()) {
+        const issueId = planProjectIssueId(request.key, index);
+        let issue = fake.planProjectIssues.find((entry) => entry.id === issueId);
+        if (!issue) {
+          const failure = fake.planProjectFailures.get(index);
+          fake.planProjectFailures.delete(index);
+          if (failure) throw failure;
+          const identifier = `${placeholder.identifier.split("-")[0]}-${100 + fake.planProjectIssues.length}`;
+          const url = `https://linear.app/fake/issue/${identifier}`;
+          issue = { id: issueId, identifier, url, projectId: id, title: draft.title };
+          fake.planProjectIssues.push(issue);
+        }
+        if (request.repository && !repositoryLabels.some((label) => label.issueId === issueId))
+          repositoryLabels.push({ issueId, repository: request.repository });
+        filed.issues.push({ id: issueId, identifier: issue.identifier, url: issue.url });
+        await saved?.(structuredClone(filed));
+      }
+      for (let index = 1; index < filed.issues.length; index++) {
+        const relation = {
+          issueId: filed.issues[index - 1]!.id,
+          relatedIssueId: filed.issues[index]!.id,
+        };
+        if (!fake.planProjectRelations.some((entry) => Bun.deepEquals(entry, relation)))
+          fake.planProjectRelations.push(relation);
+      }
+      if (!fake.completedPlaceholders.some((entry) => entry.issueId === placeholder.linearIssueId))
+        fake.completedPlaceholders.push({ issueId: placeholder.linearIssueId, projectId: id });
+      return filed;
+    },
+  };
+  return fake;
+}
 
 export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTracker {
   const attachments: IssueAttachment[] = [];
@@ -333,6 +405,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
         return filed;
       });
     },
+    ...fakePlanProjects(byId, repositoryLabels),
     findingIssueTargets,
     labels,
     findingIssueRequests,

@@ -35,6 +35,12 @@ const plan = [
   '"acceptance":["Closeout test passes"],"leaveAlone":"Nothing.","sizeBudget":100,"blockedBy":[]}]}\n```',
 ].join("");
 
+const projectPlan = [
+  'One step.\n```json\n{"project":{"name":"Idea","description":"An idea."},"issues":[{"title":"Draft the project","problem":"An idea.",',
+  '"evidence":"An empty issue.","change":["decided: Draft it."],"hardCases":"None.",',
+  '"acceptance":["Closeout test passes"],"leaveAlone":"Nothing.","sizeBudget":100}],"mocks":[]}\n```',
+].join("");
+
 const ASSET = "https://uploads.linear.app/workspace/mock.png";
 
 const files = createLinearFileTransfer({
@@ -106,7 +112,9 @@ async function instance(answer: unknown, planning: boolean | null) {
       input.purpose === "classify"
         ? JSON.stringify(answer)
         : input.purpose === "plan"
-          ? plan
+          ? input.prompt.includes(MOCKS)
+            ? projectPlan
+            : plan
           : "Done.";
     const publish =
       input.purpose === "plan" ? [{ type: "publish_artifact", path: "mock.png" }] : [];

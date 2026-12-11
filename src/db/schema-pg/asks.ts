@@ -118,6 +118,8 @@ export const planProposal = pgTable(
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     filed: jsonb(),
     filedAt: bigint("filed_at", { mode: "number" }),
+    project: jsonb(),
+    projectFiled: jsonb("project_filed"),
   },
   (table) => [index("plan_proposal_item").on(table.itemId)],
 );

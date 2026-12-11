@@ -940,8 +940,10 @@ import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import {
   PLAN_MOCKS_PROMPT,
+  PLAN_PROJECT_PROMPT,
   PLAN_PROMPT,
   parsePlanResult,
+  parseProjectPlanResult,
   planOptions,
   planProposalBody,
 } from "./plan-proposal";
@@ -5315,7 +5317,7 @@ export class Orchestrator {
           ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
           : mode === "plan"
             ? projectPlan
-              ? `${PLAN_PROMPT}\n\n${PLAN_MOCKS_PROMPT}`
+              ? `${PLAN_PROJECT_PROMPT}\n\n${PLAN_MOCKS_PROMPT}`
               : PLAN_PROMPT
             : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
         "Use ask_team when a product decision is required.",
@@ -5390,7 +5392,7 @@ export class Orchestrator {
       }
       activity.flush();
       if (mode === "plan") {
-        await this.proposePlan(item, run.id, activity.resultBody(), handoff);
+        await this.proposePlan(item, run.id, activity.resultBody(), handoff, projectPlan);
         return;
       }
       const finish = {
@@ -5465,10 +5467,11 @@ export class Orchestrator {
     runId: string,
     body: string,
     handoff?: string,
+    project = false,
   ): Promise<void> {
     let plan: ReturnType<typeof parsePlanResult>;
     try {
-      plan = parsePlanResult(body);
+      plan = project ? parseProjectPlanResult(body) : parsePlanResult(body);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       await this.assertJobCurrent(item.id);
@@ -5519,14 +5522,15 @@ export class Orchestrator {
       { itemId: item.id, runId, sessionId, version: current.version },
       "plan-approval",
       planProposalBody(item.linearIdentifier, plan),
-      { options: planOptions(plan.drafts.length), now: this.now() },
+      { options: planOptions(plan.drafts.length, plan.project !== undefined), now: this.now() },
     );
     yield* savePlanProposalSteps(q, {
       questionId: asked.question.id,
       itemId: item.id,
-      parentIssueId,
+      parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
       repository: repository ? `${repository.owner}/${repository.repo}` : null,
       drafts: plan.drafts,
+      project: plan.project ?? null,
       now: this.now(),
     });
     yield* closeActiveRunSteps(q, runId, this.now());

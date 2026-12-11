@@ -3,6 +3,7 @@ import {
   renderSubIssue,
   validateSubIssueDrafts,
   type FiledSubIssue,
+  type PlanProject,
   type SubIssueDraft,
   type SubIssueSections,
 } from "../core";
@@ -26,45 +27,85 @@ export const PLAN_MOCKS_PROMPT = [
   "If no browser works, publish the HTML file with publish_artifact instead and say so. Make no mocks for an idea without a user interface.",
 ].join("\n");
 
-export type PlanResult = { summary: string; drafts: SubIssueDraft[] };
+export const PLAN_PROJECT_PROMPT = [
+  "Plan the requested idea as a new Linear project with issues. Do not change any files; this turn is read-only.",
+  ...PLAN_PROMPT.split("\n\n").slice(1, 5),
+  "List the issues in blocks order: each issue blocks the next one.",
+  "End your final message with exactly one fenced json block in this shape, after a short summary of the plan. mocks holds the asset URLs you published and may be empty:",
+  '```json\n{"project":{"name":"...","description":"..."},"issues":[{"title":"...","problem":"...","evidence":"...","change":["decided: ..."],"hardCases":"...","acceptance":["..."],"leaveAlone":"...","sizeBudget":200}],"mocks":[]}\n```',
+].join("\n\n");
 
-/** Read the summary and the drafts from the plan turn's final message. */
-export function parsePlanResult(text: string): PlanResult {
+export type PlanResult = { summary: string; drafts: SubIssueDraft[]; project?: PlanProject };
+
+function planBlock(text: string, what: string): { summary: string; value: unknown } {
   const blocks = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)];
   const block = blocks.at(-1);
   const raw = block ? block[1]! : text.trim();
-  let value: unknown;
   try {
-    value = JSON.parse(raw);
+    return { summary: block ? text.slice(0, block.index).trim() : "", value: JSON.parse(raw) };
   } catch {
-    throw new Error("The plan did not end with a JSON block of sub-issues");
+    throw new Error(`The plan did not end with a JSON block of ${what}`);
   }
+}
+
+function planDrafts(entries: unknown, chained: boolean): SubIssueDraft[] {
+  if (!Array.isArray(entries)) throw new Error("A plan proposes at least one sub-issue");
+  const problems = entries.flatMap(checkSubIssueSections);
+  if (problems.length) throw new Error(problems.join("\n"));
+  const sections = entries as (SubIssueSections & { blockedBy?: unknown })[];
+  return validateSubIssueDrafts(
+    sections.map((entry, index) => ({
+      title: entry.title,
+      description: renderSubIssue(entry),
+      acceptanceCriteria: entry.acceptance,
+      blockedBy: chained ? (index ? [index - 1] : []) : entry.blockedBy,
+    })),
+  );
+}
+
+/** Read the summary and the drafts from the plan turn's final message. */
+export function parsePlanResult(text: string): PlanResult {
+  const { summary, value } = planBlock(text, "sub-issues");
   const subIssues =
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as { subIssues?: unknown }).subIssues
       : value;
-  if (!Array.isArray(subIssues)) throw new Error("A plan proposes at least one sub-issue");
-  const problems = subIssues.flatMap(checkSubIssueSections);
-  if (problems.length) throw new Error(problems.join("\n"));
-  const sections = subIssues as (SubIssueSections & { blockedBy?: unknown })[];
-  const drafts = validateSubIssueDrafts(
-    sections.map((entry) => ({
-      title: entry.title,
-      description: renderSubIssue(entry),
-      acceptanceCriteria: entry.acceptance,
-      blockedBy: entry.blockedBy,
-    })),
-  );
-  const summary = block ? text.slice(0, block.index).trim() : "";
-  return { summary, drafts };
+  return { summary, drafts: planDrafts(subIssues, false) };
 }
 
-export const PLAN_CREATE = (count: number) => `Create ${count} sub-issue${count === 1 ? "" : "s"}`;
+export function parseProjectPlanResult(text: string): PlanResult {
+  const { summary, value } = planBlock(text, "a project with issues");
+  const input = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const project = (input.project ?? {}) as Record<string, unknown>;
+  const name = typeof project.name === "string" ? project.name.trim() : "";
+  if (!name || name.length > 80 || /[\r\n]/.test(name))
+    throw new Error("project.name must be one line of at most 80 characters.");
+  if (typeof project.description !== "string" || !project.description.trim())
+    throw new Error("project.description must be non-empty text.");
+  const mocks = input.mocks ?? [];
+  if (
+    !Array.isArray(mocks) ||
+    mocks.some((url) => typeof url !== "string" || !/^https:\/\/\S+$/.test(url))
+  )
+    throw new Error("mocks must be a list of published asset URLs.");
+  return {
+    summary,
+    drafts: planDrafts(input.issues, true),
+    project: { name, description: project.description.trim(), mocks: mocks as string[] },
+  };
+}
+
+export const PLAN_CREATE = (count: number, project = false) =>
+  project
+    ? `Create project with ${count} issue${count === 1 ? "" : "s"}`
+    : `Create ${count} sub-issue${count === 1 ? "" : "s"}`;
 export const PLAN_EDIT = "Edit";
 export const PLAN_DISCARD = "Discard";
 
-export function planOptions(count: number): QuestionOption[] {
-  return [PLAN_CREATE(count), PLAN_EDIT, PLAN_DISCARD];
+export function planOptions(count: number, project = false): QuestionOption[] {
+  return project
+    ? [PLAN_CREATE(count, true), PLAN_DISCARD]
+    : [PLAN_CREATE(count), PLAN_EDIT, PLAN_DISCARD];
 }
 
 export type PlanDecision = "create" | "discard" | "edit-ask" | "edit";
@@ -74,9 +115,9 @@ export type PlanDecision = "create" | "discard" | "edit-ask" | "edit";
  * Create or Discard. A bare Edit asks what to change. Any other reply, even one
  * that starts with "Create a fourth sub-issue", is an edit for the next turn.
  */
-export function planDecision(answer: string, count: number): PlanDecision {
+export function planDecision(answer: string, count: number, project = false): PlanDecision {
   const text = answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
-  if (text === "create" || text === PLAN_CREATE(count).toLowerCase()) return "create";
+  if (text === "create" || text === PLAN_CREATE(count, project).toLowerCase()) return "create";
   if (text === PLAN_DISCARD.toLowerCase()) return "discard";
   if (text === PLAN_EDIT.toLowerCase()) return "edit-ask";
   return "edit";
@@ -87,10 +128,18 @@ export const PLAN_EDIT_QUESTION =
 
 /** The elicitation body: the proposal, in blocks order, then the choice. */
 export function planProposalBody(identifier: string, plan: PlanResult): string {
-  const lines = [
-    `Proposed sub-issues for ${identifier}:`,
-    ...(plan.summary ? ["", plan.summary] : []),
-  ];
+  const { project } = plan;
+  const lines = project
+    ? [
+        `Proposed project for ${identifier}: **${project.name}**`,
+        "",
+        project.description,
+        ...project.mocks.map((url, index) => `\n![Mock ${index + 1}](<${url}>)`),
+        ...(plan.summary ? ["", plan.summary] : []),
+        "",
+        "Issues, each blocking the next:",
+      ]
+    : [`Proposed sub-issues for ${identifier}:`, ...(plan.summary ? ["", plan.summary] : [])];
   for (const [index, draft] of plan.drafts.entries()) {
     lines.push("", `**${index + 1}. ${draft.title}**`);
     if (draft.blockedBy.length)
@@ -100,16 +149,22 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
   }
   lines.push(
     "",
-    `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
+    project
+      ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated. Any other reply is the next planning turn; Discard files nothing.`
+      : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
   );
   return lines.join("\n");
 }
 
 /** The next turn after an edit: the proposal on the table and the requested change. */
-export function planEditHandoff(drafts: readonly SubIssueDraft[], change: string): string {
+export function planEditHandoff(
+  drafts: readonly SubIssueDraft[],
+  change: string,
+  project?: PlanProject | null,
+): string {
   return [
     "The team asked to change the proposed sub-issues before filing them.",
-    `Current proposal: ${JSON.stringify({ subIssues: drafts })}`,
+    `Current proposal: ${JSON.stringify(project ? { project, issues: drafts } : { subIssues: drafts })}`,
     `Requested change: ${change.trim()}`,
     "Each current description holds its sections as Markdown headings. Propose the complete revised list using the required fields in the planning instructions: move each heading's text into its own field (problem, evidence, change, hardCases, leaveAlone, sizeBudget) and acceptanceCriteria into acceptance.",
   ].join("\n");
@@ -121,6 +176,23 @@ export function planFiledResponse(identifier: string, filed: readonly FiledSubIs
     issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,
   );
   return `Created ${filed.length} sub-issue${filed.length === 1 ? "" : "s"} under ${identifier} in blocks order: ${links.join(", ")}. Nothing was delegated; delegate the first one to start.`;
+}
+
+export function planProjectResponse(
+  project: { name: string; url: string | null },
+  filed: readonly FiledSubIssue[],
+): string {
+  const link = project.url ? `[${project.name}](<${project.url}>)` : project.name;
+  const issues = filed.map((issue, index) =>
+    issue.url
+      ? `${index + 1}. [${issue.identifier}](<${issue.url}>)`
+      : `${index + 1}. ${issue.identifier}`,
+  );
+  return [
+    `Created the project ${link} with ${filed.length} issue${filed.length === 1 ? "" : "s"} in blocks order:`,
+    ...issues,
+    "Nothing was delegated; delegate the first one to start.",
+  ].join("\n");
 }
 
 export const PLAN_DISCARDED = "Discarded the proposal. Nothing was filed.";
