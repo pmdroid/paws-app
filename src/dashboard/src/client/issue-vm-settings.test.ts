@@ -29,8 +29,6 @@ let limits: {
   perMember: number;
   workspaceMax: number;
   deleteAfterHours: number;
-  exeDevImage?: boolean;
-  exeDevStandalone?: boolean;
 };
 let grant: Record<string, unknown> | null;
 let spend: Record<string, unknown>;
@@ -204,6 +202,8 @@ async function submit(root: HTMLElement, selector: string) {
 test("an admin saves each limit and sees an out-of-range value refused", async () => {
   const root = await mount();
   expect(root.querySelector<HTMLInputElement>("#issue-vm-perMember")!.value).toBe("2");
+  expect(root.textContent).not.toContain("Runner image");
+  expect(root.textContent).not.toContain("Standalone VMs");
   expect(root.textContent).toContain("1 to 500");
   type(root, "#issue-vm-perMember", "3");
   type(root, "#issue-vm-workspaceMax", "20");
@@ -214,66 +214,6 @@ test("an admin saves each limit and sees an out-of-range value refused", async (
   type(root, "#issue-vm-workspaceMax", "900");
   await submit(root, "[data-limits]");
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("from 1 to 500");
-});
-
-test("the runner image switch defaults off, saves with the limits and reflects the saved value", async () => {
-  const root = await mount();
-  const toggle = (container: HTMLElement) =>
-    container.querySelector<HTMLInputElement>('#issue-vm-runner-image[role="switch"]')!;
-  expect(toggle(root).checked).toBe(false);
-  toggle(root).click();
-  await settle();
-  expect(calls.filter(({ method }) => method === "PUT")).toEqual([
-    {
-      method: "PUT",
-      path: "/api/settings/issue-vm",
-      body: { perMember: 2, workspaceMax: 10, deleteAfterHours: 1, exeDevImage: true },
-    },
-  ]);
-  expect(toggle(root).checked).toBe(true);
-
-  const reloaded = await mount();
-  expect(toggle(reloaded).checked).toBe(true);
-  toggle(reloaded).click();
-  await settle();
-  expect(calls.filter(({ method }) => method === "PUT").at(-1)?.body).toEqual({
-    perMember: 2,
-    workspaceMax: 10,
-    deleteAfterHours: 1,
-    exeDevImage: false,
-  });
-  expect(toggle(reloaded).checked).toBe(false);
-});
-
-test("the standalone VMs switch defaults off, saves with the other settings and shows only while exe.dev is on", async () => {
-  limits = { ...limits, exeDevImage: true };
-  const root = await mount();
-  const toggle = (container: HTMLElement) =>
-    container.querySelector<HTMLInputElement>('#issue-vm-standalone[role="switch"]');
-  expect(toggle(root)!.checked).toBe(false);
-  expect(toggle(root)!.closest("label")!.textContent).toBe("Standalone VMs");
-  toggle(root)!.click();
-  await settle();
-  expect(calls.filter(({ method }) => method === "PUT")).toEqual([
-    {
-      method: "PUT",
-      path: "/api/settings/issue-vm",
-      body: {
-        perMember: 2,
-        workspaceMax: 10,
-        deleteAfterHours: 1,
-        exeDevImage: true,
-        exeDevStandalone: true,
-      },
-    },
-  ]);
-  expect(toggle(root)!.checked).toBe(true);
-  expect(toggle(await mount())!.checked).toBe(true);
-
-  offProviders = ["exe-dev"];
-  const hidden = await mount();
-  expect(toggle(hidden)).toBeNull();
-  expect(hidden.querySelector("#issue-vm-runner-image")).not.toBeNull();
 });
 
 test("an issue VM Paws could not delete shows its failure, and none shows no section", async () => {

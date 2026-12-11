@@ -128,7 +128,8 @@ test("a member can open Repositories and lands on Your account for admin pages",
   expect(renderSettingsPage("repositories")).toContain('id="repositories-settings"');
   const account = USER_SETTINGS_PAGES.find((entry) => entry.id === "account")!;
   for (const page of WORKSPACE_PAGES.filter(
-    (entry) => !["agents", "repositories", "issue-vms", "splits"].includes(entry.id),
+    (entry) =>
+      !["agents", "repositories", "issue-vms", "splits", "experimental"].includes(entry.id),
   )) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);

@@ -90,6 +90,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
         ["Repositories", "repositories"],
         ["Issue splits", "splits"],
         ["Issue VMs", "issue-vms"],
+        ["Experimental", "experimental"],
       ] as const
     ).map(([text, id]) => ({
       text,
