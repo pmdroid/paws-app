@@ -374,8 +374,10 @@ import {
   enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
+  ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_SWEEP_EVERY_MS,
   ISSUE_VM_SWEEP_JOB,
+  issueVmAdvanceJobVm,
   issueVmPlacementSteps,
   type IssueVmDrivers,
 } from "./issue-vm";
@@ -2231,6 +2233,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
+      created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
+        const vmId = issueVmAdvanceJobVm(job.payload);
+        if (vmId !== null) await issueVmSweep.start(vmId);
+      });
       await enqueueJobOnce(store, {
         queue: ISSUE_VM_SWEEP_JOB,
         jobKey: ISSUE_VM_SWEEP_JOB,

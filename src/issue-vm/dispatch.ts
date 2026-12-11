@@ -377,5 +377,8 @@ export function createIssueVmSweep(
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);
     });
   };
-  return Object.assign(sweep, { stop: () => (stopping ??= lifecycle.stop()) });
+  return Object.assign(sweep, {
+    start: (id: string) => (stopping ? Promise.resolve() : lifecycle.start(id)),
+    stop: () => (stopping ??= lifecycle.stop()),
+  });
 }

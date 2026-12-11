@@ -14,7 +14,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
-import { issueVmStopFailure, type IssueVmDriver } from "./lifecycle";
+import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
 
 const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
@@ -55,6 +55,7 @@ export function createIssueVmReplacer(
       const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
       const vm = yield* recordIssueVmSteps(q, fields);
       if (failed.want === "asleep") yield* setIssueVmWantSteps(q, { id: vm, want: "asleep" });
+      yield* scheduleIssueVmAdvanceSteps(q, { id: vm, now: at });
       const snapshot = item.currentRunId
         ? yield* latestSealedSnapshotSteps(q, item.currentRunId)
         : null;
