@@ -39,6 +39,39 @@ export async function readOpenPullHead(
   return typeof body.head.sha === "string" ? body.head.sha : null;
 }
 
+export async function readLinkedPull(input: HeadRead & { number: number }) {
+  input.signal?.throwIfAborted();
+  const read = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
+    token: await acquireOperationToken(input, "pr"),
+    signal: input.signal,
+  });
+  if (read.status === 404) return null;
+  const body = read.body as {
+    state?: unknown;
+    title?: unknown;
+    head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
+  } | null;
+  const { ref, sha, repo } = body?.head ?? {};
+  if (read.status !== 200 || typeof ref !== "string" || typeof sha !== "string")
+    throw new Error(`Could not read pull request #${input.number}`);
+  const head = typeof repo?.full_name === "string" ? repo.full_name.toLowerCase() : null;
+  return {
+    open: body!.state === "open",
+    fork: head !== `${input.owner}/${input.repo}`.toLowerCase(),
+    title: typeof body!.title === "string" ? body!.title : "",
+    headBranch: ref,
+    headSha: sha,
+  };
+}
+
+export async function canPushToRepository(input: HeadRead): Promise<boolean> {
+  input.signal?.throwIfAborted();
+  await acquireOperationToken(input, "push");
+  return true;
+}
+
 export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }): Promise<boolean> {
   input.signal?.throwIfAborted();
   const token = await acquireOperationToken(input, "pr");

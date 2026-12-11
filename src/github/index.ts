@@ -219,6 +219,8 @@ export {
   readCommit,
   githubSourceRepository,
   readOpenPullHead,
+  readLinkedPull,
+  canPushToRepository,
 } from "./pull-head";
 export {
   createGitHubGitReader,

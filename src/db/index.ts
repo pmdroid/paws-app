@@ -30,6 +30,7 @@ export * from "./loops";
 export { createRunWaker, idleBackstopMs, listenForNotify } from "./notify";
 export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
 export * from "./repositories";
+export * from "./linked-pulls";
 export * from "./repository-catalog";
 export * from "./repository-descriptions";
 export * from "./pull-request-drafts";

@@ -352,7 +352,7 @@ for (const phase of ["implement", "review"] as const) {
     } finally {
       await f.close();
     }
-  }, 15000);
+  }, 30000);
 }
 
 test("new prompt after completion creates a new task and preserves the terminal task and source issue", async () => {

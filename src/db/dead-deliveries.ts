@@ -244,6 +244,7 @@ export const QUESTION_LINKS = [
   { table: "push_outage", column: "question_id" },
   { table: "closeout_policy_outage", column: "question_id" },
   { table: "closeout_policy_block", column: "question_id" },
+  { table: "work_item_linked_pull", column: "question_id" },
 ] as const;
 
 export function* questionHasLinkedRecordsSteps(q: Q, questionId: string) {

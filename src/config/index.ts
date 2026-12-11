@@ -54,6 +54,7 @@ export { parsePlanningSettings, planningSettings, writePlanningSettings } from "
 export type { PlanningSettings } from "./planning";
 export {
   experimentalSettings,
+  storedExperimental,
   parseExperimentalSettings,
   writeExperimentalSettings,
 } from "./experimental";
