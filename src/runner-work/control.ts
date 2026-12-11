@@ -317,7 +317,7 @@ export function createRunnerWork(options: {
         purpose === "artifact" ||
         (purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project"),
       repository: (yield* taskRequiresRepositorySteps(q, item.id))
-        ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion)).repository
+        ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion, allowQueued)).repository
         : undefined,
     };
   }
