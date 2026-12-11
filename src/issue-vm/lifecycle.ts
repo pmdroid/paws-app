@@ -10,6 +10,7 @@ import {
   latestItemIssueVmSteps,
   lockIssueVmSteps,
   moveIssueVmSteps,
+  reenqueueJobSteps,
   setIssueVmWantSteps,
   sweptIssueVmIdsSteps,
   type Db,
@@ -75,6 +76,23 @@ export type IssueVmReadiness =
 
 const LIVE = ["creating", "awake", "asleep", "unknown"];
 
+export const ISSUE_VM_ADVANCE_JOB = "issue-vm.advance";
+
+export function* scheduleIssueVmAdvanceSteps(q: Q, input: { id: string; now: number }) {
+  yield* reenqueueJobSteps(q, {
+    queue: ISSUE_VM_ADVANCE_JOB,
+    jobKey: `${ISSUE_VM_ADVANCE_JOB}:${input.id}`,
+    payload: { vmId: input.id },
+    runAt: input.now,
+    now: input.now,
+  });
+}
+
+export function issueVmAdvanceJobVm(payload: unknown): string | null {
+  const vmId = (payload as { vmId?: unknown } | null)?.vmId;
+  return typeof vmId === "string" ? vmId : null;
+}
+
 type Refusal = Exclude<IssueVmAdmission, { ok: true }>;
 const refused = (refusal: Refusal): IssueVmReadiness => ({ ok: false, reason: "refused", refusal });
 const live = (vm: IssueVm, ready = false): IssueVmReadiness => ({ ok: true, vm, ready });
@@ -88,6 +106,7 @@ export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
     const admission = yield* issueVmAdmissionSteps(q, { ...input, at: input.now });
     if (!admission.ok) return refused(admission);
     const id = yield* recordIssueVmSteps(q, input);
+    yield* scheduleIssueVmAdvanceSteps(q, { id, now: input.now });
     return live((yield* issueVmByIdSteps(q, id))!);
   }
   if (latest.want === "asleep") {
@@ -96,6 +115,7 @@ export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
       if (!admission.ok) return refused(admission);
     }
     yield* setIssueVmWantSteps(q, { id: latest.id, want: "awake" });
+    yield* scheduleIssueVmAdvanceSteps(q, { id: latest.id, now: input.now });
   }
   return live({ ...latest, want: "awake" }, latest.state === "awake" && latest.operation === null);
 }
@@ -116,7 +136,11 @@ export type IssueVmLifecycleOptions = {
   deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
 };
 
-export type IssueVmLifecycle = { sweep(): Promise<void>; stop(): Promise<void> };
+export type IssueVmLifecycle = {
+  sweep(): Promise<void>;
+  start(id: string): Promise<void>;
+  stop(): Promise<void>;
+};
 
 const MISSED: Record<IssueVmOperation, string> = {
   create: "The VM was not created before its deadline",
@@ -156,6 +180,7 @@ export function createIssueVmLifecycle(
   const checkedAt = new Map<string, number>();
   const shutdown = new AbortController();
   const claims = new Set<Claim>();
+  const advancing = new Map<string, Promise<void>>();
   let stopping: Promise<void> | undefined;
 
   function ignored(vm: IssueVm, op: string, reason: string) {
@@ -267,7 +292,12 @@ export function createIssueVmLifecycle(
     if (outcome === "late") await unknown(vm, MISSED[op]);
   }
 
-  async function perform(vm: IssueVm, driver: IssueVmDriver, op: IssueVmOperation) {
+  async function perform(
+    vm: IssueVm,
+    driver: IssueVmDriver,
+    op: IssueVmOperation,
+    onClaimed?: () => void,
+  ) {
     if (shutdown.signal.aborted) return;
     const deadlineAt = now() + limits[op];
     const begun = { ...vm, operation: op, deadlineAt, generation: vm.generation + 1 };
@@ -277,6 +307,7 @@ export function createIssueVmLifecycle(
     try {
       claimed = await claim.claimed;
       if (!claimed || shutdown.signal.aborted) return;
+      onClaimed?.();
       const result = await bounded(begun, op, deadlineAt - now(), (call) =>
         driver[op](vm.id, call),
       );
@@ -380,7 +411,7 @@ export function createIssueVmLifecycle(
     return false;
   }
 
-  async function step(id: string) {
+  async function step(id: string, onClaimed?: () => void) {
     const vm = await store.run((q) => issueVmByIdSteps(q, id));
     if (shutdown.signal.aborted || vm === null || !LIVE.includes(vm.state)) return false;
     const driver = options.drivers[vm.provider];
@@ -400,16 +431,23 @@ export function createIssueVmLifecycle(
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null) return false;
-    await perform(vm, driver, op);
+    await perform(vm, driver, op, onClaimed);
     return true;
   }
 
-  async function advance(id: string) {
+  async function advance(id: string, onClaimed?: () => void) {
     try {
-      for (let count = 0; count < MAX_STEPS; count += 1) if (!(await step(id))) return;
+      for (let count = 0; count < MAX_STEPS; count += 1) if (!(await step(id, onClaimed))) return;
     } catch (error) {
       journal(`issue_vm_sweep_failed vm=${id} error=${JSON.stringify(errorText(error))}`);
     }
+  }
+
+  function track(id: string, onClaimed?: () => void) {
+    if (advancing.has(id)) return null;
+    const done = advance(id, onClaimed).finally(() => advancing.delete(id));
+    advancing.set(id, done);
+    return done;
   }
 
   return {
@@ -417,7 +455,13 @@ export function createIssueVmLifecycle(
       if (shutdown.signal.aborted) return;
       const ids = await store.run((q) => sweptIssueVmIdsSteps(q));
       for (const id of checkedAt.keys()) if (!ids.includes(id)) checkedAt.delete(id);
-      await Promise.all(ids.map(advance));
+      await Promise.all(ids.map((id) => track(id)));
+    },
+    async start(id) {
+      if (shutdown.signal.aborted) return;
+      const claimed = Promise.withResolvers<void>();
+      const done = track(id, claimed.resolve);
+      if (done !== null) await Promise.race([done, claimed.promise]);
     },
     stop() {
       shutdown.abort();

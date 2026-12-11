@@ -37,7 +37,9 @@ export { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 export {
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
+  ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_DEADLINE_MS,
+  issueVmAdvanceJobVm,
   ISSUE_VM_RECONCILE_MS,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
