@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { experimentalSettings } from "../config";
 import type { Db } from "../db";
 import { journal } from "../journal";
@@ -39,19 +40,32 @@ class McpTimeout extends Error {}
 
 const PRIVATE = new BlockList();
 const RANGES = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12";
-for (const range of `${RANGES} 192.168.0.0/16 ::/127 fc00::/7 fe80::/10`.split(" ")) {
+const MORE = "192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3 ::/127 64:ff9b::/96 fc00::/7";
+for (const range of `${RANGES} ${MORE} fe80::/10 ff00::/8`.split(" ")) {
   const [net, bits] = range.split("/") as [string, string];
   PRIVATE.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
 }
 
 const publicFetch: McpFetch = async (url, init) => {
-  const host = new URL(String(url)).hostname.replace(/^\[|\]$/g, "");
+  const target = new URL(String(url));
+  const host = target.hostname.replace(/^\[|\]$/g, "");
   const addresses = isIP(host)
     ? [{ address: host, family: isIP(host) }]
     : await lookup(host, { all: true });
   if (addresses.some((entry) => PRIVATE.check(entry.address, entry.family === 6 ? "ipv6" : "ipv4")))
     throw new Error(`${host} is not a public address`);
-  return fetch(url, init);
+  if (isIP(host)) return fetch(target, init);
+  const [{ address, family }] = addresses as [{ address: string; family: number }];
+  const pinned = new URL(target);
+  pinned.hostname = family === 6 ? `[${address}]` : address;
+  const headers = new Headers(init?.headers);
+  headers.set("host", target.host);
+  const identity = (_: string, cert: PeerCertificate) => checkServerIdentity(host, cert);
+  return fetch(pinned, {
+    ...init,
+    headers,
+    tls: { serverName: host, checkServerIdentity: identity },
+  });
 };
 
 async function withClient<T>(

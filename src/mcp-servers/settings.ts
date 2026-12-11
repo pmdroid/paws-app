@@ -33,13 +33,9 @@ function fail(message: string): never {
   throw new McpServerError(message);
 }
 
-const strings = (value: unknown, name: string, max: number): string[] => {
-  if (value === undefined) return [];
-  if (
-    !Array.isArray(value) ||
-    value.length > max ||
-    value.some((entry) => typeof entry !== "string" || entry.length > 200)
-  )
+const strings = (value: unknown = [], name: string, max: number): string[] => {
+  const ok = Array.isArray(value) && value.length <= max;
+  if (!ok || value.some((entry) => typeof entry !== "string" || entry.length > 200))
     fail(`${name} must be a list of at most ${max} names.`);
   return [...new Set(value as string[])];
 };
@@ -52,22 +48,15 @@ export function checkMcpServerId(id: string): string {
 export function parseMcpServer(body: Record<string, unknown>): Omit<McpServer, "id" | "catalog"> {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name === "" || name.length > 80) fail("name must be 1 to 80 characters.");
-  let url: URL;
-  try {
-    url = new URL(typeof body.url === "string" ? body.url : "");
-  } catch {
-    fail("url must be a URL.");
-  }
+  const raw = typeof body.url === "string" ? body.url : "";
+  const url = URL.canParse(raw) ? new URL(raw) : fail("url must be a URL.");
   if (url.protocol !== "https:") fail("url must use https.");
   if (url.username !== "" || url.password !== "") fail("url must not carry credentials.");
   const headerNames = strings(body.headerNames, "headerNames", 4);
   if (headerNames.length === 0 || headerNames.some((header) => !HEADER_NAME.test(header)))
     fail("headerNames must name 1 to 4 valid headers.");
-  const flag = (key: "slackChannel" | "enabled", fallback: boolean) => {
-    const value = body[key];
-    if (value !== undefined && typeof value !== "boolean") fail(`${key} must be true or false.`);
-    return (value as boolean | undefined) ?? fallback;
-  };
+  const flag = (key: string, fallback: boolean, value = body[key] ?? fallback) =>
+    typeof value === "boolean" ? value : fail(`${key} must be true or false.`);
   return {
     name,
     url: url.href,
@@ -128,7 +117,8 @@ const headerPath = (home: string, id: string) =>
 export const mcpServerHeaders = {
   read(home: string, id: string): Record<string, string> {
     const parsed = parseJson(readSecretFile(headerPath(home, id)));
-    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, string>) : {};
+    const entries = typeof parsed === "object" && parsed !== null ? Object.entries(parsed) : [];
+    return Object.fromEntries(entries.filter(([, value]) => typeof value === "string"));
   },
   async write(home: string, id: string, headers: Record<string, string>): Promise<void> {
     if (Object.keys(headers).length === 0) await removeSecret(headerPath(home, id));

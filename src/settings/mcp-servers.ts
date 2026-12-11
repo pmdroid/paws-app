@@ -97,7 +97,7 @@ export async function handleMcpServersSettingsRequest(
       next = {
         ...parseMcpServer(body),
         id: checkMcpServerId(id!),
-        catalog: current?.catalog ?? null,
+        catalog: (current?.url === body.url && current?.catalog) || null,
       };
       const sameOrigin =
         current !== undefined && new URL(current.url).origin === new URL(next.url).origin;

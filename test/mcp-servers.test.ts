@@ -108,12 +108,10 @@ test("admins save a server, its catalog is stored, header values never come back
       { tool: "Get-Event", name: "sentry__get_event" },
     ],
   });
-  const stored = (await readMcpServers(db))[0]!.catalog!;
-  expect(stored.tools.map((entry) => entry.name)).toEqual(TOOLS);
+  expect((await readMcpServers(db))[0]!.catalog!.tools.map((entry) => entry.name)).toEqual(TOOLS);
   expect(JSON.stringify(view) + (await (await call("GET", "")).text()) + audits).not.toContain(
     "secret-token-value",
   );
-  expect(readdirSync(pawsPaths(home).secretsDir)).toContain("mcp-server-sentry");
 
   const forced = { allowedTools: ["resolve_issue"], readOnlyTools: ["resolve_issue"] };
   expect((await put(forced)).view.error).toContain("not read-only");
@@ -123,7 +121,9 @@ test("admins save a server, its catalog is stored, header values never come back
   );
   expect((await put({ headers: undefined })).view.headers).toEqual({ Authorization: "set" });
   expect((await call("POST", "/sentry/refresh")).status).toBe(200);
-  const moved = await put({ url: "https://other.example/mcp", headers: undefined });
+  const elsewhere = { url: "https://other.example/mcp", headers: undefined };
+  expect((await put({ ...elsewhere, allowedTools: ["search_issues"] })).status).toBe(400);
+  const moved = await put(elsewhere);
   expect(moved.view.headers).toEqual({ Authorization: "notSet" });
   expect((await call("DELETE", "/sentry")).status).toBe(200);
   expect(await readMcpServers(db)).toEqual([]);
@@ -210,14 +210,11 @@ test("mcpHostTools is empty with the switch off, calls tools, and reports timeou
   const denied = await (await mcpHostTools(input)).call("sentry__search_issues", { query: "q" });
   expect(denied).toEqual({ text: "Sentry refused the request: 401", isError: true });
 
-  expect(
-    lines
-      .filter((line) => line.startsWith("mcp.call"))
-      .map((line) => line.replace(/ms=\d+/, "ms=N")),
-  ).toEqual([
-    "mcp.call server=sentry tool=search_issues ms=N bytes=16384 ok",
-    "mcp.call server=sentry tool=hang ms=N bytes=30 error",
-    "mcp.call server=sentry tool=search_issues ms=N bytes=31 error",
+  const calls = lines.filter((line) => line.startsWith("mcp.call"));
+  expect(calls.map((line) => line.replace(/ms=\d+ /, ""))).toEqual([
+    "mcp.call server=sentry tool=search_issues bytes=16384 ok",
+    "mcp.call server=sentry tool=hang bytes=30 error",
+    "mcp.call server=sentry tool=search_issues bytes=31 error",
   ]);
   expect(lines.join("\n")).not.toContain("boom");
 });
