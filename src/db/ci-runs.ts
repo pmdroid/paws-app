@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q } from "./db";
+import { linkedPullOf } from "./items";
 import type { itemCiRun } from "./schema-pg";
 
 export type CiRun = typeof itemCiRun.$inferSelect;
@@ -10,7 +11,8 @@ type Attempt = Omit<CiRun, "itemId">;
 
 export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
   const { workItem: item, workItemRepository: binding, itemContinuation } = q.t;
-  return yield* q.all(
+  const linked = q.t.workItemLinkedPull;
+  const rows = yield* q.all(
     q.orm
       .select({
         id: item.id,
@@ -18,10 +20,14 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
         linearIdentifier: item.linearIdentifier,
         taskKey: item.taskKey,
         continuesBranch: itemContinuation.branch,
+        linkedNumber: linked.number,
+        linkedBranch: linked.headBranch,
+        linkedSha: linked.headSha,
       })
       .from(item)
       .innerJoin(binding, eq(item.id, binding.itemId))
       .leftJoin(itemContinuation, eq(item.id, itemContinuation.itemId))
+      .leftJoin(linked, eq(item.id, linked.itemId))
       .orderBy(item.id)
       .where(
         and(
@@ -31,6 +37,10 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
         ),
       ),
   );
+  return rows.map(({ linkedNumber, linkedBranch, linkedSha, ...row }) => ({
+    ...row,
+    linkedPull: linkedPullOf({ linkedNumber, linkedBranch, linkedSha }),
+  }));
 }
 
 export function* recordCiRunSteps(q: Q, run: Attempt, itemIds: string[]) {

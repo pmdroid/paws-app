@@ -19,7 +19,7 @@ export function itemPathId(item: {
 
 type BranchItem = Pick<
   WorkItemRecord,
-  "id" | "taskKey" | "linearIssueId" | "linearIdentifier" | "continuesBranch"
+  "id" | "taskKey" | "linearIssueId" | "linearIdentifier" | "continuesBranch" | "linkedPull"
 >;
 
 /** An item that continues an earlier one pushes to that item's branch, so its pull request stays. */
@@ -30,11 +30,16 @@ export function taskBranchKey(item: BranchItem): string {
   return continued || itemPathId(item).toLowerCase();
 }
 
-/** Where a new worktree starts: the tip of the continued branch, else main. */
+/** Where a new worktree starts: the linked pull request's head, the continued branch's tip, else main. */
 export function worktreeStartRef(item: BranchItem): string | undefined {
+  if (item.linkedPull) return item.linkedPull.headSha;
   return item.continuesBranch ? `origin/${worktreeBranch(item)}` : undefined;
 }
 
 export function worktreeBranch(item: BranchItem): string {
-  return `paws/${taskBranchKey(item)}`;
+  return item.linkedPull?.headBranch ?? `paws/${taskBranchKey(item)}`;
+}
+
+export function linkedBranch(item: BranchItem): { branch: string } | Record<string, never> {
+  return item.linkedPull ? { branch: item.linkedPull.headBranch } : {};
 }

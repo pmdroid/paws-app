@@ -22,6 +22,7 @@ export async function moveBranchToCandidate(input: {
   expected: string | null;
   token: string;
   signal?: AbortSignal;
+  fastForward?: boolean;
 }): Promise<void> {
   const call = (method: "GET" | "POST" | "PATCH", suffix: string, body?: unknown) =>
     input.client.request({
@@ -43,7 +44,10 @@ export async function moveBranchToCandidate(input: {
   const moved =
     read.status === 404
       ? await call("POST", "/git/refs", { ref: `refs/heads/${input.branch}`, sha: input.sha })
-      : await call("PATCH", `/git/refs/heads/${input.branch}`, { sha: input.sha, force: true });
+      : await call("PATCH", `/git/refs/heads/${input.branch}`, {
+          sha: input.sha,
+          force: !input.fastForward,
+        });
   if (moved.status !== 200 && moved.status !== 201)
     throw new Error(
       `moving ${input.branch} to ${input.sha.slice(0, 7)} failed with status ${moved.status}`,

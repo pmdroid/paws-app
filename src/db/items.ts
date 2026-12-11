@@ -94,6 +94,7 @@ export type WorkItemRecord = {
   continuesItemId?: string | null;
   /** The pushed branch this item took over, `paws/<key>`. */
   continuesBranch?: string | null;
+  linkedPull?: LinkedPull | null;
   position: number;
   version: number;
   checkpoint: Checkpoint | null;
@@ -119,6 +120,8 @@ export type WorkItemRecord = {
   brief: WorkBrief | null;
 };
 
+export type LinkedPull = { number: number; headBranch: string; headSha: string };
+
 export class TransitionRejectedError extends Error {
   readonly reason: "illegal_transition" | "terminal";
 
@@ -131,15 +134,19 @@ export class TransitionRejectedError extends Error {
 
 /** Work item columns with the branch an item continues, from `item_continuation`. */
 function selectItems(q: Q, columns: object = q.t.workItem) {
-  const { workItem, itemContinuation } = q.t;
+  const { workItem, itemContinuation, workItemLinkedPull: linked } = q.t;
   return q.orm
     .select({
       item: columns as typeof workItem,
       continuesItemId: itemContinuation.previousItemId,
       continuesBranch: itemContinuation.branch,
+      linkedNumber: linked.number,
+      linkedBranch: linked.headBranch,
+      linkedSha: linked.headSha,
     })
     .from(workItem)
     .leftJoin(itemContinuation, eq(itemContinuation.itemId, workItem.id))
+    .leftJoin(linked, eq(linked.itemId, workItem.id))
     .$dynamic();
 }
 
@@ -1861,9 +1868,25 @@ type ItemRow = {
   item: PgWorkItem;
   continuesItemId: string | null;
   continuesBranch: string | null;
+} & LinkedColumns;
+
+type LinkedColumns = {
+  linkedNumber: number | null;
+  linkedBranch: string | null;
+  linkedSha: string | null;
 };
 
-function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): WorkItemRecord {
+export function linkedPullOf(row: LinkedColumns): LinkedPull | null {
+  const { linkedNumber: number, linkedBranch: headBranch, linkedSha: headSha } = row;
+  return number !== null && headBranch && headSha ? { number, headBranch, headSha } : null;
+}
+
+function mapItem({
+  item: row,
+  continuesItemId,
+  continuesBranch,
+  ...linked
+}: ItemRow): WorkItemRecord {
   return {
     id: row.id,
     taskKey: row.taskKey,
@@ -1875,6 +1898,7 @@ function mapItem({ item: row, continuesItemId, continuesBranch }: ItemRow): Work
     branchName: row.branchName,
     continuesItemId: continuesItemId ?? null,
     continuesBranch: continuesBranch ?? null,
+    linkedPull: linkedPullOf(linked),
     position: row.position,
     version: row.version,
     checkpoint: row.checkpoint as Checkpoint | null,

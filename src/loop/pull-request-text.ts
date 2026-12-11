@@ -34,10 +34,12 @@ export async function applyPullRequestDraft(input: {
   signal?: AbortSignal;
 }): Promise<"updated" | "unchanged" | "no_pull" | "failed" | "stopped"> {
   const { store } = input;
-  const [pull, state] = await store.run(function* (q) {
+  const [pull, item] = await store.run(function* (q) {
     const row = yield* getItemPullRequestSteps(q, input.itemId);
-    return [row, (yield* getWorkItemSteps(q, input.itemId))?.state] as const;
+    return [row, yield* getWorkItemSteps(q, input.itemId)] as const;
   });
+  const state = item?.state;
+  if (pull && item?.linkedPull) return "unchanged";
   if (!pull || !input.repository || !input.github || !state || CLOSED_STATES.has(state))
     return "no_pull";
   const { tokenProvider, ...app } = input.github;

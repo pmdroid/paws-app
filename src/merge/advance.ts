@@ -103,6 +103,7 @@ export type MergePublication = MergePull & {
   /** The candidate ref that names the head in the mirror; `HEAD` of the worktree when unset. */
   ref?: string;
   branchKey: string;
+  branch?: string;
   summary: string;
   commit: { title: string; message?: string; env?: Record<string, string> };
 };
@@ -358,6 +359,7 @@ export async function advanceMerge(
     ...(published.ref ? { ref: published.ref } : {}),
     issue: item.linearIdentifier,
     branchKey: published.branchKey,
+    ...(published.branch ? { branch: published.branch } : {}),
     owner: repository.owner,
     repo: repository.repo,
     prNumber: pull.number,
