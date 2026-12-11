@@ -115,6 +115,7 @@ export function* closeoutCheckRunsSteps(
         stepId: s.stepId,
         startedAt: s.startedAt,
         finishedAt: s.finishedAt,
+        durationMs: s.durationMs,
         timedOut: s.timedOut,
         exitCode: s.exitCode,
         owner: r.owner,

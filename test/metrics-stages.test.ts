@@ -63,7 +63,7 @@ async function seedCheck(
   progressId: string,
   minutes: number,
   timedOut = 0,
-  check: { itemId?: string; stepId?: string; exitCode?: number | null } = {},
+  check: { itemId?: string; stepId?: string; exitCode?: number | null; durationMs?: number } = {},
 ) {
   await db.run(function* (q: Q) {
     yield* q.exec(
@@ -91,6 +91,7 @@ async function seedCheck(
         finishedAt: START + minutes * MINUTE,
         timedOut,
         exitCode: check.exitCode ?? null,
+        durationMs: check.durationMs ?? null,
       }),
     );
   });
@@ -248,7 +249,20 @@ describe("stage times", () => {
         timeouts: 1,
         medianMs: 25 * MINUTE,
         p95Ms: 29.5 * MINUTE,
+        waitedP95Ms: 0,
       },
+    ]);
+  });
+
+  test("times a Closeout check by its run time and reports the wait beside it", async () => {
+    const db = await store();
+    await seedItem(db, "item-a", []);
+    await seedCheck(db, "p1", 12 * 60, 0, { stepId: "review", durationMs: 4 * MINUTE });
+    await seedCheck(db, "p2", 2, 0, { stepId: "local" });
+    const report = await readStageTimes(db, WINDOW);
+    expect(report.checks).toMatchObject([
+      { checkId: "review", medianMs: 4 * MINUTE, p95Ms: 4 * MINUTE, waitedP95Ms: 716 * MINUTE },
+      { checkId: "local", medianMs: 2 * MINUTE, p95Ms: 2 * MINUTE, waitedP95Ms: 0 },
     ]);
   });
 

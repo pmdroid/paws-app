@@ -21,6 +21,7 @@ type Check = {
   timeouts: number;
   medianMs: number;
   p95Ms: number;
+  waitedP95Ms?: number;
 };
 type Repository = {
   repository: string;
@@ -451,6 +452,7 @@ export function renderPerformance(view: {
       `<span class="mono">${formatMs(check.medianMs)}</span>`,
       bar(check.medianMs, data.checks[0]!.medianMs, null),
       `<span class="mono">${formatMs(check.p95Ms)}</span>`,
+      `<span class="mono">${check.waitedP95Ms === undefined ? "" : formatMs(check.waitedP95Ms)}</span>`,
       `<span class="mono">${check.timeouts}</span>`,
     ]);
   const slowItems = data.items
@@ -481,7 +483,7 @@ export function renderPerformance(view: {
       slowChecks.length > 0,
       "Closeout checks",
       () =>
-        `<h3>Slowest Closeout checks</h3>${table(["Check", "Runs", "Failures", "Median", "", "p95", "Timeouts"], slowChecks)}`,
+        `<h3>Slowest Closeout checks</h3>${table(["Check", "Runs", "Failures", "Median", "", "p95", "Waited p95", "Timeouts"], slowChecks)}`,
     ),
   ].join("");
   const work = workBody
