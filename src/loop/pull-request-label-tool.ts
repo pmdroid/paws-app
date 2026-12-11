@@ -34,14 +34,14 @@ const DEFINITION = {
   },
 };
 
-function labelList(value: unknown, field: string): string[] {
+function labelList(value: unknown): string[] | null {
   if (value === undefined) return [];
   if (
     !Array.isArray(value) ||
     value.length > 10 ||
     value.some((name) => typeof name !== "string" || !name.trim() || name.length > 50)
   )
-    throw new Error(`${field} takes at most 10 label names of 1 to 50 characters.`);
+    return null;
   return [...new Set(value.map((name: string) => name.trim()))];
 }
 
@@ -50,14 +50,10 @@ export function pullRequestLabelTools(input: PullRequestLabelToolInput): HostToo
     definitions: [DEFINITION],
     async call(name, args) {
       if (name !== DEFINITION.name) return { text: `Unknown tool ${name}.`, isError: true };
-      let add: string[];
-      let remove: string[];
-      try {
-        add = labelList(args["add"], "add");
-        remove = labelList(args["remove"], "remove");
-      } catch (error) {
-        return { text: (error as Error).message, isError: true };
-      }
+      const add = labelList(args["add"]);
+      const remove = labelList(args["remove"]);
+      if (!add || !remove)
+        return { text: "add and remove take at most 10 label names each.", isError: true };
       if (!add.length && !remove.length)
         return { text: "Pass at least one label in add or remove.", isError: true };
       const pullNumber = await input.pullNumber();

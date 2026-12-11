@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
 import type { RunAgentOptions } from "../acp";
 import { writeExperimentalSettings } from "../config";
 import { FakeClock } from "../core";
@@ -64,9 +63,6 @@ async function setup(options: { switchOn: boolean; pull: boolean; mode?: string 
   await db.run(function* (q) {
     yield* insertWorkItemSteps(q, "item");
     yield* q.exec(
-      q.orm.update(q.t.workItem).set({ sessionKey: "session" }).where(eq(q.t.workItem.id, "item")),
-    );
-    yield* q.exec(
       q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode: options.mode ?? "code" }),
     );
   });
@@ -121,12 +117,8 @@ test("with the switch on, the tool adds and removes labels on the item's own pul
   expect(validHostToolDefinitions(tools!.definitions)).toBe(true);
   const result = await call({ add: ["a"], remove: ["b"] });
   expect(result.isError).toBeUndefined();
-  expect(JSON.parse(result.text)).toEqual({
-    pullRequest: 7,
-    added: ["a"],
-    removed: ["b"],
-    missing: [],
-  });
+  const answer = { pullRequest: 7, added: ["a"], removed: ["b"], missing: [] };
+  expect(JSON.parse(result.text)).toEqual(answer);
   expect(onPull).toEqual(["wip", "a"]);
   expect(queries).toEqual([
     "query PullRequestLabels",
@@ -134,19 +126,15 @@ test("with the switch on, the tool adds and removes labels on the item's own pul
     "query PullRequestLabels",
     "mutation RemovePullRequestLabels",
   ]);
-});
-
-test("a label missing from the repository is reported and not created", async () => {
-  const { call, onPull, queries } = await setup({ switchOn: true, pull: true });
-  const result = await call({ add: ["nope"], remove: ["gone"] });
-  expect(JSON.parse(result.text)).toEqual({
-    pullRequest: 7,
+  const missing = await call({ add: ["nope"], remove: ["gone"] });
+  expect(JSON.parse(missing.text)).toEqual({
+    ...answer,
     added: [],
     removed: [],
     missing: ["nope", "gone"],
   });
-  expect(onPull).toEqual(["b", "wip"]);
-  expect(queries).toEqual(["query PullRequestLabels", "query PullRequestLabels"]);
+  expect(onPull).toEqual(["wip", "a"]);
+  expect(queries.slice(4)).toEqual(["query PullRequestLabels", "query PullRequestLabels"]);
 });
 
 test("without a pull request the tool says so and calls GitHub not at all", async () => {
@@ -164,13 +152,9 @@ test("the tool is not offered with the switch off or for an answer task", async 
 
 test("arguments need one label in total and at most 10 per list, and each change posts one thought", async () => {
   const thoughts: string[] = [];
-  const changes: unknown[] = [];
   const tools = pullRequestLabelTools({
     pullNumber: async () => 12,
-    change: async (_, labels) => {
-      changes.push(labels);
-      return { added: labels.add, removed: labels.remove, missing: [] };
-    },
+    change: async (_, labels) => ({ added: labels.add, removed: labels.remove, missing: [] }),
     thought: async (_, line) => {
       thoughts.push(line);
     },
@@ -179,7 +163,7 @@ test("arguments need one label in total and at most 10 per list, and each change
   expect((await tools.call("label_pull_request", { add: [], remove: [] })).isError).toBe(true);
   const eleven = Array.from({ length: 11 }, (_, index) => `l${index}`);
   expect((await tools.call("label_pull_request", { add: eleven })).isError).toBe(true);
-  expect(changes).toEqual([]);
+  expect(thoughts).toEqual([]);
   await tools.call("label_pull_request", { add: ["a", "c"], remove: ["b"] });
   expect(thoughts).toEqual(["Labels on #12: +a, +c, -b"]);
 });
