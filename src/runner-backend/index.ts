@@ -50,6 +50,7 @@ import {
   runnerPlanningSessionsSteps,
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
+  getPublishedHeadSteps,
   getWorkItemSteps,
   missingModelOptions,
   runnerRejectionsLine,
@@ -192,6 +193,7 @@ import {
   RunnerUnavailableError,
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
+  SavedWorkNotOnBranch,
   SavedWorkRewritten,
   WORKSPACE_HOOK_LIMIT,
   systemClock,
@@ -1296,26 +1298,41 @@ export function createRemoteAgentRunner(options: {
             branch: string,
             repository: { owner: string; repo: string },
           ): Promise<{ sha: string; branch: string } | undefined> => {
-            let head = await candidateHead(repository);
+            const recorded = await candidateHead(repository);
+            let head = recorded;
             const tip = branch ? await github.ref(`refs/heads/${branch}`, signal) : null;
             if (tip && tip !== head && (await github.contains(tip, head, signal))) {
               await recordCandidate(tip, branch);
               head = tip;
             }
-            const wip = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint
-              ?.wipCommit;
-            if (!wip || wip === head || (await github.contains(head, wip, signal))) return;
+            const saved = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint;
+            const wip = saved?.wipCommit;
+            if (!saved || !wip || wip === head || (await github.contains(head, wip, signal)))
+              return;
             const hidden = branch
               ? await github.ref(checkpointRef(branch), signal).catch((error: unknown) => {
                   throw new CheckpointLookupFailed(branch, { cause: error });
                 })
               : null;
             if (hidden === wip) return { sha: wip, branch };
-            if (!tip || !(await github.contains(tip, wip, signal)))
+            if (!tip)
               throw new Error(
                 `Paws could not restore the saved work at ${wip.slice(0, 7)} from ${branch}: GitHub does not hold it`,
               );
-            await recordCandidate(wip, branch);
+            if (await github.contains(tip, wip, signal)) {
+              await recordCandidate(wip, branch);
+              return undefined;
+            }
+            const published = await store.run((q) => getPublishedHeadSteps(q, itemId));
+            const answered = typeof saved.restartFrom === "object" && saved.restartFrom.tip === tip;
+            if (tip !== recorded && tip !== published && !answered)
+              throw new SavedWorkNotOnBranch(branch, wip, tip);
+            const { wipCommit: _, restartFrom: __, ...rest } = saved;
+            await saveCheckpoint(ownedStore, itemId, rest);
+            await recordCandidate(tip, branch);
+            journal(
+              `item ${itemId}: saved work ${wip.slice(0, 7)} was replaced by ${answered ? "the branch tip" : "Paws's push of"} ${tip.slice(0, 7)}; continuing from ${tip.slice(0, 7)}`,
+            );
             return undefined;
           };
           /**

@@ -68,7 +68,7 @@ import {
 import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
-import { UNCHANGING_ERROR_REASON } from "./unchanging-error";
+import { CONTINUE_FROM_TIP, SAVED_WORK_REASON, UNCHANGING_ERROR_REASON } from "./unchanging-error";
 import {
   FOREIGN_COMMITS_REASON,
   KEEP_FOREIGN_COMMITS,
@@ -506,7 +506,11 @@ export function questionEffects(
     }
     yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
-    if (question.reason === UNCHANGING_ERROR_REASON && item?.state === "queued") {
+    if (
+      (question.reason === UNCHANGING_ERROR_REASON ||
+        question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
+      item?.state === "queued"
+    ) {
       yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
         ready: false,
       });
@@ -536,6 +540,17 @@ export function questionEffects(
       }
       if (question.reason === UNCHANGING_ERROR_REASON) {
         yield* outOfMemory(q, question, "an error waiting can't change");
+        return;
+      }
+      if (question.reason.startsWith(`${SAVED_WORK_REASON}:`)) {
+        const item = yield* getWorkItemSteps(q, question.itemId);
+        const tip = question.reason.slice(SAVED_WORK_REASON.length + 1);
+        if (
+          item?.checkpoint &&
+          question.answer?.trim().toLowerCase() === CONTINUE_FROM_TIP.toLowerCase()
+        )
+          yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, restartFrom: { tip } });
+        yield* outOfMemory(q, question, "the branch no longer held the saved work");
         return;
       }
       if (question.reason === RECOVERY_BUDGET_REASON) {

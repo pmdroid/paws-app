@@ -262,6 +262,19 @@ export class SavedWorkRewritten extends Error {
   }
 }
 
+export class SavedWorkNotOnBranch extends Error {
+  override readonly name = "SavedWorkNotOnBranch";
+  constructor(
+    readonly branch: string,
+    readonly saved: string,
+    readonly tip: string,
+  ) {
+    super(
+      `${branch} now ends at ${tip.slice(0, 7)}, which Paws did not push, and it does not hold the saved work at ${saved.slice(0, 7)}.`,
+    );
+  }
+}
+
 /**
  * Why the person who delegated a task has no runner Paws may start it on. `no-runner` means no
  * runner of theirs, or shared with them, could take the work. `agent-not-signed-in` names their

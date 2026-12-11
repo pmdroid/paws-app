@@ -23,10 +23,11 @@ import {
   getItemCandidate,
   putWorkspaceUser,
   recordItemCandidate,
+  recordItemPullRequest,
   recordLinearInstallation,
   saveCheckpoint,
 } from "../src/db";
-import { isTransient } from "../src/core";
+import { isTransient, setJournalSink } from "../src/core";
 import {
   createRemoteAgentRunner,
   ensureStartOnRemote,
@@ -380,6 +381,40 @@ test("a hidden checkpoint lookup that fails retries instead of starting without 
   expect(result.pushes).toBe(0);
 });
 
+for (const tip of ["candidate", "published"] as const)
+  test(`saved work replaced by Paws's own push of the ${tip} is dropped and the run starts from the tip`, async () => {
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const result = await startScenario({ local: [], push: "works", replaced: tip }).finally(
+      restore,
+    );
+    expect(result.error, result.detail).toBeUndefined();
+    expect(result.head).toBe(result.prHead);
+    expect(result.baseSha).toBe(result.prHead);
+    expect(result.offersRestore).toBe(false);
+    expect(result.wipCommit).toBeUndefined();
+    expect(lines.filter((line) => line.includes("was replaced by"))).toEqual([
+      `item item: saved work ${result.replacedWip!.slice(0, 7)} was replaced by Paws's push of ${result.prHead.slice(0, 7)}; continuing from ${result.prHead.slice(0, 7)}`,
+    ]);
+  });
+
+test("saved work missing from a tip Paws didn't push stops with a typed error instead of retrying", async () => {
+  const result = await startScenario({ local: [], push: "works", replaced: "foreign" });
+  expect((result.error as Error | undefined)?.name, result.detail).toBe("SavedWorkNotOnBranch");
+  expect(isTransient(result.error)).toBe(false);
+  expect(result.baseSha).toBeUndefined();
+  expect(result.wipCommit).toBe(result.replacedWip!);
+});
+
+test("after the answer to continue from the branch tip the run starts there without the saved work", async () => {
+  const result = await startScenario({ local: [], push: "works", replaced: "chosen" });
+  expect(result.error, result.detail).toBeUndefined();
+  expect(result.head).toBe(result.prHead);
+  expect(result.baseSha).toBe(result.prHead);
+  expect(result.wipCommit).toBeUndefined();
+  expect(result.restartFrom).toBeUndefined();
+});
+
 async function startScenario(input: {
   local: string[];
   push: "works" | "fails";
@@ -403,6 +438,7 @@ async function startScenario(input: {
     offBranch?: true;
     stored?: { ancestry?: "fails-once" };
   };
+  replaced?: "candidate" | "published" | "foreign" | "chosen";
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-start-commit-"));
   const source = join(root, "source");
@@ -486,6 +522,14 @@ async function startScenario(input: {
       await git(["--git-dir", mirror, "update-ref", "refs/paws/upstream-main", movedMain]);
     }
   }
+  let replacedWip: string | undefined;
+  if (input.replaced) {
+    const other = join(root, "replaced");
+    await git(["clone", origin, other]);
+    await git(["-C", other, "checkout", "--detach", base]);
+    await commit(other, "Saved work before the rewrite");
+    replacedWip = await git(["-C", other, "rev-parse", "HEAD"]);
+  }
 
   // GitHub, served from the bare repository; a refused push fails like the 403s did.
   let pushes = 0;
@@ -511,7 +555,7 @@ async function startScenario(input: {
 
   let ancestryArmed = false;
   let ancestryFailures = 0;
-  const storedMode = input.hiddenCheckpoint?.stored;
+  const storedMode = input.hiddenCheckpoint?.stored ?? (input.replaced ? {} : undefined);
   const githubCommits: GitHubCommits = {
     ref: (name) =>
       git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", `${name}^{commit}`]).then(
@@ -605,8 +649,11 @@ async function startScenario(input: {
   await saveCheckpoint(db, item.id, {
     phase: "running",
     baseSha: base,
+    ...(input.replaced === "chosen" ? { restartFrom: { tip: prHead } } : {}),
     wipCommit:
-      hiddenWip ?? (input.stoppedBeforeReset ? prHead : input.earlierWip ? earlierWip : localHead),
+      hiddenWip ??
+      replacedWip ??
+      (input.stoppedBeforeReset ? prHead : input.earlierWip ? earlierWip : localHead),
     ...(hiddenWip && earlierMain ? { checkpointMain: { sha: hiddenWip, main: earlierMain } } : {}),
     ...(input.stoppedBeforeReset
       ? {
@@ -617,9 +664,17 @@ async function startScenario(input: {
   if (storedMode)
     await recordItemCandidate(db, {
       itemId: item.id,
-      sha: prHead,
+      sha: input.replaced && input.replaced !== "candidate" ? base : prHead,
       branch: BRANCH,
       recordedAt: now,
+    });
+  if (input.replaced === "published")
+    await recordItemPullRequest(db, {
+      itemId: item.id,
+      pullNumber: 1,
+      pullUrl: null,
+      openedAt: now,
+      published: { head: prHead, line: "" },
     });
   mkdirSync(join(root, "runs"), { recursive: true });
 
@@ -778,6 +833,8 @@ async function startScenario(input: {
       offersRestore: assigned ? "restoreCheckpoint" in assigned : undefined,
       mainSha: assigned?.repository.mainSha,
       hiddenWip,
+      replacedWip,
+      restartFrom: stored?.checkpoint?.restartFrom,
       earlierMain,
       movedMain,
       prompt: assigned?.prompt,

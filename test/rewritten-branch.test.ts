@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src/acp";
-import { SavedWorkRewritten, systemClock } from "../src/core";
+import { SavedWorkNotOnBranch, SavedWorkRewritten, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, saveCheckpoint } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, createRepositoryGit } from "../src/loop";
@@ -17,11 +17,25 @@ const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).p
 const tip = "b".repeat(40);
 const issue = { linearIssueId: "issue", identifier: "ENG-7", title: "Ok", description: null };
 
-for (const [answer, restartFrom] of [
-  [`Continue from ${tip.slice(0, 7)}`, { tip }],
-  ["Start over from main", "main"],
+const rewrittenCase = {
+  name: "a rewritten work branch",
+  body: "The saved work branch was rewritten.",
+  options: [`Continue from ${tip.slice(0, 7)}`, "Start over from main"],
+  error: () => new SavedWorkRewritten("paws/eng-7", "a".repeat(40), tip),
+};
+const notOnBranchCase = {
+  name: "a branch that lost the saved work to a push Paws didn't make",
+  body: "ENG-7 can't continue: paws/eng-7 now ends at bbbbbbb, which Paws did not push",
+  options: ["Continue from the branch tip", "Stop"],
+  error: () => new SavedWorkNotOnBranch("paws/eng-7", "a".repeat(40), tip),
+};
+for (const [answer, restartFrom, kind] of [
+  [`Continue from ${tip.slice(0, 7)}`, { tip }, rewrittenCase],
+  ["Start over from main", "main", rewrittenCase],
+  ["Continue from the branch tip", { tip }, notOnBranchCase],
+  ["Stop", null, notOnBranchCase],
 ] as const)
-  test(`a rewritten work branch asks instead of failing, and ${answer} restarts from it`, async () => {
+  test(`${kind.name} asks once instead of failing, and ${answer} answers it`, async () => {
     const layout = await repoLayout("paws-rewritten-");
     const { db, close } = await tempStore();
     const tracker = createFakeTracker([{ ...issue, subIssues: [] }]);
@@ -29,6 +43,7 @@ for (const [answer, restartFrom] of [
     const outbox = new OutboxDispatcher(db, systemClock);
     let restarted: unknown;
     let sequence = 0;
+    let starts = 0;
     const orchestrator = attachOrchestrator({
       store: db,
       admission: workspaceAdmission(db),
@@ -53,9 +68,8 @@ for (const [answer, restartFrom] of [
             );
           }
           await saveCheckpoint(db, itemId, { phase: "running", wipCommit: "a".repeat(40) });
-          throw new Error("restore", {
-            cause: new SavedWorkRewritten("paws/eng-7", "a".repeat(40), tip),
-          });
+          starts++;
+          throw new Error("restore", { cause: kind.error() });
         },
       },
       launch(input) {
@@ -81,12 +95,17 @@ for (const [answer, restartFrom] of [
       await orchestrator.onLinearEvent(event("created", null));
       await until(async () => tracker.questions.length > 0);
       expect(await stateOfPg(db, "ENG-7")).toBe("awaiting_input");
-      expect(tracker.questions[0]!.body).toStartWith("The saved work branch was rewritten.");
-      expect(tracker.questions[0]!.options).toEqual([
-        `Continue from ${tip.slice(0, 7)}`,
-        "Start over from main",
-      ]);
+      expect(tracker.questions).toHaveLength(1);
+      expect(starts).toBe(1);
+      expect(tracker.questions[0]!.body).toStartWith(kind.body);
+      expect(tracker.questions[0]!.options).toEqual([...kind.options]);
       await orchestrator.onLinearEvent(event("prompted", answer));
+      if (restartFrom === null) {
+        await until(async () => (await stateOfPg(db, "ENG-7")) === "failed");
+        expect(await stateOfPg(db, "ENG-7")).toBe("failed");
+        expect(starts).toBe(1);
+        return;
+      }
       await until(async () => restarted !== undefined);
       expect(restarted).toEqual(restartFrom);
     } finally {

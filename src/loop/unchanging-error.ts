@@ -1,9 +1,23 @@
-import { UserFacingError } from "../core";
+import { SavedWorkNotOnBranch, UserFacingError } from "../core";
 import { runnerAgentName } from "../db";
 
 export const UNCHANGING_ERROR_REASON = "unchanging_error";
 export const UNCHANGING_ERROR_RETRY = "Retry";
 export const UNCHANGING_ERROR_STOP = "Stop";
+export const SAVED_WORK_REASON = "saved_work_not_on_branch";
+export const CONTINUE_FROM_TIP = "Continue from the branch tip";
+
+export function savedWorkNotOnBranchIn(error: unknown): SavedWorkNotOnBranch | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof SavedWorkNotOnBranch) return current;
+    current = current.cause;
+  }
+  return null;
+}
+
+export function savedWorkQuestion(error: SavedWorkNotOnBranch, identifier: string): string {
+  return `${identifier} can't continue: ${error.message} Waiting won't change this. Choose ${CONTINUE_FROM_TIP} to drop the saved work and start from ${error.tip.slice(0, 7)}, or stop.`;
+}
 
 const NO_RUNNER = /^No paired runner can run (\S+) for this issue right now: (.+)\. Check runner/;
 const SIGNED_OUT = /^(agent not signed in|agent account sign-in needs repair)$/;

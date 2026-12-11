@@ -1002,9 +1002,13 @@ import { toolchainPullContext } from "./toolchain-pull";
 import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
 import { questionEffects } from "./question-effects";
 import {
+  CONTINUE_FROM_TIP,
+  SAVED_WORK_REASON,
   UNCHANGING_ERROR_REASON,
   UNCHANGING_ERROR_RETRY,
   UNCHANGING_ERROR_STOP,
+  savedWorkNotOnBranchIn,
+  savedWorkQuestion,
   signedOutQuestion,
   unchangingErrorQuestion,
 } from "./unchanging-error";
@@ -3940,6 +3944,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     fault: string | NonNullable<ReturnType<typeof recoveryBudgetIn>>,
     reason = UNCHANGING_ERROR_REASON,
+    offered?: readonly string[],
   ): Promise<boolean> {
     const now = this.now();
     const profile =
@@ -3999,13 +4004,15 @@ export class Orchestrator {
         body,
         {
           reason,
-          options: alternate
-            ? [
-                UNCHANGING_ERROR_RETRY,
-                { label: RETRY_ANOTHER_AGENT, value: `${RETRY_ANOTHER_AGENT} (${alternate})` },
-                UNCHANGING_ERROR_STOP,
-              ]
-            : [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
+          options: offered
+            ? [...offered]
+            : alternate
+              ? [
+                  UNCHANGING_ERROR_RETRY,
+                  { label: RETRY_ANOTHER_AGENT, value: `${RETRY_ANOTHER_AGENT} (${alternate})` },
+                  UNCHANGING_ERROR_STOP,
+                ]
+              : [UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
           now,
         },
       );
@@ -5999,6 +6006,7 @@ export class Orchestrator {
       ) {
         const message = error instanceof Error ? error.message : String(error);
         const rewritten = savedWorkRewrittenIn(error);
+        const notOnBranch = savedWorkNotOnBranchIn(error);
         if (
           (error instanceof LinearRateLimitError || LINEAR_RATE_LIMITED.test(message)) &&
           (current.state === "running" || current.state === "verifying")
@@ -6019,6 +6027,16 @@ export class Orchestrator {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
           throw error;
+        } else if (notOnBranch) {
+          if (
+            !(await this.askUnchangingError(
+              current,
+              savedWorkQuestion(notOnBranch, current.linearIdentifier),
+              `${SAVED_WORK_REASON}:${notOnBranch.tip}`,
+              [CONTINUE_FROM_TIP, UNCHANGING_ERROR_STOP],
+            ))
+          )
+            await this.fail(current, "run_error", message, error);
         } else if (rewritten) {
           await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
           await this.askPreparationHelp(current, rewrittenSummary(rewritten));
