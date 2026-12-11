@@ -81,6 +81,19 @@ export const workItemRepositoryQuestion = pgTable("work_item_repository_question
   chosenRepository: jsonb("chosen_repository"),
 });
 
+export const workItemLinkedPull = pgTable("work_item_linked_pull", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => workItem.id),
+  owner: text(),
+  repo: text(),
+  number: integer(),
+  headBranch: text("head_branch"),
+  headSha: text("head_sha"),
+  questionId: text("question_id").references(() => question.id),
+  candidates: jsonb(),
+});
+
 export const workItemScheduling = pgTable(
   "work_item_scheduling",
   {

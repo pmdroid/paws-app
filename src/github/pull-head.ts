@@ -2,7 +2,7 @@ import { memberGitHubCommit, type MemberGitHubIdentity } from "../core";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient } from "./types";
+import { GitHubHttpError, GitHubTokenError, type GitHubClient } from "./types";
 
 type HeadRead = {
   client: GitHubClient;
@@ -37,6 +37,48 @@ export async function readOpenPullHead(
   if (body.state !== "open" || body.head?.repo?.full_name !== `${input.owner}/${input.repo}`)
     return null;
   return typeof body.head.sha === "string" ? body.head.sha : null;
+}
+
+export async function readLinkedPull(input: HeadRead & { number: number }) {
+  input.signal?.throwIfAborted();
+  const read = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
+    token: await acquireOperationToken(input, "pr"),
+    signal: input.signal,
+  });
+  if (read.status === 404) return null;
+  const body = read.body as {
+    state?: unknown;
+    title?: unknown;
+    head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null };
+  } | null;
+  const { ref, sha, repo } = body?.head ?? {};
+  if (read.status !== 200 || typeof ref !== "string" || typeof sha !== "string")
+    throw new Error(`Could not read pull request #${input.number}`);
+  const head = typeof repo?.full_name === "string" ? repo.full_name.toLowerCase() : null;
+  return {
+    open: body!.state === "open",
+    fork: head !== `${input.owner}/${input.repo}`.toLowerCase(),
+    title: typeof body!.title === "string" ? body!.title : "",
+    headBranch: ref,
+    headSha: sha,
+  };
+}
+
+export async function canPushToRepository(input: HeadRead): Promise<boolean> {
+  input.signal?.throwIfAborted();
+  try {
+    await acquireOperationToken(input, "push");
+    return true;
+  } catch (error) {
+    if (
+      (error instanceof GitHubTokenError || error instanceof GitHubHttpError) &&
+      [403, 404, 422].includes(error.status ?? 0)
+    )
+      return false;
+    throw error;
+  }
 }
 
 export async function hasOpenPullOnPrefix(input: HeadRead & { prefix: string }): Promise<boolean> {

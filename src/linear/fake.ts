@@ -54,6 +54,7 @@ export type FakeTracker = LinearSessionAdapter &
       options?: TrackerRequestOptions,
     ): Promise<LinearIssueClosed[]>;
     issuePullRequests: Map<string, IssuePullRequest[]>;
+    issuePullRequestReads: string[];
     issueContexts: Map<string, LinearIssueContext>;
     repositorySuggestionRequests: RepositorySuggestionsInput[];
     repositorySuggestions: Map<string, readonly RepositorySuggestion[]>;
@@ -130,6 +131,7 @@ export type FakeTracker = LinearSessionAdapter &
 
 export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTracker {
   const attachments: IssueAttachment[] = [];
+  const issuePullRequestReads: string[] = [];
   const issueClosures = new Map<string, LinearIssueClosed>();
   const issueClosureReads: (readonly string[])[] = [];
   const issueClosureFailures: Error[] = [];
@@ -184,8 +186,10 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
   return {
     ...createFakeAgentIssues(),
     issuePullRequests,
+    issuePullRequestReads,
     async listIssuePullRequests(id, options) {
       options?.signal?.throwIfAborted();
+      issuePullRequestReads.push(id);
       return issuePullRequests.get(id) ?? [];
     },
     supportsActivityReconciliation: true,

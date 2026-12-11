@@ -127,6 +127,7 @@ import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
+import { takeLinkedPull } from "./linked-pull";
 import {
   RUNNER_REPOSITORY_REASON,
   RUNNER_REPOSITORY_RETRY,
@@ -242,6 +243,7 @@ import {
   githubMirrorsOn,
   loadSettings,
   planningSettings,
+  storedExperimental,
   mergeLaneKey,
   readMergeSettings,
   readQueueSettings,
@@ -4401,6 +4403,10 @@ export class Orchestrator {
         await this.assertJobCurrent(itemId);
       }
       if (!(await this.selectRepository(item))) return;
+      if (!(await this.takeLinkedPull(item))) {
+        await this.flush();
+        return;
+      }
       if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
         if (item.state === "running")
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
@@ -5134,6 +5140,31 @@ export class Orchestrator {
     } finally {
       this.endLive(run.id, live);
     }
+  }
+
+  private async takeLinkedPull(item: WorkItemRecord): Promise<boolean> {
+    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+    const repository = current && (await this.repositoryForItem(current));
+    if (!current || !repository) return true;
+    const github = this.githubForRepository(repository);
+    return takeLinkedPull({
+      store: this.store,
+      item: current,
+      repository,
+      enabled: async () =>
+        storedExperimental(
+          await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
+        ).linkedPullRequests,
+      tracker: this.tracker,
+      github: github && {
+        client: github.client,
+        ...this.gitHubCredentials(github),
+        signal: AbortSignal.any([this.authRecoveryController.signal, AbortSignal.timeout(10_000)]),
+      },
+      begin: (current) => this.beginQueuedItem(current),
+      post: (body) => this.post(item, "thought", body, `${item.id}:linked-pull`),
+      now: this.now(),
+    });
   }
 
   private async planningSessions(): Promise<boolean> {

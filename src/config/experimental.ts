@@ -12,7 +12,7 @@ export function experimentalSettings(home: string): ExperimentalSettings {
   return storedExperimental(readSettingSections(home));
 }
 
-function storedExperimental(sections: SettingSections): ExperimentalSettings {
+export function storedExperimental(sections: SettingSections): ExperimentalSettings {
   const section = sections["experimental"];
   const table =
     typeof section === "object" && section !== null && !Array.isArray(section)
