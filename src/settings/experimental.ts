@@ -23,6 +23,7 @@ export type ExperimentalSettingsOptions = {
 const NAMES: Record<keyof ExperimentalSettings, string> = {
   prLabelTool: "the pull request label tool",
   linkedPullRequests: "linked pull requests",
+  moveStoredSessions: "moving stored sessions to a free runner",
 };
 
 export async function handleExperimentalSettingsRequest(

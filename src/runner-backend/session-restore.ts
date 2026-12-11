@@ -10,6 +10,8 @@ import {
   type Steps,
 } from "../db";
 import type { RunnerCommand } from "../runner-protocol";
+import { itemRunnerAccountSteps } from "../runner-placement";
+import type { StoredSessionMove } from "../scheduler";
 
 const RESTORABLE_AGENTS = new Set(["claude", "codex", "grok"]);
 
@@ -95,6 +97,23 @@ export function* planSessionRestoreSteps(
   };
 }
 
+export function* storedSessionMoveSteps(
+  q: Q,
+  store: Db,
+  input: StoredSessionMove & { now: number },
+  checks: Parameters<typeof itemRunnerAccountSteps>[3] = {},
+): Steps<boolean> {
+  const target = yield* itemRunnerAccountSteps(q, store, input, checks);
+  if (!target) return false;
+  const plan = yield* planSessionRestoreSteps(q, {
+    runId: input.runId,
+    agent: input.agent,
+    targetRunnerId: input.runnerId,
+    ...(target.account ? { targetAccount: target.account } : {}),
+  });
+  return plan.eligible;
+}
+
 /** How the run's earlier runner became unusable, after its name. */
 export async function runnerGoneReason(
   store: Db,
@@ -149,10 +168,11 @@ export async function sessionMoveNotice(input: {
     download: "the saved session couldn't be downloaded",
     integrity: "the saved session didn't match its checksum",
     unpack: "the saved session held a file outside its session folder",
-    load:
-      outcome.versions && outcome.versions.saved !== outcome.versions.target
+    load: !outcome.versions
+      ? "the saved session didn't load"
+      : outcome.versions.saved !== outcome.versions.target
         ? `the saved session didn't load: ${agent} ${outcome.versions.saved} on ${savedOn}, ${outcome.versions.target} on ${to}`
-        : "the saved session didn't load",
+        : "the agent started a new session instead of loading the saved one",
   }[outcome.failure];
   return `${moved} Starting a new session from the last pushed commit: the earlier session couldn't be restored (${reason}).\n`;
 }

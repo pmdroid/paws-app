@@ -1133,7 +1133,7 @@ export type OrchestratorOptions = {
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
   journal?: (line: string) => void;
-  scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
+  scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
   /**
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
    * item out of the slot line and its start timeout. Null when it cannot tell. SQLite only.

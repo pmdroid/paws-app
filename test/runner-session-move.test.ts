@@ -17,6 +17,7 @@ import {
   recordItemCandidate,
   recordLinearInstallation,
   runnerOccupancy,
+  setJournalSink,
   type Db,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
@@ -489,7 +490,7 @@ test("a restore the runner could not finish falls back with the runner's reason"
     ["integrity", "the saved session didn't match its checksum"],
     ["download", "the saved session couldn't be downloaded"],
     ["unpack", "the saved session held a file outside its session folder"],
-    ["load", "the saved session didn't load"],
+    ["load", "the agent started a new session instead of loading the saved one"],
   ] as const) {
     const { onB, notices } = await context.move({
       events: [{ type: "session_restore", restored: false, reason }],
@@ -539,6 +540,39 @@ test("a run moved after waiting for a slot on its pinned runner takes its next t
   });
   expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
   expect(onB.restoreSession?.generation).toBe(sealed!.generation);
+});
+
+test("a run moved at once from its full runner posts and journals the restore outcome", async () => {
+  const { runners } = context;
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const restarted =
+    "Starting a new session from the last pushed commit: the earlier session couldn't be restored";
+  try {
+    for (const [restored, reason, text] of [
+      [true, undefined, "Continuing the agent's session from turn 1."],
+      [
+        false,
+        "load",
+        `${restarted} (the agent started a new session instead of loading the saved one).`,
+      ],
+      [false, "download", `${restarted} (the saved session couldn't be downloaded).`],
+    ] as const) {
+      const { record, notices } = await context.move({
+        events: [{ type: "session_restore", restored, ...(reason ? { reason } : {}) }],
+        change: () =>
+          exec(sql`INSERT INTO runner_slot_move(item_id,run_id,from_runner_id,moved_at)
+            SELECT item_id, id, ${runners.a}, ${context.now} FROM run
+            WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`),
+      });
+      expect(notices).toEqual([`Moved from A to B. ${text}\n`]);
+      expect(lines.filter((line) => line.startsWith("session-restore ")).at(-1)).toBe(
+        `session-restore item=${record.id} from=${runners.a} to=${runners.b} outcome=${reason ?? "restored"}`,
+      );
+    }
+  } finally {
+    restore();
+  }
 });
 
 test("a moved Codex run restores its rollout", async () => {

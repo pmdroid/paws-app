@@ -588,6 +588,33 @@ export function* itemRunnerVerdictsSteps(
   };
 }
 
+export function* itemRunnerAccountSteps(
+  q: Q,
+  store: Db,
+  input: ItemRunnerProfile & { runnerId: string },
+  checks: SignInChecks = {},
+): Steps<{ account?: PlacementAccount } | null> {
+  const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
+  try {
+    const candidates = yield* previewRunnerPlacementSteps(
+      q,
+      { store, now: () => input.now, ...checks },
+      {
+        itemId: input.itemId,
+        profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
+        role: "implementer",
+        purpose: "work",
+        ...placement,
+      },
+    );
+    const found = candidates.find((candidate) => candidate.id === input.runnerId);
+    return found ? (found.account ? { account: found.account } : {}) : null;
+  } catch (error) {
+    if (error instanceof PlacementUnavailableError) return null;
+    throw error;
+  }
+}
+
 export function* ownRunnerFreeSteps(
   q: Q,
   store: Db,
