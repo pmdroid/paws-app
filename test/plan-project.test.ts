@@ -168,7 +168,7 @@ test("a project plan asks to create the project, and Create files it with its is
   const question = (await findOpenQuestion(db, "session"))!;
   expect(question).toMatchObject({
     kind: "plan-approval",
-    options: ["Create project with 3 issues", "Discard"],
+    options: ["Create project with 3 issues", "Create and delegate the first issue", "Discard"],
   });
   expect(question.body).toContain("Proposed project for ENG-1: **Team board**");
   expect(question.body).toContain(`![Mock 1](<${MOCK}>)`);
@@ -195,6 +195,7 @@ test("a project plan asks to create the project, and Create files it with its is
   ]);
   expect(tracker.completedPlaceholders).toEqual([{ issueId: "parent", projectId: project!.id }]);
   expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker.planProjectDelegations).toEqual([]);
   expect(responses()).toEqual([
     [
       `Created the project [Team board](<${project!.url}>) with 3 issues in blocks order:`,
@@ -204,6 +205,33 @@ test("a project plan asks to create the project, and Create files it with its is
       "Nothing was delegated; delegate the first one to start.",
     ].join("\n"),
   ]);
+}, 30_000);
+
+test("Create and delegate the first issue delegates only the first issue, after the relations, once", async () => {
+  const { db, tracker, outbox, itemId, reply, responses } = await setup([block(issues)]);
+  await reply("create", "Create and delegate the first issue");
+  await drain(outbox);
+  expect((await getWorkItem(db, itemId))?.state).toBe("completed");
+  expect(tracker.planProjects).toHaveLength(1);
+  expect(tracker.planProjectIssues).toHaveLength(3);
+  expect(tracker.completedPlaceholders).toHaveLength(1);
+  const [first] = tracker.planProjectIssues;
+  expect(tracker.planProjectDelegations).toEqual([{ issueId: first!.id, relations: 2 }]);
+  expect(responses()).toHaveLength(1);
+  expect(responses()[0]!.split("\n").at(-1)).toBe(`Delegated ${first!.identifier} to Paws.`);
+
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.outbox)
+        .set({ status: "pending", notBefore: 0, lockedBy: null, lockedUntil: null })
+        .where(eq(q.t.outbox.op, "linear.plan_project")),
+    ),
+  );
+  await drain(outbox);
+  expect(tracker.planProjectDelegations).toHaveLength(1);
+  expect(tracker.planProjectIssues).toHaveLength(3);
+  expect(responses()).toHaveLength(1);
 }, 30_000);
 
 test("a filing that fails after the project and one issue reuses both on retry", async () => {

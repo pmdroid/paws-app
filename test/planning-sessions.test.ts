@@ -235,7 +235,7 @@ test("a project plan turn gets the project prompt, publishes a mock and posts th
   expect(prompt.indexOf("consult_agent")).toBeLessThan(prompt.indexOf("publish_artifact"));
   expect(await findOpenQuestion(db, "session")).toMatchObject({
     kind: "plan-approval",
-    options: ["Create project with 1 issue", "Discard"],
+    options: ["Create project with 1 issue", "Create and delegate the first issue", "Discard"],
   });
   expect(trace(2).artifact?.ok).toBe(true);
   const bodies = (await listOutbox(db, "session")).map(

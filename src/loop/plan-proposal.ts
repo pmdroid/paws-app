@@ -100,16 +100,17 @@ export const PLAN_CREATE = (count: number, project = false) =>
   project
     ? `Create project with ${count} issue${count === 1 ? "" : "s"}`
     : `Create ${count} sub-issue${count === 1 ? "" : "s"}`;
+export const PLAN_CREATE_DELEGATE = "Create and delegate the first issue";
 export const PLAN_EDIT = "Edit";
 export const PLAN_DISCARD = "Discard";
 
 export function planOptions(count: number, project = false): QuestionOption[] {
   return project
-    ? [PLAN_CREATE(count, true), PLAN_DISCARD]
+    ? [PLAN_CREATE(count, true), PLAN_CREATE_DELEGATE, PLAN_DISCARD]
     : [PLAN_CREATE(count), PLAN_EDIT, PLAN_DISCARD];
 }
 
-export type PlanDecision = "create" | "discard" | "edit-ask" | "edit";
+export type PlanDecision = "create" | "create-delegate" | "discard" | "edit-ask" | "edit";
 
 /**
  * Only an exact choice files or discards: the button label, or the bare word
@@ -119,6 +120,7 @@ export type PlanDecision = "create" | "discard" | "edit-ask" | "edit";
 export function planDecision(answer: string, count: number, project = false): PlanDecision {
   const text = answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
   if (text === "create" || text === PLAN_CREATE(count, project).toLowerCase()) return "create";
+  if (project && text === PLAN_CREATE_DELEGATE.toLowerCase()) return "create-delegate";
   if (text === PLAN_DISCARD.toLowerCase()) return "discard";
   if (text === PLAN_EDIT.toLowerCase()) return "edit-ask";
   return "edit";
@@ -151,7 +153,7 @@ export function planProposalBody(identifier: string, plan: PlanResult): string {
   lines.push(
     "",
     project
-      ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated. Any other reply is the next planning turn; Discard files nothing.`
+      ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
       : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
   );
   return lines.join("\n");
@@ -182,6 +184,7 @@ export function planFiledResponse(identifier: string, filed: readonly FiledSubIs
 export function planProjectResponse(
   project: { name: string; url: string | null },
   filed: readonly FiledSubIssue[],
+  delegated?: FiledSubIssue | null,
 ): string {
   const link = project.url ? `[${project.name}](<${project.url}>)` : project.name;
   const issues = filed.map((issue, index) =>
@@ -192,7 +195,9 @@ export function planProjectResponse(
   return [
     `Created the project ${link} with ${filed.length} issue${filed.length === 1 ? "" : "s"} in blocks order:`,
     ...issues,
-    "Nothing was delegated; delegate the first one to start.",
+    delegated
+      ? `Delegated ${delegated.identifier} to Paws.`
+      : "Nothing was delegated; delegate the first one to start.",
   ].join("\n");
 }
 

@@ -129,6 +129,11 @@ const UPDATE = `mutation AgentIssueUpdate($id: String!, $input: IssueUpdateInput
   issueUpdate(id: $id, input: $input) { success issue { id identifier url } }
 }`;
 
+const DELEGATE = `query AgentIssueDelegate($id: String!) {
+  viewer { id }
+  issue(id: $id) { id delegate { id } }
+}`;
+
 const RELATE = `mutation AgentIssueRelate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;
@@ -181,6 +186,25 @@ export function cutAgentIssue(issue: AgentIssue): AgentIssue {
     .map((comment) => ({ ...comment, body: comment.body.slice(0, TEXT_LIMITS.comment) }));
   const description = issue.description.slice(0, TEXT_LIMITS.description);
   return { ...issue, description, comments };
+}
+
+export async function delegateIssueOnce(
+  client: LinearClient,
+  id: string,
+  options?: Options,
+): Promise<void> {
+  const data = record(await client.query(DELEGATE, { id }, options));
+  const issue = record(data["issue"]);
+  if (issue["id"] !== id) throw new Error("Linear returned no issue to delegate");
+  if (isRecord(issue["delegate"])) return;
+  const viewer = readString(record(data["viewer"]), "id");
+  if (!viewer) throw new Error("Linear returned no app user to delegate the issue to");
+  const payload = record(
+    record(await client.query(UPDATE, { id, input: { delegateId: viewer } }, options))[
+      "issueUpdate"
+    ],
+  );
+  if (payload["success"] !== true) throw new Error("Linear did not update the issue");
 }
 
 export function createLinearAgentIssueMethods(client: LinearClient) {

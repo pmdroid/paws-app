@@ -5,6 +5,7 @@ import {
   type SubIssueDraft,
 } from "../core";
 import type { TrackerRequestOptions } from "./adapter";
+import { delegateIssueOnce } from "./agent-issues";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 import { stableUuid, subIssueDescription } from "./sub-issues";
@@ -74,6 +75,8 @@ export function createLinearPlanProjectMethods(
   ) => Promise<void>,
 ) {
   return {
+    delegatePlanIssue: (issueId: string, options?: TrackerRequestOptions) =>
+      delegateIssueOnce(client, issueId, options),
     async createPlanProject(
       request: PlanProjectRequest,
       options?: TrackerRequestOptions,
