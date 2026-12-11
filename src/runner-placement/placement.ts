@@ -15,6 +15,7 @@ import {
   getWorkItemSteps,
   insertRunnerExecutionUsageSteps,
   issueVmRunnersSteps,
+  hasLiveIssueVm,
   latestItemIssueVmSteps,
   itemOwnerUserIdSteps,
   lastSuccessfulImplementationSteps,
@@ -439,8 +440,14 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             options,
           )
         : null;
+    const vmRunners = yield* issueVmRunnersSteps(q);
+    const ownVm =
+      input.itemId && input.purpose !== "helper"
+        ? yield* latestItemIssueVmSteps(q, input.itemId)
+        : null;
     const pinnedOnline =
       pinnedReachable &&
+      !(hasLiveIssueVm(ownVm) && ownVm!.runnerId !== pinnedRunnerId) &&
       (agent === undefined ||
         !(yield* modelRefusalSteps(
           q,
@@ -455,13 +462,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         "reason" in pinnedFit &&
         (pinnedFit.refusals ?? []).every((refusal) => UNUSABLE_PIN.has(refusal.reason))
       );
-    const vmRunners = yield* issueVmRunnersSteps(q);
-    const ownVm =
-      input.itemId && input.purpose !== "helper"
-        ? yield* latestItemIssueVmSteps(q, input.itemId)
-        : null;
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
-      ownVm && ownVm.state !== "deleted" && !(ownVm.state === "failed" && ownVm.deletedAt !== null)
+      ownVm && hasLiveIssueVm(ownVm)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
           ? null
           : { code: "other", detail: ISSUE_VM_ELSEWHERE }

@@ -1176,6 +1176,14 @@ async function admit(
         outcomes.set(item.id, "slot");
         continue;
       }
+      const refused = vm && (yield* verdictsFor(item.id))?.runners;
+      if (
+        refused?.length &&
+        refused.every((runner) => runner.rejection !== null && runner.code !== "no_free_capacity")
+      ) {
+        outcomes.set(item.id, "slot");
+        continue;
+      }
       const availability = vm || item.planning ? null : yield* runnerAvailability(item.id);
       const ownerRunner = item.planning
         ? yield* planningRunner(item.id)
@@ -1385,7 +1393,15 @@ async function admit(
                 ? [pause]
                 : [],
         });
+    const deadlocks: string[] = [];
     for (const { item, capped } of waiting) {
+      const codes = new Set(
+        capped
+          ? []
+          : (yield* verdictsFor(item.id))?.runners.map((runner) => runner.rejection && runner.code),
+      );
+      if (codes.size === 2 && codes.has("other") && codes.has("pinned_elsewhere"))
+        deadlocks.push(item.identifier ?? item.id);
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
       const pin = capped ? undefined : (yield* verdictsFor(item.id))?.placementPinnedRunnerId;
       holds.push({
@@ -1484,6 +1500,7 @@ async function admit(
       moves,
       hostRefusals: hostRefusals(verdicts),
       skips,
+      deadlocks,
     };
   });
   const journaled = skipJournaled.get(store) ?? new Map<string, number>();
@@ -1493,6 +1510,11 @@ async function admit(
     if ((journaled.get(pair) ?? -Infinity) > now - SKIP_JOURNAL_MS) continue;
     journaled.set(pair, now);
     journal(`overlap_waiter_skipped ${pair} waiter_reason=${reason}`);
+  }
+  for (const key of result.deadlocks) {
+    if ((journaled.get(`deadlock:${key}`) ?? -Infinity) > now - SKIP_JOURNAL_MS) continue;
+    journaled.set(`deadlock:${key}`, now);
+    journal(`placement deadlock item=${key}`);
   }
   for (const [pair, at] of journaled) if (at <= now - SKIP_JOURNAL_MS) journaled.delete(pair);
   for (const line of result.moves) journal(line);
