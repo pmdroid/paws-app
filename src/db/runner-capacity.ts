@@ -163,9 +163,11 @@ export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, exclu
 
 export function* runnerSlotMetricsSteps(q: Q, now: number) {
   const { runner, runnerCapacity: c } = q.t;
+  // One series per name: revoked rows stop exporting, and if two live rows ever share a
+  // name, the most recently seen one wins.
   return yield* q.all(
     q.orm
-      .select({
+      .selectDistinctOn([runner.name], {
         name: runner.name,
         lastSeenAt: runner.lastSeenAt,
         capacity: sql<number | null>`case when ${c.capacity} is not null
@@ -175,7 +177,14 @@ export function* runnerSlotMetricsSteps(q: Q, now: number) {
         occupied: runnerSlotOccupancySql(sql`${runner.id}`, now),
       })
       .from(runner)
-      .leftJoin(c, eq(c.runnerId, runner.id)),
+      .leftJoin(c, eq(c.runnerId, runner.id))
+      .where(and(isNull(runner.revokedAt), ne(runner.status, "revoked")))
+      .orderBy(
+        runner.name,
+        sql`${runner.lastSeenAt} desc nulls last`,
+        desc(runner.createdAt),
+        desc(runner.id),
+      ),
   );
 }
 

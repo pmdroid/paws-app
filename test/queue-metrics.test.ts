@@ -195,4 +195,63 @@ describe("queue metrics", () => {
       })),
     );
   });
+  test("revoked runners leave the slot gauges, paused ones stay, and one live row per name exports", async () => {
+    const db = await store();
+    await withoutForeignKeys(db);
+    const base = { workspaceId: "ws", createdAt: START, ownerUserId: "user", status: "active" };
+    const revoked = { ...base, status: "revoked", revokedAt: START - 60_000 };
+    const seen = START - 30_000;
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runner).values([
+          { ...revoked, id: "gone", name: "Retired", lastSeenAt: seen },
+          { ...revoked, id: "old1", name: "Shared", lastSeenAt: seen },
+          { ...revoked, id: "old2", name: "Shared", lastSeenAt: seen + 1 },
+          { ...revoked, id: "old3", name: "Shared", lastSeenAt: null },
+          { ...base, id: "live", name: "Shared", lastSeenAt: START - 400_000 },
+          { ...base, id: "paused", name: "Resting", status: "paused", lastSeenAt: seen },
+          { ...revoked, id: "vm", name: "paws-iv-1", isolation: "issue_vm", lastSeenAt: null },
+          { ...base, id: "twinOld", name: "Twin", lastSeenAt: START - 400_000 },
+          { ...base, id: "twinNew", name: "Twin", lastSeenAt: seen },
+        ]),
+      (q) =>
+        q.orm.insert(q.t.runnerCapacity).values(
+          [
+            ["gone", 3],
+            ["old1", 7],
+            ["old2", 7],
+            ["old3", 7],
+            ["live", 2],
+            ["paused", 3],
+            ["vm", 1],
+            ["twinOld", 5],
+            ["twinNew", 6],
+          ].map(([runnerId, capacity]) => ({
+            runnerId: String(runnerId),
+            capacity: Number(capacity),
+          })),
+        ),
+    );
+    const recorder = createMetricsRecorder({ now: () => START });
+    await recordQueueDepths(db, { recorder, now: START });
+    const samples = recorder.drain(Infinity);
+    const series = (name: string) =>
+      samples.filter((row) => row.name === name).map(({ labels, gauge }) => [labels.runner, gauge]);
+    expect(series("runner.online").sort()).toEqual([
+      ["Resting", 1],
+      ["Shared", 0],
+      ["Twin", 1],
+    ]);
+    expect(series("runner.slots.capacity").sort()).toEqual([
+      ["Resting", 3],
+      ["Shared", 2],
+      ["Twin", 6],
+    ]);
+    expect(series("runner.slots.occupied").sort()).toEqual([
+      ["Resting", 0],
+      ["Shared", 0],
+      ["Twin", 0],
+    ]);
+  });
 });
