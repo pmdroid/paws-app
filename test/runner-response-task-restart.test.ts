@@ -2,16 +2,17 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { count, eq, sql } from "drizzle-orm";
 import type { AcpEvent } from "../src/acp";
-import { PawsShutdown, RunnerCapacityWait } from "../src/core";
+import { PawsShutdown, RunnerCapacityWait, type ResponseTaskMode } from "../src/core";
 import {
   beginImplementRun,
   bindLinearSessionTask,
+  bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   getRun,
   getWorkItem,
@@ -55,7 +56,10 @@ const TRANSCRIPT = Buffer.from(
   })}\n`,
 );
 
-async function fixture(pollIntervalMs: number | null = 5) {
+const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" };
+
+/** `queued` starts the item queued with an active run and binds a repository, as a start does. */
+async function fixture(pollIntervalMs: number | null = 5, queued?: { mode: ResponseTaskMode }) {
   const root = mkdtempSync(join(tmpdir(), "paws-response-restart-"));
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
@@ -111,9 +115,28 @@ async function fixture(pollIntervalMs: number | null = 5) {
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
   );
-  await saveTaskMode(db, item.id, "answer");
+  await saveTaskMode(db, item.id, queued?.mode ?? "answer", 0, queued !== undefined);
   const worktree = join(root, "task");
   mkdirSync(worktree);
+  if (queued) {
+    await bindWorkItemRepository(db, item.id, REPOSITORY);
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.repositoryCatalog).values({
+          repository: "acme/paws",
+          ...REPOSITORY,
+          defaultBranch: "main",
+          refreshedAt: now,
+        }),
+      (q) =>
+        q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, item.id)),
+    );
+    const commit = "a".repeat(40);
+    writeFileSync(`${worktree}.repository.json`, JSON.stringify({ ...REPOSITORY, commit }), {
+      mode: 0o600,
+    });
+  }
 
   const keys = generateKeyPairSync("ed25519");
   let downloads = 0;
@@ -540,3 +563,26 @@ test("a result committed while Paws is down completes the reattached run", async
     await f.close();
   }
 }, 60_000);
+
+for (const mode of ["plan", "answer"] as const)
+  test(`a queued ${mode} item with an active run and a repository is placed on a free runner`, async () => {
+    const f = await fixture(5, { mode });
+    try {
+      expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
+        state: "queued",
+        currentRunId: f.run.id,
+      });
+      expect((await getRun(f.db, f.run.id))?.status).toBe("active");
+      const turn = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+      await f.until(() => f.tasks.length === 1);
+      expect(f.tasks[0]).toMatchObject({
+        runId: f.run.id,
+        purpose: mode,
+        repository: { owner: "acme", repo: "paws" },
+      });
+      expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
+      expect(await turn).toMatchObject({ stopReason: "end_turn" });
+    } finally {
+      await f.close();
+    }
+  }, 60_000);
