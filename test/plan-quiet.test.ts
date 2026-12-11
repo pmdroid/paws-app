@@ -288,3 +288,38 @@ test("a plain plan still restarts on the first edit reply", async () => {
   expect(rounds.map((round) => round.key.split(":")[0])).toEqual(["plan-edit"]);
   expect(rounds[0]!.handoff).toContain("Requested change: Drop the cards.");
 }, 30_000);
+
+test("Discard as an answer to the agent's question answers it and cancels nothing", async () => {
+  const { db, clock, jobs, reply, tracker } = await setup([
+    { text: PROJECT, ask: "Should the old board stay?" },
+    { text: PROJECT },
+  ]);
+  await jobs.tick();
+  const question = (await findOpenQuestion(db, "session"))!;
+  expect(question.kind).toBe("agent");
+  await reply("discard", "Discard");
+  expect((await getWorkItem(db, await onlyItem(db)))?.state).toBe("awaiting_input");
+  clock.advance(60_000);
+  await jobs.tick();
+  const answers = (await resumes(db)).filter(
+    (round) => round.key === `resume:answer:${question.id}`,
+  );
+  expect(answers[0]!.handoff).toContain("Answer: Discard");
+  expect(tracker.planProjectRequests).toEqual([]);
+}, 30_000);
+
+test("Create after a held edit joins the edit round instead of filing", async () => {
+  const { db, clock, jobs, reply, tracker } = await setup([{ text: PROJECT }]);
+  await jobs.tick();
+  expect((await findOpenQuestion(db, "session"))?.kind).toBe("plan-approval");
+  await reply("edit", "Also add a docs issue.");
+  clock.advance(10_000);
+  await reply("create", "Create");
+  expect(tracker.planProjectRequests).toEqual([]);
+  clock.advance(60_000);
+  await jobs.tick();
+  const rounds = await resumes(db);
+  expect(rounds.map((round) => round.key.split(":")[0])).toEqual(["plan-edit"]);
+  expect(rounds[0]!.handoff).toContain("Requested change: Also add a docs issue.\n\nCreate");
+  expect(tracker.planProjectRequests).toEqual([]);
+}, 30_000);

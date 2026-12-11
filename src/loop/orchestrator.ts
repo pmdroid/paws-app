@@ -1505,7 +1505,7 @@ export class Orchestrator {
       : null;
     if (
       prompt &&
-      openQuestion?.kind !== "plan-approval" &&
+      !openQuestion &&
       (await this.projectPlanPrompt(event, prompt.sessionId, prompt.body))
     )
       return;
@@ -1958,8 +1958,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const routed = await this.store.run((q) => workItemForSessionSteps(q, sessionId));
     const item = routed ? await this.store.run((q) => getWorkItemSteps(q, routed.id)) : null;
-    if (!item || isTerminalWorkItemState(item.state) || !(await this.isProjectPlan(item.id)))
-      return false;
+    if (!item || item.state !== "running" || !(await this.isProjectPlan(item.id))) return false;
     const choice = projectPlanChoice(body);
     const now = this.now();
     if (choice === "discard") {
@@ -1992,7 +1991,6 @@ export class Orchestrator {
       await this.flush();
       return true;
     }
-    if (item.state !== "running") return false;
     await this.recordTurn(event);
     return true;
   }
@@ -2003,8 +2001,15 @@ export class Orchestrator {
     if (question.kind === "plan-approval") {
       const proposal = await this.store.run((q) => getPlanProposalSteps(q, question.id));
       const decision = proposal && planDecision(event.body ?? "", proposal.drafts.length, true);
-      if (decision === "create" || decision === "create-delegate" || decision === "discard")
+      const held = (
+        await this.store.run((q) => listPendingLinearTurnsSteps(q, question.sessionId))
+      ).filter((turn) => turn.eventKey !== event.dedupeKey);
+      if (decision === "discard") {
+        const keys = held.map((turn) => turn.eventKey);
+        await this.store.transaction((q) => discardLinearTurnsSteps(q, question.sessionId, keys));
         return false;
+      }
+      if ((decision === "create" || decision === "create-delegate") && !held.length) return false;
     }
     await this.armPlanQuiet(question.sessionId, event.dedupeKey);
     return true;
@@ -2026,8 +2031,8 @@ export class Orchestrator {
 
   private async answerHeldPlanReplies(sessionId: string): Promise<void> {
     const turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
-    const latest = Math.max(...turns.map((turn) => turn.createdAtMs));
     if (!turns.length) return;
+    const latest = turns.reduce((max, turn) => Math.max(max, turn.createdAtMs), 0);
     if (latest + PLAN_QUIET_MS > this.now()) {
       await this.armPlanQuiet(sessionId, `${turns.at(-1)!.eventKey}:${latest}`, latest);
       return;
@@ -5550,14 +5555,16 @@ export class Orchestrator {
       if (!(await turn(prompt, responseComments))) return;
       starting = false;
       const sessionKey = item.sessionKey;
-      const turnCap = projectPlan ? Number.POSITIVE_INFINITY : RESPONSE_COMMENT_TURNS;
+      const turnCap = projectPlan ? PLAN_REPLY_TURNS : RESPONSE_COMMENT_TURNS;
+      let seen: string | undefined;
       for (let extra = 0; extra < turnCap; extra++) {
         const later = await this.linearCommentBrief(item);
         const replies =
           projectPlan && sessionKey
             ? await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey))
             : [];
-        if (later === null && !replies.length) break;
+        if (later?.text === seen && !replies.length) break;
+        seen = later?.text;
         const again = [
           later?.text,
           ...replies.map((reply) => reply.body),
@@ -17260,6 +17267,7 @@ const OUTBOX_WAIT_MS = 30_000;
 const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
+const PLAN_REPLY_TURNS = 20;
 const PLAN_QUIET_JOB = "linear.plan_quiet";
 const PLAN_HELD_KINDS: readonly string[] = ["plan-approval", "agent", "clarification"];
 
