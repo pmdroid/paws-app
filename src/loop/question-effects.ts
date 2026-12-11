@@ -482,6 +482,7 @@ export function questionEffects(
           sessionId: question.sessionId,
           issueId: proposal.parentIssueId,
           identifier: item.linearIdentifier,
+          ...(decision === "create-delegate" ? { delegate: true } : {}),
         },
         now: input.now,
       });

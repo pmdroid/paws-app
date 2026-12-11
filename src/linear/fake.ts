@@ -148,6 +148,16 @@ function fakePlanProjects(
     planProjectRelations: [] as { issueId: string; relatedIssueId: string }[],
     completedPlaceholders: [] as { issueId: string; projectId: string }[],
     planProjectFailures: new Map<number, Error>(),
+    planProjectDelegations: [] as { issueId: string; relations: number }[],
+    planProjectDelegates: new Map<string, string>(),
+    async delegatePlanIssue(issueId: string, options?: TrackerRequestOptions): Promise<void> {
+      options?.signal?.throwIfAborted();
+      if (!fake.planProjectIssues.some((entry) => entry.id === issueId))
+        throw new Error("Linear returned no issue to delegate");
+      if (fake.planProjectDelegates.has(issueId)) return;
+      fake.planProjectDelegates.set(issueId, "Paws");
+      fake.planProjectDelegations.push({ issueId, relations: fake.planProjectRelations.length });
+    },
     async createPlanProject(
       request: PlanProjectRequest,
       options?: TrackerRequestOptions,

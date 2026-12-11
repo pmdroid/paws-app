@@ -413,6 +413,11 @@ async function filePlanProject(
           options,
         );
   await store.transaction((q) => recordPlanFiledSteps(q, questionId, filed.issues, Date.now()));
+  const first = payload["delegate"] === true ? filed.issues[0] : undefined;
+  if (first) {
+    if (!tracker.delegatePlanIssue) throw new Error("Linear delegation is unavailable");
+    await tracker.delegatePlanIssue(first.id, options);
+  }
   await store.transaction((q) =>
     enqueueOutboxOnceSteps(q, {
       target: "linear",
@@ -423,7 +428,7 @@ async function filePlanProject(
         sessionId,
         questionId,
         kind: "response",
-        body: planProjectResponse({ name: project.name, url: filed.url }, filed.issues),
+        body: planProjectResponse({ name: project.name, url: filed.url }, filed.issues, first),
       },
     }),
   );

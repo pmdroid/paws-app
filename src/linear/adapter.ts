@@ -70,6 +70,8 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
     request: PlanProjectRequest,
     options?: TrackerRequestOptions,
   ): Promise<PlanProjectFiled>;
+  /** Delegate the issue to Paws unless it already has a delegate. */
+  delegatePlanIssue?(issueId: string, options?: TrackerRequestOptions): Promise<void>;
   /**
    * File an issue from a pre-existing review finding next to the related issue, in Triage and
    * not delegated. Idempotent per `key`.

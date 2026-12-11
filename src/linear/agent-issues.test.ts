@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentIssueId, createLinearAgentIssueMethods } from "./agent-issues";
+import { agentIssueId, createLinearAgentIssueMethods, delegateIssueOnce } from "./agent-issues";
 import { createFakeTracker } from "./fake";
 
 const ENG = { id: "team-eng", key: "ENG" };
@@ -252,4 +252,18 @@ test("the fake tracker keeps created issues per key and applies the team rule to
     call.operation.replace("AgentIssue", ""),
   );
   expect(operations).toEqual(["create", "create", "update", "assign", "update"]);
+});
+
+test("delegateIssueOnce sets the delegate only when the issue has none", async () => {
+  const data = {
+    viewer: { id: "app" },
+    issue: { id: UUID, delegate: null },
+    issueUpdate: { success: true },
+  };
+  const fresh = client(data);
+  await delegateIssueOnce(fresh as never, UUID);
+  expect(fresh.variables).toEqual([{ id: UUID }, { id: UUID, input: { delegateId: "app" } }]);
+  const delegated = client({ ...data, issue: { id: UUID, delegate: { id: "app" } } });
+  await delegateIssueOnce(delegated as never, UUID);
+  expect(delegated.variables).toEqual([{ id: UUID }]);
 });

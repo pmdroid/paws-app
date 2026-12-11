@@ -122,6 +122,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   deleteIssueAttachment: "issue-attachment",
   createSubIssues: "sub-issues",
   createPlanProject: "plan-project",
+  delegatePlanIssue: "plan-project",
   fileFindingIssue: "finding-issue",
   slackIssueTeam: "slack-issue",
   fileSlackIssue: "slack-issue",
