@@ -10,6 +10,7 @@ export {
   schedulerPaths,
   type IssueVmPlacement,
   type SchedulerOptions,
+  type StoredSessionMove,
 } from "./scheduler";
 export { createAdmission } from "./admission";
 export type { Admission, HeldReason, ItemAdmission } from "./admission";

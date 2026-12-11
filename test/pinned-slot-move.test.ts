@@ -2,16 +2,18 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   insertRun,
+  listAgentBindings,
   listItemHolds,
   runnerSlotMoveSteps,
   schedulerRunnerSlots,
   setJournalSink,
   type Db,
 } from "../src/db";
+import { storedSessionMoveSteps } from "../src/runner-backend";
 import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
-import { seed } from "./pglite-fixtures";
+import { offerFixtureModels, seed, signInFixtureRunner } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -21,12 +23,18 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-async function pinnedToFullRunner(otherFree: boolean, pinned = ["pinned"]) {
+async function pinnedToFullRunner(
+  otherFree: boolean,
+  pinned = ["pinned"],
+  { agent = "claude", pinnedSlots = 1 } = {},
+) {
   const { db, close } = await tempStore();
   closers.push(close);
-  const { pair, queue, workspace } = await workspaceWithRunners(db);
-  const hetzner1 = await pair("hetzner-01", 1, [REPOSITORY]);
+  const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+  const hetzner1 = await pair("hetzner-01", pinnedSlots, [REPOSITORY]);
   const hetzner2 = await pair("hetzner-02", 1, [REPOSITORY]);
+  if (agent !== "claude")
+    for (const runnerId of [hetzner1, hetzner2]) await signInFixtureRunner(db, runnerId, agent);
   const work = (runId: string, runnerId: string, ended: boolean) =>
     seed(db, (q) =>
       q.orm.insert(q.t.runnerWork).values({
@@ -59,16 +67,94 @@ async function pinnedToFullRunner(otherFree: boolean, pinned = ["pinned"]) {
     await work(run.id, hetzner1, true);
     runs.push(run.id);
   }
-  const pass = async (now: number, ownerCap?: number) => {
+  const pass = async (now: number, ownerCap?: number, moveStoredSessions = false) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: now }));
     return dispatch(db, {
       now,
       ownerCap: ownerCap ?? null,
       admission: workspaceAdmission(db),
-      itemRunners: (q, itemId) => itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", now }),
+      itemRunners: (q, itemId) => itemRunnerVerdictsSteps(q, db, { itemId, agent, now }),
+      ...(moveStoredSessions
+        ? { storedSessionMove: (q, input) => storedSessionMoveSteps(q, db, input) }
+        : {}),
     });
   };
-  return { db, pass, hetzner1, hetzner2, runId: runs[0]! };
+  const runId = runs[0]!;
+  const binding = async (runnerId: string) =>
+    (await listAgentBindings(db, workspace.id)).find(
+      (b) => b.runnerId === runnerId && b.agent === agent && b.removedAt === null,
+    )!;
+  const storeSession = async ({ status = "sealed", sameAccount = true } = {}) => {
+    const source = await binding(hetzner1);
+    const target = await binding(hetzner2);
+    if (sameAccount)
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccountBinding)
+          .set({ accountId: source.accountId })
+          .where(eq(q.t.agentAccountBinding.id, target.id)),
+      );
+    if (agent !== "opencode")
+      await seed(db, (q) =>
+        q.orm.insert(q.t.agentSessionSnapshot).values({
+          runId,
+          generation: 1,
+          itemId: pinned[0]!,
+          workspaceId: workspace.id,
+          runnerId: hetzner1,
+          ownerUserId: userId,
+          agent,
+          agentVersion: "2.1.7",
+          sessionId: "agent-session",
+          workspacePath: "/var/lib/paws-agent/work/pinned",
+          commitSha: "2".repeat(40),
+          turn: 1,
+          sizeBytes: 10,
+          sealedSize: 10,
+          sha256: "0".repeat(64),
+          status,
+          createdAt: NOW,
+          ...(status === "sealed" ? { sealedAt: NOW } : {}),
+        }),
+      );
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.runnerCommand).values({
+          id: `command-${runId}`,
+          runnerId: hetzner1,
+          runId,
+          generation: 1,
+          kind: "run",
+          envelope: {},
+          expiresAt: NOW,
+          acknowledgedAt: NOW,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          commandId: `command-${runId}`,
+          workspaceId: workspace.id,
+          runnerId: hetzner1,
+          agent,
+          accountId: source.accountId,
+          bindingId: source.id,
+          named: 1,
+          recordedAt: NOW,
+        }),
+      (q) =>
+        q.orm.insert(q.t.runnerAgent).values(
+          [hetzner1, hetzner2].map((runnerId) => ({
+            runnerId,
+            agent,
+            version: "2.1.7",
+            status: "current",
+            reportedAt: NOW,
+          })),
+        ),
+    );
+    for (const runnerId of [hetzner1, hetzner2]) await offerFixtureModels(db, runnerId, agent, []);
+  };
+  return { db, pass, hetzner1, hetzner2, runId, storeSession };
 }
 
 const slotMove = (db: Db, itemId = "pinned") => db.run((q) => runnerSlotMoveSteps(q, itemId));
@@ -156,4 +242,70 @@ test("an item a later admission check holds back records and announces no move",
   expect(await pass(NOW + 31 * MINUTE, 1)).toEqual([]);
   expect(await slotMove(db)).toBeNull();
   expect((await thoughts(db)).filter(({ key }) => key.startsWith("slot-move:"))).toHaveLength(0);
+});
+
+const journaledMoves = async (run: () => Promise<unknown>) => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    await run();
+  } finally {
+    restore();
+  }
+  return lines.filter((line) => line.startsWith("moved "));
+};
+
+test("with moving stored sessions on, a stored Claude session moves to a free runner at once", async () => {
+  const { db, pass, hetzner1, hetzner2, runId, storeSession } = await pinnedToFullRunner(true);
+  await storeSession();
+  expect(await pass(NOW, undefined, true)).toEqual([]);
+  const lines = await journaledMoves(async () =>
+    expect(await pass(NOW + MINUTE, undefined, true)).toEqual(["pinned"]),
+  );
+  expect(lines).toEqual([
+    "moved pinned from hetzner-01: its session is stored and hetzner-02 is free",
+  ]);
+  expect(await slotMove(db)).toEqual({ runId, fromRunnerId: hetzner1, movedAt: NOW + MINUTE });
+  expect(
+    (await schedulerRunnerSlots(db, NOW + MINUTE)).find((row) => row.itemId === "pinned")?.runnerId,
+  ).toBe(hetzner2);
+});
+
+const WAITS = [
+  ["the switch is off", {}, {}, false],
+  ["the free runner is signed in to another account", {}, { sameAccount: false }, true],
+  ["the session is OpenCode's", { agent: "opencode" }, {}, true],
+  ["the snapshot is still uploading", {}, { status: "uploading" }, true],
+  ["there is no snapshot", {}, null, true],
+] as const;
+
+test.each(WAITS)("a pinned item waits 30 minutes when %s", async (_name, fixture, session, on) => {
+  const { db, pass, storeSession } = await pinnedToFullRunner(true, ["pinned"], fixture);
+  if (session) await storeSession(session);
+  expect(await pass(NOW, undefined, on)).toEqual([]);
+  expect(await pass(NOW + 29 * MINUTE, undefined, on)).toEqual([]);
+  expect(await slotMove(db)).toBeNull();
+  const lines = await journaledMoves(async () =>
+    expect(await pass(NOW + 31 * MINUTE, undefined, on)).toEqual(["pinned"]),
+  );
+  expect(lines).toEqual([
+    "moved pinned from hetzner-01 to hetzner-02 after 31 minutes waiting for a slot",
+  ]);
+});
+
+test("a stored session stays on its runner while that runner has a free slot", async () => {
+  const fixture = await pinnedToFullRunner(true, ["pinned"], { pinnedSlots: 2 });
+  await fixture.storeSession();
+  expect(await fixture.pass(NOW, undefined, true)).toEqual(["pinned"]);
+  expect(await slotMove(fixture.db)).toBeNull();
+});
+
+test("a stored session moved within the last hour does not move again at once", async () => {
+  const { db, pass, hetzner1, storeSession } = await pinnedToFullRunner(true);
+  await storeSession();
+  const earlier = { runId: "earlier-run", fromRunnerId: hetzner1, movedAt: NOW - 10 * MINUTE };
+  await seed(db, (q) => q.orm.insert(q.t.runnerSlotMove).values({ itemId: "pinned", ...earlier }));
+  expect(await pass(NOW, undefined, true)).toEqual([]);
+  expect(await pass(NOW + MINUTE, undefined, true)).toEqual([]);
+  expect(await slotMove(db)).toEqual(earlier);
 });

@@ -103,6 +103,13 @@ type Admission = {
   sessionId: string | null;
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+export type StoredSessionMove = {
+  itemId: string;
+  runId: string;
+  agent: string;
+  model: string | null;
+  runnerId: string;
+};
 export type SchedulerOptions = {
   accountChecks?: Parameters<typeof accountLimitClearedSteps>[3];
   now?: number;
@@ -127,6 +134,7 @@ export type SchedulerOptions = {
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
   onWaits?: (waits: readonly ItemWait[]) => unknown;
   itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdicts | null>;
+  storedSessionMove?: (q: Q, input: StoredSessionMove & { now: number }) => Steps<boolean>;
   waitingFor?: (
     verdicts: ItemRunnerVerdicts | null,
     open: boolean,
@@ -959,13 +967,20 @@ async function admit(
     const moves: string[] = [];
     const tentative = new Map<
       string,
-      { previous: RunnerSlotMove | null; from: string; minutes: number }
+      {
+        previous: RunnerSlotMove | null;
+        from: string;
+        minutes: number;
+        stored: StoredSessionMove | null;
+      }
     >();
     const pinnedHolds = slots && options.itemRunners ? yield* pinnedHoldsSteps(q) : null;
     for (const item of candidates) {
       const hold = pinnedHolds?.get(item.id);
       const runId = item.currentRunId;
-      if (!hold?.runnerId || hold.since === null || now - hold.since < SLOT_MOVE_WAIT_MS) continue;
+      if (!hold?.runnerId || hold.since === null) continue;
+      const early = now - hold.since < SLOT_MOVE_WAIT_MS;
+      if (early && !options.storedSessionMove) continue;
       if (!runId || item.mergeAt !== null || held.some((entry) => entry.itemId === item.id))
         continue;
       const verdicts = yield* verdictsFor(item.id);
@@ -978,13 +993,24 @@ async function admit(
       answers.delete(item.id);
       const to = yield* openRunner(item.id);
       const target = to ? (yield* verdictsFor(item.id))?.runners.find((r) => r.id === to) : null;
-      if (!target) {
+      const stored =
+        early && target
+          ? {
+              itemId: item.id,
+              runId,
+              agent: verdicts.agent,
+              model: verdicts.model ?? null,
+              runnerId: target.id,
+            }
+          : null;
+      if (!target || (stored && !(yield* options.storedSessionMove!(q, { ...stored, now })))) {
         yield* saveRunnerSlotMoveSteps(q, item.id, previous);
         answers.set(item.id, verdicts);
         continue;
       }
       const from = verdicts.runners.find((r) => r.id === hold.runnerId)?.name ?? hold.runnerId;
-      tentative.set(item.id, { previous, from, minutes: Math.floor((now - hold.since) / 60_000) });
+      const minutes = Math.floor((now - hold.since) / 60_000);
+      tentative.set(item.id, { previous, from, minutes, stored });
     }
     const planningUsed = yield* runnerPlanningSessionsSteps(q, now);
     const planningWaits = new Map<string, string>();
@@ -1222,17 +1248,25 @@ async function admit(
       admitted.push(item.id);
       if (!item.planning && (!vm || (runnerId && slots?.open.has(runnerId)))) free -= 1 - reused;
     }
-    for (const [itemId, { previous, from, minutes }] of tentative) {
+    for (const [itemId, { previous, from, minutes, stored }] of tentative) {
       const to = choices.get(itemId);
       const target = to && answers.get(itemId)?.runners.find((r) => r.id === to)?.name;
       const item = byId.get(itemId)!;
-      if (!admitted.includes(itemId) || !target) {
+      if (
+        !admitted.includes(itemId) ||
+        !target ||
+        (stored &&
+          to !== stored.runnerId &&
+          !(yield* options.storedSessionMove!(q, { ...stored, runnerId: to!, now })))
+      ) {
         yield* saveRunnerSlotMoveSteps(q, itemId, previous);
         answers.delete(itemId);
         continue;
       }
       moves.push(
-        `moved ${item.identifier ?? itemId} from ${from} to ${target} after ${minutes} minutes waiting for a slot`,
+        stored
+          ? `moved ${item.identifier ?? itemId} from ${from}: its session is stored and ${target} is free`
+          : `moved ${item.identifier ?? itemId} from ${from} to ${target} after ${minutes} minutes waiting for a slot`,
       );
       if (item.sessionId)
         yield* enqueueOutboxOnceSteps(q, {
@@ -1243,7 +1277,9 @@ async function admit(
           payload: {
             sessionId: item.sessionId,
             kind: "thought",
-            body: `Moving this work from ${from} to ${target}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target} from its last checkpoint.`,
+            body: stored
+              ? `Moving this work from ${from} to ${target}: its session is stored and ${target} is free. The next turn continues the agent's session on ${target}.`
+              : `Moving this work from ${from} to ${target}: it waited ${minutes} minutes for a free slot on ${from}. The next turn continues on ${target} from its last checkpoint.`,
           },
           now,
         });

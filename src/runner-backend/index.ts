@@ -2134,7 +2134,10 @@ export function createRemoteAgentRunner(options: {
                   : undefined;
               if (restoreNotice) {
                 // An eligible restore waits for the runner's session_restore event.
-                if (restorePlan && !restorePlan.eligible)
+                if (restorePlan && !restorePlan.eligible) {
+                  journal(
+                    `session-restore item=${itemId} from=${restoreNotice.from} to=${restoreNotice.to} outcome=${restorePlan.failure}`,
+                  );
                   await emit({
                     type: "progress",
                     text: await sessionMoveNotice({
@@ -2143,6 +2146,7 @@ export function createRemoteAgentRunner(options: {
                       outcome: { restored: false, failure: restorePlan.failure },
                     }),
                   });
+                }
               } else if (pinnedRunnerId && pinnedRunnerId !== selected.id)
                 await emit({
                   type: "progress",
@@ -2434,6 +2438,9 @@ export function createRemoteAgentRunner(options: {
               if (event.type === "session_restore" && restore) {
                 const { notice, plan } = restore;
                 restore = undefined;
+                journal(
+                  `session-restore item=${itemId} from=${notice.from} to=${notice.to} outcome=${event.restored ? "restored" : (event.reason ?? "load")}`,
+                );
                 await emit(
                   {
                     type: "progress",
@@ -3466,6 +3473,7 @@ export {
 } from "./start-commit";
 
 export { remoteCommandsGoneSteps } from "./released";
+export { storedSessionMoveSteps } from "./session-restore";
 
 export { createRemoteCheckpoint } from "./checkpoint";
 

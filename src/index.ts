@@ -118,6 +118,7 @@ import {
   memberVmProvider,
   readMemberVmSizes,
   readVmProviderToken,
+  experimentalSettings,
   resolveTimeLimits,
   loadRunnerControl,
   pawsPaths,
@@ -378,7 +379,12 @@ import {
   issueVmPlacementSteps,
   type IssueVmDrivers,
 } from "./issue-vm";
-import { createAdmission, registerScheduler, saveSchedulingContextSteps } from "./scheduler";
+import {
+  createAdmission,
+  registerScheduler,
+  saveSchedulingContextSteps,
+  type StoredSessionMove,
+} from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -518,6 +524,7 @@ import {
   fetchRunnerCandidate,
   type GitHubCommits,
   remoteCommandsGoneSteps,
+  storedSessionMoveSteps,
 } from "./runner-backend";
 
 const ACCEPTED: IntakeDecision = { outcome: "accepted" };
@@ -2565,7 +2572,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             : true,
         scheduling: async () => {
           await enqueueMissingSnapshots();
-          return { ownerCap: ownerCap(paths.home) };
+          return {
+            ownerCap: ownerCap(paths.home),
+            ...(experimentalSettings(paths.home).moveStoredSessions
+              ? {
+                  storedSessionMove: (q: Q, input: StoredSessionMove & { now: number }) =>
+                    storedSessionMoveSteps(q, store, input, signInChecks),
+                }
+              : {}),
+          };
         },
         publicationReady: (
           ...args: Parameters<NonNullable<OrchestratorOptions["publicationReady"]>>
