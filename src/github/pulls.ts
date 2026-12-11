@@ -6,7 +6,9 @@ import { repoApiPath } from "./client";
 import { memberOwnsChangedPath } from "./codeowners";
 import { defaultGitExec, git, gitFailureReason, redact } from "./git";
 import { moveBranchToCandidate } from "./publication";
+import { readPullComments } from "./pull-comments";
 import { pushDenial, pushWithLease } from "./push";
+import { commentOnPullRequest } from "./review-replies";
 import {
   BranchMovedError,
   GitCommandError,
@@ -29,6 +31,7 @@ export async function pushBranch(
     client?: GitHubClient;
     issue: string;
     branchKey?: string;
+    branch?: string;
     ci?: boolean;
     owner: string;
     repo: string;
@@ -36,7 +39,9 @@ export async function pushBranch(
     gitExec?: GitExec;
   } & GitHubCredentialInput,
 ): Promise<{ branch: string; head: string }> {
-  const branch = (input.ci ? ciBranchForIssue : branchForIssue)(input.branchKey ?? input.issue);
+  const branch =
+    (!input.ci && input.branch) ||
+    (input.ci ? ciBranchForIssue : branchForIssue)(input.branchKey ?? input.issue);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   const gitExec = input.gitExec ?? defaultGitExec();
   const token = await acquireOperationToken(input, "push");
@@ -50,6 +55,7 @@ export async function pushBranch(
       sha: input.candidate,
       expected: input.expected,
       token,
+      ...(!input.ci && input.branch ? { fastForward: true } : {}),
     }).catch((error: unknown) => {
       if (error instanceof BranchMovedError) throw error;
       throw new Error(`push failed: ${gitFailureReason(token, error)}`, { cause: error });
@@ -340,6 +346,8 @@ export async function publishAccepted(
     expected: string | null;
     issue: string;
     branchKey?: string;
+    branch?: string;
+    linkedPull?: number;
     owner: string;
     repo: string;
     title?: string;
@@ -354,9 +362,65 @@ export async function publishAccepted(
   if (!input.accepted) {
     return { published: false, reason: "closeout did not accept" };
   }
+  const linked = input.linkedPull;
+  if (linked !== undefined) await openLinkedPull({ ...input, number: linked });
   const pushed = await pushBranch(input);
-  const pull = await openPullRequest({ ...input, head: pushed.head });
+  const pull =
+    linked === undefined
+      ? await openPullRequest({ ...input, head: pushed.head })
+      : await commentOnLinkedPull({ ...input, number: linked, head: pushed.head });
   return { published: true, branch: pushed.branch, head: pushed.head, pull };
+}
+
+async function openLinkedPull(
+  input: {
+    owner: string;
+    repo: string;
+    number: number;
+    branch?: string;
+    client: GitHubClient;
+  } & GitHubCredentialInput,
+): Promise<Record<string, unknown>> {
+  const token = await acquireOperationToken(input, "pr");
+  const read = await input.client.request({
+    method: "GET",
+    path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
+    token,
+  });
+  if (read.status !== 200 || !isRecord(read.body))
+    throw new Error(`reading pull request #${input.number} failed with status ${read.status}`);
+  if (read.body.state !== "open")
+    throw new ClosedPullAtHeadError(input.branch ?? `#${input.number}`, input.number);
+  return read.body;
+}
+
+async function commentOnLinkedPull(
+  input: {
+    owner: string;
+    repo: string;
+    number: number;
+    branch?: string;
+    head: string;
+    issue: string;
+    description?: string;
+    evidence: string;
+    client: GitHubClient;
+  } & GitHubCredentialInput,
+): Promise<OpenedPull> {
+  const pull = await openLinkedPull(input);
+  const marker = `<!-- paws:published:${input.head} -->`;
+  const comments = await readPullComments(input);
+  if (!comments.some((comment) => comment.body.includes(marker)))
+    await commentOnPullRequest({
+      ...input,
+      prNumber: input.number,
+      body: `${publishedPullRequestBody(input).trim()}\n\n${marker}`,
+    });
+  return {
+    number: input.number,
+    url: typeof pull.html_url === "string" ? pull.html_url : null,
+    body: typeof pull.body === "string" ? pull.body : "",
+  };
 }
 
 function validationMessage(body: unknown): string {

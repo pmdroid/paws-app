@@ -162,6 +162,7 @@ function fixtureGitHub(input: {
   opened: FakeGitHub["opened"];
   /** Each `updatePullRequestBranch` call: the expected head, and the head GitHub's rebase made. */
   branchUpdates: { expected: string; rebased: string }[];
+  origin: string;
 } {
   const { pulls, repository } = input;
   const calls: GitHubCall[] = [];
@@ -248,14 +249,14 @@ function fixtureGitHub(input: {
           object: { type: "commit", sha: await git("-C", input.origin, "rev-parse", "main") },
         },
       };
-    const branchRef = /\/git\/ref\/heads\/(paws\/.+)$/.exec(path);
+    const branchRef = /\/git\/ref\/heads\/((?:paws|feature)\/.+)$/.exec(path);
     if (method === "GET" && branchRef) {
       const sha = await branchTip(branchRef[1]!);
       return sha
         ? { status: 200, body: { object: { type: "commit", sha } } }
         : { status: 404, body: { message: "Not Found" } };
     }
-    const branchCompare = /\/compare\/([a-f0-9]{40})\.\.\.(paws%2F[^?]+)$/.exec(path);
+    const branchCompare = /\/compare\/([a-f0-9]{40})\.\.\.((?:paws|feature)%2F[^?]+)$/.exec(path);
     if (method === "GET" && branchCompare) {
       const tip = await branchTip(decodeURIComponent(branchCompare[2]!));
       if (!tip) return { status: 404, body: { message: "Not Found" } };
@@ -491,6 +492,7 @@ function fixtureGitHub(input: {
     merged,
     opened: pulls.opened,
     branchUpdates,
+    origin: input.origin,
   };
 }
 
@@ -526,6 +528,7 @@ export type ProofContext = {
   originMainLog(): Promise<string[]>;
   /** Someone else pushes a commit to origin main. */
   pushToMain(path: string, content: string, message: string): Promise<void>;
+  pushToBranch(branch: string, path: string, content: string, message: string): Promise<string>;
   checkPolicyBlocks(): Promise<void>;
   dispatch(): Promise<void>;
   deliverGitHub(event: string, body: unknown): Promise<boolean>;
@@ -870,6 +873,20 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         after: await git("-C", seed, "rev-parse", "HEAD"),
         repository: { full_name: ACME.repository, default_branch: "main" },
       });
+    },
+    async pushToBranch(branch, path, content, message) {
+      act(`Push "${message}" to origin ${branch}`);
+      const person = join(dir, `person-${branch.replaceAll("/", "-")}-${Date.now()}`);
+      await git("clone", "-q", bare, person);
+      const exists = await git("-C", person, "rev-parse", "--verify", "-q", `origin/${branch}`)
+        .then(() => true)
+        .catch(() => false);
+      await git("-C", person, "checkout", "-q", "-B", branch, exists ? `origin/${branch}` : "main");
+      writeFileSync(join(person, path), content);
+      await git("-C", person, "add", path);
+      await git("-C", person, "-c", "user.name=rita", "commit", "-q", "-m", message);
+      await git("-C", person, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+      return git("-C", person, "rev-parse", "HEAD");
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     dispatch: () => orchestrator.reconcileExecution(),

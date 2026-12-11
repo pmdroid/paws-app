@@ -41,6 +41,7 @@ export type SerialMergeInput = {
   publishedAt?: (head: string) => number | null | Promise<number | null>;
   issue: string;
   branchKey?: string;
+  branch?: string;
   owner: string;
   repo: string;
   prNumber: number;
@@ -632,10 +633,10 @@ function laneBranch(input: SerialMergeInput): string | SerialMergeResult {
     return {
       merged: false,
       outcome: "merge_denied",
-      branch: safeBranch(input.branchKey ?? input.issue),
+      branch: input.branch ?? safeBranch(input.branchKey ?? input.issue),
       message: "pull number is invalid",
     };
-  return branchForIssue(input.branchKey ?? input.issue);
+  return input.branch ?? branchForIssue(input.branchKey ?? input.issue);
 }
 
 function cancelled(branch: string): SerialMergeResult {

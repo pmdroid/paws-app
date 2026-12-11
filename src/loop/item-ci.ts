@@ -175,7 +175,9 @@ export async function recordItemCiDelivery(
   const kind =
     run.event === "push" && run.head_branch.startsWith("paws-ci/")
       ? "candidate"
-      : run.event === "pull_request" && run.head_branch.startsWith("paws/")
+      : run.event === "pull_request" &&
+          (run.head_branch.startsWith("paws/") ||
+            openItems.some((item) => item.linkedPull?.headBranch === run.head_branch))
         ? "pull_request"
         : null;
   const items = matches(run.head_branch);

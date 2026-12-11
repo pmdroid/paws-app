@@ -892,7 +892,13 @@ import {
   publishingCloseoutProgress,
   sessionTestRetries,
 } from "./closeout-progress";
-import { itemPathId, taskBranchKey, worktreeBranch, worktreeStartRef } from "./sources";
+import {
+  itemPathId,
+  linkedBranch,
+  taskBranchKey,
+  worktreeBranch,
+  worktreeStartRef,
+} from "./sources";
 import {
   createAcpCodexReviewer,
   createReviewCommandReviewer,
@@ -2894,7 +2900,7 @@ export class Orchestrator {
       )
         return;
       // A re-delegation that took over the branch owns its pull request now.
-      if (await this.store.run((q) => itemContinuedSteps(q, item.id))) return;
+      if (item.linkedPull || (await this.store.run((q) => itemContinuedSteps(q, item.id)))) return;
       await this.joinChangedItems([item.id]);
       const repository = await this.repositoryForItem(item);
       const github = repository ? this.githubForRepository(repository) : null;
@@ -4427,6 +4433,7 @@ export class Orchestrator {
         await this.flush();
         return;
       }
+      item = (await this.store.run((q) => getWorkItemSteps(q, loaded.id))) ?? item;
       if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
         if (item.state === "running")
           await this.requeueForModel(item, job, "Wait for a usable Closeout policy on main.");
@@ -5931,6 +5938,7 @@ export class Orchestrator {
           expected: lease.expected,
           issue: item.linearIdentifier,
           branchKey: taskBranchKey(item),
+          ...linkedBranch(finished),
           owner: repository.owner,
           repo: repository.repo,
           remoteUrl: repository.remoteUrl,
@@ -9267,7 +9275,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     run?: MergeRun,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown"> {
-    const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+    const pull =
+      (await this.store.run((q) => getItemPullRequestSteps(q, item.id))) ??
+      (item.linkedPull ? { pullNumber: item.linkedPull.number, pullUrl: null } : null);
     const repository = pull ? await this.mergeRepository(item, run) : null;
     const github = repository ? this.githubForRepository(repository) : null;
     if (!pull) {
@@ -9531,12 +9541,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       .filter(Boolean)
       .join("\n\n");
     const title = draft?.title ?? item.title;
-    const member = facts.pull
-      ? null
-      : await this.options.pullRequestMember?.(item).catch((caught: unknown) => {
-          journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
-          return null;
-        });
+    const member =
+      facts.pull || item.linkedPull
+        ? null
+        : await this.options.pullRequestMember?.(item).catch((caught: unknown) => {
+            journalCaught(caught, "orchestrator.pullRequestMember", item.id, "opening as Paws");
+            return null;
+          });
     const lease = await this.lease(item, candidateHead, live.controller.signal);
     if (!lease) return { kind: "returned" };
     if (
@@ -9552,6 +9563,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
       issue: item.linearIdentifier,
       branchKey: taskBranchKey(item),
+      ...linkedBranch(item),
+      ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
       owner: repository.owner,
       repo: repository.repo,
       title,
@@ -9616,20 +9629,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         openedAt: now(),
         published: { head: published.head, line: openLine },
       });
-      yield* savePullRequestTextSteps(
-        q,
-        item.id,
-        {
-          title,
-          body: publishedPullRequestBody({
-            issue: item.linearIdentifier,
-            ...(draft ? { description: withLeftForLater(draft.body, draft.remaining ?? []) } : {}),
+      if (!item.linkedPull)
+        yield* savePullRequestTextSteps(
+          q,
+          item.id,
+          {
+            title,
+            body: publishedPullRequestBody({
+              issue: item.linearIdentifier,
+              ...(draft
+                ? { description: withLeftForLater(draft.body, draft.remaining ?? []) }
+                : {}),
+              evidence: published.pull.evidence ?? evidence,
+            }),
             evidence: published.pull.evidence ?? evidence,
-          }),
-          evidence: published.pull.evidence ?? evidence,
-        },
-        now(),
-      );
+          },
+          now(),
+        );
     });
     if (risk?.tier === "high")
       await this.riskDisplayReader.remember(
@@ -9709,6 +9725,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       worktree,
       ...(ref === "HEAD" ? {} : { ref }),
       branchKey: taskBranchKey(item),
+      ...linkedBranch(item),
       summary,
       commit: {
         title: `${draft?.title ?? item.title} (#${published.pull.number})`,
@@ -16305,6 +16322,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const continued = placement.startRef?.replace(/^origin\//, "");
     const head =
       (await tip(branchName(placement.itemId))) ??
+      item.linkedPull?.headSha ??
       (continued === undefined ? await tip("main") : await tip(continued));
     if (!head)
       throw new Error(
@@ -16330,7 +16348,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       client: github.client,
       owner: repository.owner,
       repo: repository.repo,
-      branch: `paws/${taskBranchKey(item)}`,
+      branch: worktreeBranch(item),
       ...this.gitHubCredentials(github),
       signal,
     };
