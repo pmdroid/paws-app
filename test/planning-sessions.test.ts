@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { systemClock } from "../src/core";
+import { FakeClock } from "../src/core";
 import { useSettingsStore, writePlanningSettings } from "../src/config";
 import {
   JobLoop,
@@ -120,12 +120,14 @@ async function instance(answer: unknown, planning: boolean | null) {
       input.purpose === "plan" ? [{ type: "publish_artifact", path: "mock.png" }] : [];
     return fakeTurn(home, `${purposes.length}`, text, publish);
   };
-  const jobs = new JobLoop(db, systemClock);
+  const clock = new FakeClock(Date.now());
+  const jobs = new JobLoop(db, clock);
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
-    outbox: new OutboxDispatcher(db, systemClock),
+    clock,
+    outbox: new OutboxDispatcher(db, clock),
     home,
     pawsRoot: root,
     tracker,
@@ -165,6 +167,7 @@ async function instance(answer: unknown, planning: boolean | null) {
     planPrompts,
     trace,
     jobs,
+    clock,
     orchestrator,
     created,
     itemId,
@@ -292,7 +295,7 @@ test("with planning on, the classifier keeps clear modes and reads clarify as pl
 });
 
 test("a later edit of the description keeps the project plan scope", async () => {
-  const { db, tracker, purposes, jobs, orchestrator, created, itemId } = await instance(
+  const { db, tracker, purposes, jobs, clock, orchestrator, created, itemId } = await instance(
     { mode: "planning" },
     true,
   );
@@ -315,6 +318,8 @@ test("a later edit of the description keeps the project plan scope", async () =>
     updatedAtMs: at,
     activityCreatedAtMs: at,
   });
+  clock.advance(60_001);
+  await jobs.tick();
   await jobs.tick();
   expect(purposes.filter((purpose) => purpose === "plan")).toHaveLength(2);
   expect(purposes.filter((purpose) => purpose === "classify")).toHaveLength(1);
