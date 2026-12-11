@@ -557,9 +557,15 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
       rejected.push(`${runnerId}: ${detail}`);
     expect(await placed.ids({ onRejected })).toEqual(["own", "second", "pool-two"]);
     expect(rejected).toContain("pool: the issue VM of another item");
+    expect(await placed.ids({ pinnedRunnerId: "own" })).toEqual(["own"]);
     await vm("item", placed.owner, "pool-two");
     expect(await placed.ids({ onRejected })).toEqual(["pool-two"]);
     expect(rejected).toContain("own: the item runs only in its own issue VM");
+    rejected.length = 0;
+    expect(await placed.ids({ pinnedRunnerId: "own", onRejected })).toEqual(["pool-two"]);
+    expect(rejected.some((line) => line.endsWith("run pinned to another online runner"))).toBe(
+      false,
+    );
     await seed(db, (q) =>
       q.orm
         .update(q.t.issueVm)

@@ -1,6 +1,8 @@
 import {
   answeredRunQuestionSteps,
   getWorkItemSteps,
+  hasLiveIssueVm,
+  latestItemIssueVmSteps,
   largerRunnerIdsSteps,
   lastRunResultSteps,
   workspaceRunnerIdsSteps,
@@ -166,6 +168,7 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
       ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
       : undefined;
   const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
+  const ownVm = hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId));
   const placement = runId
     ? yield* runRunnerSteps(q, {
         itemId,
@@ -175,6 +178,7 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
         agentChanged: holder !== undefined && holder.agent !== agent,
       })
     : {};
+  if (ownVm) delete placement.pinnedRunnerId;
   const move = yield* handedOverFromSteps(q, itemId, runId);
   const handedOverFrom =
     move?.from ??
