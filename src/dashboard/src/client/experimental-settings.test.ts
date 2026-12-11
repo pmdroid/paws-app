@@ -90,14 +90,8 @@ test("the page is last in the workspace list and the splits page has no planning
 test("an admin sees every switch with its stored value and each sends its own PUT", async () => {
   setSettingsAdmin(true);
   const root = await mounted("#experimental-runner-image");
-  expect(SWITCHES.map((id) => toggle(root, id)?.checked)).toEqual([
-    false,
-    true,
-    false,
-    false,
-    false,
-    false,
-  ]);
+  expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
+  expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
   expect(await flip(root, "planning-sessions", "Planning sessions setting saved.")).toEqual({
     method: "PUT",
