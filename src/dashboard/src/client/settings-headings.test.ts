@@ -6,10 +6,10 @@ import { createBriefSettings } from "./brief-settings";
 import { createCloseoutSettings } from "./closeout-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
+import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
-import { createPlanningSettings } from "./planning-settings";
 import { createQueueSettings } from "./queue-settings";
 import { unmountReactRoots } from "./react-roots";
 import { mountRepositorySettings } from "./repository-settings";
@@ -100,7 +100,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "agent-account-settings": createAgentAccountSettings,
   "queue-settings": () => createQueueSettings(),
   "split-settings": createSplitSettings,
-  "planning-settings": createPlanningSettings,
+  "experimental-settings": createExperimentalSettings,
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,

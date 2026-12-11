@@ -54,6 +54,7 @@ const WORKSPACE_PAGE_IDS = [
   "performance",
   "members",
   "audit",
+  "experimental",
 ];
 
 const settingsPage = (

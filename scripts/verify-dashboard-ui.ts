@@ -1676,19 +1676,9 @@ async function verifyDashboard() {
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
     await expect(admin.getByText("Deleted after 1 hour", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
-    const standalone = admin.getByRole("switch", { name: "Standalone VMs" });
-    await expect(standalone).not.toBeChecked();
-    await standalone.check();
-    await expect(admin.locator("#content")).toContainText("Standalone VMs setting saved.");
-    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
-    await expect(standalone).toBeChecked();
-    await admin.screenshot({
-      path: join(out, `issue-vms-standalone-${width}.png`),
-      fullPage: true,
-    });
-    await standalone.uncheck();
-    await expect(standalone).not.toBeChecked();
-    await expect.poll(() => issueVmLimits).toMatchObject({ exeDevStandalone: false });
+    await expect(admin.locator("#issue-vm-settings [role=switch]:not([data-vm-on])")).toHaveCount(
+      0,
+    );
     await admin.locator("#issue-vm-limits-edit > summary").click();
     await expect(admin.getByLabel("Delete a sleeping VM after (hours)")).toHaveAttribute(
       "max",
@@ -1773,29 +1763,62 @@ async function verifyDashboard() {
     expect(splits).toEqual({ enabled: false, maxSubIssues: 4, approvalsBeforeAuto: 5 });
     await expect(admin.locator("#split-progress")).toContainText("automatic after 5.");
     await admin.screenshot({ path: join(out, `splits-saved-${width}.png`), fullPage: true });
-    await visit(admin, width, "planning", "/dashboard/workspace/splits", "Issue splits");
-    const planningSwitch = admin.getByRole("switch", { name: "Planning sessions (experimental)" });
-    await expect(planningSwitch).not.toBeChecked();
-    await planningSwitch.check();
-    await expect(admin.locator("#planning-settings")).toContainText(
-      "Planning sessions setting saved.",
-    );
+    let experimental = { prLabelTool: false, linkedPullRequests: false, moveStoredSessions: false };
+    const experimentalRoute = async (route: Route) => {
+      if (route.request().method() === "PUT")
+        experimental = { ...experimental, ...route.request().postDataJSON() };
+      await route.fulfill({ json: { ...experimental, planningSessions: planning.enabled } });
+    };
+    await admin.route("**/api/settings/experimental", experimentalRoute);
+    await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
+    await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
+    const switches = admin.locator("#experimental-settings").getByRole("switch");
+    await expect(switches).toHaveCount(6);
+    await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
+    for (const [name, done] of [
+      ["Planning sessions", "Planning sessions setting saved."],
+      ["Pull request label tool", "Pull request label tool setting saved."],
+      ["Standalone VMs", "Standalone VMs setting saved."],
+    ]) {
+      await admin.getByRole("switch", { name, exact: true }).check();
+      await expect(admin.locator("#experimental-settings")).toContainText(done);
+      await expect(admin.getByRole("switch", { name, exact: true })).toBeChecked();
+    }
     expect(planning).toEqual({ enabled: true });
-    await expect(planningSwitch).toBeChecked();
-    await admin.screenshot({ path: join(out, `planning-${width}.png`), fullPage: true });
+    expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
+    expect(issueVmLimits).toMatchObject({ exeDevStandalone: true });
+    await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
+    offProviders = ["exe-dev"];
+    await visit(
+      admin,
+      width,
+      "experimental-no-exe",
+      "/dashboard/workspace/experimental",
+      "Experimental",
+    );
+    await expect(admin.getByRole("switch", { name: "Runner image", exact: true })).toBeVisible();
+    await expect(admin.getByRole("switch", { name: "Standalone VMs", exact: true })).toHaveCount(0);
+    offProviders = [];
     const splitMember = await open(width);
     await splitMember.route("**/api/settings/splits", splitRoute);
-    await splitMember.route("**/api/settings/planning", planningRoute);
+    await splitMember.route("**/api/settings/experimental", experimentalRoute);
     await visit(splitMember, width, "splits-member", "/dashboard/workspace/splits", "Issue splits");
     await expect(splitMember.locator("#split-settings input:disabled")).toHaveCount(3);
     await expect(splitMember.getByRole("button", { name: "Save split settings" })).toHaveCount(0);
     await expect(splitMember.locator("#split-settings")).toContainText(
       "Only workspace admins can change splits.",
     );
-    await expect(
-      splitMember.getByRole("switch", { name: "Planning sessions (experimental)" }),
-    ).toBeDisabled();
-    await expect(splitMember.locator("#planning-settings")).toContainText(
+    await visit(
+      splitMember,
+      width,
+      "experimental-member",
+      "/dashboard/workspace/experimental",
+      "Experimental",
+    );
+    const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
+    await expect(memberSwitches).toHaveCount(4);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(4);
+    await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
     await splitMember.context().close();
@@ -2543,7 +2566,7 @@ async function verifyDashboard() {
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("list", { name: "Workspace pages" })
       .getByRole("link");
-    await expect(submenu).toHaveCount(16);
+    await expect(submenu).toHaveCount(17);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText("Agents");
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),
