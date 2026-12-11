@@ -381,31 +381,12 @@ export function createRunnerRepositories(options: {
     fetch: (objects: string[]) => Promise<void>,
     signal?: AbortSignal,
   ): Promise<void> {
-    const missing = new Set<string>();
-    for (const tip of tips) {
-      const listed = await spawnGit(
-        [
-          "--git-dir",
-          mirror,
-          "rev-list",
-          "--objects",
-          "--no-object-names",
-          "--missing=print",
-          `--max-count=${SNAPSHOT_BLOB_COMMITS}`,
-          tip,
-        ],
-        { signal },
-      );
-      if (listed.code !== 0)
-        throw new Error(`Runner prefetch list failed: ${listed.stderr.trim()}`);
-      for (const line of listed.stdout.split("\n"))
-        if (line.startsWith("?")) missing.add(line.slice(1));
-    }
-    const objects = [...missing];
-    for (let start = 0; start < objects.length; start += PREFETCH_BATCH) {
-      await fetch(objects.slice(start, start + PREFETCH_BATCH));
-      signal?.throwIfAborted();
-    }
+    await fetchMissingObjects(
+      (args) => spawnGit(["--git-dir", mirror, ...args], { signal }),
+      tips.map((tip) => [`--max-count=${SNAPSHOT_BLOB_COMMITS}`, tip]),
+      fetch,
+      signal,
+    );
   }
   async function filteredSnapshot(
     mirror: string,
@@ -1036,6 +1017,33 @@ export { checkpointRef };
 
 const SNAPSHOT_BLOB_COMMITS = 200;
 const PREFETCH_BATCH = 1_000;
+
+export async function fetchMissingObjects(
+  git: (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>,
+  ranges: string[][],
+  fetch: (objects: string[]) => Promise<void>,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const missing = new Set<string>();
+  for (const range of ranges) {
+    const listed = await git([
+      "rev-list",
+      "--objects",
+      "--no-object-names",
+      "--missing=print",
+      ...range,
+    ]);
+    if (listed.code !== 0) throw new Error(`Runner prefetch list failed: ${listed.stderr.trim()}`);
+    for (const line of listed.stdout.split("\n"))
+      if (line.startsWith("?")) missing.add(line.slice(1));
+  }
+  const objects = [...missing];
+  for (let start = 0; start < objects.length; start += PREFETCH_BATCH) {
+    await fetch(objects.slice(start, start + PREFETCH_BATCH));
+    signal?.throwIfAborted();
+  }
+  return objects;
+}
 
 /** How often a candidate push refused because the branch moved is rebased and tried again. */
 const CANDIDATE_REBASE_TRIES = 3;

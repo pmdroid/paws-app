@@ -1490,16 +1490,27 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     async postResult(runId: string, generation: number, result: RunnerResult, grantToken: string) {
       identifier.parse(runId);
-      const body = RunnerResultDeliverySchema.parse({ generation, result });
       RunnerGrantTokenSchema.parse(grantToken);
-      return RunnerEventReceiptSchema.parse(
-        await authenticated(
-          `/v1/runs/${encodeURIComponent(runId)}/result`,
-          "POST",
-          body,
-          grantToken,
-        ),
-      );
+      const post = async (sent: RunnerResult) =>
+        RunnerEventReceiptSchema.parse(
+          await authenticated(
+            `/v1/runs/${encodeURIComponent(runId)}/result`,
+            "POST",
+            RunnerResultDeliverySchema.parse({ generation, result: sent }),
+            grantToken,
+          ),
+        );
+      try {
+        return await post(result);
+      } catch (error) {
+        if (
+          !result.missingObjects ||
+          !(error instanceof RunnerRequestError && error.status === 403)
+        )
+          throw error;
+        const { missingObjects: _, ...generic } = result;
+        return post(generic);
+      }
     },
     async answers(runId: string, generation: number, after: number, grantToken: string) {
       identifier.parse(runId);

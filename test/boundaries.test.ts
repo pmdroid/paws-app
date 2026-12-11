@@ -365,6 +365,8 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   "runner-worker": [
     "runner-failure",
+    "github",
+    "runner-repositories",
     "runtimes",
     "journal",
     "live-preview",
