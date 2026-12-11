@@ -117,14 +117,35 @@ export type PlanDecision = "create" | "create-delegate" | "discard" | "edit-ask"
  * Create or Discard. A bare Edit asks what to change. Any other reply, even one
  * that starts with "Create a fourth sub-issue", is an edit for the next turn.
  */
+function planText(answer: string): string {
+  return answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
+}
+
 export function planDecision(answer: string, count: number, project = false): PlanDecision {
-  const text = answer.trim().replace(/[.!]$/, "").replace(/\s+/g, " ").toLowerCase();
+  const text = planText(answer);
   if (text === "create" || text === PLAN_CREATE(count, project).toLowerCase()) return "create";
   if (project && text === PLAN_CREATE_DELEGATE.toLowerCase()) return "create-delegate";
   if (text === PLAN_DISCARD.toLowerCase()) return "discard";
   if (text === PLAN_EDIT.toLowerCase()) return "edit-ask";
   return "edit";
 }
+
+export function projectPlanChoice(answer: string): "create" | "discard" | null {
+  const text = planText(answer);
+  if (text === PLAN_DISCARD.toLowerCase()) return "discard";
+  if (
+    text === "create" ||
+    text === PLAN_CREATE_DELEGATE.toLowerCase() ||
+    /^create project with \d+ issues?$/.test(text)
+  )
+    return "create";
+  return null;
+}
+
+export const PLAN_QUIET_MS = 60_000;
+
+export const PLAN_NO_PROPOSAL =
+  "There is no proposal to create yet. Paws posts one when the plan is ready; reply Discard to end the session.";
 
 export const PLAN_EDIT_QUESTION =
   "What should change in the proposed sub-issues? Your reply starts the next planning turn. You can also reply Create or Discard.";
