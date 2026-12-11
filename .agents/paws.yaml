@@ -1,9 +1,25 @@
 version: 1
+description: >-
+  Paws is a coding agent orchestrator built with TypeScript and Bun, with a React dashboard and
+  PostgreSQL or PGlite storage. It runs agents on paired Linux runners for delegated Linear issues,
+  verifies changes with Closeout, and opens or merges GitHub pull requests.
+agents:
+  implementer: { agent: claude, model: opus, effort: medium }
+  reviewer: { agent: codex, model: gpt-6.1-sol, effort: medium }
+rulecheck: { mode: shadow }
 closeout: { test: runner, check_results: notify }
+limits:
+  ci_fix_attempts: 3
+  ci_reruns: 2
+  closeout_stall_retries: 1
+  turn_recoveries: 2
+  stop_hook_refusals: 3
+  closeout_unavailable: 3
 agents:
   implementer: { agent: claude, model: claude-opus-5-5, effort: medium }
   reviewer: { agent: claude, model: claude-sonnet-5-5, effort: medium }
 vm:
+  resources: { cpus: 4, memory_gb: 8 }
   packages:
     - libnspr4
     - libnss3
