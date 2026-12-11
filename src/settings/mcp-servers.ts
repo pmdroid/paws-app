@@ -8,7 +8,6 @@ import {
   mcpFailure,
   mcpServerHeaders,
   mergeHeaders,
-  offeredMcpServers,
   parseMcpServer,
   planMcpTools,
   readMcpServers,
@@ -49,10 +48,11 @@ export async function handleMcpServersSettingsRequest(
   const allowed =
     id === undefined ? ["GET"] : refresh !== undefined ? ["POST"] : ["GET", "PUT", "DELETE"];
   if (!allowed.includes(request.method)) return json({ error: "Method not allowed" }, 405);
+  const missing = () => json({ error: "No such MCP server" }, 404);
   const current = (await readMcpServers(options.store)).find((server) => server.id === id);
   const view = async (error?: string) => {
     const stored = await readMcpServers(options.store);
-    const plan = planMcpTools(offeredMcpServers(stored, "code"));
+    const plan = planMcpTools(stored.filter((server) => server.enabled));
     const show = (server: McpServer) => {
       const headers = mcpServerHeaders.read(options.home, server.id);
       return {
@@ -68,14 +68,13 @@ export async function handleMcpServersSettingsRequest(
     };
     if (id === undefined) return json({ servers: stored.map(show) });
     const found = stored.find((server) => server.id === id);
-    if (found === undefined) return json({ error: "No such MCP server" }, 404);
-    return json({ ...show(found), ...(error === undefined ? {} : { error }) });
+    return found === undefined ? missing() : json({ ...show(found), error });
   };
   if (request.method === "GET") return view();
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
   if (request.method === "DELETE") {
-    if (current === undefined) return json({ error: "No such MCP server" }, 404);
+    if (current === undefined) return missing();
     await writeMcpServers(options.store, (stored) => stored.filter((server) => server.id !== id));
     await mcpServerHeaders.write(options.home, id!, {});
     await options.audit("settings.mcp-servers", `Removed MCP server ${current.name} (${id})`);
@@ -86,7 +85,7 @@ export async function handleMcpServersSettingsRequest(
   let failure: string | undefined;
   try {
     if (refresh !== undefined) {
-      if (current === undefined) return json({ error: "No such MCP server" }, 404);
+      if (current === undefined) return missing();
       next = current;
       headers = mcpServerHeaders.read(options.home, current.id);
     } else {
@@ -118,10 +117,11 @@ export async function handleMcpServersSettingsRequest(
     if (error instanceof McpServerError) return json({ error: error.message }, 400);
     throw error;
   }
-  await writeMcpServers(options.store, (stored) => {
-    const index = stored.findIndex((server) => server.id === next.id);
-    return index === -1 ? [...stored, next] : stored.with(index, next);
-  });
+  await writeMcpServers(options.store, (all) =>
+    current === undefined
+      ? [...all, next]
+      : all.map((server) => (server.id === id ? next : server)),
+  );
   if (refresh === undefined) await mcpServerHeaders.write(options.home, next.id, headers);
   const action = refresh !== undefined ? "Refreshed" : current === undefined ? "Added" : "Updated";
   await options.audit(

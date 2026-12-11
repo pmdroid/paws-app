@@ -9,11 +9,5 @@ export {
   writeMcpServers,
 } from "./settings";
 export type { McpServer, McpTool } from "./settings";
-export {
-  fetchMcpCatalog,
-  mcpFailure,
-  mcpHostTools,
-  offeredMcpServers,
-  planMcpTools,
-} from "./tools";
-export type { McpConnection, McpFetch, McpHostTools, McpSurface } from "./tools";
+export { fetchMcpCatalog, mcpFailure, mcpHostTools, planMcpTools } from "./tools";
+export type { McpConnection } from "./tools";

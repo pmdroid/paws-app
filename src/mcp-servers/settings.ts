@@ -23,8 +23,6 @@ export type McpServer = {
   catalog: { tools: McpTool[]; fetchedAt: number } | null;
 };
 
-export type McpServerInput = Omit<McpServer, "id" | "catalog">;
-
 export class McpServerError extends Error {}
 
 const SETTINGS_KEY = "mcp.servers";
@@ -51,7 +49,7 @@ export function checkMcpServerId(id: string): string {
   return id;
 }
 
-export function parseMcpServer(body: Record<string, unknown>): McpServerInput {
+export function parseMcpServer(body: Record<string, unknown>): Omit<McpServer, "id" | "catalog"> {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name === "" || name.length > 80) fail("name must be 1 to 80 characters.");
   let url: URL;
@@ -86,8 +84,18 @@ export function toolReadOnly(tool: McpTool, ticked: boolean): boolean {
   return tool.readOnlyHint === true || ticked;
 }
 
+export const mcpToolName = (serverId: string, tool: string) =>
+  `${serverId}__${tool}`
+    .toLowerCase()
+    .replace(/[^a-z_]/g, "_")
+    .slice(0, 40);
+
 export function checkAllowlist(server: McpServer): void {
+  const names = new Map<string, string>();
   for (const name of server.allowedTools) {
+    const other = names.get(mcpToolName(server.id, name));
+    if (other !== undefined) fail(`${name} and ${other} would share one tool name.`);
+    names.set(mcpToolName(server.id, name), name);
     const tool = server.catalog?.tools.find((entry) => entry.name === name);
     if (tool === undefined) fail(`${name} is not in ${server.name}'s tool list.`);
     if (!toolReadOnly(tool, server.readOnlyTools.includes(name)))
@@ -95,20 +103,23 @@ export function checkAllowlist(server: McpServer): void {
   }
 }
 
-export async function readMcpServers(store: Db): Promise<McpServer[]> {
-  const stored = await readSetting(store, SETTINGS_KEY);
-  if (stored === null || stored === "") return [];
-  const parsed: unknown = JSON.parse(stored);
-  return Array.isArray(parsed) ? (parsed as McpServer[]) : [];
+function parseJson(text: string | null): unknown {
+  try {
+    return text === null ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
-export async function writeMcpServers(
-  store: Db,
-  change: (servers: McpServer[]) => McpServer[],
-): Promise<void> {
-  await updateSetting(store, SETTINGS_KEY, (stored) =>
-    JSON.stringify(change(stored === null || stored === "" ? [] : JSON.parse(stored))),
-  );
+const servers = (stored: string | null): McpServer[] => {
+  const parsed = parseJson(stored);
+  return Array.isArray(parsed) ? (parsed as McpServer[]) : [];
+};
+
+export const readMcpServers = async (store: Db) => servers(await readSetting(store, SETTINGS_KEY));
+
+export async function writeMcpServers(store: Db, change: (all: McpServer[]) => McpServer[]) {
+  await updateSetting(store, SETTINGS_KEY, (stored) => JSON.stringify(change(servers(stored))));
 }
 
 const headerPath = (home: string, id: string) =>
@@ -116,8 +127,7 @@ const headerPath = (home: string, id: string) =>
 
 export const mcpServerHeaders = {
   read(home: string, id: string): Record<string, string> {
-    const text = readSecretFile(headerPath(home, id));
-    const parsed: unknown = text === null ? null : JSON.parse(text);
+    const parsed = parseJson(readSecretFile(headerPath(home, id)));
     return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, string>) : {};
   },
   async write(home: string, id: string, headers: Record<string, string>): Promise<void> {

@@ -3,34 +3,26 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { lookup } from "node:dns/promises";
+import { BlockList, isIP } from "node:net";
 import { experimentalSettings } from "../config";
 import type { Db } from "../db";
 import { journal } from "../journal";
 import { BUILT_IN_HOST_TOOL_NAMES, HOST_TOOL_LIMITS } from "../runner-protocol";
 import {
   mcpServerHeaders,
+  mcpToolName,
   readMcpServers,
   toolReadOnly,
   type McpServer,
   type McpTool,
 } from "./settings";
 
-export type McpFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
-
+type McpFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
 export type McpConnection = { fetch?: McpFetch; timeoutMs?: number };
 
-type HostToolDefinition = {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-};
-
-export type McpHostTools = {
-  definitions: readonly HostToolDefinition[];
-  call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError?: boolean }>;
-};
-
-export type McpSurface = "code" | "slack" | "planning";
+type HostToolDefinition = { name: string; description: string; inputSchema: object };
+type Answer = { text: string; isError?: boolean };
 
 type McpPlan = {
   tools: { server: McpServer; tool: McpTool; definition: HostToolDefinition }[];
@@ -45,6 +37,23 @@ const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 class McpTimeout extends Error {}
 
+const PRIVATE = new BlockList();
+const RANGES = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12";
+for (const range of `${RANGES} 192.168.0.0/16 ::/127 fc00::/7 fe80::/10`.split(" ")) {
+  const [net, bits] = range.split("/") as [string, string];
+  PRIVATE.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
+}
+
+const publicFetch: McpFetch = async (url, init) => {
+  const host = new URL(String(url)).hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await lookup(host, { all: true });
+  if (addresses.some((entry) => PRIVATE.check(entry.address, entry.family === 6 ? "ipv6" : "ipv4")))
+    throw new Error(`${host} is not a public address`);
+  return fetch(url, init);
+};
+
 async function withClient<T>(
   server: McpServer,
   headers: Record<string, string>,
@@ -53,8 +62,8 @@ async function withClient<T>(
 ): Promise<T> {
   const client = new Client({ name: "paws", version: "1" });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), {
-    requestInit: { headers },
-    ...(connection.fetch === undefined ? {} : { fetch: connection.fetch }),
+    requestInit: { headers, redirect: "error" },
+    fetch: connection.fetch ?? publicFetch,
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -80,10 +89,20 @@ export async function fetchMcpCatalog(
   headers: Record<string, string>,
   connection: McpConnection = {},
 ): Promise<{ tools: McpTool[]; fetchedAt: number }> {
-  const listed = await withClient(server, headers, connection, (client) => client.listTools());
+  const listed = await withClient(server, headers, connection, async (client) => {
+    const tools = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const answer = await client.listTools(cursor === undefined ? {} : { cursor });
+      tools.push(...answer.tools);
+      cursor = answer.nextCursor;
+      if (cursor === undefined) break;
+    }
+    return tools;
+  });
   return {
     fetchedAt: Date.now(),
-    tools: listed.tools.map((tool) => ({
+    tools: listed.map((tool) => ({
       name: tool.name,
       description: tool.description ?? "",
       inputSchema: tool.inputSchema as Record<string, unknown>,
@@ -105,10 +124,7 @@ export function planMcpTools(servers: readonly McpServer[]): McpPlan {
         skip("not a read-only tool in the catalog");
         continue;
       }
-      const hostName = `${server.id}__${name}`
-        .toLowerCase()
-        .replace(/[^a-z_]/g, "_")
-        .slice(0, 40);
+      const hostName = mcpToolName(server.id, name);
       if (taken.has(hostName)) {
         skip(`its name ${hostName} collides with another tool`);
         continue;
@@ -122,12 +138,14 @@ export function planMcpTools(servers: readonly McpServer[]): McpPlan {
         inputSchema:
           bytes(tool.inputSchema) > MAX_SCHEMA_BYTES ? { type: "object" } : tool.inputSchema,
       };
-      if (plan.tools.length >= MAX_TOOLS) {
-        skip(`over the ${MAX_TOOLS}-tool budget`);
-        continue;
-      }
-      if (total + bytes(definition) > MAX_DEFINITION_BYTES) {
-        skip("over the 12 KiB definition budget");
+      const over =
+        plan.tools.length >= MAX_TOOLS
+          ? `over the ${MAX_TOOLS}-tool budget`
+          : total + bytes(definition) > MAX_DEFINITION_BYTES
+            ? "over the 12 KiB definition budget"
+            : undefined;
+      if (over !== undefined) {
+        skip(over);
         continue;
       }
       total += bytes(definition);
@@ -137,46 +155,33 @@ export function planMcpTools(servers: readonly McpServer[]): McpPlan {
   return plan;
 }
 
-function cut(text: string, limit: number): string {
-  const encoded = Buffer.from(text);
-  return encoded.length <= limit
-    ? text
-    : new TextDecoder().decode(encoded.subarray(0, limit)).replace(/�$/, "");
-}
-
-export function offeredMcpServers(
-  servers: readonly McpServer[],
-  surface: McpSurface,
-  slackDirect = false,
-): McpServer[] {
-  return servers.filter(
-    (server) => server.enabled && (surface !== "slack" || slackDirect || server.slackChannel),
-  );
-}
-
 export async function mcpHostTools(
   input: {
     workspaceId: string;
-    surface: McpSurface;
+    surface: "code" | "slack" | "planning";
     slackDirect?: boolean;
     home: string;
     store: Db;
   } & McpConnection,
-): Promise<McpHostTools> {
+): Promise<{
+  definitions: HostToolDefinition[];
+  call(name: string, args: Record<string, unknown>): Promise<Answer>;
+}> {
   if (!experimentalSettings(input.home).mcpServers) return { definitions: [], call: noTool };
-  const servers = offeredMcpServers(
-    await readMcpServers(input.store),
-    input.surface,
-    input.slackDirect,
+  const plan = planMcpTools(
+    (await readMcpServers(input.store)).filter(
+      (server) =>
+        server.enabled &&
+        (input.surface !== "slack" || input.slackDirect === true || server.slackChannel),
+    ),
   );
-  const plan = planMcpTools(servers);
   return {
     definitions: plan.tools.map((entry) => entry.definition),
     async call(name, args) {
       const entry = plan.tools.find((planned) => planned.definition.name === name);
       if (entry === undefined) return noTool(name);
       const started = Date.now();
-      let result: { text: string; isError?: boolean };
+      let result: Answer;
       try {
         const answer = await withClient(
           entry.server,
@@ -191,7 +196,9 @@ export async function mcpHostTools(
           )
           .join("\n");
         result = {
-          text: cut(text, HOST_TOOL_LIMITS.answerBytes),
+          text: new TextDecoder()
+            .decode(Buffer.from(text).subarray(0, HOST_TOOL_LIMITS.answerBytes))
+            .replace(/\ufffd$/, ""),
           ...(answer.isError === true ? { isError: true } : {}),
         };
       } catch (error) {

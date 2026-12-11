@@ -1117,11 +1117,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (
-    (path === MCP_SERVERS_SETTINGS_PATH || path.startsWith(`${MCP_SERVERS_SETTINGS_PATH}/`)) &&
-    secrets.agentSettings &&
-    secrets.store
-  ) {
+  if (path.startsWith(MCP_SERVERS_SETTINGS_PATH) && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (
       (await handleMcpServersSettingsRequest(request, {
