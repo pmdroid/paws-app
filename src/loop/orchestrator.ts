@@ -386,8 +386,10 @@ import {
   systemClock,
   parseLinearCommand,
   errorSummary,
+  withPostgresReason,
   isHostDiskFull,
   isTransient,
+  isTransientDatabaseError,
   isTransientGitError,
   recoveryBudgetIn,
   AgentHungError,
@@ -5897,7 +5899,8 @@ export class Orchestrator {
           usageResetAt(error) !== null ||
           error instanceof RunnerSetupRequired ||
           capacityWaitIn(error) ||
-          isTransient(error)
+          isTransient(error) ||
+          isTransientDatabaseError(error)
         ) {
           // A temporary failure before the agent starts retries with backoff. A person is asked
           // only once the retries are spent.
@@ -16158,10 +16161,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         signal,
       }).catch((error: unknown) => {
         if (error instanceof RunnerSetupRequired || usageResetAt(error) !== null) throw error;
-        throw new Error(
-          `${role} preparation failed: ${error instanceof Error ? error.message : String(error)}`,
-          { cause: error },
-        );
+        throw new Error(`${role} preparation failed: ${withPostgresReason(error)}`, {
+          cause: error,
+        });
       });
       if (!result.agentExited) await this.blockConversation(item.id);
       if (!result.identity || result.errorMessage)
