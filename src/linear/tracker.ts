@@ -4,6 +4,7 @@ import { createIssueClosureReads } from "./issue-closures";
 import { createLinearProjectScopeReads } from "./project-scope";
 import { createLinearAttachmentMethods } from "./attachments";
 import { createLinearSubIssueMethods } from "./sub-issues";
+import { createLinearPlanProjectMethods } from "./plan-project";
 import { createLinearFindingIssueMethods } from "./finding-issues";
 import { createLinearSlackIssueMethods } from "./slack-issues";
 import { createLinearAgentIssueMethods } from "./agent-issues";
@@ -89,6 +90,7 @@ type LinearTracker = LinearSessionAdapter &
   ReturnType<typeof createLinearSessionReads> &
   LinearRepositoryAdapter &
   ReturnType<typeof createLinearSubIssueMethods> &
+  ReturnType<typeof createLinearPlanProjectMethods> &
   ReturnType<typeof createLinearFindingIssueMethods> &
   ReturnType<typeof createLinearSlackIssueMethods> &
   ReturnType<typeof createLinearAgentIssueMethods> &
@@ -119,6 +121,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   createIssueAttachment: "issue-attachment",
   deleteIssueAttachment: "issue-attachment",
   createSubIssues: "sub-issues",
+  createPlanProject: "plan-project",
   fileFindingIssue: "finding-issue",
   slackIssueTeam: "slack-issue",
   fileSlackIssue: "slack-issue",
@@ -172,6 +175,7 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     ...createLinearProjectScopeReads(client),
     ...repositories,
     ...createLinearSubIssueMethods(client, repositories.addRepositoryLabel),
+    ...createLinearPlanProjectMethods(client, repositories.addRepositoryLabel),
     ...createLinearFindingIssueMethods(client),
     ...createLinearSlackIssueMethods(client),
     ...createLinearAgentIssueMethods(client),

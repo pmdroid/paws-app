@@ -428,7 +428,8 @@ export function questionEffects(
     if (item.state !== "awaiting_input" || item.cancelRequested) return;
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     const answer = question.answer ?? "";
-    const decision = planDecision(answer, proposal.drafts.length);
+    const project = proposal.project !== null;
+    const decision = planDecision(answer, proposal.drafts.length, project);
     yield* setQuestionHandoffVersionSteps(q, question.id, 0);
     if (decision === "edit-ask") {
       const asked = yield* askSteps(
@@ -436,7 +437,7 @@ export function questionEffects(
         { itemId: item.id, runId: null, sessionId: question.sessionId, version: item.version },
         "plan-approval",
         PLAN_EDIT_QUESTION,
-        { options: planOptions(proposal.drafts.length), now: input.now },
+        { options: planOptions(proposal.drafts.length, project), now: input.now },
       );
       yield* savePlanProposalSteps(q, {
         ...proposal,
@@ -448,7 +449,7 @@ export function questionEffects(
     if (decision === "edit") {
       yield* restartSteps(q, item, {
         reason: "answer",
-        body: planEditHandoff(proposal.drafts, answer),
+        body: planEditHandoff(proposal.drafts, answer, proposal.project),
         jobKey: `plan-edit:${question.id}`,
         now: input.now,
       });
@@ -472,7 +473,7 @@ export function questionEffects(
     else
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
-        op: "linear.sub_issues",
+        op: project ? "linear.plan_project" : "linear.sub_issues",
         orderingKey: question.sessionId,
         idempotencyKey: `plan-create:${question.id}`,
         payload: {

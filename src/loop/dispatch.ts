@@ -25,6 +25,7 @@ import {
   recordSplitFiledSteps,
   prepareLinearActivitySteps,
   recordPlanFiledSteps,
+  recordPlanProjectProgress,
   setEvidenceAssetUrlSteps,
   listOutboxSteps,
   OutboxQuestionHold,
@@ -50,7 +51,7 @@ import {
 } from "./activity-policy";
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
-import { planFiledResponse } from "./plan-proposal";
+import { planFiledResponse, planProjectResponse } from "./plan-proposal";
 import { slackRouted } from "./slack-route";
 import { parseRemainingParts, type FiledSubIssue } from "../core";
 
@@ -170,6 +171,10 @@ export async function deliverLinearOutbox(
   if (message.op === "linear.sub_issues") {
     if (!store) throw new Error("Sub-issue filing needs the database");
     return fileSubIssues(message, payload, tracker, store, options);
+  }
+  if (message.op === "linear.plan_project") {
+    if (!store) throw new Error("Project filing needs the database");
+    return filePlanProject(payload, tracker, store, options);
   }
   if (message.op === "linear.split") {
     if (!store) throw new Error("Split filing needs the database");
@@ -374,6 +379,51 @@ async function fileSubIssues(
           readString(payload, "identifier") ?? "the issue",
           recorded.filed ?? filed,
         ),
+      },
+    }),
+  );
+}
+
+async function filePlanProject(
+  payload: Record<string, unknown>,
+  tracker: TrackerAdapter,
+  store: Db,
+  options?: TrackerRequestOptions,
+): Promise<void> {
+  if (!tracker.createPlanProject) throw new Error("Linear project creation is unavailable");
+  const questionId = readString(payload, "questionId");
+  const sessionId = readString(payload, "sessionId");
+  const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
+  const project = proposal?.project;
+  if (!questionId || !sessionId || !proposal || !project)
+    throw new Error("Project filing is missing its approved proposal");
+  const filed =
+    proposal.filed && proposal.projectFiled
+      ? proposal.projectFiled
+      : await tracker.createPlanProject(
+          {
+            key: questionId,
+            placeholderIssueId: proposal.parentIssueId,
+            project,
+            drafts: proposal.drafts,
+            repository: proposal.repository,
+            filed: proposal.projectFiled,
+            saved: (progress) => recordPlanProjectProgress(store, questionId, progress),
+          },
+          options,
+        );
+  await store.transaction((q) => recordPlanFiledSteps(q, questionId, filed.issues, Date.now()));
+  await store.transaction((q) =>
+    enqueueOutboxOnceSteps(q, {
+      target: "linear",
+      op: "activity",
+      orderingKey: sessionId,
+      idempotencyKey: `plan-filed:${questionId}`,
+      payload: {
+        sessionId,
+        questionId,
+        kind: "response",
+        body: planProjectResponse({ name: project.name, url: filed.url }, filed.issues),
       },
     }),
   );

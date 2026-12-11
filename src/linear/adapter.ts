@@ -1,4 +1,4 @@
-import type { FiledSubIssue } from "../core";
+import type { FiledSubIssue, PlanProjectFiled } from "../core";
 import type { LinearIssueContext } from "./issue-context";
 import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type {
@@ -17,6 +17,7 @@ import type { LinearProject, ProjectOverviewRead } from "./project-scope";
 import type { IssuePullRequest } from "./issue-pulls";
 import type { LinearMergeContext } from "./merge-context";
 import type { SubIssueRequest } from "./sub-issues";
+import type { PlanProjectRequest } from "./plan-project";
 import type { BriefIssueRead } from "./brief-issue";
 import type { LinearIssueClosed } from "./administration";
 import type { FiledFindingIssue, FindingIssueRequest } from "./finding-issues";
@@ -65,6 +66,10 @@ export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAg
     request: SubIssueRequest,
     options?: TrackerRequestOptions,
   ): Promise<FiledSubIssue[]>;
+  createPlanProject?(
+    request: PlanProjectRequest,
+    options?: TrackerRequestOptions,
+  ): Promise<PlanProjectFiled>;
   /**
    * File an issue from a pre-existing review finding next to the related issue, in Triage and
    * not delegated. Idempotent per `key`.

@@ -1,5 +1,11 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "../core";
+import {
+  validateSubIssueDrafts,
+  type FiledSubIssue,
+  type PlanProject,
+  type PlanProjectFiled,
+  type SubIssueDraft,
+} from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } from "./items";
 import { markRunSteps } from "./runs";
@@ -16,6 +22,8 @@ export type PlanProposal = {
   createdAt: number;
   filed: FiledSubIssue[] | null;
   filedAt: number | null;
+  project: PlanProject | null;
+  projectFiled: PlanProjectFiled | null;
 };
 
 type PlanProposalInput = {
@@ -24,6 +32,7 @@ type PlanProposalInput = {
   parentIssueId: string;
   repository: string | null;
   drafts: readonly SubIssueDraft[];
+  project?: PlanProject | null;
   now: number;
 };
 
@@ -36,6 +45,7 @@ export function* savePlanProposalSteps(q: Q, input: PlanProposalInput): Steps<Pl
       parentIssueId: input.parentIssueId,
       repository: input.repository,
       drafts: drafts,
+      project: input.project ?? null,
       createdAt: input.now,
     }),
   );
@@ -59,6 +69,8 @@ export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanPropo
         createdAt: planProposal.createdAt,
         filed: jsonText(planProposal.filed),
         filedAt: planProposal.filedAt,
+        project: jsonText(planProposal.project),
+        projectFiled: jsonText(planProposal.projectFiled),
       })
       .from(planProposal)
       .where(eq(planProposal.questionId, questionId)),
@@ -69,6 +81,9 @@ export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanPropo
         ...row,
         drafts: validateSubIssueDrafts(JSON.parse(row.drafts)),
         filed: row.filed === null ? null : (JSON.parse(row.filed) as FiledSubIssue[]),
+        project: row.project === null ? null : (JSON.parse(row.project) as PlanProject),
+        projectFiled:
+          row.projectFiled === null ? null : (JSON.parse(row.projectFiled) as PlanProjectFiled),
       };
 }
 
@@ -92,6 +107,21 @@ export function* recordPlanFiledSteps(
   const proposal = yield* getPlanProposalSteps(q, questionId);
   if (proposal === null) throw new Error(`Plan proposal ${questionId} is missing`);
   return proposal;
+}
+
+export async function recordPlanProjectProgress(
+  store: Db,
+  questionId: string,
+  filed: PlanProjectFiled,
+): Promise<void> {
+  await store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.planProposal)
+        .set({ projectFiled: filed })
+        .where(and(eq(q.t.planProposal.questionId, questionId), isNull(q.t.planProposal.filed))),
+    ),
+  );
 }
 
 export function* completePlanTaskSteps(q: Q, itemId: string, now: number) {

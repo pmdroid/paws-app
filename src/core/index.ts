@@ -10,6 +10,8 @@ export {
   MAX_SUB_ISSUE_DRAFTS,
   validateSubIssueDrafts,
   type FiledSubIssue,
+  type PlanProject,
+  type PlanProjectFiled,
   type SubIssueDraft,
 } from "./plan";
 export { checkSubIssueSections, renderSubIssue, type SubIssueSections } from "./sub-issue-format";

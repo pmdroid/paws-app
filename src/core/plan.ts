@@ -12,6 +12,10 @@ export type SubIssueDraft = {
 /** One sub-issue the tracker filed for a draft, in draft order. */
 export type FiledSubIssue = { id: string; identifier: string; url: string | null };
 
+export type PlanProject = { name: string; description: string; mocks: string[] };
+
+export type PlanProjectFiled = { id: string; url: string | null; issues: FiledSubIssue[] };
+
 export const MAX_SUB_ISSUE_DRAFTS = 12;
 
 /**

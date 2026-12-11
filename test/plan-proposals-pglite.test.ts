@@ -40,6 +40,8 @@ describePglite((connect) => {
       createdAt: 10,
       filed: null,
       filedAt: null,
+      project: null,
+      projectFiled: null,
     });
     const filed = [{ id: "issue-1", identifier: "PAS-1", url: "https://linear.app/PAS-1" }];
     const first = await db.transaction((q) => recordPlanFiledSteps(q, "question", filed, 20));
