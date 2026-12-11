@@ -81,13 +81,28 @@ function medians<T extends Counts>(rows: readonly T[], keys: T): Record<keyof T,
   ) as Record<keyof T, number | null>;
 }
 
-type CheckRow = { stepId: string; startedAt: number | null; finishedAt: number | null };
+type CheckRow = {
+  stepId: string;
+  startedAt: number | null;
+  finishedAt: number | null;
+  durationMs: number | null;
+};
+
+// The runner's command time; rows without it (older rows, local checks) fall back to wall time.
+function runMs(row: CheckRow): number {
+  return row.durationMs ?? row.finishedAt! - row.startedAt!;
+}
+
+// Wall time beyond the command time: waiting for a runner slot or an agent's usage limit.
+function waitedMs(row: CheckRow): number {
+  return Math.max(0, row.finishedAt! - row.startedAt! - runMs(row));
+}
 
 function checkMedians<T extends CheckRow>(rows: readonly T[]) {
   return [...Map.groupBy(rows, (row) => row.stepId)].map(([checkId, runs]) => ({
     checkId,
     runs,
-    medianMs: median(runs.map((run) => run.finishedAt! - run.startedAt!))!,
+    medianMs: median(runs.map(runMs))!,
   }));
 }
 
@@ -158,7 +173,8 @@ export async function readStageTimes(
     run.timedOut !== 1 && run.exitCode !== null && run.exitCode !== 0;
   const checks = checkMedians(checkRows)
     .map(({ checkId, runs, medianMs }) => {
-      const sorted = runs.map((run) => run.finishedAt! - run.startedAt!).sort((a, b) => a - b);
+      const sorted = runs.map(runMs).sort((a, b) => a - b);
+      const waited = runs.map(waitedMs).sort((a, b) => a - b);
       return {
         checkId,
         runs: runs.length,
@@ -166,6 +182,7 @@ export async function readStageTimes(
         timeouts: runs.filter((run) => run.timedOut === 1).length,
         medianMs,
         p95Ms: quantile(sorted, 0.95),
+        waitedP95Ms: quantile(waited, 0.95),
       };
     })
     .sort((a, b) => b.medianMs - a.medianMs || a.checkId.localeCompare(b.checkId));

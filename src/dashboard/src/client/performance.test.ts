@@ -55,7 +55,12 @@ test("renders every section from fixture data, refetches on a new range and show
               ],
           checks: empty
             ? []
-            : [{ checkId: "test", runs: 3, timeouts: 0, medianMs: 90_000, p95Ms: 120_000 }],
+            : [
+                {
+                  ...{ checkId: "test", runs: 3, timeouts: 0 },
+                  ...{ medianMs: 90_000, p95Ms: 120_000, waitedP95Ms: 600_000 },
+                },
+              ],
         });
       const series = (name: string, labels: Record<string, string>, value: number) => ({
         name,
@@ -112,6 +117,10 @@ test("renders every section from fixture data, refetches on a new range and show
     expect(root.querySelector("[data-perf-unavailable]")?.textContent).toBe(
       "No data in this range for repositories.",
     );
+    const checkRow = stageRows.find((row) => row.textContent?.startsWith("test"));
+    expect([...checkRow!.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual([
+      ...["test", "3", "0 of 3", "2 min", "", "2 min", "10 min", "0"],
+    ]);
     const text = root.textContent ?? "";
     expect(text).toContain("PAS-1");
     expect(text).toContain("closeout.report");
