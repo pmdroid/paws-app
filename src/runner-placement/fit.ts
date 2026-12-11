@@ -19,6 +19,7 @@ import {
   latestModelCatalogRowSteps,
   listAgentBindingsSteps,
   modelUnofferedReason,
+  modelsNotProbedReason,
   runnerAccountUnsupportedSteps,
   runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
@@ -154,7 +155,7 @@ export function* modelRefusalSteps(
   if (googleAiPlanModel(model)) return null;
   if (routed && openRouterModel(agent, model)) return null;
   if (!catalog && (model || version))
-    return { reason: `${agent} models are not probed yet on this runner`, code: "model" };
+    return { reason: modelsNotProbedReason(agent), code: "model" };
   if (model && catalog && !catalogModelId(model, catalog.entries))
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
   return null;
