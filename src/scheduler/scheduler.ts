@@ -798,6 +798,7 @@ async function admit(
       );
     };
     const answers = new Map<string, ItemRunnerVerdicts | null>();
+    let vmOwners: { itemId: string; runnerId: string }[] | null = null;
     function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
       if (!options.itemRunners) return null;
       if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
@@ -821,7 +822,10 @@ async function admit(
         (verdicts.pinnedRunnerId ? 0 : (pinnedQueue.get(id) ?? 0));
       let anyEligible = false;
       for (const runner of verdicts.runners) {
-        if (runner.rejection !== null) continue;
+        if (runner.rejection !== null) {
+          anyEligible ||= runner.code === "no_free_capacity";
+          continue;
+        }
         anyEligible = true;
         if (open(runner.id) - (yield* fixSlotsKept(itemId, runner.id)) > 0)
           return { kind: "runner", runnerId: runner.id };
@@ -835,7 +839,12 @@ async function admit(
           : { kind: "blocked" };
       }
       if (anyEligible) return { kind: "full" };
-      return verdicts.runners.length === 0 && !verdicts.waitingForMoreMemory
+      vmOwners ??= yield* issueVmRunnersSteps(q);
+      const foreign = new Set(
+        vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
+      );
+      const usable = verdicts.runners.filter((runner) => !foreign.has(runner.id));
+      return usable.length === 0 && !verdicts.waitingForMoreMemory
         ? { kind: "no_runner" }
         : { kind: "blocked" };
     }
@@ -1261,7 +1270,6 @@ async function admit(
         !vmWaits.has(item.id),
     );
     const runnerReminders = new Map<string, string>();
-    let vmOwners: { itemId: string; runnerId: string }[] | null = null;
     function* noRunnerLine(itemId: string): Steps<string | null> {
       const planning = planningWaits.get(itemId);
       if (planning) return planning;
