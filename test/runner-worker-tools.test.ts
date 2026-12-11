@@ -105,6 +105,40 @@ test("a Slack reply helper's tools reach the agent, up to 64 calls", async () =>
   ).toEqual({});
 });
 
+test("a task's offered tools reach the agent with the per-command limit, whatever its purpose", async () => {
+  const task = {
+    id: "01K00000000000000000000000",
+    type: "task" as const,
+    runnerId: "runner",
+    workspaceId: "workspace",
+    issuedAt: 0,
+    expiresAt: 1,
+    runId: "run",
+    itemId: "item",
+    generation: 1,
+    sessionId: "session",
+    sessionGeneration: 1,
+    taskModeGeneration: 1,
+    profile: { agent: "claude" as const, model: null },
+    prompt: "Plan the project.",
+    tools: definitions,
+  };
+  const answer = async () => ({ answer: JSON.stringify({ text: "ok" }) });
+  for (const purpose of ["answer", "artifact", "plan"] as const) {
+    let emitted = 0;
+    const { hostTools } = commandTools({ ...task, purpose }, () => emitted++, answer, undefined);
+    expect(hostTools?.definitions).toEqual(definitions);
+    for (let i = 0; i < 200; i++)
+      expect(await hostTools!.call("linear_issue", {})).toEqual({ text: "ok" });
+    expect(await hostTools!.call("linear_issue", {})).toMatchObject({ isError: true });
+    expect(emitted).toBe(200);
+  }
+  expect(commandTools({ ...task, purpose: "plan" }, () => {}, undefined, undefined)).toEqual({});
+  expect(
+    commandTools({ ...task, purpose: "plan", tools: undefined }, () => {}, answer, undefined),
+  ).toEqual({});
+});
+
 test("add_repository copies Paws' snapshot into the folder and refuses a sixth repository", async () => {
   const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

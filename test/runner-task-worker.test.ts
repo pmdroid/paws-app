@@ -680,3 +680,77 @@ for (const publishArtifacts of [true, false]) {
     }
   });
 }
+
+test("a read-only plan task's offered tool goes out as a tool event and its answer reaches the agent", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-task-worker-tools-"));
+  try {
+    const tools = [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }];
+    const input = { ...command("answer"), purpose: "plan" as const, tools };
+    const workRoot = join(root, "work");
+    const worktree = join(workRoot, executionId);
+    const outputDirectory = join(root, "output");
+    const home = join(root, "home");
+    for (const path of [worktree, outputDirectory, home])
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+    signInRunnerAccount(home, input.profile.agent);
+    chmodSync(worktree, 0o770);
+    const script = join(root, "script.json");
+    const recorded = join(root, "agent.json");
+    writeFileSync(
+      script,
+      JSON.stringify({
+        model: "fixture-model",
+        steps: [
+          { type: "host_tool", name: "consult_agent", arguments: { question: "Split it?" } },
+          { type: "fs_write", path: join(worktree, "plan.md"), content: "denied" },
+          { type: "end" },
+        ],
+      }),
+    );
+    const answered: string[] = [];
+    const result = await executeRunnerCommand({
+      job: { executionId, command: input },
+      outputDirectory,
+      workRoot,
+      home,
+      resultsGid: process.getgid!(),
+      launch: {
+        command: process.execPath,
+        args: [
+          "--no-env-file",
+          fileURLToPath(new URL("../src/acp/testing/fake-agent.ts", import.meta.url)),
+          recorded,
+          script,
+        ],
+        env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+      },
+      async answer(requestId) {
+        answered.push(requestId);
+        return { answer: JSON.stringify({ text: "Split it in two." }) };
+      },
+    });
+    expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+    const tool = readFileSync(join(outputDirectory, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => withoutJournalTime(JSON.parse(line)))
+      .filter((event) => event.type === "tool");
+    expect(tool).toEqual([
+      {
+        type: "tool",
+        requestId: answered[0],
+        name: "consult_agent",
+        arguments: { question: "Split it?" },
+      },
+    ]);
+    const trace = JSON.parse(readFileSync(recorded, "utf8"));
+    expect(trace.tools).toContain("consult_agent");
+    expect(trace.hostTools).toEqual([
+      { name: "consult_agent", ok: true, text: "Split it in two." },
+    ]);
+    expect(trace.fs).toMatchObject([{ op: "write", ok: false }]);
+    expect(existsSync(join(worktree, "plan.md"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
