@@ -184,6 +184,7 @@ export {
   isTransientGitError,
   retryNote,
   retryAfterMs,
+  SavedWorkNotOnBranch,
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
