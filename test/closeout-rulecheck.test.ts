@@ -572,9 +572,13 @@ test.each([
     { mode: 0o755 },
   );
   const mise = join(root, "mise");
-  writeFileSync(mise, `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; fi\n`, {
-    mode: 0o755,
-  });
+  writeFileSync(
+    mise,
+    `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; elif [ "$1" = bin-paths ]; then echo '${runtime}/bin'; fi\n`,
+    {
+      mode: 0o755,
+    },
+  );
 
   const issuedAt = Date.now();
   const result = await executeRunnerCommand({

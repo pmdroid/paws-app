@@ -211,9 +211,13 @@ for (const [
         mkdirSync(join(runtime, "bin"), { recursive: true });
         writeFileSync(join(runtime, "bin", "cargo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
         const mise = join(root, "mise");
-        writeFileSync(mise, `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; fi\n`, {
-          mode: 0o755,
-        });
+        writeFileSync(
+          mise,
+          `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; elif [ "$1" = bin-paths ]; then echo '${runtime}/bin'; fi\n`,
+          {
+            mode: 0o755,
+          },
+        );
         // Keep the original base: the retry must carry main's declaration into that checkout.
         question = "";
         const retryOutput = join(root, "retry-output");

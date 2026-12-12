@@ -217,7 +217,7 @@ export default {
     writeFileSync(join(runtime, "bin", "cargo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(
       join(root, "mise"),
-      `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; fi\n`,
+      `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; elif [ "$1" = bin-paths ]; then echo '${runtime}/bin'; fi\n`,
       { mode: 0o755 },
     );
     const retried = await runWorker(true);

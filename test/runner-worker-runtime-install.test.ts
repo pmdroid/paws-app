@@ -80,7 +80,7 @@ for (const installs of [false, true])
       writeFileSync(
         mise,
         installs
-          ? `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; fi\n`
+          ? `#!/bin/sh\nif [ "$1" = where ]; then printf '%s' '${runtime}'; elif [ "$1" = bin-paths ]; then echo '${runtime}/bin'; fi\n`
           : "#!/bin/sh\necho 'xcodegen@2.49.0 is not available' >&2\nexit 1\n",
         { mode: 0o755 },
       );
