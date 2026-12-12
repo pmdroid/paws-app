@@ -1,4 +1,4 @@
-import { startupHistorySteps, type Db, type StartupHistory, type StartupVmRow } from "../db";
+import { startupItemsSteps, type Db, type StartupItemRow, type StartupVmRow } from "../db";
 
 export const STARTUP_PHASES = [
   "intake",
@@ -19,21 +19,9 @@ export type StartupPhase = (typeof STARTUP_PHASES)[number];
 
 export type StartupOutcome = "started" | "cancelled" | "timed_out" | "failed" | "waiting";
 
-export type StartupRecord = {
-  itemId: string;
-  identifier: string;
-  state: string;
-  createdAt: number;
-  receivedAt: number | null;
-  acknowledgedAt: number | null;
-  events: { at: number; event: string }[];
-  vms: StartupVmRow[];
-  runs: { createdAt: number; commandAt: number | null; firstEventAt: number | null }[];
-};
+export type StartupRecord = StartupItemRow;
 
 export type StartupSample = {
-  itemId: string;
-  identifier: string;
   route: string;
   outcome: StartupOutcome;
   startedAt: number;
@@ -94,8 +82,6 @@ export function reconstructStartup(record: StartupRecord): StartupSample {
     number | null
   >;
   const sample: StartupSample = {
-    itemId: record.itemId,
-    identifier: record.identifier,
     route: routeOf(serving),
     outcome: outcomeOf(record, firstTurnAt),
     startedAt,
@@ -195,43 +181,10 @@ export function summarizeStartup(samples: readonly StartupSample[]) {
   return { routes };
 }
 
-export function startupRecords(history: StartupHistory): StartupRecord[] {
-  const bySession = (rows: { sessionId: string; at: number }[]) =>
-    new Map(rows.map((row) => [row.sessionId, row.at]));
-  const received = bySession(history.received);
-  const acknowledged = bySession(history.acknowledged);
-  const commands = new Map(history.commands.map((row) => [row.runId, row.at]));
-  const firstEvents = new Map(history.firstEvents.map((row) => [row.runId, row.at]));
-  return history.items.map((item) => ({
-    itemId: item.id,
-    identifier: item.identifier,
-    state: item.state,
-    createdAt: item.createdAt,
-    receivedAt: item.sessionKey ? (received.get(item.sessionKey) ?? null) : null,
-    acknowledgedAt: item.sessionKey ? (acknowledged.get(item.sessionKey) ?? null) : null,
-    events: history.events.filter((event) => event.itemId === item.id),
-    vms: history.vms.filter((vm) => vm.itemId === item.id),
-    runs: history.runs
-      .filter((run) => run.itemId === item.id)
-      .map((run) => ({
-        createdAt: run.createdAt,
-        commandAt: commands.get(run.id) ?? null,
-        firstEventAt: firstEvents.get(run.id) ?? null,
-      })),
-  }));
-}
-
-const SLOWEST = 10;
-
-export async function readStartupTimes(db: Db, window: { from: number; to: number }) {
-  const history = await db.run((q) => startupHistorySteps(q, window));
-  const samples = startupRecords(history).map(reconstructStartup);
-  const slowest = samples
-    .filter((sample) => sample.totalMs !== null)
-    .sort((a, b) => b.totalMs! - a.totalMs!)
-    .slice(0, SLOWEST);
-  const unfinished = samples.filter(
-    (sample) => sample.outcome !== "started" && sample.outcome !== "waiting",
-  );
-  return { ...summarizeStartup(samples), slowest, unfinished };
+export async function readStartupTimes(
+  db: Db,
+  window: { from: number; to: number; repository?: { owner: string; repo: string } },
+) {
+  const items = await db.run((q) => startupItemsSteps(q, window));
+  return summarizeStartup(items.map(reconstructStartup));
 }

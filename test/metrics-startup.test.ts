@@ -15,13 +15,9 @@ const at = (seconds: number) => T0 + seconds * S;
 
 function vm(overrides: Partial<StartupVmRow>): StartupVmRow {
   return {
-    id: "VM",
-    itemId: "item",
     provider: "exe-dev",
     state: "awake",
     createdAt: at(0),
-    stateAt: at(0),
-    deletedAt: null,
     failure: null,
     providerVmAt: null,
     imageFallback: null,
@@ -36,8 +32,6 @@ function vm(overrides: Partial<StartupVmRow>): StartupVmRow {
 
 function record(overrides: Partial<StartupRecord>): StartupRecord {
   return {
-    itemId: "item",
-    identifier: "PAS-1",
     state: "running",
     createdAt: at(2),
     receivedAt: at(0),
@@ -56,16 +50,13 @@ function sumOfPhases(phases: Record<string, number | null>): number {
 describe("reconstructStartup", () => {
   test("a cold VM after a failed install splits receipt to first turn without double counting", () => {
     const failed = vm({
-      id: "VM1",
       state: "failed",
       failure: "runner install failed",
       createdAt: at(5),
       providerVmAt: at(20),
       tokenMintedAt: at(25),
-      deletedAt: at(70),
     });
     const serving = vm({
-      id: "VM2",
       createdAt: at(60),
       providerVmAt: at(75),
       imageFallback: true,
@@ -173,16 +164,15 @@ describe("reconstructStartup", () => {
 
 describe("summarizeStartup", () => {
   test("reports counts, median and p95 by route, missing phases and failed starts separately", () => {
-    const started = [10, 20, 30, 40, 100].map((seconds, index) =>
+    const started = [10, 20, 30, 40, 100].map((seconds) =>
       reconstructStartup(
         record({
-          itemId: `item-${index}`,
           runs: [{ createdAt: at(2), commandAt: null, firstEventAt: at(seconds) }],
         }),
       ),
     );
     const cancelled = reconstructStartup(
-      record({ itemId: "cancelled", state: "cancelled", events: [{ at: at(5), event: "cancel" }] }),
+      record({ state: "cancelled", events: [{ at: at(5), event: "cancel" }] }),
     );
     const [owner] = summarizeStartup([...started, cancelled]).routes;
     expect(owner!.route).toBe("owner_runner");
@@ -205,6 +195,34 @@ describeSharedPglite((db) => {
     });
     await seed(
       db(),
+      (q) =>
+        q.orm.insert(q.t.inboxEvent).values({
+          dedupeKey: "d0",
+          source: "webhook",
+          action: "created",
+          sessionId: session,
+          updatedAtMs: at(-3600),
+          payload: {},
+          receivedAt: at(-3600),
+        }),
+      (q) =>
+        q.orm.insert(q.t.outbox).values({
+          target: "linear",
+          op: "activity",
+          orderingKey: session,
+          idempotencyKey: "ack0",
+          payload: {},
+          createdAt: at(-3600),
+          sentAt: at(-3599),
+          status: "sent",
+        }),
+      (q) =>
+        q.orm.insert(q.t.workItemRepository).values({
+          itemId: "PAS-1",
+          owner: "acme",
+          repo: "app",
+          remoteUrl: "https://github.com/acme/app",
+        }),
       (q) =>
         q.orm.insert(q.t.inboxEvent).values({
           dedupeKey: "d1",
@@ -291,24 +309,24 @@ describeSharedPglite((db) => {
           receivedAt: at(58),
         }),
     );
-    const response = await handleMetricsRequest(
-      new Request(
-        `http://127.0.0.1:8787/api/metrics/stages?startup=1&from=${at(-60)}&to=${at(600)}`,
-      ),
-      { store: db(), now: at(600) },
-    );
-    expect(response!.status).toBe(200);
-    const body = (await response!.json()) as {
-      startup: {
-        routes: { route: string; started: number; phasesMs: Record<string, { p50Ms: number }> }[];
-        slowest: { itemId: string; totalMs: number; phasesMs: Record<string, number | null> }[];
-      };
+    const read = async (repository: string) => {
+      const response = await handleMetricsRequest(
+        new Request(
+          `http://127.0.0.1:8787/api/metrics/stages?startup=1&repository=${repository}&from=${at(-60)}&to=${at(600)}`,
+        ),
+        { store: db(), now: at(600) },
+      );
+      expect(response!.status).toBe(200);
+      return ((await response!.json()) as { startup: ReturnType<typeof summarizeStartup> }).startup;
     };
-    const [route] = body.startup.routes;
+    const [route] = (await read("acme/app")).routes;
     expect(route!.route).toBe("cold_vm/exe-dev/image");
     expect(route!.started).toBe(1);
-    expect(body.startup.slowest[0]!.totalMs).toBe(58 * S);
-    expect(body.startup.slowest[0]!.phasesMs).toMatchObject({
+    expect(route!.totalMs.p50Ms).toBe(58 * S);
+    expect(route!.acknowledgementMs.p50Ms).toBe(1 * S);
+    expect(
+      Object.fromEntries(Object.entries(route!.phasesMs).map(([phase, d]) => [phase, d.p50Ms])),
+    ).toMatchObject({
       intake: 2 * S,
       admission: 2 * S,
       create: 6 * S,
@@ -320,5 +338,6 @@ describeSharedPglite((db) => {
       placement: 5 * S,
       agentStart: 8 * S,
     });
+    expect((await read("acme/other")).routes).toEqual([]);
   });
 });

@@ -24,4 +24,4 @@ export { QUEUE_DEPTH_EVERY_MS, QUEUE_DEPTH_JOB, recordQueueDepths } from "./queu
 export { STAGE_WINDOW_MAX_MS, readStageTimes } from "./stages";
 export { readCloseoutLatency } from "./closeout-latency";
 export { STARTUP_PHASES, readStartupTimes, reconstructStartup, summarizeStartup } from "./startup";
-export type { StartupOutcome, StartupPhase, StartupRecord, StartupSample } from "./startup";
+export type { StartupPhase, StartupRecord } from "./startup";

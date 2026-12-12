@@ -98,7 +98,7 @@ async function stagesResponse(
     const [report, closeoutLatency, startup] = await Promise.all([
       readStageTimes(options.store, window),
       params.get("closeoutLatency") === "1" ? readCloseoutLatency(options.store, window) : null,
-      params.get("startup") === "1" ? readStartupTimes(options.store, { from, to }) : null,
+      params.get("startup") === "1" ? readStartupTimes(options.store, window) : null,
     ]);
     return json({
       from,
