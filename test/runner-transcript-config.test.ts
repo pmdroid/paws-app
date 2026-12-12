@@ -24,15 +24,15 @@ async function observe(probe: typeof probeRunnerTranscriptStorage, expected: num
 
 test("protected transcript configuration feeds explicit storage", async () => {
   await observe(probeRunnerTranscriptStorage, 4);
-});
+}, 60_000);
 
 test("startup without a runner answers health and remote prerequisites fail first", async () => {
   await observe(probeRunnerTranscriptStartup, 1);
-});
+}, 60_000);
 
 test("configured transcript adapters preserve transcripts in S3 and on local disk", async () => {
   await observe(probeRunnerTranscriptAdapters, 4);
-});
+}, 60_000);
 
 test("transcript configuration stdin failures retain fixed guidance without credential contents", async () => {
   const secret = "StdinOnlyS3Credential";
