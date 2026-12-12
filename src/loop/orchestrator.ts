@@ -147,6 +147,7 @@ import {
   identityRejectedCommits,
   mainMergeHandoff,
 } from "./attribution-return";
+import { missingObjectsFailure, missingObjectsHandoff } from "./missing-objects";
 import { arrivalsPrompt, arrivalsThought, branchMovedHandoff } from "./branch-arrivals";
 import {
   NOTHING_TO_PUBLISH_OPTIONS,
@@ -181,6 +182,7 @@ import {
   getCloseoutProgressSteps,
   activeCloseoutChecksSteps,
   getWorkItemSteps,
+  listWorkItemEventRowsSteps,
   isWorkItemRepositoryQuestionSteps,
   recordLinearTurnSteps,
   saveLinearSessionContextSteps,
@@ -6064,6 +6066,23 @@ export class Orchestrator {
         return;
       }
       starting = false;
+      const missing = executed.run.missingObjects;
+      const squashBase = finished.checkpoint?.baseSha;
+      if (missing && squashBase && finished.state === "running") {
+        const body = missingObjectsHandoff(squashBase);
+        const digest = createHash("sha256").update(body).digest("hex");
+        const history = await this.store.run((q) => listWorkItemEventRowsSteps(q, finished.id));
+        if (!history.some((row) => row.event === "restart" && row.payloadDigest === digest)) {
+          await restart(this.store, finished, { reason: "follow_up", body, now: this.now() });
+          return;
+        }
+        await this.fail(
+          finished,
+          "missing_objects",
+          missingObjectsFailure(missing, executed.run.errorMessage),
+        );
+        return;
+      }
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
           finished,

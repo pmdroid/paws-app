@@ -238,6 +238,7 @@ export interface RunAgentResult {
   /** The handover stopped the agent, then failed this step; the session stays on its runner. */
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: "out_of_memory" | "worker_stalled";
+  missingObjects?: { commit: string; objects: string[] };
   transcriptPath?: string;
   authRequired: boolean;
   errorMessage?: string;
