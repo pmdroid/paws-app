@@ -1,5 +1,12 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { moveIssueVmSteps, type Db, type IssueVm } from "../src/db";
+import { eq } from "drizzle-orm";
+import {
+  issueVmsInUseSteps,
+  moveIssueVmSteps,
+  releaseIssueVmSteps,
+  type Db,
+  type IssueVm,
+} from "../src/db";
 import {
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
@@ -314,5 +321,132 @@ describePglite((connect) => {
     expect(moved).toBe(false);
     expect(w.driver.calls.length).toBe(calls);
     expect(await row(w.db)).toEqual(failed);
+  });
+
+  const setItemState = (w: World, state: string) =>
+    w.db.run((q) =>
+      q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "item-1"))),
+    );
+  const inUse = (w: World) =>
+    w.db.run((q) => issueVmsInUseSteps(q, { workspaceId: "acme", memberUserId: "ada" }));
+  const vmRows = async (w: World) =>
+    (await w.db.run((q) =>
+      q.all(q.orm.select().from(q.t.issueVm).orderBy(q.t.issueVm.createdAt, q.t.issueVm.id)),
+    )) as IssueVm[];
+  const release = (w: World, id: string) =>
+    w.db.transaction((q) => releaseIssueVmSteps(q, { id, now: w.clock.t }));
+  const sweepAll = (w: World) => {
+    w.clock.t += 1;
+    return createIssueVmSweep(w.db, { drivers: { host: w.driver }, now: () => w.clock.t })();
+  };
+
+  test("an item cancelled before the first sweep retires its reservation without a provider call", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    expect(await inUse(w)).toBe(1);
+    await setItemState(w, "cancelled");
+    await sweepAll(w);
+    await sweepAll(w);
+    expect(ops(w)).toEqual([]);
+    expect(await row(w.db)).toMatchObject({
+      id: vm.id,
+      state: "deleted",
+      operation: null,
+      deletedAt: w.clock.t - 1,
+    });
+    expect(await inUse(w)).toBe(0);
+    expect(w.lines).toContain(`issue_vm_retired vm=${vm.id} item=item-1 reason=item_ended`);
+
+    await setItemState(w, "queued");
+    const resumed = (await awake(w)) as { vm: IssueVm };
+    expect(resumed.vm).toMatchObject({ state: "creating" });
+    expect(resumed.vm.id).not.toBe(vm.id);
+    await sweepAll(w);
+    expect(ops(w)).toEqual(["create"]);
+    expect(await awake(w)).toMatchObject({ ok: true, ready: true, vm: { id: resumed.vm.id } });
+  });
+
+  test("a reservation released to the owner runner before the first sweep is retired without a provider call", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    expect(await release(w, vm.id)).toBe(true);
+    await sweepAll(w);
+    await sweepAll(w);
+    expect(ops(w)).toEqual([]);
+    expect(await row(w.db)).toMatchObject({ id: vm.id, state: "deleted", operation: null });
+    expect(await inUse(w)).toBe(0);
+    expect(w.lines).toContain(`issue_vm_retired vm=${vm.id} item=item-1 reason=released`);
+  });
+
+  test("an unreleased reservation for a live item is still created", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    await awake(w);
+    await setItemState(w, "running");
+    await sweepAll(w);
+    expect(ops(w)).toEqual(["create"]);
+    expect(await row(w.db)).toMatchObject({ state: "awake", want: "awake", operation: null });
+  });
+
+  test("a release racing a claimed create keeps the result and sleeps it exactly once", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    w.driver.aroundNext("create", async (run) => {
+      started.resolve();
+      await finish.promise;
+      return run();
+    });
+    const sweeping = sweepAll(w);
+    await started.promise;
+    expect(await release(w, vm.id)).toBe(true);
+    finish.resolve();
+    await sweeping;
+    await sweepAll(w);
+    await sweepAll(w);
+    expect(ops(w)).toEqual(["create", "sleep"]);
+    expect(await vmRows(w)).toMatchObject([
+      {
+        id: vm.id,
+        state: "asleep",
+        want: "asleep",
+        operation: null,
+        releasedAt: expect.any(Number),
+      },
+    ]);
+  });
+
+  test("a release racing a create that misses its deadline reconciles and deletes the VM exactly once", async () => {
+    const w = await world(connect);
+    await insertWorkItem(w.db, "item-1", NOW);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    const started = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    w.driver.aroundNext("create", async (run) => {
+      run();
+      started.resolve();
+      await released.promise;
+      w.clock.t += 16 * 60_000;
+      return new Promise(() => undefined);
+    });
+    const sweeping = sweep(w, { create: 50 });
+    await started.promise;
+    expect(await release(w, vm.id)).toBe(true);
+    released.resolve();
+    await sweeping;
+    expect(await row(w.db)).toMatchObject({
+      state: "failed",
+      failure: "The VM woke after its create deadline",
+    });
+    await sweepAll(w);
+    await sweepAll(w);
+    expect(ops(w)).toEqual(["create", "reconcile", "delete"]);
+    expect(w.driver.vms.size).toBe(0);
+    expect(await vmRows(w)).toMatchObject([{ id: vm.id, state: "failed" }]);
+    expect(await inUse(w)).toBe(0);
   });
 });

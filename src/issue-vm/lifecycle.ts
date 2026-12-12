@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import {
+  claimIssueVmCreateSteps,
   deleteIssueVmOversizeSteps,
   errorText,
   getWorkItemRepositorySteps,
@@ -292,6 +293,28 @@ export function createIssueVmLifecycle(
     if (outcome === "late") await unknown(vm, MISSED[op]);
   }
 
+  async function claimCreate(vm: IssueVm, deadlineAt: number) {
+    const at = now();
+    const claim = await store.transaction(function* (q) {
+      const found = yield* claimIssueVmCreateSteps(q, {
+        id: vm.id,
+        generation: vm.generation,
+        deadlineAt,
+        now: at,
+      });
+      if (found.outcome === "retired") {
+        yield* followIssueVmSpendSteps(q, vm.id, "deleted", at);
+        if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      }
+      return found;
+    });
+    if (claim.outcome === "claimed")
+      journal(`issue_vm_${vm.state} vm=${vm.id} item=${vm.itemId} op=create`);
+    if (claim.outcome === "retired")
+      journal(`issue_vm_retired vm=${vm.id} item=${vm.itemId} reason=${claim.reason}`);
+    return claim.outcome === "claimed";
+  }
+
   async function perform(
     vm: IssueVm,
     driver: IssueVmDriver,
@@ -301,7 +324,11 @@ export function createIssueVmLifecycle(
     if (shutdown.signal.aborted) return;
     const deadlineAt = now() + limits[op];
     const begun = { ...vm, operation: op, deadlineAt, generation: vm.generation + 1 };
-    const claim = { vm: begun, claimed: move(vm, { operation: op, deadlineAt }, `op=${op}`) };
+    const claiming =
+      op === "create"
+        ? claimCreate(vm, deadlineAt)
+        : move(vm, { operation: op, deadlineAt }, `op=${op}`);
+    const claim = { vm: begun, claimed: claiming };
     claims.add(claim);
     let claimed = false;
     try {

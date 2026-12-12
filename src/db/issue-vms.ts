@@ -323,6 +323,70 @@ export function* moveIssueVmSteps(
   return rows.length > 0;
 }
 
+const CREATE_UNNEEDED_ITEM_STATES: string[] = [...TERMINAL_WORK_ITEM_STATES, "failed"];
+
+export type IssueVmCreateClaim =
+  | { outcome: "claimed" }
+  | { outcome: "stale" }
+  | { outcome: "retired"; reason: "released" | "item_ended" | "unwanted" };
+
+export function* claimIssueVmCreateSteps(
+  q: Q,
+  input: { id: string; generation: number; deadlineAt: number; now: number },
+): Steps<IssueVmCreateClaim> {
+  const { issueVm: v, workItem: i } = q.t;
+  const found = yield* q.one(
+    q.orm
+      .select({ vm: v, itemState: i.state })
+      .from(v)
+      .leftJoin(i, eq(i.id, v.itemId))
+      .where(eq(v.id, input.id))
+      .for("update", { of: [v] }),
+  );
+  const vm = found?.vm;
+  if (
+    vm === undefined ||
+    vm.generation !== input.generation ||
+    vm.state !== "creating" ||
+    vm.operation !== null
+  )
+    return { outcome: "stale" };
+  const reason =
+    vm.releasedAt !== null
+      ? ("released" as const)
+      : found!.itemState !== null && CREATE_UNNEEDED_ITEM_STATES.includes(found!.itemState)
+        ? ("item_ended" as const)
+        : vm.want === "asleep"
+          ? ("unwanted" as const)
+          : null;
+  const untouched = vm.runnerId === null && vm.providerVmId === null;
+  const where = and(eq(v.id, vm.id), eq(v.generation, vm.generation));
+  if (reason !== null && untouched) {
+    yield* q.exec(
+      q.orm
+        .update(v)
+        .set({
+          state: "deleted",
+          stateAt: input.now,
+          deletedAt: input.now,
+          operation: null,
+          deadlineAt: null,
+          failure: null,
+          generation: vm.generation + 1,
+        })
+        .where(where),
+    );
+    return { outcome: "retired", reason };
+  }
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ operation: "create", deadlineAt: input.deadlineAt, generation: vm.generation + 1 })
+      .where(where),
+  );
+  return { outcome: "claimed" };
+}
+
 export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
