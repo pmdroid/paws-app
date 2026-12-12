@@ -763,13 +763,13 @@ export default {
       );
       const emitted = thoughts("bound");
       proof.expect(
-        "Five VM phases reach the Linear session in order, once each",
+        "Five VM phases reach the Linear session in order, once each, without announcing a start before dispatch",
         Bun.deepEquals(emitted, [
           "Requested an issue VM on exe-dev.",
           "exe-dev is creating the issue VM.",
           "Installing the Paws runner on the issue VM.",
           "Waiting for the issue VM's runner to connect.",
-          "The issue VM is ready; starting the agent.",
+          "The issue VM is online; waiting for the scheduler to start the agent.",
         ]),
         emitted,
       );

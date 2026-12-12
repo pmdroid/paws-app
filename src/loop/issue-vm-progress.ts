@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { findOpenQuestionSteps } from "../questions";
 import { OUTBOX_ACTIVITY } from "../core";
 import {
@@ -26,6 +27,8 @@ function thought({ phase, provider, detail }: IssueVmPhase): string | null {
       return "Installing the Paws runner on the issue VM.";
     case "connecting":
       return "Waiting for the issue VM's runner to connect.";
+    case "online":
+      return detail ?? "The issue VM is online; waiting for the scheduler to start the agent.";
     case "ready":
       return "The issue VM is ready; starting the agent.";
     case "waking":
@@ -64,7 +67,7 @@ export function* reportIssueVmPhaseSteps(
   yield* enqueueOutboxOnceSteps(q, {
     ...OUTBOX_ACTIVITY,
     orderingKey: sessionId,
-    idempotencyKey: `issue-vm:${vm && phase.detail === "Reused issue VM" ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}`,
+    idempotencyKey: `issue-vm:${vm && (phase.phase === "online" || phase.detail === "Reused issue VM") ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}${phase.phase === "online" ? `:${createHash("sha256").update(body).digest("hex").slice(0, 16)}` : ""}`,
     payload: { sessionId, itemId, issueId: item.linearIssueId, kind: "thought", body },
     now,
   });

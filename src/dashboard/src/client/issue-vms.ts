@@ -26,6 +26,7 @@ const PHASES = {
   packages: [STATES.creating[0], "Installing packages"],
   installing: [STATES.creating[0], "Installing runner"],
   connecting: [STATES.creating[0], "Connecting"],
+  online: ["queued", "Online"],
   ready: [STATES.awake[0], "Ready"],
   waking: [STATES.creating[0], "Waking"],
   sleeping: [STATES.creating[0], "Going to sleep"],

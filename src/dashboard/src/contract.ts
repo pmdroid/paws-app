@@ -874,6 +874,7 @@ const ISSUE_VM_PHASES = [
   "packages",
   "installing",
   "connecting",
+  "online",
   "ready",
   "waking",
   "sleeping",

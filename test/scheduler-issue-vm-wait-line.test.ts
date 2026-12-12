@@ -28,13 +28,13 @@ const cases: { name: string; state: IssueVmState; rejection: string | null; line
     name: "an awake VM with no free slot",
     state: "awake",
     rejection: null,
-    line: "Its issue VM is starting: waiting for its slot to free up.",
+    line: "Its issue VM is online: waiting for its slot to free up.",
   },
   {
     name: "an awake VM with unprobed models",
     state: "awake",
     rejection: modelsNotProbedReason("claude"),
-    line: "Its issue VM is starting: checking the agent's models.",
+    line: "Its issue VM is online: checking the agent's models.",
   },
   {
     name: "an awake VM refused for another reason",

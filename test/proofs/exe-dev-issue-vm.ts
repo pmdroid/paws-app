@@ -36,7 +36,7 @@ const clock = new FakeClock(NOW);
 
 export default {
   covers: [
-    "src/issue-vm/{exe-dev,instabox,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/issue-vm/{exe-dev,instabox,boat,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
     "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
@@ -148,11 +148,18 @@ export default {
       ) === true,
       packageCommand,
     );
-    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "ready"];
+    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "online"];
     proof.expect(
-      "exe.dev reports each provisioning phase",
+      "exe.dev reports each provisioning phase and waits online until dispatch",
       Bun.deepEquals(phases.get("first"), provisioned),
-      phases.get("first"),
+      [...phases.get("first")!],
+    );
+    await place();
+    for (let poll = 0; poll < 3; poll++) await db.transaction((q) => onPhase(q, "first", now));
+    proof.expect(
+      "dispatch moves the connected VM from online to ready",
+      Bun.deepEquals(phases.get("first"), [...provisioned, "ready"]),
+      [...phases.get("first")!],
     );
     const created = exeDev.calls.find((call) => call.operation === "createVm");
     proof.expect(
@@ -264,8 +271,13 @@ export default {
     );
     await setState("third", "cancelled");
     await sweep();
-    for (const packages of [[], ["binutils"]]) {
-      const itemId = packages.length ? "instabox-packages" : "instabox-plain";
+    for (const [provider, packages] of [
+      ["instabox", []],
+      ["instabox", ["binutils"]],
+      ["boat", []],
+      ["boat", ["binutils"]],
+    ] as const) {
+      const itemId = `${provider}-${packages.length ? "packages" : "plain"}`;
       await queue(itemId);
       await db.transaction((q) =>
         issueVmPlacementSteps(q, {
@@ -273,17 +285,17 @@ export default {
           memberUserId: userId,
           itemId,
           now,
-          providers: ["instabox"],
-          repository: { name: REPOSITORY, read: () => ({ packages }) },
+          providers: [provider],
+          repository: { name: REPOSITORY, read: () => ({ packages: [...packages] }) },
         }),
       );
       await sweep();
       const seen = phases.get(itemId);
       const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
       proof.expect(
-        `InstaBox reports the provisioning phases for ${itemId}`,
+        `${provider === "boat" ? "Boat" : "InstaBox"} reports the provisioning phases for ${itemId}`,
         Bun.deepEquals(seen, expected),
-        seen,
+        [...(seen ?? [])],
       );
       await setState(itemId, "cancelled");
       await sweep();
@@ -297,6 +309,8 @@ export default {
       ["third", 0],
       ["instabox-packages", 1],
       ["instabox-plain", 0],
+      ["boat-packages", 1],
+      ["boat-plain", 0],
     ] as const) {
       const lines = proof.linear.progress.filter(
         ({ sessionId, kind, body }) =>
