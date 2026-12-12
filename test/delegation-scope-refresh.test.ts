@@ -14,6 +14,7 @@ import {
   type EpicSnapshot,
   type LinearSubIssue,
 } from "../src/linear";
+import type { WorkBrief } from "../src/core";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -95,25 +96,29 @@ async function delegate(
   });
   closers.unshift(() => reconciler.close());
   const items = () =>
-    db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            id: q.t.workItem.id,
-            issueId: q.t.workItem.linearIssueId,
-            state: q.t.workItem.state,
-            brief: q.t.workItem.brief,
-            present: q.t.workItemSpecification.present,
-          })
-          .from(q.t.workItem)
-          .leftJoin(
-            q.t.workItemSpecification,
-            eq(q.t.workItemSpecification.itemId, q.t.workItem.id),
-          )
-          .where(eq(q.t.workItem.delegationId, intake.delegation.id))
-          .orderBy(q.t.workItem.id),
-      ),
-    );
+    db
+      .run((q) =>
+        q.all(
+          q.orm
+            .select({
+              id: q.t.workItem.id,
+              issueId: q.t.workItem.linearIssueId,
+              state: q.t.workItem.state,
+              brief: q.t.workItem.brief,
+              present: q.t.workItemSpecification.present,
+            })
+            .from(q.t.workItem)
+            .leftJoin(
+              q.t.workItemSpecification,
+              eq(q.t.workItemSpecification.itemId, q.t.workItem.id),
+            )
+            .where(eq(q.t.workItem.delegationId, intake.delegation.id))
+            .orderBy(q.t.workItem.id),
+        ),
+      )
+      .then((rows) =>
+        rows.map((row) => ({ ...row, brief: row.brief as Partial<WorkBrief> | null })),
+      );
   return { db, tracker, lifecycle, intake, reconciler, changes, items };
 }
 
