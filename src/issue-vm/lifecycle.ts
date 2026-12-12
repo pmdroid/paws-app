@@ -25,6 +25,7 @@ import {
 } from "../db";
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
+import { redactAgentText } from "../runner-protocol";
 import { issueVmAdmissionSteps, issueVmWakeAdmissionSteps } from "./admission";
 import type { IssueVmAdmission } from "./admission";
 import {
@@ -47,7 +48,7 @@ const MAX_STEPS = 6;
 const MAX_FAILURE = 500;
 const RELEASE_WAIT_MS = 4_000;
 
-export type IssueVmCall = { generation: number; signal: AbortSignal };
+export type IssueVmCall = { generation: number; signal: AbortSignal; budgetMs?: number };
 
 export type IssueVmFound = "awake" | "asleep" | "missing";
 
@@ -158,6 +159,7 @@ const SETTLED: Record<IssueVmOperation, "awake" | "asleep"> = {
 const TIMED_OUT = Symbol("timed out");
 const STOPPED = Symbol("stopped");
 export const issueVmStopFailure = (op: IssueVmOperation) => `Paws stopped during ${op}`;
+const failureText = (text: string) => redactAgentText(text).slice(0, MAX_FAILURE);
 type Claim = { vm: IssueVm & { operation: IssueVmOperation }; claimed: Promise<boolean> };
 
 function nextOperation(vm: IssueVm): IssueVmOperation | null {
@@ -205,13 +207,20 @@ export function createIssueVmLifecycle(
     shutdown.signal.addEventListener("abort", abort);
     const timer = setTimeout(() => interrupt(TIMED_OUT), ms);
     try {
-      const running = run({ generation: vm.generation, signal: controller.signal });
+      const running = run({
+        generation: vm.generation,
+        signal: controller.signal,
+        budgetMs: ms,
+      });
       const result = await Promise.race([running, interrupted.promise]);
-      if (result === TIMED_OUT || result === STOPPED)
+      if (result === TIMED_OUT || result === STOPPED) {
+        const reason = result === STOPPED ? "reason=stale" : "reason=late";
         void running.then(
-          () => ignored(vm, op, result === STOPPED ? "reason=stale" : "reason=late"),
-          () => undefined,
+          () => ignored(vm, op, reason),
+          (error: unknown) =>
+            ignored(vm, op, `${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
         );
+      }
       return result;
     } finally {
       clearTimeout(timer);
@@ -259,7 +268,7 @@ export function createIssueVmLifecycle(
   }
 
   function stopped(vm: IssueVm, set: IssueVmMove, failure: string) {
-    const reason = failure.slice(0, MAX_FAILURE);
+    const reason = failureText(failure);
     return move(
       vm,
       { ...set, failure: reason },

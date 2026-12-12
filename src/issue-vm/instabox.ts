@@ -10,6 +10,7 @@ import {
   type ProviderVm,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
+import { createBudget, type CreateBudget } from "./budget";
 import {
   createProviderIssueVmDriver,
   installFailureMessage,
@@ -126,10 +127,12 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     ms: number,
     action: string,
     begin: (vm: ProviderVm) => Promise<void>,
+    budget?: CreateBudget,
   ): Promise<void> {
-    const deadline = clock.now() + ms;
+    const deadline = budget?.until(ms) ?? clock.now() + ms;
     let begun = false;
     for (;;) {
+      budget?.check(action);
       const vm = await read(name);
       if (vm.state === want) return;
       if (vm.state === "error")
@@ -151,12 +154,19 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     }
   }
 
-  async function wake(name: string): Promise<void> {
+  async function wake(name: string, budget?: CreateBudget): Promise<void> {
     const key = await queueKey();
-    await reach(name, "running", options.wakeMs ?? 120_000, "waking", (vm) =>
-      queue.start(key, () =>
-        vm.status === "suspended" ? instaBox.resumeVm(name) : instaBox.startVm(name),
-      ),
+    await reach(
+      name,
+      "running",
+      options.wakeMs ?? 120_000,
+      "waking",
+      (vm) =>
+        queue.start(key, () => {
+          budget?.check("waking");
+          return vm.status === "suspended" ? instaBox.resumeVm(name) : instaBox.startVm(name);
+        }),
+      budget,
     );
   }
 
@@ -165,8 +175,12 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     command: string,
     step: string,
     timeoutMs = 60_000,
+    budget?: CreateBudget,
   ): Promise<void> {
-    const result = await instaBox.execVm(name, command, { timeoutMs });
+    budget?.check(step);
+    const result = await instaBox.execVm(name, command, {
+      timeoutMs: budget?.within(timeoutMs) ?? timeoutMs,
+    });
     if (result.exitCode !== 0)
       throw new InstaBoxIssueVmError(
         "failed",
@@ -174,10 +188,11 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
       );
   }
 
-  async function install(name: string, token: string): Promise<void> {
+  async function install(name: string, token: string, budget: CreateBudget): Promise<void> {
     if ((await bootstrap.startInstall(name, token)) === "succeeded") return;
-    const deadline = clock.now() + (options.installMs ?? 900_000);
+    const deadline = budget.until(options.installMs ?? 900_000);
     for (;;) {
+      budget.check("reading the runner install");
       const status = await bootstrap.installStatus(name, "status-only");
       if (status === "succeeded") return;
       if (status === "failed")
@@ -191,15 +206,19 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
     }
   }
 
-  async function createMachine(input: InstaBoxIssueVmCreate): Promise<string> {
+  async function createMachine(
+    input: InstaBoxIssueVmCreate,
+    budget: CreateBudget,
+  ): Promise<string> {
     const key = await queueKey();
     try {
-      const created = await queue.start(key, () =>
-        instaBox.createVm(input.name, input.size, {
+      const created = await queue.start(key, () => {
+        budget.check("creating the VM");
+        return instaBox.createVm(input.name, input.size, {
           key: input.key,
           ...(input.snapshot === null ? {} : { from: input.snapshot }),
-        }),
-      );
+        });
+      });
       return created.id;
     } catch (error) {
       if (isProvisioningError(error) && error.status === 403 && error.detail !== null)
@@ -213,6 +232,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
 
   return {
     async create(input) {
+      const budget = createBudget(clock, input.name, input);
       const plan = await instaBox.readPlan();
       const refusal = instaBoxPlanRefusal(plan);
       if (refusal !== null) throw refusal;
@@ -228,24 +248,39 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
         await input.recordSize?.({ vcpus, memoryGb, diskGb });
         size = { cpu: vcpus, memoryGb, ...(size.diskGb === undefined ? {} : { diskGb }) };
       }
-      const id = await createMachine({ ...input, size });
+      const id = await createMachine({ ...input, size }, budget);
       await options.remember(input.name, id);
-      await wake(input.name);
-      await exec(input.name, INSTABOX_PREPARE_COMMAND, "Preparing the machine for the runner");
+      await wake(input.name, budget);
+      await exec(
+        input.name,
+        INSTABOX_PREPARE_COMMAND,
+        "Preparing the machine for the runner",
+        60_000,
+        budget,
+      );
       if (input.packages?.length) {
+        budget.check("Installing issue VM packages");
         await input.recordPackages?.();
         await exec(
           input.name,
           issueVmAptCommand(input.packages),
           "Installing issue VM packages",
           300_000,
+          budget,
         );
       }
-      await install(input.name, await input.mintToken());
-      await exec(input.name, `sudo ${INSTABOX_BOOT_HOOK}`, "The boot step");
+      budget.check("installing the runner");
+      await install(input.name, await input.mintToken(), budget);
+      await exec(input.name, `sudo ${INSTABOX_BOOT_HOOK}`, "The boot step", 60_000, budget);
+      budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
+      budget.check("joining the tailnet");
       await bootstrap.joinTailnet(input.name);
+      budget.check("enrolling the runner");
+      await input.owned?.();
       const enrolled = await bootstrap.enroll(input.name);
+      budget.check("starting the runner");
+      await input.owned?.();
       await bootstrap.startRunner(input.name, "issue-vm");
       return { name: input.name, id, ...enrolled };
     },

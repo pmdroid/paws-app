@@ -35,6 +35,9 @@ export type ProviderIssueVmCreate = {
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
   recordSize?: (size: NonNullable<IssueVm["provisionedSize"]>) => Promise<void>;
+  owned?: () => Promise<void>;
+  signal?: AbortSignal;
+  budgetMs?: number;
 };
 
 export type ProviderIssueVms = {
@@ -50,8 +53,15 @@ export type IssueVmDriverOptions = {
   onPhase?: IssueVmPhaseObserver;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
-  mintToken: (id: string) => Promise<string>;
+  mintToken: (id: string, generation: number) => Promise<string>;
 };
+
+export class IssueVmCreateAbandonedError extends Error {
+  constructor(id: string, generation: number) {
+    super(`Issue VM ${id} is no longer being created by generation ${generation}`);
+    this.name = "IssueVmCreateAbandonedError";
+  }
+}
 
 export const issueVmName = (id: string, provider?: string) =>
   `paws-${provider === "exe-dev" ? "iv-" : ""}${id.toLowerCase()}`;
@@ -76,6 +86,8 @@ export function createProviderIssueVmDriver(
   const nameFor = (id: string) => issueVmName(id, provider);
   return {
     async create(id, call) {
+      const clock = options.now ?? Date.now;
+      const began = clock();
       const spec =
         (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
       const recordSize: NonNullable<ProviderIssueVmCreate["recordSize"]> = async (size) => {
@@ -99,6 +111,13 @@ export function createProviderIssueVmDriver(
           diskGb: selected.diskGb,
         });
       const { vcpus, memoryGb, diskGb } = selected ?? spec;
+      const owned = async () => {
+        call.signal.throwIfAborted();
+        const vm = await options.store.run((q) => issueVmByIdSteps(q, id));
+        call.signal.throwIfAborted();
+        if (vm?.generation !== call.generation || vm.operation !== "create")
+          throw new IssueVmCreateAbandonedError(id, call.generation);
+      };
       const runner = await vms.create({
         name: nameFor(id),
         key: `paws-issue-vm-${id}`,
@@ -111,7 +130,7 @@ export function createProviderIssueVmDriver(
         recordSize,
         recordPackages: async () => {
           call.signal.throwIfAborted();
-          const now = (options.now ?? Date.now)();
+          const now = clock();
           await options.store.transaction(function* (q) {
             const itemId = yield* markIssueVmPackagesSteps(q, {
               id,
@@ -122,10 +141,19 @@ export function createProviderIssueVmDriver(
           });
         },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
-        mintToken: () => options.mintToken(id),
+        mintToken: () => {
+          call.signal.throwIfAborted();
+          return options.mintToken(id, call.generation);
+        },
+        owned,
+        signal: call.signal,
+        ...(call.budgetMs === undefined ? {} : { budgetMs: call.budgetMs - (clock() - began) }),
       });
       call.signal.throwIfAborted();
-      await options.store.run((q) => setIssueVmRunnerSteps(q, { id, runnerId: runner.runnerId }));
+      const recorded = await options.store.run((q) =>
+        setIssueVmRunnerSteps(q, { id, runnerId: runner.runnerId, generation: call.generation }),
+      );
+      if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
     wake: (id) => vms.wake(nameFor(id)),
     sleep: (id) => vms.sleep(nameFor(id)),

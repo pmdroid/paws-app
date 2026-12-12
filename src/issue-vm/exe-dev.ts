@@ -9,6 +9,7 @@ import {
   type InstallStatus,
   type StartInstallResult,
 } from "../provisioning";
+import { createBudget, type CreateBudget } from "./budget";
 import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
@@ -38,17 +39,18 @@ export function createExeDevIssueVms({
       throw new Error(`${name}: ${action} failed: ${result.stderr.trim().slice(-300)}`);
   }
 
-  async function installPackages(name: string, packages: string[]) {
+  async function installPackages(name: string, packages: string[], budget: CreateBudget) {
     await exec(
       name,
       packagesStart(issueVmAptCommand(packages)),
-      30_000,
+      budget.within(30_000),
       "starting package install",
     );
-    const deadline = clock.now() + 900_000;
+    const deadline = budget.until(900_000);
     for (;;) {
       await clock.sleep(2_000);
-      const polled = await exeDev.execVm(name, PACKAGES_POLL, { timeoutMs: 30_000 });
+      budget.check("reading the package install");
+      const polled = await exeDev.execVm(name, PACKAGES_POLL, { timeoutMs: budget.within(30_000) });
       if (polled.exitCode !== 0)
         throw new Error(`${name}: reading the package install failed: ${polled.stderr.trim()}`);
       const [state = "", ...log] = polled.stdout.split("\n");
@@ -83,13 +85,17 @@ export function createExeDevIssueVms({
         ? { ...input.size, standalone: true }
         : input.size;
       const started = clock.now();
+      const budget = createBudget(clock, input.name, input);
+      budget.check("creating the VM");
       const { vm: created, image } = await createVm(input.name, size, version);
       await remember(input.name, created.id);
       if (input.packages?.length) {
+        budget.check("installing packages");
         await input.recordPackages?.();
-        await installPackages(input.name, input.packages);
+        await installPackages(input.name, input.packages, budget);
       }
-      const deadline = clock.now() + 900_000;
+      budget.check("installing the runner");
+      const deadline = budget.until(900_000);
       let status: InstallStatus | StartInstallResult = await bootstrap.startInstall(
         input.name,
         await input.mintToken(),
@@ -97,12 +103,19 @@ export function createExeDevIssueVms({
       while (status === "started" || status === "running") {
         if (clock.now() >= deadline) throw new Error(`${input.name}: runner install timed out`);
         await clock.sleep(1_000);
+        budget.check("reading the runner install");
         status = await bootstrap.installStatus(input.name);
       }
       if (status !== "succeeded") throw new Error(`${input.name}: runner install failed`);
+      budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
+      budget.check("joining the tailnet");
       await bootstrap.joinTailnet(input.name);
+      budget.check("enrolling the runner");
+      await input.owned?.();
       const runner = await bootstrap.enroll(input.name);
+      budget.check("starting the runner");
+      await input.owned?.();
       await bootstrap.startRunner(input.name, "issue-vm");
       journal(`issue_vm_created vm=${input.name} image=${image} ms=${clock.now() - started}`);
       return runner;

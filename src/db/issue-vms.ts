@@ -776,9 +776,19 @@ export function* saveIssueVmSpendSettingsSteps(
   );
 }
 
-export function* setIssueVmRunnerSteps(q: Q, input: { id: string; runnerId: string }) {
+export function* setIssueVmRunnerSteps(
+  q: Q,
+  input: { id: string; runnerId: string; generation?: number },
+) {
   const { issueVm: v } = q.t;
-  yield* q.exec(q.orm.update(v).set({ runnerId: input.runnerId }).where(eq(v.id, input.id)));
+  const owned =
+    input.generation === undefined
+      ? eq(v.id, input.id)
+      : and(eq(v.id, input.id), eq(v.generation, input.generation), eq(v.operation, "create"));
+  const rows = yield* q.all(
+    q.orm.update(v).set({ runnerId: input.runnerId }).where(owned).returning({ id: v.id }),
+  );
+  return rows.length === 1;
 }
 
 export function* setIssueVmProvisionedSizeSteps(
