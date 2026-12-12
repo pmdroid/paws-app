@@ -9,25 +9,20 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 let calls: { method: string; path: string; body?: unknown }[];
 
 const SECRET = "sntrys_secret_value";
+const tool = (name: string, description: string, hint = {}) => ({ name, description, ...hint });
 const sentry = {
-  id: "sentry",
-  name: "Sentry",
-  url: "https://mcp.sentry.dev/mcp",
-  headerNames: ["Authorization"],
-  allowedTools: ["find_issues"],
-  readOnlyTools: [],
-  slackChannel: false,
-  enabled: true,
+  ...{ id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", enabled: true },
+  ...{ headerNames: ["Authorization"], headers: { Authorization: "set" }, slackChannel: false },
+  ...{ allowedTools: ["find_issues"], readOnlyTools: [] },
   catalog: {
     fetchedAt: Date.UTC(2026, 11, 1),
     tools: [
-      { name: "find_issues", description: "Search issues", readOnlyHint: true },
-      { name: "update_issue", description: "Change an issue", destructiveHint: true },
-      { name: "get_trace", description: "Read a trace" },
-      { name: "very_long_tool", description: "", readOnlyHint: true },
+      tool("find_issues", "Search issues", { readOnlyHint: true }),
+      tool("update_issue", "Change an issue", { destructiveHint: true }),
+      tool("get_trace", "Read a trace"),
+      tool("very_long_tool", "", { readOnlyHint: true }),
     ],
   },
-  headers: { Authorization: "set" },
   skipped: [{ tool: "very_long_tool", reason: "Its name is longer than 40 characters." }],
 };
 
@@ -72,8 +67,9 @@ function tick(root: HTMLElement, id: string, on = true) {
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
 }
 async function save(root: HTMLElement) {
+  expect(root.querySelector('form#mcp-form button[type="submit"]')).not.toBeNull();
   root
-    .querySelector("#mcp-form")!
+    .querySelector("form#mcp-form")!
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await until(() => root.textContent?.includes("Saved Sentry.") ?? false);
   return calls.at(-1)!;

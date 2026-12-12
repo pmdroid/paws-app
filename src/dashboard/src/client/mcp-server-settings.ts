@@ -24,17 +24,7 @@ type Server = {
   error?: string;
 };
 type Header = { name: string; state: "keep" | "replace" | "clear"; value: string };
-type Draft = {
-  stored: Server | null;
-  name: string;
-  id: string;
-  url: string;
-  headers: Header[];
-  allowed: Set<string>;
-  confirmed: Set<string>;
-  slackChannel: boolean;
-  enabled: boolean;
-};
+type Draft = ReturnType<typeof open>;
 export type McpRequest = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
 const PATH = "/api/settings/mcp-servers";
@@ -63,6 +53,20 @@ function fetchRequest(engine: string): McpRequest {
   };
 }
 
+const open = (server: Server | null) => ({
+  stored: server,
+  name: server?.name ?? "",
+  id: server?.id ?? "",
+  url: server?.url ?? "",
+  headers: (server?.headerNames ?? ["Authorization"]).map((name): Header => ({
+    name,
+    state: "keep",
+    value: "",
+  })),
+  allowed: new Set(server?.allowedTools),
+  confirmed: new Set(server?.readOnlyTools),
+  slackChannel: server?.slackChannel ?? false,
+});
 const kind = (tool: Tool) =>
   tool.readOnlyHint === false || tool.destructiveHint === true
     ? "writes"
@@ -90,34 +94,14 @@ export function createMcpServerSettings(
   let request: McpRequest | null = null;
   let servers: Server[] | null = null;
   let draft: Draft | null = null;
-  let removing: string | null = null;
   let busy = false;
   let note: { text: string; failed: boolean } | null = null;
 
-  const open = (server: Server | null): Draft => ({
-    stored: server,
-    name: server?.name ?? "",
-    id: server?.id ?? "",
-    url: server?.url ?? "",
-    headers: (server?.headerNames ?? ["Authorization"]).map((name) => ({
-      name,
-      state: "keep",
-      value: "",
-    })),
-    allowed: new Set(server?.allowedTools),
-    confirmed: new Set(server?.readOnlyTools),
-    slackChannel: server?.slackChannel ?? false,
-    enabled: server?.enabled ?? true,
-  });
   const storedSet = (header: Header) => draft?.stored?.headers[header.name] === "set";
   const listMarkup = () =>
     (servers ?? [])
       .map((server) => {
-        const remove =
-          removing === server.id
-            ? `<div class="row"><span class="sub min-w-0 flex-1">Remove ${esc(server.name)} and its header values?</span>${button(`confirm-remove:${server.id}`, "Remove", " danger")}${button("cancel-remove", "Keep")}</div>`
-            : "";
-        return `<div class="card col" data-mcp-server="${server.id}"><div class="row"><h3 class="min-w-0 flex-1">${esc(server.name)}</h3>${button(`edit:${server.id}`, "Edit")}${button(`remove:${server.id}`, "Remove")}</div><p class="sub">${esc(server.url)}</p><p class="sub">${server.allowedTools.length} tool${server.allowedTools.length === 1 ? "" : "s"} allowed · ${fetched(server)}</p>${check(`mcp-slack-${server.id}`, "Use in the Slack channel", server.slackChannel, ` data-mcp-slack="${server.id}"`, true)}${server.error ? `<p class="settings-message err">${esc(server.error)}</p>` : ""}${remove}</div>`;
+        return `<div class="card col" data-mcp-server="${server.id}"><div class="row"><h3 class="min-w-0 flex-1">${esc(server.name)}</h3>${button(`edit:${server.id}`, "Edit")}${button(`remove:${server.id}`, "Remove")}</div><p class="sub">${esc(server.url)}</p><p class="sub">${server.allowedTools.length} tool${server.allowedTools.length === 1 ? "" : "s"} allowed · ${fetched(server)}</p>${check(`mcp-slack-${server.id}`, "Use in the Slack channel", server.slackChannel, ` data-mcp-slack="${server.id}"`, true)}${server.error ? `<p class="settings-message err">${esc(server.error)}</p>` : ""}</div>`;
       })
       .join("") +
     (servers?.length === 0 ? '<p class="sub">No MCP servers yet.</p>' : "") +
@@ -125,17 +109,13 @@ export function createMcpServerSettings(
   const headerMarkup = (header: Header, index: number) => {
     const set = storedSet(header);
     const status = header.state === "clear" ? "Cleared when you save" : set ? "Set" : "Not set";
-    const value =
-      header.state === "replace" || (!set && header.state !== "clear")
-        ? `<input id="mcp-secret-${index}" type="password" autocomplete="new-password" aria-label="${esc(header.name || "Header")} value" placeholder="Value">`
-        : "";
+    const input = header.state === "replace" || (!set && header.state !== "clear");
     const actions =
-      header.state === "clear"
-        ? button(`undo:${index}`, "Undo")
-        : set
-          ? `${header.state === "keep" ? button(`replace:${index}`, "Replace") : ""}${button(`clear:${index}`, "Clear")}`
-          : "";
-    return `<div class="row" data-mcp-header="${index}"><input id="mcp-header-${index}" type="text" autocomplete="off" aria-label="Header name" value="${esc(header.name)}"><span class="sub" data-mcp-header-status>${status}</span>${value}${actions}${draft!.headers.length > 1 ? button(`drop:${index}`, "Remove") : ""}</div>`;
+      (header.state === "clear" ? button(`undo:${index}`, "Undo") : "") +
+      (set && header.state === "keep" ? button(`replace:${index}`, "Replace") : "") +
+      (set && header.state !== "clear" ? button(`clear:${index}`, "Clear") : "") +
+      (draft!.headers.length > 1 ? button(`drop:${index}`, "Remove header") : "");
+    return `<div class="settings-controls" data-mcp-header="${index}"><div class="settings-field"><label for="mcp-header-${index}">Header</label><input id="mcp-header-${index}" type="text" autocomplete="off" value="${esc(header.name)}"></div><div class="settings-field"><label${input ? ` for="mcp-secret-${index}"` : ""}>Value</label>${input ? `<input id="mcp-secret-${index}" type="password" autocomplete="new-password">` : ""}<small class="sub" data-mcp-header-status>${status}</small></div></div>${actions ? `<div class="row">${actions}</div>` : ""}`;
   };
   const toolMarkup = (tool: Tool, index: number) => {
     const type = kind(tool);
@@ -146,7 +126,7 @@ export function createMcpServerSettings(
   };
   const formMarkup = (d: Draft) => {
     const tools = d.stored?.catalog?.tools;
-    return `<form id="mcp-form" class="card col" novalidate><fieldset class="col"${busy ? " disabled" : ""}><h3>${d.stored ? `Edit ${esc(d.stored.name)}` : "Add a server"}</h3><div class="settings-controls"><div class="settings-field"><label for="mcp-name">Name</label><input id="mcp-name" type="text" autocomplete="off" placeholder="Sentry" value="${esc(d.name)}"></div><div class="settings-field"><label for="mcp-id">ID</label><input id="mcp-id" type="text" autocomplete="off" placeholder="sentry" aria-describedby="mcp-id-hint" value="${esc(d.id)}"${d.stored ? " disabled" : ""}><small class="sub" id="mcp-id-hint">2 to 12 lowercase letters. Tool names start with it.</small></div><div class="settings-field"><label for="mcp-url">URL</label><input id="mcp-url" type="url" autocomplete="off" placeholder="https://mcp.sentry.dev/mcp" value="${esc(d.url)}"></div></div><div class="col"><p>Headers</p><p class="sub">Values are stored as secrets and never shown again.</p>${d.headers.map(headerMarkup).join("")}${d.headers.length < 4 ? `<div class="row">${button("add-header", "Add header")}</div>` : ""}</div>${check("mcp-slack", "Use in the Slack channel", d.slackChannel, "", true)}<div class="col"><div class="row"><p class="min-w-0 flex-1">Tools${d.stored ? ` <span class="sub">· ${fetched(d.stored)}</span>` : ""}</p>${button("fetch", "Fetch tools")}</div>${tools ? tools.map(toolMarkup).join("") || '<p class="sub">The server lists no tools.</p>' : '<p class="sub">Fetch tools to choose which ones agents may use.</p>'}</div><div class="row">${button("cancel", "Cancel")}<button class="btn primary" type="submit">Save</button></div></fieldset></form>`;
+    return `<div class="card col"><form id="mcp-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}><h3>${d.stored ? `Edit ${esc(d.stored.name)}` : "Add a server"}</h3><div class="settings-controls"><div class="settings-field"><label for="mcp-name">Name</label><input id="mcp-name" type="text" autocomplete="off" placeholder="Sentry" value="${esc(d.name)}"></div><div class="settings-field"><label for="mcp-id">ID</label><input id="mcp-id" type="text" autocomplete="off" placeholder="sentry" aria-describedby="mcp-id-hint" value="${esc(d.id)}"${d.stored ? " disabled" : ""}></div><div class="settings-field"><label for="mcp-url">URL</label><input id="mcp-url" type="url" autocomplete="off" placeholder="https://mcp.sentry.dev/mcp" value="${esc(d.url)}"></div></div><p class="sub" id="mcp-id-hint">The ID is 2 to 12 lowercase letters and starts each tool's name.</p><div class="col"><p>Headers</p><p class="sub">Values are stored as secrets and never shown again.</p>${d.headers.map(headerMarkup).join("")}${d.headers.length < 4 ? `<div class="row">${button("add-header", "Add header")}</div>` : ""}</div>${check("mcp-slack", "Use in the Slack channel", d.slackChannel, "", true)}<div class="col"><div class="row"><p class="min-w-0 flex-1">Tools${d.stored ? ` <span class="sub">· ${fetched(d.stored)}</span>` : ""}</p>${button("fetch", "Fetch tools")}</div>${tools ? tools.map(toolMarkup).join("") || '<p class="sub">The server lists no tools.</p>' : '<p class="sub">Fetch tools to choose which ones agents may use.</p>'}</div><div class="row">${button("cancel", "Cancel")}<button class="btn primary" type="submit">Save</button></div></fieldset></form></div>`;
   };
   const paint = () => {
     if (!root) return;
@@ -174,9 +154,8 @@ export function createMcpServerSettings(
     });
   };
   const replace = (server: Server) => {
-    servers = servers?.some((entry) => entry.id === server.id)
-      ? servers.map((entry) => (entry.id === server.id ? server : entry))
-      : [...(servers ?? []), server];
+    const next = (servers ?? []).map((entry) => (entry.id === server.id ? server : entry));
+    servers = next.includes(server) ? next : [...next, server];
   };
   const run = async (work: () => Promise<string>) => {
     if (!request || busy) return;
@@ -208,7 +187,7 @@ export function createMcpServerSettings(
     allowedTools: [...d.allowed],
     readOnlyTools: [...d.confirmed],
     slackChannel: d.slackChannel,
-    enabled: d.enabled,
+    enabled: d.stored?.enabled ?? true,
   });
   const save = async (fetchOnly: boolean) => {
     const d = draft!;
@@ -247,13 +226,10 @@ export function createMcpServerSettings(
     if (verb === "add") draft = open(null);
     else if (verb === "edit") draft = open(servers?.find((server) => server.id === arg) ?? null);
     else if (verb === "cancel") draft = null;
-    else if (verb === "remove") removing = arg;
-    else if (verb === "cancel-remove") removing = null;
-    else if (verb === "confirm-remove")
+    else if (verb === "remove" && confirm(`Remove ${arg} and its header values?`))
       return void run(async () => {
         await request!("DELETE", `${PATH}/${arg}`);
         servers = servers?.filter((server) => server.id !== arg) ?? null;
-        removing = null;
         return "MCP server removed.";
       });
     else if (verb === "fetch") return void run(() => save(true));
@@ -304,7 +280,7 @@ export function createMcpServerSettings(
       root?.removeEventListener("submit", submit);
       root = next;
       request = engine ? makeRequest(engine) : null;
-      [servers, draft, removing, busy, note] = [null, null, null, false, null];
+      [servers, draft, busy, note] = [null, null, false, null];
       root.addEventListener("click", click);
       root.addEventListener("change", change);
       root.addEventListener("submit", submit);
