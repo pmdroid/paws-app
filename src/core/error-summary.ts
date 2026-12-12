@@ -17,3 +17,45 @@ export function errorSummary(error: unknown): string {
   const summary = `${cause.name}: ${errorSummary(cause.message)}${code}`;
   return query === undefined ? summary : `${summary} (query: ${preview})`;
 }
+
+const SQLSTATE = /^(?:[0-5][0-9A-Z]|F0|HV|P0|XX)[0-9A-Z]{3}$/;
+const TRANSIENT_SQLSTATES = new Set(["40P01", "40001", "57P01"]);
+
+function postgresError(
+  error: unknown,
+): { code: string; constraint?: unknown; detail?: unknown } | null {
+  let current = error;
+  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth += 1) {
+    const fields = current as { code?: unknown; errno?: unknown; cause?: unknown };
+    const code = [fields.code, fields.errno].find(
+      (value): value is string => typeof value === "string" && SQLSTATE.test(value),
+    );
+    if (code) return { ...(current as object), code };
+    current = fields.cause;
+  }
+  return null;
+}
+
+export function postgresReason(error: unknown): string | null {
+  const found = postgresError(error);
+  if (!found) return null;
+  const constraint =
+    typeof found.constraint === "string" && found.constraint
+      ? ` constraint=${found.constraint}`
+      : "";
+  const detail =
+    typeof found.detail === "string" && found.detail ? ` detail=${found.detail.slice(0, 200)}` : "";
+  return `pg=${found.code}${constraint}${detail}`;
+}
+
+export function isTransientDatabaseError(error: unknown): boolean {
+  const code = postgresError(error)?.code;
+  return code !== undefined && (TRANSIENT_SQLSTATES.has(code) || code.startsWith("08"));
+}
+
+export function withPostgresReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const text = message.startsWith(QUERY_PREFIX) ? message.split(/\s+params:/, 1)[0]! : message;
+  const reason = postgresReason(error);
+  return reason ? `${text} ${reason}` : text;
+}

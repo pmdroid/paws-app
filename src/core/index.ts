@@ -207,7 +207,7 @@ export {
 } from "./hooks";
 
 export { journal, journalCaught, journalItemId, journalRejection, setJournalSink } from "./journal";
-export { errorSummary } from "./error-summary";
+export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   HIGH_RISK_GLOBS_MAX,

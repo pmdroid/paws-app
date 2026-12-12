@@ -1,4 +1,4 @@
-import { errorSummary } from "./error-summary";
+import { errorSummary, postgresReason } from "./error-summary";
 
 let sink: (line: string) => void = (line) => console.error(line);
 
@@ -21,7 +21,8 @@ export function journalCaught(
   expected?: string,
   write: (line: string) => void = journal,
 ): void {
-  let message = errorSummary(error);
+  const reason = postgresReason(error);
+  let message = reason ? `${errorSummary(error)} ${reason}` : errorSummary(error);
   if (
     error instanceof SyntaxError ||
     (error instanceof Error && error.cause instanceof SyntaxError)

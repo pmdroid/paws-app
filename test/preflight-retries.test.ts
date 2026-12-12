@@ -278,6 +278,43 @@ test("reviewer preparation receives the configured fallback without adding one t
   ]);
 }, 90_000);
 
+function failedInsert(code: string, constraint?: string): () => Error {
+  return () =>
+    new Error(
+      'Failed query: insert into "runner_command_account" ("command_id") values ($1)\nparams: 01a26762',
+      { cause: Object.assign(new Error("database error"), { code, constraint }) },
+    );
+}
+
+test("a deadlock while preparing retries the job and asks nothing", async () => {
+  const result = await runPreflight({ preparation: failedInsert("40P01"), times: 2 });
+  expect(result.state, result.detail).toBe("running");
+  expect(result.implemented, result.detail).toBe(true);
+  expect(result.retries, result.detail).toEqual([1, 2]);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+test("a deadlock that persists through every retry asks once", async () => {
+  const result = await runPreflight({ preparation: failedInsert("40P01"), times: Infinity });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([1, 2, 3]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("pg=40P01");
+  expect(result.questions[0]).not.toContain("01a26762");
+}, 90_000);
+
+test("a foreign key violation while preparing asks at once and names the constraint", async () => {
+  const result = await runPreflight({
+    preparation: failedInsert("23503", "runner_command_account_account_fk"),
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.retries, result.detail).toEqual([]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("pg=23503 constraint=runner_command_account_account_fk");
+  expect(result.questions[0]).not.toContain("01a26762");
+}, 90_000);
+
 async function runPreflight(fault: {
   /** The policy read fails with this message. */
   policy?: string;
@@ -286,8 +323,8 @@ async function runPreflight(fault: {
    * at the implementer turn, as remote preparation does.
    */
   mirror?: number;
-  /** Remote agent preparation times out. */
-  preparation?: boolean;
+  /** Remote agent preparation times out, or throws this error. */
+  preparation?: true | (() => Error);
   /** The implementer turn ends with an install error, or throws, before or after a tool call. */
   startup?: {
     afterToolCall?: boolean;
@@ -392,7 +429,9 @@ async function runPreflight(fault: {
               return async (options: RunAgentOptions) => {
                 if (fault.preparation && options.prepareOnly && remaining > 0) {
                   remaining -= 1;
-                  throw new RemotePreparationTimeout();
+                  throw fault.preparation === true
+                    ? new RemotePreparationTimeout()
+                    : fault.preparation();
                 }
                 if (options.prepareOnly) {
                   preparations.push({
