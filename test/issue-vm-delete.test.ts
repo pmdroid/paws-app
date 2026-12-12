@@ -84,6 +84,7 @@ const place = (
   provider: IssueVmProvider = "host",
   packages: string[] = [],
   create = true,
+  extra: { probeAgent?: string; resources?: { cpus: number; memory_gb: number } } = {},
 ) =>
   db.transaction((q) =>
     issueVmPlacementSteps(q, {
@@ -92,8 +93,12 @@ const place = (
       itemId,
       providers: [provider],
       now: clock.t,
-      repository: { name: "test/repo", read: () => ({ packages }) },
+      repository: {
+        name: "test/repo",
+        read: () => ({ packages, ...(extra.resources ? { resources: extra.resources } : {}) }),
+      },
       create,
+      ...(extra.probeAgent ? { probeAgent: extra.probeAgent } : {}),
     }),
   );
 
@@ -150,7 +155,62 @@ test("a merged item's VM sleeps, then wakes for its owner's next item at quota",
   expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "awake" }]);
 });
 
-test.each(["member", "provider", "packages", "queued", "running", "revoked"])(
+test.each(
+  (["host", "exe-dev"] as const).flatMap((provider) =>
+    [1, 2].flatMap((limit) => [true, false].map((hint) => ({ provider, limit, hint }))),
+  ),
+)(
+  "a sleeping $provider VM created with probe hint $hint is reused at a limit of $limit",
+  async ({ provider, limit, hint }) => {
+    const w = await world();
+    await seedSettings(w.db, `[issue_vm]\nper_member = ${limit}\nworkspace_max = ${limit}\n`);
+    await setState(w.db, "running");
+    await place(w, "PAS-1", "owner", provider, ["jq"], true, hint ? { probeAgent: "claude" } : {});
+    await w.sweep();
+    const [vm] = await vms(w.db);
+    expect(vm).toMatchObject({
+      state: "awake",
+      spec: { packages: ["jq"], ...(hint ? { probeAgent: "claude" } : {}) },
+    });
+    await w.db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+    await seed(
+      w.db,
+      runner("vm-runner", () => w.clock.t),
+    );
+    await setState(w.db, "merged");
+    w.clock.t += 1;
+    await w.sweep();
+    await insertWorkItem(w.db, "PAS-2");
+    w.clock.t += MINUTE;
+
+    const probe = hint ? { probeAgent: "codex" } : {};
+    expect(await place(w, "PAS-2", "owner", provider, ["jq"], false, probe)).toEqual({
+      prepare: true,
+    });
+    expect(await place(w, "PAS-2", "owner", provider, ["jq"], true, probe)).toEqual({
+      wait: "Waiting for its issue VM to wake",
+    });
+    const rows = await vms(w.db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: vm!.id,
+      itemId: "PAS-2",
+      want: "awake",
+      stateAt: w.clock.t,
+    });
+    expect(rows[0]!.spec).toEqual({
+      vcpus: vm!.spec!.vcpus,
+      memoryGb: vm!.spec!.memoryGb,
+      diskGb: vm!.spec!.diskGb,
+      packages: ["jq"],
+      ...(hint ? { probeAgent: "codex" } : {}),
+    });
+    await w.sweep();
+    expect(ops(w)).toEqual([`create:${vm!.id}`, `sleep:${vm!.id}`, `wake:${vm!.id}`]);
+  },
+);
+
+test.each(["member", "provider", "packages", "size", "queued", "running", "revoked"])(
   "a %s mismatch requires a new VM",
   async (mismatch) => {
     const w = await world();
@@ -177,6 +237,8 @@ test.each(["member", "provider", "packages", "queued", "running", "revoked"])(
         mismatch === "member" ? "other" : "owner",
         mismatch === "provider" ? "exe-dev" : "host",
         mismatch === "packages" ? ["binutils"] : [],
+        true,
+        mismatch === "size" ? { resources: { cpus: 2, memory_gb: 4 } } : {},
       ),
     ).toEqual({ wait: "Waiting for its issue VM to be created" });
     expect((await vms(w.db)).sort((a, b) => a.itemId.localeCompare(b.itemId))).toMatchObject([

@@ -5,6 +5,7 @@ import {
   errorText,
   getWorkItemSteps,
   hasLiveIssueVm,
+  issueVmBuild,
   ISSUE_VM_KEEP_ITEM_STATES,
   listIssueVmOversizeSteps,
   upsertIssueVmOversizeSteps,
@@ -224,7 +225,7 @@ export function* issueVmPlacementSteps(
     yield* getWorkItemSteps(q, itemId, true);
     latest = yield* latestItemIssueVmSteps(q, itemId);
   }
-  let spec = latest?.spec ?? DEFAULT_ISSUE_VM;
+  let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
   if (chosen && (!latest || latest.deletedAt !== null)) {
     if (input.repository === null) return { prepare: true };
@@ -248,7 +249,7 @@ export function* issueVmPlacementSteps(
       const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });
       if (!admission.ok) return { wait: refusalLine(admission) };
       if (!write) return { prepare: true };
-      if (yield* reuseIssueVmSteps(q, request, candidate)) {
+      if (yield* reuseIssueVmSteps(q, { ...request, probeAgent: input.probeAgent }, candidate)) {
         afterCommit(q, () =>
           journal(`issue_vm_reused vm=${candidate.id} from=${candidate.itemId} item=${itemId}`),
         );
