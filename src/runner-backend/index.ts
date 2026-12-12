@@ -3465,6 +3465,7 @@ export function createRemoteAgentRunner(options: {
 
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";
+export { createConsultations, type ConsultOutcome, type ConsultRequest } from "./consult";
 export {
   createSlackReplies,
   SLACK_REPLY_ATTEMPTS,
