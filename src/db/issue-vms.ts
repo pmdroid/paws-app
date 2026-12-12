@@ -324,13 +324,34 @@ export function* moveIssueVmSteps(
 }
 
 export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
-  const { issueVm: v } = q.t;
+  const { issueVm: v, runnerWork: w, runnerHelper: h, runnerReservation: r } = q.t;
+  const { retroDispatch: d, runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
+  const { agentSessionSnapshot: snap } = q.t;
+  const used = [
+    q.orm
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.runnerId, v.runnerId), isNotNull(c.runId))),
+    q.orm.select({ id: rc.id }).from(rc).where(eq(rc.runnerId, v.runnerId)),
+    q.orm.select({ id: snap.runId }).from(snap).where(eq(snap.runnerId, v.runnerId)),
+    q.orm.select({ id: w.runId }).from(w).where(eq(w.runnerId, v.runnerId)),
+    q.orm.select({ id: h.id }).from(h).where(eq(h.runnerId, v.runnerId)),
+    q.orm.select({ id: r.runId }).from(r).where(eq(r.runnerId, v.runnerId)),
+    q.orm.select({ id: d.commandId }).from(d).where(eq(d.runnerId, v.runnerId)),
+  ].map((rows) => notExists(rows));
   const rows = yield* q.all(
     q.orm
       .update(v)
       .set({ want: "asleep", releasedAt: input.now })
       .where(
-        and(eq(v.id, input.id), eq(v.state, "creating"), isNull(v.runnerId), isNull(v.releasedAt)),
+        and(
+          eq(v.id, input.id),
+          isNull(v.releasedAt),
+          or(
+            and(eq(v.state, "creating"), isNull(v.runnerId)),
+            and(eq(v.state, "awake"), isNotNull(v.runnerId), ...used),
+          ),
+        ),
       )
       .returning({ id: v.id }),
   );
