@@ -1,0 +1,329 @@
+import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { Db, IssueVm } from "../src/db";
+import {
+  createIssueVmDrivers,
+  createIssueVmLifecycle,
+  issueVmName,
+  requestIssueVmAwakeSteps,
+  type IssueVmDriver,
+  type IssueVmLifecycle,
+} from "../src/issue-vm";
+import { setJournalSink } from "../src/journal";
+import {
+  createFakeBoat,
+  createFakeBootstrap,
+  createFakeExeDev,
+  createFakeInstaBox,
+  type ExeDevBootstrap,
+  type FakeBootstrap,
+} from "../src/provisioning";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
+
+const MINUTE = 60_000;
+const closers: (() => Promise<void>)[] = [];
+const restores: (() => void)[] = [];
+afterEach(async () => {
+  for (const restore of restores.splice(0)) restore();
+  for (const close of closers.splice(0)) await close();
+});
+
+type Step = Exclude<keyof ExeDevBootstrap, "runnerVersion">;
+type Hook = (step: Step) => void | Promise<void>;
+
+type Provider = "exe-dev" | "boat" | "instabox";
+
+async function world(
+  options: { packages?: string[]; installPolls?: number; provider?: Provider } = {},
+) {
+  const provider = options.provider ?? "exe-dev";
+  const { db, close } = await tempStore();
+  closers.push(close);
+  await withoutForeignKeys(db);
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "ada", linearUserId: "lin-ada", name: "Ada", email: "ada@example.test" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "acme",
+        userId: "ada",
+        role: "member",
+        source: "manual",
+        active: 1,
+        checkedAt: 0,
+      }),
+  );
+  let now = 1_000_000;
+  const sleeps: number[] = [];
+  const clock = {
+    now: () => now,
+    sleep: async (ms: number) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+  };
+  const fake = createFakeBootstrap({ installPolls: options.installPolls ?? 2 });
+  const hooks: Hook[] = [];
+  const bootstrap = Object.fromEntries(
+    (Object.keys(fake) as (keyof FakeBootstrap)[]).map((key) => {
+      const value = fake[key];
+      if (typeof value !== "function" || key === "fail" || key === "scriptInstallStatus")
+        return [key, value];
+      return [
+        key,
+        async (...args: unknown[]) => {
+          for (const hook of hooks) await hook(key as Step);
+          return (value as (...given: unknown[]) => unknown)(...args);
+        },
+      ];
+    }),
+  ) as unknown as ExeDevBootstrap;
+  const exeDev = createFakeExeDev();
+  const drivers = createIssueVmDrivers(db, undefined, {
+    exeDev,
+    boat: createFakeBoat(),
+    instaBox: createFakeInstaBox(),
+    readToken: () => "fake-key",
+    bootstrap: async () => bootstrap,
+    clock,
+    now: clock.now,
+  });
+  let created: Promise<unknown> = Promise.resolve();
+  const driver: IssueVmDriver = {
+    ...drivers[provider]!,
+    create(id, call) {
+      const running = drivers[provider]!.create(id, call);
+      created = running.then(
+        () => null,
+        (error: unknown) => error,
+      );
+      return running;
+    },
+  };
+  const lifecycle = (deadlineMs = 15 * MINUTE) =>
+    createIssueVmLifecycle(db, {
+      drivers: { [provider]: driver },
+      now: clock.now,
+      deadlineMs: { create: deadlineMs },
+    });
+  const readiness = await db.transaction((q) =>
+    requestIssueVmAwakeSteps(q, {
+      workspaceId: "acme",
+      itemId: "item-1",
+      memberUserId: "ada",
+      provider,
+      spec: {
+        vcpus: 2,
+        memoryGb: 4,
+        diskGb: null,
+        packages: options.packages ?? [],
+      },
+      now: clock.now(),
+    }),
+  );
+  if (!readiness.ok) throw new Error(`refused: ${JSON.stringify(readiness)}`);
+  const id = readiness.vm.id;
+  const name = issueVmName(id, provider);
+  return {
+    db,
+    id,
+    name,
+    fake,
+    exeDev,
+    clock,
+    sleeps,
+    lifecycle,
+    on: (hook: Hook) => void hooks.push(hook),
+    finished: () => created,
+    row: async () =>
+      (
+        await db.run((q) => q.all(q.orm.select().from(q.t.issueVm).where(eq(q.t.issueVm.id, id))))
+      )[0] as IssueVm,
+    enrollments: () => db.run((q) => q.all(q.orm.select().from(q.t.runnerEnrollment))),
+    steps: () => fake.calls.map((call) => call.step),
+  };
+}
+
+function scriptPackages(
+  subject: Awaited<ReturnType<typeof world>>,
+  polls: number,
+  onPoll?: (count: number) => void,
+) {
+  subject.exeDev.scriptExec(subject.name, /setsid nohup/, { exitCode: 0 });
+  let count = 0;
+  subject.exeDev.scriptExec(subject.name, /paws-iv-packages\.exit \]/, () => {
+    count += 1;
+    onPoll?.(count);
+    return { exitCode: 0, stdout: count >= polls ? "exited 0\n" : "running\n" };
+  });
+}
+
+function journalLines() {
+  const lines: string[] = [];
+  restores.push(setJournalSink((line) => void lines.push(line)));
+  return lines;
+}
+
+test("a create that finishes in time enrolls, starts the runner and records it once", async () => {
+  const subject = await world({ packages: ["libc6-dev"] });
+  scriptPackages(subject, 3);
+  await subject.lifecycle().sweep();
+  expect(await subject.finished()).toBeNull();
+  expect(subject.steps()).toEqual([
+    "startInstall",
+    "installStatus",
+    "installStatus",
+    "installStatus",
+    "stageToken",
+    "joinTailnet",
+    "enroll",
+    "startRunner",
+  ]);
+  expect(await subject.row()).toMatchObject({
+    state: "awake",
+    runnerId: `runner-${subject.name}`,
+    failure: null,
+  });
+  expect(subject.fake.tokens).toHaveLength(2);
+});
+
+test("stopping during the package install starts no runner install and mints no token", async () => {
+  const subject = await world({ packages: ["libc6-dev"] });
+  let lifecycle: IssueVmLifecycle | undefined;
+  let stopped: Promise<void> | undefined;
+  scriptPackages(subject, 100, (count) => {
+    if (count === 2) stopped = lifecycle!.stop();
+  });
+  lifecycle = subject.lifecycle();
+  await lifecycle.sweep();
+  expect(await subject.finished()).toBeInstanceOf(Error);
+  await stopped;
+  expect(subject.steps()).toEqual([]);
+  expect(await subject.enrollments()).toHaveLength(0);
+  expect(await subject.row()).toMatchObject({ state: "unknown", runnerId: null });
+});
+
+test("stopping during the runner install requests no second token and never enrolls", async () => {
+  const subject = await world({ installPolls: 100 });
+  const lines = journalLines();
+  let lifecycle: IssueVmLifecycle | undefined;
+  let stopped: Promise<void> | undefined;
+  let polls = 0;
+  subject.on((step) => {
+    if (step === "installStatus" && (polls += 1) === 2) stopped = lifecycle!.stop();
+  });
+  lifecycle = subject.lifecycle();
+  await lifecycle.sweep();
+  expect(await subject.finished()).toBeInstanceOf(Error);
+  await stopped;
+  expect(subject.steps()).toEqual(["startInstall", "installStatus", "installStatus"]);
+  expect(await subject.enrollments()).toHaveLength(1);
+  expect(await subject.row()).toMatchObject({ state: "unknown", runnerId: null });
+  expect(lines.some((line) => line.includes(`issue_vm_result_ignored vm=${subject.id}`))).toBe(
+    true,
+  );
+
+  await subject.lifecycle().sweep();
+  expect(await subject.row()).toMatchObject({
+    state: "failed",
+    runnerId: null,
+    failure: "Paws stopped during create",
+  });
+  expect(subject.steps()).toEqual(["startInstall", "installStatus", "installStatus"]);
+});
+
+test("stopping while the runner enrolls does not start it or record it", async () => {
+  const subject = await world();
+  let lifecycle: IssueVmLifecycle | undefined;
+  let stopped: Promise<void> | undefined;
+  subject.on((step) => {
+    if (step === "enroll") stopped = lifecycle!.stop();
+  });
+  lifecycle = subject.lifecycle();
+  await lifecycle.sweep();
+  expect(await subject.finished()).toBeInstanceOf(Error);
+  await stopped;
+  expect(subject.steps()).not.toContain("startRunner");
+  expect(subject.steps().at(-1)).toBe("enroll");
+  expect(await subject.row()).toMatchObject({ state: "unknown", runnerId: null });
+});
+
+test("a create whose generation was taken over does not start or attach its runner", async () => {
+  const subject = await world();
+  const bump = () =>
+    seed(subject.db, (q) =>
+      q.orm.update(q.t.issueVm).set({ generation: 99 }).where(eq(q.t.issueVm.id, subject.id)),
+    );
+  subject.on(async (step) => {
+    if (step === "enroll") await bump();
+  });
+  await subject.lifecycle().sweep();
+  const error = await subject.finished();
+  expect(String(error)).toContain("is no longer being created by generation");
+  expect(subject.steps()).not.toContain("startRunner");
+  expect((await subject.row()).runnerId).toBeNull();
+});
+
+test("a late enrollment answer cannot attach its runner after the generation moved on", async () => {
+  const subject = await world();
+  subject.on(async (step) => {
+    if (step === "startRunner")
+      await seed(subject.db, (q) =>
+        q.orm.update(q.t.issueVm).set({ generation: 99 }).where(eq(q.t.issueVm.id, subject.id)),
+      );
+  });
+  await subject.lifecycle().sweep();
+  expect(String(await subject.finished())).toContain("is no longer being created by generation");
+  expect((await subject.row()).runnerId).toBeNull();
+});
+
+test("time spent installing packages comes out of the runner install budget", async () => {
+  const subject = await world({ packages: ["libc6-dev"], installPolls: 100_000 });
+  scriptPackages(subject, 300);
+  const started = subject.clock.now();
+  await subject.lifecycle().sweep();
+  const error = await subject.finished();
+  expect(String(error)).toContain("the create deadline passed before reading the runner install");
+  expect(subject.clock.now() - started).toBeLessThanOrEqual(15 * MINUTE + 2_000);
+  const polls = subject.steps().filter((step) => step === "installStatus").length;
+  expect(polls).toBeGreaterThan(250);
+  expect(polls).toBeLessThan(310);
+  expect(subject.steps()).not.toContain("stageToken");
+  expect(await subject.row()).toMatchObject({
+    state: "failed",
+    runnerId: null,
+    failure: `${subject.name}: the create deadline passed before reading the runner install`,
+  });
+});
+
+test("a failed create keeps its failure with secrets redacted", async () => {
+  const subject = await world();
+  subject.fake.fail("joinTailnet", "tailscale up refused auth_token=tskey-auth-k1234567890abcdef");
+  await subject.lifecycle().sweep();
+  const { state, failure } = await subject.row();
+  expect(state).toBe("failed");
+  expect(failure).toContain("tailscale up refused auth_token=[redacted]");
+  expect(failure).not.toContain("tskey-auth");
+  expect(subject.steps()).not.toContain("enroll");
+});
+
+for (const provider of ["boat", "instabox"] as const)
+  test(`stopping during the ${provider} runner install stages no token and never enrolls`, async () => {
+    const subject = await world({ provider, installPolls: 100 });
+    let lifecycle: IssueVmLifecycle | undefined;
+    let stopped: Promise<void> | undefined;
+    let polls = 0;
+    subject.on((step) => {
+      if (step === "installStatus" && (polls += 1) === 2) stopped = lifecycle!.stop();
+    });
+    lifecycle = subject.lifecycle();
+    await lifecycle.sweep();
+    expect(await subject.finished()).toBeInstanceOf(Error);
+    await stopped;
+    expect(subject.steps()).toEqual(["startInstall", "installStatus", "installStatus"]);
+    expect(await subject.row()).toMatchObject({ state: "unknown", runnerId: null });
+  });
