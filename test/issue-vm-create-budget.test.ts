@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import type { Db, IssueVm } from "../src/db";
+import type { IssueVm } from "../src/db";
 import {
   createIssueVmDrivers,
   createIssueVmLifecycle,
