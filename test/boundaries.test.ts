@@ -291,6 +291,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "credentials",
     "runner-protocol",
     "metrics",
+    "mcp-servers",
   ],
   doctor: [
     "onboarding",
