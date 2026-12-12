@@ -52,6 +52,7 @@ import {
 import {
   createSlackThreads,
   slackLinearTools,
+  slackMcpTools,
   slackNotebookTools,
   loginSlack,
   SLACK_STATUS_EVERY_MS,
@@ -2337,6 +2338,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             checkWrite: checkAgentIssueWrite,
           }),
           slackNotebookTools({ store }),
+          slackMcpTools({ store, home: paths.home }),
         ],
       });
       created.jobs.register(SLACK_THREAD_JOB, (job, context) => slackThreads.handle(job, context));

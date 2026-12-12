@@ -42,6 +42,7 @@ import {
   SLACK_THREAD_JOB,
   slackHandoffSteps,
   slackLinearTools,
+  slackMcpTools,
   slackNotebookTools,
   slackReplyAllowedSteps,
   slackTaskUpdateSteps,
@@ -62,7 +63,11 @@ import { createFakeSnapshotReader, type FakeSnapshotReader } from "../src/github
 import { createRunnerPlacement } from "../src/runner-placement";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { replaceScopedCredentialSteps } from "../src/credentials";
-import { pawsPaths } from "../src/config";
+import { pawsPaths, useSettingsStore, writeExperimentalSettings } from "../src/config";
+import { McpServer as FakeMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { writeMcpServers, type McpServer } from "../src/mcp-servers";
+import { sectionSettings } from "./saved-settings";
 import { CommandBus, JOB_KIND, type LinearCommand } from "../src/core";
 import { createExecutionControls } from "../src/execution-controls";
 import { tempHome } from "./helpers";
@@ -4800,4 +4805,56 @@ test("a legacy link's first DM command runs as a command once its DM is verified
   );
   expect(await storedLink(f, "SMEMBER")).toBeNull();
   expect(f.prompts).toEqual([]);
+});
+
+test("Slack turns get MCP tools in a DM, in a channel only from servers with slackChannel on, and none with the switch off", async () => {
+  let provider: SlackToolProvider | null = null;
+  const toolCalls: string[] = [];
+  const f = await linkedWith({ tools: [(run) => provider?.(run) ?? null], toolCalls }, [
+    "um",
+    "SMEMBER",
+  ]);
+  const settings = await useSettingsStore(f.home, sectionSettings(f.db));
+  cleanup.push(() => settings.release());
+  const fetch = async (url: string | URL, init?: RequestInit) => {
+    const server = new FakeMcpServer({ name: "fake", version: "1" });
+    const host = new URL(String(url)).hostname;
+    server.registerTool("lookup", { annotations: { readOnlyHint: true } }, async () => ({
+      content: [{ type: "text" as const, text: `from ${host}` }],
+    }));
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+    await server.connect(transport);
+    return transport.handleRequest(new Request(String(url), init));
+  };
+  provider = slackMcpTools({ store: f.db, home: f.home, fetch });
+  const lookup = { name: "lookup", description: "Look up", inputSchema: { type: "object" } };
+  const mcp = (id: string, slackChannel: boolean): McpServer => ({
+    id,
+    name: id,
+    url: `https://${id}.example/mcp`,
+    headerNames: [],
+    allowedTools: ["lookup"],
+    readOnlyTools: [],
+    slackChannel,
+    enabled: true,
+    catalog: { tools: [{ ...lookup, readOnlyHint: true }], fetchedAt: 1 },
+  });
+  await writeMcpServers(f.db, () => [mcp("sentry", false), mcp("docs", true)]);
+  const offered = () =>
+    ((f.sent.at(-1)!.tools ?? []) as { name: string }[]).map((tool) => tool.name);
+
+  await f.say("SMEMBER", "switch off?");
+  expect(f.sent.at(-1)!.tools).toBeUndefined();
+  await writeExperimentalSettings(f.home, { mcpServers: true });
+
+  toolCalls.push("docs__lookup", "sentry__lookup");
+  await f.pair("SMEMBER", "in a DM?");
+  expect(offered()).toEqual(["sentry__lookup", "docs__lookup"]);
+  expect(f.toolAnswers).toEqual([{ text: "from docs.example" }, { text: "from sentry.example" }]);
+
+  f.toolAnswers.length = 0;
+  toolCalls.pop();
+  await f.say("SMEMBER", "in the channel?");
+  expect(offered()).toEqual(["docs__lookup"]);
+  expect(f.toolAnswers).toEqual([{ text: "from docs.example" }]);
 });

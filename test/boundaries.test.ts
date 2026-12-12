@@ -139,6 +139,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "improvements",
     "questions",
     "notebook",
+    "mcp-servers",
   ],
   core: [],
   "host-operation": [],
