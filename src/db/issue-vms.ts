@@ -1,5 +1,6 @@
 import type { IssueVmSpec } from "./schema-pg/issue-vms";
 import {
+  type AnyColumn,
   and,
   count,
   desc,
@@ -200,6 +201,14 @@ export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec)
   return { vcpus, memoryGb, diskGb, packages };
 }
 
+/** A Postgres server stores the spec as a JSON string; PGlite stores the object. */
+function issueVmSpecObject(spec: AnyColumn) {
+  return sql`(CASE jsonb_typeof(${spec})
+    WHEN 'object' THEN ${spec}
+    WHEN 'string' THEN (${spec} #>> '{}')::jsonb
+  END)`;
+}
+
 export function* reusableIssueVmSteps(
   q: Q,
   input: NewIssueVm & { spec: IssueVmSpec; asleepAfter: number; claim: boolean },
@@ -215,7 +224,7 @@ export function* reusableIssueVmSteps(
         eq(v.workspaceId, input.workspaceId),
         eq(v.memberUserId, input.memberUserId),
         eq(v.provider, input.provider),
-        sql`(${v.spec} - 'probeAgent') = ${JSON.stringify(issueVmBuild(input.spec))}::jsonb`,
+        sql`(${issueVmSpecObject(v.spec)} - 'probeAgent') = ${JSON.stringify(issueVmBuild(input.spec))}::text::jsonb`,
         eq(v.state, "asleep"),
         eq(v.want, "asleep"),
         gt(v.stateAt, input.asleepAfter),
