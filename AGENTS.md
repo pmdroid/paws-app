@@ -73,6 +73,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
+| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |

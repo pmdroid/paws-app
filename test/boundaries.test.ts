@@ -101,6 +101,7 @@ const MODULES = [
   "alerts",
   "costs",
   "telemetry",
+  "mcp-servers",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -224,7 +225,9 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "runner-transcript-config",
     "runner-protocol",
     "telemetry",
+    "mcp-servers",
   ],
+  "mcp-servers": ["config", "credentials", "db", "journal", "runner-protocol"],
   skills: ["journal", "core", "db", "runner-protocol", "run-files"],
   runtimes: ["journal"],
   "live-preview": ["journal", "runner-protocol"],

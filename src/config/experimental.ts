@@ -5,12 +5,14 @@ export type ExperimentalSettings = {
   prLabelTool: boolean;
   linkedPullRequests: boolean;
   moveStoredSessions: boolean;
+  mcpServers: boolean;
 };
 
 const KEYS = {
   prLabelTool: "pr_label_tool",
   linkedPullRequests: "linked_pull_requests",
   moveStoredSessions: "move_stored_sessions",
+  mcpServers: "mcp_servers",
 } as const;
 
 export function experimentalSettings(home: string): ExperimentalSettings {
@@ -27,6 +29,7 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
     prLabelTool: table[KEYS.prLabelTool] === true,
     linkedPullRequests: table[KEYS.linkedPullRequests] === true,
     moveStoredSessions: table[KEYS.moveStoredSessions] === true,
+    mcpServers: table[KEYS.mcpServers] === true,
   };
 }
 
@@ -39,7 +42,7 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
     entries.some(([key, enabled]) => !Object.hasOwn(KEYS, key) || typeof enabled !== "boolean")
   )
     throw new Error(
-      "experimental takes prLabelTool, linkedPullRequests or moveStoredSessions, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions or mcpServers, true or false",
     );
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
@@ -58,6 +61,7 @@ export async function writeExperimentalSettings(
         [KEYS.prLabelTool]: after.prLabelTool,
         [KEYS.linkedPullRequests]: after.linkedPullRequests,
         [KEYS.moveStoredSessions]: after.moveStoredSessions,
+        [KEYS.mcpServers]: after.mcpServers,
       },
     };
   });

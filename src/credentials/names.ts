@@ -31,6 +31,7 @@ const OWNED_SECRET_FAMILIES = [
   /^agent-account-[A-Za-z0-9-]+$/,
   /^agent-auth-device-[A-Za-z0-9-]+$/,
   /^github-connect-[A-Za-z0-9-]+$/,
+  /^mcp-server-[a-z]{2,12}$/,
   /^github-user-grant-[0-9a-f]{64}\.grant$/,
 ];
 
