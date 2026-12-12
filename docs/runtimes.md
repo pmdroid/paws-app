@@ -45,7 +45,7 @@ A task installs at most 32 runtimes. Paws skips the rest and says so in Linear.
 
 ## What Paws ignores
 
-Paws sends the runner only the tool and version list, never the file. `[env]`, `[hooks]`, `[tasks]`, `[settings]`, `[plugins]`, and templated values do not run. mise on the runner reads no repository or global config. The task's `PATH` gets the folders `mise bin-paths` reports for each version (some tools keep their binary in a nested folder rather than `bin`), or the version's `bin` folder when mise reports none, never mise shims. The order of the runtime list decides which version comes first.
+Paws sends the runner only the tool and version list, never the file. `[env]`, `[hooks]`, `[tasks]`, `[settings]`, `[plugins]`, and templated values do not run. mise on the runner reads no repository or global config. The task's `PATH` gets the folders `mise bin-paths` reports for each version (some tools keep their binary in a nested folder rather than `bin`), never mise shims. At least one of them must exist. A mise too old to have `bin-paths` gets the version's `bin` folder instead, when that folder exists. A lookup that fails or runs past the install cap fails the task with the runtime's name. The runner remembers each exact pin's folders, so a later task with the same pins runs no mise while those folders exist; a changed pin installs and looks up again. The order of the runtime list decides which version comes first.
 
 ## On the runner
 

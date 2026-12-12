@@ -1,6 +1,14 @@
 import { journalCaught } from "../journal";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
@@ -38,10 +46,19 @@ export type RuntimeInstallResult =
       ok: true;
       durationMs: number;
       installed: InstallRuntime[];
-      /** Each installed runtime's pinned bin dir, in `runtimes` order, from `mise where`. */
+      /** Each installed runtime's pinned bin folders, in `runtimes` order, from `mise bin-paths`. */
       binPaths: string[];
     }
-  | { ok: false; durationMs: number; runtime: InstallRuntime; message: string };
+  | {
+      ok: false;
+      durationMs: number;
+      runtime: InstallRuntime;
+      /** The step that failed: waiting for the lock, `mise install`, or a path lookup. */
+      stage: RuntimeInstallStage;
+      message: string;
+    };
+
+type RuntimeInstallStage = "lock" | "install" | "bin-paths" | "where";
 
 export interface InstallRuntimesOptions {
   runtimes: readonly InstallRuntime[];
@@ -63,8 +80,10 @@ const OUTPUT_TAIL = 4_096;
  * `MISE_CONFIG_DIR`, no trusted config paths, and a ceiling at that directory. A `flock` on
  * the data dir serializes installs across tasks, and mise skips versions it already has, so a
  * version is installed once per runner and reused. Each runtime is its own `mise install` so a
- * failure names the runtime that broke. After each install, `mise where` gives the version's
- * install dir, and its `bin` goes in `binPaths` so tasks run pinned binaries instead of shims.
+ * failure names the runtime and the step that broke. After each install, `mise bin-paths` gives
+ * the version's bin folders, which go in `binPaths` so tasks run pinned binaries instead of shims.
+ * Only a mise without `bin-paths` falls back to `<mise where>/bin`, and only when it exists.
+ * Verified folders are kept per exact pin, so a warm run whose folders still exist runs no mise.
  */
 export async function installRuntimes(
   options: InstallRuntimesOptions,
@@ -96,6 +115,7 @@ export async function installRuntimes(
       ok: false,
       durationMs: Date.now() - started,
       runtime: first,
+      stage: "lock",
       message: `Paws could not install the runtime ${label(first)}: another task's install held the runner's mise lock for more than ${duration(timeoutMs)}.`,
     };
   }
@@ -128,6 +148,8 @@ async function installLocked(
     const deadline = installStarted + context.timeoutMs;
     const installed: InstallRuntime[] = [];
     const binPaths: string[] = [];
+    const cachePath = join(context.dataDir, BIN_PATHS_CACHE);
+    const cache = readBinPathsCache(cachePath);
     const mise = (args: string[]) =>
       runMise(options.mise ?? RUNNER_MISE_PATH, args, {
         env,
@@ -135,52 +157,75 @@ async function installLocked(
         timeoutMs: Math.max(0, deadline - Date.now()),
         signal: options.signal,
       });
+    const fail = (runtime: InstallRuntime, stage: RuntimeInstallStage, message: string) => ({
+      ok: false as const,
+      durationMs: Date.now() - context.started,
+      runtime,
+      stage,
+      message,
+    });
+    const stopped = (runtime: InstallRuntime, stage: RuntimeInstallStage) =>
+      fail(
+        runtime,
+        stage,
+        stage === "install"
+          ? `Paws stopped installing the runtime ${label(runtime)}: the install ran for more than ${duration(context.timeoutMs)}.`
+          : `Paws stopped installing the runtime ${label(runtime)}: mise ${stage} was still running when the install passed ${duration(context.timeoutMs)}.`,
+      );
+    const lost = (runtime: InstallRuntime, stage: RuntimeInstallStage, detail: string) =>
+      fail(
+        runtime,
+        stage,
+        `Paws could not find the installed runtime ${label(runtime)}: ${detail}`,
+      );
     for (const runtime of options.runtimes) {
       options.signal?.throwIfAborted();
+      // The exact pin was installed and looked up before and its folders are still there, so mise
+      // would only reuse it. A changed pin is a different key and goes through mise again.
+      const cached = cache.get(label(runtime));
+      if (cached && verifiedBinPaths(cached) === null) {
+        installed.push(runtime);
+        binPaths.push(...cached);
+        // A later `npm:`, `cargo:` or `pipx:` install finds the node, rust or python listed before it.
+        env.PATH = [...binPaths, base].join(delimiter);
+        continue;
+      }
       const outcome = await mise(["install", label(runtime)]);
-      if (outcome.kind !== "ok")
-        return {
-          ok: false,
-          durationMs: Date.now() - context.started,
+      if (outcome.kind === "timeout") return stopped(runtime, "install");
+      if (outcome.kind === "failed")
+        return fail(
           runtime,
-          message:
-            outcome.kind === "timeout"
-              ? `Paws stopped installing the runtime ${label(runtime)}: the install ran for more than ${duration(context.timeoutMs)}.`
-              : `Paws could not install the runtime ${label(runtime)}: ${outcome.detail}`,
-        };
-      const where = await mise(["where", label(runtime)]);
-      const dir = where.kind === "ok" ? where.stdout.trim() : "";
-      if (where.kind !== "ok" || !isAbsolute(dir) || dir.includes("\n") || dir.includes(delimiter))
-        return {
-          ok: false,
-          durationMs: Date.now() - context.started,
-          runtime,
-          message:
-            where.kind === "timeout"
-              ? `Paws stopped installing the runtime ${label(runtime)}: the install ran for more than ${duration(context.timeoutMs)}.`
-              : `Paws could not find the installed runtime ${label(runtime)}: ${
-                  where.kind === "failed" ? where.detail : "mise where printed no usable path."
-                }`,
-        };
+          "install",
+          `Paws could not install the runtime ${label(runtime)}: ${outcome.detail}`,
+        );
+      // `mise bin-paths` is authoritative: a github: or aqua: tool's binaries need not sit in `bin`.
       const reported = await mise(["bin-paths", label(runtime)]);
-      const lines =
-        reported.kind === "ok"
-          ? reported.stdout
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean)
-          : [];
-      const unusable = lines.find((path) => !isAbsolute(path) || path.includes(delimiter));
-      if (unusable !== undefined)
-        return {
-          ok: false,
-          durationMs: Date.now() - context.started,
-          runtime,
-          message: `Paws could not find the installed runtime ${label(runtime)}: mise bin-paths printed an unusable path.`,
-        };
+      if (reported.kind === "timeout") return stopped(runtime, "bin-paths");
+      let found: string[];
+      if (reported.kind === "ok") {
+        found = reported.stdout
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const problem = verifiedBinPaths(found);
+        if (problem !== null) return lost(runtime, "bin-paths", `mise bin-paths ${problem}.`);
+      } else if (UNSUPPORTED_COMMAND.test(reported.output)) {
+        // A mise without `bin-paths`: use `<mise where>/bin`, but only when that folder exists.
+        const where = await mise(["where", label(runtime)]);
+        if (where.kind === "timeout") return stopped(runtime, "where");
+        if (where.kind === "failed") return lost(runtime, "where", where.detail);
+        const dir = where.stdout.trim();
+        if (!usablePath(dir)) return lost(runtime, "where", "mise where printed no usable path.");
+        found = [join(dir, "bin")];
+        if (verifiedBinPaths(found) !== null)
+          return lost(runtime, "where", `${found[0]} is not a folder.`);
+      } else {
+        return lost(runtime, "bin-paths", reported.detail);
+      }
       installed.push(runtime);
-      binPaths.push(...(lines.length ? lines : [join(dir, "bin")]));
-      // A later `npm:`, `cargo:` or `pipx:` install finds the node, rust or python listed before it.
+      binPaths.push(...found);
+      cache.set(label(runtime), found);
+      writeBinPathsCache(cachePath, cache);
       env.PATH = [...binPaths, base].join(delimiter);
     }
     return { ok: true, durationMs: Date.now() - context.started, installed, binPaths };
@@ -189,10 +234,67 @@ async function installLocked(
   }
 }
 
+/** What clap and mise print for a subcommand this mise does not have. */
+const UNSUPPORTED_COMMAND = /unrecognized subcommand|unknown command/i;
+
+/** Verified bin folders per exact `tool@version`, kept beside the installs they point into. */
+const BIN_PATHS_CACHE = ".paws-bin-paths.json";
+
+function usablePath(path: string): boolean {
+  return isAbsolute(path) && !path.includes("\n") && !path.includes(delimiter);
+}
+
+/**
+ * Why `paths` can't go on a task's `PATH`, or null when every path is absolute and free of the
+ * delimiter and at least one is an existing folder. A tool may list a folder it fills later.
+ */
+function verifiedBinPaths(paths: readonly string[]): string | null {
+  if (!paths.length) return "printed no path";
+  if (!paths.every(usablePath)) return "printed an unusable path";
+  if (!paths.some(isDirectory)) return "printed no folder that exists";
+  return null;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readBinPathsCache(path: string): Map<string, string[]> {
+  const cache = new Map<string, string[]>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      journalCaught(error, "install.readBinPathsCache", null, "an unreadable cache is rebuilt");
+    return cache;
+  }
+  if (!parsed || typeof parsed !== "object") return cache;
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>))
+    if (Array.isArray(value) && value.every((entry) => typeof entry === "string"))
+      cache.set(key, value as string[]);
+  return cache;
+}
+
+function writeBinPathsCache(path: string, cache: ReadonlyMap<string, string[]>): void {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(cache)), { mode: 0o600 });
+    renameSync(temporary, path);
+  } catch (error) {
+    journalCaught(error, "install.writeBinPathsCache", null, "the next run looks the paths up");
+    rmSync(temporary, { force: true });
+  }
+}
+
 type MiseOutcome =
   | { kind: "ok"; stdout: string }
   | { kind: "timeout" }
-  | { kind: "failed"; detail: string };
+  | { kind: "failed"; detail: string; output: string };
 
 function runMise(
   command: string,
@@ -241,7 +343,7 @@ function runMise(
       else resolve(outcome);
     };
     child.once("error", (error) =>
-      finish({ kind: "failed", detail: `mise did not start (${error.message}).` }),
+      finish({ kind: "failed", detail: `mise did not start (${error.message}).`, output: "" }),
     );
     child.once("close", (code, signal) => {
       if (timedOut) return finish({ kind: "timeout" });
@@ -250,6 +352,7 @@ function runMise(
       finish({
         kind: "failed",
         detail: `mise exited with ${signal ? `signal ${signal}` : `code ${code}`}${last ? `: ${last}` : "."}`,
+        output,
       });
     });
   });
