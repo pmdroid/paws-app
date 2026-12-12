@@ -2,6 +2,7 @@ import {
   and,
   asc,
   count,
+  desc,
   eq,
   gt,
   inArray,
@@ -358,6 +359,36 @@ export function* currentItemSlotWaitSteps(q: Q, itemId: string) {
   );
   const line = (row?.blockers as string[] | undefined)?.[0];
   return row && line ? { line, since: row.since } : null;
+}
+
+export function* itemStartWaitSteps(
+  q: Q,
+  itemId: string,
+): Steps<{ line: string | null; since: number | null } | null> {
+  const { itemHoldInterval: i, schedulerAdmission: a, workItem: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        state: w.state,
+        reason: i.reason,
+        blockers: i.blockers,
+        since: i.startedAt,
+        admitted: a.itemId,
+      })
+      .from(w)
+      .leftJoin(i, and(eq(i.itemId, w.id), isNull(i.endedAt)))
+      .leftJoin(a, eq(a.itemId, w.id))
+      .where(eq(w.id, itemId))
+      .orderBy(desc(i.startedAt))
+      .limit(1),
+  );
+  if (!row || row.state !== "queued") return null;
+  if (row.reason === null) return row.admitted === null ? { line: null, since: null } : null;
+  const line = (row.blockers as string[] | null)?.[0];
+  return {
+    line: (row.reason === "slot" || row.reason === "paused") && line ? line : null,
+    since: row.since,
+  };
 }
 
 export function* holdIntervalsSteps(

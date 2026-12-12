@@ -1415,9 +1415,9 @@ async function admit(
         const own = verdicts.runners.find((runner) => runner.id === ownVm.runnerId);
         if (ownVm.state !== "awake" || !own) return VM_STARTING;
         if (own.rejection === null)
-          return "Its issue VM is starting: waiting for its slot to free up.";
+          return "Its issue VM is online: waiting for its slot to free up.";
         if (own.rejection === modelsNotProbedReason(verdicts.agent))
-          return "Its issue VM is starting: checking the agent's models.";
+          return "Its issue VM is online: checking the agent's models.";
         return `Its issue VM ${own.name} can't take it: ${own.rejection}`;
       }
       vmOwners ??= yield* issueVmRunnersSteps(q);

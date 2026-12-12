@@ -279,6 +279,7 @@ describe("issue page", () => {
     ["creating", "Creating", "running"],
     ["installing", "Installing runner", "running"],
     ["connecting", "Connecting", "running"],
+    ["online", "Online", "queued"],
     ["ready", "Ready", "running"],
     ["waking", "Waking", "running"],
     ["sleeping", "Going to sleep", "running"],
@@ -301,6 +302,7 @@ describe("issue page", () => {
 
   test.each([
     ["waiting", "Waiting for a free slot on a VM host"],
+    ["online", "Its issue VM is online: checking the agent's models."],
     ["failed", "Installation failed: <script>alert(1)</script>"],
   ] as const)("the Runner property shows %s detail on a second line as text", (phase, detail) => {
     const runner = runnerProperty({

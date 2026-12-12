@@ -1,5 +1,6 @@
 import {
   currentItemSlotWaitSteps,
+  itemStartWaitSteps,
   issueVmWasReusedSteps,
   latestItemIssueVmSteps,
   runnerStandingSteps,
@@ -18,6 +19,7 @@ const ISSUE_VM_PHASES = [
   "packages",
   "installing",
   "connecting",
+  "online",
   "ready",
   "waking",
   "sleeping",
@@ -52,7 +54,21 @@ export function* itemIssueVmStatusSteps(
     now,
     wait && (placementWait !== undefined || isIssueVmWait(wait.line)) ? wait : undefined,
   );
-  return { vm: phase?.phase === "waiting" ? null : vm, phase };
+  if (phase?.phase !== "ready") return { vm: phase?.phase === "waiting" ? null : vm, phase };
+  const start = yield* itemStartWaitSteps(q, itemId);
+  if (!start) return { vm, phase };
+  return {
+    vm,
+    phase: {
+      ...phase,
+      phase: "online" as const,
+      since: Math.max(phase.since, start.since ?? 0),
+      detail:
+        start.line && !/^Waiting for its (old )?issue VM\b/.test(start.line)
+          ? redactAgentText(start.line)
+          : null,
+    },
+  };
 }
 
 function isIssueVmWait(line: string) {
