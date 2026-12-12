@@ -61,6 +61,7 @@ export type BoatIssueVmCreate = {
   size: ExeDevVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
+  recordPackages?: () => Promise<void>;
   owned?: () => Promise<void>;
   signal?: AbortSignal;
   budgetMs?: number;
@@ -187,6 +188,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         );
       if (input.packages?.length) {
         budget.check("installing packages");
+        await input.recordPackages?.();
         const installed = await boat.execVm(input.name, issueVmAptCommand(input.packages), {
           timeoutMs: budget.within(300_000),
         });
