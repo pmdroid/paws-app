@@ -181,8 +181,9 @@ async function installLocked(
     for (const runtime of options.runtimes) {
       options.signal?.throwIfAborted();
       // The exact pin was installed and looked up before and its folders are still there, so mise
-      // would only reuse it. A changed pin is a different key and goes through mise again.
-      const cached = cache.get(label(runtime));
+      // would only reuse it. A changed pin is a different key and goes through mise again, and a
+      // prefix such as `22` or `latest` always does, since it may now resolve to a newer release.
+      const cached = exactPin(runtime.version) ? cache.get(label(runtime)) : undefined;
       if (cached && verifiedBinPaths(cached) === null) {
         installed.push(runtime);
         binPaths.push(...cached);
@@ -224,8 +225,10 @@ async function installLocked(
       }
       installed.push(runtime);
       binPaths.push(...found);
-      cache.set(label(runtime), found);
-      writeBinPathsCache(cachePath, cache);
+      if (exactPin(runtime.version)) {
+        cache.set(label(runtime), found);
+        writeBinPathsCache(cachePath, cache);
+      }
       env.PATH = [...binPaths, base].join(delimiter);
     }
     return { ok: true, durationMs: Date.now() - context.started, installed, binPaths };
@@ -239,6 +242,15 @@ const UNSUPPORTED_COMMAND = /unrecognized subcommand|unknown command/i;
 
 /** Verified bin folders per exact `tool@version`, kept beside the installs they point into. */
 const BIN_PATHS_CACHE = ".paws-bin-paths.json";
+
+/**
+ * Whether `version` names one release, such as `26.9.0` or `rust-v0.2.2`, rather than a prefix
+ * or alias like `22`, `3.12` or `latest` that mise resolves to the newest match. Only exact pins
+ * are cached; anything else misses the cache and costs one extra lookup.
+ */
+function exactPin(version: string): boolean {
+  return /\d+\.\d+\.\d+/.test(version);
+}
 
 function usablePath(path: string): boolean {
   return isAbsolute(path) && !path.includes("\n") && !path.includes(delimiter);

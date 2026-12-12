@@ -228,8 +228,8 @@ test("the runner installs a task's runtimes before the agent starts, then reuses
   expect(second.result.run.stopReason).toBe("end_turn");
   expect(readFileSync(join(second.worktree, "seen.txt"), "utf8")).toBe("yes");
   expect(second.report).toEqual(first.report);
-  // The warm task finds both pins' verified folders and runs no mise at all.
-  expect(calls()).toEqual(cold);
+  // `22` and `3.12` are prefixes that may now resolve to a newer release, so mise checks again.
+  expect(calls()).toEqual([...cold, ...cold]);
   expect(log().filter((line) => line.startsWith("start "))).toEqual([
     expect.stringMatching(/^start node@22 /),
     expect.stringMatching(/^start python@3\.12 /),
@@ -285,18 +285,18 @@ test("concurrent tasks on one runner wait on the data dir lock", async () => {
   const results = await Promise.all(
     [0, 1].map((index) =>
       installRuntimes({
-        runtimes: [{ tool: "node", version: "22" }],
+        runtimes: [{ tool: "node", version: "22.11.0" }],
         home,
         mise,
         notice: (text) => notices[index]!.push(text),
       }),
     ),
   );
-  const bin = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22", "bin");
+  const bin = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22.11.0", "bin");
   for (const result of results) expect(result).toMatchObject({ ok: true, binPaths: [bin] });
   expect(log().filter((line) => line.startsWith("start "))).toHaveLength(1);
   // The second task waited for the lock, then took the first task's verified folders.
-  expect(calls()).toEqual(["install node@22", "bin-paths node@22"]);
+  expect(calls()).toEqual(["install node@22.11.0", "bin-paths node@22.11.0"]);
   expect(notices.flat()).toEqual([
     "Waiting for another task on this runner to finish installing runtimes.",
   ]);
@@ -582,29 +582,29 @@ test("installRuntimes returns each runtime's pinned bin dir in order", async () 
 
 test("a later install finds the runtimes installed before it on PATH, cached or not", async () => {
   expect(
-    (await installRuntimes({ runtimes: [{ tool: "node", version: "22" }], home, mise })).ok,
+    (await installRuntimes({ runtimes: [{ tool: "node", version: "22.11.0" }], home, mise })).ok,
   ).toBe(true);
   const result = await installRuntimes({
     runtimes: [
-      { tool: "node", version: "22" },
+      { tool: "node", version: "22.11.0" },
       { tool: "npm:prettier", version: "3" },
     ],
     home,
     mise,
   });
   expect(result.ok).toBe(true);
-  const node = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22", "bin");
+  const node = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22.11.0", "bin");
   const paths = readFileSync(join(dirname(mise), "path.log"), "utf8")
     .trim()
     .split("\n");
-  // node@22 comes from the first run's cache, and npm:prettier still finds it.
+  // node@22.11.0 comes from the first run's cache, and npm:prettier still finds it.
   expect(paths).toEqual([
-    "node@22 /opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin",
+    "node@22.11.0 /opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin",
     `npm:prettier@3 ${node}:/opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin`,
   ]);
   expect(calls()).toEqual([
-    "install node@22",
-    "bin-paths node@22",
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
     "install npm:prettier@3",
     "bin-paths npm:prettier@3",
   ]);
@@ -799,7 +799,7 @@ test("warm runs of the same three pins run no mise, and a changed pin goes throu
 });
 
 test("a cached pin whose folder was removed goes through mise again", async () => {
-  const node = [{ tool: "node", version: "22" }];
+  const node = [{ tool: "node", version: "22.11.0" }];
   expect((await installRuntimes({ runtimes: node, home, mise })).ok).toBe(true);
   rmSync(join(runnerMiseDirectories(home).dataDir, "installs", "node"), {
     recursive: true,
@@ -808,11 +808,22 @@ test("a cached pin whose folder was removed goes through mise again", async () =
   const again = await installRuntimes({ runtimes: node, home, mise });
   expect(again.ok).toBe(true);
   expect(calls()).toEqual([
-    "install node@22",
-    "bin-paths node@22",
-    "install node@22",
-    "bin-paths node@22",
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
   ]);
+});
+
+test("a prefix or alias pin goes through mise on every run", async () => {
+  const pins = [
+    { tool: "node", version: "22" },
+    { tool: "uv", version: "latest" },
+  ];
+  expect((await installRuntimes({ runtimes: pins, home, mise })).ok).toBe(true);
+  expect((await installRuntimes({ runtimes: pins, home, mise })).ok).toBe(true);
+  const once = ["install node@22", "bin-paths node@22", "install uv@latest", "bin-paths uv@latest"];
+  expect(calls()).toEqual([...once, ...once]);
 });
 
 test("a cancelled install stops mise, records nothing and frees the lock", async () => {
