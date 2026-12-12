@@ -94,11 +94,9 @@ export async function handleMcpServersSettingsRequest(
         return null;
       });
       if (!isRecord(body)) return json({ error: "Expected a JSON object of at most 128 KiB" }, 400);
-      next = {
-        ...parseMcpServer(body),
-        id: checkMcpServerId(id!),
-        catalog: (current?.url === body.url && current?.catalog) || null,
-      };
+      const parsed = parseMcpServer(body);
+      const catalog = (current?.url === parsed.url && current?.catalog) || null;
+      next = { ...parsed, id: checkMcpServerId(id!), catalog };
       const sameOrigin =
         current !== undefined && new URL(current.url).origin === new URL(next.url).origin;
       headers = mergeHeaders(
@@ -117,11 +115,13 @@ export async function handleMcpServersSettingsRequest(
     if (error instanceof McpServerError) return json({ error: error.message }, 400);
     throw error;
   }
-  await writeMcpServers(options.store, (all) =>
-    current === undefined
-      ? [...all, next]
-      : all.map((server) => (server.id === id ? next : server)),
-  );
+  await writeMcpServers(options.store, (all) => {
+    const stored = all.find((server) => server.id === id);
+    if (refresh === undefined)
+      return stored ? all.map((s) => (s === stored ? next : s)) : [...all, next];
+    const same = stored?.url === next.url;
+    return all.map((s) => (s === stored && same ? { ...s, catalog: next.catalog } : s));
+  });
   if (refresh === undefined) await mcpServerHeaders.write(options.home, next.id, headers);
   const action = refresh !== undefined ? "Refreshed" : current === undefined ? "Added" : "Updated";
   await options.audit(

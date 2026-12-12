@@ -41,7 +41,7 @@ class McpTimeout extends Error {}
 const PRIVATE = new BlockList();
 const RANGES = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12";
 const MORE = "192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3 ::/127 64:ff9b::/96 fc00::/7";
-for (const range of `${RANGES} ${MORE} fe80::/10 ff00::/8`.split(" ")) {
+for (const range of `${RANGES} ${MORE} 64:ff9b:1::/48 2002::/16 fe80::/10 ff00::/8`.split(" ")) {
   const [net, bits] = range.split("/") as [string, string];
   PRIVATE.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
 }

@@ -123,16 +123,17 @@ test("admins save a server, its catalog is stored, header values never come back
   expect((await call("POST", "/sentry/refresh")).status).toBe(200);
   const elsewhere = { url: "https://other.example/mcp", headers: undefined };
   expect((await put({ ...elsewhere, allowedTools: ["search_issues"] })).status).toBe(400);
-  const moved = await put(elsewhere);
-  expect(moved.view.headers).toEqual({ Authorization: "notSet" });
+  expect((await put(elsewhere)).view.headers).toEqual({ Authorization: "notSet" });
   expect((await call("DELETE", "/sentry")).status).toBe(200);
   expect(await readMcpServers(db)).toEqual([]);
   expect(readdirSync(pawsPaths(home).secretsDir)).not.toContain("mcp-server-sentry");
 });
 
 test("the catalog refuses private addresses", async () => {
-  const local = { ...server("lo", []), url: "https://localhost/mcp" };
-  await expect(fetchMcpCatalog(local, {})).rejects.toThrow("not a public address");
+  for (const host of ["localhost", "[::ffff:127.0.0.1]", "198.18.0.1", "[2002:7f00:1::]"]) {
+    const local = { ...server("lo", []), url: `https://${host}/mcp` };
+    await expect(fetchMcpCatalog(local, {})).rejects.toThrow("not a public address");
+  }
 });
 
 const tool = (name: string, schemaBytes = 10) => ({
