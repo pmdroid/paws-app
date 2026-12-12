@@ -1002,7 +1002,7 @@ export function runSetupSection(setup: StatusRunSetup): string {
 
 /** The client asks which controls apply; `data-version` and `data-no-controls` spare that question. */
 function executionControls(item: StatusItem, run: StatusRun): string {
-  return `<div id="execution-controls" data-item="${esc(run.itemId)}"${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
+  return `<div id="execution-controls" data-item="${esc(run.itemId)}"${item.workItemId === undefined ? "" : ` data-work-item="${esc(item.workItemId)}"`}${item.version === undefined ? "" : ` data-version="${item.version}"`}${item.noControls ? ' data-no-controls=""' : ""} hidden></div>`;
 }
 
 /** The run waits for its agent's usage limit to reset. Resume now and Stop sit beside the heading. */

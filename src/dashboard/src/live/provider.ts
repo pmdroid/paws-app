@@ -1662,6 +1662,7 @@ function toItem(
     pr,
     links: pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }],
     version: record.version,
+    workItemId: record.id,
     ...(noControls ? { noControls: true } : {}),
     ...queueOf(record, queue),
     ...(mergeQueue ? { mergeQueue } : {}),

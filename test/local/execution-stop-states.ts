@@ -403,7 +403,11 @@ export async function probeExecutionStopStates(root: string) {
       const response = await fetch(`${origin}/api/execution-controls`, {
         method: "POST",
         headers: { ...fixture.headers(), origin },
-        body: JSON.stringify({ itemId: "controlled", action: "stop" }),
+        body: JSON.stringify({
+          itemId: "controlled",
+          action: "stop",
+          ...(await fixture.snapshot()),
+        }),
         signal: AbortSignal.timeout(9000),
       }).then((value) => {
         returned = true;

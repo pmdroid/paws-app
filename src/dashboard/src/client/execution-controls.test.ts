@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { createExecutionControls } from "./execution-controls";
+import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 
 const ORIGIN = "http://127.0.0.1:8787";
 const realFetch = globalThis.fetch;
@@ -79,4 +82,49 @@ test("an item without a version, or whose controls are not ready, is asked on ev
     "/api/execution-controls?itemId=starting",
     "/api/execution-controls?itemId=starting",
   ]);
+});
+
+test("Stop names the delegation and version on screen, and a new delegation closes the open confirmation", async () => {
+  const window = new Window({ url: `${ORIGIN}/dashboard/issues/ENG-7` });
+  // `location` is already this origin's stand-in.
+  const names = ["window", "document"] as const;
+  const saved = names.map((name) => (globalThis as Record<string, unknown>)[name]);
+  for (const name of names)
+    (globalThis as Record<string, unknown>)[name] =
+      name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  const posted: unknown[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push(JSON.parse(String(init.body)));
+      return Response.json({ applied: true });
+    }
+    asked.push(url);
+    return Response.json({ available: true, itemId: "ENG-7", actions: ["stop", "pause"] });
+  }) as unknown as typeof fetch;
+  try {
+    const controls = createExecutionControls(async () => {});
+    const show = async (workItem: string, version: string) => {
+      window.document.body.innerHTML = `<div id="execution-controls" data-item="ENG-7" data-work-item="${workItem}" data-version="${version}" hidden></div>`;
+      const element = window.document.querySelector("#execution-controls")!;
+      controls.mount(element as unknown as HTMLElement, ORIGIN, "live");
+      await settleReactWork();
+      return element;
+    };
+    let element = await show("item-a", "3");
+    const details = element.querySelector("details")!;
+    details.setAttribute("open", "");
+    details.dispatchEvent(new window.Event("toggle"));
+    // Delegated again: same issue key, another item. The open confirmation is not carried over.
+    element = await show("item-b", "1");
+    expect(element.querySelector("details")?.hasAttribute("open")).toBe(false);
+    (element.querySelector('[data-control="stop"]') as unknown as HTMLButtonElement).click();
+    await settleReactWork();
+    expect(posted).toEqual([{ itemId: "ENG-7", action: "stop", workItemId: "item-b", version: 1 }]);
+  } finally {
+    await unmountReactRoots();
+    names.forEach((name, index) => {
+      (globalThis as Record<string, unknown>)[name] = saved[index];
+    });
+    await window.happyDOM.close();
+  }
 });

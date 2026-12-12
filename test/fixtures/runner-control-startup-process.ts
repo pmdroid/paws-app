@@ -576,6 +576,8 @@ try {
           {
             itemId: controlled.id,
             action: "stop",
+            workItemId: controlled.id,
+            version: (await getWorkItem(paws.store, controlled.id))!.version,
           },
           headers,
         );

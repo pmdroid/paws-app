@@ -7,6 +7,8 @@ import { asc, eq, inArray, like, or, type SQL } from "drizzle-orm";
 import {
   CLEANUP_BLOCKED_NOTICE,
   acceptLinearStop,
+  beginImplementRun,
+  bindLinearSessionTask,
   blockConversation,
   enqueueJob,
   enqueueOutbox,
@@ -15,6 +17,8 @@ import {
   getLinearSession,
   getOutboxSteps,
   getWorkItem,
+  insertQueuedItem,
+  recordLinearInstallation,
   submitCommand,
   type Db,
   type Q,
@@ -339,6 +343,158 @@ test("A task stop from another surface needs the starter or an admin with task a
         },
       }),
       null,
+    );
+  } finally {
+    await fixture.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function bumpVersion(db: Db, id: string) {
+  return db.transaction(function* (q) {
+    const { workItem } = q.t;
+    const row = (yield* q.one(
+      q.orm.select({ version: workItem.version }).from(workItem).where(eq(workItem.id, id)),
+    ))!;
+    yield* q.exec(
+      q.orm
+        .update(workItem)
+        .set({ version: row.version + 1 })
+        .where(eq(workItem.id, id)),
+    );
+  });
+}
+
+test("A Stop confirmed for an earlier delegation of the issue is refused and leaves the new delegation alone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-controls-redelegated-"));
+  const fixture = await createExecutionControlsFixturePg(root);
+  try {
+    const { db, call, snapshot } = fixture;
+    const rename = (id: string, createdAt?: number) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ linearIdentifier: "PAS-7", ...(createdAt === undefined ? {} : { createdAt }) })
+          .where(eq(q.t.workItem.id, id)),
+      );
+    await rename("controlled");
+    // Delegation A is on screen with its Stop confirmation open.
+    const shownA = await snapshot("controlled");
+    assert.equal((await call("stop", "member", "PAS-7", {}, shownA)).status, 200);
+    assert.equal((await getWorkItem(db, "controlled"))!.state, "cancelled");
+
+    // The issue is delegated again: B has the same identifier in the same workspace.
+    const b = await insertQueuedItem(db, {
+      id: "redelegated",
+      sessionKey: "session-redelegated",
+      now: Date.now() + 1,
+    });
+    await recordLinearInstallation(db, {
+      sessionId: b.sessionKey!,
+      organizationId: "org",
+      teamId: "team",
+      oauthClientId: "client",
+      appUserId: "app",
+      observedAtMs: Date.now(),
+    });
+    await bindLinearSessionTask(db, b.sessionKey!, b.delegationId);
+    await rename(b.id, Date.now() + 1);
+    await beginImplementRun(db, b.id, Date.now());
+    await enqueueJob(db, {
+      queue: JOB_KIND.merge,
+      payload: { itemId: b.id },
+      jobKey: `merge:${b.id}`,
+      runAt: Date.now() + 3_600_000,
+    });
+    const observeB = async () => ({
+      item: await getWorkItem(db, b.id),
+      rows: await db.run(function* (q) {
+        return {
+          runs: yield* q.all(q.orm.select().from(q.t.run).where(eq(q.t.run.itemId, b.id))),
+          jobs: yield* q.all(q.orm.select().from(q.t.job).orderBy(asc(q.t.job.id))),
+          events: yield* q.all(
+            q.orm.select().from(q.t.workItemEvent).where(eq(q.t.workItemEvent.itemId, b.id)),
+          ),
+          audit: yield* q.all(q.orm.select().from(q.t.workspaceAccessAudit)),
+        };
+      }),
+    });
+    const before = await observeB();
+    assert.equal(before.item!.state, "running");
+    assert.equal(before.rows.runs.length, 1);
+
+    // The public identifier reaches B, so issue links keep working.
+    const view = (await (await call(undefined, "member", "PAS-7")).json()) as {
+      actions: string[];
+    };
+    assert.deepEqual(view.actions, ["stop", "pause"]);
+
+    // A's confirmation, as shown and as A is now, is a conflict that changes nothing.
+    for (const shown of [shownA, await snapshot("controlled")])
+      for (const action of ["stop", "pause"]) {
+        const response = await call(action, "member", "PAS-7", {}, shown);
+        assert.equal(response.status, 409, await response.text());
+      }
+    assert.deepEqual(await observeB(), before);
+
+    // B's own confirmation stops B once.
+    const shownB = await snapshot(b.id);
+    assert.equal((await call("stop", "member", "PAS-7", {}, shownB)).status, 200);
+    assert.equal((await getWorkItem(db, b.id))!.state, "cancelled");
+    assert.equal((await call("stop", "member", "PAS-7", {}, await snapshot(b.id))).status, 409);
+    assert.deepEqual(
+      (await audit(db, (q) => eq(q.t.workspaceAccessAudit.action, "execution.stop"))).map(
+        (row) => row.subject,
+      ),
+      ["controlled", b.id],
+    );
+  } finally {
+    await fixture.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Pause, Resume and Stop refuse the version the page showed once the item has changed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-controls-stale-version-"));
+  const fixture = await createExecutionControlsFixturePg(root);
+  try {
+    const { db, call, snapshot } = fixture;
+    const post = (body: Record<string, unknown>) =>
+      fetch(`${fixture.origin}/api/execution-controls`, {
+        method: "POST",
+        headers: fixture.headers(),
+        body: JSON.stringify(body),
+      });
+    assert.equal((await post({ itemId: "controlled", action: "pause" })).status, 400);
+    assert.equal(
+      (
+        await post({
+          itemId: "controlled",
+          action: "pause",
+          workItemId: "controlled",
+          version: "1",
+        })
+      ).status,
+      400,
+    );
+    for (const [action, from, to] of [
+      ["pause", "running", "paused"],
+      ["resume", "paused", "queued"],
+      ["stop", "queued", "cancelled"],
+    ] as const) {
+      const shown = await snapshot();
+      await bumpVersion(db, "controlled");
+      assert.equal((await call(action, "member", "controlled", {}, shown)).status, 409);
+      assert.equal((await getWorkItem(db, "controlled"))!.state, from);
+      assert.equal((await call(action)).status, 200);
+      assert.equal((await getWorkItem(db, "controlled"))!.state, to);
+      assert.equal((await call(action)).status, 409);
+    }
+    assert.deepEqual(
+      (await audit(db, (q) => like(q.t.workspaceAccessAudit.action, "execution.%"))).map(
+        (row) => row.action,
+      ),
+      ["execution.pause", "execution.resume", "execution.stop"],
     );
   } finally {
     await fixture.close();

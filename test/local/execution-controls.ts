@@ -229,16 +229,23 @@ async function executionControlsFixture(
       "content-type": "application/json",
     };
   }
+  /** The delegation and version the dashboard shows for an item, as its controls send them. */
+  async function snapshot(workItemId = "controlled") {
+    return { workItemId, version: (await getWorkItem(db, workItemId))!.version };
+  }
   async function call(
     action?: string,
     identity = "member",
     itemId = "controlled",
     extra: Record<string, string> = {},
+    shown?: { workItemId: string; version: number },
   ) {
     return fetch(`${origin}/api/execution-controls${action ? "" : `?itemId=${itemId}`}`, {
       method: action ? "POST" : "GET",
       headers: { ...headers(identity), ...extra },
-      ...(action ? { body: JSON.stringify({ itemId, action }) } : {}),
+      ...(action
+        ? { body: JSON.stringify({ itemId, action, ...(shown ?? (await snapshot())) }) }
+        : {}),
     });
   }
   return {
@@ -249,6 +256,7 @@ async function executionControlsFixture(
     sessions,
     headers,
     call,
+    snapshot,
     setJoin(value: Promise<void> | null) {
       joining = value;
     },
@@ -442,7 +450,7 @@ export async function probeExecutionControls(root: string) {
     const stopRequest = new Request(fixture.origin + "/api/execution-controls", {
       method: "POST",
       headers: fixture.headers(),
-      body: JSON.stringify({ itemId: "controlled", action: "stop" }),
+      body: JSON.stringify({ itemId: "controlled", action: "stop", ...(await fixture.snapshot()) }),
     });
     const verified = (await requestWorkspaceSession(db, stopRequest))!;
     const allowed = await workspaceSessionIds(
