@@ -135,6 +135,8 @@ export interface StatusItem {
   links: StatusLink[];
   /** `work_item.version`, which changes with every change of the item. */
   version?: number;
+  /** `work_item.id`: one delegation of the issue, which `id` names across delegations. */
+  workItemId?: string;
   /** Completed, merged, cancelled or failed with no stuck agent: no execution controls to ask for. */
   noControls?: boolean;
   /** A queued item's place among the items waiting for a runner slot. */
@@ -2044,6 +2046,7 @@ function readItem(input: unknown, index: number): StatusItem {
     pr: readPr(body.pr, `${path}.pr`),
     links: readLinks(body.links, `${path}.links`),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.noControls === undefined ? {} : { noControls: boolean(body, "noControls", path) }),
     ...(body.queue === undefined ? {} : { queue: readQueue(body.queue, `${path}.queue`) }),
     ...(body.held === undefined ? {} : { held: readHeld(body.held, `${path}.held`) }),

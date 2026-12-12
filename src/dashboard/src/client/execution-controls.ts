@@ -13,6 +13,9 @@ const LABELS: Record<string, string> = {
 export function createExecutionControls(reload: () => Promise<void>) {
   let root: HTMLElement | null = null;
   let itemId = "";
+  // The delegation and version the page shows; a POST names both so the server can refuse a stale one.
+  let workItemId = "";
+  let shownVersion: number | null = null;
   let generation = 0;
   let actions: string[] = [];
   let pending = "";
@@ -48,6 +51,10 @@ export function createExecutionControls(reload: () => Promise<void>) {
   async function submit(action: string) {
     if (pending || !itemId) return;
     const target = itemId;
+    const snapshot = {
+      ...(workItemId ? { workItemId } : {}),
+      ...(shownVersion === null ? {} : { version: shownVersion }),
+    };
     const acceptedGeneration = generation;
     pending = action;
     message = "";
@@ -56,7 +63,7 @@ export function createExecutionControls(reload: () => Promise<void>) {
       const response = await fetch("/api/execution-controls", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-        body: JSON.stringify({ itemId: target, action }),
+        body: JSON.stringify({ itemId: target, action, ...snapshot }),
       });
       const body: unknown = await response.json();
       if (!response.ok)
@@ -95,16 +102,22 @@ export function createExecutionControls(reload: () => Promise<void>) {
       if (root !== element) painted = "";
       root = element;
       const selected = element.dataset["item"] ?? "";
+      const selectedWorkItem = element.dataset["workItem"] ?? "";
       const local =
         engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
-      if (!local || selected !== itemId) {
+      // A new delegation of the same issue is a new target: drop its predecessor's confirmation.
+      if (!local || selected !== itemId || selectedWorkItem !== workItemId) {
         generation += 1;
         actions = [];
         message = "";
         notice = "";
         confirming = false;
         itemId = local ? selected : "";
+        workItemId = local ? selectedWorkItem : "";
       }
+      const shown = Number(element.dataset["version"]);
+      shownVersion =
+        element.dataset["version"] !== undefined && Number.isSafeInteger(shown) ? shown : null;
       if (local && itemId && !pending && element.dataset["noControls"] !== undefined) {
         generation += 1;
         actions = [];
@@ -113,7 +126,9 @@ export function createExecutionControls(reload: () => Promise<void>) {
       paint();
       if (!local || !itemId || pending || element.dataset["noControls"] !== undefined) return;
       const version = element.dataset["version"];
-      if (version !== undefined && none.get(itemId) === version) return;
+      // Keyed by delegation: the same issue delegated again starts with no cached answer.
+      const cacheKey = workItemId || itemId;
+      if (version !== undefined && none.get(cacheKey) === version) return;
       const target = itemId;
       const requestedGeneration = ++generation;
       void fetch(`/api/execution-controls?itemId=${encodeURIComponent(target)}`, {
@@ -149,8 +164,8 @@ export function createExecutionControls(reload: () => Promise<void>) {
             "available" in body &&
             body.available === true
           )
-            none.set(target, version);
-          else none.delete(target);
+            none.set(cacheKey, version);
+          else none.delete(cacheKey);
           paint();
         })
         .catch((caughtError1) => {

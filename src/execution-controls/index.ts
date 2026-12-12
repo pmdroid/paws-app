@@ -188,7 +188,9 @@ export function createExecutionControls(input: {
             !body ||
             typeof body !== "object" ||
             Array.isArray(body) ||
-            Object.keys(body).some((key) => !["itemId", "action", "target"].includes(key))
+            Object.keys(body).some(
+              (key) => !["itemId", "action", "target", "workItemId", "version"].includes(key),
+            )
           )
             throw new Error();
         } catch (caughtError1) {
@@ -218,12 +220,44 @@ export function createExecutionControls(input: {
       // A dead final Stop delivery belongs to a stopped session; retrying it resumes nothing.
       const stoppedSession =
         retryRef !== null && (await store.run((q) => deadDeliveryIsFinalStopSteps(q, retryRef)));
-      const item =
+      const resolved =
         typeof itemId === "string"
           ? await store.run((q) =>
               authorizedSteps(q, itemId, principal, sessionIds, { stoppedSession }),
             )
           : null;
+      let item = resolved;
+      // A control names the delegation and version the page showed. The issue identifier alone
+      // would reach whichever delegation is newest, not the one the person confirmed.
+      if (request.method === "POST" && retryRef === null) {
+        const workItemId = body["workItemId"];
+        const version = body["version"];
+        if (
+          typeof itemId !== "string" ||
+          typeof workItemId !== "string" ||
+          typeof version !== "number" ||
+          !Number.isSafeInteger(version)
+        )
+          return Response.json(
+            { error: "Send the itemId, workItemId and version the page shows." },
+            { status: 400 },
+          );
+        const pinned =
+          resolved?.id === workItemId
+            ? resolved
+            : await store.run(function* (q): Steps<WorkItemRecord | null> {
+                const direct = yield* getWorkItemSteps(q, workItemId);
+                return direct && (direct.linearIdentifier === itemId || direct.id === itemId)
+                  ? yield* permittedSteps(q, direct, principal, sessionIds, {})
+                  : null;
+              });
+        if ((pinned === null && resolved !== null) || (pinned && pinned.version !== version))
+          return Response.json(
+            { error: "The item changed since the page loaded. Refresh the run and try again." },
+            { status: 409 },
+          );
+        item = pinned;
+      }
       // The dashboard asks for every item it shows; "none" is an answer, not a denial.
       if (!item && request.method === "GET")
         return Response.json(
