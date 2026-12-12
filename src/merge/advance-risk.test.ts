@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { getWorkItem, mergeQueuePosition } from "../db";
-import { mergeHarnessPg, type MergeHarnessPg } from "./advance-harness";
+import { JOB_KIND } from "../core";
+import { getWorkItem, listJobs, mergeQueuePosition } from "../db";
+import { createFakeMergeQueue } from "../github";
+import { failingTest, mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./advance-harness";
 import { tempStore } from "../../test/pglite";
 import { mergeable, type MergeFacts } from "./mergeable";
 
@@ -42,6 +44,31 @@ test("mergeable(S) blocks a high-risk head nobody approved, after Closeout's acc
   });
 });
 
+test("mergeable(S) reads CI before the risk approval", () => {
+  expect(mergeable(facts({ riskApproval: "missing", ci: "failed" }))).toEqual({
+    ok: false,
+    block: "ci_failed",
+  });
+  expect(mergeable(facts({ riskApproval: "missing", ci: "pending" }))).toEqual({
+    ok: false,
+    block: "ci_pending",
+  });
+  expect(mergeable(facts({ riskApproval: "missing", ci: "green" }))).toEqual({
+    ok: false,
+    block: "risk_approval",
+  });
+  expect(mergeable(facts({ riskApproval: "missing", unresolvedThreads: 1 }))).toEqual({
+    ok: false,
+    block: "risk_approval",
+  });
+});
+
+async function ciResumes(h: MergeHarnessPg) {
+  return (await listJobs(h.db))
+    .filter((job) => job.queue === JOB_KIND.resume)
+    .map((job) => (job.payload as { reason: string }).reason);
+}
+
 test("a normal-tier pull request merges as it does today", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { order: "queue" } }));
   await h.addItem("ENG-1");
@@ -50,7 +77,7 @@ test("a normal-tier pull request merges as it does today", async () => {
   expect(h.github.merged).toHaveLength(1);
 });
 
-test("a high-risk head is held out of the merge queue and asked about", async () => {
+test("a high-risk head with green CI is asked about once and leaves the merge queue", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { order: "queue" } }));
   const item = await h.addItem("ENG-1");
   h.state.risk = () => "missing";
@@ -59,6 +86,52 @@ test("a high-risk head is held out of the merge queue and asked about", async ()
   expect(h.github.merged).toEqual([]);
   expect(await mergeQueuePosition(h.db, "ENG-1")).toBeNull();
   expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
+});
+
+test("a high-risk head with red CI goes back to the agent before anyone is asked", async () => {
+  const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { order: "queue" } }));
+  await h.addItem("ENG-1");
+  h.state.risk = () => "missing";
+  h.state.ci = failingTest;
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect(await ciResumes(h)).toEqual(["ci"]);
+  expect(h.state.riskAsked).toEqual([]);
+  expect(h.github.merged).toEqual([]);
+});
+
+test("a high-risk head with pending CI waits for CI without asking", async () => {
+  const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { order: "queue" } }));
+  await h.addItem("ENG-1");
+  h.state.risk = () => "missing";
+  h.state.ci = pendingCi;
+  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+  expect(h.state.riskAsked).toEqual([]);
+  expect(h.github.merged).toEqual([]);
+});
+
+test("an approved high-risk head with red CI goes back to the agent", async () => {
+  const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { order: "queue" } }));
+  const item = await h.addItem("ENG-1");
+  h.state.risk = (head) => (head === item.accepted ? "approved" : "missing");
+  h.state.ci = failingTest;
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect(await ciResumes(h)).toEqual(["ci"]);
+  expect(h.state.riskAsked).toEqual([]);
+  expect(h.github.merged).toEqual([]);
+});
+
+test("with the GitHub merge queue, a high-risk head is asked about before it is queued", async () => {
+  const queue = createFakeMergeQueue();
+  const h = (harness = await mergeHarnessPg(await tempStore(), {
+    settings: { order: "github-queue" },
+    queue,
+  }));
+  const item = await h.addItem("ENG-1");
+  h.state.risk = () => "missing";
+  h.state.ci = pendingCi;
+  expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
+  expect(h.state.riskAsked).toEqual([item.accepted]);
+  expect(queue.enqueued).toEqual([]);
 });
 
 test("an approved high-risk head joins the queue and merges", async () => {
@@ -84,13 +157,15 @@ test("under ci, a head the lane rebased onto main keeps the approval of the head
   expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([head]);
 });
 
-test("under ci, a high-risk head nobody approved is asked about before the lane rebases it", async () => {
+test("under ci, a high-risk head nobody approved is rebased and asked about once CI is green", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));
   const item = await h.addItem("ENG-1");
   h.state.risk = () => "missing";
   await h.moveMain("side.txt", "side\n");
+  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+  expect(h.state.riskAsked).toEqual([]);
+  expect(await h.remoteHead("ENG-1")).not.toBe(item.accepted);
   expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
   expect(h.state.riskAsked).toEqual([item.accepted]);
-  expect(await h.remoteHead("ENG-1")).toBe(item.accepted);
   expect(h.github.merged).toEqual([]);
 });

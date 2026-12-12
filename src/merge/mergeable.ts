@@ -47,17 +47,17 @@ export type MergeBlock =
   | "behind_main"
   | "policy_unreadable"
   | "not_accepted"
-  | "risk_approval"
   | "ci_failed"
   | "ci_pending"
+  | "risk_approval"
   | "review_threads"
   | "protection";
 
 export type Mergeable = { ok: true } | { ok: false; block: MergeBlock };
 
 /**
- * `mergeable(S)`: Closeout accepted S and no check marked `recheck: true` changed since, a person
- * approved S when its risk tier is high, CI is green for S, S contains the current main (or is
+ * `mergeable(S)`: Closeout accepted S and no check marked `recheck: true` changed since, CI is
+ * green for S, a person approved S when its risk tier is high, S contains the current main (or is
  * apart from it under `overlap`), no review thread is unresolved and branch protection is
  * satisfied. The only thing that lets the lane squash S.
  */
@@ -67,9 +67,9 @@ export function mergeable(facts: MergeFacts): Mergeable {
   // A head behind main gets a new head; nothing else about S matters.
   if (!facts.containsMain && facts.apart !== true) return { ok: false, block: "behind_main" };
   if (!closeoutAccepted(facts)) return { ok: false, block: "not_accepted" };
-  if (facts.riskApproval === "missing") return { ok: false, block: "risk_approval" };
   if (facts.ci === "failed") return { ok: false, block: "ci_failed" };
   if (facts.ci === "pending") return { ok: false, block: "ci_pending" };
+  if (facts.riskApproval === "missing") return { ok: false, block: "risk_approval" };
   if (facts.unresolvedThreads > 0) return { ok: false, block: "review_threads" };
   if (facts.protection !== "satisfied") return { ok: false, block: "protection" };
   return { ok: true };
