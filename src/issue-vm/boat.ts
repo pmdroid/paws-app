@@ -10,6 +10,7 @@ import {
   type VmState,
 } from "../provisioning";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
+import { createBudget, type CreateBudget } from "./budget";
 import {
   createProviderIssueVmDriver,
   installFailureMessage,
@@ -60,6 +61,9 @@ export type BoatIssueVmCreate = {
   size: ExeDevVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
+  owned?: () => Promise<void>;
+  signal?: AbortSignal;
+  budgetMs?: number;
 };
 
 export type BoatIssueVm = EnrolledRunner & { name: string; id: string };
@@ -96,9 +100,16 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     }
   }
 
-  async function reach(name: string, want: VmState, ms: number, action: string): Promise<void> {
-    const deadline = clock.now() + ms;
+  async function reach(
+    name: string,
+    want: VmState,
+    ms: number,
+    action: string,
+    budget?: CreateBudget,
+  ): Promise<void> {
+    const deadline = budget?.until(ms) ?? clock.now() + ms;
     for (;;) {
+      budget?.check(action);
       const seen = await state(name);
       if (seen === want) return;
       if (seen === "error")
@@ -112,30 +123,35 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     }
   }
 
-  async function stop(name: string, ms: number): Promise<void> {
+  async function stop(name: string, ms: number, budget?: CreateBudget): Promise<void> {
     const seen = await state(name);
     if (seen === "stopped") return;
     if (seen !== "stopping") await boat.stopVm(name);
-    await reach(name, "stopped", ms, "stopping");
+    await reach(name, "stopped", ms, "stopping", budget);
   }
 
-  async function resume(name: string, ms: number): Promise<void> {
+  async function resume(name: string, ms: number, budget?: CreateBudget): Promise<void> {
     const seen = await state(name);
     if (seen !== "running") {
-      if (seen === "stopping") await reach(name, "stopped", ms, "stopping");
+      if (seen === "stopping") await reach(name, "stopped", ms, "stopping", budget);
       if (seen === "stopping" || seen === "stopped") {
         const key = await queueKey();
-        await queue.start(key, () => boat.resumeVm(name));
+        budget?.check("waking");
+        await queue.start(key, () => {
+          budget?.check("waking");
+          return boat.resumeVm(name);
+        });
       }
     }
-    await reach(name, "running", ms, "waking");
+    await reach(name, "running", ms, "waking", budget);
   }
 
-  async function install(name: string, token: string): Promise<void> {
+  async function install(name: string, token: string, budget: CreateBudget): Promise<void> {
     const started = await bootstrap.startInstall(name, token);
     if (started === "succeeded") return;
-    const deadline = clock.now() + (options.installMs ?? 900_000);
+    const deadline = budget.until(options.installMs ?? 900_000);
     for (;;) {
+      budget.check("reading the runner install");
       const status = await bootstrap.installStatus(name, "status-only");
       if (status === "succeeded") return;
       if (status === "failed")
@@ -148,24 +164,31 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
 
   return {
     async create(input) {
+      const budget = createBudget(clock, input.name, input);
       const key = await queueKey();
-      const created = await queue.start(key, () =>
-        boat.createVm(input.name, input.size, {
+      budget.check("creating the VM");
+      const created = await queue.start(key, () => {
+        budget.check("creating the VM");
+        return boat.createVm(input.name, input.size, {
           key: input.key,
           ...(input.snapshot === null ? {} : { from: input.snapshot }),
-        }),
-      );
+        });
+      });
       await options.remember(input.name, created.id);
-      await resume(input.name, options.readyMs ?? 120_000);
-      const prepared = await boat.execVm(input.name, BOAT_PREPARE_COMMAND, { timeoutMs: 60_000 });
+      await resume(input.name, options.readyMs ?? 120_000, budget);
+      budget.check("preparing the VM");
+      const prepared = await boat.execVm(input.name, BOAT_PREPARE_COMMAND, {
+        timeoutMs: budget.within(60_000),
+      });
       if (prepared.exitCode !== 0)
         throw new BoatIssueVmError(
           "failed",
           `Preparing ${input.name} for the runner failed: ${prepared.stderr.trim().slice(0, 300)}`,
         );
       if (input.packages?.length) {
+        budget.check("installing packages");
         const installed = await boat.execVm(input.name, issueVmAptCommand(input.packages), {
-          timeoutMs: 300_000,
+          timeoutMs: budget.within(300_000),
         });
         if (installed.exitCode !== 0)
           throw new BoatIssueVmError(
@@ -174,7 +197,8 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           );
       }
       try {
-        await stop(input.name, options.sleepMs ?? 60_000);
+        budget.check("stopping");
+        await stop(input.name, options.sleepMs ?? 60_000, budget);
       } catch (error) {
         if (error instanceof BoatIssueVmError && error.code === "lost")
           throw new BoatIssueVmError(
@@ -183,11 +207,18 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           );
         throw error;
       }
-      await resume(input.name, options.wakeMs ?? 120_000);
-      await install(input.name, await input.mintToken());
+      await resume(input.name, options.wakeMs ?? 120_000, budget);
+      budget.check("installing the runner");
+      await install(input.name, await input.mintToken(), budget);
+      budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
+      budget.check("joining the tailnet");
       await bootstrap.joinTailnet(input.name);
+      budget.check("enrolling the runner");
+      await input.owned?.();
       const enrolled = await bootstrap.enroll(input.name);
+      budget.check("starting the runner");
+      await input.owned?.();
       await bootstrap.startRunner(input.name, "issue-vm");
       return { name: input.name, id: created.id, ...enrolled };
     },

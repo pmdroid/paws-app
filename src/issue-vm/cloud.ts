@@ -3,6 +3,7 @@ import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
+  lockIssueVmSteps,
   markIssueVmTokenMintedSteps,
   readSettingSectionsSteps,
   setIssueVmProviderIdSteps,
@@ -21,7 +22,7 @@ import type {
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
 import { createExeDevIssueVms } from "./exe-dev";
-import { createProviderIssueVmDriver } from "./driver";
+import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import { createInstaBoxIssueVmDriver, createInstaBoxIssueVms } from "./instabox";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
@@ -94,12 +95,14 @@ export function createCloudIssueVmDrivers(
     });
   }
 
-  async function mintToken(id: string) {
+  async function mintToken(id: string, generation: number) {
     const at = now();
     const token = workspaceSecret();
     await store.transaction(function* (q) {
-      const vm = yield* issueVmByIdSteps(q, id);
+      const vm = yield* lockIssueVmSteps(q, id);
       if (vm === null) throw new Error(`There is no issue VM ${id}`);
+      if (vm.generation !== generation || vm.operation !== "create")
+        throw new IssueVmCreateAbandonedError(id, generation);
       const member = yield* workspaceMemberSteps(q, vm.workspaceId, vm.memberUserId);
       if (!workspaceMemberUsable(member))
         throw new Error(`The owner of issue VM ${id} is no longer a workspace member`);
