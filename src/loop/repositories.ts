@@ -13,6 +13,7 @@ import type { GitHubSnapshotReader } from "../github";
 import { memberRepositoriesSteps } from "../improvements";
 import { journal, journalCaught } from "../journal";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
+import { HOST_TOOL_LIMITS } from "../runner-protocol";
 import { delegatorSteps, type HostTools } from "./linear-tools";
 
 export const REPOSITORY_PAGE = 100;
@@ -131,6 +132,32 @@ export function joinHostTools(...sets: (HostTools | undefined)[]): HostTools | u
       return owner ? owner.call(name, args) : { text: `Unknown tool ${name}.`, isError: true };
     },
   };
+}
+
+/**
+ * Joins Paws' own tools with `extra` ones, dropping extras from the end until the definitions fit
+ * the runner's limits. Paws' tools are never dropped; `dropped` names the extras that were.
+ */
+export function joinWithinLimits(
+  paws: HostTools | undefined,
+  extra: HostTools | undefined,
+  dropped: (names: string[]) => void,
+): HostTools | undefined {
+  const own = paws?.definitions ?? [];
+  const taken = new Set(own.map((tool) => tool.name));
+  const offered = (extra?.definitions ?? []).filter((tool) => !taken.has(tool.name));
+  const kept = [...offered];
+  const bytes = () => Buffer.byteLength(JSON.stringify([...own, ...kept]));
+  while (
+    kept.length &&
+    (own.length + kept.length > HOST_TOOL_LIMITS.tools ||
+      bytes() > HOST_TOOL_LIMITS.definitionBytes)
+  )
+    kept.pop();
+  const names = (extra?.definitions ?? []).map((tool) => tool.name);
+  const keptNames = new Set(kept.map((tool) => tool.name));
+  if (keptNames.size < names.length) dropped(names.filter((name) => !keptNames.has(name)));
+  return joinHostTools(paws, extra && { definitions: kept, call: extra.call });
 }
 
 export function repositoryGrant(options: {

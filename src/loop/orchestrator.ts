@@ -193,7 +193,8 @@ import { journal, journalCaught } from "../journal";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
-import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
+import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
+import { mcpHostTools, type McpConnection } from "../mcp-servers";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -1159,6 +1160,8 @@ export type OrchestratorOptions = {
   ) => boolean | Promise<boolean>;
   admission?: ItemAdmission;
   journal?: (line: string) => void;
+  /** How MCP server calls reach the network. Tests pass a fake server's fetch. */
+  mcpConnection?: McpConnection;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
   /**
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
@@ -16255,7 +16258,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
-    const hostTools = joinHostTools(
+    const pawsTools = joinHostTools(
       working
         ? await linearToolsFor({
             store: this.store,
@@ -16279,6 +16282,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           })
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
+    );
+    const hostTools = joinWithinLimits(
+      pawsTools,
+      working ? await this.mcpTools(item) : undefined,
+      (names) =>
+        (this.options.journal ?? journal)(
+          `mcp.dropped item=${item.id} run=${input.runId} tools=${names.join(",")} reason=host tool limits`,
+        ),
     );
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
@@ -16339,6 +16350,28 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             }
           : load;
       },
+    };
+  }
+
+  private async mcpTools(item: WorkItemRecord): Promise<HostTools | undefined> {
+    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
+    if (mode !== null && mode !== "code") return undefined;
+    const workspaceId = await this.store.run((q) =>
+      delegationWorkspaceIdSteps(q, item.delegationId),
+    );
+    const tools = await mcpHostTools({
+      workspaceId: workspaceId ?? "",
+      surface: "code",
+      home: this.options.pawsRoot,
+      store: this.store,
+      ...this.options.mcpConnection,
+    });
+    return {
+      definitions: tools.definitions.map((tool) => ({
+        ...tool,
+        inputSchema: tool.inputSchema as Record<string, unknown>,
+      })),
+      call: tools.call,
     };
   }
 
