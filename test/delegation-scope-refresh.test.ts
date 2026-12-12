@@ -6,7 +6,6 @@ import {
   getTaskModeSteps,
   recordLinearInstallation,
   saveTaskModeSteps,
-  type Db,
 } from "../src/db";
 import { createItemReconciler, intakeDelegatedIssue, type ItemChanges } from "../src/intake";
 import {
