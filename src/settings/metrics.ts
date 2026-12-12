@@ -7,6 +7,7 @@ import {
   readMetricSeries,
   readSlowestDbCalls,
   readStageTimes,
+  readStartupTimes,
   type MetricStep,
 } from "../metrics";
 import { isWorkspaceAdmin } from "../workspace";
@@ -94,11 +95,18 @@ async function stagesResponse(
       now,
       ...(owner && repo ? { repository: { owner, repo } } : {}),
     };
-    const [report, closeoutLatency] = await Promise.all([
+    const [report, closeoutLatency, startup] = await Promise.all([
       readStageTimes(options.store, window),
       params.get("closeoutLatency") === "1" ? readCloseoutLatency(options.store, window) : null,
+      params.get("startup") === "1" ? readStartupTimes(options.store, window) : null,
     ]);
-    return json({ from, to, ...report, ...(closeoutLatency ? { closeoutLatency } : {}) });
+    return json({
+      from,
+      to,
+      ...report,
+      ...(closeoutLatency ? { closeoutLatency } : {}),
+      ...(startup ? { startup } : {}),
+    });
   } catch (error) {
     journalCaught(error, "settings.metrics.stages", null);
     return json({ error: "Stage times could not be read" }, 503);

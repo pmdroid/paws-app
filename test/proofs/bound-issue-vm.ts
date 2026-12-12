@@ -570,7 +570,7 @@ export default {
       observeCreate = async (id) => {
         if (id !== bound!.id) return;
         await store.run((q) =>
-          setIssueVmProviderIdSteps(q, { id: bound!.id, providerVmId: "provider-vm" }),
+          setIssueVmProviderIdSteps(q, { id: bound!.id, providerVmId: "provider-vm", now: now() }),
         );
         await observeTwice();
         clock.advance(1);

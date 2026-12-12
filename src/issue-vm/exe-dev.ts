@@ -30,7 +30,7 @@ export function createExeDevIssueVms({
   exeDev: ExeDev;
   loadBootstrap: () => Promise<ExeDevBootstrap>;
   loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
-  remember: (name: string, id: string) => void | Promise<void>;
+  remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
   async function exec(name: string, command: string, timeoutMs: number, action: string) {
@@ -67,13 +67,13 @@ export function createExeDevIssueVms({
         const vm = await exeDev.createVm(name, size, {
           image: `ghcr.io/pmdroid/paws-runner-vm:${version}`,
         });
-        return { vm, image: "yes" };
+        return { vm, image: "yes" as const };
       } catch (error) {
         const reason = isProvisioningError(error) ? error.code : "unknown";
         journal(`issue_vm_image_fallback vm=${name} version=${version} reason=${reason}`);
       }
     }
-    return { vm: await exeDev.createVm(name, size), image: "no" };
+    return { vm: await exeDev.createVm(name, size), image: "no" as const };
   }
 
   return {
@@ -88,7 +88,7 @@ export function createExeDevIssueVms({
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");
       const { vm: created, image } = await createVm(input.name, size, version);
-      await remember(input.name, created.id);
+      await remember(input.name, created.id, version === undefined ? undefined : image === "no");
       if (input.packages?.length) {
         budget.check("installing packages");
         await input.recordPackages?.();

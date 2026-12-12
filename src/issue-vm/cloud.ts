@@ -73,12 +73,17 @@ export function createCloudIssueVmDrivers(
     ...(options.clock ? { clock: options.clock } : {}),
   });
 
-  async function remember(name: string, providerVmId: string) {
+  async function remember(name: string, providerVmId: string, imageFallback?: boolean) {
     const id = NAME.exec(name)?.[1];
     if (id === undefined) throw new Error(`${name} is not an issue VM name`);
     await store.transaction(function* (q) {
       const vmId = id.toUpperCase();
-      yield* setIssueVmProviderIdSteps(q, { id: vmId, providerVmId });
+      yield* setIssueVmProviderIdSteps(q, {
+        id: vmId,
+        providerVmId,
+        now: now(),
+        ...(imageFallback === undefined ? {} : { imageFallback }),
+      });
       if (options.onPhase) {
         const vm = yield* issueVmByIdSteps(q, vmId);
         if (vm) yield* options.onPhase(q, vm.itemId, now());
