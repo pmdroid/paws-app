@@ -516,7 +516,14 @@ export function createRunnerWork(options: {
       command.type === "checks"
         ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
         : 0;
-    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
+    const projectPlan =
+      command.type === "task" &&
+      command.purpose === "plan" &&
+      (yield* getTaskSteps(q, command.itemId))?.planScope === "project";
+    if (
+      !projectPlan &&
+      !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))
+    ) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
       if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);

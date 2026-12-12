@@ -2076,20 +2076,34 @@ export function createRemoteAgentRunner(options: {
                   signal.throwIfAborted();
                   const { id, runId: selectedRunId } = selected;
                   const at = now();
-                  const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
-                  const held = isChecks
-                    ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
-                    : 0;
-                  if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
-                    if (isChecks) throw new RunnerCapacityWait([id]);
-                    throw new RetryableRunnerError(
-                      id,
-                      "Runner became busy before assignment",
-                      undefined,
-                      false,
-                      undefined,
-                      true,
-                    );
+                  if (!isChecks && (yield* getTaskSteps(q, itemId))?.planScope === "project") {
+                    const sessions =
+                      (yield* runnerPlanningSessionsSteps(q, at, selectedRunId)).get(id) ?? 0;
+                    if (sessions >= PLANNING_PLACES)
+                      throw new RetryableRunnerError(
+                        id,
+                        "Runner reached its planning session limit before assignment",
+                        undefined,
+                        false,
+                        undefined,
+                        true,
+                      );
+                  } else {
+                    const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
+                    const held = isChecks
+                      ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
+                      : 0;
+                    if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
+                      if (isChecks) throw new RunnerCapacityWait([id]);
+                      throw new RetryableRunnerError(
+                        id,
+                        "Runner became busy before assignment",
+                        undefined,
+                        false,
+                        undefined,
+                        true,
+                      );
+                    }
                   }
                   yield* work.assignSteps(
                     q,
