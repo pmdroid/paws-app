@@ -47,10 +47,11 @@ async function until(ready: () => boolean) {
   while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function mounted() {
+async function mounted(fail = false) {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createMcpServerSettings(() => async (method, path, body) => {
     calls.push({ method, path, ...(body === undefined ? {} : { body }) });
+    if (fail && method === "PUT") throw new Error("Paws refused the change.");
     return method === "GET"
       ? { servers: [sentry] }
       : { ...sentry, ...(body as object), headers: sentry.headers };
@@ -88,6 +89,13 @@ test("the list shows the URL, allowed tools, fetch time and Slack switch", async
     path: "/api/settings/mcp-servers/sentry",
     body: { slackChannel: true, headers: {}, allowedTools: ["find_issues"] },
   });
+});
+
+test("a failed Slack switch save puts the switch back", async () => {
+  const root = await mounted(true);
+  tick(root, "mcp-slack-sentry");
+  await until(() => root.textContent?.includes("Paws refused the change.") ?? false);
+  expect(root.querySelector<HTMLInputElement>("#mcp-slack-sentry")!.checked).toBe(false);
 });
 
 test("header values are never rendered, and a replaced value is sent only on save", async () => {

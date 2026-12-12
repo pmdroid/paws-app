@@ -233,8 +233,8 @@ export function setMcpServersShown(on: boolean): void {
 /** Reads the MCP servers switch so the menu shows its page; admins only. */
 export async function loadMcpServersShown(): Promise<void> {
   const response = await fetch("/api/settings/experimental", { cache: "no-store" });
-  if (response.ok)
-    setMcpServersShown(((await response.json()) as { mcpServers?: boolean }).mcpServers === true);
+  if (!response.ok) throw new Error(`Experimental settings failed (${response.status}).`);
+  setMcpServersShown(((await response.json()) as { mcpServers?: boolean }).mcpServers === true);
 }
 
 export function onWorkspacePagesChange(listener: () => void): () => void {
