@@ -74,6 +74,22 @@ test("an older runner's identity rejection of the agent's own commit still fails
   expect(result.detail).toContain("every new commit must use the authorized App bot");
 }, 90_000);
 
+test("a run the runner can't bundle for missing objects goes back once to squash onto the base", async () => {
+  const result = await handOver({ missing: 1 });
+  expect(result.state, result.detail).toBe("running");
+  expect(result.prompts.length, result.detail).toBe(2);
+  expect(result.prompts[1], result.detail).toContain(
+    `Squash your work into one commit on top of \`${result.base.slice(0, 7)}\` (\`git reset --soft ${result.base} && git commit\`)`,
+  );
+}, 90_000);
+
+test("a second missing-objects failure fails the item naming the objects", async () => {
+  const result = await handOver({ missing: 2 });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.prompts.length, result.detail).toBe(2);
+  expect(result.detail).toContain(`needs objects this runner can't read: ${"b".repeat(40)}`);
+}, 90_000);
+
 /**
  * The remote runner hands the run over: it optionally asks, then Paws holds the WIP commit. With
  * `failure`, the first turn's handover fails after the interrupt instead.
@@ -82,6 +98,7 @@ async function handOver(options: {
   ask?: string;
   attribution?: number;
   identity?: boolean;
+  missing?: number;
   followUpError?: boolean;
   failure?: "commit" | "snapshot" | "publication";
 }) {
@@ -99,6 +116,7 @@ async function handOver(options: {
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let wip = "";
+  let base = "";
   let handed = false;
   let sequence = 0;
   const prompts: string[] = [];
@@ -153,9 +171,10 @@ async function handOver(options: {
             git(["add", "-A"]);
             git(["commit", "-q", "-m", "Save work in progress"]);
             wip = git(["rev-parse", "HEAD"]);
+            base = options.missing && base ? base : git(["rev-parse", "HEAD~1"]);
             await saveCheckpoint(db, (await listWorkItems(db))[0]!.id, {
               phase: "running",
-              baseSha: git(["rev-parse", "HEAD~1"]),
+              baseSha: base,
               wipCommit: wip,
             });
             if (options.attribution && prompts.length <= options.attribution) {
@@ -164,6 +183,19 @@ async function handOver(options: {
                 role: input.role,
                 stopReason: "error",
                 errorMessage: `Run failed during push: Commit attribution rejected. Candidate attribution rejected: Co-authored-by trailers must match the consenting identities in the run policy. Commit ${wip.slice(0, 12)} has unexpected Co-authored-by: Claude <noreply@anthropic.com>; expected no Co-authored-by trailers. No candidate was rewritten.`,
+                cancelled: false,
+                timedOut: false,
+                authRequired: false,
+                agentExited: true,
+              };
+            }
+            if (options.missing && prompts.length <= options.missing) {
+              handed = prompts.length === options.missing && options.missing > 1;
+              return {
+                role: input.role,
+                stopReason: "error",
+                errorMessage: "Run failed during push: the runner could not fetch missing objects.",
+                missingObjects: { commit: wip, objects: ["b".repeat(40)] },
                 cancelled: false,
                 timedOut: false,
                 authRequired: false,
@@ -249,6 +281,7 @@ async function handOver(options: {
     const item = (await listWorkItems(db))[0]!;
     return {
       wip,
+      base,
       prompts,
       state: await stateOfPg(db, "ENG-8"),
       checkpoint: (await getWorkItem(db, item.id))?.checkpoint,
