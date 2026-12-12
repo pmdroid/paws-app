@@ -60,6 +60,8 @@ export const issueVm = pgTable(
       Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }
     >(),
     providerVmId: text("provider_vm_id"),
+    providerVmAt: bigint("provider_vm_at", { mode: "number" }),
+    imageFallback: boolean("image_fallback"),
     releasedAt: bigint("released_at", { mode: "number" }),
   },
   (table) => [

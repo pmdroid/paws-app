@@ -16,6 +16,7 @@ import {
   notExists,
   notInArray,
   or,
+  sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
@@ -823,10 +824,20 @@ export function* markIssueVmPackagesSteps(
   return row?.itemId;
 }
 
-export function* setIssueVmProviderIdSteps(q: Q, input: { id: string; providerVmId: string }) {
+export function* setIssueVmProviderIdSteps(
+  q: Q,
+  input: { id: string; providerVmId: string; now: number; imageFallback?: boolean },
+) {
   const { issueVm: v } = q.t;
   yield* q.exec(
-    q.orm.update(v).set({ providerVmId: input.providerVmId }).where(eq(v.id, input.id)),
+    q.orm
+      .update(v)
+      .set({
+        providerVmId: input.providerVmId,
+        providerVmAt: sql`coalesce(${v.providerVmAt}, ${input.now}::bigint)`,
+        ...(input.imageFallback === undefined ? {} : { imageFallback: input.imageFallback }),
+      })
+      .where(eq(v.id, input.id)),
   );
 }
 
