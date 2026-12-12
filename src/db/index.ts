@@ -168,6 +168,7 @@ export * from "./agent-models";
 export * from "./member-vms";
 export * from "./issue-vms";
 export * from "./issue-vm-oversize";
+export * from "./issue-vm-setup-hold";
 export * from "./vm-hosts";
 export * from "./vm-provider-checks";
 export * from "./metrics";

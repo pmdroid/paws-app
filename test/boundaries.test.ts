@@ -540,6 +540,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "infra-costs": ["db", "issue-vm", "settings", "workspace"],
   "cost-export": ["core", "credentials", "db", "journal", "settings", "workspace"],
   "issue-vm": [
+    "core",
     "runner-placement",
     "runner-protocol",
     "config",

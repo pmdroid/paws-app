@@ -23,6 +23,7 @@ import {
   issueVmName,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
+  retryIssueVmSetupSteps,
   ISSUE_VM_CATALOG,
   type IssueVmDrivers,
 } from "../src/issue-vm";
@@ -419,8 +420,14 @@ async function failedSetup(provider: "boat" | "instabox", readFails = false) {
   return { db, drivers, sweep };
 }
 
-test("a boat issue VM whose install fails is failed and deleted, frees its quota, and placement gives the item another VM", async () => {
+test("a boat issue VM whose install fails is failed and deleted, frees its quota, and after a retry placement gives the item another VM", async () => {
   const { db, drivers, sweep } = await failedSetup("boat");
+  expect(await tick(db, drivers)).toEqual([]);
+  expect(await listItemHolds(db)).toEqual(
+    hold(expect.stringContaining("Paused: the runner install failed on 1 issue VM")),
+  );
+  expect(await vms(db)).toHaveLength(1);
+  await db.run((q) => retryIssueVmSetupSteps(q, "PAS-1"));
   expect(await tick(db, drivers)).toEqual([]);
   expect(await listItemHolds(db)).toEqual(hold("Waiting for its issue VM to be created"));
   await sweep();

@@ -109,7 +109,10 @@ type Admission = {
   repositoryKey: string;
   sessionId: string | null;
 };
-export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+export type IssueVmPlacement =
+  | { runnerId: string }
+  | { wait: string; held?: true }
+  | { prepare: true };
 export type StoredSessionMove = {
   itemId: string;
   runId: string;
