@@ -5515,6 +5515,13 @@ export class Orchestrator {
             worktree: workspace,
             prompt,
           });
+      const hostTools = projectPlan
+        ? joinWithinLimits(undefined, await this.mcpTools(item, "planning"), (names) =>
+            (this.options.journal ?? journal)(
+              `mcp.dropped item=${item.id} run=${run.id} tools=${names.join(",")} reason=host tool limits`,
+            ),
+          )
+        : undefined;
       const turn = async (text: string, comments: LinearCommentBrief | null) => {
         const result = await promptRunner({
           ...launched,
@@ -5535,6 +5542,7 @@ export class Orchestrator {
           updatePlan: this.planHook(item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
+          ...(hostTools ? { hostTools } : {}),
           onEvent: (event, origin) => {
             if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
               if (!toolCalled) this.probeStarted(item.id);
@@ -16353,15 +16361,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private async mcpTools(item: WorkItemRecord): Promise<HostTools | undefined> {
-    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
-    if (mode !== null && mode !== "code") return undefined;
+  /** Code turns get the allowlisted MCP tools; callers pass "planning" only for project plan turns. */
+  private async mcpTools(
+    item: WorkItemRecord,
+    surface: "code" | "planning" = "code",
+  ): Promise<HostTools | undefined> {
+    if (surface === "code") {
+      const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
+      if (mode !== null && mode !== "code") return undefined;
+    }
     const workspaceId = await this.store.run((q) =>
       delegationWorkspaceIdSteps(q, item.delegationId),
     );
     const tools = await mcpHostTools({
       workspaceId: workspaceId ?? "",
-      surface: "code",
+      surface,
       home: this.options.pawsRoot,
       store: this.store,
       ...this.options.mcpConnection,
