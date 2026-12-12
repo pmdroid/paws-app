@@ -38,11 +38,19 @@ export function startupProbeLive(
   );
 }
 
+type StartupFailureInput = {
+  itemId: string;
+  message: string;
+  at: number;
+  stage?: string;
+};
+
 export function recordRepeatedFailure(
   previous: readonly StartupFailure[],
-  input: { itemId: string; message: string; at: number },
+  input: StartupFailureInput,
 ) {
-  const signature = normalizeFailure(input.message);
+  const normalized = normalizeFailure(input.message);
+  const signature = input.stage ? `${input.stage}: ${normalized}` : normalized;
   const failures = [
     ...previous.filter(
       (failure) =>
@@ -55,10 +63,7 @@ export function recordRepeatedFailure(
   return { signature, failures, count: items.size };
 }
 
-export function* startupFailedSteps(
-  q: Q,
-  input: { itemId: string; message: string; at: number },
-): Steps<void> {
+export function* startupFailedSteps(q: Q, input: StartupFailureInput): Steps<void> {
   const repository = yield* repositoryOf(q, input.itemId);
   if (repository === null) return;
   const pause = yield* lockStartupPauseSteps(q, repository);
@@ -84,12 +89,20 @@ export function* startupFailedSteps(
   journal(`startup pause ${repository}: ${count} items failed to start with "${signature}"`);
 }
 
-export function* startupPausedSteps(q: Q, itemId: string, now: number): Steps<string | null> {
+/** With `write` false, answers without locking the pause or claiming the probe. */
+export function* startupPausedSteps(
+  q: Q,
+  itemId: string,
+  now: number,
+  write = true,
+): Steps<string | null> {
   const repository = yield* repositoryOf(q, itemId);
-  const pause = repository === null ? null : yield* lockActiveStartupPauseSteps(q, repository);
+  const pause =
+    repository === null ? null : yield* lockActiveStartupPauseSteps(q, repository, write);
   if (!pause || pause.probeItemId === itemId) return null;
   const probe = pause.probeItemId === null ? null : yield* getWorkItemSteps(q, pause.probeItemId);
   if (startupProbeLive(probe) || now < pause.probeAt) return pause.line;
+  if (!write) return null;
   yield* saveStartupPauseSteps(q, {
     ...pause,
     probeItemId: itemId,

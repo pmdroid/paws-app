@@ -115,6 +115,7 @@ export function normalizeFailure(text: string): string {
   return text
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
     .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>")
+    .replace(/\b(?=[0-9a-z]*\d)[0-9a-hjkmnp-tv-z]{26}\b/gi, "<id>")
     .replace(/\b[A-Z][A-Z0-9]*-\d+\b/g, "<id>")
     .replace(/(?:[~.]{0,2}\/|\b[\w.-]+\/)[^\s'"`:,;()]*/g, "<path>")
     .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/gi, "<sha>")

@@ -4757,7 +4757,49 @@ export class Orchestrator {
     });
     if (placement && options?.create !== false)
       yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
+    if (placement && "held" in placement && placement.held && options?.create !== false) {
+      const { wait } = placement;
+      afterCommit(q, () => {
+        this.askIssueVmSetupHeld(itemId, wait).catch((error: unknown) =>
+          journalCaught(
+            error,
+            "orchestrator.askIssueVmSetupHeld",
+            itemId,
+            undefined,
+            this.options.journal,
+          ),
+        );
+      });
+    }
     return placement;
+  }
+
+  private readonly issueVmSetupAsks = new Set<string>();
+
+  private async askIssueVmSetupHeld(itemId: string, wait: string): Promise<void> {
+    if (this.shuttingDown || this.issueVmSetupAsks.has(itemId)) return;
+    this.issueVmSetupAsks.add(itemId);
+    try {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (!item?.sessionKey) return;
+      const sessionId = item.sessionKey;
+      const open = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
+      if (open?.itemId === itemId) return;
+      await this.askUnchangingError(
+        item,
+        `${item.linearIdentifier} can't start: ${wait.replace(/^Paused: /, "").split(" Paws creates no other VM")[0]} Paws stopped creating VMs for it. Fix the cause and choose Retry to try one more VM, or stop.`,
+      );
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.askIssueVmSetupHeld",
+        itemId,
+        undefined,
+        this.options.journal,
+      );
+    } finally {
+      this.issueVmSetupAsks.delete(itemId);
+    }
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {

@@ -1,6 +1,7 @@
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
 import { askSteps, restartSteps } from "./operations";
+import { retryIssueVmSetupSteps } from "../issue-vm";
 import {
   JOB_KIND,
   OUT_OF_MEMORY_REASON,
@@ -541,6 +542,8 @@ export function questionEffects(
         return;
       }
       if (question.reason === UNCHANGING_ERROR_REASON) {
+        if (!/^\s*stop\b/i.test(question.answer ?? ""))
+          yield* retryIssueVmSetupSteps(q, question.itemId);
         yield* outOfMemory(q, question, "an error waiting can't change");
         return;
       }

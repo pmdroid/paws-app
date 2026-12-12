@@ -23,7 +23,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { startupFailedSteps } from "../intake";
+import { startupFailedSteps, startupProbeStartedSteps } from "../intake";
 import { journal } from "../journal";
 import { redactAgentText } from "../runner-protocol";
 import { issueVmAdmissionSteps, issueVmWakeAdmissionSteps } from "./admission";
@@ -36,6 +36,11 @@ import {
 } from "./records";
 
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
+import {
+  clearIssueVmSetupHoldSteps,
+  issueVmSetupStage,
+  recordIssueVmSetupFailureSteps,
+} from "./setup-hold";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
   create: 15 * 60_000,
@@ -254,12 +259,25 @@ export function createIssueVmLifecycle(
         }
       }
       if (
-        vm.operation === "create" &&
+        (vm.operation === "create" || vm.runnerId === null) &&
         set.state === "failed" &&
         set.failure &&
         set.failure !== issueVmStopFailure("create")
-      )
-        yield* startupFailedSteps(q, { itemId: vm.itemId, message: set.failure, at });
+      ) {
+        yield* recordIssueVmSetupFailureSteps(q, {
+          itemId: vm.itemId,
+          provider: vm.provider,
+          spec: vm.spec ?? null,
+          failure: set.failure,
+          at,
+        });
+        yield* startupFailedSteps(q, {
+          itemId: vm.itemId,
+          message: set.failure,
+          at,
+          stage: issueVmSetupStage(set.failure),
+        });
+      }
       signal?.throwIfAborted();
       return true;
     });
@@ -290,6 +308,10 @@ export function createIssueVmLifecycle(
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
       if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      if (op === "create") {
+        yield* clearIssueVmSetupHoldSteps(q, vm.itemId);
+        yield* startupProbeStartedSteps(q, vm.itemId);
+      }
       if (op === "create" && vm.provider === "instabox") {
         const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
         if (binding)

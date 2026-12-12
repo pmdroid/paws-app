@@ -146,3 +146,17 @@ export const issueVmOversize = pgTable(
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
 );
+
+export const issueVmSetupHold = pgTable("issue_vm_setup_hold", {
+  itemId: text("item_id")
+    .primaryKey()
+    .references(() => workItem.id),
+  provider: text().notNull(),
+  spec: jsonb().$type<IssueVmSpec>(),
+  stage: text().notNull(),
+  signature: text().notNull(),
+  failure: text().notNull(),
+  attempts: integer().notNull(),
+  failedAt: bigint("failed_at", { mode: "number" }).notNull(),
+  heldAt: bigint("held_at", { mode: "number" }),
+});

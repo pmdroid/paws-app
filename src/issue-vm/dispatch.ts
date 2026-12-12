@@ -27,6 +27,7 @@ import {
   type VmHostRow,
 } from "../db";
 import { readVmProviderToken, type VmSizes } from "../config";
+import { startupPausedSteps } from "../intake";
 import { journal, journalCaught } from "../journal";
 import { vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
@@ -56,13 +57,14 @@ import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
 import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
 import { createIssueVmReplacer } from "./replace";
+import { issueVmSetupWaitSteps } from "./setup-hold";
 
 export const ISSUE_VM_SWEEP_JOB = "issue-vm.sweep";
 export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 
 const LIVE = ["creating", "awake", "asleep", "unknown"];
 
-type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+type IssueVmPlacement = { runnerId: string } | { wait: string; held?: true } | { prepare: true };
 
 type IssueVmDispatchInput = {
   probeAgent?: string;
@@ -260,6 +262,12 @@ export function* issueVmPlacementSteps(
   }
   if ("wait" in chosen) return { wait: chosen.wait };
   const { provider, hostRunnerId } = chosen;
+  if (!hasLiveIssueVm(latest)) {
+    const setup = yield* issueVmSetupWaitSteps(q, { itemId, provider, spec, now }, write);
+    if (setup) return setup.held ? { wait: setup.wait, held: true } : { wait: setup.wait };
+    const paused = yield* startupPausedSteps(q, itemId, now, write);
+    if (paused !== null) return { wait: paused };
+  }
   if (input.create === false) {
     if (latest?.state === "failed" && latest.deletedAt === null)
       return { wait: "Waiting for its issue VM to be replaced" };

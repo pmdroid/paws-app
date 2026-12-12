@@ -29,15 +29,17 @@ export function* lockStartupPauseSteps(q: Q, repository: string): Steps<StartupP
   return { ...row!, failures: row!.failures as StartupFailure[] };
 }
 
-export function* lockActiveStartupPauseSteps(q: Q, repository: string): Steps<StartupPause | null> {
+export function* lockActiveStartupPauseSteps(
+  q: Q,
+  repository: string,
+  lock = true,
+): Steps<StartupPause | null> {
   const { startupPause: p } = q.t;
-  const [row] = yield* q.all(
-    q.orm
-      .select()
-      .from(p)
-      .where(and(eq(p.repository, repository), isNotNull(p.line)))
-      .for("update"),
-  );
+  const select = q.orm
+    .select()
+    .from(p)
+    .where(and(eq(p.repository, repository), isNotNull(p.line)));
+  const [row] = yield* q.all(lock ? select.for("update") : select);
   return row ? { ...row, failures: row.failures as StartupFailure[] } : null;
 }
 
