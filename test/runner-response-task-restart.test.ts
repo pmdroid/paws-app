@@ -32,6 +32,7 @@ import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import {
+  HOST_TOOL_LIMITS,
   RUNNER_LEASE_GRACE_MS,
   type RunnerCommand,
   type RunnerEvent,
@@ -59,7 +60,10 @@ const TRANSCRIPT = Buffer.from(
 const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" };
 
 /** `queued` starts the item queued with an active run and binds a repository, as a start does. */
-async function fixture(pollIntervalMs: number | null = 5, queued?: { mode: ResponseTaskMode }) {
+async function fixture(
+  pollIntervalMs: number | null = 5,
+  queued?: { mode: ResponseTaskMode; planScope?: "project" },
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-response-restart-"));
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
@@ -131,6 +135,11 @@ async function fixture(pollIntervalMs: number | null = 5, queued?: { mode: Respo
         }),
       (q) =>
         q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, item.id)),
+      (q) =>
+        q.orm
+          .update(q.t.workItemTask)
+          .set({ planScope: queued.planScope ?? null })
+          .where(eq(q.t.workItemTask.itemId, item.id)),
     );
     const commit = "a".repeat(40);
     writeFileSync(`${worktree}.repository.json`, JSON.stringify({ ...REPOSITORY, commit }), {
@@ -581,6 +590,63 @@ for (const mode of ["plan", "answer"] as const)
         repository: { owner: "acme", repo: "paws" },
       });
       expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
+      expect(await turn).toMatchObject({ stopReason: "end_turn" });
+    } finally {
+      await f.close();
+    }
+  }, 60_000);
+
+const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
+
+for (const planScope of ["project", undefined] as const)
+  test(`a ${planScope ?? "plain"} plan task ${planScope ? "is offered host tools and gets the answer" : "carries no host tools"}`, async () => {
+    const f = await fixture(5, { mode: "plan", ...(planScope ? { planScope } : {}) });
+    try {
+      const calls: unknown[] = [];
+      const turn = f.services.backend.forItem(f.item.id)({
+        ...f.options(new AbortController().signal),
+        hostTools: {
+          definitions: [fakeTool],
+          async call(name: string, args: Record<string, unknown>) {
+            calls.push({ name, args });
+            return { text: "x".repeat(HOST_TOOL_LIMITS.answerBytes + 10) };
+          },
+        },
+      });
+      await f.until(() => f.tasks.length === 1);
+      const command = f.tasks[0]!;
+      expect(command.tools).toEqual(planScope ? [fakeTool] : undefined);
+      const access = {
+        runnerId: f.runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: (
+          await f.services.work.issueGrant({
+            runnerId: f.runnerId,
+            runId: command.runId,
+            commandId: command.id,
+            generation: command.generation,
+          })
+        ).token,
+      };
+      const call = f.services.work.event({
+        ...access,
+        sequence: 1,
+        event: { type: "tool", name: fakeTool.name, arguments: { agent: "codex" } },
+      });
+      if (planScope) {
+        await call;
+        await f.until(
+          async () => (await f.services.results.answered(command.runId, 1, 1)) !== null,
+        );
+        const answer = JSON.parse((await f.services.results.answered(command.runId, 1, 1))!);
+        expect(calls).toEqual([{ name: fakeTool.name, args: { agent: "codex" } }]);
+        expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(HOST_TOOL_LIMITS.answerBytes);
+      } else {
+        await expect(call).rejects.toThrow("Response task event is not authorized");
+        expect(calls).toEqual([]);
+      }
+      expect(await f.finish(command)).toEqual({ duplicate: false });
       expect(await turn).toMatchObject({ stopReason: "end_turn" });
     } finally {
       await f.close();

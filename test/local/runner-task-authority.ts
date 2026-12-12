@@ -26,6 +26,8 @@ import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts"
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 
+const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
+
 export async function probeRunnerTaskAuthority(
   root: string,
   observe: (name: string, passed: boolean, observed: unknown) => void,
@@ -231,6 +233,8 @@ export async function probeRunnerTaskAuthority(
             repository: withRepository ? undefined : repository,
           }),
         );
+        assert.equal(scope.offerTools, false);
+        await assert.rejects(coordinator.work.assign({ ...command, tools: [fakeTool] }));
         assert.equal(
           RunnerCommandSchema.safeParse({ ...command, candidateSha: repository.baseSha }).success,
           false,
@@ -536,8 +540,16 @@ export async function probeRunnerTaskAuthority(
       });
       await bindLinearSessionTask(db, sessionId, item.delegationId, { actorId: "task-owner" });
       await db.transaction((q) => saveTaskModeSteps(q, item.id, "plan", 0, false, planScope));
+      const taskSession = (set: () => Record<string, unknown>) =>
+        write((q) =>
+          q.orm
+            .update(q.t.linearSession)
+            .set(set())
+            .where(eq(q.t.linearSession.sessionId, sessionId)),
+        );
       const scope = await coordinator.work.scopeTask(run.id, workspace.id);
       assert.equal(scope.publishArtifacts, planScope === "project");
+      assert.equal(scope.offerTools, planScope === "project");
       const command: Extract<RunnerCommand, { type: "task" }> = {
         id: workspaceId(),
         type: "task",
@@ -552,12 +564,14 @@ export async function probeRunnerTaskAuthority(
         sessionGeneration: scope.sessionGeneration,
         taskModeGeneration: scope.taskModeGeneration,
         purpose: "plan",
-        ...(planScope ? { publishArtifacts: true as const } : {}),
+        ...(planScope ? { publishArtifacts: true as const, tools: [fakeTool] } : {}),
         profile: { agent: "codex", model: "scripted" },
         prompt: "Plan in Linear",
       };
-      if (!planScope)
+      if (!planScope) {
         await assert.rejects(coordinator.work.assign({ ...command, publishArtifacts: true }));
+        await assert.rejects(coordinator.work.assign({ ...command, tools: [fakeTool] }));
+      }
       await coordinator.work.assign(command);
       assert((await daemon.pollCommands()).commands.some((value) => value.id === command.id));
       const grant = await daemon.issueRunGrant(run.id, { commandId: command.id, generation: 1 });
@@ -590,7 +604,34 @@ export async function probeRunnerTaskAuthority(
           ),
           bytes,
         );
-      } else await assert.rejects(daemon.sendEvent(event, grant.token), status(403));
+        const toolCall = {
+          runId: run.id,
+          generation: 1,
+          sequence: 2,
+          event: { type: "tool" as const, name: fakeTool.name, arguments: { agent: "codex" } },
+        };
+        await daemon.sendEvent(toolCall, grant.token);
+        await coordinator.results.answer({ ...event, answer: "published" });
+        await coordinator.results.answer({ ...toolCall, answer: '{"text":"Looks right."}' });
+        assert.deepEqual(await daemon.answers(run.id, 1, 1, grant.token), {
+          answers: [{ sequence: 2, answer: '{"text":"Looks right."}' }],
+        });
+        await taskSession(() => ({ stoppedAt: 1 }));
+        await assert.rejects(
+          daemon.sendEvent({ ...toolCall, sequence: 3 }, grant.token),
+          status(409),
+        );
+        await taskSession(() => ({ stoppedAt: null }));
+      } else {
+        await assert.rejects(daemon.sendEvent(event, grant.token), status(403));
+        await assert.rejects(
+          daemon.sendEvent(
+            { ...event, event: { type: "tool", name: fakeTool.name, arguments: {} } },
+            grant.token,
+          ),
+          status(403),
+        );
+      }
       await coordinator.work.finish(run.id, 1);
       await daemon.acknowledgeCommand(command.id);
       now = Date.now();
