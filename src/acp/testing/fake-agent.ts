@@ -716,6 +716,10 @@ function speakMcp(
     if (message.error) waiter.reject(new Error(message.error.message ?? "mcp error"));
     else waiter.resolve(message.result);
   });
+  child.on("exit", (code) => {
+    for (const waiter of waiters.values()) waiter.reject(new Error(`mcp server exited (${code})`));
+    waiters.clear();
+  });
   const call = (method: string, params: unknown) => {
     const id = next++;
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);

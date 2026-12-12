@@ -16361,15 +16361,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  /** Code turns and project plan turns get the allowlisted MCP tools; other tasks get none. */
+  /** Code turns get the allowlisted MCP tools; callers pass "planning" only for project plan turns. */
   private async mcpTools(
     item: WorkItemRecord,
     surface: "code" | "planning" = "code",
   ): Promise<HostTools | undefined> {
-    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
-    const offered =
-      surface === "planning" ? await this.isProjectPlan(item.id) : mode === null || mode === "code";
-    if (!offered) return undefined;
+    if (surface === "code") {
+      const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
+      if (mode !== null && mode !== "code") return undefined;
+    }
     const workspaceId = await this.store.run((q) =>
       delegationWorkspaceIdSteps(q, item.delegationId),
     );
