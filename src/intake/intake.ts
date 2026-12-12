@@ -3,6 +3,7 @@ import {
   applyWorkItemEventSteps,
   getWorkItemSteps,
   issueHasUnfinishedItemSteps,
+  saveDelegationScopeSteps,
   webhookIntakeItemSteps,
   type Q,
   type Steps,
@@ -22,6 +23,7 @@ import {
 import type { EarlierAttempt, StoredDelegation, StoredWorkItem } from "./store";
 import { ulid } from "../core";
 import { snapshotProject } from "./project";
+import { delegatedSubIssues } from "./scope";
 
 export type IntakeResult =
   | {
@@ -110,14 +112,10 @@ export async function intakeDelegatedIssue(
     return result;
   }
   const loaded = await tracker.loadEpic(input.linearIssueId);
-  const snapshot = input.singleIssue
-    ? { ...loaded, subIssues: [] }
-    : {
-        ...loaded,
-        subIssues: loaded.subIssues.filter(
-          (issue) => !["completed", "canceled"].includes(issue.stateType ?? ""),
-        ),
-      };
+  const snapshot = {
+    ...loaded,
+    subIssues: delegatedSubIssues(loaded, input.singleIssue ? "issue" : null),
+  };
   const delegatedAlone = snapshot.subIssues.length === 0;
   const nodes = workNodes(snapshot);
   const edges = await collectEdges(tracker, snapshot);
@@ -234,6 +232,12 @@ export async function intakeDelegatedIssue(
         continuations,
         pendingItem: delegatedAlone ? pendingItem : undefined,
       });
+      if (input.singleIssue || !delegatedAlone)
+        yield* saveDelegationScopeSteps(
+          q,
+          saved.delegation.id,
+          input.singleIssue ? "issue" : "children",
+        );
       const admitted = {
         ok: true,
         delegation: saved.delegation,

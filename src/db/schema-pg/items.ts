@@ -277,6 +277,15 @@ export const delegationReconciliation = pgTable("delegation_reconciliation", {
   reconciledAt: bigint("reconciled_at", { mode: "number" }),
 });
 
+export const delegationScope = pgTable(
+  "delegation_scope",
+  {
+    delegationId: text("delegation_id").primaryKey(),
+    scope: text().notNull(),
+  },
+  () => [check("delegation_scope_check_1", sql`scope IN ('issue','children')`)],
+);
+
 export const parentDelegation = pgTable(
   "parent_delegation",
   {

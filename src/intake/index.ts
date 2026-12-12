@@ -1,6 +1,7 @@
 export { asksForFreshStart, intakeDelegatedIssue, cycleMessage, queueMessage } from "./intake";
 export type { EarlierBranch, IntakeResult } from "./intake";
 export { orderByBlocks } from "./order";
+export { openSubIssue } from "./scope";
 export type { OrderNode, OrderResult } from "./order";
 export { createParentDelegations, PARENT_REFUSAL } from "./parent-delegation";
 export type { ParentSubIssueProgress } from "./parent-delegation";

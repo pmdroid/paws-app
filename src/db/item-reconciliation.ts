@@ -442,3 +442,30 @@ export function* listRelationItemsSteps(q: Q, filter: RelationItemFilter): Steps
       .orderBy(asc(i.id)),
   );
 }
+
+export type DelegationScope = "issue" | "children";
+
+export function* saveDelegationScopeSteps(
+  q: Q,
+  delegationId: string,
+  scope: DelegationScope,
+): Steps<void> {
+  const { delegationScope: d } = q.t;
+  yield* q.exec(
+    q.orm
+      .insert(d)
+      .values({ delegationId, scope })
+      .onConflictDoUpdate({ target: d.delegationId, set: { scope } }),
+  );
+}
+
+export function* readDelegationScopeSteps(
+  q: Q,
+  delegationId: string,
+): Steps<DelegationScope | null> {
+  const { delegationScope: d } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ scope: d.scope }).from(d).where(eq(d.delegationId, delegationId)),
+  );
+  return (row?.scope as DelegationScope | undefined) ?? null;
+}
