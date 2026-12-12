@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { putWorkspaceUser, recordLinearInstallation, syncWorkspaceMember } from "../src/db";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { workspaceId } from "../src/workspace";
-import { seed, signInFixtureRunner } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed, signInFixtureRunner } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const stores: { close(): Promise<void> }[] = [];
@@ -55,7 +55,7 @@ async function fixture(catalog: boolean) {
     (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion: "0.1.134", reportedAt: at }),
+        .values({ runnerId, runnerVersion: CURRENT_RUNNER_RELEASE, reportedAt: at }),
   );
   await signInFixtureRunner(db, runnerId, "claude");
   if (catalog)
