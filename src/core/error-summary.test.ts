@@ -30,11 +30,18 @@ test("question text keeps the reason and drops the query parameters", () => {
 });
 
 test("deadlocks, serialization failures and lost connections are transient; constraint violations are not", () => {
-  for (const code of ["40P01", "40001", "57P01", "08006"])
+  for (const code of ["40P01", "40001", "57P01", "57P02", "57P03", "08006"])
     expect(isTransientDatabaseError(failedQuery({ code }))).toBe(true);
   expect(isTransientDatabaseError(failedQuery(foreignKey))).toBe(false);
   expect(
     isTransientDatabaseError(failedQuery({ code: "ERR_POSTGRES_SERVER_ERROR", errno: "40P01" })),
   ).toBe(true);
+  for (const code of [
+    "ERR_POSTGRES_CONNECTION_REFUSED",
+    "ERR_POSTGRES_CONNECTION_CLOSED",
+    "ERR_POSTGRES_IDLE_TIMEOUT",
+  ])
+    expect(isTransientDatabaseError(failedQuery({ code }))).toBe(true);
+  expect(isTransientDatabaseError(failedQuery({ code: "ERR_POSTGRES_SERVER_ERROR" }))).toBe(false);
   expect(postgresReason(Object.assign(new Error("pipe"), { code: "EPIPE" }))).toBeNull();
 });

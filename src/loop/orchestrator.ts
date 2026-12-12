@@ -1034,6 +1034,7 @@ import {
   savedWorkQuestion,
   signedOutQuestion,
   unchangingErrorQuestion,
+  databaseUnavailableQuestion,
 } from "./unchanging-error";
 import {
   RECOVERY_BUDGET_REASON,
@@ -3784,6 +3785,50 @@ export class Orchestrator {
       if (startup) {
         const failure = { itemId: item.id, message, at: this.now() };
         await this.store.transaction((q) => startupFailedSteps(q, failure));
+      }
+      if (!startup && isTransientDatabaseError(error)) {
+        const now = this.now();
+        const prior = (job.payload as { databaseUnavailableSince?: unknown } | null)
+          ?.databaseUnavailableSince;
+        const since = typeof prior === "number" ? prior : now;
+        if (
+          now - since > DATABASE_UNAVAILABLE_ASK_MS &&
+          (await this.askUnchangingError(
+            item,
+            databaseUnavailableQuestion(item.linearIdentifier, withPostgresReason(error)),
+          ))
+        ) {
+          journalCaught(
+            error,
+            "orchestrator.executeRetried.databaseUnavailable",
+            item.id,
+            "asked after the database stayed unavailable",
+            this.options.journal,
+          );
+          return;
+        }
+        const retry = retryCount(job.payload);
+        const delayMs = Math.min(
+          transientRetryDelayMs(retry + 1, error, this.options.retryBaseMs),
+          DATABASE_RETRY_CAP_MS,
+        );
+        await this.settleItemAwake(item.id);
+        await deferWorkItem(this.store, item, {
+          retry,
+          delayMs,
+          handoff: readString(job.payload, "handoff"),
+          message: typeof prior === "number" ? null : retryNote(message, delayMs),
+          now,
+          databaseUnavailableSince: since,
+        });
+        journalCaught(
+          error,
+          "orchestrator.executeRetried.databaseUnavailable",
+          item.id,
+          "waiting for the database",
+          this.options.journal,
+        );
+        return;
       }
       if (startup || isTransient(error)) {
         const retry = retryCount(job.payload) + 1;
@@ -17403,6 +17448,8 @@ function retryCount(payload: unknown): number {
   return typeof retry === "number" ? retry : 0;
 }
 
+const DATABASE_RETRY_CAP_MS = 60_000;
+const DATABASE_UNAVAILABLE_ASK_MS = 30 * 60_000;
 const CLOSEOUT_FAULT_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000];
 const MERGE_TURN_NOTE_MS = 10 * 60_000;
 const PROJECT_MEMORY_NOTE =

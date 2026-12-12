@@ -1552,6 +1552,7 @@ type DeferInput = {
   usageLimitAgent?: string;
   usageLimitUntil?: number | null;
   usageLimitSwitch?: { agent: string; until: number };
+  databaseUnavailableSince?: number;
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
 };
 
@@ -1575,6 +1576,9 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
     ...(input.usageLimitAgent ? { usageLimitAgent: input.usageLimitAgent } : {}),
     ...(input.usageLimitUntil ? { usageLimitUntil: input.usageLimitUntil } : {}),
     ...(input.usageLimitSwitch ? { freshRun: true, usageLimitSwitch: input.usageLimitSwitch } : {}),
+    ...(input.databaseUnavailableSince === undefined
+      ? {}
+      : { databaseUnavailableSince: input.databaseUnavailableSince }),
   };
   const lastError = input.lastError === undefined ? {} : { lastError: input.lastError };
   const fault = input.closeoutFault;

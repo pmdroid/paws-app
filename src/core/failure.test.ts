@@ -154,6 +154,23 @@ describe("a full disk", () => {
     },
   );
 
+  test.each([
+    [{ code: "ERR_POSTGRES_CONNECTION_REFUSED" }, true],
+    [{ code: "ERR_POSTGRES_CONNECTION_CLOSED" }, true],
+    [{ code: "ERR_POSTGRES_IDLE_TIMEOUT" }, true],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "57P01" }, true],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "57P02" }, true],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "57P03" }, true],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "08006" }, true],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "23503" }, false],
+    [{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "23505" }, false],
+    [{ code: "23505" }, false],
+  ])("a Postgres error %j is transient: %s", (fields, expected) => {
+    const error = Object.assign(new Error("database error"), { name: "PostgresError" }, fields);
+    expect(isTransient(error)).toBe(expected);
+    expect(isTransient(new Error("Failed query: select 1", { cause: error }))).toBe(expected);
+  });
+
   test("a filesystem ENOSPC code is transient", () => {
     expect(isTransient(Object.assign(new Error("write failed"), { code: "ENOSPC" }))).toBe(true);
   });

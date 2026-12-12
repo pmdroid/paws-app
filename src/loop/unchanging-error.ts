@@ -61,3 +61,7 @@ function accessDenied(error: object): string | null {
 export function signedOutQuestion(identifier: string, agent: string, message: string): string {
   return `${identifier} can't continue: ${agent} reported its sign-in is missing or expired. ${message.trim()} Waiting won't change this. Choose Retry once it's signed in, or stop.`;
 }
+
+export function databaseUnavailableQuestion(identifier: string, message: string): string {
+  return `${identifier} can't continue: Paws couldn't reach its database for more than 30 minutes (${message.trim()}). Check that Postgres is running, then choose Retry, or stop.`;
+}
