@@ -1,5 +1,5 @@
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import {
@@ -26,11 +26,12 @@ import {
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, PAGES } from "./navigation";
 import {
-  WORKSPACE_PAGES,
+  onWorkspacePagesChange,
   ownSettingsPages,
   settingsAreEditable,
   SETTINGS_PAGES,
   shownSettingsPage,
+  workspacePages,
 } from "./settings-pages";
 import { AppearanceControl, initializeAppearance } from "./appearance";
 import { CommandPalette, shortcutLabel } from "./command-palette";
@@ -149,6 +150,7 @@ export function Navigation({
   onNavigate?: () => void;
   flyout?: boolean;
 }) {
+  const pages = useSyncExternalStore(onWorkspacePagesChange, workspacePages, workspacePages);
   return (
     <nav aria-label="Main navigation" className="ds-nav">
       {NAVIGATION.map((group) => (
@@ -188,12 +190,12 @@ export function Navigation({
                 active={route.view === "workspace"}
                 flyout={flyout}
                 label="Workspace pages"
-                pages={WORKSPACE_PAGES}
+                pages={pages}
                 onNavigate={onNavigate}
                 submenu={
                   <SettingsSubmenu
                     label="Workspace pages"
-                    pages={WORKSPACE_PAGES}
+                    pages={pages}
                     route={route}
                     onNavigate={onNavigate}
                   />

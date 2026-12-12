@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router";
 import { parseRoute, type Route } from "./route";
-import { setSettingsAdmin, WORKSPACE_PAGES } from "./settings-pages";
+import { setSettingsAdmin, workspacePages } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 import { FLYOUT_OPEN_DELAY } from "./sidebar-flyout";
 
@@ -134,7 +134,7 @@ test("hovering opens the pages after a delay, clicking one opens it, and leaving
   expect(workspace.getAttribute("aria-expanded")).toBe("true");
   const entries = [...panel.querySelectorAll('[role="menuitem"]')];
   expect(entries.map((entry) => [entry.textContent, entry.getAttribute("href")])).toEqual(
-    WORKSPACE_PAGES.map((page) => [page.name, `/workspace/${page.id}`]),
+    workspacePages().map((page) => [page.name, `/workspace/${page.id}`]),
   );
   await pointer(workspace, "pointerout");
   await wait(100);
@@ -142,7 +142,7 @@ test("hovering opens the pages after a delay, clicking one opens it, and leaving
   await wait(300);
   expect(menu("Workspace pages")).not.toBeNull();
   await act(() => (entries[1] as unknown as HTMLElement).click());
-  expect(paths.at(-1)).toBe(`/workspace/${WORKSPACE_PAGES[1]!.id}`);
+  expect(paths.at(-1)).toBe(`/workspace/${workspacePages()[1]!.id}`);
   expect(menu("Workspace pages")).toBeNull();
   await pointer(item("Settings"), "pointerover");
   await wait(150);
@@ -214,7 +214,7 @@ test("the settings search filters the submenu, keeps ?q=, opens the page holding
   expect(links("Workspace pages")).toEqual([]);
   await type("");
   expect(paths.at(-1)).toBe("/workspace/runner-vms");
-  expect(links("Workspace pages")).toEqual(WORKSPACE_PAGES.map((page) => page.name));
+  expect(links("Workspace pages")).toEqual(workspacePages().map((page) => page.name));
   await type("setup token");
   expect(paths.at(-1)).toBe("/settings/agent-accounts?q=setup%20token");
   expect(search()!.value).toBe("setup token");

@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createExperimentalSettings } from "./experimental-settings";
 import { unmountReactRoots } from "./react-roots";
-import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import {
+  renderSettingsPage,
+  setMcpServersShown,
+  setSettingsAdmin,
+  workspacePages,
+} from "./settings-pages";
 
 let window: Window;
 const realFetch = globalThis.fetch;
@@ -16,6 +21,7 @@ const SWITCHES = [
   "pr-label-tool",
   "linked-pull-requests",
   "move-stored-sessions",
+  "mcp-servers",
   "runner-image",
   "standalone-vms",
 ];
@@ -53,6 +59,7 @@ afterEach(async () => {
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
   setSettingsAdmin(false);
+  setMcpServersShown(false);
   await window.happyDOM.close();
 });
 
@@ -112,6 +119,11 @@ test("an admin sees every switch with its stored value and each sends its own PU
     path: "/api/settings/experimental",
     body: { moveStoredSessions: true },
   });
+  expect(workspacePages().some((page) => page.id === "mcp-servers")).toBe(false);
+  expect((await flip(root, "mcp-servers", "MCP servers setting saved."))?.body).toEqual({
+    mcpServers: true,
+  });
+  expect(workspacePages().some((page) => page.id === "mcp-servers")).toBe(true);
   expect((await flip(root, "runner-image", "Runner image setting saved."))?.body).toEqual({
     perMember: 2,
     workspaceMax: 10,
@@ -141,7 +153,7 @@ test("standalone VMs is hidden while exe.dev is turned off", async () => {
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
   const root = await mounted();
   const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(4);
+  expect(shown.length).toBe(5);
   expect(shown.every((input) => input.disabled)).toBe(true);
   expect(root.querySelector("#experimental-admin")?.textContent).toBe(
     "Only a workspace admin can change this.",

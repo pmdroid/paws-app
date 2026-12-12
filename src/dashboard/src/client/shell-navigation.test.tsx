@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { USER_SETTINGS_PAGES, WORKSPACE_PAGES, setSettingsAdmin } from "./settings-pages";
+import { USER_SETTINGS_PAGES, workspacePages, setSettingsAdmin } from "./settings-pages";
 import type { Route } from "./route";
 import { Breadcrumb, Navigation } from "./shell";
 
@@ -37,8 +37,8 @@ test("admins see Workspace under Manage below Runners, and Settings for everyone
     current: null,
     group: "Manage",
   });
-  expect(links.slice(runners + 2, runners + 2 + WORKSPACE_PAGES.length)).toEqual(
-    WORKSPACE_PAGES.map((page) => ({
+  expect(links.slice(runners + 2, runners + 2 + workspacePages().length)).toEqual(
+    workspacePages().map((page) => ({
       text: page.name,
       href: `/workspace/${page.id}`,
       current: page.id === "merging" ? "page" : null,

@@ -156,6 +156,14 @@ export const WORKSPACE_PAGES = [
     sections: ["GitHub", "Configure the GitHub App", "Slack", "Linked members", "Prerequisites"],
   },
   {
+    id: "mcp-servers",
+    name: "MCP servers",
+    description:
+      "Connect MCP servers such as Datadog or Sentry. Agents get only the read-only tools you allow.",
+
+    sections: ["Header values", "Fetch tools", "Allowed tools", "Slack channel"],
+  },
+  {
     id: "performance",
     name: "Performance",
     description:
@@ -193,6 +201,7 @@ export const WORKSPACE_PAGES = [
       "Pull request label tool",
       "Continue linked pull requests",
       "Move waiting work to a free runner",
+      "MCP servers",
       "Runner image",
       "Standalone VMs",
     ],
@@ -206,6 +215,32 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
+let mcpServersOn = false;
+const HIDDEN_MCP = WORKSPACE_PAGES.filter((page) => page.id !== "mcp-servers");
+const pageListeners = new Set<() => void>();
+
+/** Workspace pages in the menu: MCP servers only while its experimental switch is on. */
+export function workspacePages(): readonly (typeof WORKSPACE_PAGES)[number][] {
+  return mcpServersOn ? WORKSPACE_PAGES : HIDDEN_MCP;
+}
+
+export function setMcpServersShown(on: boolean): void {
+  if (mcpServersOn === on) return;
+  mcpServersOn = on;
+  for (const listener of [...pageListeners]) listener();
+}
+
+/** Reads the MCP servers switch so the menu shows its page; admins only. */
+export async function loadMcpServersShown(): Promise<void> {
+  const response = await fetch("/api/settings/experimental", { cache: "no-store" });
+  if (response.ok)
+    setMcpServersShown(((await response.json()) as { mcpServers?: boolean }).mcpServers === true);
+}
+
+export function onWorkspacePagesChange(listener: () => void): () => void {
+  pageListeners.add(listener);
+  return () => pageListeners.delete(listener);
+}
 const settingsRoleListeners = new Set<() => void>();
 const MEMBER_PAGES: readonly string[] = [
   "agents",
@@ -268,7 +303,7 @@ export function settingsQuery(search: string): string {
 export function searchSettings(query: string): SettingsMatch[] {
   const needle = query.trim().toLowerCase();
   const pages = settingsAdmin
-    ? SETTINGS_PAGES
+    ? [...USER_SETTINGS_PAGES, ...workspacePages()]
     : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id));
   const has = (text: string) => text.toLowerCase().includes(needle);
   return pages.flatMap((page) => {
@@ -315,5 +350,5 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : ""}</div>`;
 }
