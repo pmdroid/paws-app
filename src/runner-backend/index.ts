@@ -1947,6 +1947,9 @@ export function createRemoteAgentRunner(options: {
                         ...(taskScope.purpose === "plan" && taskScope.publishArtifacts
                           ? { publishArtifacts: true as const }
                           : {}),
+                        ...(taskScope.offerTools && input.hostTools?.definitions.length
+                          ? { tools: [...input.hostTools.definitions] as HostToolDefinitions }
+                          : {}),
                         ...(taskScope.repository
                           ? {
                               repository: {

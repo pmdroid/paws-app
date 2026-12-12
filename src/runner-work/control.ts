@@ -156,6 +156,8 @@ type ResponseTask = {
   taskModeGeneration: number;
   purpose: string | null;
   publishArtifacts: boolean;
+  /** Only a project plan task may be offered Paws tools. */
+  offerTools: boolean;
   repository: { owner: string; repo: string; remoteUrl: string } | undefined;
 };
 
@@ -307,15 +309,16 @@ export function createRunnerWork(options: {
         !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
     )
       throw new RunnerWorkFencedError("Linear response task authority changed");
+    const projectPlan =
+      purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project";
     return {
       item,
       sessionId,
       sessionGeneration: session.generation,
       taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
       purpose,
-      publishArtifacts:
-        purpose === "artifact" ||
-        (purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project"),
+      publishArtifacts: purpose === "artifact" || projectPlan,
+      offerTools: projectPlan,
       repository: (yield* taskRequiresRepositorySteps(q, item.id))
         ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion, allowQueued)).repository
         : undefined,
@@ -329,6 +332,7 @@ export function createRunnerWork(options: {
       command.taskModeGeneration !== current.taskModeGeneration ||
       command.purpose !== current.purpose ||
       (command.publishArtifacts === true && !current.publishArtifacts) ||
+      (command.tools !== undefined && !current.offerTools) ||
       (command.repository === undefined) !== (current.repository === undefined) ||
       (command.repository &&
         (!current.repository ||
@@ -1257,7 +1261,8 @@ export function createRunnerWork(options: {
           (input.event.type === "candidate" ||
             (command.purpose !== "artifact" &&
               command.publishArtifacts !== true &&
-              input.event.type === "artifact"))
+              input.event.type === "artifact") ||
+            (input.event.type === "tool" && !command.tools?.length))
         )
           throw new Error("Response task event is not authorized");
         if (input.event.type === "test_permit" && command.type !== "run")
