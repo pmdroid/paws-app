@@ -49,7 +49,7 @@ export const profileSchema = z.strictObject({
 });
 export const BUNDLED_AGENT_EFFORTS = {
   claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh", "max", "ultra"],
+  codex: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
   grok: ["low", "medium", "high", "xhigh"],
 };
 

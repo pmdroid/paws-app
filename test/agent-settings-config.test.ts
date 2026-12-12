@@ -93,6 +93,19 @@ describe("agent settings config", () => {
     expect(() =>
       loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "grok", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
     ).toThrow("PAWS_DEFAULT_HELPER_EFFORT");
+    expect(
+      loadEnv({
+        PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+        PAWS_DEFAULT_REVIEWER_MODEL: "gpt-6.3-astra",
+        PAWS_DEFAULT_REVIEWER_EFFORT: "persistent",
+      }).defaults.profiles.reviewer,
+    ).toEqual({ agent: "codex", model: "gpt-6.3-astra", effort: "persistent" });
+    expect(() =>
+      loadEnv({
+        PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
+        PAWS_DEFAULT_IMPLEMENTER_EFFORT: "persistent",
+      }),
+    ).toThrow("PAWS_DEFAULT_IMPLEMENTER_EFFORT");
     const config = loadSettings(tempHome(), loadEnv({}).defaults);
     expect(resolveAgentProfiles(config).reviewer).toEqual({
       agent: "codex",
