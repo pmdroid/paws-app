@@ -285,7 +285,7 @@ test("a runner's catalog replaces only its own agent's bundled choices", async (
   const catalogs = await createRunnerModelCatalog({ store: db }).read(principal);
   expect(catalogs.map((catalog) => catalog.agent)).toEqual(["claude", "codex", "grok"]);
   expect(catalogs[0]!.models.map((model) => model.id)).toEqual(["opus", "opus[1m]"]);
-  expect(catalogs[1]!.models[0]!.id).toBe("gpt-6.1-sol");
+  expect(catalogs[1]!.models[0]!.id).toBe("gpt-6.3-astra");
 });
 
 test("models.dev ids join the bundled lists and a failed refresh keeps the last good list", async () => {
