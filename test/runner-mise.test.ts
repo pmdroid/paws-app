@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -24,12 +24,17 @@ import {
 } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { waitFor } from "./wait-for";
 
 /**
  * A fake mise. It logs each call with its environment, installs into
  * `$MISE_DATA_DIR/installs/<tool>/<version>` once with a `bin/<tool>` that prints where it
- * lives, and reuses an existing install. `where` prints that install dir.
- * `fail` names a tool whose install fails, `sleep` delays each install.
+ * lives, and reuses an existing install. `where` prints that install dir, and `bin-paths`
+ * prints its `bin`, or the lines of `bin-paths-<tool>` with `@TARGET@` replaced. An install
+ * creates those listed folders, except one named `nowhere`.
+ * Every invocation goes to `calls.log`. `fail` names a tool whose install fails, `sleep` delays
+ * each install, `hang` names one invocation (`bin-paths node@22`) that never returns,
+ * `no-bin-paths` makes it a mise without `bin-paths`, and `bin-paths-fail` makes `bin-paths` fail.
  */
 const FAKE_MISE = `#!/bin/sh
 here=$(dirname "$0")
@@ -40,6 +45,8 @@ spec="$2"
 tool="\${spec%@*}"
 version="\${spec#*@}"
 target="$MISE_DATA_DIR/installs/$(echo "$tool" | tr ':/' '--')/$version"
+echo "$1 $spec" >> "$here/calls.log"
+[ "$(cat "$here/hang" 2>/dev/null)" = "$1 $spec" ] && exec sleep 30
 if [ "$1" = where ]; then
   echo "where $spec" >> "$log"
   [ -d "$target" ] || { echo "mise ERROR $spec is not installed" >&2; exit 1; }
@@ -47,9 +54,11 @@ if [ "$1" = where ]; then
   exit 0
 fi
 if [ "$1" = bin-paths ]; then
+  [ -f "$here/no-bin-paths" ] && { echo "error: unrecognized subcommand 'bin-paths'" >&2; exit 2; }
+  [ -f "$here/bin-paths-fail" ] && { echo "mise ERROR backend exploded" >&2; exit 1; }
+  [ -d "$target" ] || { echo "mise ERROR $spec is not installed" >&2; exit 1; }
   listed="$here/bin-paths-$(echo "$tool" | tr ':/' '--')"
-  [ -f "$listed" ] || { echo "mise ERROR unknown command bin-paths" >&2; exit 2; }
-  sed "s#@TARGET@#$target#g" "$listed"
+  if [ -f "$listed" ]; then sed "s#@TARGET@#$target#g" "$listed"; else echo "$target/bin"; fi
   exit 0
 fi
 [ "$1" = install ] || { echo "unexpected $*" >&2; exit 2; }
@@ -60,6 +69,8 @@ if [ -d "$target" ]; then echo "reuse $spec" >> "$log"; exit 0; fi
 echo "start $spec $(date +%s%N)" >> "$log"
 [ -n "$pause" ] && sleep "$pause"
 mkdir -p "$target/bin"
+listed="$here/bin-paths-$(echo "$tool" | tr ':/' '--')"
+[ -f "$listed" ] && sed "s#@TARGET@#$target#g" "$listed" | grep '^/' | grep -v nowhere | tr ':' '\\n' | while read -r dir; do mkdir -p "$dir"; done
 printf '#!/bin/sh\\necho %s\\n' "$target/bin/$tool" > "$target/bin/$tool"
 chmod 755 "$target/bin/$tool"
 echo "end $spec $(date +%s%N)" >> "$log"
@@ -83,6 +94,14 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+/** Every mise invocation so far, as `<subcommand> <tool@version>`. */
+const calls = () =>
+  existsSync(join(dirname(mise), "calls.log"))
+    ? readFileSync(join(dirname(mise), "calls.log"), "utf8")
+        .trim()
+        .split("\n")
+    : [];
 
 const log = () =>
   existsSync(join(dirname(mise), "mise.log"))
@@ -115,7 +134,11 @@ function command(
   };
 }
 
-async function runTask(name: string, runtimes: Array<{ tool: string; version: string }>) {
+async function runTask(
+  name: string,
+  runtimes: Array<{ tool: string; version: string }>,
+  miseTimeoutMs?: number,
+) {
   const task = join(root, name);
   const workRoot = join(task, "work");
   const worktree = join(workRoot, executionId);
@@ -148,7 +171,7 @@ async function runTask(name: string, runtimes: Array<{ tool: string; version: st
     workRoot,
     home,
     resultsGid: process.getgid!(),
-    mise: { path: mise },
+    mise: { path: mise, ...(miseTimeoutMs === undefined ? {} : { timeoutMs: miseTimeoutMs }) },
     launch: {
       command: process.execPath,
       args: [
@@ -189,10 +212,10 @@ test("the runner installs a task's runtimes before the agent starts, then reuses
     { tool: "python", version: "3.12", status: "installed" },
   ]);
 
-  const calls = log().filter((line) => line.startsWith("call "));
-  expect(calls).toHaveLength(2);
+  const installs = log().filter((line) => line.startsWith("call "));
+  expect(installs).toHaveLength(2);
   const { dataDir, cacheDir } = runnerMiseDirectories(home);
-  for (const call of calls) {
+  for (const call of installs) {
     expect(call).toContain(`data=${dataDir} `);
     expect(call).toContain(`cache=${cacheDir} `);
     expect(call).toContain("trusted=[]");
@@ -200,16 +223,16 @@ test("the runner installs a task's runtimes before the agent starts, then reuses
     expect(call).not.toContain(`config=${home}`);
   }
 
+  const cold = calls();
   const second = await runTask("second", runtimes);
   expect(second.result.run.stopReason).toBe("end_turn");
   expect(readFileSync(join(second.worktree, "seen.txt"), "utf8")).toBe("yes");
+  expect(second.report).toEqual(first.report);
+  // `22` and `3.12` are prefixes that may now resolve to a newer release, so mise checks again.
+  expect(calls()).toEqual([...cold, ...cold]);
   expect(log().filter((line) => line.startsWith("start "))).toEqual([
     expect.stringMatching(/^start node@22 /),
     expect.stringMatching(/^start python@3\.12 /),
-  ]);
-  expect(log().filter((line) => line.startsWith("reuse "))).toEqual([
-    "reuse node@22",
-    "reuse python@3.12",
   ]);
 }, 30_000);
 
@@ -262,20 +285,18 @@ test("concurrent tasks on one runner wait on the data dir lock", async () => {
   const results = await Promise.all(
     [0, 1].map((index) =>
       installRuntimes({
-        runtimes: [{ tool: "node", version: "22" }],
+        runtimes: [{ tool: "node", version: "22.11.0" }],
         home,
         mise,
         notice: (text) => notices[index]!.push(text),
       }),
     ),
   );
-  expect(results.every((result) => result.ok)).toBe(true);
+  const bin = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22.11.0", "bin");
+  for (const result of results) expect(result).toMatchObject({ ok: true, binPaths: [bin] });
   expect(log().filter((line) => line.startsWith("start "))).toHaveLength(1);
-  expect(log().filter((line) => line.startsWith("reuse "))).toEqual(["reuse node@22"]);
-  const lines = log();
-  const end = lines.findIndex((line) => line.startsWith("end "));
-  const reuse = lines.indexOf("reuse node@22");
-  expect(reuse).toBeGreaterThan(end);
+  // The second task waited for the lock, then took the first task's verified folders.
+  expect(calls()).toEqual(["install node@22.11.0", "bin-paths node@22.11.0"]);
   expect(notices.flat()).toEqual([
     "Waiting for another task on this runner to finish installing runtimes.",
   ]);
@@ -458,7 +479,7 @@ test("the agent and a Closeout check find the task's node before the system one"
   expect(run.agent.path).toBe(`${bin}:${run.agentPath}:${AGENT_BIN_DIR}`);
   expect(run.closeout.node).toBe(join(bin, "node"));
   expect(run.closeout.path).toBe(`${bin}:${withAgentBin(withoutRunnerBin(run.agentPath))}`);
-  expect(log()).toContain("where node@22");
+  expect(calls()).toEqual(["install node@22", "bin-paths node@22"]);
 }, 30_000);
 
 test("with no runtimes, the agent's and a Closeout check's PATH gain only the agent tools folder", async () => {
@@ -559,27 +580,38 @@ test("installRuntimes returns each runtime's pinned bin dir in order", async () 
   expect(prependRuntimePath(["/a/bin", "/b/bin"], "/usr/bin")).toBe("/a/bin:/b/bin:/usr/bin");
 });
 
-test("a later install finds the runtimes installed before it on PATH", async () => {
+test("a later install finds the runtimes installed before it on PATH, cached or not", async () => {
+  expect(
+    (await installRuntimes({ runtimes: [{ tool: "node", version: "22.11.0" }], home, mise })).ok,
+  ).toBe(true);
   const result = await installRuntimes({
     runtimes: [
-      { tool: "node", version: "22" },
+      { tool: "node", version: "22.11.0" },
       { tool: "npm:prettier", version: "3" },
     ],
     home,
     mise,
   });
   expect(result.ok).toBe(true);
-  const node = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22", "bin");
+  const node = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22.11.0", "bin");
   const paths = readFileSync(join(dirname(mise), "path.log"), "utf8")
     .trim()
     .split("\n");
+  // node@22.11.0 comes from the first run's cache, and npm:prettier still finds it.
   expect(paths).toEqual([
-    "node@22 /opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin",
+    "node@22.11.0 /opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin",
     `npm:prettier@3 ${node}:/opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin`,
+  ]);
+  expect(calls()).toEqual([
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
+    "install npm:prettier@3",
+    "bin-paths npm:prettier@3",
   ]);
 });
 
-test("a runtime mise cannot locate fails the install with its name", async () => {
+test("a runtime an older mise cannot locate fails the install with its name and stage", async () => {
+  writeFileSync(join(dirname(mise), "no-bin-paths"), "");
   writeFileSync(
     mise,
     FAKE_MISE.replace(
@@ -591,6 +623,7 @@ test("a runtime mise cannot locate fails the install with its name", async () =>
   expect(result).toMatchObject({
     ok: false,
     runtime: { tool: "node", version: "22" },
+    stage: "where",
     message: "Paws could not find the installed runtime node@22: mise exited with code 3: lost",
   });
 });
@@ -648,7 +681,8 @@ test("a tool with two bin folders keeps both in mise's order", async () => {
   });
 });
 
-test("when mise bin-paths fails the install falls back to the bin folder under mise where", async () => {
+test("a mise without bin-paths falls back to the bin folder under mise where", async () => {
+  writeFileSync(join(dirname(mise), "no-bin-paths"), "");
   const result = await installRuntimes({
     runtimes: [{ tool: "acme-tool", version: "1.0.0" }],
     home,
@@ -656,7 +690,185 @@ test("when mise bin-paths fails the install falls back to the bin folder under m
   });
   const install = join(runnerMiseDirectories(home).dataDir, "installs", "acme-tool", "1.0.0");
   expect(result).toMatchObject({ ok: true, binPaths: [join(install, "bin")] });
+  expect(calls()).toEqual([
+    "install acme-tool@1.0.0",
+    "bin-paths acme-tool@1.0.0",
+    "where acme-tool@1.0.0",
+  ]);
 });
+
+test("a mise without bin-paths fails when the bin folder under mise where is missing", async () => {
+  writeFileSync(join(dirname(mise), "no-bin-paths"), "");
+  // A github: tool unpacks its binary at the top of the install, with no bin folder.
+  const install = join(runnerMiseDirectories(home).dataDir, "installs", "github-acme-tool", "1.0");
+  mkdirSync(install, { recursive: true });
+  const result = await installRuntimes({
+    runtimes: [{ tool: "github:acme/tool", version: "1.0" }],
+    home,
+    mise,
+  });
+  expect(result).toEqual({
+    ok: false,
+    durationMs: expect.any(Number),
+    runtime: { tool: "github:acme/tool", version: "1.0" },
+    stage: "where",
+    message: `Paws could not find the installed runtime github:acme/tool@1.0: ${join(install, "bin")} is not a folder.`,
+  });
+});
+
+test("a failing mise bin-paths fails the install instead of guessing a folder", async () => {
+  writeFileSync(join(dirname(mise), "bin-paths-fail"), "");
+  const result = await installRuntimes({ runtimes: [{ tool: "node", version: "22" }], home, mise });
+  expect(result).toMatchObject({
+    ok: false,
+    runtime: { tool: "node", version: "22" },
+    stage: "bin-paths",
+    message:
+      "Paws could not find the installed runtime node@22: mise exited with code 1: mise ERROR backend exploded",
+  });
+  expect(calls()).toEqual(["install node@22", "bin-paths node@22"]);
+});
+
+test("a mise bin-paths past the cap fails with the runtime and stage, not a fallback", async () => {
+  // The repository's own three pins; only the last lookup hangs.
+  writeFileSync(join(dirname(mise), "hang"), "bin-paths github:pmdroid/rulecheck@rust-v0.2.2");
+  const result = await installRuntimes({
+    runtimes: [
+      { tool: "bun", version: "1.4.4" },
+      { tool: "node", version: "26.9.0" },
+      { tool: "github:pmdroid/rulecheck", version: "rust-v0.2.2" },
+    ],
+    home,
+    mise,
+    timeoutMs: 1_500,
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    runtime: { tool: "github:pmdroid/rulecheck", version: "rust-v0.2.2" },
+    stage: "bin-paths",
+    message:
+      "Paws stopped installing the runtime github:pmdroid/rulecheck@rust-v0.2.2: mise bin-paths was still running when the install passed 1500 ms.",
+  });
+  expect(calls()).not.toContain("where github:pmdroid/rulecheck@rust-v0.2.2");
+});
+
+test("a mise bin-paths folder that does not exist fails the install", async () => {
+  binPathsFor("acme-tool", "@TARGET@/nowhere\n");
+  const result = await installRuntimes({
+    runtimes: [{ tool: "acme-tool", version: "1.0.0" }],
+    home,
+    mise,
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    runtime: { tool: "acme-tool", version: "1.0.0" },
+    stage: "bin-paths",
+    message:
+      "Paws could not find the installed runtime acme-tool@1.0.0: mise bin-paths printed no folder that exists.",
+  });
+});
+
+test("warm runs of the same three pins run no mise, and a changed pin goes through mise", async () => {
+  const pins = [
+    { tool: "bun", version: "1.4.4" },
+    { tool: "node", version: "26.9.0" },
+    { tool: "github:pmdroid/rulecheck", version: "rust-v0.2.2" },
+  ];
+  binPathsFor("github-pmdroid-rulecheck", "@TARGET@\n");
+  const first = await installRuntimes({ runtimes: pins, home, mise });
+  expect(first.ok).toBe(true);
+  // Before this change each pin took install, where and bin-paths: nine on every run.
+  expect(calls()).toHaveLength(6);
+  expect(calls().filter((call) => call.startsWith("where "))).toEqual([]);
+  const warm = await installRuntimes({ runtimes: pins, home, mise });
+  expect(warm).toEqual({ ...first, durationMs: expect.any(Number) });
+  expect(calls()).toHaveLength(6);
+
+  const changed = pins.map((pin) => (pin.tool === "node" ? { ...pin, version: "26.10.0" } : pin));
+  const bumped = await installRuntimes({ runtimes: changed, home, mise });
+  const installs = join(runnerMiseDirectories(home).dataDir, "installs");
+  expect(bumped).toMatchObject({
+    ok: true,
+    binPaths: [
+      join(installs, "bun", "1.4.4", "bin"),
+      join(installs, "node", "26.10.0", "bin"),
+      join(installs, "github-pmdroid-rulecheck", "rust-v0.2.2"),
+    ],
+  });
+  expect(calls().slice(6)).toEqual(["install node@26.10.0", "bin-paths node@26.10.0"]);
+});
+
+test("a cached pin whose folder was removed goes through mise again", async () => {
+  const node = [{ tool: "node", version: "22.11.0" }];
+  expect((await installRuntimes({ runtimes: node, home, mise })).ok).toBe(true);
+  rmSync(join(runnerMiseDirectories(home).dataDir, "installs", "node"), {
+    recursive: true,
+    force: true,
+  });
+  const again = await installRuntimes({ runtimes: node, home, mise });
+  expect(again.ok).toBe(true);
+  expect(calls()).toEqual([
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
+    "install node@22.11.0",
+    "bin-paths node@22.11.0",
+  ]);
+});
+
+test("a prefix or alias pin goes through mise on every run", async () => {
+  const pins = [
+    { tool: "node", version: "22" },
+    { tool: "uv", version: "latest" },
+  ];
+  expect((await installRuntimes({ runtimes: pins, home, mise })).ok).toBe(true);
+  expect((await installRuntimes({ runtimes: pins, home, mise })).ok).toBe(true);
+  const once = ["install node@22", "bin-paths node@22", "install uv@latest", "bin-paths uv@latest"];
+  expect(calls()).toEqual([...once, ...once]);
+});
+
+test("a cancelled install stops mise, records nothing and frees the lock", async () => {
+  writeFileSync(join(dirname(mise), "hang"), "install node@22");
+  const controller = new AbortController();
+  const running = installRuntimes({
+    runtimes: [{ tool: "node", version: "22" }],
+    home,
+    mise,
+    signal: controller.signal,
+  });
+  await waitFor(() => calls().includes("install node@22"), { what: "the hanging install" });
+  controller.abort(new Error("cancelled"));
+  await expect(running).rejects.toThrow("cancelled");
+  rmSync(join(dirname(mise), "hang"));
+  const after = await installRuntimes({ runtimes: [{ tool: "node", version: "22" }], home, mise });
+  expect(after.ok).toBe(true);
+  expect(calls()).toEqual(["install node@22", "install node@22", "bin-paths node@22"]);
+});
+
+test("the worker names the runtime and stage of a failed lookup", async () => {
+  writeFileSync(join(dirname(mise), "bin-paths-fail"), "");
+  const warnings: string[] = [];
+  const warn = spyOn(console, "warn").mockImplementation((line: unknown) => {
+    warnings.push(String(line));
+  });
+  let failed: Awaited<ReturnType<typeof runTask>>;
+  try {
+    failed = await runTask("lookup", [{ tool: "node", version: "22" }]);
+  } finally {
+    warn.mockRestore();
+  }
+  expect(failed.agentStarted).toBe(false);
+  expect(failed.result.run.errorMessage).toBe(
+    "Paws could not find the installed runtime node@22: mise exited with code 1: mise ERROR backend exploded",
+  );
+  expect(failed.report).toEqual([
+    { tool: "node", version: "22", status: "failed", error: failed.result.run.errorMessage },
+  ]);
+  const logged = warnings
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .find((line) => line.event === "runtime_install");
+  expect(logged).toMatchObject({ ok: false, runtime: "node@22", stage: "bin-paths" });
+}, 30_000);
 
 test("a relative bin path or one with a path delimiter fails the install", async () => {
   binPathsFor("acme-tool", "relative/bin\n");

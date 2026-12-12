@@ -3264,6 +3264,7 @@ async function installCommandRuntimes(
         ? {}
         : {
             runtime: `${result.runtime.tool}@${result.runtime.version}`,
+            stage: result.stage,
             message: result.message,
           }),
     }),
