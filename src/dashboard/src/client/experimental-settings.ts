@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { settingsAreEditable } from "./settings-pages";
+import { setMcpServersShown, settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Flags = {
@@ -9,6 +9,7 @@ type Flags = {
   prLabelTool: boolean;
   linkedPullRequests: boolean;
   moveStoredSessions: boolean;
+  mcpServers?: boolean;
 };
 type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Note = { text: string; failed: boolean };
@@ -110,6 +111,17 @@ export function createExperimentalSettings() {
             on: flags.moveStoredSessions,
             save: flag("moveStoredSessions", "Move waiting work to a free runner"),
           },
+          {
+            id: "mcp-servers",
+            label: "MCP servers",
+            hint: "Admins connect MCP servers such as Datadog or Sentry in Settings › Workspace › MCP servers, and agents get the read-only tools they allow.",
+            on: flags.mcpServers === true,
+            save: async (on: boolean) => {
+              const done = await flag("mcpServers", "MCP servers")(on);
+              setMcpServersShown(flags!.mcpServers === true);
+              return done;
+            },
+          },
         ]
       : []),
     ...(issueVm
@@ -157,7 +169,10 @@ export function createExperimentalSettings() {
     const admin = settingsAreEditable();
     await Promise.all([
       request<Flags>(engine!, "/api/settings/experimental")
-        .then((data) => (flags = data))
+        .then((data) => {
+          flags = data;
+          if (admin) setMcpServersShown(data.mcpServers === true);
+        })
         .catch((error: unknown) => fail(error, "flags")),
       request<{ offProviders?: string[] }>(engine!, "/api/settings/vm-sizes")
         .then((data) => (exeDevOn = !data.offProviders?.includes("exe-dev")))

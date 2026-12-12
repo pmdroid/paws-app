@@ -50,6 +50,7 @@ import {
 import { livePoll, PAGE_POLL_MS } from "./poll";
 import { createPageLoader, errorText } from "./page-loader";
 import {
+  loadMcpServersShown,
   settingsAreEditable,
   settingsQuery,
   settingsRedirect,
@@ -214,6 +215,8 @@ async function boot(): Promise<void> {
   shell.setAuthenticated(workspaceReady);
   shownReader = workspaceReader();
   if (!workspaceReady) return;
+  if (settingsAreEditable())
+    void loadMcpServersShown().catch((cause) => journalCaught(cause, "main.boot.mcp", null));
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");

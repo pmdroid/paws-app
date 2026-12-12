@@ -7,6 +7,7 @@ import { createCloseoutSettings } from "./closeout-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
+import { createMcpServerSettings } from "./mcp-server-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
 import { createPerformance } from "./performance";
@@ -41,6 +42,7 @@ const RESPONSES: Record<string, unknown> = {
     user: { name: "Ada", email: "ada@example.test" },
     workspaces: [{ id: "w", name: "Acme" }],
   },
+  "/api/settings/mcp-servers": { servers: [] },
   "/api/settings/brief": { template: "", defaultTemplate: "", placeholders: [], projects: [] },
   "/api/settings/skills": { agents: [], limitBytes: 1024, skills: [] },
   "/api/settings/hooks": { events: [], agents: [], skills: [], limit: 20, hooks: [] },
@@ -101,6 +103,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "queue-settings": () => createQueueSettings(),
   "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
+  "mcp-server-settings": () => createMcpServerSettings(),
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,
