@@ -660,6 +660,7 @@ import {
   asksForFreshStart,
   blockingIssuesSteps,
   intakeDelegatedIssue,
+  openSubIssue,
   type EarlierAttempt,
   type EarlierBranch,
   type IntakeResult,
@@ -2445,9 +2446,7 @@ export class Orchestrator {
         ? await authorizeSnapshot(await tracker.loadEpic(issueId))
         : null;
     if (snapshot) intakeTracker = { ...progressTracker, listDeps, loadEpic: async () => snapshot };
-    const openSubIssues = snapshot?.subIssues.some(
-      (issue) => !["completed", "canceled"].includes(issue.stateType ?? ""),
-    );
+    const openSubIssues = snapshot?.subIssues.some(openSubIssue);
     const classification =
       sessionId && taskKey && snapshot && (savedRequest || openSubIssues)
         ? await this.taskPlanner
@@ -5209,9 +5208,7 @@ export class Orchestrator {
     if (
       taskKey &&
       classification?.mode === "code" &&
-      deferredSnapshot?.subIssues.some(
-        (child) => !["completed", "canceled"].includes(child.stateType ?? ""),
-      )
+      deferredSnapshot?.subIssues.some(openSubIssue)
     ) {
       await this.store.transaction((q) =>
         resolveTaskClassificationSteps(q, { taskKey, itemId: item.id, context: "" }),

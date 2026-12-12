@@ -15,6 +15,7 @@ import {
 } from "./dependencies";
 import { ulid } from "../core";
 import { snapshotProject } from "./project";
+import { delegatedSubIssues } from "./scope";
 import {
   clearDelegationDependencyScopesSteps,
   countDelegationReconciliationChangeSteps,
@@ -40,6 +41,10 @@ import {
   saveItemSpecificationSteps,
   saveWorkItemLinearProjectSteps,
   updateReconciledWorkItemSteps,
+  getTaskModeSteps,
+  readDelegationScopeSteps,
+  type DelegationScope,
+  type ReconciliationItem,
   type Q,
   type Steps,
   type Db,
@@ -86,6 +91,26 @@ function* authoritySteps(q: Q, target: Target) {
   if (new Set(active.map((item) => item.issueId)).size !== active.length)
     throw new Error("Item reconciliation item identities are ambiguous");
   return { identity, items, delegationId, token: JSON.stringify([identity, items]) };
+}
+
+function parsedBrief(text: string | null): Partial<WorkBrief> | null {
+  const value: unknown = JSON.parse(text ?? "null");
+  return value && typeof value === "object" ? (value as Partial<WorkBrief>) : null;
+}
+
+function* delegationScopeSteps(
+  q: Q,
+  initial: { delegationId: string; identity: { issueId: string }; items: ReconciliationItem[] },
+): Steps<DelegationScope | null> {
+  const stored = yield* readDelegationScopeSteps(q, initial.delegationId);
+  if (stored) return stored;
+  const root = initial.items.findLast(
+    (item) => item.present !== 0 && item.issueId === initial.identity.issueId,
+  );
+  if (!root || initial.items.some((item) => item.issueId !== initial.identity.issueId)) return null;
+  if (parsedBrief(root.brief)?.issueVmIntake) return "issue";
+  const mode = yield* getTaskModeSteps(q, root.id);
+  return mode && mode !== "code" ? "issue" : null;
 }
 
 function brief(issue: LinearSubIssue | EpicSnapshot): IssueBrief {
@@ -181,6 +206,7 @@ export function createItemReconciler(input: {
     target.signal?.throwIfAborted();
     const { tracker, lifecycle } = target.known ? knownReads(target.known) : input;
     const initial = await store.run((q) => authoritySteps(q, target));
+    const scope = await store.run((q) => delegationScopeSteps(q, initial));
     const captured = await store.run((q) =>
       listItemReconciliationRequestsSteps(q, initial.delegationId),
     );
@@ -196,7 +222,12 @@ export function createItemReconciler(input: {
     if (snapshot.linearIssueId !== initial.identity.issueId)
       throw new Error("Linear returned another issue");
     const single = initial.items.every((item) => item.issueId === initial.identity.issueId);
-    const issues = snapshot.subIssues.length ? snapshot.subIssues : single ? [snapshot] : [];
+    const kept = new Set(
+      initial.items.filter((item) => item.present !== 0).map((item) => item.issueId),
+    );
+    const children = delegatedSubIssues(snapshot, scope, kept);
+    const issues = children.length ? children : single ? [snapshot] : [];
+    const issueVmIntake = initial.items.some((item) => parsedBrief(item.brief)?.issueVmIntake);
     if (new Set(issues.map((issue) => issue.linearIssueId)).size !== issues.length)
       throw new Error("Linear returned repeated sub-issues");
     const statuses = new Map<string, string>();
@@ -247,6 +278,7 @@ export function createItemReconciler(input: {
         const workBrief: WorkBrief = {
           issue: brief(issue),
           epic: issue.linearIssueId === snapshot.linearIssueId ? null : brief(snapshot),
+          ...(issueVmIntake ? { issueVmIntake: true as const } : {}),
         };
         const hash = specHash(workBrief);
         const existing = byIssue.get(issue.linearIssueId);
