@@ -1,9 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { McpServer as FakeMcp } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import type { FakeResult } from "../src/acp/testing/script";
 import { systemClock } from "../src/core";
-import { useSettingsStore, writePlanningSettings } from "../src/config";
+import { useSettingsStore, writeExperimentalSettings, writePlanningSettings } from "../src/config";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -14,6 +18,7 @@ import {
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { writeMcpServers } from "../src/mcp-servers";
 import { findOpenQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { policyFixtureRepo, tempHome } from "./helpers";
@@ -47,7 +52,19 @@ const block = (entries: unknown[]) =>
     mocks: [MOCK],
   })}\n\`\`\``;
 
-async function setup(plans: string[]) {
+async function fakeMcp(url: string | URL, init?: RequestInit) {
+  const server = new FakeMcp({ name: "fake", version: "1" });
+  server.registerTool(
+    "search",
+    { inputSchema: { query: z.string() }, annotations: { readOnlyHint: true } },
+    async ({ query }) => ({ content: [{ type: "text" as const, text: `found ${query}` }] }),
+  );
+  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+  await server.connect(transport);
+  return transport.handleRequest(new Request(String(url), init));
+}
+
+async function setup(plans: string[], mcp?: { switchOn: boolean; mode: string }) {
   const home = tempHome();
   const root = join(home, "paws");
   mkdirSync(root);
@@ -55,6 +72,22 @@ async function setup(plans: string[]) {
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
   await writePlanningSettings(home, { enabled: true });
+  if (mcp?.switchOn) await writeExperimentalSettings(root, { mcpServers: true });
+  const search = { name: "search", description: "Search", inputSchema: { type: "object" } };
+  if (mcp)
+    await writeMcpServers(db, () => [
+      {
+        id: "sentry",
+        name: "Sentry",
+        url: "https://mcp.sentry.example/mcp",
+        headerNames: [],
+        allowedTools: ["search"],
+        readOnlyTools: [],
+        slackChannel: false,
+        enabled: true,
+        catalog: { tools: [{ ...search, readOnlyHint: true }], fetchedAt: 1 },
+      },
+    ]);
   const tracker = createFakeTracker([
     {
       linearIssueId: "parent",
@@ -71,11 +104,13 @@ async function setup(plans: string[]) {
     prompts.push(input.prompt);
     const text =
       input.purpose === "classify"
-        ? JSON.stringify({ mode: "planning" })
+        ? JSON.stringify({ mode: mcp?.mode ?? "planning" })
         : (plans[purposes.filter((purpose) => purpose === "plan").length - 1] ?? plans.at(-1)!);
     const script = join(home, `${purposes.length}.script.json`);
     const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
-    writeFileSync(script, JSON.stringify({ steps: [{ type: "update", update }, { type: "end" }] }));
+    const call = { type: "host_tool", name: "sentry__search", arguments: { query: "boom" } };
+    const steps = [...(mcp && input.purpose === "plan" ? [call] : []), { type: "update", update }];
+    writeFileSync(script, JSON.stringify({ steps: [...steps, { type: "end" }] }));
     return {
       command: process.execPath,
       args: [
@@ -101,6 +136,7 @@ async function setup(plans: string[]) {
     repositories: [{ owner: "acme", repo: "app", remoteUrl: source }],
     repositoryAccess: async () => true,
     launch,
+    ...(mcp ? { mcpConnection: { fetch: fakeMcp, timeoutMs: 5_000 } } : {}),
   });
   cleanups.push(
     close,
@@ -145,7 +181,9 @@ async function setup(plans: string[]) {
   };
   const responses = () =>
     tracker.progress.filter((update) => update.kind === "response").map((update) => update.body);
-  return { db, tracker, purposes, prompts, jobs, outbox, itemId, reply, responses };
+  const trace = (turn: number): FakeResult =>
+    JSON.parse(readFileSync(join(home, `${turn}.trace.json`), "utf8"));
+  return { db, tracker, purposes, prompts, jobs, outbox, itemId, reply, responses, trace };
 }
 
 async function drain(outbox: OutboxDispatcher) {
@@ -299,3 +337,22 @@ test("Discard files no project and completes the item", async () => {
   expect(tracker.completedPlaceholders).toEqual([]);
   expect(responses()).toEqual(["Discarded the proposal. Nothing was filed."]);
 }, 30_000);
+
+test("a project plan turn is offered the allowlisted MCP tools, and a call answers", async () => {
+  const { purposes, trace } = await setup([block(issues)], { switchOn: true, mode: "planning" });
+  const plan = trace(purposes.indexOf("plan") + 1);
+  expect(plan.tools).toContain("sentry__search");
+  expect(plan.hostTools).toEqual([{ name: "sentry__search", ok: true, text: "found boom" }]);
+}, 30_000);
+
+for (const [mode, switchOn] of [
+  ["plan", true],
+  ["planning", false],
+] as const)
+  test(`a ${mode} turn with the switch ${switchOn ? "on" : "off"} has no MCP tools`, async () => {
+    const { purposes, trace } = await setup([block(issues)], { switchOn, mode });
+    const plan = trace(purposes.indexOf("plan") + 1);
+    expect(plan.tools?.length).toBeGreaterThan(0);
+    expect(plan.tools).not.toContain("sentry__search");
+    expect(plan.hostTools?.[0]?.ok).toBe(false);
+  }, 30_000);
