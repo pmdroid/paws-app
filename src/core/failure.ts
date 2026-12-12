@@ -1,4 +1,5 @@
 import { retryBackoffMs } from "./backoff";
+import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
 
 const TRANSIENT_ERROR_NAMES = new Set([
@@ -343,6 +344,7 @@ export function isTransient(error: unknown, depth = 0): boolean {
     return true;
   if (typeof stderr === "string" && isTransientGitError(stderr)) return true;
   if (depth === 0 && isHostDiskFull(error)) return true;
+  if (depth === 0 && isTransientDatabaseError(error)) return true;
   if (
     (name === "GitHubHttpError" || name === "GitHubTokenError" || name === "LinearHttpError") &&
     ((status === 403 &&

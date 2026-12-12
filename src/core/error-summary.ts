@@ -19,7 +19,12 @@ export function errorSummary(error: unknown): string {
 }
 
 const SQLSTATE = /^(?:[0-5][0-9A-Z]|F0|HV|P0|XX)[0-9A-Z]{3}$/;
-const TRANSIENT_SQLSTATES = new Set(["40P01", "40001", "57P01"]);
+const TRANSIENT_SQLSTATES = new Set(["40P01", "40001", "57P01", "57P02", "57P03"]);
+const UNAVAILABLE_CLIENT_CODES = new Set([
+  "ERR_POSTGRES_CONNECTION_REFUSED",
+  "ERR_POSTGRES_CONNECTION_CLOSED",
+  "ERR_POSTGRES_IDLE_TIMEOUT",
+]);
 
 function postgresError(
   error: unknown,
@@ -50,7 +55,14 @@ export function postgresReason(error: unknown): string | null {
 
 export function isTransientDatabaseError(error: unknown): boolean {
   const code = postgresError(error)?.code;
-  return code !== undefined && (TRANSIENT_SQLSTATES.has(code) || code.startsWith("08"));
+  if (code !== undefined && (TRANSIENT_SQLSTATES.has(code) || code.startsWith("08"))) return true;
+  let current = error;
+  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth += 1) {
+    const fields = current as { code?: unknown; cause?: unknown };
+    if (typeof fields.code === "string" && UNAVAILABLE_CLIENT_CODES.has(fields.code)) return true;
+    current = fields.cause;
+  }
+  return false;
 }
 
 export function withPostgresReason(error: unknown): string {

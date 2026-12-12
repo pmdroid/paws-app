@@ -11,6 +11,7 @@ import {
   IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
+  MAX_TRANSIENT_RETRIES,
   normalizeFailure,
   UserFacingError,
   systemClock,
@@ -315,6 +316,41 @@ test("a foreign key violation while preparing asks at once and names the constra
   expect(result.questions[0]).not.toContain("01a26762");
 }, 90_000);
 
+function postgresError(fields: Record<string, string>): () => Error {
+  return () =>
+    Object.assign(new Error("Failed to connect"), { name: "PostgresError", errno: "" }, fields);
+}
+
+for (const times of [1, MAX_TRANSIENT_RETRIES + 2])
+  test(`a running turn that loses Postgres ${times} times is deferred without spending retries`, async () => {
+    const result = await runPreflight({
+      startup: {
+        afterToolCall: true,
+        error: postgresError({ code: "ERR_POSTGRES_CONNECTION_REFUSED" }),
+      },
+      times,
+    });
+    expect(result.state, result.detail).toBe("running");
+    expect(result.implemented, result.detail).toBe(true);
+    expect(result.deferrals, result.detail).toHaveLength(times);
+    expect(result.retries, result.detail).toEqual([]);
+    expect(result.failures, result.detail).toEqual([]);
+    expect(result.questions, result.detail).toEqual([]);
+  }, 90_000);
+
+test("a unique violation in a running turn still fails the item with run_error", async () => {
+  const result = await runPreflight({
+    startup: {
+      afterToolCall: true,
+      error: postgresError({ code: "ERR_POSTGRES_SERVER_ERROR", errno: "23505" }),
+    },
+    times: Infinity,
+  });
+  expect(result.state, result.detail).toBe("failed");
+  expect(result.deferrals, result.detail).toEqual([]);
+  expect(result.failures, result.detail).toEqual(["run_error"]);
+}, 90_000);
+
 async function runPreflight(fault: {
   /** The policy read fails with this message. */
   policy?: string;
@@ -346,6 +382,8 @@ async function runPreflight(fault: {
   /** The implementer turn started. Remote runs stop here, since Closeout would also run remotely. */
   implemented: boolean;
   retries: number[];
+  deferrals: number[];
+  failures: string[];
   questions: string[];
   detail: string;
   preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">>;
@@ -560,6 +598,14 @@ async function runPreflight(fault: {
         .filter((job) => job.queue === JOB_KIND.resume)
         .map((job) => (job.payload as { retry?: number }).retry ?? 0)
         .filter((retry) => retry > 0),
+      deferrals: (await listJobs(db))
+        .filter((job) => job.queue === JOB_KIND.resume)
+        .map((job) => job.payload as { reason?: string; databaseUnavailableSince?: number })
+        .filter((payload) => payload.reason === "transient_failure")
+        .map((payload) => payload.databaseUnavailableSince ?? 0),
+      failures: (await listOutbox(db))
+        .map((row) => /^fail:[^:]+:\d+:(.+)$/.exec(row.idempotencyKey)?.[1])
+        .filter((reason): reason is string => reason !== undefined),
       questions: tracker.questions.map((question) => question.body),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
       holds: await listItemHolds(db),
