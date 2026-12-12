@@ -167,7 +167,8 @@ export function createRunnerHelpers(options: {
       return { ...(await readCredential(id, runnerId, repository, access)), branch: null };
     }
     const handler = entry?.repositories;
-    if (command.purpose !== "slack_reply" || !entry || !handler || !access)
+    const consulted = command.purpose === "consult" && !!command.repositories?.includes(repository);
+    if ((command.purpose !== "slack_reply" && !consulted) || !entry || !handler || !access)
       throw new HelperForbiddenError("Runner helper repository is unavailable");
     const repeated = entry.granted.has(repository);
     if (!repeated && entry.granted.size >= HELPER_REPOSITORIES)
