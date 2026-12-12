@@ -17,20 +17,23 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
+  insertRun,
   listJobs,
   openPawsStore,
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
+  recordRunnerCapacity,
   recoverOnStartup,
   saveTaskMode,
   stopInstance,
+  type Db,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { createRunnerPlacement } from "../src/runner-placement";
+import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-placement";
 import {
   HOST_TOOL_LIMITS,
   RUNNER_LEASE_GRACE_MS,
@@ -38,6 +41,7 @@ import {
   type RunnerEvent,
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
+import { PLANNING_PLACES } from "../src/scheduler";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -62,7 +66,11 @@ const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com
 /** `queued` starts the item queued with an active run and binds a repository, as a start does. */
 async function fixture(
   pollIntervalMs: number | null = 5,
-  queued?: { mode: ResponseTaskMode; planScope?: "project" },
+  queued?: {
+    mode: ResponseTaskMode;
+    planScope?: "project";
+    admitted?: (db: Db, runnerId: string, workspace: string) => Promise<void>;
+  },
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-response-restart-"));
   const path = join(root, "pglite");
@@ -151,6 +159,16 @@ async function fixture(
   let downloads = 0;
   let reads = 0;
   await boundPlacementAccounts(db);
+  let admissions = 0;
+  const admitted = (placement: RunnerPlacement): RunnerPlacement => ({
+    ...placement,
+    async candidates(request) {
+      const chosen = await placement.candidates(request);
+      if (queued?.admitted && request.purpose === "work" && chosen.length && ++admissions === 2)
+        await queued.admitted(db, runnerId, workspace.id);
+      return chosen;
+    },
+  });
   async function open() {
     const instanceId = await runnerFixtureInstance(db);
     const work = createRunnerWork({
@@ -171,7 +189,7 @@ async function fixture(
       work,
       results,
       health,
-      placement: createRunnerPlacement({ store: db }),
+      placement: admitted(createRunnerPlacement({ store: db })),
       pollIntervalMs: pollIntervalMs ?? undefined,
       async fetchCandidate() {
         throw new Error("A response task has no candidate");
@@ -652,3 +670,103 @@ for (const planScope of ["project", undefined] as const)
       await f.close();
     }
   }, 60_000);
+
+const fill =
+  (code: number, planning: number) => async (db: Db, runnerId: string, workspace: string) => {
+    for (let index = 0; index < code + planning; index++) {
+      const item = await insertQueuedItem(db, { id: `occupant-${index}` });
+      if (index >= code) {
+        await saveTaskMode(db, item.id, "plan", 0, false);
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.workItemTask)
+            .set({ planScope: "project" })
+            .where(eq(q.t.workItemTask.itemId, item.id)),
+        );
+      }
+      const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
+      await seed(db, (q) =>
+        q.orm.insert(q.t.runnerWork).values({
+          runId: run.id,
+          runnerId,
+          workspaceId: workspace,
+          generation: 1,
+          runnerFence: 0,
+          commandId: `occupant-${index}`,
+          leaseUntil: Date.now() + 600_000,
+        }),
+      );
+    }
+  };
+
+const slots = (f: Awaited<ReturnType<typeof fixture>>) =>
+  recordRunnerCapacity(f.db, f.runnerId, 2, undefined, undefined, Date.now());
+
+const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.db.run((q) =>
+    q.all(
+      q.orm
+        .select({ failure: q.t.runFallbackAttempt.failure })
+        .from(q.t.runFallbackAttempt)
+        .where(eq(q.t.runFallbackAttempt.runId, f.run.id)),
+    ),
+  );
+
+test("a project plan task is assigned to its owner's runner while code runs hold every slot", async () => {
+  const f = await fixture(5, { mode: "plan", planScope: "project", admitted: fill(2, 0) });
+  try {
+    await slots(f);
+    const turn = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    await f.until(() => f.tasks.length === 1);
+    expect(f.tasks[0]).toMatchObject({ runId: f.run.id, purpose: "plan" });
+    expect(await refusals(f)).toEqual([]);
+    expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
+    expect(await turn).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a project plan task is refused before assignment once the runner's planning places are leased", async () => {
+  const f = await fixture(5, {
+    mode: "plan",
+    planScope: "project",
+    admitted: fill(0, PLANNING_PLACES),
+  });
+  try {
+    await slots(f);
+    const error = await f.services.backend
+      .forItem(f.item.id)(f.options(new AbortController().signal))
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerCapacityWait);
+    expect(f.tasks).toEqual([]);
+    expect(await refusals(f)).toEqual([
+      {
+        failure: expect.objectContaining({
+          reason: "Runner reached its planning session limit before assignment",
+        }),
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("an answer task on a runner whose slots filled before assignment is still refused as busy", async () => {
+  const f = await fixture(5, { mode: "answer", admitted: fill(2, 0) });
+  try {
+    await slots(f);
+    const error = await f.services.backend
+      .forItem(f.item.id)(f.options(new AbortController().signal))
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerCapacityWait);
+    expect(f.tasks).toEqual([]);
+    expect(await refusals(f)).toEqual([
+      {
+        failure: expect.objectContaining({ reason: "Runner became busy before assignment" }),
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
