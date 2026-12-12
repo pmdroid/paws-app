@@ -300,15 +300,14 @@ export async function advanceMerge(
   if (early) return early;
   const published = await caps.publish(item);
   if ("kind" in published) return published;
-  // A high-risk head waits for a person in Paws before it joins any merge queue.
   const riskApproval = await caps.riskApproval(item, published);
   if (await caps.stopped()) return { kind: "obsolete" };
-  if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
   const { repository, github, pull } = published;
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
   const githubQueue = mergeSettings.order === "github-queue";
   if (githubQueue || (await baseHasMergeQueue(store, published, caps.now()))) {
+    if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, input.payload);
     if (refused) return refused;
     const handed = await mergeThroughGitHubQueue(
