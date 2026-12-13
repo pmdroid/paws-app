@@ -332,3 +332,19 @@ test("an item restarted from the merge queue also moves after 2 minutes", async 
       ?.runnerId,
   ).toBe(hetzner2);
 });
+
+test("a reviewer or checks turn for a merge-queue item stays pinned past 2 minutes", async () => {
+  const { db, pass } = await pinnedToFullRunner(true);
+  await seed(db, async (q) => {
+    await q.orm
+      .update(q.t.workItem)
+      .set({ state: "verifying" })
+      .where(eq(q.t.workItem.id, "pinned"));
+    await q.orm
+      .insert(q.t.mergeQueueEntry)
+      .values({ itemId: "pinned", repository: "acme/widgets", readyAt: NOW - MINUTE });
+  });
+  expect(await pass(NOW)).toEqual([]);
+  expect(await pass(NOW + 3 * MINUTE)).toEqual([]);
+  expect(await slotMove(db)).toBeNull();
+});

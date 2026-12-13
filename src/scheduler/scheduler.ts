@@ -1014,7 +1014,8 @@ async function admit(
       if (!hold?.runnerId || hold.since === null) continue;
       const early = now - hold.since < SESSION_GRACE_MS;
       if (early && !options.storedSessionMove) continue;
-      if (!runId || held.some((entry) => entry.itemId === item.id)) continue;
+      if (!runId || item.state !== "queued" || held.some((entry) => entry.itemId === item.id))
+        continue;
       const verdicts = yield* verdictsFor(item.id);
       if (verdicts?.pinnedRunnerId !== hold.runnerId || (yield* openRunner(item.id)) !== null)
         continue;
