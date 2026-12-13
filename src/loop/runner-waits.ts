@@ -48,7 +48,7 @@ export type RunnerWaitState = {
 };
 
 export function* ownerRunnerInsteadSteps(
-  state: RunnerWaitState,
+  state: Pick<RunnerWaitState, "options" | "now">,
   q: Q,
   itemId: string,
 ): Steps<boolean> {
@@ -225,7 +225,10 @@ export async function waitWithoutAwake(
 }
 
 /** Records awake time up to this instant, under the item's category before the next wait. */
-export async function settleItemAwake(state: RunnerWaitState, itemId: string): Promise<void> {
+export async function settleItemAwake(
+  state: Pick<RunnerWaitState, "store" | "options">,
+  itemId: string,
+): Promise<void> {
   const clock = state.options.clock ?? systemClock;
   await accrueAwake(state.store, itemId, clock.mono(), clock.now());
 }
