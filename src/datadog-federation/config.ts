@@ -1,6 +1,6 @@
 import { AwsConnectionError, checkRole, roleName, type AwsRole } from "../aws-connection";
 
-export const DATADOG_SITES = ["us1", "us3", "us5", "eu1", "ap1", "ap2"] as const;
+export const DATADOG_SITES = ["us1", "us3", "us5", "eu1", "ap1", "ap2", "uk1"] as const;
 export type DatadogSite = (typeof DATADOG_SITES)[number];
 
 export type DatadogFederationConfig = {
@@ -22,7 +22,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/;
 const GOVERNMENT = new Set(["us1-fed", "us2-fed", "gov", "ddog-gov"]);
 
 export const NO_FEDERATION_FALLBACK =
-  "Connect Datadog with a scoped service access token instead: create a token for the same service account with only Monitors Read, set an expiry, and save it as the Datadog connection. Paws never switches to a token, or to a person's account, on its own.";
+  "Connect Datadog with a scoped service access token instead: create an expiring token for the same service account with only Monitors Read and save it in Paws's Datadog token connection (Settings › Datadog). Paws never switches to a token, or to a person's account, on its own.";
 
 export function datadogApiOrigin(site: DatadogSite): string {
   if (site === "us1") return "https://api.datadoghq.com";

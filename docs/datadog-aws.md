@@ -7,10 +7,10 @@ This needs **Settings › Experimental › Slack agent and connections**. With t
 ## Who can use it
 
 - Paws runs on AWS and its workload can assume a role in your account.
-- Your Datadog organization is on a commercial site: `us1`, `us3`, `us5`, `eu1`, `ap1` or `ap2`. Datadog for Government has no AWS identity mappings.
+- Your Datadog organization is on a commercial site: `us1`, `us3`, `us5`, `eu1`, `ap1`, `ap2` or `uk1`. Datadog for Government has no AWS identity mappings.
 - The AWS account is in Datadog's AWS integration. Datadog refuses the role otherwise.
 
-If any of these is missing, connect Datadog with a scoped service token instead. Create a service access token for the same service account with only **Monitors Read**, set an expiry, and save it as the workspace's Datadog connection. Paws never falls back to a token, or to a person's account, by itself.
+If any of these is missing, connect Datadog with a scoped service token instead. Create an expiring service access token for the same service account with only **Monitors Read** and save it in the Datadog token connection (`/api/settings/datadog`), which offers the same `datadog.search_monitors` read. Paws never falls back to a token, or to a person's account, by itself.
 
 ## Set it up
 
@@ -18,7 +18,7 @@ Paws does not create or change AWS roles or Datadog mappings. You do these steps
 
 1. Create a Datadog service account with only the **Monitors Read** permission. Note its UUID or email address.
 2. Create the IAM role. Its trust policy lets the Paws workload assume it with the external ID that Paws shows after you save. Reading Datadog needs no role permissions, because AWS always allows `GetCallerIdentity`.
-3. Save the setup with `PUT /api/settings/datadog-federation` as a workspace admin. Send `site`, `orgUuid`, `serviceAccount`, `service`, `env`, `roleArn`, `accountId`, `region` and `confirmServiceAccount: true`. `service` and `env` are one Datadog tag value each, with no wildcards. Leave out `externalId` and Paws issues one.
+3. Save the setup with `PUT /api/settings/datadog-federation` as a workspace admin. Send `site`, `orgUuid`, `serviceAccount`, `service`, `env`, `roleArn`, `accountId`, `region` and `confirmServiceAccount: true`. `service` and `env` are one Datadog tag value each, with no wildcards. Leave out `externalId` and Paws issues one. To move to another site, disconnect first. Saving any other change clears the read test, and tools already handed to an agent stop reading until it passes again.
 4. Copy `connected.roleSessionArn` from the answer. It looks like `arn:aws:sts::<account>:assumed-role/<role>/paws-<connection>`. Create a Datadog AWS identity mapping (`POST /api/v2/cloud_auth/aws/persona_mapping`) with that ARN as `arn_pattern` and the service account as `account_identifier`. Use the exact ARN so the mapping covers only this connection.
 5. Run `POST /api/settings/datadog-federation/test`.
 
@@ -38,13 +38,13 @@ The test then runs one real monitor search. The tool is offered only after a tes
 
 The tool is `datadog.search_monitors` on the REST API (`/api/v1/monitor/search`), the same operation as the token connection. It searches `service:<service> env:<env>`. It drops any monitor that isn't tagged with exactly that service and environment. Answers carry only each monitor's ID, name, status, type and priority.
 
-As with every connection, a shared tool grant has to name the destination, the operation, the resource `<service>@<env>` and the model provider. A grant for another resource is refused under both connection types.
+As with every connection, a shared tool grant has to name the destination, the operation, the resource `<service>@<env>` and the model provider. A grant for another resource is refused before Paws contacts Datadog.
 
 Federated tokens are used with Datadog's REST API only. Paws doesn't send them to Datadog's hosted MCP server.
 
 ## Tokens, expiry and disconnect
 
-Paws caches each token by workspace, connection revision and setup. It renews the token a minute before expiry, and only for a read that the switch and a grant still allow. If Datadog rejects a token early, Paws requests one new token and retries once.
+Paws caches each token by workspace, connection revision and setup. It renews the token a minute before expiry, and only for a read that the switch and a grant still allow. If Datadog rejects a token early, that read fails and Paws drops the token. It doesn't retry. The next read, which is authorized again, gets a new token.
 
 `DELETE /api/settings/datadog-federation`, or disconnecting under `/api/settings/connections`, stops all further requests. A stale token is never reused.
 

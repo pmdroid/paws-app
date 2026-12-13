@@ -46,7 +46,7 @@ export function classifyDatadog(error: unknown): DatadogFederationAccessError {
   if (status === 401)
     return refused(
       "unauthorized",
-      "Datadog refused the short-lived token. Paws will mint a new one.",
+      "Datadog refused the short-lived token. The next read mints a new one.",
     );
   if (status === 403)
     return refused("forbidden", "Datadog denied the read. Give the service account Monitors Read.");
@@ -136,20 +136,15 @@ export function openDatadogTokens(options: {
     return minted;
   }
 
-  const expired = (error: unknown) => error instanceof DatadogApiError && error.status === 401;
-
   return {
     async use(key, config, work, signal) {
       try {
         return await work((await token(key, config, signal)).accessToken);
       } catch (error) {
-        if (!expired(error) || signal?.aborted) throw error;
-      }
-      held.delete(cacheKey(key, config));
-      try {
-        return await work((await token(key, config, signal)).accessToken);
-      } catch (error) {
-        held.delete(cacheKey(key, config));
+        // A token Datadog refuses is dropped, never retried here: the next read is a new,
+        // separately authorized call that mints a fresh one.
+        if (error instanceof DatadogApiError && error.status === 401)
+          held.delete(cacheKey(key, config));
         throw error;
       }
     },

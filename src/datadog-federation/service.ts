@@ -54,6 +54,7 @@ type Binding = {
   revision: number;
   readTest: DatadogFederationReadTest | null;
 };
+type StoredBinding = Omit<Binding, "readTest">;
 
 export type DatadogFederation = {
   status(workspaceId: string): Promise<DatadogFederationStatus>;
@@ -70,18 +71,23 @@ export type DatadogFederation = {
 export type DatadogFederationStatus = ReturnType<typeof describe>;
 
 const settingKey = (workspaceId: string) => `datadog.federation:${workspaceId}`;
+// The read test lives under its own key and names the setup revision it tested, so a slow
+// test can never overwrite a newer setup, and a stale result never matches it.
+const testKey = (workspaceId: string) => `datadog.federation.test:${workspaceId}`;
 const shared = (workspaceId: string) => ({ workspaceId, memberId: null });
 const pick = (fields: Record<string, unknown>) =>
   Object.fromEntries(["name", "status", "type", "priority"].map((key) => [key, fields[key]]));
 
-function parse(stored: string | null): { revision: number; binding: Binding | null } {
+function parse(stored: string | null): { revision: number; binding: StoredBinding | null } {
   let value: unknown = null;
   try {
     value = stored === null ? null : JSON.parse(stored);
   } catch {
     value = null;
   }
-  const record = (typeof value === "object" && value !== null ? value : {}) as Partial<Binding>;
+  const record = (
+    typeof value === "object" && value !== null ? value : {}
+  ) as Partial<StoredBinding>;
   const revision = Number.isSafeInteger(record.revision) ? record.revision! : 0;
   if (typeof record.connectionId !== "string") return { revision, binding: null };
   try {
@@ -90,22 +96,29 @@ function parse(stored: string | null): { revision: number; binding: Binding | nu
       ...record.config?.role,
       confirmServiceAccount: true,
     });
-    const readTest = record.readTest ?? null;
-    return { revision, binding: { config, connectionId: record.connectionId, revision, readTest } };
+    return { revision, binding: { config, connectionId: record.connectionId, revision } };
   } catch {
     return { revision, binding: null };
   }
 }
 
 async function readBinding(db: Db, workspaceId: string) {
-  return parse(await readSetting(db, settingKey(workspaceId)));
+  const { revision, binding } = parse(await readSetting(db, settingKey(workspaceId)));
+  if (binding === null) return { revision, binding: null };
+  let readTest: DatadogFederationReadTest | null = null;
+  try {
+    readTest = JSON.parse((await readSetting(db, testKey(workspaceId))) ?? "null");
+  } catch {
+    readTest = null;
+  }
+  return { revision, binding: { ...binding, readTest } satisfies Binding };
 }
 
 async function writeBinding(
   db: Db,
   workspaceId: string,
   expected: number,
-  next: Binding | { revision: number },
+  next: StoredBinding | { revision: number },
 ): Promise<boolean> {
   let written = false;
   await updateSetting(db, settingKey(workspaceId), (stored) => {
@@ -304,11 +317,9 @@ export function openDatadogFederation(options: {
       let connectionId: string;
       let created = false;
       if (live !== null) {
-        const moved =
-          approvedOrigin(live.endpoint) === origin
-            ? live
-            : await connections.moveEndpoint(owner, live.id, live.revision, origin, actorId);
-        connectionId = moved.id;
+        if (approvedOrigin(live.endpoint) !== origin)
+          throw new ConnectionError("Disconnect Datadog before you change its site.", 409);
+        connectionId = live.id;
       } else {
         connectionId = (
           await connections.federate(owner, {
@@ -320,7 +331,7 @@ export function openDatadogFederation(options: {
         ).id;
         created = true;
       }
-      const next: Binding = { config, connectionId, revision: revision + 1, readTest: null };
+      const next: StoredBinding = { config, connectionId, revision: revision + 1 };
       if (!(await writeBinding(db, workspaceId, revision, next))) {
         if (created)
           await connections
@@ -368,15 +379,7 @@ export function openDatadogFederation(options: {
         result.failure = error instanceof AwsConnectionError ? "role" : (refused?.failure ?? null);
         result.detail = refused?.message ?? (error as Error).message;
       }
-      const written = await writeBinding(db, workspaceId, binding.revision, {
-        ...binding,
-        readTest: result,
-      });
-      if (!written)
-        throw new ConnectionError(
-          "The Datadog setup changed during the read test. Run it again.",
-          409,
-        );
+      await updateSetting(db, testKey(workspaceId), () => JSON.stringify(result));
       return result;
     },
 
@@ -411,7 +414,14 @@ export function openDatadogFederation(options: {
               fields: MONITOR_FIELDS,
               async invoke(call) {
                 if (call.resource !== resource) throw new Error("Not the approved scope.");
-                return read(context.workspaceId, binding, call.credential, call.signal);
+                // Reload: a tool bound before a setup change must not read with the old setup.
+                const latest = await current(context.workspaceId);
+                if (
+                  latest.binding?.revision !== binding.revision ||
+                  problem(latest.binding, latest.view) !== null
+                )
+                  throw new DatadogFederationError("The Datadog setup changed. Run the read test.");
+                return read(context.workspaceId, latest.binding, call.credential, call.signal);
               },
             },
           ];

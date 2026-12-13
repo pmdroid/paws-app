@@ -17,7 +17,7 @@ import {
   type FakeDatadogAccount,
 } from "../src/datadog-federation";
 import { openToolGrants, type ToolContext } from "../src/tool-grants";
-import { openToolRegistry, type ToolSource } from "../src/tool-registry";
+import { openToolRegistry } from "../src/tool-registry";
 import { handleDatadogFederationSettingsRequest } from "../src/settings";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempHome } from "./helpers";
@@ -45,7 +45,6 @@ const PERSON: FakeDatadogAccount = {
   email: "maya@acme.example",
   serviceAccount: false,
 };
-const MCP_ORIGIN = "https://mcp.datadoghq.eu";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -126,28 +125,12 @@ async function world() {
     now,
   });
   const grants = openToolGrants({ db, connections, enabled, now });
-  const tokenReads: string[] = [];
-  const tokenScope = { resource: "checkout@prod" };
-  const tokenSource: ToolSource = {
-    id: "datadog-token",
-    tools: () => [
-      {
-        operation: SEARCH_MONITORS,
-        description: "Search Datadog monitors with a scoped service access token.",
-        inputSchema: { type: "object", properties: {}, additionalProperties: false },
-        resource: () => tokenScope.resource,
-        origin: MCP_ORIGIN,
-        fields: ["monitors"],
-        async invoke({ resource }) {
-          tokenReads.push(resource);
-          return { monitors: [] };
-        },
-      },
-    ],
-  };
-  const registryOf = (sources: ToolSource[]) =>
-    openToolRegistry({ grants, connections, enabled, sources });
-  const registry = registryOf([federation.source()]);
+  const registry = openToolRegistry({
+    grants,
+    connections,
+    enabled,
+    sources: [federation.source()],
+  });
   await updateSetting(db, "slack.channel:W1", () =>
     JSON.stringify({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 1 }),
   );
@@ -212,15 +195,11 @@ async function world() {
     federation,
     grants,
     registry,
-    registryOf,
     channel,
     grant,
     connect,
     map,
     requests,
-    tokenReads,
-    tokenScope,
-    tokenSource,
     setup,
   };
 }
@@ -312,7 +291,6 @@ test("a matching role, organization and service account reads a permitted aggreg
   });
   expect(answer.text).not.toContain("secret query");
   expect(answer.text).not.toContain("DD-FED-TOKEN");
-  expect(w.tokenReads).toEqual([]);
 
   const stored = await sqlRows(w.db, "SELECT connection_id FROM connection_secret");
   expect(stored).toEqual([]);
@@ -429,7 +407,7 @@ test("an expired token is never sent: Paws renews it only while the switch and g
   expect(w.datadog.calls.every((call) => call.status === 200)).toBe(true);
 });
 
-test("a token Datadog revokes early is replaced once, then the read stops", async () => {
+test("a token Datadog revokes early fails that read without a retry; the next read mints a new one", async () => {
   const w = await world();
   const connected = await w.connect();
   w.map(SERVICE_ACCOUNT, connected.connectionId);
@@ -437,11 +415,36 @@ test("a token Datadog revokes early is replaced once, then the read stops", asyn
   await w.federation.test("W1");
   const bound = await w.registry.bind(w.channel);
   w.datadog.state.revoked.add("DD-FED-TOKEN-1");
+  const searches = () => w.requests().filter((call) => call.path === "/api/v1/monitor/search");
+  const before = searches().length;
+  expect((await bound.call(searchName, {})).isError).toBe(true);
+  expect(searches().length).toBe(before + 1);
   expect((await bound.call(searchName, {})).isError).toBeUndefined();
-  w.datadog.mappings.length = 0;
-  w.datadog.state.revoked.add("DD-FED-TOKEN-2");
-  const answer = await bound.call(searchName, {});
-  expect(answer).toEqual({ text: "Paws could not read that.", isError: true });
+  expect(searches().at(-1)?.token).toBe("DD-FED-TOKEN-2");
+});
+
+test("a tool bound before a setup change never reads with the old setup", async () => {
+  const w = await world();
+  const connected = await w.connect();
+  w.map(SERVICE_ACCOUNT, connected.connectionId);
+  await w.grant(connected.connectionId, "checkout@prod");
+  await w.federation.test("W1");
+  const bound = await w.registry.bind(w.channel);
+  await w.federation.save(
+    "W1",
+    { ...w.setup, serviceAccount: OTHER_SERVICE_ACCOUNT.id },
+    "admin-W1",
+  );
+  const before = w.datadog.calls.length;
+  expect((await bound.call(searchName, {})).isError).toBe(true);
+  expect(w.datadog.calls.length).toBe(before);
+});
+
+test("changing the site needs a disconnect first", async () => {
+  const w = await world();
+  await w.connect();
+  await expect(w.connect({ site: "us1" })).rejects.toThrow("Disconnect Datadog");
+  expect((await w.federation.status("W1")).connected?.site).toBe("eu1");
 });
 
 test("disconnect stops further requests and a saved change mints a new token", async () => {
@@ -470,54 +473,26 @@ test("disconnect stops further requests and a saved change mints a new token", a
   expect(w.datadog.calls.length).toBe(after);
 });
 
-test("the same unauthorized resource is denied under both the federated and the token connection", async () => {
+test("an unauthorized resource is denied before any Datadog request", async () => {
   const w = await world();
   const federated = await w.connect({ service: "payroll" });
   w.map(SERVICE_ACCOUNT, federated.connectionId);
   await w.federation.test("W1");
-  const token = await w.connections.connect(
-    { workspaceId: "W1", memberId: null },
-    {
-      provider: "datadog",
-      identityKind: "provider_key",
-      endpoint: MCP_ORIGIN,
-      secret: {
-        accessToken: "ddsat-scoped",
-        refreshToken: null,
-        expiresAt: w.clock.at + 86_400_000,
-      },
-      actorId: "admin-W1",
-    },
-  );
-  w.tokenScope.resource = "payroll@prod";
   await w.grant(federated.connectionId, "checkout@prod");
-  await w.grant(token.id, "checkout@prod");
-  const federatedOnly = w.registryOf([w.federation.source()]);
-  const tokenOnly = w.registryOf([w.tokenSource]);
   const searches = () =>
     w.requests().filter((call) => call.path === "/api/v1/monitor/search").length;
   const before = searches();
-
-  for (const registry of [federatedOnly, tokenOnly]) {
-    const bound = await registry.bind(w.channel);
-    expect(bound.definitions.map((entry) => entry.name)).toEqual([searchName]);
-    expect(await bound.call(searchName, {})).toEqual({
-      text: "Paws isn't allowed to read that here.",
-      isError: true,
-    });
-  }
+  const bound = await w.registry.bind(w.channel);
+  expect(bound.definitions.map((entry) => entry.name)).toEqual([searchName]);
+  expect(await bound.call(searchName, {})).toEqual({
+    text: "Paws isn't allowed to read that here.",
+    isError: true,
+  });
   expect(searches()).toBe(before);
-  expect(w.tokenReads).toEqual([]);
 
-  const allowed = await w.grant(federated.connectionId, "payroll@prod");
-  expect(
-    (await (await federatedOnly.bind(w.channel)).call(searchName, {})).isError,
-  ).toBeUndefined();
-  await w.grants.revoke("W1", allowed.id);
-  await w.grant(token.id, "payroll@prod");
-  expect((await (await tokenOnly.bind(w.channel)).call(searchName, {})).isError).toBeUndefined();
+  await w.grant(federated.connectionId, "payroll@prod");
+  expect((await (await w.registry.bind(w.channel)).call(searchName, {})).isError).toBeUndefined();
   expect(searches()).toBe(before + 1);
-  expect(w.tokenReads).toEqual(["payroll@prod"]);
 });
 
 test("the admin route is closed with the switch off, admin-only, and sets up, tests and disconnects", async () => {
