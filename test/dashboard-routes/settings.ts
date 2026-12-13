@@ -106,6 +106,15 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("GET POST", "/api/settings/aws", "canonical", "src/settings", {
+    sample: "/api/settings/aws",
+  }),
+  api("POST", "/api/settings/aws/setup", "canonical", "src/settings", {
+    sample: "/api/settings/aws/setup",
+  }),
+  api("DELETE", "/api/settings/aws/:id", "canonical", "src/settings", {
+    sample: "/api/settings/aws/01M9PMDF0GH5QVAHTMZNWFT83S",
+  }),
   api("GET PUT", "/api/settings/slack-model", "canonical", "src/settings", {
     sample: "/api/settings/slack-model",
   }),

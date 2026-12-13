@@ -4,6 +4,9 @@ export const routes: readonly string[] = `
 /api/settings/alerts
 /api/settings/alerts/slack-channels
 /api/settings/alerts/test
+/api/settings/aws
+/api/settings/aws/:id
+/api/settings/aws/setup
 /api/settings/brief
 /api/settings/brief/preview
 /api/settings/closeout-summary

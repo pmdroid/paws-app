@@ -1,4 +1,5 @@
 export default [
+  "aws-connection",
   "connections",
   "slack-model",
   "alerts",

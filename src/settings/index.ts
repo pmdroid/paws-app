@@ -87,6 +87,12 @@ export {
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export {
+  AWS_SETTINGS_PATH,
+  forgetAwsSession,
+  handleAwsSettingsRequest,
+  homeAwsSessions,
+} from "./aws-connection";
+export {
   SLACK_MODEL_SETTINGS_PATH,
   handleSlackModelSettingsRequest,
   homeSlackModel,

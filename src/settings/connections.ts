@@ -5,6 +5,7 @@ import {
   openConnections,
   type ConnectionOwner,
   type Connections,
+  type ConnectionView,
 } from "../connections";
 import type { Db } from "../db";
 import { isWorkspaceAdmin } from "../workspace";
@@ -48,6 +49,7 @@ export type ConnectionsSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
   userId?: string;
+  disconnected?: (view: ConnectionView) => void;
 };
 
 export async function handleConnectionsSettingsRequest(
@@ -82,7 +84,9 @@ export async function handleConnectionsSettingsRequest(
       return json({ error: "CSRF token missing" }, 403);
     if (owner === shared && !admin)
       return json({ error: "Only workspace admins can disconnect shared connections." }, 403);
-    return json(await connections.disconnect(owner, id, options.userId ?? null));
+    const gone = await connections.disconnect(owner, id, options.userId ?? null);
+    options.disconnected?.(gone);
+    return json(gone);
   } catch (error) {
     if (error instanceof ConnectionError) return json({ error: error.message }, error.status);
     throw error;
