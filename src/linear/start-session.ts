@@ -16,7 +16,7 @@ export function createSessionStarter(options: {
   client: LinearClient;
   store: InboxStore;
   appUserId: string | null;
-  onEvent: (event: AcceptedLinearEvent) => Promise<void | boolean>;
+  onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
 }) {
   return async (
     target: LinearSessionTarget,
@@ -124,10 +124,10 @@ export function createSessionStarter(options: {
     };
     await acceptSession?.(event);
     const stored = await options.store.commit(event);
-    if (!stored.handled || acceptSession !== undefined) {
+    const onEvent = options.onEvent;
+    if (onEvent !== undefined && (!stored.handled || acceptSession !== undefined)) {
       const saved = await options.store.get(event.dedupeKey);
-      void options
-        .onEvent(saved ?? event)
+      void onEvent(saved ?? event)
         .then(() => options.store.markHandled(event.dedupeKey))
         .catch((caughtError2) => {
           journalCaught(caughtError2, "start-session.createSessionStarter.then", null);

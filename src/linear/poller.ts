@@ -21,7 +21,7 @@ import type {
 } from "./catchup";
 import { polledCommentEvent } from "./comments";
 import { activityKey, promptMetadata, sessionCreatedKey, type AcceptedLinearEvent } from "./events";
-import { flightsFor, isPawsStop } from "./event-dispatch";
+import { claimDelivery, flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import {
@@ -109,6 +109,7 @@ export type CatchUpPoller = {
   noteWake(): void;
   pollNow(): Promise<void>;
   pollDue(): Promise<void>;
+  replayUnhandled(): Promise<void>;
   budget(): LinearRateBudget | null;
   settled: Promise<void>;
 };
@@ -167,6 +168,7 @@ export function startCatchUpPoller(options: {
   let latestBudget: LinearRateBudget | null = null;
   let cycleStartedMs: number | null = null;
   let sessionWebhooksBroken = false;
+  const leaseOwner = `poller:${crypto.randomUUID()}`;
 
   function pollOnce(): Promise<void> {
     if (control.stopped) return Promise.resolve();
@@ -187,11 +189,36 @@ export function startCatchUpPoller(options: {
     return active;
   }
 
-  async function pollBody(): Promise<void> {
-    for (const event of await options.store.listUnhandled()) {
-      if (options.intake?.accepts(event)) continue;
-      await deliverOrSkip(event);
+  const retryAfter = new Map<string, number>();
+  let replaying: Promise<void> | null = null;
+  let replayAgain = false;
+  function replayUnhandled(): Promise<void> {
+    if (control.stopped) return Promise.resolve();
+    if (replaying) {
+      replayAgain = true;
+      return replaying;
     }
+    replaying = (async () => {
+      do {
+        replayAgain = false;
+        const unhandled = await options.store.listUnhandled();
+        const keys = new Set(unhandled.map((event) => event.dedupeKey));
+        for (const key of retryAfter.keys()) if (!keys.has(key)) retryAfter.delete(key);
+        for (const event of unhandled) {
+          if (control.stopped) return;
+          if (options.intake?.accepts(event)) continue;
+          if ((retryAfter.get(event.dedupeKey) ?? 0) > now()) continue;
+          await deliverOrSkip(event);
+        }
+      } while (replayAgain && !control.stopped);
+    })().finally(() => {
+      replaying = null;
+    });
+    return replaying;
+  }
+
+  async function pollBody(): Promise<void> {
+    await replayUnhandled();
     const saved = await options.store.getCursor(CATCH_UP_CURSOR);
     const since = saved === null ? now() - INITIAL_LOOKBACK_MS : Math.max(0, saved - OVERLAP_MS);
     cycleStartedMs ??= now();
@@ -339,17 +366,42 @@ export function startCatchUpPoller(options: {
     );
   }
 
+  const delivering = new Map<string, Promise<void>>();
+  /** Waits for a delivery this poller already runs, so a catch-up returns after it lands. */
   async function deliverOrSkip(event: AcceptedLinearEvent): Promise<void> {
+    const running = delivering.get(event.dedupeKey);
+    if (running !== undefined) return await running.catch(() => undefined);
     const inFlight = flightsFor(options.store);
     if (inFlight.has(event.dedupeKey)) return;
     inFlight.add(event.dedupeKey);
+    const delivery = claimAndDeliver(event).finally(() => {
+      inFlight.delete(event.dedupeKey);
+      delivering.delete(event.dedupeKey);
+    });
+    delivering.set(event.dedupeKey, delivery);
+    await delivery;
+  }
+
+  async function claimAndDeliver(event: AcceptedLinearEvent): Promise<void> {
+    const backOff = () => retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
+    const lease = await claimDelivery(
+      options.store,
+      event.dedupeKey,
+      leaseOwner,
+      now,
+      "poller.deliverOrSkip",
+      backOff,
+    );
+    if (lease === null) return;
     try {
       await deliver(event);
+      retryAfter.delete(event.dedupeKey);
     } catch (error) {
+      backOff();
       if (error instanceof LinearRateLimitError || control.stopped) throw error;
       journalCaught(error, "poller.deliverOrSkip.deliver", null);
     } finally {
-      inFlight.delete(event.dedupeKey);
+      await lease.release();
     }
   }
 
@@ -472,6 +524,7 @@ export function startCatchUpPoller(options: {
     },
     pollNow: pollOnce,
     pollDue,
+    replayUnhandled,
     budget: () => latestBudget,
     settled,
   };

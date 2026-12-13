@@ -5,7 +5,7 @@ import {
   type ImprovementLinear,
 } from "./improvement-issues";
 import { IN_FLIGHT_ITEM_STATES, type LinearCommand } from "../core";
-import { sessionHasItemInStates, type Db } from "../db";
+import { listenForNotify, sessionHasItemInStates, type Db } from "../db";
 import { journalCaught } from "../journal";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 import { createIntakePollSource } from "./catchup";
@@ -97,6 +97,7 @@ export async function openLinear(options: {
     enrich?: true,
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
+  consume?: boolean;
   /** Applies `{ type: 'stop' }`. Default enqueues the command job for the loop to drain. */
   submitCommand?: (command: LinearCommand) => Promise<void>;
   countItemRequest?: (itemId: string, caller: string) => void | Promise<void>;
@@ -158,7 +159,8 @@ export async function openLinear(options: {
           ledger,
           pollMs: intakePollMs(options.store),
         });
-  const onEvent = intake?.onEvent;
+  const consume = options.consume ?? true;
+  const onEvent = consume ? intake?.onEvent : undefined;
   let running: Promise<LinearRunning> | null = null;
   return {
     findingIssues:
@@ -176,16 +178,16 @@ export async function openLinear(options: {
         ? null
         : createLinearImprovementDelivery(defaultCallerClient(client, "finding-groups")),
     memberships: client === null ? null : createLinearMembershipReads(callerClient(client, "auth")),
-    webhook: { store, onEvent, intake: intake?.queue },
+    webhook: consume ? { store, onEvent, intake: intake?.queue } : { store },
     tracker,
     startSession:
-      client === null || onEvent === undefined
+      client === null || intake === undefined
         ? null
         : createSessionStarter({
             client: defaultCallerClient(client, "session-start"),
             store,
             appUserId: settings.appUserId,
-            onEvent,
+            ...(onEvent ? { onEvent } : {}),
           }),
     files,
     access:
@@ -201,7 +203,7 @@ export async function openLinear(options: {
       lastCatchUpMs: await store.getCursor(CATCH_UP_CURSOR),
     }),
     start() {
-      running ??= startRunning();
+      running ??= consume ? startRunning() : Promise.resolve(recordOnly());
       return running;
     },
   };
@@ -232,9 +234,24 @@ export async function openLinear(options: {
             options.submitCommand ??
             (async (command) => await persistStopCommand(options.store, command)),
         });
-        if (poller !== null && intake !== undefined) {
-          unlisten = wakeIntakeOnInsert(options.store, intake.queue);
-          intake.queue.wake();
+        if (poller !== null) {
+          const found = poller;
+          const replay = () =>
+            void found.replayUnhandled().catch((error: unknown) => {
+              journalCaught(error, "runtime.startRunning.replayUnhandled", null);
+            });
+          const listening =
+            intake === undefined
+              ? listenForNotify(options.store, "paws_inbox_ready", replay, "linear.replay", replay)
+              : wakeIntakeOnInsert(options.store, intake.queue, replay);
+          const backstop = setInterval(replay, intakePollMs(options.store));
+          backstop.unref?.();
+          unlisten = async () => {
+            clearInterval(backstop);
+            await listening();
+          };
+          intake?.queue.wake();
+          replay();
         }
         return poller;
       })().finally(() => {
@@ -293,6 +310,14 @@ async function startPoller(options: {
     submitCommand: options.submitCommand,
     timer: false,
   });
+}
+
+function recordOnly(): LinearRunning {
+  return {
+    catchUp: async () => undefined,
+    pollDue: async () => undefined,
+    stop: async () => undefined,
+  };
 }
 
 /** The session already has an item running, verifying, waiting for an answer or merging. */

@@ -10,7 +10,7 @@ import {
   type LinearEventAction,
 } from "./events";
 import { webhookCommentEvent } from "./comments";
-import { flightsFor, isPawsStop } from "./event-dispatch";
+import { claimDelivery, flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import { isRecord, readNumber, readString } from "./read";
@@ -130,24 +130,41 @@ export async function handleLinearWebhook(
   if (deps.intake?.accepts(event)) {
     if (committed.inserted) deps.intake.arrive(event);
     else if (!committed.handled) deps.intake.wake();
-  } else if (committed.inserted || !committed.handled) schedule(deps, event);
+  } else if (committed.inserted || !committed.handled) await schedule(deps, event);
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): void {
-  if (deps.onEvent === undefined) return;
+/** Claims the delivery lease before the reply, then delivers in the background. */
+async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
+  const onEvent = deps.onEvent;
+  if (onEvent === undefined) return;
   const pending = flightsFor(deps.store);
   if (pending.has(event.dedupeKey)) return;
   pending.add(event.dedupeKey);
-  void Promise.resolve()
-    .then(() => deps.onEvent!(event))
-    .then(() => deps.store.markHandled(event.dedupeKey))
-    .catch((error: unknown) => {
+  const store = deps.store;
+  const lease = await claimDelivery(
+    store,
+    event.dedupeKey,
+    `webhook:${crypto.randomUUID()}`,
+    () => deps.now?.() ?? Date.now(),
+    "webhook.schedule",
+  );
+  if (lease === null) {
+    pending.delete(event.dedupeKey);
+    return;
+  }
+  void (async () => {
+    try {
+      await onEvent(event);
+      await store.markHandled(event.dedupeKey);
+    } catch (error) {
       journalCaught(error, "webhook.schedule.then", null);
-    })
-    .finally(() => {
-      pending.delete(event.dedupeKey);
-    });
+    } finally {
+      await lease.release();
+    }
+  })().finally(() => {
+    pending.delete(event.dedupeKey);
+  });
 }
 
 function reject(reason: string): Response {
