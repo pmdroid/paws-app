@@ -102,6 +102,7 @@ export type MergePublication = MergePull & {
   worktree: string;
   /** The candidate ref that names the head in the mirror; `HEAD` of the worktree when unset. */
   ref?: string;
+  storedCandidate?: boolean;
   branchKey: string;
   branch?: string;
   summary: string;
@@ -356,6 +357,7 @@ export async function advanceMerge(
     },
     worktree: published.worktree,
     ...(published.ref ? { ref: published.ref } : {}),
+    ...(published.storedCandidate ? { storedCandidate: true } : {}),
     issue: item.linearIdentifier,
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),

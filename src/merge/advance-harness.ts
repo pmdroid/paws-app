@@ -137,7 +137,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   await git(seed, "add", ".");
   await git(seed, "commit", "-qm", "init");
   await git(seed, "push", "-q", "origin", "HEAD:main");
-  if (mirror) await exec("git", ["clone", "-q", "--bare", bare, mirror]);
+  if (mirror && !options.storedCandidates)
+    await exec("git", ["clone", "-q", "--bare", bare, mirror]);
   /** Where the lane reads an item's head: its clone's HEAD, or its candidate ref in the mirror. */
   const laneHead = async (item: HarnessItem) => {
     if (options.storedCandidates) return (await getItemCandidate(store, item.id))!.sha;
@@ -147,14 +148,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   };
   /** The candidate import: the mirror takes the head the item's runner made. */
   const adopt = async (item: { id: string; worktree: string }) => {
-    if (mirror)
-      await git(
-        mirror,
-        "fetch",
-        "-q",
-        item.worktree,
-        `+HEAD:${options.storedCandidates ? `refs/paws/imports/${item.id}` : candidate(item.id)}`,
-      );
+    if (mirror && !options.storedCandidates)
+      await git(mirror, "fetch", "-q", item.worktree, `+HEAD:${candidate(item.id)}`);
     if (options.storedCandidates)
       await recordItemCandidate(store, {
         itemId: item.id,
@@ -233,6 +228,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     /** Runs before each operation token the lane acquires, with its purpose. */
     beforeMergeToken: (_purpose?: string): void => {},
     beforeGit: (_args: string[]): void => {},
+    gitCwds: [] as string[],
     /** GitHub's `mergeable` before it has computed one: null reads to answer first, per pull. */
     lazyMergeable: new Map<number, number>(),
     /** Pull request reads, by number. */
@@ -322,6 +318,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           },
         };
       }
+      const read = options.storedCandidates && req.method === "GET" && (await gitRead(req));
+      if (read) return read;
       if (req.method === "POST" && req.path.endsWith("/rerun-failed-jobs")) {
         state.ciReruns.push(req.path);
         return { status: 201, body: {} };
@@ -357,6 +355,55 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       return { status: 404, body: {} };
     },
   };
+
+  async function gitRead(req: { path: string; accept?: string }): Promise<GitHubResponse | null> {
+    const at = (...args: string[]) => exec("git", ["-C", bare, ...args]).then((r) => r.stdout);
+    const ref = /^\/repos\/acme\/app\/git\/ref\/(heads\/.+)$/.exec(req.path);
+    if (ref) {
+      const sha = await at("rev-parse", "--verify", `refs/${ref[1]}`).catch(() => null);
+      if (sha === null) return { status: 404, body: {} };
+      return { status: 200, body: { object: { sha: sha.trim(), type: "commit" } } };
+    }
+    const compared = /^\/repos\/acme\/app\/compare\/([^.]+)\.\.\.([^?]+)\?(.*)$/.exec(req.path);
+    if (compared) {
+      const [, base, head, query] = compared as unknown as [string, string, string, string];
+      const params = new URLSearchParams(query);
+      const perPage = Number(params.get("per_page") ?? 30);
+      const page = Number(params.get("page") ?? 1);
+      const mergeBase = (await at("merge-base", base, head)).trim();
+      const ahead = (await at("rev-list", "--reverse", `${mergeBase}..${head}`))
+        .split("\n")
+        .filter(Boolean);
+      const behind = Number((await at("rev-list", "--count", `${mergeBase}..${base}`)).trim());
+      const status =
+        ahead.length && behind
+          ? "diverged"
+          : ahead.length
+            ? "ahead"
+            : behind
+              ? "behind"
+              : "identical";
+      return {
+        status: 200,
+        body: {
+          status,
+          merge_base_commit: { sha: mergeBase },
+          ahead_by: ahead.length,
+          total_commits: ahead.length,
+          commits: ahead.slice((page - 1) * perPage, page * perPage).map((sha) => ({ sha })),
+        },
+      };
+    }
+    const commit = /^\/repos\/acme\/app\/commits\/([0-9a-f]{40})(\?.*)?$/.exec(req.path);
+    if (!commit) return null;
+    if (req.accept === "diff")
+      return { status: 200, body: await at("diff", `${commit[1]}^`, commit[1]!) };
+    const parents = (await at("rev-list", "--parents", "-n1", commit[1]!)).trim().split(" ");
+    return {
+      status: 200,
+      body: { sha: commit[1], parents: parents.slice(1).map((sha) => ({ sha })) },
+    };
+  }
 
   async function updateBranch(body: GraphqlBody): Promise<GitHubResponse | null> {
     const { query, variables } = body;
@@ -527,7 +574,9 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
   async function closeout(id: string): Promise<string> {
     const item = items.get(id)!;
     const head = await laneHead(item);
-    const base = await git(mirror ?? item.worktree, "rev-parse", "refs/paws/upstream-main");
+    const base = options.storedCandidates
+      ? await git(bare, "rev-parse", "main")
+      : await git(mirror ?? item.worktree, "rev-parse", "refs/paws/upstream-main");
     verified.push(head);
     if ((await store.run((q) => getWorkItemSteps(q, id)))?.state === "verifying")
       await store.transaction((q) => applyWorkItemEventSteps(q, id, "closeout_accepted"));
@@ -573,6 +622,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       },
       session: (current) => current.sessionKey,
       fetchMain: async () => {
+        if (options.storedCandidates) return git(bare, "rev-parse", "main");
         const repo = mirror ?? item.worktree;
         await git(repo, "fetch", "-q", bare, "+refs/heads/main:refs/paws/upstream-main");
         return git(repo, "rev-parse", "refs/paws/upstream-main");
@@ -641,6 +691,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
             },
             gitExec: async (args, gitOptions) => {
               state.beforeGit(args);
+              state.gitCwds.push(gitOptions.cwd);
               return defaultGitExec()(args, gitOptions);
             },
           },
@@ -654,6 +705,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
                 ref: options.storedCandidates
                   ? (await getItemCandidate(store, id))!.sha
                   : candidate(id),
+                ...(options.storedCandidates ? { storedCandidate: true } : {}),
               }
             : {}),
           branchKey: id,
