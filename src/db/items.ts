@@ -581,6 +581,10 @@ export function* setRecoveryAttemptsSteps(q: Q, id: string, attempts: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: attempts });
 }
 
+export function* forgetRecoveryAttemptSteps(q: Q, id: string) {
+  yield* setItemSteps(q, id, { recoveryAttempts: 0 });
+}
+
 export function* markResumedSteps(q: Q, id: string, now: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: 1, resumedAt: now });
 }

@@ -18,6 +18,7 @@ import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import {
   applyWorkItemEventSteps,
+  forgetRecoveryAttemptSteps,
   getWorkItemSteps,
   listInFlightItemsSteps,
   listWorkItemsByStatesSteps,
@@ -273,7 +274,11 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
     if ((yield* hasParkedCapacityWaitSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
       continue;
-    if (item.currentRunId !== null) yield* markRunSteps(q, item.currentRunId, "lost", now);
+    if (item.currentRunId !== null) {
+      yield* markRunSteps(q, item.currentRunId, "lost", now);
+      if (instanceId === undefined || (yield* runOwnerSteps(q, item.currentRunId)) === instanceId)
+        yield* forgetRecoveryAttemptSteps(q, item.id);
+    }
     if (!keepsVerification(item)) yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   }
   for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"])) {
@@ -286,7 +291,8 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
 
 /**
  * SIGINT / SIGTERM. Commit WIP on each in-flight item branch, then move running
- * work to recovering without using the one resume attempt. Work a runner still
+ * work to recovering. A run this instance owns and cuts short gives back its resume
+ * attempt, so the next start resumes it without asking. Work a runner still
  * holds keeps its state: an agent turn, or a verifying item's Closeout review or
  * check run. An item waiting in
  * the merge queue keeps its state and its place for the next start to pick up; one

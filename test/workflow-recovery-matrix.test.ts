@@ -21,7 +21,12 @@ import {
   type Fixture,
 } from "./workflow-world";
 
-type Entry = { startup: boolean; longGap?: true; run: (w: World) => Promise<void> };
+type Entry = {
+  startup: boolean;
+  longGap?: true;
+  graceful?: true;
+  run: (w: World) => Promise<void>;
+};
 
 const WRITE_FAILURES = [
   "AFTER INSERT ON job",
@@ -39,6 +44,7 @@ const ENTRIES: Record<string, Entry> = {
   },
   sigterm: {
     startup: true,
+    graceful: true,
     run: async (w) => {
       await w.stop();
       await w.start();
@@ -168,7 +174,7 @@ async function expectations(
   }
   if (!entry.longGap) expect((await factsOf(w.db, "running_leased")).recoveryAttempts).toBe(0);
   const resumed = await factsOf(w.db, "running_resumed");
-  if (entry.longGap) {
+  if (entry.longGap || entry.graceful) {
     expect(resumed.restartHold).toBe(false);
     expect(resumed.liveJobs.filter((job) => job.endsWith(":pending"))).toEqual([
       "run.resume:pending",

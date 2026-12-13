@@ -357,7 +357,7 @@ describe("restart recovery", () => {
     ).toHaveLength(1);
   });
 
-  test("shutdown leaves the run recoverable and the next start can resume it once", async () => {
+  test("each graceful shutdown gives back the resume attempt, so the next start resumes again", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { sessionKey: "ses", now: clock.now() });
     const { run } = await beginImplementRun(db, item.id, clock.now(), checkpoint);
@@ -375,12 +375,19 @@ describe("restart recovery", () => {
     });
     expect((await getRun(db, run.id))?.status).toBe("active");
 
+    await applyWorkItemEvent(db, item.id, "recovered");
+    clock.advance(60_000);
     await prepareShutdown(db, clock.now());
-    expect((await getWorkItem(db, item.id))?.recoveryAttempts).toBe(1);
-    await recoverOnStartup(db, clock.now());
+    expect((await getWorkItem(db, item.id))?.recoveryAttempts).toBe(0);
+    expect(await recoverOnStartup(db, clock.now())).toEqual([
+      { type: "resume", freshSession: true, checkpoint },
+    ]);
     expect(
       (await listJobs(db)).some((job) => job.queue === "item.ask" && job.status === "pending"),
-    ).toBe(true);
+    ).toBe(false);
+
+    clock.advance(60_000);
+    expect(await recoverOnStartup(db, clock.now())).toEqual([{ type: "ask_restart" }]);
   });
 
   test("a task waiting in the merge queue keeps its state and its merge job across a restart", async () => {
