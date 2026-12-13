@@ -1,14 +1,20 @@
 import { z } from "zod";
 import { parseJunit, type CiProvenance } from "../closeout-spec";
+import { JOB_KIND } from "../core";
 import {
   ciRunItemsSteps,
   ciRunJobsSteps,
+  enqueueJobOnceSteps,
+  releaseJobKeySteps,
   saveCiRunJobsSteps,
   recordCiRunSteps,
   updateCiJobLogSteps,
   type CiFailedJob,
   type CiRun,
   type Db,
+  type JobHandler,
+  type Q,
+  type Steps,
 } from "../db";
 import {
   acquireOperationToken,
@@ -16,7 +22,7 @@ import {
   cleanLogLines,
   type GitHubBinding,
 } from "../github";
-import { journal, journalCaught } from "../journal";
+import { journalCaught } from "../journal";
 import { redactAgentText } from "../runner-protocol";
 import { taskBranchKey, worktreeBranch } from "./sources";
 
@@ -44,112 +50,109 @@ const jobs = z.object({
   jobs: z.array(z.object({ id: z.number(), name: z.string(), conclusion: z.string().nullable() })),
 });
 
-export const ITEM_CI_DEADLINE_MS = 8_000;
-const MAX_ACTIVE = 4;
-const MAX_WAITING = 200;
+const ITEM_CI_DEADLINE_MS = 8_000;
+const ITEM_CI_ATTEMPTS = 6;
 const repositoryName = z
   .string()
   .regex(/^[\w-]+\/[\w.-]+$/)
   .refine((name) => !/\/\.{1,2}$/.test(name));
 
-function deliveryKey(event: string, payload: unknown): string | symbol {
-  const body = payload as {
-    repository?: { full_name?: unknown };
-    check_suite?: unknown;
-    check_run?: { check_suite?: { id?: unknown }; head_sha?: unknown };
-  };
+export type ItemCiSuite = {
+  repository: string;
+  suiteId: number;
+  head: string;
+  branch: string | null;
+};
+
+const itemCiSuite = z.object({
+  repository: repositoryName,
+  suiteId: z.number(),
+  head: z.string().regex(/^[0-9a-f]{40}$/i),
+  branch: z.string().nullable(),
+});
+
+function deliverySuite(event: string, payload: unknown): ItemCiSuite | null {
+  if (event !== "check_suite") return null;
+  const body = payload as { repository?: { full_name?: unknown }; check_suite?: unknown };
   const repository = repositoryName.safeParse(body?.repository?.full_name);
-  const check = suite.safeParse(
-    event === "check_suite"
-      ? body?.check_suite
-      : { id: body?.check_run?.check_suite?.id, head_sha: body?.check_run?.head_sha },
-  );
-  if (repository.success && check.success)
-    return JSON.stringify([repository.data.toLowerCase(), check.data.id, check.data.head_sha]);
-  return Symbol();
-}
-
-export function createItemCiQueue(record: (event: string, payload: unknown) => Promise<void>) {
-  const waiting = new Map<string | symbol, { event: string; payload: unknown }>();
-  let running = 0;
-  let drain: PromiseWithResolvers<void> | undefined;
-
-  function startNext() {
-    const next = waiting.entries().next().value;
-    if (!next || running === MAX_ACTIVE) return;
-    const [key, { event, payload }] = next;
-    waiting.delete(key);
-    running++;
-    const finish = () => {
-      running--;
-      startNext();
-      if (running === 0) {
-        drain?.resolve();
-        drain = undefined;
-      }
-    };
-    void Promise.resolve()
-      .then(() => record(event, payload))
-      .then(finish, (error: unknown) => {
-        journalCaught(error, "mergeJobs.itemCi", null);
-        finish();
-      });
-  }
-
-  return {
-    enqueue(event: string, payload: unknown): void {
-      if (event !== "check_suite" && event !== "check_run") return;
-      const key = deliveryKey(event, payload);
-      const queued = waiting.get(key);
-      if (queued) {
-        if (queued.event === "check_run" && event === "check_suite")
-          waiting.set(key, { event, payload });
-        return;
-      }
-      if (waiting.size === MAX_WAITING) {
-        journal("mergeJobs.itemCi: dropped delivery because the CI recording queue is full");
-        return;
-      }
-      waiting.set(key, { event, payload });
-      drain ??= Promise.withResolvers<void>();
-      startNext();
-    },
-    idle: () => drain?.promise ?? Promise.resolve(),
-  };
-}
-
-export async function recordItemCiDelivery(
-  store: Db,
-  event: string,
-  payload: unknown,
-  binding: (repository: string) => GitHubBinding | null,
-) {
-  if (event !== "check_suite") return;
-  const body = payload as {
-    repository?: { full_name?: string };
-    check_suite?: unknown;
-  };
-  const repository = body?.repository?.full_name;
   const check = suite.safeParse(body?.check_suite);
-  if (
-    typeof repository !== "string" ||
-    !/^[\w-]+\/[\w.-]+$/.test(repository) ||
-    /\/\.{1,2}$/.test(repository) ||
-    !check.success
-  )
-    return;
-  const { id, head_sha: head, head_branch: branch } = check.data;
+  if (!repository.success || !check.success) return null;
+  return {
+    repository: repository.data,
+    suiteId: check.data.id,
+    head: check.data.head_sha,
+    branch: check.data.head_branch ?? null,
+  };
+}
+
+type BranchItem = Parameters<typeof worktreeBranch>[0] & Parameters<typeof taskBranchKey>[0];
+
+function branchItems<T extends BranchItem>(items: readonly T[], ref: string | null): T[] {
+  return items.filter(
+    (item) => ref === ciBranchForIssue(taskBranchKey(item)) || ref === worktreeBranch(item),
+  );
+}
+
+export function* enqueueItemCiSteps(
+  q: Q,
+  event: string,
+  body: unknown,
+  now: number,
+): Steps<boolean> {
+  const found = deliverySuite(event, body);
+  if (!found) return false;
+  const [owner, repo] = found.repository.split("/") as [string, string];
+  const items = yield* ciRunItemsSteps(q, owner, repo);
+  if (items.length === 0 || (found.branch && branchItems(items, found.branch).length === 0))
+    return false;
+  const enqueued = yield* enqueueJobOnceSteps(q, {
+    queue: JOB_KIND.ciHistory,
+    jobKey: `ci-history:${found.repository.toLowerCase()}:${found.suiteId}:${found.head.toLowerCase()}`,
+    payload: found,
+    maxAttempts: ITEM_CI_ATTEMPTS,
+    now,
+  });
+  return enqueued.inserted;
+}
+
+export function itemCiJob(
+  store: Db,
+  binding: (repository: string) => GitHubBinding | null,
+): JobHandler {
+  return async (job, context) => {
+    const parsed = itemCiSuite.safeParse(job.payload);
+    if (!parsed.success) return;
+    if (!(await store.run((q) => releaseJobKeySteps(q, job)))) return;
+    await recordItemCi(store, parsed.data, binding, context.signal);
+  };
+}
+
+class ItemCiReadError extends Error {
+  constructor(
+    path: string,
+    readonly status: number,
+  ) {
+    super(`GitHub Actions read ${path} returned HTTP ${status}`);
+  }
+}
+
+export async function recordItemCi(
+  store: Db,
+  found: ItemCiSuite,
+  binding: (repository: string) => GitHubBinding | null,
+  abort?: AbortSignal,
+) {
+  const { repository, suiteId: id, head, branch } = found;
   const [owner, repo] = repository.split("/") as [string, string];
   const openItems = await store.run((q) => ciRunItemsSteps(q, owner, repo));
-  const matches = (ref: string | null) =>
-    openItems.filter(
-      (item) => ref === ciBranchForIssue(taskBranchKey(item)) || ref === worktreeBranch(item),
-    );
-  if (openItems.length === 0 || (branch && matches(branch).length === 0)) return;
+  if (openItems.length === 0 || (branch && branchItems(openItems, branch).length === 0)) return;
   const github = binding(repository);
   if (!github) return;
   const token = await acquireOperationToken({ ...github, owner, repo }, "ci_read");
-  const signal = AbortSignal.timeout(ITEM_CI_DEADLINE_MS);
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(ITEM_CI_DEADLINE_MS),
+    ...(abort ? [abort] : []),
+  ]);
   const get = async (path: string, accept?: "text") => {
     const response = await github.client.request({
       method: "GET",
@@ -158,6 +161,8 @@ export async function recordItemCiDelivery(
       accept,
       signal,
     });
+    if (response.status === 429 || response.status >= 500)
+      throw new ItemCiReadError(path.replace(/\?.*$/, ""), response.status);
     return response.status === 200 ? response.body : null;
   };
   const runs = z.object({ workflow_runs: z.array(runSchema) });
@@ -180,7 +185,7 @@ export async function recordItemCiDelivery(
             openItems.some((item) => item.linkedPull?.headBranch === run.head_branch))
         ? "pull_request"
         : null;
-  const items = matches(run.head_branch);
+  const items = branchItems(openItems, run.head_branch);
   if (!kind || items.length === 0) return;
   const row: Omit<CiRun, "itemId"> = {
     head,

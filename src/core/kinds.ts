@@ -15,6 +15,7 @@ export const JOB_KIND = {
    * `pullCommentsFor`, not `itemId`, so a restart does not cancel it.
    */
   pullComments: "github.pull_comments",
+  ciHistory: "github.ci_history",
   linearComments: "linear.comments",
   catchup: "linear.catchup",
   visualReviewReminder: "linear.visual_review_reminder",

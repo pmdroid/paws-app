@@ -84,6 +84,8 @@ export type ClaimOptions = {
 
 type FairShare = { holding: number; share: number; workers: number; heldBack: boolean };
 
+export const CI_HISTORY_PARALLEL = 4;
+
 const EXCLUSIVE_QUEUES = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify] as const;
 
 function jsonTextSql(json: string, key: string): string {
@@ -218,6 +220,9 @@ function claimWhere(
     AND NOT (${raw(mergeLaneSql("candidate"))} AND (SELECT count(*) FROM job held WHERE held.id != candidate.id AND held.status = 'running'
       AND (held.locked_until IS NULL OR held.locked_until > ${now}) AND ${raw(mergeLaneSql("held"))}
       AND ${raw(sameLane)}) >= ${Math.max(1, Math.floor(mergeParallel))})
+    AND NOT (candidate.queue = ${JOB_KIND.ciHistory} AND (SELECT count(*) FROM job held
+      WHERE held.queue = ${JOB_KIND.ciHistory} AND held.status = 'running'
+      AND (held.locked_until IS NULL OR held.locked_until > ${now})) >= ${CI_HISTORY_PARALLEL})
     AND NOT (${raw(executionSql("candidate"))} AND EXISTS (SELECT 1 FROM job held WHERE held.id != candidate.id AND held.status = 'running'
       AND (held.locked_until IS NULL OR held.locked_until > ${now}) AND (${raw(executionSql("held"))} OR ${raw(mergeLaneSql("held"))})
       AND ${raw(heldItemId)} = ${raw(itemId)}))`;
@@ -677,6 +682,10 @@ export function* recordReviewerFaultSteps(
   yield* updateLeasedSteps(q, job, {
     payload: drizzleSql`${q.t.job.payload} || ${jsonFromText(JSON.stringify({ reviewerFailure: failure }))}`,
   });
+}
+
+export function* releaseJobKeySteps(q: Q, job: Job) {
+  return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
 export function* isJobCurrentSteps(q: Q, job: Job) {
