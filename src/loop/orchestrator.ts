@@ -144,6 +144,23 @@ import {
   requestTaskClarification,
   type PlanStepState,
 } from "./plan-steps";
+import {
+  activityKey,
+  announceFixRound,
+  finishFixRound,
+  itemEntries,
+  noteCloseoutWait,
+  noteMergeWait,
+  probeStarted,
+  recordTurn,
+  sessionProgress as openSessionProgress,
+  sessionProgressSteps,
+  startPost,
+  startupFailure,
+  workMark,
+  type Deferred,
+  type SessionActivityState,
+} from "./session-activity";
 import { takeLinkedPull } from "./linked-pull";
 import {
   RUNNER_REPOSITORY_REASON,
@@ -197,11 +214,9 @@ import {
   getLinearSessionSteps,
   getTaskModeSteps,
   getCloseoutProgressSteps,
-  activeCloseoutChecksSteps,
   getWorkItemSteps,
   listWorkItemEventRowsSteps,
   isWorkItemRepositoryQuestionSteps,
-  recordLinearTurnSteps,
   saveLinearSessionContextSteps,
   settleLinearCommentsSteps,
   workItemForSessionSteps,
@@ -390,7 +405,6 @@ import {
   type Clock,
   type StageLimits,
   type ResponseTaskMode,
-  type TaskMode,
   type LinearCommand,
   type RepositoryBinding,
   PawsShutdown,
@@ -420,8 +434,6 @@ import {
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
-  COAUTHOR_REJECTION,
-  IDENTITY_REJECTION,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RunnerCapacityWait,
@@ -453,9 +465,7 @@ import {
   announceLinearTurnSteps,
   artifactPublicationReadySteps,
   assertLinearSessionCleanupSteps,
-  attachSessionUpdatesSteps,
   closeoutHeadsStartedSteps,
-  dropUnsentSessionActivitySteps,
   enqueueJobOnceSteps,
   enqueueJobSteps,
   retriedCloseoutPolicySteps,
@@ -465,7 +475,6 @@ import {
   getWorkItemLinearProjectIdSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
-  lastOutboxSequenceSteps,
   latestHumanTurnSteps,
   itemIdsWithLinearIdentifierSteps,
   linearSessionInWorkspaceSteps,
@@ -674,7 +683,6 @@ import {
   type IntakeResult,
   startupFailedSteps,
   startupPausedSteps,
-  startupProbeStartedSteps,
 } from "../intake";
 import {
   createAdmission,
@@ -818,13 +826,7 @@ import {
   withoutPawsComments,
   withoutUntrustedComments,
 } from "./review-replies";
-import {
-  deliverGitHubOutbox,
-  feedbackNoticeSteps,
-  fixRoundFinishedSteps,
-  fixRoundNoticeSteps,
-  queuedNoticeSteps,
-} from "./fix-round-notice";
+import { deliverGitHubOutbox, feedbackNoticeSteps, queuedNoticeSteps } from "./fix-round-notice";
 import { suggestedFindingsSection } from "./pull-comments";
 import {
   acceptedSuggestions,
@@ -900,13 +902,7 @@ import {
   type RebaseConflict,
   type RunnerRebase,
 } from "../merge";
-import {
-  createAcpActivityReporter,
-  KEEPALIVE_MS,
-  LIVE_LINE_MS,
-  publicToolText,
-  type ActivityOrigin,
-} from "./activity";
+import { createAcpActivityReporter, KEEPALIVE_MS, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
@@ -950,9 +946,7 @@ import { durableConversation } from "./conversation";
 import {
   CLOSEOUT_KEEPALIVE_MS,
   closeoutKeepaliveLine,
-  createLinearSessionProgress,
   runningCloseoutSteps,
-  linearSessionProgressSteps,
   type LinearSessionProgress,
 } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
@@ -1562,7 +1556,7 @@ export class Orchestrator {
         (await this.store.run((q) => hasPublishedPullRequestSteps(q, event.sessionId!))) ||
         (await this.sessionPaused(event.sessionId)))
     ) {
-      const turn = await this.recordTurn(event);
+      const turn = await recordTurn(this.sessionActivityState(), event);
       if (turn) turnEventKey = turn.eventKey;
       if (
         turn?.state === "pending" &&
@@ -1839,28 +1833,6 @@ export class Orchestrator {
     });
   }
 
-  private async recordTurn(event: AcceptedLinearEvent) {
-    if (!event.sessionId || event.body === null) return null;
-    const sessionId = event.sessionId;
-    const body = event.body;
-    await this.store.transaction((q) => recordLinearSessionEventSteps(q, event, this.now()));
-    return await this.store.transaction((q) =>
-      recordLinearTurnSteps(q, {
-        eventKey: event.dedupeKey,
-        activityId: event.activityId,
-        sessionId,
-        actorId: "actorId" in event && typeof event.actorId === "string" ? event.actorId : null,
-        body,
-        payload: event.payload,
-        createdAtMs:
-          "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
-            ? event.activityCreatedAtMs
-            : event.updatedAtMs,
-        now: this.now(),
-      }),
-    );
-  }
-
   private async handleLinearEvent(
     event: AcceptedLinearEvent,
     awaitAdmission = true,
@@ -1891,7 +1863,7 @@ export class Orchestrator {
             activateLinearItemSteps(q, sessionId, questionItem.id),
           );
         }
-        const turn = await this.recordTurn(event);
+        const turn = await recordTurn(this.sessionActivityState(), event);
         if (turn?.state !== "pending") return;
         event = {
           ...event,
@@ -2032,7 +2004,7 @@ export class Orchestrator {
       await this.flush();
       return true;
     }
-    await this.recordTurn(event);
+    await recordTurn(this.sessionActivityState(), event);
     return true;
   }
 
@@ -2149,21 +2121,6 @@ export class Orchestrator {
         initial && webhookAcknowledgement ? event : undefined,
       );
     };
-  }
-
-  private async startPost(id: number): Promise<void> {
-    const row = await this.store.run((q) => getOutboxSteps(q, id));
-    const orderingKey = row?.orderingKey;
-    if (orderingKey == null) return;
-    await this.store.transaction((q) => attachSessionUpdatesSteps(q, id, this.now()));
-    await this.store.run((q) =>
-      dropUnsentSessionActivitySteps(q, {
-        orderingKey,
-        body: FIRST_ACTIVITY_BODY,
-        error: `Sent as outbox ${id}.`,
-        now: this.now(),
-      }),
-    );
   }
 
   private async enqueueSessionProgress(
@@ -2788,10 +2745,10 @@ export class Orchestrator {
       if (await this.waitingForConversation(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
-      await this.announceFixRound(job);
+      await announceFixRound(this.sessionActivityState(), job);
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
-      await this.finishFixRound(job);
+      await finishFixRound(this.sessionActivityState(), job);
     });
     jobs.register(JOB_KIND.reverify, async (job, context) => {
       const itemId = readString(job.payload, "itemId");
@@ -2904,7 +2861,7 @@ export class Orchestrator {
         await this.mergeAttempt(job, context, (wait) => {
           waiting = wait;
         });
-        if (ownerId !== null) await this.noteMergeWait(ownerId, waiting);
+        if (ownerId !== null) await noteMergeWait(this.sessionActivityState(), ownerId, waiting);
       } catch (error) {
         if (ownerId !== null) this.statusLines.end(ownerId, "merge");
         if (
@@ -3091,37 +3048,6 @@ export class Orchestrator {
               : "normal",
           ),
     );
-  }
-
-  private async announceFixRound(job: Job): Promise<void> {
-    await this.store
-      .transaction((q) => fixRoundNoticeSteps(q, job, this.now()))
-      .catch((error: unknown) =>
-        journalCaught(
-          error,
-          "orchestrator.announceFixRound",
-          null,
-          undefined,
-          this.options.journal,
-        ),
-      );
-  }
-
-  private async finishFixRound(job: Job): Promise<void> {
-    const itemId = readString(job.payload, "itemId");
-    const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (!item || ["queued", "running", "recovering"].includes(item.state)) return;
-    await this.store
-      .transaction((q) => fixRoundFinishedSteps(q, job, this.now()))
-      .catch((error: unknown) =>
-        journalCaught(
-          error,
-          "orchestrator.finishFixRound",
-          itemId,
-          undefined,
-          this.options.journal,
-        ),
-      );
   }
 
   private async deliverGitHubMessage(message: OutboxRow): Promise<void> {
@@ -5174,7 +5100,7 @@ export class Orchestrator {
     const controller = live.controller;
     const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
-    const sessionProgress = await this.sessionProgress(item, mode);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item, mode);
     await sessionProgress?.phase("working");
     const activity = createAcpActivityReporter(
       (update, origin) => {
@@ -5183,7 +5109,7 @@ export class Orchestrator {
             item,
             update.kind,
             update.body,
-            this.activityKey(item.id, `${run.id}:answer`, origin),
+            activityKey(this.sessionActivityState(), item.id, `${run.id}:answer`, origin),
             update,
           );
       },
@@ -5289,7 +5215,7 @@ export class Orchestrator {
           ...(hostTools ? { hostTools } : {}),
           onEvent: (event, origin) => {
             if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-              if (!toolCalled) this.probeStarted(item.id);
+              if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
               toolCalled = true;
             }
             activity.onEvent(event, origin);
@@ -5385,7 +5311,11 @@ export class Orchestrator {
         !controller.signal.aborted &&
         (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
       ) {
-        if (starting && !toolCalled && (await this.startupFailure(item.id, error))) {
+        if (
+          starting &&
+          !toolCalled &&
+          (await startupFailure(this.sessionActivityState(), item.id, error))
+        ) {
           this.preparationFailures.add(error as object);
           throw error;
         }
@@ -5435,7 +5365,7 @@ export class Orchestrator {
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
-    const sessionProgress = await this.sessionProgress(item);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     const stopKeepalive = this.startKeepalive(item, live, sessionProgress, run.id);
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
@@ -5453,7 +5383,7 @@ export class Orchestrator {
         item,
         "action",
         body,
-        this.activityKey(item.id, `${run.id}:live`),
+        activityKey(this.sessionActivityState(), item.id, `${run.id}:live`),
         { ephemeral: true, action: details },
       ).then((allowed) => (allowed ? this.flush() : undefined));
     };
@@ -5464,7 +5394,7 @@ export class Orchestrator {
           item,
           update.kind,
           update.body,
-          this.activityKey(item.id, `${run.id}:acp`, origin),
+          activityKey(this.sessionActivityState(), item.id, `${run.id}:acp`, origin),
           update,
         );
       },
@@ -5520,7 +5450,7 @@ export class Orchestrator {
             : `Fixing ${label} for ${item.linearIdentifier}, fix attempt ${round} of ${limit}.`;
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
-      if (working !== undefined) await this.startPost(working);
+      if (working !== undefined) await startPost(this.sessionActivityState(), working);
       if (!this.taskAccess())
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
@@ -5620,7 +5550,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
-      workBefore = await this.workMark(item.id);
+      workBefore = await workMark(this.sessionActivityState(), item.id);
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -5653,7 +5583,7 @@ export class Orchestrator {
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-            if (!toolCalled) this.probeStarted(item.id);
+            if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
             toolCalled = true;
           }
           activity.onEvent(event, origin);
@@ -5721,7 +5651,8 @@ export class Orchestrator {
         const error = new Error(
           executed.run.errorMessage ?? "The agent stopped before it started.",
         );
-        if (await this.startupFailure(item.id, error, workBefore)) throw error;
+        if (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
+          throw error;
       }
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
@@ -5944,7 +5875,7 @@ export class Orchestrator {
         !githubFault &&
         starting &&
         !toolCalled &&
-        (await this.startupFailure(item.id, error, workBefore))
+        (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
       )
         this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -6829,7 +6760,7 @@ export class Orchestrator {
       );
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
-    const sessionProgress = await this.sessionProgress(item);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.phase("verifying");
     const checkoutExclusions = (await this.runCheckout(item)).checks;
     const deps = await this.agentDeps(item);
@@ -7008,7 +6939,7 @@ export class Orchestrator {
         item,
         "thought",
         body,
-        this.activityKey(item.id, key),
+        activityKey(this.sessionActivityState(), item.id, key),
         {},
         () => {
           if (live) live.progress = body;
@@ -7049,12 +6980,12 @@ export class Orchestrator {
       step: async (...args: Parameters<typeof recorded.step>) => {
         await recordedProgress.step(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head, () => gateOpen);
+        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
       finish: async (...args: Parameters<typeof recorded.finish>) => {
         await recordedProgress.finish(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head, () => gateOpen);
+        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
@@ -8022,32 +7953,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         retryBaseline,
         startedAt: this.now(),
       }),
-    );
-  }
-
-  private probeStarted(itemId: string): void {
-    void this.store
-      .transaction((q) => startupProbeStartedSteps(q, itemId))
-      .catch((error: unknown) => journalCaught(error, "orchestrator.probeStarted", itemId));
-  }
-
-  private workMark(itemId: string): Promise<string[]> {
-    return this.store.run(function* (q) {
-      const candidate = yield* getItemCandidateSteps(q, itemId);
-      const item = yield* getWorkItemSteps(q, itemId);
-      return [candidate?.sha, item?.checkpoint?.baseSha, item?.checkpoint?.wipCommit].filter(
-        (sha) => sha !== undefined,
-      );
-    });
-  }
-
-  private async startupFailure(itemId: string, error: unknown, workBefore?: string[]) {
-    if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
-    return (
-      workBefore === undefined ||
-      (await this.workMark(itemId)).every((sha) => workBefore.includes(sha))
     );
   }
 
@@ -9449,7 +9354,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (facts === null) return { kind: "obsolete" };
     const newPublication = facts.pull === null || facts.head !== candidateHead;
-    if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
+    if (newPublication)
+      await (await openSessionProgress(this.sessionActivityState(), item))?.phase("publishing");
     const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
       db: this.store,
@@ -9645,7 +9551,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       "ordered",
     );
     await this.attachEvidence(item, published.head);
-    const sessionProgress = await this.sessionProgress(item);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     if (published.pull.url) await sessionProgress?.link("Pull request", published.pull.url);
     if (newPublication || published.head !== candidateHead) await sessionProgress?.phase("merging");
     else await sessionProgress?.reach("merging");
@@ -10193,7 +10099,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
-    const progress = yield* this.sessionProgressSteps(q, item);
+    const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.mergeStatus(q, body, reason);
     void this.flush().catch((caughtError10) => {
       journalCaught(
@@ -10946,7 +10852,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (outcome === "answered" && open.kind === "plan-approval") {
       const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
       if (item?.state === "completed")
-        await (await this.sessionProgress(item, "plan"))?.phase("completed");
+        await (
+          await openSessionProgress(this.sessionActivityState(), item, "plan")
+        )?.phase("completed");
     }
     await this.flush();
     return outcome;
@@ -11999,7 +11907,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return;
     }
     const mode = yield* getTaskModeSteps(q, item.id);
-    const progress = yield* this.sessionProgressSteps(
+    const progress = yield* sessionProgressSteps(
+      this.sessionActivityState(),
       q,
       item,
       isResponseTaskMode(mode) ? mode : "code",
@@ -12672,6 +12581,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!(yield* this.stoppedSteps(q, item.id))) yield* progress.steps.plan(q, steps);
   }
 
+  private sessionActivityState(): SessionActivityState {
+    return {
+      store: this.store,
+      options: this.options,
+      tracker: () => this.tracker,
+      activitySeqs: this.activitySeqs,
+      statusLines: this.statusLines,
+      now: () => this.now(),
+    };
+  }
+
   private planStepState(): PlanStepState {
     return {
       store: this.store,
@@ -12863,60 +12783,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
-          : this.activityKey(item.id, `reply:${item.id}`);
+          : activityKey(this.sessionActivityState(), item.id, `reply:${item.id}`);
         await this.post(item, "response", publicToolText(text), key, {}, "ordered");
         await this.flush();
         return { posted: true };
       },
     };
-  }
-
-  private async sessionProgress(item: WorkItemRecord, mode: TaskMode = "code") {
-    if (!this.tracker?.updateSession) return null;
-    const sessionId = this.activitySession(item);
-    return sessionId === null
-      ? null
-      : await createLinearSessionProgress(
-          this.store,
-          sessionId,
-          item.linearIdentifier,
-          () => this.now(),
-          mode,
-          item.id,
-        );
-  }
-
-  private *sessionProgressSteps(q: Q, item: WorkItemRecord, mode: TaskMode = "code") {
-    if (!this.tracker?.updateSession) return null;
-    const sessionId = this.activitySession(item);
-    return sessionId === null
-      ? null
-      : yield* linearSessionProgressSteps(
-          q,
-          sessionId,
-          item.linearIdentifier,
-          () => this.now(),
-          mode,
-          item.id,
-        );
-  }
-
-  /**
-   * The outbox key for an agent update. An update read from a runner event is keyed by that event,
-   * so a replay after a restart finds its earlier row. Any other update takes the next number
-   * after the keys already stored, so a key from before a restart is not reused.
-   */
-  private activityKey(itemId: string, prefix: string, origin?: ActivityOrigin): Deferred<string> {
-    if (origin)
-      return `${prefix}:${origin.runId}:${origin.generation}:${origin.sequence}:${origin.part}`;
-    return (q) => this.activitySequenceSteps(q, itemId, prefix);
-  }
-
-  private *activitySequenceSteps(q: Q, itemId: string, prefix: string): Steps<string> {
-    const sequences = itemEntries(this.activitySeqs, itemId);
-    const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
-    sequences.set(prefix, next);
-    return `${prefix}:${next}`;
   }
 
   private post(
@@ -13040,7 +12912,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
     live.refreshCloseout = async () => {
       if (!live.sessionId) return;
-      const session = (q: Q) => this.sessionProgressSteps(q, item);
+      const session = (q: Q) => sessionProgressSteps(this.sessionActivityState(), q, item);
       await this.queuePost(item.id, function* (q) {
         const next = checkKey(yield* runningCloseoutSteps(q, item.id));
         if (!live.refreshCloseout || live.controller.signal.aborted || next === active) return;
@@ -13118,40 +12990,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         journalCaught(error, "orchestrator.statusLine", itemId, undefined, this.options.journal);
         return true;
       });
-  }
-
-  private async noteCloseoutWait(itemId: string, head: string, open: () => boolean): Promise<void> {
-    try {
-      if (!open()) return;
-      const checks = await this.store.run((q) => activeCloseoutChecksSteps(q, itemId));
-      const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
-      if (open()) this.statusLines.note(itemId, { phase: "closeout", head, steps });
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.noteCloseoutWait",
-        itemId,
-        undefined,
-        this.options.journal,
-      );
-    }
-  }
-
-  private async noteMergeWait(itemId: string, wait: MergeWait | undefined): Promise<void> {
-    try {
-      const pull =
-        wait?.reason === "ci" && wait.head
-          ? await this.store.run((q) => getItemPullRequestSteps(q, itemId))
-          : null;
-      this.statusLines.note(
-        itemId,
-        pull && wait?.head
-          ? { phase: "merge", head: wait.head, pullNumber: pull.pullNumber, message: wait.message }
-          : null,
-      );
-    } catch (error) {
-      journalCaught(error, "orchestrator.noteMergeWait", itemId, undefined, this.options.journal);
-    }
   }
 
   private *postSteps(
@@ -13271,7 +13109,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private *announceMergedSteps(q: Q, item: WorkItemRecord): Steps<void> {
-    const progress = yield* this.sessionProgressSteps(q, item);
+    const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.phase(q, "completed");
     yield* this.postStatusSteps(q, item, "completed");
   }
@@ -16958,8 +16796,6 @@ type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
   proof?: readonly string[];
 };
 
-type Deferred<T> = T | ((q: Q) => Steps<T>);
-
 function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
   return typeof value === "function" ? yield* (value as (q: Q) => Steps<T>)(q) : value;
 }
@@ -17287,10 +17123,4 @@ function sortedWait(wait: ItemWait): ItemWait {
 
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
-}
-
-function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Map<string, V> {
-  const entries = byItem.get(itemId) ?? new Map<string, V>();
-  byItem.set(itemId, entries);
-  return entries;
 }
