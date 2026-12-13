@@ -227,9 +227,9 @@ export async function recordItemCi(
           tests: /^test(?:\s|$)/i.test(name) ? null : [],
         }));
     }
-    const found = failedJobs;
-    await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, found));
-    failed = found;
+    const saved = failedJobs;
+    await store.run((q) => saveCiRunJobsSteps(q, row, itemIds, saved));
+    failed = saved;
   } finally {
     activeJobReads.delete(attempt);
   }
