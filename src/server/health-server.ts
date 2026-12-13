@@ -3,12 +3,12 @@ import { createHealthReport, type HealthOptions } from "./health";
 const LOOPBACK = "127.0.0.1";
 
 export function startHealthServer(
-  options: { port: number } & Omit<HealthOptions, "linearWebhook" | "githubWebhook">,
+  options: Omit<HealthOptions, "linearWebhook" | "githubWebhook">,
 ): Bun.Server<undefined> {
   const health = createHealthReport({ ...options, linearWebhook: false, githubWebhook: false });
   return Bun.serve({
     hostname: LOOPBACK,
-    port: options.port,
+    port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
       if (request.method !== "GET" || path !== "/health")

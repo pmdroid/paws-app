@@ -10,6 +10,7 @@ import {
   MODEL_PRICES_PATH,
   RUNNER_PRICES_PATH,
 } from "../infra-costs";
+import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
@@ -326,6 +327,8 @@ export type ServerOptions = {
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
   role?: string;
+  /** A worker's only listener: GET /health on loopback, on a port of its own. */
+  healthOnly?: boolean;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
@@ -368,6 +371,14 @@ export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | 
 }
 
 export function startServer(options: ServerOptions = {}): Bun.Server<undefined> {
+  if (options.healthOnly)
+    return startHealthServer({
+      ...(serverStore(options) ? { store: serverStore(options) } : {}),
+      ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
+      ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
+      ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+      ...(options.role === undefined ? {} : { role: options.role }),
+    });
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
   const linearSecret = options.linearWebhookSecret ?? null;

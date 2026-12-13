@@ -1145,16 +1145,6 @@ export function* runPendingJobNowSteps(q: Q, id: number, now: number) {
   );
 }
 
-export function* runPendingJobKeyNowSteps(q: Q, jobKey: string, now: number) {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({ runAt: now })
-      .where(and(eq(job.jobKey, jobKey), eq(job.status, "pending"), gt(job.runAt, now))),
-  );
-}
-
 export function* leasedJobsForItemSteps(q: Q, queue: string, itemId: string, now: number) {
   const { job } = q.t;
   const rows = yield* q.all(

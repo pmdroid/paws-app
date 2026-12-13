@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull } from "drizzle-orm";
 import { JOB_KIND, type Checkpoint } from "../src/core";
 import {
   beginImplementRun,
@@ -12,7 +12,6 @@ import {
   listJobs,
   roleComponents,
   runOwner,
-  runPendingJobKeyNowSteps,
   RUN_TAKEOVER_JOB,
   type Db,
   type InstanceRole,
@@ -202,7 +201,7 @@ describe("role components", () => {
 
     first.proc.kill("SIGKILL");
     await first.proc.exited;
-    await store.run((q) => runPendingJobKeyNowSteps(q, RUN_TAKEOVER_JOB, Date.now()));
+    await takeoverNow(store);
     await waitFor(
       async () => {
         await sample();
@@ -210,7 +209,7 @@ describe("role components", () => {
       },
       { timeoutMs: 20_000, what: "the second worker to take over the run" },
     );
-    await store.run((q) => runPendingJobKeyNowSteps(q, RUN_TAKEOVER_JOB, Date.now()));
+    await takeoverNow(store);
     await waitFor(
       async () => {
         await sample();
@@ -256,3 +255,21 @@ describe("role components", () => {
     expect((await health(all.url)).checks.jobProgress?.reason).not.toBe("not_observed");
   }, 40_000);
 });
+
+function takeoverNow(store: Db) {
+  const now = Date.now();
+  return store.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.job)
+        .set({ runAt: now })
+        .where(
+          and(
+            eq(q.t.job.jobKey, RUN_TAKEOVER_JOB),
+            eq(q.t.job.status, "pending"),
+            gt(q.t.job.runAt, now),
+          ),
+        ),
+    ),
+  );
+}
