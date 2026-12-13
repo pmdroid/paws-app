@@ -73,7 +73,7 @@ export function openDatadogTokens(options: {
   ): Promise<DatadogToken> {
     const role = { ...config.role, logGroups: [], namespaces: [] };
     const watch = signal === undefined ? {} : { signal };
-    const token = await sessions.use(
+    const issued = await sessions.use(
       key,
       role,
       async (session) => {
@@ -96,10 +96,10 @@ export function openDatadogTokens(options: {
       },
       signal,
     );
-    if (token.expiresAt <= now() + RENEW_BEFORE_MS)
+    if (issued.expiresAt <= now() + RENEW_BEFORE_MS)
       throw refused("unavailable", "Datadog returned a token that has already expired.");
     const identity = await api
-      .currentUser({ site: config.site, accessToken: token.accessToken, ...watch })
+      .currentUser({ site: config.site, accessToken: issued.accessToken, ...watch })
       .catch((error: unknown) => {
         if (signal?.aborted) throw error;
         throw classifyDatadog(error);
@@ -119,7 +119,7 @@ export function openDatadogTokens(options: {
         "wrong_identity",
         "The identity mapping points at a different service account than the approved one.",
       );
-    return token;
+    return issued;
   }
 
   async function token(

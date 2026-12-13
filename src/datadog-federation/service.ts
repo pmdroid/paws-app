@@ -1,4 +1,10 @@
-import { AwsConnectionError, newExternalId, openAwsSessions, type AwsApi } from "../aws-connection";
+import {
+  AwsConnectionError,
+  newExternalId,
+  openAwsSessions,
+  sdkAwsApi,
+  type AwsApi,
+} from "../aws-connection";
 import {
   ConnectionError,
   approvedOrigin,
@@ -224,7 +230,7 @@ function describe(binding: Binding | null, view: ConnectionView | null) {
 export function openDatadogFederation(options: {
   db: Db;
   connections: Connections;
-  aws: AwsApi;
+  aws?: AwsApi;
   enabled: () => Promise<boolean>;
   fetch?: DatadogFetch;
   now?: () => number;
@@ -232,7 +238,11 @@ export function openDatadogFederation(options: {
   const { db, connections } = options;
   const now = options.now ?? Date.now;
   const api = httpDatadogRestApi({ now, ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const tokens = openDatadogTokens({ sessions: openAwsSessions({ api: options.aws, now }), api, now });
+  const tokens = openDatadogTokens({
+    sessions: openAwsSessions({ api: options.aws ?? sdkAwsApi(), now }),
+    api,
+    now,
+  });
 
   const gate = async () => {
     if (!(await options.enabled().catch(() => false)))

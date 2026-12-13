@@ -156,6 +156,9 @@ import {
   SLACK_MODEL_SETTINGS_PATH,
   handleSlackModelSettingsRequest,
   homeSlackModel,
+  DATADOG_FEDERATION_SETTINGS_PATH,
+  handleDatadogFederationSettingsRequest,
+  homeDatadogFederation,
   type TelemetrySettingsOptions,
   handleStorageCleanupRequest,
   handleStorageUsageRequest,
@@ -1216,6 +1219,35 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         settings: homeSlackModel(home, store),
         workspaceId,
         csrfToken,
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
+  }
+  if (
+    (path === DATADOG_FEDERATION_SETTINGS_PATH ||
+      path.startsWith(`${DATADOG_FEDERATION_SETTINGS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const home = secrets.agentSettings.home;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (
+      (await handleDatadogFederationSettingsRequest(request, {
+        home,
+        federation: homeDatadogFederation(home, store),
+        workspaceId,
+        csrfToken,
+        audit: (action, subject) =>
+          auditWorkspaceAccess(store, {
+            workspaceId,
+            userId: principal?.userId ?? null,
+            action,
+            subject,
+            now: Date.now(),
+          }),
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
         ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
       })) ?? Response.json({ error: "Not found" }, { status: 404 })

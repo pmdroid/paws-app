@@ -43,6 +43,15 @@ export class DatadogApiError extends Error {
 }
 
 const DEFAULT_TOKEN_SECONDS = 15 * 60;
+const ENDPOINTS = {
+  token: "v2/delegated-token",
+  user: "v2/current_user",
+  monitors: "v1/monitor/search",
+} as const;
+export type DatadogEndpoint = keyof typeof ENDPOINTS;
+
+export const datadogUrl = (site: DatadogSite, endpoint: DatadogEndpoint) =>
+  `${datadogApiOrigin(site)}/api/${ENDPOINTS[endpoint]}`;
 const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 export function delegatedProof(proof: CallerIdentityProof): string {
@@ -85,10 +94,11 @@ export function httpDatadogRestApi(
 
   async function call(
     site: DatadogSite,
-    path: string,
-    init: RequestInit & { headers: Record<string, string> },
+    endpoint: DatadogEndpoint,
+    { query, ...init }: RequestInit & { headers: Record<string, string>; query?: string },
   ): Promise<unknown> {
-    const response = await send(`${datadogApiOrigin(site)}${path}`, {
+    const search = query === undefined ? "" : `?${query}`;
+    const response = await send(`${datadogUrl(site, endpoint)}${search}`, {
       ...init,
       redirect: "error",
       headers: { Accept: "application/json", ...init.headers },
@@ -107,7 +117,7 @@ export function httpDatadogRestApi(
 
   return {
     async exchange(input) {
-      const body = await call(input.site, "/api/v2/delegated-token", {
+      const body = await call(input.site, "token", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -120,7 +130,7 @@ export function httpDatadogRestApi(
     },
 
     async currentUser(input) {
-      const body = await call(input.site, "/api/v2/current_user", {
+      const body = await call(input.site, "user", {
         method: "GET",
         headers: bearer(input.accessToken),
         ...watch(input.signal),
@@ -130,7 +140,8 @@ export function httpDatadogRestApi(
 
     async searchMonitors(input) {
       const query = new URLSearchParams({ query: input.query, per_page: "100" });
-      const body = (await call(input.site, `/api/v1/monitor/search?${query}`, {
+      const body = (await call(input.site, "monitors", {
+        query: query.toString(),
         method: "GET",
         headers: bearer(input.accessToken),
         ...watch(input.signal),

@@ -106,6 +106,12 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("GET PUT DELETE", "/api/settings/datadog-federation", "canonical", "src/settings", {
+    sample: "/api/settings/datadog-federation",
+  }),
+  api("POST", "/api/settings/datadog-federation/test", "canonical", "src/settings", {
+    sample: "/api/settings/datadog-federation/test",
+  }),
   api("GET PUT", "/api/settings/slack-model", "canonical", "src/settings", {
     sample: "/api/settings/slack-model",
   }),

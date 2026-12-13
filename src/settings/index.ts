@@ -91,3 +91,8 @@ export {
   handleSlackModelSettingsRequest,
   homeSlackModel,
 } from "./slack-model";
+export {
+  DATADOG_FEDERATION_SETTINGS_PATH,
+  handleDatadogFederationSettingsRequest,
+  homeDatadogFederation,
+} from "./datadog-federation";

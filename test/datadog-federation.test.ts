@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fakeAwsApi, newExternalId, signCallerIdentity } from "../src/aws-connection";
+import { useSettingsStore, writeExperimentalSettings } from "../src/config";
 import { openConnections } from "../src/connections";
 import { consumeWorkspaceBootstrap, putWorkspaceUser, updateSetting, type Db } from "../src/db";
 import {
@@ -12,13 +13,16 @@ import {
   fakeDatadog,
   openDatadogFederation,
   sessionArn,
+  type DatadogFederationStatus,
   type FakeDatadogAccount,
 } from "../src/datadog-federation";
 import { openToolGrants, type ToolContext } from "../src/tool-grants";
 import { openToolRegistry, type ToolSource } from "../src/tool-registry";
+import { handleDatadogFederationSettingsRequest } from "../src/settings";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempHome } from "./helpers";
 import { sqlRows, tempStore } from "./pglite";
+import { sectionSettings } from "./saved-settings";
 
 const ACCOUNT = "222233334444";
 const ROLE = `arn:aws:iam::${ACCOUNT}:role/PawsDatadog`;
@@ -198,6 +202,7 @@ async function world() {
     });
   const requests = () => datadog.calls.filter((call) => call.path !== "/api/v2/delegated-token");
   return {
+    home,
     db,
     clock,
     flag,
@@ -321,29 +326,43 @@ test("a matching role, organization and service account reads a permitted aggreg
   expect(w.datadog.calls.filter((call) => call.path === "/api/v2/delegated-token")).toHaveLength(1);
 });
 
-test("a mismatched role, account, organization or service identity, or a missing mapping, leaves no usable grant", async () => {
-  const cases: [string, (w: Awaited<ReturnType<typeof world>>, id: string) => void][] = [
-    ["no_mapping", () => undefined],
-    ["no_mapping", (w, id) => w.map(SERVICE_ACCOUNT, id, ORG, OTHER_ROLE)],
-    ["no_mapping", (w, id) => w.map(SERVICE_ACCOUNT, id, OTHER_ORG)],
-    ["wrong_identity", (w, id) => w.map(OTHER_SERVICE_ACCOUNT, id)],
-    ["personal_account", (w, id) => w.map(PERSON, id)],
-    [
-      "role",
-      (w, id) => {
-        w.map(SERVICE_ACCOUNT, id);
-        w.aws.state.answerAs = "999988887777";
-      },
-    ],
-    [
-      "wrong_organization",
-      (w, id) => {
-        w.map(SERVICE_ACCOUNT, id);
-        w.datadog.state.answerOrg = OTHER_ORG;
-      },
-    ],
-  ];
-  for (const [failure, arrange] of cases) {
+const CASES: [string, (w: Awaited<ReturnType<typeof world>>, id: string) => void, string][] = [
+  ["no_mapping", () => undefined, "a missing mapping"],
+  [
+    "no_mapping",
+    (w, id) => w.map(SERVICE_ACCOUNT, id, ORG, OTHER_ROLE),
+    "a mapping for another role",
+  ],
+  [
+    "no_mapping",
+    (w, id) => w.map(SERVICE_ACCOUNT, id, OTHER_ORG),
+    "a mapping in another organization",
+  ],
+  [
+    "wrong_identity",
+    (w, id) => w.map(OTHER_SERVICE_ACCOUNT, id),
+    "a mapping to another service account",
+  ],
+  ["personal_account", (w, id) => w.map(PERSON, id), "a mapping to a person"],
+  [
+    "role",
+    (w, id) => {
+      w.map(SERVICE_ACCOUNT, id);
+      w.aws.state.answerAs = "999988887777";
+    },
+    "a role answering as another AWS account",
+  ],
+  [
+    "wrong_organization",
+    (w, id) => {
+      w.map(SERVICE_ACCOUNT, id);
+      w.datadog.state.answerOrg = OTHER_ORG;
+    },
+    "a token for another organization",
+  ],
+];
+for (const [failure, arrange, label] of CASES)
+  test(`${label} leaves no usable grant`, async () => {
     const w = await world();
     const connected = await w.connect();
     arrange(w, connected.connectionId);
@@ -356,8 +375,7 @@ test("a mismatched role, account, organization or service identity, or a missing
     expect((await w.federation.status("W1")).blocked).toBe(result.detail);
     expect((await w.registry.bind(w.channel)).definitions).toEqual([]);
     expect(w.requests().filter((call) => call.path === "/api/v1/monitor/search")).toEqual([]);
-  }
-});
+  });
 
 test("with the switch off nothing is offered, set up or exchanged", async () => {
   const w = await world();
@@ -500,4 +518,79 @@ test("the same unauthorized resource is denied under both the federated and the 
   expect((await (await tokenOnly.bind(w.channel)).call(searchName, {})).isError).toBeUndefined();
   expect(searches()).toBe(before + 1);
   expect(w.tokenReads).toEqual(["payroll@prod"]);
+});
+
+test("the admin route is closed with the switch off, admin-only, and sets up, tests and disconnects", async () => {
+  const w = await world();
+  const settings = await useSettingsStore(w.home, sectionSettings(w.db));
+  cleanup.push(() => settings.release());
+  const audits: string[] = [];
+  const route = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    role = "admin",
+    csrf = "csrf-1",
+  ) => {
+    const response = await handleDatadogFederationSettingsRequest(
+      new Request(`http://127.0.0.1:8787${path}`, {
+        method,
+        headers: { "x-paws-csrf": csrf, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      {
+        home: w.home,
+        federation: w.federation,
+        workspaceId: "W1",
+        csrfToken: "csrf-1",
+        role,
+        userId: "admin-W1",
+        audit: async (_action, subject) => {
+          audits.push(subject);
+        },
+      },
+    );
+    return {
+      status: response!.status,
+      body: (await response!.json()) as DatadogFederationStatus & { error?: string },
+    };
+  };
+  const base = "/api/settings/datadog-federation";
+
+  expect((await route("GET", base)).status).toBe(404);
+  await writeExperimentalSettings(w.home, { slackAgent: true });
+  expect((await route("GET", base, undefined, "member")).status).toBe(403);
+  expect((await route("PUT", base, w.setup, "admin", "wrong")).status).toBe(403);
+  expect((await route("POST", base)).status).toBe(405);
+
+  const empty = await route("GET", base);
+  expect(empty.body.connected).toBeNull();
+  expect(empty.body.eligibility.fallback).toBe(NO_FEDERATION_FALLBACK);
+  expect(empty.body.eligibility.restOnly).toContain("REST API only");
+
+  const refused = await route("PUT", base, { ...w.setup, site: "us1-fed" });
+  expect(refused.status).toBe(400);
+  expect(refused.body.error).toContain(NO_FEDERATION_FALLBACK);
+
+  const saved = await route("PUT", base, w.setup);
+  expect(saved.status).toBe(200);
+  const arn = saved.body.connected!.roleSessionArn;
+  expect(saved.body.steps.join("\n")).toContain(`arn_pattern ${arn}`);
+  expect(saved.body.blocked).toBe("Run a read test before agents can use Datadog.");
+
+  const failed = await route("POST", `${base}/test`);
+  expect(failed.body.connected!.readTest?.failure).toBe("no_mapping");
+  w.map(SERVICE_ACCOUNT, saved.body.connected!.connectionId);
+  const passed = await route("POST", `${base}/test`);
+  expect(passed.body.blocked).toBeNull();
+  expect(JSON.stringify(passed.body)).not.toContain("DD-FED-TOKEN");
+
+  const gone = await route("DELETE", base);
+  expect(gone.body.connected).toBeNull();
+  expect(audits).toEqual([
+    `Saved Datadog federation eu1 for checkout@prod through ${ROLE}`,
+    "Datadog federation read test: no_mapping",
+    "Datadog federation read test: passed",
+    "Disconnected Datadog federation",
+  ]);
 });

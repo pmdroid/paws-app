@@ -1,5 +1,5 @@
 import type { CallerIdentityProof } from "../aws-connection";
-import type { DatadogFetch } from "./api";
+import { datadogUrl, type DatadogEndpoint, type DatadogFetch } from "./api";
 import { DATADOG_SITES, datadogApiOrigin, type DatadogSite } from "./config";
 
 export type FakeDatadogAccount = {
@@ -105,11 +105,13 @@ export function fakeDatadog(options: {
       return response;
     };
     if (site === null) return record(reply({ errors: ["Not Found"] }, 404));
-    if (method === "POST" && parsed.pathname === "/api/v2/delegated-token")
-      return record(exchange(site, headers));
+    const endpoint = (["token", "user", "monitors"] as DatadogEndpoint[]).find(
+      (entry) => site !== null && datadogUrl(site, entry) === `${parsed.origin}${parsed.pathname}`,
+    );
+    if (method === "POST" && endpoint === "token") return record(exchange(site, headers));
     const { token, held } = holder(site, headers);
     if (held === null) return record(reply({ errors: ["Unauthorized"] }, 401), token);
-    if (method === "GET" && parsed.pathname === "/api/v2/current_user") {
+    if (method === "GET" && endpoint === "user") {
       const { account } = held;
       return record(
         reply({
@@ -127,7 +129,7 @@ export function fakeDatadog(options: {
         token,
       );
     }
-    if (method === "GET" && parsed.pathname === "/api/v1/monitor/search") {
+    if (method === "GET" && endpoint === "monitors") {
       if (held.account.monitorsRead === false)
         return record(reply({ errors: ["Forbidden"] }, 403), token);
       return record(reply({ monitors, metadata: { total_count: monitors.length } }), token);
