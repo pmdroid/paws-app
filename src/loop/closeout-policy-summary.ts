@@ -1,8 +1,9 @@
-import { ensureBareMirror, git } from "../acp";
+import { ensureBareMirror, git, mirrorPath } from "../acp";
 import {
   diskMirrorMain,
   FETCH_TIMEOUT_MS,
   policySummary,
+  type GitReader,
   type PolicySummary,
 } from "../closeout-spec";
 import type { RepositoryBinding } from "../core";
@@ -56,9 +57,30 @@ export async function saveMirrorPolicySummary(
   }
 }
 
+async function saveGitHubPolicySummary(
+  store: Db,
+  workspaceId: string,
+  repository: string,
+  path: string,
+  reader: GitReader,
+  readAt: number,
+) {
+  const main = await reader.fetchOriginMain(path);
+  if (!main.ok) throw new Error(main.stderr);
+  const summary = await policySummary(path, main.commit, reader);
+  for (;;) {
+    const old = await store.run((q) => closeoutPolicySummarySteps(q, workspaceId, repository));
+    if (old && readAt <= old.readAt) return;
+    const row = { workspaceId, repository, commit: main.commit, readAt, summary };
+    if (await store.run((q) => saveCloseoutPolicySummarySteps(q, row, old ?? null))) return;
+  }
+}
+
 export async function refreshCloseoutPolicySummary(options: {
   store: Db;
   pawsRoot: string;
+  mirrors: boolean;
+  github: GitReader;
   signal: AbortSignal;
   now: number;
   repositoryToken: (repository: RepositoryBinding, workspaceId: string) => Promise<string>;
@@ -72,6 +94,11 @@ export async function refreshCloseoutPolicySummary(options: {
   try {
     const binding = options.resolveRepository(repository);
     if (!binding) throw new Error("Invalid repository name.");
+    if (!options.mirrors) {
+      const path = mirrorPath(options.pawsRoot, binding.owner, binding.repo);
+      await saveGitHubPolicySummary(store, workspaceId, repository, path, options.github, now);
+      return true;
+    }
     const { path } = await ensureBareMirror({
       ...binding,
       pawsRoot: options.pawsRoot,

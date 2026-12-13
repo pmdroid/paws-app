@@ -3054,6 +3054,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const refreshed = await refreshCloseoutPolicySummary({
           store,
           pawsRoot: paths.home,
+          mirrors: githubMirrorsOn(loadSettings(paths.home)),
+          github: githubGitReader,
           signal: AbortSignal.any([context.signal, abort.signal]),
           now: Date.now(),
           resolveRepository: repositoryBinding,
