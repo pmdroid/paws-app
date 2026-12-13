@@ -18,7 +18,8 @@ export function flightsFor(store: InboxStore): Set<string> {
 /**
  * Claims an inbox event for one delivery and renews the lease every quarter
  * lease while the delivery runs, so a slow delivery is not claimed twice.
- * Returns null when another owner holds it or the claim fails.
+ * Returns null when another owner holds it or the claim fails; `failed` hears
+ * the failure so the caller can back off.
  */
 export async function claimDelivery(
   store: InboxStore,
@@ -26,12 +27,14 @@ export async function claimDelivery(
   owner: string,
   now: () => number,
   operation: string,
+  failed?: () => void,
 ): Promise<{ release(): Promise<void> } | null> {
   const lease = () => ({ owner, now: now(), leaseMs: DELIVERY_LEASE_MS });
   try {
     if ((await store.claim(dedupeKey, lease())) === null) return null;
   } catch (error) {
     journalCaught(error, `${operation}.claim`, null);
+    failed?.();
     return null;
   }
   const renewal = setInterval(() => {

@@ -130,28 +130,30 @@ export async function handleLinearWebhook(
   if (deps.intake?.accepts(event)) {
     if (committed.inserted) deps.intake.arrive(event);
     else if (!committed.handled) deps.intake.wake();
-  } else if (committed.inserted || !committed.handled) schedule(deps, event);
+  } else if (committed.inserted || !committed.handled) await schedule(deps, event);
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-/** Delivers in the background so the 200 never waits on the lease claim. */
-function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): void {
+/** Claims the delivery lease before the reply, then delivers in the background. */
+async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
   const onEvent = deps.onEvent;
   if (onEvent === undefined) return;
   const pending = flightsFor(deps.store);
   if (pending.has(event.dedupeKey)) return;
   pending.add(event.dedupeKey);
   const store = deps.store;
-  const now = () => deps.now?.() ?? Date.now();
+  const lease = await claimDelivery(
+    store,
+    event.dedupeKey,
+    `webhook:${crypto.randomUUID()}`,
+    () => deps.now?.() ?? Date.now(),
+    "webhook.schedule",
+  );
+  if (lease === null) {
+    pending.delete(event.dedupeKey);
+    return;
+  }
   void (async () => {
-    const lease = await claimDelivery(
-      store,
-      event.dedupeKey,
-      `webhook:${crypto.randomUUID()}`,
-      now,
-      "webhook.schedule",
-    );
-    if (lease === null) return;
     try {
       await onEvent(event);
       await store.markHandled(event.dedupeKey);

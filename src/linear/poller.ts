@@ -366,31 +366,42 @@ export function startCatchUpPoller(options: {
     );
   }
 
+  const delivering = new Map<string, Promise<void>>();
+  /** Waits for a delivery this poller already runs, so a catch-up returns after it lands. */
   async function deliverOrSkip(event: AcceptedLinearEvent): Promise<void> {
+    const running = delivering.get(event.dedupeKey);
+    if (running !== undefined) return await running.catch(() => undefined);
     const inFlight = flightsFor(options.store);
     if (inFlight.has(event.dedupeKey)) return;
     inFlight.add(event.dedupeKey);
-    try {
-      const lease = await claimDelivery(
-        options.store,
-        event.dedupeKey,
-        leaseOwner,
-        now,
-        "poller.deliverOrSkip",
-      );
-      if (lease === null) return;
-      try {
-        await deliver(event);
-        retryAfter.delete(event.dedupeKey);
-      } catch (error) {
-        retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
-        if (error instanceof LinearRateLimitError || control.stopped) throw error;
-        journalCaught(error, "poller.deliverOrSkip.deliver", null);
-      } finally {
-        await lease.release();
-      }
-    } finally {
+    const delivery = claimAndDeliver(event).finally(() => {
       inFlight.delete(event.dedupeKey);
+      delivering.delete(event.dedupeKey);
+    });
+    delivering.set(event.dedupeKey, delivery);
+    await delivery;
+  }
+
+  async function claimAndDeliver(event: AcceptedLinearEvent): Promise<void> {
+    const backOff = () => retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
+    const lease = await claimDelivery(
+      options.store,
+      event.dedupeKey,
+      leaseOwner,
+      now,
+      "poller.deliverOrSkip",
+      backOff,
+    );
+    if (lease === null) return;
+    try {
+      await deliver(event);
+      retryAfter.delete(event.dedupeKey);
+    } catch (error) {
+      backOff();
+      if (error instanceof LinearRateLimitError || control.stopped) throw error;
+      journalCaught(error, "poller.deliverOrSkip.deliver", null);
+    } finally {
+      await lease.release();
     }
   }
 

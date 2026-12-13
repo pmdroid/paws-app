@@ -8,6 +8,7 @@ import {
   createIntakeQueue,
   handleLinearWebhook,
   openLinear,
+  POLL_INTERVAL_FAILING_MS,
   startCatchUpPoller,
   type AcceptedLinearEvent,
   type InboxStore,
@@ -268,7 +269,7 @@ test("two workers replaying the same unhandled stop deliver it once", async () =
   }
 });
 
-test("a claim that fails once leaves the event for the next replay instead of stranding it", async () => {
+test("a claim that fails once leaves the event for a replay after the backoff instead of stranding it", async () => {
   const { workers, close } = await cluster();
   const inner = createInboxStore(workers[0]);
   let failClaim = true;
@@ -283,6 +284,7 @@ test("a claim that fails once leaves the event for the next replay instead of st
     },
   };
   const delivered: string[] = [];
+  let clock = Date.now();
   const poller = startCatchUpPoller({
     source: {
       poll: async () => ({
@@ -299,6 +301,7 @@ test("a claim that fails once leaves the event for the next replay instead of st
     onEvent: async (event: AcceptedLinearEvent) => {
       delivered.push(event.dedupeKey);
     },
+    now: () => clock,
     timer: false,
   });
   try {
@@ -317,6 +320,9 @@ test("a claim that fails once leaves the event for the next replay instead of st
     });
     await poller.replayUnhandled();
     expect(delivered).toEqual([]);
+    await poller.replayUnhandled();
+    expect(delivered).toEqual([]);
+    clock += POLL_INTERVAL_FAILING_MS;
     await poller.replayUnhandled();
     expect({ delivered, rows: await inboxRows(workers[0]) }).toEqual({
       delivered: ["activity:acme-stop:stop"],
