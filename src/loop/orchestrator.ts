@@ -207,11 +207,7 @@ import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
-import {
-  connectionToolsFor,
-  type ConnectionTools,
-  type TaskConnectionTools,
-} from "./connection-tools";
+import { connectionToolsFor, toolReadsPublishable, type ConnectionTools } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -1317,8 +1313,6 @@ export class Orchestrator {
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
-  /** Connections tools each run of an item was given, by item id then run id, for the publication recheck. */
-  private readonly connectionReads = new Map<string, Map<string, TaskConnectionTools[]>>();
   private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
@@ -9743,6 +9737,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (!current) throw new Error("The published task no longer exists.");
         const key = `${purpose}:${merging === true}`;
         if (!mutation && asserted.has(key)) return;
+        // Every GitHub write rechecks: a grant can be revoked while the attempt waits.
+        if (!(await this.connectionReadsAllowed(item.id)))
+          throw new Error(CONNECTION_ACCESS_CHANGED);
         await this.assertPublicationReady(
           current,
           purpose === "merge" ? "merge" : "publish",
@@ -10004,6 +10001,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
+    if (!(await this.connectionReadsAllowed(item.id)))
+      return { kind: "failed", reason: "connection_access", message: CONNECTION_ACCESS_CHANGED };
     const sessionId = this.activitySession(item);
     const uploads = Boolean(this.options.files && this.evidenceStorage());
     const includeProof = Boolean(this.options.evidence?.publicUrl);
@@ -11792,7 +11791,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...this.authRetries.keys(),
       ...this.activitySeqs.keys(),
       ...this.replies.keys(),
-      ...this.connectionReads.keys(),
     ]);
     if (remembered.size === 0) return;
     const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
@@ -11800,8 +11798,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
-      // A failed item can be restarted on the same branch, so its reads stay until it ends.
-      if (state !== "failed") this.connectionReads.delete(itemId);
       this.linearFiled.delete(itemId);
       this.pullRequestReads.delete(itemId);
       this.notedRunnerTests.delete(itemId);
@@ -13257,6 +13253,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       update: async (description) => {
         if (await this.stopped(item.id))
           throw new Error("Pull request updates are closed for this run");
+        if (!(await this.connectionReadsAllowed(item.id)))
+          throw new Error(CONNECTION_ACCESS_CHANGED);
         const previous = await this.store.run((q) => getPullRequestDraftSteps(q, item.id));
         await this.store.run((q) => savePullRequestDraftSteps(q, item.id, description, this.now()));
         const repository = await this.repositoryForItem(item);
@@ -16447,22 +16445,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       taken: [...(own?.definitions ?? []), ...legacy.definitions].map((tool) => tool.name),
       now: () => this.now(),
     });
-    if (connections) {
-      const runs = this.connectionReads.get(item.id) ?? new Map<string, TaskConnectionTools[]>();
-      runs.set(runId, [...(runs.get(runId) ?? []), connections]);
-      this.connectionReads.set(item.id, runs);
-    }
     return joinHostTools(legacy, connections) ?? legacy;
   }
 
-  /**
-   * Whether every Connections read behind this item's work, across all its runs, is still
-   * granted. Items whose turns read nothing pass without a recheck.
-   */
+  /** Whether every Connections read behind this item's work, across all its runs, is still granted. */
   private async connectionReadsAllowed(itemId: string): Promise<boolean> {
-    for (const turns of this.connectionReads.get(itemId)?.values() ?? [])
-      for (const turn of turns) if (!(await turn.recheck())) return false;
-    return true;
+    return toolReadsPublishable({
+      tools: this.options.connectionTools,
+      store: this.store,
+      itemId,
+    }).catch((error: unknown) => {
+      journalCaught(error, "orchestrator.connectionReadsAllowed", itemId);
+      return false;
+    });
   }
 
   private async labelTools(
@@ -17402,7 +17397,7 @@ const ACCEPTED_ON_REMOTE =
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const TEST_CHECK = "test";
 const CONNECTION_ACCESS_CHANGED =
-  "Paws withheld this work because access to a Connections tool the agent read has changed or the Slack agent and connections switch is off. Restore the grant, then restart the task.";
+  "Paws withheld this work because access to a Connections tool the agent read has changed or the Slack agent and connections switch is off. Grant that access again, then restart the task.";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;

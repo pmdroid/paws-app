@@ -659,3 +659,28 @@ export const itemCiRun = pgTable(
   },
   (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
 );
+
+/** A Connections grant a planning or code turn read through; publication rechecks it on any worker. */
+export const runToolRead = pgTable(
+  "run_tool_read",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    runId: text("run_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    memberId: text("member_id").notNull(),
+    destination: text().notNull(),
+    grantId: text("grant_id").notNull(),
+    connectionId: text("connection_id").notNull(),
+    operation: text().notNull(),
+    resource: text().notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.itemId, table.runId, table.grantId, table.operation, table.resource],
+    }),
+    check("run_tool_read_destination", sql`destination IN ('planning', 'code')`),
+  ],
+);

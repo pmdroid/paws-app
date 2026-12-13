@@ -285,6 +285,7 @@ type Publishing = {
     input: Pick<RunAgentOptions, "role" | "runId" | "worktreePath" | "readOnly">,
   ): Promise<{ hostTools?: RunAgentOptions["hostTools"] }>;
   publishForMerge(item: unknown, run: { payload: unknown; jobId: number }): Promise<unknown>;
+  pullRequestHook(item: unknown): { update(draft: { title: string; body: string }): Promise<void> };
 };
 
 /** A code turn that may read the tool, then the publication step on the same orchestrator. */
@@ -320,6 +321,13 @@ async function publishAfterTurn(
     readOnly: false,
   });
   await turn(inputs.hostTools);
+  const draft = await orchestrator
+    .pullRequestHook((await getWorkItem(w.db, "item"))!)
+    .update({ title: "Checkout timeouts", body: "From Sentry." })
+    .then(
+      () => "saved",
+      (error: Error) => error.message,
+    );
   await w.setItem({ state: "merge_queue" } as never);
   const published = await orchestrator
     .publishForMerge((await getWorkItem(w.db, "item"))!, {
@@ -328,7 +336,7 @@ async function publishAfterTurn(
     })
     .catch((error: Error) => ({ thrown: error.message }));
   await orchestrator.shutdown();
-  return { published, rechecks };
+  return { published, rechecks, draft };
 }
 
 const PAST_THE_GATE = { thrown: "Linear execution changes are still being reconciled" };
@@ -347,6 +355,23 @@ test("a code grant revoked after the turn read it withholds the pull request", a
   expect(published).toMatchObject({ kind: "failed", reason: "connection_access" });
 });
 
+test("a fresh worker withholds the saved work, and granting the same access again releases it", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  const read = await publishAfterTurn(w, readIssue);
+  expect(read.published).toEqual(PAST_THE_GATE);
+  expect(read.draft).toBe("saved");
+  await w.grants.revoke("w1", row.id);
+  // A new orchestrator has nothing in memory: the reads come from the store.
+  const recovered = await publishAfterTurn(w, async () => {});
+  expect(recovered.published).toMatchObject({ kind: "failed", reason: "connection_access" });
+  expect(recovered.draft).toContain("Paws withheld this work");
+  await w.grant("code");
+  const granted = await publishAfterTurn(w, async () => {});
+  expect(granted.published).toEqual(PAST_THE_GATE);
+  expect(granted.draft).toBe("saved");
+});
+
 test("a turn whose read is still granted, or that read nothing, publishes as before", async () => {
   const w = await world();
   await w.grant("code");
@@ -354,10 +379,10 @@ test("a turn whose read is still granted, or that read nothing, publishes as bef
   const before = await publishAfterTurn(w, async () => {}, false);
   expect(before.published).toEqual(PAST_THE_GATE);
   const unread = await publishAfterTurn(w, async () => {});
-  expect(unread).toEqual({ published: before.published, rechecks: [] });
+  expect(unread).toEqual({ published: before.published, rechecks: [], draft: "saved" });
   const read = await publishAfterTurn(w, readIssue);
   expect(read.published).toEqual(before.published);
-  expect(read.rechecks).toEqual(["publication", "publication"]);
+  expect(read.rechecks).toEqual(["publication", "publication", "publication"]);
 });
 
 test("switching Slack agent off withholds read work, and with it off no recheck runs", async () => {
@@ -368,7 +393,10 @@ test("switching Slack agent off withholds read work, and with it off no recheck 
     w.flag.on = false;
   });
   expect(midRun.published).toMatchObject({ kind: "failed", reason: "connection_access" });
-  const off = await publishAfterTurn(w, async (tools) => {
+  const fresh = await world();
+  await fresh.grant("code");
+  fresh.flag.on = false;
+  const off = await publishAfterTurn(fresh, async (tools) => {
     expect(tools?.definitions.map((tool) => tool.name)).not.toContain("sentry_get_issue");
   });
   expect(off.published).toEqual(PAST_THE_GATE);

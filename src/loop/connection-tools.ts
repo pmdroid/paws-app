@@ -1,16 +1,19 @@
 import { journalCaught } from "../journal";
-import { taskToolRequesterSteps, type Db, type TaskToolRequester } from "../db";
+import {
+  itemToolReadsSteps,
+  recordRunToolReadsSteps,
+  taskToolRequesterSteps,
+  type Db,
+  type RunToolRead,
+  type TaskToolRequester,
+} from "../db";
 import type { ToolContext, ToolDependency, ToolGrants } from "../tool-grants";
 import type { ToolAnswer, ToolRegistry } from "../tool-registry";
 import type { HostTools } from "./linear-tools";
 
 export type ConnectionTools = { registry: ToolRegistry; grants: ToolGrants };
 
-export type TaskConnectionTools = HostTools & {
-  dependencies(): ToolDependency[];
-  /** Whether everything this turn read may still be published; true without a call when it read nothing. */
-  recheck(): Promise<boolean>;
-};
+type TaskConnectionTools = HostTools & { dependencies(): ToolDependency[] };
 
 const TASK_TOOL_LIFETIME_MS = 6 * 60 * 60 * 1000;
 
@@ -85,9 +88,6 @@ export async function connectionToolsFor(input: {
   return {
     definitions: bound.definitions.map((definition) => ({ ...definition })),
     dependencies: () => released.map((entry) => ({ ...entry })),
-    recheck: async () =>
-      released.length === 0 ||
-      grants.recheck(context, [...released], "publication").catch(() => false),
     // One call at a time: each call's dependencies are the entries it added to the shared list.
     call(name, args) {
       const next = queue.then(() => one(name, args));
@@ -115,7 +115,73 @@ export async function connectionToolsFor(input: {
     if (after !== null) return refuse(after);
     if (!(await grants.recheck(context, fresh, "publication").catch(() => false)))
       return refuse("Paws withheld the answer because access to it changed.");
+    // Stored before release, so publication on any worker rechecks what the answer came from.
+    const reads = fresh.map((dependency) => ({
+      ...dependency,
+      runId,
+      workspaceId: context.workspaceId,
+      memberId: owner,
+      destination: input.surface,
+    }));
+    const stored = await store
+      .transaction((q) => recordRunToolReadsSteps(q, itemId, reads, input.now()))
+      .then(
+        () => true,
+        (error: unknown) => {
+          journalCaught(error, "loop.connectionTools.record", itemId);
+          return false;
+        },
+      );
+    if (!stored) return refuse("Paws withheld the answer because it couldn't record its source.");
     released.push(...fresh);
     return answer;
   }
+}
+
+/**
+ * Whether everything an item's turns read through Connections may still be published, rechecked
+ * from the stored reads so any worker sees them. An item that read nothing passes without a
+ * recheck. A grant revoked and granted again for the same connection, operation and resource
+ * counts as the current grant.
+ */
+export async function toolReadsPublishable(input: {
+  tools: ConnectionTools | undefined;
+  store: Db;
+  itemId: string;
+}): Promise<boolean> {
+  const reads = await input.store.run((q) => itemToolReadsSteps(q, input.itemId));
+  if (!reads.length) return true;
+  const grants = input.tools?.grants;
+  if (!grants) return false;
+  const groups = new Map<string, RunToolRead[]>();
+  for (const read of reads) {
+    const key = JSON.stringify([read.runId, read.workspaceId, read.memberId, read.destination]);
+    groups.set(key, [...(groups.get(key) ?? []), read]);
+  }
+  for (const [first, ...rest] of groups.values()) {
+    const group = [first!, ...rest];
+    const context: ToolContext = {
+      workspaceId: first!.workspaceId,
+      actor: { kind: "member", memberId: first!.memberId },
+      destination: { kind: first!.destination },
+      modelProvider: "runner",
+      requestId: `run-${first!.runId}`,
+    };
+    const current = await grants.allowed(context).catch(() => []);
+    const dependencies = group.map(({ grantId, connectionId, operation, resource }) => ({
+      grantId:
+        current.find(
+          (grant) =>
+            grant.connectionId === connectionId &&
+            grant.operation === operation &&
+            grant.resource === resource,
+        )?.grantId ?? grantId,
+      connectionId,
+      operation,
+      resource,
+    }));
+    if (!(await grants.recheck(context, dependencies, "publication").catch(() => false)))
+      return false;
+  }
+  return true;
 }
