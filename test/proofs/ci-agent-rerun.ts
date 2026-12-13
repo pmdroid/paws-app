@@ -1,13 +1,14 @@
-import { FakeClock, JOB_KIND } from "../../src/core";
+import { FakeClock, JOB_KIND, systemClock } from "../../src/core";
 import {
   fixRounds,
+  JobLoop,
   listCiReruns,
   listItemCiRunsSteps,
   listJobs,
   listWorkItems,
 } from "../../src/db";
 import { createFakeCiRuns, fakeMergeReadiness } from "../../src/github";
-import { acceptGitHubDelivery, createItemCiQueue, recordItemCiDelivery } from "../../src/loop";
+import { acceptGitHubDelivery, itemCiJob } from "../../src/loop";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
 
@@ -167,8 +168,10 @@ items:
     };
     const actions = createFakeCiRuns([run]);
     const release = Promise.withResolvers<void>();
-    const itemCi = createItemCiQueue((event, body) =>
-      recordItemCiDelivery(proof.store, event, body, () => ({
+    const ciJobs = new JobLoop(proof.store, systemClock);
+    ciJobs.register(
+      JOB_KIND.ciHistory,
+      itemCiJob(proof.store, () => ({
         appId: "",
         installationId: "",
         privateKeyPem: "",
@@ -182,27 +185,26 @@ items:
       })),
     );
     const readCi = () => proof.store.run((q) => listItemCiRunsSteps(q, [item!.id]));
-    try {
-      const accepted = await acceptGitHubDelivery(
-        proof.store,
-        {
-          deliveryId: "agent-rerun-started",
-          event: "check_suite",
-          payload: JSON.stringify({ action: "requested", repository, check_suite: check }),
-        },
-        Date.now(),
-        undefined,
-        undefined,
-        itemCi,
-      );
-      proof.expect(
-        "the webhook returns while Actions is unanswered",
-        accepted && (await readCi()).length === 0,
-      );
-    } finally {
-      release.resolve();
-      await itemCi.idle();
-    }
+    const accepted = await acceptGitHubDelivery(
+      proof.store,
+      {
+        deliveryId: "agent-rerun-started",
+        event: "check_suite",
+        payload: JSON.stringify({ action: "requested", repository, check_suite: check }),
+      },
+      Date.now(),
+    );
+    const ciRead = (await listJobs(proof.store)).filter(
+      (job) => job.queue === JOB_KIND.ciHistory && job.status === "pending",
+    );
+    proof.expect(
+      "the webhook commits a CI history job and returns before Actions is read",
+      accepted && ciRead.length === 1 && (await readCi()).length === 0,
+      ciRead.map((job) => job.payload),
+    );
+    const read = ciJobs.tick([JOB_KIND.ciHistory]);
+    release.resolve();
+    await read;
     const runs = await readCi();
     proof.expect("the Actions response records the rerun", runs[0]?.attempt === 2, runs);
     await failRerun(proof, "agent-rerun-failed");

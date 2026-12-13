@@ -34,7 +34,7 @@ import {
   type QueueConflictSweep,
 } from "../merge";
 import { deliveryBody, PULL_RUN_MISSING, SquashServerError, type GitHubDelivery } from "../github";
-import type { createItemCiQueue } from "./item-ci";
+import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import { itemForPullSteps, prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
 import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
@@ -147,13 +147,13 @@ export async function acceptGitHubDelivery(
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
-  itemCi?: ReturnType<typeof createItemCiQueue>,
 ): Promise<boolean> {
   // Avoid provider callbacks for successful duplicates. The transactional insert remains
   // authoritative when another connection accepts this delivery after the read.
   if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
-    if (itemCi && (delivery.event === "check_run" || delivery.event === "check_suite"))
-      itemCi.enqueue(delivery.event, deliveryBody(delivery));
+    const body = deliveryBody(delivery);
+    if (await store.transaction((q) => enqueueItemCiSteps(q, delivery.event, body, now)))
+      emitJobReady(store);
     return false;
   }
   const body = deliveryBody(delivery);
@@ -186,6 +186,7 @@ export async function acceptGitHubDelivery(
     const resumed = toolchain
       ? yield* resumeToolchainWaitsSteps(q, store, toolchain, delivery.deliveryId, now)
       : [];
+    const ciHistory = yield* enqueueItemCiSteps(q, delivery.event, body, now);
     const facts = deliveryFacts(delivery.event, body);
     const hasFacts = facts.shas.size > 0 || facts.branches.size > 0;
     const canMatchMerge =
@@ -222,12 +223,12 @@ export async function acceptGitHubDelivery(
       }
     }
     return {
-      ready: review.enqueued || comment?.enqueued === true || swept || resumed.length > 0,
+      ready:
+        review.enqueued || comment?.enqueued === true || swept || resumed.length > 0 || ciHistory,
       outside,
       woken,
     };
   });
-  itemCi?.enqueue(delivery.event, body);
   if (accepted === null) return false;
   if (accepted.ready) emitJobReady(store);
   for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();

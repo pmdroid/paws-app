@@ -138,7 +138,13 @@ import {
   type PawsPaths,
   type RuntimeConfig,
 } from "./config";
-import { type LinearCommand, type GitCommitPolicy, type Clock, isTransient } from "./core";
+import {
+  type LinearCommand,
+  type GitCommitPolicy,
+  type Clock,
+  isTransient,
+  JOB_KIND,
+} from "./core";
 import {
   workspaceMemberUsable,
   enqueueCommandSteps,
@@ -316,9 +322,7 @@ import {
 } from "./linear";
 import {
   acceptGitHubDelivery,
-  createItemCiQueue,
-  ITEM_CI_DEADLINE_MS,
-  recordItemCiDelivery,
+  itemCiJob,
   type PullCommentFilter,
   attachOrchestrator,
   refreshCloseoutPolicySummary,
@@ -1937,12 +1941,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
     });
   let jobLoop: JobLoop | null = null;
-  const itemCi = createItemCiQueue((event, body) =>
-    recordItemCiDelivery(store, event, body, (repository) => {
-      const selected = repositoryBinding(repository);
-      return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
-    }),
-  );
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
@@ -2067,14 +2065,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
           const moved = mainCommitRepository(delivery.event, delivery.body);
           if (moved) await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
-          return acceptGitHubDelivery(
-            store,
-            delivery,
-            Date.now(),
-            commentFilter,
-            (itemId, body) =>
-              orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-            itemCi,
+          return acceptGitHubDelivery(store, delivery, Date.now(), commentFilter, (itemId, body) =>
+            orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
           );
         },
       },
@@ -2320,6 +2312,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: VM_PROVIDER_CHECK_EVERY_MS,
         now: Date.now(),
       });
+      created.jobs.register(
+        JOB_KIND.ciHistory,
+        itemCiJob(store, (repository) => {
+          const selected = repositoryBinding(repository);
+          return selected && githubBinding(authProvider(runtime, selected, "read", resolveApp));
+        }),
+      );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
         const vmId = issueVmAdvanceJobVm(job.payload);
@@ -3347,10 +3346,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           [abortStage, issueVmStage, { name: "host", stop: () => host?.stop() }],
           [{ name: "metrics flush", stop: () => metricsFlush }],
           startedLinear,
-          [
-            { name: "job and outbox loops", stop: () => loops.stop() },
-            { name: "item CI recordings", stop: itemCi.idle, waitMs: ITEM_CI_DEADLINE_MS },
-          ],
+          [{ name: "job and outbox loops", stop: () => loops.stop() }],
         ],
         [instanceTimer, commandTimer, metricsTimer],
       );
