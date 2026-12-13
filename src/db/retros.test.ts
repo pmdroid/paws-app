@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,7 +15,6 @@ import {
   listRetroItems,
   openPawsStore,
   publishRetro,
-  readRetroArtifact,
   recordRetroCoverageGap,
   recordRetroEvidence,
   recordRetroScheduleRun,
@@ -24,7 +23,7 @@ import {
   retroWatermarks,
   saveRetroSettingsRevision,
   startRetroAttempt,
-  writeRetroArtifact,
+  recordRetroArtifactSteps,
   type RetroItemInput,
   type Db,
 } from "./index";
@@ -115,18 +114,17 @@ async function frozen(
       excerpt: "Fetch the branch and rebase onto its current tip.",
     },
   ]);
-  await writeRetroArtifact(db, root, {
-    retroId: input.id,
-    kind: "digest",
-    bytes: new TextEncoder().encode(`digest ${input.id}`),
-    now: input.end,
-  });
-  await writeRetroArtifact(db, root, {
-    retroId: input.id,
-    kind: "manifest",
-    bytes: new TextEncoder().encode(`["e1"]`),
-    now: input.end,
-  });
+  for (const kind of ["digest", "manifest"] as const)
+    await db.run((q) =>
+      recordRetroArtifactSteps(q, {
+        retroId: input.id,
+        kind,
+        sha256: "0".repeat(64),
+        sizeBytes: 0,
+        fileName: `${input.id}.${kind}`,
+        createdAt: input.end,
+      }),
+    );
   return await freezeRetroInput(db, {
     retroId: input.id,
     endCursors: { [REPO]: input.cursor },
@@ -457,42 +455,6 @@ describe("retro collection", () => {
     expect(await retroWatermarks(db, "ws")).toEqual([]);
     expect(await db.run((q) => q.all(q.orm.select().from(q.t.retroCollectionLock)))).toEqual([]);
     expect((await retroRepositories(db, "r1"))[0]!.endCursor).toBe(9);
-  });
-});
-
-describe("retro artifacts", () => {
-  test("artifacts are private and checked against their hash", async () => {
-    const { db, root } = await harness();
-    await frozen(db, root, { id: "r1", start: 0, end: DAY, cursor: 9 });
-    const read = await readRetroArtifact(db, root, "r1", "digest");
-    expect(read.ok && new TextDecoder().decode(read.bytes)).toBe("digest r1");
-    if (!read.ok) return;
-    const path = join(root, read.artifact.fileName);
-    expect(statSync(root).mode & 0o777).toBe(0o700);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    await expect(
-      writeRetroArtifact(db, root, {
-        retroId: "r1",
-        kind: "digest",
-        bytes: new TextEncoder().encode("other"),
-        now: 2,
-      }),
-    ).rejects.toThrow(/different digest/);
-
-    writeFileSync(path, "tampered");
-    expect(await readRetroArtifact(db, root, "r1", "digest")).toEqual({
-      ok: false,
-      reason: "hash_mismatch",
-    });
-    unlinkSync(path);
-    expect(await readRetroArtifact(db, root, "r1", "digest")).toEqual({
-      ok: false,
-      reason: "missing_artifact",
-    });
-    expect(await readRetroArtifact(db, root, "r1", "report")).toEqual({
-      ok: false,
-      reason: "unrecorded",
-    });
   });
 });
 

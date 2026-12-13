@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { and, desc, eq, inArray, max, notInArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import { recordImprovementProposalSteps, type ImprovementActionStep } from "./improvements";
@@ -126,7 +124,7 @@ export type RetroArtifactRecord = {
 
 export type RetroArtifactRead =
   | { ok: true; bytes: Uint8Array; artifact: RetroArtifactRecord }
-  | { ok: false; reason: "unrecorded" | "missing_artifact" | "hash_mismatch" };
+  | { ok: false; reason: "unrecorded" | "missing_artifact" | "hash_mismatch" | "unreadable" };
 
 export type RetroScheduleRuntime = typeof pgSchema.retroScheduleRuntime.$inferSelect;
 
@@ -544,45 +542,18 @@ export function* listRetroCoverageGapsSteps(q: Q, retroId: string) {
   return rows as RetroCoverageGap[];
 }
 
-type ArtifactWrite = { retroId: string; kind: RetroArtifactKind; bytes: Uint8Array; now: number };
+export type RetroArtifactRow = {
+  retroId: string;
+  kind: RetroArtifactKind;
+  sha256: string;
+  sizeBytes: number;
+  fileName: string;
+  createdAt: number;
+};
 
-export async function writeRetroArtifact(
-  store: Db,
-  root: string,
-  input: ArtifactWrite,
-): Promise<RetroArtifactRecord> {
-  return store.run((q) => writeRetroArtifactSteps(q, root, input));
-}
-
-export function* writeRetroArtifactSteps(q: Q, root: string, input: ArtifactWrite) {
-  const digest = sha256(input.bytes);
-  const existing = yield* retroArtifactSteps(q, input.retroId, input.kind);
-  if (existing !== null) {
-    if (existing.sha256 !== digest)
-      throw new Error(`Retro ${input.retroId} already has a different ${input.kind}`);
-    return existing;
-  }
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  chmodSync(root, 0o700);
-  const fileName = `${input.retroId}.${input.kind}.${digest}`;
-  const target = join(root, fileName);
-  if (!existsSync(target)) {
-    const partial = join(root, `.${fileName}.part`);
-    writeFileSync(partial, input.bytes, { mode: 0o600, flag: "w" });
-    chmodSync(partial, 0o600);
-    renameSync(partial, target);
-  }
-  yield* q.exec(
-    q.orm.insert(q.t.retroArtifact).values({
-      retroId: input.retroId,
-      kind: input.kind,
-      sha256: digest,
-      sizeBytes: input.bytes.byteLength,
-      fileName,
-      createdAt: input.now,
-    }),
-  );
-  return (yield* retroArtifactSteps(q, input.retroId, input.kind))!;
+export function* recordRetroArtifactSteps(q: Q, row: RetroArtifactRow) {
+  yield* q.exec(q.orm.insert(q.t.retroArtifact).values(row).onConflictDoNothing());
+  return (yield* retroArtifactSteps(q, row.retroId, row.kind))!;
 }
 
 export async function retroArtifact(
@@ -608,31 +579,6 @@ export function* retroArtifactSteps(q: Q, retroId: string, kind: RetroArtifactKi
       .where(and(eq(artifact.retroId, retroId), eq(artifact.kind, kind))),
   );
   return row === undefined ? null : (row as RetroArtifactRecord);
-}
-
-export async function readRetroArtifact(
-  store: Db,
-  root: string,
-  retroId: string,
-  kind: RetroArtifactKind,
-): Promise<RetroArtifactRead> {
-  return store.run((q) => readRetroArtifactSteps(q, root, retroId, kind));
-}
-
-export function* readRetroArtifactSteps(
-  q: Q,
-  root: string,
-  retroId: string,
-  kind: RetroArtifactKind,
-): Steps<RetroArtifactRead> {
-  const artifact = yield* retroArtifactSteps(q, retroId, kind);
-  if (artifact === null) return { ok: false, reason: "unrecorded" };
-  const path = join(root, artifact.fileName);
-  if (!existsSync(path)) return { ok: false, reason: "missing_artifact" };
-  const bytes = new Uint8Array(readFileSync(path));
-  if (bytes.byteLength !== artifact.sizeBytes || sha256(bytes) !== artifact.sha256)
-    return { ok: false, reason: "hash_mismatch" };
-  return { ok: true, bytes, artifact };
 }
 
 type Freeze = { retroId: string; endCursors: Record<string, number>; now: number };

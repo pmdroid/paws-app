@@ -151,7 +151,7 @@ async function harness() {
   const w = await worldPg({ linear, startSession, dashboardUrl: "https://paws.test/" });
   stores.push(w.close);
   const second = await recordSecondRetroItem(w.db);
-  const retros = createRetroReviewHttp({ store: w.db, artifactRoot: w.root, now: w.now });
+  const retros = createRetroReviewHttp({ store: w.db, artifacts: w.artifacts, now: w.now });
   const seen: { method: string; path: string }[] = [];
   const holds: { path: string; release: () => void }[] = [];
   let hold: RegExp | null = null;
@@ -313,7 +313,7 @@ describe("improvement inbox contract", () => {
     expect(parseImprovementDetail(await read(`/api/improvements/${id}`)).ok).toBe(true);
     expect(parseFollowThrough(await read(`/api/improvements/${id}/follow-through`)).ok).toBe(true);
     expect(parseAttention(await read("/api/improvements/attention")).ok).toBe(true);
-    const retros = createRetroReviewHttp({ store: t.w.db, artifactRoot: t.w.root });
+    const retros = createRetroReviewHttp({ store: t.w.db, artifacts: t.w.artifacts });
     const retro = async (path: string) =>
       (await retros(new Request(`http://paws.test${path}`), t.w.people.ada!, ONLY_A))!.json();
     expect(parseRetroHistory(await retro("/api/retros/history")).ok).toBe(true);

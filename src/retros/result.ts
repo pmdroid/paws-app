@@ -3,14 +3,15 @@ import {
   failRetroAttemptSteps,
   getRetroSteps,
   publishRetroSteps,
-  readRetroArtifactSteps,
   type ImprovementActionStep,
   type Q,
+  type RetroArtifactRead,
   type RetroItemInput,
   type RetroPublication,
   type Steps,
   type Db,
 } from "../db";
+import type { RetroArtifacts } from "./artifacts";
 import type { RetroDigest, RetroDigestRecord } from "./digest";
 import { retroAttemptLimits } from "./settings";
 
@@ -866,26 +867,30 @@ type SettlementWrite = ((tx: Q) => Steps<RetroSettlement>) | null;
 /** Reads outside a transaction, then writes in its own, as the sync wrappers did. */
 export async function settleRetroAttempt(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: AttemptSettlement,
 ): Promise<RetroSettlement> {
-  const write = await store.run((q) => settlementSteps(q, root, input));
+  const stored = await artifacts.read(input.retroId, "digest");
+  const write = await store.run((q) => settlementSteps(q, stored, input));
   return write === null ? { ok: false, reason: "not_found" } : store.transaction(write);
 }
 
 export function* settleRetroAttemptSteps(
   q: Q,
-  root: string,
+  stored: RetroArtifactRead,
   input: AttemptSettlement,
 ): Steps<RetroSettlement> {
-  const write = yield* settlementSteps(q, root, input);
+  const write = yield* settlementSteps(q, stored, input);
   return write === null ? { ok: false, reason: "not_found" } : yield* q.transaction(write);
 }
 
-function* settlementSteps(q: Q, root: string, input: AttemptSettlement): Steps<SettlementWrite> {
+function* settlementSteps(
+  q: Q,
+  stored: RetroArtifactRead,
+  input: AttemptSettlement,
+): Steps<SettlementWrite> {
   const retro = yield* getRetroSteps(q, input.retroId);
   if (retro === null || retro.digestSha256 === null) return null;
-  const stored = yield* readRetroArtifactSteps(q, root, retro.id, "digest");
   if (!stored.ok || stored.artifact.sha256 !== retro.digestSha256)
     return function* (tx) {
       yield* failRetroAttemptSteps(tx, { ...input, error: "digest_unreadable", now: input.now });

@@ -1,7 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { beforeEach, expect, test } from "bun:test";
 import {
   beginRetroCollectionSteps,
   closeRetroSteps,
@@ -17,7 +14,7 @@ import {
   listRetroItemsSteps,
   listRetrosSteps,
   publishRetroSteps,
-  readRetroArtifactSteps,
+  recordRetroArtifactSteps,
   recordRetroCoverageGapSteps,
   recordRetroEvidenceSteps,
   recordRetroScheduleRunSteps,
@@ -28,7 +25,6 @@ import {
   retroWatermarksSteps,
   saveRetroSettingsRevisionSteps,
   startRetroAttemptSteps,
-  writeRetroArtifactSteps,
   type Db,
   type RetroItemInput,
 } from "../src/db";
@@ -38,16 +34,6 @@ const REPO = "pmdroid/paws-app";
 const OTHER = "pmdroid/other";
 
 let db: Db;
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-function artifactRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "paws-retro-dialects-"));
-  roots.push(root);
-  return join(root, "artifacts");
-}
 
 function settings(store: Db, repositories = [REPO, OTHER], now = 1) {
   return store.transaction((q) =>
@@ -80,7 +66,7 @@ function retro(store: Db, id: string, windowStart: number, repositories?: string
   );
 }
 
-async function collected(store: Db, root: string, id = "r1", windowStart = 0) {
+async function collected(store: Db, id = "r1", windowStart = 0) {
   await retro(store, id, windowStart, [REPO]);
   await store.transaction((q) => beginRetroCollectionSteps(q, { retroId: id, now: 1 }));
   await store.transaction((q) =>
@@ -97,11 +83,13 @@ async function collected(store: Db, root: string, id = "r1", windowStart = 0) {
   );
   for (const kind of ["digest", "manifest"] as const)
     await store.run((q) =>
-      writeRetroArtifactSteps(q, root, {
+      recordRetroArtifactSteps(q, {
         retroId: id,
         kind,
-        bytes: new TextEncoder().encode(kind),
-        now: 2,
+        sha256: kind === "digest" ? "d".repeat(64) : "e".repeat(64),
+        sizeBytes: kind.length,
+        fileName: `${id}.${kind}`,
+        createdAt: 2,
       }),
     );
 }
@@ -270,39 +258,26 @@ describeSharedPglite((store) => {
     ]);
   });
 
-  test("artifacts are recorded once and read back against their hash", async () => {
-    const root = artifactRoot();
-    const bytes = new TextEncoder().encode("digest");
-    const written = await db.run((q) =>
-      writeRetroArtifactSteps(q, root, { retroId: "r1", kind: "digest", bytes, now: 4 }),
-    );
-    expect(written).toMatchObject({ kind: "digest", sizeBytes: 6, createdAt: 4 });
-    expect(await db.run((q) => retroArtifactSteps(q, "r1", "digest"))).toEqual(written);
+  test("an artifact row is recorded once and the first digest stays", async () => {
+    const row = (sha256: string, createdAt: number) => ({
+      retroId: "r1",
+      kind: "digest" as const,
+      sha256,
+      sizeBytes: 6,
+      fileName: `r1.digest.${sha256}`,
+      createdAt,
+    });
+    const first = await db.run((q) => recordRetroArtifactSteps(q, row("a".repeat(64), 4)));
+    expect(first).toEqual({
+      kind: "digest",
+      sha256: "a".repeat(64),
+      sizeBytes: 6,
+      fileName: `r1.digest.${"a".repeat(64)}`,
+      createdAt: 4,
+    });
+    expect(await db.run((q) => recordRetroArtifactSteps(q, row("b".repeat(64), 5)))).toEqual(first);
+    expect(await db.run((q) => retroArtifactSteps(q, "r1", "digest"))).toEqual(first);
     expect(await db.run((q) => retroArtifactSteps(q, "r1", "report"))).toBeNull();
-    expect(await db.run((q) => readRetroArtifactSteps(q, root, "r1", "digest"))).toEqual({
-      ok: true,
-      bytes,
-      artifact: written,
-    });
-    await expect(
-      db.run((q) =>
-        writeRetroArtifactSteps(q, root, {
-          retroId: "r1",
-          kind: "digest",
-          bytes: new TextEncoder().encode("other"),
-          now: 5,
-        }),
-      ),
-    ).rejects.toThrow("already has a different digest");
-    writeFileSync(join(root, written.fileName), "tampered");
-    expect(await db.run((q) => readRetroArtifactSteps(q, root, "r1", "digest"))).toEqual({
-      ok: false,
-      reason: "hash_mismatch",
-    });
-    expect(await db.run((q) => readRetroArtifactSteps(q, root, "r1", "report"))).toEqual({
-      ok: false,
-      reason: "unrecorded",
-    });
   });
 
   test("watermarks list per workspace and collection starts from them", async () => {
@@ -326,11 +301,10 @@ describeSharedPglite((store) => {
   });
 
   test("freezing needs the digest, manifest and an end cursor per repository", async () => {
-    const root = artifactRoot();
     await settings(db);
     await retro(db, "r1", 0, [REPO]);
     await expect(freeze(db, "r1", 4)).rejects.toThrow("needs its digest and manifest");
-    await collected(db, root, "r2", 20);
+    await collected(db, "r2", 20);
     await expect(
       db.transaction((q) => freezeRetroInputSteps(q, { retroId: "r2", endCursors: {}, now: 5 })),
     ).rejects.toThrow(`needs an end cursor for ${REPO}`);
@@ -345,9 +319,8 @@ describeSharedPglite((store) => {
   });
 
   test("attempts start once per lease, fail only for their owner and expire", async () => {
-    const root = artifactRoot();
     await settings(db);
-    await collected(db, root);
+    await collected(db);
     expect(await start(db, "r1", 6)).toBeNull();
     await freeze(db, "r1", 4);
     expect(await start(db, "r1", 6)).toEqual({ attempt: 1 });
@@ -400,9 +373,8 @@ describeSharedPglite((store) => {
   });
 
   test("publishing checks the attempt and its items, then records them", async () => {
-    const root = artifactRoot();
     await settings(db);
-    await collected(db, root);
+    await collected(db);
     await freeze(db, "r1", 4);
     await start(db, "r1", 6);
     expect(await publish(db, "r1", 1, [item], "other")).toEqual({
@@ -438,9 +410,8 @@ describeSharedPglite((store) => {
   });
 
   test("a coverage gap or a moved watermark stops publication without writes", async () => {
-    const root = artifactRoot();
     await settings(db);
-    await collected(db, root);
+    await collected(db);
     await freeze(db, "r1", 4);
     await start(db, "r1", 6);
     await db.run((q) =>
@@ -472,9 +443,8 @@ describeSharedPglite((store) => {
   });
 
   test("closing ends an open retro once and releases its locks", async () => {
-    const root = artifactRoot();
     await settings(db);
-    await collected(db, root);
+    await collected(db);
     await freeze(db, "r1", 4);
     await start(db, "r1", 6);
     const close = (state: "abandoned" | "coverage_failed") =>

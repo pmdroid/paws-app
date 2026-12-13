@@ -13,13 +13,19 @@ import {
   saveRetroSettingsRevision,
   startRetroAttempt,
   syncWorkspaceMember,
-  writeRetroArtifact,
   type Db,
   type Q,
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import { createFakeIssueLookup, createImprovementsHttp } from "../src/improvements";
-import { createRetroReviewHttp, retroReaderAccessSteps } from "../src/retros";
+import {
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
+  createRetroReviewHttp,
+  retroReaderAccessSteps,
+  withRetroReaderIndexes,
+  type RetroArtifacts,
+} from "../src/retros";
 import { type WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 
@@ -43,6 +49,10 @@ export async function worldPg(extra: Extra = {}, ids: readonly string[] = EVIDEN
 }
 
 async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[]) {
+  const artifacts = createRetroArtifacts({
+    store: db,
+    objects: createLocalRetroArtifactObjects(root),
+  });
   await db.run(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.workspace).values([
@@ -110,7 +120,7 @@ async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[
       ),
     );
   }
-  const retro = await publishTwoRepositoryRetro(db, root, ids);
+  const retro = await publishTwoRepositoryRetro(db, artifacts, ids);
   const lookup = createFakeIssueLookup([
     { id: "issue-open", identifier: "PAS-60", url: null, teamId: "team-a", state: "open" },
     { id: "issue-closed", identifier: "PAS-61", url: null, teamId: "team-a", state: "closed" },
@@ -118,18 +128,23 @@ async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[
   ]);
   let clock = END + 1_000;
   const now = () => ++clock;
-  const improvements = createImprovementsHttp({
-    store: db,
-    lookup: lookup.lookup,
-    retroEvidence: function* (q, principal, sessionIds, retroId) {
-      return (
-        (yield* retroReaderAccessSteps(q, root, principal, sessionIds, retroId))?.readable ?? null
-      );
-    },
-    now,
-    ...extra,
-  });
-  const retros = createRetroReviewHttp({ store: db, artifactRoot: root, now });
+  const improvements = withRetroReaderIndexes(
+    db,
+    artifacts,
+    createImprovementsHttp({
+      store: db,
+      lookup: lookup.lookup,
+      retroEvidence: function* (q, principal, sessionIds, retroId) {
+        return (
+          (yield* retroReaderAccessSteps(q, artifacts, principal, sessionIds, retroId))?.readable ??
+          null
+        );
+      },
+      now,
+      ...extra,
+    }),
+  );
+  const retros = createRetroReviewHttp({ store: db, artifacts, now });
   const call = async (
     handler: typeof improvements,
     who: string,
@@ -153,10 +168,14 @@ async function worldOn(db: Db, root: string, extra: Extra, ids: readonly string[
   };
   const retroApi = (who: string, path: string, sessions?: readonly string[]) =>
     call(retros, who, path, undefined, sessions);
-  return { root, people, lookup, api, retroApi, retro, now, improvements };
+  return { root, artifacts, people, lookup, api, retroApi, retro, now, improvements };
 }
 
-async function publishTwoRepositoryRetro(db: Db, root: string, ids: readonly string[]) {
+async function publishTwoRepositoryRetro(
+  db: Db,
+  artifacts: RetroArtifacts,
+  ids: readonly string[],
+) {
   const { revision } = await saveRetroSettingsRevision(db, {
     workspaceId: "ws",
     prompt: "Review {{period}}.\n\n{{digest}}",
@@ -208,19 +227,19 @@ async function publishTwoRepositoryRetro(db: Db, root: string, ids: readonly str
     })),
   };
   const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-  const digestRecord = await writeRetroArtifact(db, root, {
+  const digestRecord = await artifacts.write({
     retroId: "r1",
     kind: "digest",
     bytes: encode(digest),
     now: END,
   });
-  await writeRetroArtifact(db, root, {
+  await artifacts.write({
     retroId: "r1",
     kind: "manifest",
     bytes: encode({}),
     now: END,
   });
-  await writeRetroArtifact(db, root, {
+  await artifacts.write({
     retroId: "r1",
     kind: "prompt",
     bytes: new TextEncoder().encode(`Review.\n${JSON.stringify(digest)}`),

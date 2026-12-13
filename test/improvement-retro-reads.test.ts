@@ -5,11 +5,14 @@ import {
   freezeRetroInput,
   recordImprovementProposal,
   saveRetroSettingsRevision,
-  writeRetroArtifact,
   type Db,
 } from "../src/db";
 import { improvementFollowThroughSteps, listImprovementPage } from "../src/improvements";
-import { createRetroReviewHttp } from "../src/retros";
+import {
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
+  createRetroReviewHttp,
+} from "../src/retros";
 import { A, ALL, B, END, START, worldPg } from "./improvement-fixtures";
 import { countingStore } from "./query-count";
 
@@ -65,7 +68,14 @@ test("an improvement page opens one store read for its views", async () => {
 
 test("a retro report reads the same rows however many improvements the workspace holds", async () => {
   const w = await world();
-  const http = createRetroReviewHttp({ store: w.store, artifactRoot: w.root, now: w.now });
+  const http = createRetroReviewHttp({
+    store: w.store,
+    artifacts: createRetroArtifacts({
+      store: w.store,
+      objects: createLocalRetroArtifactObjects(w.root),
+    }),
+    now: w.now,
+  });
   const report = () =>
     w.measure(async () => {
       const response = await http(
@@ -109,7 +119,7 @@ test("retro history reuses each digest it read once the workspace has more than 
     });
     await beginRetroCollection(w.db, { retroId: id, now: END });
     for (const kind of ["digest", "manifest"] as const)
-      await writeRetroArtifact(w.db, w.root, {
+      await w.artifacts.write({
         retroId: id,
         kind,
         bytes: new TextEncoder().encode(
@@ -120,7 +130,14 @@ test("retro history reuses each digest it read once the workspace has more than 
     await freezeRetroInput(w.db, { retroId: id, endCursors: { [A]: 10, [B]: 10 }, now: END });
     await w.db.run((q) => q.exec(q.orm.delete(q.t.retroCollectionLock)));
   }
-  const http = createRetroReviewHttp({ store: w.store, artifactRoot: w.root, now: w.now });
+  const http = createRetroReviewHttp({
+    store: w.store,
+    artifacts: createRetroArtifacts({
+      store: w.store,
+      objects: createLocalRetroArtifactObjects(w.root),
+    }),
+    now: w.now,
+  });
   const history = () =>
     w.measure(async () => {
       const response = await http(

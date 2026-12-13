@@ -6,7 +6,6 @@ import {
   getRetro,
   readRetroActivity,
   recordRetroEvidence,
-  writeRetroArtifact,
   type Retro,
   type RetroActivityBlocker,
   type RetroActivityCheck,
@@ -16,6 +15,7 @@ import {
   type Db,
 } from "../db";
 import { dailyFindingKey } from "../improvements";
+import type { RetroArtifacts } from "./artifacts";
 import {
   collectRetroTranscripts,
   renderRetroTranscripts,
@@ -1365,7 +1365,7 @@ export async function collectRetroDigest(
   store: Db,
   input: {
     retroId: string;
-    artifactRoot: string;
+    artifacts: RetroArtifacts;
     now: number;
     secrets?: readonly string[];
     maxPromptChars?: number;
@@ -1453,13 +1453,13 @@ export async function collectRetroDigest(
     coverage: digest.coverage,
     prompt: view.manifest,
   };
-  await writeRetroArtifact(store, input.artifactRoot, {
+  await input.artifacts.write({
     retroId: retro.id,
     kind: "digest",
     bytes: digestBytes,
     now: input.now,
   });
-  const manifestRecord = await writeRetroArtifact(store, input.artifactRoot, {
+  const manifestRecord = await input.artifacts.write({
     retroId: retro.id,
     kind: "manifest",
     bytes: new TextEncoder().encode(JSON.stringify(manifest)),

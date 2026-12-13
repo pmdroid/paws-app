@@ -21,7 +21,6 @@ import {
   newRetroCommandId,
   openRetroDispatchSteps,
   pinnedSlotsReservedSteps,
-  readRetroArtifactSteps,
   recordCommandAccountSteps,
   recordRetroDispatchSteps,
   recordRetroDispatchResultSteps,
@@ -46,6 +45,7 @@ import {
   type Q,
   type RunnerIdentity,
   type Retro,
+  type RetroArtifactRead,
   type RetroDispatch,
   type RetroGenerationDiagnostic,
   type Steps,
@@ -80,6 +80,7 @@ import {
 } from "../runner-protocol";
 import { runnerRequestUnavailable } from "../runner-work";
 import { isWorkspaceAdmin } from "../workspace";
+import type { RetroArtifacts } from "./artifacts";
 import { freezeRenderedRetroPrompt, retroRepairPrompt } from "./prompt";
 import {
   RETRO_RESULT_LIMITS,
@@ -351,8 +352,8 @@ function profileOf(retro: Retro): RetroAgentProfile {
   return retro.agentProfile as RetroAgentProfile;
 }
 
-async function readDigest(store: Db, root: string, retro: Retro): Promise<RetroDigest | null> {
-  const stored = await store.run((q) => readRetroArtifactSteps(q, root, retro.id, "digest"));
+async function readDigest(artifacts: RetroArtifacts, retro: Retro): Promise<RetroDigest | null> {
+  const stored = await artifacts.read(retro.id, "digest");
   if (!stored.ok || stored.artifact.sha256 !== retro.digestSha256) return null;
   return JSON.parse(new TextDecoder().decode(stored.bytes)) as RetroDigest;
 }
@@ -386,16 +387,17 @@ async function attemptPrompt(
 
 export function createRetroDispatcher(options: {
   store: Db;
-  artifactRoot: string;
+  artifacts: RetroArtifacts;
   sign: RetroCommandSigner;
   credentials?: RetroCommandCredentials;
   transcripts?: () => RetroTranscriptReader | undefined;
   secrets: () => readonly string[];
   now?: () => number;
 }) {
-  const { store, artifactRoot: root } = options;
+  const { store, artifacts } = options;
   const now = options.now ?? Date.now;
   let rendered: { key: string; bytes: Buffer } | null = null;
+  let lastInput: { key: string; bytes: Uint8Array } | null = null;
 
   function* noteSteps(
     q: Q,
@@ -434,14 +436,15 @@ export function createRetroDispatcher(options: {
   }
 
   async function settle(released: RetroDispatch) {
+    const digest = await artifacts.read(released.retroId, "digest");
     await store.transaction(function* (q) {
       const dispatch = yield* getRetroDispatchSteps(q, released.commandId);
       if (dispatch === null || dispatch.releasedAt === null || dispatch.settledAt !== null) return;
-      yield* settleOnceSteps(q, dispatch);
+      yield* settleOnceSteps(q, dispatch, digest);
     });
   }
 
-  function* settleOnceSteps(q: Q, dispatch: RetroDispatch) {
+  function* settleOnceSteps(q: Q, dispatch: RetroDispatch, digest: RetroArtifactRead) {
     const at = now();
     const fail = (error: string) =>
       failRetroAttemptSteps(q, {
@@ -466,7 +469,7 @@ export function createRetroDispatcher(options: {
       if (identity === null || !(yield* runnerHasWorkspaceAuthoritySteps(q, identity)))
         yield* fail("The runner's owner lost workspace authority before the result arrived.");
       else if (result.outcome === "completed") {
-        const settled = yield* settleRetroAttemptSteps(q, root, {
+        const settled = yield* settleRetroAttemptSteps(q, digest, {
           retroId: dispatch.retroId,
           attempt: dispatch.attempt,
           owner: owner(dispatch.commandId),
@@ -588,7 +591,7 @@ export function createRetroDispatcher(options: {
     const { maxAttempts, notStarted, activeExecutionMs } = await store.run((q) =>
       budgetSteps(q, retro),
     );
-    const digest = await readDigest(store, root, retro);
+    const digest = await readDigest(artifacts, retro);
     if (digest === null)
       return abandon(retro, "coverage_failed", "The frozen digest is unreadable.", at);
     const indexed = (digest.transcripts?.entries.length ?? 0) > 0;
@@ -606,7 +609,7 @@ export function createRetroDispatcher(options: {
           : null;
       });
       if (started === null) return;
-      const settled = await settleRetroAttempt(store, root, {
+      const settled = await settleRetroAttempt(store, artifacts, {
         retroId: retro.id,
         attempt: started,
         owner: LOCAL_OWNER,
@@ -707,7 +710,10 @@ export function createRetroDispatcher(options: {
         "capacity_wait",
         `The ${profile.agent} account is at its concurrency limit. Waiting for a free slot.`,
       );
-    const prompt = await freezeRenderedRetroPrompt(store, root, { retroId: retro.id, now: at });
+    const prompt = await freezeRenderedRetroPrompt(store, artifacts, {
+      retroId: retro.id,
+      now: at,
+    });
     if (!prompt.ok) return abandon(retro, "abandoned", prompt.reason, at);
     const digestRecord = (await store.run((q) => retroArtifactSteps(q, retro.id, "digest")))!;
     const promptBytes = await attemptPrompt(store, retro, digest, prompt.prompt, retro.attempt + 1);
@@ -877,12 +883,18 @@ export function createRetroDispatcher(options: {
   }
 
   async function inputBytes(retro: Retro, kind: "digest" | "prompt", attempt: number) {
-    const stored = await store.run((q) => readRetroArtifactSteps(q, root, retro.id, kind));
+    const key = JSON.stringify([retro.id, retro.digestSha256, kind, attempt]);
+    if (lastInput?.key === key) return lastInput.bytes;
+    const stored = await artifacts.read(retro.id, kind);
     if (!stored.ok) return null;
-    if (kind === "digest") return stored.bytes;
-    const digest = await readDigest(store, root, retro);
-    if (digest === null) return null;
-    return attemptPrompt(store, retro, digest, new TextDecoder().decode(stored.bytes), attempt);
+    let bytes: Uint8Array = stored.bytes;
+    if (kind === "prompt") {
+      const digest = await readDigest(artifacts, retro);
+      if (digest === null) return null;
+      bytes = await attemptPrompt(store, retro, digest, new TextDecoder().decode(bytes), attempt);
+    }
+    lastInput = { key, bytes };
+    return bytes;
   }
 
   async function transcriptBytes(runId: string, generation: number) {
@@ -914,7 +926,7 @@ export function createRetroDispatcher(options: {
       throw new RetroFencedError(`Retro input refused: ${authorized.reason}`);
     }
     const { runId, generation, offset, limit } = authorized.request;
-    const digest = await readDigest(store, root, retro);
+    const digest = await readDigest(artifacts, retro);
     if (digest === null) throw new RetroFencedError("The frozen retro digest is unreadable");
     const rows = await store.run((q) => retroTranscriptRowsSteps(q, retro.workspaceId, [runId]));
     if (

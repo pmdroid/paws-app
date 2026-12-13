@@ -1,15 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   createRetro,
   getRetro,
   listRetroEvidence,
   publishRetro,
   readRetroActivity,
-  readRetroArtifact,
   retroRepositories,
   saveRetroSettingsRevision,
   startRetroAttempt,
@@ -21,7 +17,9 @@ import {
   boundRetroDigest,
   buildRetroDigest,
   collectRetroDigest,
+  createFakeRetroArtifacts,
   redactRetroText,
+  type RetroArtifacts,
   boundRetroTranscripts,
   RETRO_PROMPT_DIGEST_CHARS,
   type RetroDigest,
@@ -36,20 +34,16 @@ const DAY = 86_400_000;
 const T0 = Date.UTC(2026, 9, 1);
 const at = (days: number, ms = 0) => T0 + days * DAY + ms;
 
-const roots: string[] = [];
 const closes: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closes.splice(0)) await close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 async function world() {
   const { db, close } = await tempStore();
-  const root = mkdtempSync(join(tmpdir(), "paws-retro-digest-"));
-  roots.push(root);
   closes.push(close);
   await workspace(db, "ws", "org", "team");
-  return { db, root };
+  return { db, artifacts: createFakeRetroArtifacts(db) };
 }
 
 async function workspace(db: Db, id: string, org: string, team: string) {
@@ -254,7 +248,7 @@ async function settings(db: Db, repositories: string[], workspaceId = "ws") {
 
 async function collect(
   db: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: {
     id: string;
     start: number;
@@ -275,7 +269,7 @@ async function collect(
   });
   const result = await collectRetroDigest(db, {
     retroId: input.id,
-    artifactRoot: root,
+    artifacts,
     now: input.end,
     ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
     transcripts: input.transcripts,
@@ -307,10 +301,10 @@ const counted = (digest: RetroDigest) =>
 
 describe("incremental retro windows", () => {
   test("the first retro starts at its window and a later one counts a new answer on an old item", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const old = await item(db, "PAS-100", { createdAt: at(1) });
     const first = await question(db, old, { createdAt: at(1, 5), answeredAt: at(2) });
-    const first_digest = await collect(db, root, { id: "r1", start: at(0), end: at(3) });
+    const first_digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(3) });
     expect(first_digest.windows).toEqual([{ repository: REPO, start: at(0), end: at(3) }]);
     expect(first_digest.counts.answeredQuestions.evidenceIds).toEqual([`question:${first}`]);
     expect(first_digest.counts.sessions.newWorkItems).toBe(1);
@@ -318,7 +312,7 @@ describe("incremental retro windows", () => {
 
     const second = await question(db, old, { createdAt: at(4), answeredAt: at(5) });
     const fresh = await item(db, "PAS-101", { createdAt: at(4) });
-    const digest = await collect(db, root, { id: "r2", start: at(3), end: at(6) });
+    const digest = await collect(db, artifacts, { id: "r2", start: at(3), end: at(6) });
     expect(digest.windows[0]!.start).toBe(at(3));
     expect(digest.counts.sessions.workItems).toBe(2);
     expect(digest.counts.sessions.existingWorkItems).toBe(1);
@@ -335,14 +329,14 @@ describe("incremental retro windows", () => {
   });
 
   test("a record at the window start counts and one at the cutoff does not", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
-    await collect(db, root, { id: "r1", start: at(0), end: at(2) });
+    await collect(db, artifacts, { id: "r1", start: at(0), end: at(2) });
     await publish(db, "r1", at(2));
     const atStart = await question(db, id, { createdAt: at(2), answeredAt: at(2) });
     const beforeCut = await question(db, id, { createdAt: at(2), answeredAt: at(4) - 1 });
     const atCut = await question(db, id, { createdAt: at(3), answeredAt: at(4) });
-    const digest = await collect(db, root, { id: "r2", start: at(2), end: at(4) });
+    const digest = await collect(db, artifacts, { id: "r2", start: at(2), end: at(4) });
     expect(digest.counts.answeredQuestions.evidenceIds).toEqual(
       [`question:${atStart}`, `question:${beforeCut}`].sort(),
     );
@@ -350,11 +344,11 @@ describe("incremental retro windows", () => {
   });
 
   test("consecutive retros never count the same record twice and an overlapping one waits", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     for (let day = 0; day < 6; day += 1)
       await transition(db, id, { at: at(day, 1), from: "queued", to: "running" });
-    await collect(db, root, { id: "r1", start: at(0), end: at(3) });
+    await collect(db, artifacts, { id: "r1", start: at(0), end: at(3) });
     await createRetro(db, {
       id: "r-overlap",
       workspaceId: "ws",
@@ -367,13 +361,13 @@ describe("incremental retro windows", () => {
     expect(
       await collectRetroDigest(db, {
         retroId: "r-overlap",
-        artifactRoot: root,
+        artifacts,
         now: at(4),
       }),
     ).toEqual({ ok: false, reason: "busy", busy: [{ repository: REPO, retroId: "r1" }] });
     await publish(db, "r1", at(3));
     const first = (await listRetroEvidence(db, "r1")).map((entry) => entry.evidenceId);
-    const digest = await collect(db, root, { id: "r2", start: at(3), end: at(7) });
+    const digest = await collect(db, artifacts, { id: "r2", start: at(3), end: at(7) });
     const both = new Set([
       ...first.filter((e) => e.startsWith("work_item_event")),
       ...counted(digest),
@@ -385,15 +379,15 @@ describe("incremental retro windows", () => {
   });
 
   test("an empty window still freezes a digest and a manifest", async () => {
-    const { db, root } = await world();
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const { db, artifacts } = await world();
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     expect(digest.sessions).toEqual([]);
     expect(digest.counts.sessions.workItems).toBe(0);
     expect(digest.rates.every((entry) => entry.value === null && entry.denominator === 0)).toBe(
       true,
     );
-    expect((await readRetroArtifact(db, root, "r1", "digest")).ok).toBe(true);
-    const manifest = await readRetroArtifact(db, root, "r1", "manifest");
+    expect((await artifacts.read("r1", "digest")).ok).toBe(true);
+    const manifest = await artifacts.read("r1", "manifest");
     expect(
       manifest.ok && JSON.parse(new TextDecoder().decode(manifest.bytes)).prompt.sessionsIncluded,
     ).toBe(0);
@@ -401,7 +395,7 @@ describe("incremental retro windows", () => {
   });
 
   test("collection stays inside the workspace and the teams that may read the repository", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     await workspace(db, "ws2", "org2", "team2");
     const mine = await item(db, "PAS-1", { createdAt: at(1) });
     await item(db, "ACME-1", { createdAt: at(1), org: "org2", team: "team2" });
@@ -414,20 +408,25 @@ describe("incremental retro windows", () => {
       }),
     );
     await item(db, "PAS-3", { createdAt: at(1), repository: OTHER });
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(2) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(2) });
     expect(digest.sessions.map((entry) => entry.itemId)).toEqual([mine]);
     expect(digest.coverage.unauthorizedItems).toBe(1);
     expect(JSON.stringify(digest)).not.toContain("ACME-1");
   });
 
   test("re-enabling a repository resumes its watermark and a new one starts at the retro window", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     await item(db, "PAS-1", { createdAt: at(0) });
-    await collect(db, root, { id: "r1", start: at(0), end: at(2), repositories: [REPO, OTHER] });
+    await collect(db, artifacts, {
+      id: "r1",
+      start: at(0),
+      end: at(2),
+      repositories: [REPO, OTHER],
+    });
     await publish(db, "r1", at(2));
-    await collect(db, root, { id: "r2", start: at(2), end: at(4), repositories: [REPO] });
+    await collect(db, artifacts, { id: "r2", start: at(2), end: at(4), repositories: [REPO] });
     await publish(db, "r2", at(4));
-    const digest = await collect(db, root, {
+    const digest = await collect(db, artifacts, {
       id: "r3",
       start: at(4),
       end: at(6),
@@ -443,7 +442,7 @@ describe("incremental retro windows", () => {
         .values({ workspaceId: "ws", repository: "pmdroid/new", teamId: "team" }),
     );
     await publish(db, "r3", at(6));
-    const added = await collect(db, root, {
+    const added = await collect(db, artifacts, {
       id: "r4",
       start: at(6),
       end: at(8),
@@ -455,7 +454,7 @@ describe("incremental retro windows", () => {
 
 describe("evidence quality", () => {
   test("an answer mirrored into linear_turn counts once and duplicate messages collapse", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     await question(db, id, { createdAt: at(0, 1), answeredAt: at(0, 2), eventKey: "delivery-1" });
     await message(db, id, {
@@ -475,7 +474,7 @@ describe("evidence quality", () => {
       at: at(0, 3),
       body: "Ship it ",
     });
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     expect(digest.counts.answeredQuestions.events).toBe(1);
     expect(digest.counts.humanMessages.evidenceIds).toEqual(["linear_turn:delivery-2"]);
     expect(digest.coverage.mirroredAnswers).toEqual(["linear_turn:delivery-1"]);
@@ -488,7 +487,7 @@ describe("evidence quality", () => {
   });
 
   test("a failed Closeout step under a long progress id keeps its evidence id within 200 characters", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     const longProgress = `${id}\nPAS-1-${id}\n${"a".repeat(40)}\n${"b".repeat(64)}\n${"c".repeat(40)}`;
     const other = `${longProgress}x`;
@@ -519,7 +518,7 @@ describe("evidence quality", () => {
             ),
       ),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const ids = digest.counts.failedChecks.groups.flatMap((group) => group.evidenceIds);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
@@ -531,7 +530,7 @@ describe("evidence quality", () => {
   });
 
   test("restarts, failures, checks, findings, escapes, rebase returns and CI rounds stay separate", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     await seed(
       db,
@@ -637,7 +636,7 @@ describe("evidence quality", () => {
           recordedAt: at(0, 5),
         }),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const c = digest.counts;
     expect(c.sessions.workItems).toBe(1);
     expect(c.attempts.events).toBe(2);
@@ -672,7 +671,7 @@ describe("evidence quality", () => {
   });
 
   test("cutoff state is reconstructed from transitions and timing separates lifetime from interval", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     await transition(db, id, { at: at(0, 100), from: "queued", to: "running" });
     await transition(db, id, {
@@ -686,7 +685,7 @@ describe("evidence quality", () => {
     const gap = await item(db, "PAS-2", { createdAt: at(0) });
     await transition(db, gap, { at: at(0, 50), from: "queued", to: "running", version: 3 });
     const quiet = await item(db, "PAS-3", { createdAt: at(0, 10), state: "queued" });
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const session = digest.sessions.find((entry) => entry.itemId === id)!;
     expect(session.stateAtCutoff).toEqual({
       state: "awaiting_input",
@@ -715,7 +714,7 @@ describe("evidence quality", () => {
   });
 
   test("identity fields and known secrets never reach the stored digest or evidence", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     const token = `ghp_${"a".repeat(36)}`;
     await question(db, id, {
@@ -723,13 +722,13 @@ describe("evidence quality", () => {
       answeredAt: at(0, 2),
       answer: `Use ${token} and lin_api_${"b".repeat(32)}, ask @pascal or jane@example.com; also s3cret-value-123`,
     });
-    const digest = await collect(db, root, {
+    const digest = await collect(db, artifacts, {
       id: "r1",
       start: at(0),
       end: at(1),
       secrets: ["s3cret-value-123"],
     });
-    const stored = await readRetroArtifact(db, root, "r1", "digest");
+    const stored = await artifacts.read("r1", "digest");
     const text = stored.ok ? new TextDecoder().decode(stored.bytes) : "";
     const evidence = JSON.stringify(await listRetroEvidence(db, "r1"));
     for (const leaked of [
@@ -760,7 +759,7 @@ describe("Closeout check timings", () => {
   };
 
   test("a full and a 30-file test run give per-check stats and only the full one is broad", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const full = await item(db, "PAS-1", { createdAt: at(0) });
     const narrow = await item(db, "PAS-2", { createdAt: at(0) });
     const reasons = ["scripts/ changed", "package.json changed", "a shared file changed", "more"];
@@ -781,7 +780,7 @@ describe("Closeout check timings", () => {
           testSelection: json(db, selection("selected", 30, ["direct"])),
         }),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     expect(digest.version).toBe(3);
     expect(digest.closeout!.windows).toEqual([
       {
@@ -816,14 +815,14 @@ describe("Closeout check timings", () => {
   });
 
   test("an older step row without timings or a test selection gives nulls", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     await seed(
       db,
       (q) => progressRow(q, "p1", id, "h1", at(0, 1)),
       (q) => stepRow(q, "p1", "test", "failed", "bun test", 1, at(0, 2)),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     expect(digest.records.find((r) => r.sourceKind === "check")!.attributes).toMatchObject({
       durationMs: null,
       attempt: 1,
@@ -836,7 +835,7 @@ describe("Closeout check timings", () => {
   });
 
   test("500 checks keep the block and the prompt under their caps", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(0) });
     await seed(
       db,
@@ -859,7 +858,7 @@ describe("Closeout check timings", () => {
           })),
         ),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const block = digest.closeout!;
     expect(JSON.stringify(block).length).toBeLessThanOrEqual(6_000);
     expect(block.omitted).toBeGreaterThan(0);
@@ -886,7 +885,7 @@ describe("hold waits", () => {
   });
 
   test("three items held 2 h behind one item on _journal.json give 6 item-hours on that file", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     await item(db, "PAS-1", { createdAt: at(0), state: "running" });
     const held = await Promise.all(
       ["PAS-2", "PAS-3", "PAS-4"].map((name) => item(db, name, { createdAt: at(0) })),
@@ -904,7 +903,7 @@ describe("hold waits", () => {
         ),
       ),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const window = digest.waits!.windows[0]!;
     expect(window.hotFiles).toEqual([
       {
@@ -932,7 +931,7 @@ describe("hold waits", () => {
   });
 
   test("a dependent waiting on a cancelled blocker lists it as orphaned", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const blocker = await item(db, "PAS-5", { createdAt: at(0) });
     await transition(db, blocker, { at: at(0, 1), from: "queued", to: "cancelled" });
     const failing = await item(db, "PAS-7", { createdAt: at(0), state: "running" });
@@ -952,7 +951,7 @@ describe("hold waits", () => {
         ),
       ),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const window = digest.waits!.windows[0]!;
     expect(window.blockers).toEqual([
       {
@@ -982,7 +981,7 @@ describe("hold waits", () => {
   });
 
   test("400 holds keep the block and the prompt under their caps", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const ids = await Promise.all(
       Array.from({ length: 40 }, (_, index) =>
         item(db, `PAS-${100 + index}`, { createdAt: at(0) }),
@@ -1001,7 +1000,7 @@ describe("hold waits", () => {
         ),
       ),
     );
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const block = digest.waits!;
     expect(JSON.stringify(block).length).toBeLessThanOrEqual(6_000);
     expect(block.omitted).toBeGreaterThan(0);
@@ -1012,7 +1011,7 @@ describe("hold waits", () => {
 
 describe("bounded prompt view", () => {
   test("truncation is deterministic per session and never changes the counts", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     for (let index = 0; index < 12; index += 1) {
       const id = await item(db, `PAS-${100 + index}`, { createdAt: at(0, index) });
       for (let n = 0; n < 8; n += 1)
@@ -1022,7 +1021,7 @@ describe("bounded prompt view", () => {
           body: "x".repeat(400),
         });
     }
-    const digest = await collect(db, root, { id: "r1", start: at(0), end: at(1) });
+    const digest = await collect(db, artifacts, { id: "r1", start: at(0), end: at(1) });
     const view = boundRetroDigest(digest, 9_000);
     expect(boundRetroDigest(digest, 9_000)).toEqual(view);
     expect(view.text.length).toBeLessThanOrEqual(9_000);
@@ -1034,7 +1033,7 @@ describe("bounded prompt view", () => {
     );
     expect(included + omitted).toBe(counted(digest).length);
     expect(omitted).toBeGreaterThan(0);
-    const manifest = await readRetroArtifact(db, root, "r1", "manifest");
+    const manifest = await artifacts.read("r1", "manifest");
     expect(manifest.ok).toBe(true);
   });
 });
@@ -1051,7 +1050,7 @@ describe("October retro fixture", () => {
   ];
 
   test("seven issues account for the 19 answered push-recovery questions", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     for (const [index, [identifier, answers]] of PUSH_RECOVERY.entries()) {
       const id = await item(db, identifier, { createdAt: at(22, index) });
       for (let n = 0; n < answers; n += 1)
@@ -1069,7 +1068,7 @@ describe("October retro fixture", () => {
         reason: "screenshots",
       });
     }
-    const digest = await collect(db, root, { id: "october", start: at(22), end: at(28) });
+    const digest = await collect(db, artifacts, { id: "october", start: at(22), end: at(28) });
     const push = digest.counts.answeredQuestions.groups.find(
       (g) => g.key === "agent/push_rejected",
     )!;
@@ -1146,7 +1145,7 @@ describe("transcript summaries", () => {
   ].join("\n");
 
   test("collection summarizes, marks missing and unreadable runs, and redacts", async () => {
-    const { db, root } = await world();
+    const { db, artifacts } = await world();
     const id = await item(db, "PAS-1", { createdAt: at(1) });
     await withoutForeignKeys(db);
     await seed(
@@ -1216,7 +1215,7 @@ describe("transcript summaries", () => {
         ),
     );
     const reads: string[] = [];
-    const digest = await collect(db, root, {
+    const digest = await collect(db, artifacts, {
       id: "r1",
       start: at(0),
       end: at(3),

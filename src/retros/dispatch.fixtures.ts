@@ -17,7 +17,14 @@ import {
   signRunnerRetroCommand,
   type RunnerRetroCommand,
 } from "../runner-protocol";
-import { collectRetroDigest, createRetroDispatcher, type RetroCommandCredentials } from "./index";
+import {
+  collectRetroDigest,
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
+  createRetroDispatcher,
+  type RetroArtifactObjects,
+  type RetroCommandCredentials,
+} from "./index";
 import type { RetroTranscriptReader } from "./transcripts";
 import { FIXTURE_END, FIXTURE_REPO, FIXTURE_START } from "./result.fixtures";
 
@@ -199,11 +206,18 @@ export function seedWorkspacePg(db: Db) {
 
 export async function worldPg(
   stores: { open(root: string): Promise<Store>; reopen?(root: string): Promise<Store> },
-  options: { activity?: boolean; retries?: number; before?: (db: Db) => Promise<void> } = {},
+  options: {
+    activity?: boolean;
+    retries?: number;
+    before?: (db: Db) => Promise<void>;
+    objects?: RetroArtifactObjects;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-retro-dispatch-"));
   let store = await stores.open(root);
   const db = store.db;
+  const objects = options.objects ?? createLocalRetroArtifactObjects(root);
+  const artifactsFor = (database: Db) => createRetroArtifacts({ store: database, objects });
   await seedWorkspacePg(db);
   if (options.activity !== false) {
     await seedActivityPg(db, "PAS-817", 4);
@@ -233,7 +247,7 @@ export async function worldPg(
   await options.before?.(db);
   const collected = await collectRetroDigest(db, {
     retroId: "r1",
-    artifactRoot: root,
+    artifacts: artifactsFor(db),
     now: FIXTURE_END,
   });
   if (!collected.ok) throw new Error(collected.reason);
@@ -245,7 +259,7 @@ export async function worldPg(
   ) =>
     createRetroDispatcher({
       store: database,
-      artifactRoot: root,
+      artifacts: artifactsFor(database),
       sign,
       now: () => clock.now,
       ...(credentials ? { credentials } : {}),
@@ -258,5 +272,14 @@ export async function worldPg(
     return store.db;
   };
   const close = () => store.close();
-  return { db, root, clock, open, restart, close, digestSha256: collected.digestSha256 };
+  return {
+    db,
+    root,
+    artifactsFor,
+    clock,
+    open,
+    restart,
+    close,
+    digestSha256: collected.digestSha256,
+  };
 }

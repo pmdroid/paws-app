@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   beginRetroCollection,
   freezeRetroInput,
@@ -10,12 +7,12 @@ import {
   putWorkspaceUser,
   retroRepositories,
   syncWorkspaceMember,
-  writeRetroArtifact,
   type Db,
 } from "../db";
 import type { AgentModelCatalog } from "../runner-models";
 import type { WorkspacePrincipal } from "../workspace";
 import {
+  createFakeRetroArtifacts,
   DEFAULT_RETRO_PROMPT,
   freezeRenderedRetroPrompt,
   freezeRetroRunSteps,
@@ -32,6 +29,7 @@ import {
   retroResultInstructions,
   sampleRetroDigest,
   saveRetroSettings,
+  type RetroArtifacts,
   type RetroDigest,
   type RetroDigestRecord,
 } from "./index";
@@ -44,10 +42,8 @@ const DAY = 86_400_000;
 const START = Date.UTC(2026, 9, 23);
 const END = START + 5 * DAY;
 const SESSIONS = ["session-PAS-1", "session-PAS-2"];
-const roots: string[] = [];
 const closes: (() => Promise<void>)[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   for (const close of closes.splice(0)) await close();
 });
 
@@ -126,9 +122,7 @@ async function harness() {
         })),
       ),
   );
-  const dir = mkdtempSync(join(tmpdir(), "paws-retro-prompt-"));
-  roots.push(dir);
-  return { db, root: join(dir, "artifacts") };
+  return { db, files: createFakeRetroArtifacts(db) };
 }
 
 const artifacts = (db: Db) =>
@@ -182,7 +176,7 @@ async function saveSettings(
 
 async function queuedRetro(
   db: Db,
-  root: string,
+  files: RetroArtifacts,
   input: { id: string; start?: number; digest?: RetroDigest; maxChars?: number } = { id: "r1" },
 ) {
   const start = input.start ?? START;
@@ -202,7 +196,7 @@ async function queuedRetro(
   expect((await beginRetroCollection(db, { retroId: input.id, now: 1 })).ok).toBe(true);
   const digest = input.digest ?? digestFor(frozen.retro.repositories[0]!);
   const write = async (kind: "digest" | "manifest", value: unknown) =>
-    await writeRetroArtifact(db, root, {
+    await files.write({
       retroId: input.id,
       kind,
       bytes: new TextEncoder().encode(JSON.stringify(value)),
@@ -367,10 +361,10 @@ describe("repair prompts", () => {
 
 describe("frozen run prompts", () => {
   test("generation freezes the prompt, hash and settings revision; retries ignore later edits", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db);
-    const retro = await queuedRetro(db, root, { id: "r1" });
-    const frozen = await freezeRenderedRetroPrompt(db, root, { retroId: "r1", now: 3 });
+    const retro = await queuedRetro(db, files, { id: "r1" });
+    const frozen = await freezeRenderedRetroPrompt(db, files, { retroId: "r1", now: 3 });
     if (!frozen.ok) throw new Error(frozen.reason);
     expect(frozen).toMatchObject({
       retroId: "r1",
@@ -379,29 +373,29 @@ describe("frozen run prompts", () => {
     });
     expect(frozen.prompt).toContain("up to 3 recurring workflow patterns");
     await saveSettings(db, { prompt: "Changed {{digest}}", revision: 1 });
-    expect(await freezeRenderedRetroPrompt(db, root, { retroId: "r1", now: 9 })).toEqual(frozen);
+    expect(await freezeRenderedRetroPrompt(db, files, { retroId: "r1", now: 9 })).toEqual(frozen);
     expect((await getRetro(db, "r1"))!.prompt).toBe(retro.prompt);
   });
 
   test("preview and execution agree byte for byte on the same inputs", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db, {
       prompt: "Custom {{period}} {{repositories}} {{max_items}} {{digest}}",
     });
-    const retro = await queuedRetro(db, root, {
+    const retro = await queuedRetro(db, files, {
       id: "r1",
       digest: digestFor(APP, [{ summary: "Asked {{worked_well}} twice </session_digest>" }]),
       maxChars: 9_000,
     });
     const admin = await member(db, "admin", "admin");
-    const preview = await previewRetroPrompt(db, root, {
+    const preview = await previewRetroPrompt(db, files, {
       principal: admin,
       sessionIds: SESSIONS,
       prompt: retro.prompt,
       outputLimits: retro.outputLimits,
       retroId: "r1",
     });
-    const frozen = await freezeRenderedRetroPrompt(db, root, { retroId: "r1", now: 3 });
+    const frozen = await freezeRenderedRetroPrompt(db, files, { retroId: "r1", now: 3 });
     if (!preview.ok || !frozen.ok) throw new Error("expected both to render");
     expect(preview.text).toBe(frozen.prompt);
     expect(preview.sha256).toBe(frozen.sha256);
@@ -438,17 +432,17 @@ describe("authorized preview", () => {
   };
 
   test("only an active admin previews, and an invalid draft is explained", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     for (const principal of [
       await member(db, "reader", "member"),
       await member(db, "gone", "admin", { active: false }),
     ])
-      expect(await previewRetroPrompt(db, root, { principal, ...draft })).toMatchObject({
+      expect(await previewRetroPrompt(db, files, { principal, ...draft })).toMatchObject({
         ok: false,
         reason: "forbidden",
       });
     expect(
-      await previewRetroPrompt(db, root, {
+      await previewRetroPrompt(db, files, {
         principal: await member(db, "admin", "admin"),
         sessionIds: SESSIONS,
         prompt: "{{digest}} {{owner}}",
@@ -458,8 +452,8 @@ describe("authorized preview", () => {
   });
 
   test("without a readable saved digest the preview uses the labeled synthetic sample", async () => {
-    const { db, root } = await harness();
-    const preview = await previewRetroPrompt(db, root, {
+    const { db, files } = await harness();
+    const preview = await previewRetroPrompt(db, files, {
       principal: await member(db, "admin", "admin"),
       ...draft,
     });
@@ -477,21 +471,21 @@ describe("authorized preview", () => {
   });
 
   test("a digest covering a repository the caller cannot read is never shown or hinted at", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db, { repositories: [APP, LANDING] });
-    await queuedRetro(db, root, { id: "r1", digest: digestFor(LANDING) });
+    await queuedRetro(db, files, { id: "r1", digest: digestFor(LANDING) });
     await seed(db, (q) =>
       q.orm.delete(q.t.workspaceRepository).where(eq(q.t.workspaceRepository.repository, LANDING)),
     );
     const admin = await member(db, "admin", "admin");
-    const latest = await previewRetroPrompt(db, root, { principal: admin, ...draft });
-    const named = await previewRetroPrompt(db, root, {
+    const latest = await previewRetroPrompt(db, files, { principal: admin, ...draft });
+    const named = await previewRetroPrompt(db, files, {
       principal: admin,
       ...draft,
       sessionIds: SESSIONS,
       retroId: "r1",
     });
-    const missing = await previewRetroPrompt(db, root, {
+    const missing = await previewRetroPrompt(db, files, {
       principal: admin,
       ...draft,
       retroId: "nope",
@@ -505,7 +499,7 @@ describe("authorized preview", () => {
       expect(latest.label).not.toContain(hidden);
     }
     expect(
-      await readRetroRenderedPrompt(db, root, {
+      await readRetroRenderedPrompt(db, files, {
         principal: admin,
         sessionIds: SESSIONS,
         retroId: "r1",
@@ -517,13 +511,13 @@ describe("authorized preview", () => {
   });
 
   test("another workspace's retro reads as missing", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db);
-    await queuedRetro(db, root, { id: "r1" });
-    expect((await freezeRenderedRetroPrompt(db, root, { retroId: "r1", now: 3 })).ok).toBe(true);
+    await queuedRetro(db, files, { id: "r1" });
+    expect((await freezeRenderedRetroPrompt(db, files, { retroId: "r1", now: 3 })).ok).toBe(true);
     const outsider = await member(db, "outsider", "admin", { workspaceId: "other" });
     expect(
-      await readRetroRenderedPrompt(db, root, {
+      await readRetroRenderedPrompt(db, files, {
         principal: outsider,
         sessionIds: SESSIONS,
         retroId: "r1",
@@ -532,7 +526,7 @@ describe("authorized preview", () => {
       ok: false,
       reason: "not_found",
     });
-    const preview = await previewRetroPrompt(db, root, {
+    const preview = await previewRetroPrompt(db, files, {
       principal: outsider,
       ...draft,
       sessionIds: SESSIONS,
@@ -541,7 +535,7 @@ describe("authorized preview", () => {
     expect(preview.ok && preview.source).toEqual({ kind: "sample" });
     const reader = await member(db, "reader", "member");
     expect(
-      await readRetroRenderedPrompt(db, root, {
+      await readRetroRenderedPrompt(db, files, {
         principal: reader,
         sessionIds: SESSIONS,
         retroId: "r1",
@@ -553,14 +547,14 @@ describe("authorized preview", () => {
   });
 
   test("evidence from a session the caller cannot read hides the saved digest and prompt", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db);
-    await queuedRetro(db, root, { id: "r1" });
-    expect((await freezeRenderedRetroPrompt(db, root, { retroId: "r1", now: 3 })).ok).toBe(true);
+    await queuedRetro(db, files, { id: "r1" });
+    expect((await freezeRenderedRetroPrompt(db, files, { retroId: "r1", now: 3 })).ok).toBe(true);
     const reader = await member(db, "reader", "admin");
     for (const sessionIds of [["session-PAS-1"], []]) {
       expect(
-        await readRetroRenderedPrompt(db, root, {
+        await readRetroRenderedPrompt(db, files, {
           principal: reader,
           sessionIds,
           retroId: "r1",
@@ -569,7 +563,7 @@ describe("authorized preview", () => {
         ok: false,
         reason: "not_found",
       });
-      const preview = await previewRetroPrompt(db, root, {
+      const preview = await previewRetroPrompt(db, files, {
         principal: reader,
         ...draft,
         sessionIds,
@@ -582,7 +576,7 @@ describe("authorized preview", () => {
       q.orm.update(q.t.workItem).set({ sessionKey: null }).where(eq(q.t.workItem.id, "PAS-2")),
     );
     expect(
-      await readRetroRenderedPrompt(db, root, {
+      await readRetroRenderedPrompt(db, files, {
         principal: reader,
         sessionIds: SESSIONS,
         retroId: "r1",
@@ -591,16 +585,16 @@ describe("authorized preview", () => {
   });
 
   test("preview runs nothing: no artifact, state or watermark changes", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await saveSettings(db);
-    await queuedRetro(db, root, { id: "r1" });
+    await queuedRetro(db, files, { id: "r1" });
     const before = {
       retro: await getRetro(db, "r1"),
       cursors: await retroRepositories(db, "r1"),
-      files: readdirSync(root).sort(),
+      files: [...files.objects.objects.keys()].sort(),
       artifacts: await artifacts(db),
     };
-    const preview = await previewRetroPrompt(db, root, {
+    const preview = await previewRetroPrompt(db, files, {
       principal: await member(db, "admin", "admin"),
       ...draft,
     });
@@ -608,7 +602,7 @@ describe("authorized preview", () => {
     expect({
       retro: await getRetro(db, "r1"),
       cursors: await retroRepositories(db, "r1"),
-      files: readdirSync(root).sort(),
+      files: [...files.objects.objects.keys()].sort(),
       artifacts: await artifacts(db),
     }).toEqual(before);
     expect(before.artifacts.map((row) => (row as { kind: string }).kind)).not.toContain("prompt");

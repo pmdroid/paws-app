@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   accountSlotsInUse,
@@ -14,21 +14,28 @@ import {
   listRetroAttempts,
   listRetroItems,
   markRun,
-  readRetroArtifact,
   recordAccountObservation,
   recordRunnerAccountCapability,
   writeAgentAuthSteps,
   retroWatermarks,
   runnerOccupancy,
   openPawsStore,
-  writeRetroArtifact,
   type Db,
 } from "../db";
+import { createFakeRunFileObjects, withSealedRunFileObjects } from "../run-files";
 import { verifyRunnerRetroCommand, type RunnerRetroCommand } from "../runner-protocol";
-import { createRetroDispatcher, retroRetryDelayMs } from "./index";
+import {
+  createRetroArtifacts,
+  createRetroDispatcher,
+  createRetroReviewHttp,
+  createSharedRetroArtifactObjects,
+  retroRetryDelayMs,
+  type RetroArtifactObjects,
+} from "./index";
 import {
   addRunnerPg as addRunner,
   heldAccountBindings,
+  sign,
   trustedKeys,
   worldPg,
 } from "./dispatch.fixtures";
@@ -66,7 +73,12 @@ async function reopen(root: string) {
 }
 
 async function world(
-  options: { activity?: boolean; retries?: number; restartable?: boolean } = {},
+  options: {
+    activity?: boolean;
+    retries?: number;
+    restartable?: boolean;
+    objects?: RetroArtifactObjects;
+  } = {},
 ) {
   const created = await worldPg(
     options.restartable
@@ -359,6 +371,65 @@ describe("retro dispatch, composed with a fake runner", () => {
   });
 });
 
+describe("shared artifacts", () => {
+  test("a retro built on one host dispatches from a second and opens on a fresh web host", async () => {
+    const bucket = createFakeRunFileObjects();
+    const key = randomBytes(32);
+    const host = () => createSharedRetroArtifactObjects(withSealedRunFileObjects(bucket, key));
+    const { db, root, clock, digestSha256 } = await world({ objects: host() });
+    expect(readdirSync(root)).toEqual([]);
+    rmSync(root, { recursive: true, force: true });
+    const stored = [...bucket.objects.entries()];
+    expect(stored.map(([name]) => name).sort()).toEqual(
+      expect.arrayContaining([`retros/r1.digest.${digestSha256}/0`]),
+    );
+    for (const [, bytes] of stored) expect(Buffer.from(bytes).includes("PAS-817")).toBe(false);
+
+    await addRunner(db, { id: "R1" });
+    const runner = fakeRunner("R1", clock);
+    await runner.seen(db);
+    const worker = createRetroDispatcher({
+      store: db,
+      artifacts: createRetroArtifacts({ store: db, objects: host() }),
+      sign,
+      secrets: () => [],
+      now: () => clock.now,
+    });
+    await worker.tick();
+    const [command] = await runner.poll(worker);
+    const inputs = await runner.start(worker, command!);
+    expect(sha256(inputs.digest!)).toBe(digestSha256);
+    expect(inputs.prompt).toContain("<session_digest>");
+    await runner.submit(worker, command!, runner.result(command!, VALID_OUTPUT));
+    await worker.tick();
+    expect((await getRetro(db, "r1"))!.state).toBe("published");
+
+    const web = createRetroReviewHttp({
+      store: db,
+      artifacts: createRetroArtifacts({ store: db, objects: host() }),
+    });
+    const principal = {
+      workspaceId: "ws",
+      userId: "admin",
+      role: "admin" as const,
+      authenticatedAt: 1,
+      teamIds: [],
+    };
+    const sessions = ["session-PAS-817", "session-PAS-843"];
+    const get = (path: string) => web(new Request(`http://paws.test${path}`), principal, sessions);
+    const report = await get("/api/retros/reports/r1");
+    expect(report!.status).toBe(200);
+    expect(((await report!.json()) as { retro: { artifacts: unknown } }).retro.artifacts).toEqual({
+      digest: "stored",
+      prompt: "stored",
+      report: "stored",
+    });
+    const digest = await get("/api/retros/reports/r1/digest");
+    expect(digest!.status).toBe(200);
+    expect(sha256(new Uint8Array(await digest!.arrayBuffer()))).toBe(digestSha256);
+  });
+});
+
 describe("placement", () => {
   test("only an online admin runner with retro support and the agent signed in receives it", async () => {
     const { db, clock, open } = await world();
@@ -423,10 +494,11 @@ describe("placement", () => {
   });
 
   test("a digest over the runner limit abandons the retro and names its size and the limit", async () => {
-    const { db, root, clock, open } = await world();
+    const { db, artifactsFor, clock, open } = await world();
+    const artifacts = artifactsFor(db);
     const first = (await getRetro(db, "r1"))!;
     const read = async (kind: "digest" | "manifest") => {
-      const stored = await readRetroArtifact(db, root, "r1", kind);
+      const stored = await artifacts.read("r1", kind);
       if (!stored.ok) throw new Error(stored.reason);
       return Buffer.from(stored.bytes);
     };
@@ -457,7 +529,7 @@ describe("placement", () => {
       ["digest", padded],
       ["manifest", manifest],
     ] as const)
-      await writeRetroArtifact(db, root, { retroId: "r2", kind, bytes, now: clock.now });
+      await artifacts.write({ retroId: "r2", kind, bytes, now: clock.now });
     await freezeRetroInput(db, {
       retroId: "r2",
       endCursors: { [FIXTURE_REPO]: FIXTURE_END },

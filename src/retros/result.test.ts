@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   createRetro,
   getRetro,
@@ -14,12 +11,14 @@ import {
 } from "../db";
 import {
   collectRetroDigest,
+  createFakeRetroArtifacts,
   renderRetroReport,
   retroNeedsGeneration,
   retroResultInstructions,
   settleRetroAttempt,
   untrustedRetroText,
   validateRetroResult,
+  type RetroArtifacts,
   type RetroResultValidation,
 } from "./index";
 import {
@@ -303,11 +302,9 @@ describe("rendering", () => {
 });
 
 describe("settling an attempt", () => {
-  const roots: string[] = [];
   const closes: (() => Promise<void>)[] = [];
   afterEach(async () => {
     for (const close of closes.splice(0)) await close();
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   });
 
   async function activity(db: Db, identifier: string, answers: number) {
@@ -362,9 +359,8 @@ describe("settling an attempt", () => {
 
   async function world(withActivity: boolean) {
     const { db, close } = await tempStore();
-    const root = mkdtempSync(join(tmpdir(), "paws-retro-result-"));
-    roots.push(root);
     closes.push(close);
+    const files = createFakeRetroArtifacts(db);
     await seed(
       db,
       (q) =>
@@ -402,11 +398,11 @@ describe("settling an attempt", () => {
     });
     const collected = await collectRetroDigest(db, {
       retroId: "r1",
-      artifactRoot: root,
+      artifacts: files,
       now: FIXTURE_END,
     });
     if (!collected.ok) throw new Error(collected.reason);
-    return { db, root, digest: collected.digest, sha: collected.digestSha256 };
+    return { db, files, digest: collected.digest, sha: collected.digestSha256 };
   }
 
   const start = async (db: Db, now: number) =>
@@ -417,8 +413,8 @@ describe("settling an attempt", () => {
       leaseMs: 60_000,
       maxAttempts: 2,
     });
-  const settle = (db: Db, root: string, attempt: number, output: string | null) =>
-    settleRetroAttempt(db, root, {
+  const settle = (db: Db, files: RetroArtifacts, attempt: number, output: string | null) =>
+    settleRetroAttempt(db, files, {
       retroId: "r1",
       attempt,
       owner: "w",
@@ -427,9 +423,9 @@ describe("settling an attempt", () => {
     });
 
   test("empty input publishes a valid empty report without model output", async () => {
-    const { db, root, digest: empty, sha } = await world(false);
+    const { db, files, digest: empty, sha } = await world(false);
     expect(retroNeedsGeneration(empty)).toBe(false);
-    const settled = await settle(db, root, (await start(db, FIXTURE_END + 1))!.attempt, null);
+    const settled = await settle(db, files, (await start(db, FIXTURE_END + 1))!.attempt, null);
     if (!settled.ok) throw new Error(settled.reason);
     expect(settled.report.generation).toBe("empty_input");
     expect(settled.report.digestSha256).toBe(sha);
@@ -438,8 +434,8 @@ describe("settling an attempt", () => {
   });
 
   test("invalid output records a diagnostic and retries against the same digest", async () => {
-    const { db, root, sha } = await world(true);
-    const failed = await settle(db, root, (await start(db, FIXTURE_END + 1))!.attempt, "not json");
+    const { db, files, sha } = await world(true);
+    const failed = await settle(db, files, (await start(db, FIXTURE_END + 1))!.attempt, "not json");
     expect(failed).toMatchObject({
       ok: false,
       reason: "invalid_result",
@@ -452,7 +448,7 @@ describe("settling an attempt", () => {
     expect((await getRetro(db, "r1"))!.state).toBe("failed");
     const second = (await start(db, FIXTURE_END + 2))!;
     expect(second.attempt).toBe(2);
-    expect(await settle(db, root, second.attempt, null)).toMatchObject({
+    expect(await settle(db, files, second.attempt, null)).toMatchObject({
       ok: false,
       reason: "invalid_result",
       retryable: false,
@@ -462,9 +458,9 @@ describe("settling an attempt", () => {
   });
 
   test("a valid result publishes items keyed to the frozen evidence", async () => {
-    const { db, root } = await world(true);
+    const { db, files } = await world(true);
     const output = JSON.stringify(one());
-    const settled = await settle(db, root, (await start(db, FIXTURE_END + 1))!.attempt, output);
+    const settled = await settle(db, files, (await start(db, FIXTURE_END + 1))!.attempt, output);
     if (!settled.ok) throw new Error(settled.reason);
     const [stored] = await listRetroItems(db, "r1");
     expect(stored).toMatchObject({

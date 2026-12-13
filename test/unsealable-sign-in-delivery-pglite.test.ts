@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { createAgentAccountSteps, writeAgentAuthSteps, type Q } from "../src/db";
-import { createRetroDispatcher } from "../src/retros";
+import { createFakeRetroArtifacts, createRetroDispatcher } from "../src/retros";
 import { openRunnerAccountHome, RunnerAccountHomeError } from "../src/runner-execution";
 import { createRunnerHelpers } from "../src/runner-helpers";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -189,7 +189,7 @@ describePglite((connect) => {
     });
     const retros = createRetroDispatcher({
       store: db,
-      artifactRoot: join(root, "retros"),
+      artifacts: createFakeRetroArtifacts(db),
       sign: signRetro,
       credentials,
       secrets: () => [],
