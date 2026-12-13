@@ -63,6 +63,8 @@ export async function connectionToolsFor(input: {
   if (!bound.definitions.length) return undefined;
   const expiresAt = input.now() + (input.lifetimeMs ?? TASK_TOOL_LIFETIME_MS);
   const released: ToolDependency[] = [];
+  let queue: Promise<unknown> = Promise.resolve();
+  const grants = tools.grants;
 
   async function current(): Promise<string | null> {
     if (input.now() >= expiresAt) return "These tools expired with this command.";
@@ -79,27 +81,34 @@ export async function connectionToolsFor(input: {
   return {
     definitions: bound.definitions.map((definition) => ({ ...definition })),
     dependencies: () => released.map((entry) => ({ ...entry })),
-    async call(name, args) {
-      const before = await current();
-      if (before !== null) return refuse(before);
-      const seen = bound.dependencies().length;
-      const answer = await bound.call(name, args);
-      if (answer.isError) return answer;
-      const fresh = bound
-        .dependencies()
-        .slice(seen)
-        .map(({ grantId, connectionId, operation, resource }) => ({
-          grantId,
-          connectionId,
-          operation,
-          resource,
-        }));
-      const after = await current();
-      if (after !== null) return refuse(after);
-      if (!(await tools.grants.recheck(context, fresh, "publication").catch(() => false)))
-        return refuse("Paws withheld the answer because access to it changed.");
-      released.push(...fresh);
-      return answer;
+    // One call at a time: each call's dependencies are the entries it added to the shared list.
+    call(name, args) {
+      const next = queue.then(() => one(name, args));
+      queue = next.catch(() => undefined);
+      return next;
     },
   };
+
+  async function one(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+    const before = await current();
+    if (before !== null) return refuse(before);
+    const seen = bound.dependencies().length;
+    const answer = await bound.call(name, args);
+    if (answer.isError) return answer;
+    const fresh = bound
+      .dependencies()
+      .slice(seen)
+      .map(({ grantId, connectionId, operation, resource }) => ({
+        grantId,
+        connectionId,
+        operation,
+        resource,
+      }));
+    const after = await current();
+    if (after !== null) return refuse(after);
+    if (!(await grants.recheck(context, fresh, "publication").catch(() => false)))
+      return refuse("Paws withheld the answer because access to it changed.");
+    released.push(...fresh);
+    return answer;
+  }
 }

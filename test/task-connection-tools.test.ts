@@ -219,6 +219,26 @@ test("with the switch off no connection tools are offered", async () => {
   expect(await w.bind("planning")).toBeUndefined();
 });
 
+test("parallel calls run one at a time, so each releases only its own dependencies", async () => {
+  const w = await world();
+  await w.grant("code");
+  const code = (await w.bind("code"))!;
+  const seen = { inFlight: 0, most: 0 };
+  w.state.during = async () => {
+    seen.inFlight++;
+    seen.most = Math.max(seen.most, seen.inFlight);
+    await Promise.resolve();
+    seen.inFlight--;
+  };
+  const answers = await Promise.all([
+    code.call("sentry_get_issue", ask),
+    code.call("sentry_get_issue", ask),
+  ]);
+  expect(answers.map((answer) => answer.isError)).toEqual([undefined, undefined]);
+  expect(seen.most).toBe(1);
+  expect(code.dependencies()).toHaveLength(2);
+});
+
 async function implementerTools(w: Awaited<ReturnType<typeof world>>, withTools: boolean) {
   await bindWorkItemRepository(w.db as Db, "item", repository);
   const clock = new FakeClock(1_000);
