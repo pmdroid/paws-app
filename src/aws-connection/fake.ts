@@ -1,7 +1,8 @@
 import type { AwsApi, AwsSessionCredentials } from "./api";
+import { sigV4Authorization, type CallerIdentityProof } from "./proof";
 
 export type FakeAwsCall = {
-  operation: "sts:AssumeRole" | "sts:GetCallerIdentity";
+  operation: "sts:AssumeRole" | "sts:GetCallerIdentity" | "sts:GetCallerIdentity (forwarded)";
   region: string;
   accessKeyId: string | null;
 };
@@ -31,6 +32,42 @@ export function fakeAwsApi(account: {
     if (credentials.expiresAt <= now()) throw failure("ExpiredTokenException");
   }
 
+  function arnOf(credentials: AwsSessionCredentials) {
+    const answered = state.answerAs ?? account.accountId;
+    const role = account.roleArn.split("/").at(-1);
+    const name = names.get(credentials.accessKeyId);
+    return { account: answered, arn: `arn:aws:sts::${answered}:assumed-role/${role}/${name}` };
+  }
+
+  function identify(proof: CallerIdentityProof) {
+    const one = (name: string) => proof.headers[name]?.[0] ?? "";
+    const authorization = one("Authorization");
+    const accessKeyId = /Credential=([^/]+)\//.exec(authorization)?.[1] ?? "";
+    const region = /^https:\/\/sts\.([a-z0-9-]+)\.amazonaws\.com$/.exec(proof.url)?.[1] ?? "";
+    calls.push({ operation: "sts:GetCallerIdentity (forwarded)", region, accessKeyId });
+    const credentials = issued.find((entry) => entry.accessKeyId === accessKeyId);
+    if (credentials === undefined) throw failure("InvalidClientTokenId");
+    const signed = Object.fromEntries(
+      Object.entries(proof.headers)
+        .filter(([name]) => name !== "Authorization" && name !== "User-Agent")
+        .map(([name, values]) => [name, values.join(",")]),
+    );
+    const expected = sigV4Authorization({
+      method: proof.method,
+      path: "/",
+      headers: signed,
+      body: proof.body,
+      region,
+      service: "sts",
+      credentials,
+      amzDate: one("X-Amz-Date"),
+    });
+    if (expected !== authorization || one("X-Amz-Security-Token") !== credentials.sessionToken)
+      throw failure("SignatureDoesNotMatch");
+    check(credentials);
+    return arnOf(credentials);
+  }
+
   const api: AwsApi = {
     async assumeRole(input) {
       calls.push({ operation: "sts:AssumeRole", region: input.region, accessKeyId: null });
@@ -57,12 +94,9 @@ export function fakeAwsApi(account: {
         accessKeyId: credentials.accessKeyId,
       });
       check(credentials);
-      const answered = state.answerAs ?? account.accountId;
-      const role = account.roleArn.split("/").at(-1);
-      const name = names.get(credentials.accessKeyId);
-      return { account: answered, arn: `arn:aws:sts::${answered}:assumed-role/${role}/${name}` };
+      return arnOf(credentials);
     },
   };
 
-  return { api, calls, issued, state, check };
+  return { api, calls, issued, state, check, identify };
 }
