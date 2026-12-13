@@ -30,11 +30,12 @@ type McpPlan = {
   skipped: { server: string; tool: string; reason: string }[];
 };
 
-const MAX_TOOLS = 6;
-const MAX_DEFINITION_BYTES = 12 * 1024;
-const MAX_SCHEMA_BYTES = 4 * 1024;
+export const MCP_BUDGET = { tools: 6, definitionBytes: 12 * 1024, schemaBytes: 4 * 1024 };
+const MAX_TOOLS = MCP_BUDGET.tools;
+const MAX_DEFINITION_BYTES = MCP_BUDGET.definitionBytes;
+const MAX_SCHEMA_BYTES = MCP_BUDGET.schemaBytes;
 const TIMEOUT_MS = 20_000;
-const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+export const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 class McpTimeout extends Error {}
 
@@ -68,7 +69,7 @@ const publicFetch: McpFetch = async (url, init) => {
   });
 };
 
-async function withClient<T>(
+export async function withClient<T>(
   server: McpServer,
   headers: Record<string, string>,
   connection: McpConnection,

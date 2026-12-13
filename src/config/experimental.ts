@@ -119,6 +119,11 @@ export async function slackAgentRevisionCurrent(home: string, revision: number):
   return gate.enabled && gate.revision === revision;
 }
 
+export async function readCustomMcpConnections(home: string): Promise<boolean> {
+  const stored = storedExperimental(await readAuthoritativeSettingSections(home));
+  return connectionSwitches(stored).customMcpConnections;
+}
+
 /**
  * Which connection features the two switches allow. Existing MCP tools follow `mcpServers`
  * alone; native connections need only `slackAgent`; custom MCP connections need both.
