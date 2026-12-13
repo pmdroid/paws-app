@@ -705,6 +705,12 @@ export async function importLinearUploadManifests(
     const grantPath = join(secretsDir, `linear-upload-${id}`);
     try {
       const manifest = JSON.parse(new TextDecoder().decode(await readPrivate(path, 64 * 1024)));
+      const expiresAt = manifest?.expiresAt ?? now + UPLOAD_GRANT_MS;
+      // Keep a manifest Paws can't read on disk rather than store a made-up destination.
+      if (typeof manifest?.assetUrl !== "string" || !manifest.assetUrl.startsWith("https://"))
+        throw new Error(`Linear upload manifest ${name} has no asset URL`);
+      if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt))
+        throw new Error(`Linear upload manifest ${name} has an invalid expiry`);
       const grant =
         manifest.uploadUrl !== undefined
           ? { uploadUrl: manifest.uploadUrl, headers: manifest.headers ?? [] }
@@ -720,14 +726,16 @@ export async function importLinearUploadManifests(
           q,
           id,
           {
-            assetUrl: String(manifest.assetUrl),
-            expiresAt: Number(manifest.expiresAt ?? now + UPLOAD_GRANT_MS),
+            assetUrl: manifest.assetUrl,
+            expiresAt,
             preparedAt: now,
           },
           sealed,
         );
         return true;
       });
+      // Saved now, or the database already holds this upload or no longer holds the artifact:
+      // either way the file on disk is no longer the record of it.
       if (saved) imported++;
       await unlink(path);
       if (secretFileExists(grantPath)) await removeSecret(grantPath);

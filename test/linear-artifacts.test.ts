@@ -445,6 +445,24 @@ test.each([false, true])(
   },
 );
 
+test("startup keeps a legacy manifest without an asset URL and its grant, and stores nothing", async () => {
+  const options = { fail: true };
+  const env = await setup(options);
+  await expect((await env.publisher()).publish(artifact, context)).rejects.toThrow("HTTP 503");
+  const row = (await listArtifacts(env.db, "item"))[0]!;
+  await env.db.run((q) => q.exec(q.orm.delete(q.t.linearArtifactUpload)));
+  const grantPath = join(env.secretsDir, `linear-upload-${row.id}`);
+  await saveSecret(grantPath, JSON.stringify({ uploadUrl: `${SIGNED}&attempt=0`, headers: [] }));
+  const manifest = join(env.secretsDir, "linear-artifacts", `${row.id}.upload`);
+  await writeFile(manifest, JSON.stringify({ filename: "proof.png" }), { mode: 0o600 });
+  expect(await importLinearUploadManifests(env.db, env.secretsDir)).toBe(0);
+  expect(existsSync(manifest)).toBe(true);
+  expect(existsSync(grantPath)).toBe(true);
+  expect((await uploadState(env.db)).uploads).toEqual([]);
+  expect(JSON.stringify(await uploadState(env.db))).not.toContain("undefined");
+  await env.close();
+});
+
 function sharedObjects() {
   const raw = createFakeRunFileObjects();
   const sealed = withSealedRunFileObjects(raw, Buffer.alloc(32, 7));
