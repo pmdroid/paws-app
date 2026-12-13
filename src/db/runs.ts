@@ -174,6 +174,7 @@ export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Step
       .set({ endedAt: now })
       .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
   );
+  yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
 }
 

@@ -40,6 +40,7 @@ function openWaits(q: Q, runId: string) {
   );
 }
 
+/** Parks the wait for a dispatched command; a key already used by this run and generation is reopened for it. */
 export function* parkRunnerTurnWaitSteps(q: Q, wait: NewRunnerTurnWait): Steps<number> {
   const { job } = q.t;
   yield* closeWaitsSteps(
@@ -69,6 +70,20 @@ export function* parkRunnerTurnWaitSteps(q: Q, wait: NewRunnerTurnWait): Steps<n
         runAt: wait.wakeAt,
         maxAttempts: 10,
         createdAt: wait.now,
+      })
+      .onConflictDoUpdate({
+        target: job.jobKey,
+        set: {
+          payload,
+          status: "pending",
+          runAt: wait.wakeAt,
+          attempts: 0,
+          lockedBy: null,
+          lockedUntil: null,
+          lastError: null,
+          finishedAt: null,
+        },
+        setWhere: eq(job.queue, JOB_KIND.runnerTurn),
       })
       .returning({ id: job.id }),
   );

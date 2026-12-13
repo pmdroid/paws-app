@@ -7,6 +7,9 @@ import {
   listJobs,
   loseActiveItemRunsSteps,
   markRunSteps,
+  closeRunnerTurnWaitSteps,
+  parkRunnerTurnWaitSteps,
+  releaseRunCapacitySteps,
   runnerTurnWaitKey,
   runnerTurnWaitSteps,
   runnerWorkAssignmentSteps,
@@ -137,14 +140,16 @@ test("a cancel ends the generation's wait", async () => {
 }, 30_000);
 
 test("a run that is lost or ends closes its wait", async () => {
-  for (const end of ["lost", "ended", "item"] as const) {
+  for (const end of ["lost", "ended", "item", "release"] as const) {
     const f = await runnerWorkFixture();
     try {
       await f.admit(1);
       await f.db.run((q) =>
         end === "item"
           ? loseActiveItemRunsSteps(q, f.run.itemId, f.clock.at)
-          : markRunSteps(q, f.run.id, end, f.clock.at),
+          : end === "release"
+            ? releaseRunCapacitySteps(q, f.run.id, f.clock.at)
+            : markRunSteps(q, f.run.id, end, f.clock.at),
       );
       expect((await waits(f.db)).map((wait) => wait.status)).toEqual(["cancelled"]);
     } finally {
@@ -152,6 +157,35 @@ test("a run that is lost or ends closes its wait", async () => {
     }
   }
 }, 60_000);
+
+test("parking again at the same run and generation reopens the one wait for the new command", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const first = await f.admit(1);
+    await f.db.run((q) => closeRunnerTurnWaitSteps(q, f.run.id, 1, "done", null, f.clock.at));
+    const commandId = randomUUID();
+    await f.db.run((q) =>
+      parkRunnerTurnWaitSteps(q, {
+        runId: f.run.id,
+        commandId,
+        generation: 1,
+        deadline: f.clock.at + 30_000,
+        wakeAt: f.clock.at + 60_000,
+        now: f.clock.at,
+      }),
+    );
+    expect(await waits(f.db)).toEqual([
+      {
+        key: runnerTurnWaitKey(f.run.id, 1),
+        status: "pending",
+        payload: expect.objectContaining({ commandId, generation: 1 }),
+      },
+    ]);
+    expect(commandId).not.toBe(first.command.id);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
 
 test("a replacement generation supersedes the stale wait and retries never lower the sequence", async () => {
   const f = await runnerWorkFixture();
