@@ -30,6 +30,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerCommandSteps,
+  parkRunnerTurnWaitSteps,
   insertRunnerEventSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
@@ -494,6 +495,7 @@ export function createRunnerWork(options: {
     input: WorkCommand,
     startQueued = false,
     beforeDispatch?: (q: Q) => Steps<void>,
+    deadline?: number,
   ) {
     const command = RunnerCommandSchema.parse(input);
     if (
@@ -574,6 +576,14 @@ export function createRunnerWork(options: {
       runnerFence: accepting.fence,
       commandId: command.id,
       leaseUntil,
+    });
+    yield* parkRunnerTurnWaitSteps(q, {
+      runId: command.runId,
+      commandId: command.id,
+      generation: command.generation,
+      deadline: deadline ?? command.expiresAt,
+      wakeAt: command.expiresAt,
+      now: at,
     });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
     if (command.type !== "checks")

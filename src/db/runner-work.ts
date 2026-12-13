@@ -18,6 +18,7 @@ import {
 import { type Q, type Steps, type Db } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
+import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 
 export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
@@ -645,6 +646,7 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
       .set({ endedAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
+  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work ended", at);
 }
 
 /** Ends work its runner no longer reports. */
@@ -656,6 +658,7 @@ export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at
       .set({ endedAt: at, lostAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
+  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
 }
 
 export async function loseRunnerWork(
@@ -677,6 +680,7 @@ export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, 
       .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt)))
       .returning({ runId: w.runId }),
   );
+  if (rows.length > 0) yield* closeRunnerTurnWaitSteps(q, runId, generation, "done", null, at);
   return rows.length;
 }
 
@@ -936,7 +940,7 @@ export function* setRunnerWorkConsumedSequenceSteps(
   yield* q.exec(
     q.orm
       .update(w)
-      .set({ consumedSequence: sequence })
+      .set({ consumedSequence: sql`greatest(${w.consumedSequence}, ${sequence})` })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
 }

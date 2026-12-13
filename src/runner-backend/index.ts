@@ -34,6 +34,7 @@ import {
   recordRunHangSteps,
   itemStartedRunnerWorkSteps,
   leasedRunnerWorkCommandSteps,
+  runnerTurnWaitSteps,
   onlineMemberRunnersSteps,
   runnerHostVersionSteps,
   runnerLastSeenSteps,
@@ -833,6 +834,7 @@ export function createRemoteAgentRunner(options: {
       return false;
     });
     if (!acquired) return undefined;
+    const wait = await store.run((q) => runnerTurnWaitSteps(q, runId));
     return {
       selected: {
         id: row.runnerId,
@@ -846,7 +848,10 @@ export function createRemoteAgentRunner(options: {
       // A response task without a repository has no commit.
       baseSha: command.repository?.baseSha,
       mainSha: command.type === "task" ? undefined : command.repository.mainSha,
-      deadline: command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+      deadline:
+        wait?.generation === row.generation
+          ? wait.deadline
+          : command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
     };
   }
@@ -2123,6 +2128,7 @@ export function createRemoteAgentRunner(options: {
                           startedAt: issuedAt,
                         });
                     },
+                    deadline,
                   );
                   if (onDispatch && input.role === "implementer" && !isChecks)
                     yield* onDispatch(

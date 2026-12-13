@@ -26,6 +26,7 @@ export const JOB_KIND = {
   runnerSetupCheck: "runner_setup.check",
   runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",
+  runnerTurn: "runner.turn",
 } as const;
 
 /** Activity rows the host posts. Delivery to Linear is a later dispatcher. */

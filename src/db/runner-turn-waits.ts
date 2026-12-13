@@ -1,0 +1,145 @@
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { JOB_KIND } from "../core";
+import { type Q, type Steps } from "./db";
+import { jsonField } from "./json-text";
+
+export type RunnerTurnWait = {
+  jobId: number;
+  runId: string;
+  commandId: string;
+  generation: number;
+
+  deadline: number;
+
+  wakeAt: number;
+
+  consumedSequence: number;
+
+  resultReady: boolean;
+};
+
+type NewRunnerTurnWait = {
+  runId: string;
+  commandId: string;
+  generation: number;
+  deadline: number;
+  wakeAt: number;
+  now: number;
+};
+
+export function runnerTurnWaitKey(runId: string, generation: number): string {
+  return `${JOB_KIND.runnerTurn}:${runId}:${generation}`;
+}
+
+function openWaits(q: Q, runId: string) {
+  const { job } = q.t;
+  return and(
+    eq(job.queue, JOB_KIND.runnerTurn),
+    inArray(job.status, ["pending", "running"]),
+    eq(jsonField(job.payload, "runId"), runId),
+  );
+}
+
+export function* parkRunnerTurnWaitSteps(q: Q, wait: NewRunnerTurnWait): Steps<number> {
+  const { job } = q.t;
+  yield* closeWaitsSteps(
+    q,
+    and(
+      openWaits(q, wait.runId),
+      lt(sql`(${jsonField(job.payload, "generation")})::bigint`, wait.generation),
+    ),
+    "cancelled",
+    "Superseded by a newer generation",
+    wait.now,
+  );
+  const payload = {
+    runId: wait.runId,
+    commandId: wait.commandId,
+    generation: wait.generation,
+    deadline: wait.deadline,
+  };
+  const row = yield* q.one(
+    q.orm
+      .insert(job)
+      .values({
+        queue: JOB_KIND.runnerTurn,
+        jobKey: runnerTurnWaitKey(wait.runId, wait.generation),
+        payload,
+        priority: 5,
+        runAt: wait.wakeAt,
+        maxAttempts: 10,
+        createdAt: wait.now,
+      })
+      .returning({ id: job.id }),
+  );
+  if (!row) throw new Error("Runner turn wait was not stored");
+  return row.id;
+}
+
+export function* closeRunnerTurnWaitSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  status: "done" | "cancelled",
+  reason: string | null,
+  now: number,
+): Steps<number> {
+  const { job } = q.t;
+  return yield* closeWaitsSteps(
+    q,
+    and(openWaits(q, runId), eq(job.jobKey, runnerTurnWaitKey(runId, generation))),
+    status,
+    reason,
+    now,
+  );
+}
+
+function* closeWaitsSteps(
+  q: Q,
+  where: ReturnType<typeof openWaits>,
+  status: "done" | "cancelled",
+  reason: string | null,
+  now: number,
+): Steps<number> {
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({ status, lastError: reason, lockedBy: null, lockedUntil: null, finishedAt: now })
+      .where(where)
+      .returning({ id: job.id }),
+  );
+  return rows.length;
+}
+
+export function* runnerTurnWaitSteps(q: Q, runId: string): Steps<RunnerTurnWait | null> {
+  const { job, runnerWork: w, runnerResult: r } = q.t;
+  const generation = sql<number>`(${jsonField(job.payload, "generation")})::bigint`;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        jobId: job.id,
+        runId: w.runId,
+        commandId: w.commandId,
+        generation: w.generation,
+        deadline: sql<number>`(${jsonField(job.payload, "deadline")})::bigint`.mapWith(Number),
+        wakeAt: job.runAt,
+        consumedSequence: w.consumedSequence,
+        resultReady: sql<number>`CASE WHEN EXISTS (SELECT 1 FROM ${r} WHERE ${r.runId}=${w.runId}
+          AND ${r.generation}=${w.generation} AND ${r.commandId}=${w.commandId}) THEN 1 ELSE 0 END`.mapWith(
+          Number,
+        ),
+      })
+      .from(job)
+      .innerJoin(
+        w,
+        and(
+          eq(w.runId, runId),
+          eq(sql`${generation}`, w.generation),
+          eq(jsonField(job.payload, "commandId"), w.commandId),
+        ),
+      )
+      .where(and(openWaits(q, runId), isNull(w.endedAt))),
+  );
+  return row ? { ...row, resultReady: row.resultReady === 1 } : null;
+}
