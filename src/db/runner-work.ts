@@ -874,12 +874,11 @@ export function* extendStalledRunnerWorkSteps(
       ),
   );
   if (rows.length === 0) return;
-  const commandIds = rows.map((row) => row.commandId);
   const until = sql.join(
     rows.map((row) => sql`WHEN ${row.runId} THEN ${row.leaseUntil + lagMs}::bigint`),
     sql` `,
   );
-  yield* q.exec(
+  const extended = yield* q.all(
     q.orm
       .update(w)
       .set({ leaseUntil: sql`GREATEST(${w.leaseUntil}, CASE ${w.runId} ${until} END)` })
@@ -894,13 +893,23 @@ export function* extendStalledRunnerWorkSteps(
               .where(and(eq(run.id, w.runId), eq(run.ownerInstance, ownerInstance))),
           ),
         ),
-      ),
+      )
+      .returning({ runId: w.runId, generation: w.generation, commandId: w.commandId }),
   );
+  if (extended.length === 0) return;
   yield* q.exec(
     q.orm
       .update(c)
       .set({ expiresAt: sql`${c.expiresAt} + ${lagMs}` })
-      .where(and(inArray(c.id, commandIds), gt(c.expiresAt, startedAt))),
+      .where(
+        and(
+          inArray(
+            c.id,
+            extended.map((row) => row.commandId),
+          ),
+          gt(c.expiresAt, startedAt),
+        ),
+      ),
   );
   yield* q.exec(
     q.orm
@@ -908,7 +917,9 @@ export function* extendStalledRunnerWorkSteps(
       .set({ expiresAt: sql`${g.expiresAt} + ${lagMs}` })
       .where(
         and(
-          or(...rows.map((row) => and(eq(g.runId, row.runId), eq(g.generation, row.generation)))),
+          or(
+            ...extended.map((row) => and(eq(g.runId, row.runId), eq(g.generation, row.generation))),
+          ),
           gt(g.expiresAt, startedAt),
         ),
       ),
