@@ -130,7 +130,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   config: ["journal", "core", "credentials", "worktree-checkout"],
   credentials: ["journal", "db"],
   connections: ["core", "credentials", "db"],
-  "slack-model": ["credentials", "db"],
+  "slack-model": ["credentials", "db", "project-context", "runner-protocol"],
   "tool-grants": ["connections", "core", "db"],
   slack: [
     "repository-config",

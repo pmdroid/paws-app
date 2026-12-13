@@ -156,7 +156,7 @@ const DISABLED = "Slack agent and connections are turned off in Experimental set
 const CHANGED = "The Slack model settings changed. Reload and try again.";
 const UNSAVED = "Save the Slack model settings first.";
 
-const sealName = (workspaceId: string, provider: string, revision: number) =>
+export const sealName = (workspaceId: string, provider: string, revision: number) =>
   `slack-model-key:${workspaceId}:${provider}:${revision}`;
 
 const limitsOf = (row: SlackModelSettingRow): SlackModelLimits => ({
