@@ -154,6 +154,10 @@ import {
   handleConnectionsSettingsRequest,
   homeConnections,
   SLACK_MODEL_SETTINGS_PATH,
+  AWS_SETTINGS_PATH,
+  forgetAwsSession,
+  handleAwsSettingsRequest,
+  homeAwsSessions,
   handleSlackModelSettingsRequest,
   homeSlackModel,
   type TelemetrySettingsOptions,
@@ -1194,6 +1198,29 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (
       (await handleConnectionsSettingsRequest(request, {
         connections: homeConnections(secrets.agentSettings.home, store),
+        workspaceId,
+        csrfToken,
+        disconnected: (view) => forgetAwsSession(store, view),
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
+  }
+  if (
+    (path === AWS_SETTINGS_PATH || path.startsWith(`${AWS_SETTINGS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const home = secrets.agentSettings.home;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (
+      (await handleAwsSettingsRequest(request, {
+        home,
+        db: store,
+        connections: homeConnections(home, store),
+        sessions: homeAwsSessions(store),
         workspaceId,
         csrfToken,
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
