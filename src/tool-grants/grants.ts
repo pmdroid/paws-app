@@ -52,6 +52,8 @@ export type ToolDependency = {
   resource: string;
 };
 
+export type ToolAllowance = ToolDependency & { provider: string };
+
 export type ToolGrantInput = {
   connectionId: string;
   destination: GrantDestination;
@@ -67,6 +69,7 @@ export type ToolGrants = {
   revoke(workspaceId: string, id: string): Promise<boolean>;
   list(workspaceId: string): Promise<ToolGrantRow[]>;
   audit(workspaceId: string): Promise<ToolGrantAuditRow[]>;
+  allowed(context: ToolContext): Promise<ToolAllowance[]>;
   /** Decides one tool invocation. Call it on every invocation, so a revoked grant stops the next one. */
   authorize(context: ToolContext, request: ToolRequest): Promise<ToolDependency | null>;
   /** Rechecks what an answer read before it is published or reused. */
@@ -253,6 +256,20 @@ export function openToolGrants(options: {
     revoke: (workspaceId, id) => db.run((q) => deleteToolGrantSteps(q, workspaceId, id)),
     list: (workspaceId) => db.run((q) => toolGrantsSteps(q, workspaceId)),
     audit: (workspaceId) => db.run((q) => toolGrantAuditSteps(q, workspaceId, AUDIT_LIMIT)),
+
+    async allowed(context) {
+      if (!(await options.enabled().catch(() => false))) return [];
+      const place = await scope(context).catch(() => "failed");
+      if (typeof place === "string") return [];
+      const found: ToolAllowance[] = [];
+      for (const grant of await matching(context, place, {})) {
+        const connection = await shared(context.workspaceId, grant.connectionId);
+        if (!connection || !readOperation(connection.provider, grant.operation)) continue;
+        const { id: grantId, connectionId, operation, resource } = grant;
+        found.push({ grantId, connectionId, operation, resource, provider: connection.provider });
+      }
+      return found;
+    },
 
     async authorize(context, request) {
       const { provider, operation, resource } = request;
