@@ -1127,12 +1127,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path.startsWith(MCP_SERVERS_SETTINGS_PATH) && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     return (
       (await handleMcpServersSettingsRequest(request, {
         home: secrets.agentSettings.home,
         store,
         csrfToken,
-        ...(principal === undefined ? {} : { role: principal.role }),
+        connections: homeConnections(secrets.agentSettings.home, store),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
         audit: (action, subject) =>
           auditWorkspaceAccess(store, {
             workspaceId: principal?.workspaceId ?? null,

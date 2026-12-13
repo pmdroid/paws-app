@@ -21,7 +21,7 @@ const ROUTES = `
 /api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
 /api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor
 /api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
-/api/settings/mcp-servers /api/settings/mcp-servers/:id /api/settings/mcp-servers/:id/refresh
+/api/settings/mcp-servers /api/settings/mcp-servers/:id /api/settings/mcp-servers/:id/refresh /api/settings/mcp-servers/:id/connection /api/settings/mcp-servers/:id/connection/refresh /api/settings/mcp-servers/:id/connection/test
 /api/settings/connections /api/settings/connections/:id
 /api/settings/slack-model /api/settings/slack-model/key /api/settings/slack-model/check
 /api/settings/slack-model/activation

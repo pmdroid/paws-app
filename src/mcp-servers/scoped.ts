@@ -11,7 +11,13 @@ import { journal } from "../journal";
 import { BUILT_IN_HOST_TOOL_NAMES, HostToolNameSchema } from "../runner-protocol";
 import type { ToolContext } from "../tool-grants";
 import type { RegistryTool, ToolSource } from "../tool-registry";
-import { McpServerError, readMcpServers, toolReadOnly, type McpServer, type McpTool } from "./settings";
+import {
+  McpServerError,
+  readMcpServers,
+  toolReadOnly,
+  type McpServer,
+  type McpTool,
+} from "./settings";
 import {
   MCP_BUDGET,
   bytes,
@@ -208,11 +214,7 @@ function schemaProblem(
   const property = (properties as Record<string, unknown>)[argument] as
     | Record<string, unknown>
     | undefined;
-  if (
-    property?.type !== "string" ||
-    !Array.isArray(required) ||
-    !required.includes(argument)
-  )
+  if (property?.type !== "string" || !Array.isArray(required) || !required.includes(argument))
     return `its input schema doesn't require the ${argument} string`;
   if (Object.keys(properties).some((key) => DENIED_ARGUMENTS.has(key.toLowerCase())))
     return "it takes a URL, host or command argument";
@@ -280,7 +282,10 @@ export function planScopedMcpTools(entries: readonly Entry[]): ScopedMcpPlan {
         tool: candidate.tool.name,
         reason,
       });
-    if ((names.get(candidate.name) ?? 0) > 1 || (BUILT_IN_HOST_TOOL_NAMES as readonly string[]).includes(candidate.name))
+    if (
+      (names.get(candidate.name) ?? 0) > 1 ||
+      (BUILT_IN_HOST_TOOL_NAMES as readonly string[]).includes(candidate.name)
+    )
       skip(`another tool would share the name ${candidate.name}`);
     else if (plan.tools.length >= MCP_BUDGET.tools)
       skip(`over the ${MCP_BUDGET.tools}-tool budget`);
@@ -358,7 +363,10 @@ async function callScoped(
     const parts = Array.isArray(answer.content) ? answer.content : [];
     const content = parts
       .filter((part: { type: string }) => part.type === "text")
-      .map((part: { text?: unknown }) => ({ type: "text" as const, text: String(part.text ?? "") }));
+      .map((part: { text?: unknown }) => ({
+        type: "text" as const,
+        text: String(part.text ?? ""),
+      }));
     ok = answer.isError !== true;
     return { content, ...(ok ? {} : { isError: true as const }) };
   } finally {
@@ -402,7 +410,10 @@ export function mcpToolSource(options: ScopedMcpOptions): ToolSource {
             JSON.stringify(entry.tool.inputSchema) === JSON.stringify(planned.tool.inputSchema),
         );
         if (still === undefined) throw new Error("The MCP tool changed since it was offered.");
-        if (credential.kind !== "secret" || credential.origin !== new URL(still.entry.server.url).origin)
+        if (
+          credential.kind !== "secret" ||
+          credential.origin !== new URL(still.entry.server.url).origin
+        )
           throw new Error("The credential is bound to another origin.");
         return callScoped(still, credential, args, options.connection ?? {}, signal);
       },
