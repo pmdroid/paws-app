@@ -34,7 +34,23 @@ export {
   RETRO_SETTINGS_PATH,
   type RetroCatalog,
 } from "./http";
-export { retroReaderAccess, retroReaderAccessSteps, type RetroReaderAccess } from "./access";
+export {
+  loadRetroReaderIndexes,
+  retroReaderAccess,
+  retroReaderAccessSteps,
+  withRetroReaderIndexes,
+  type RetroReaderAccess,
+} from "./access";
+export {
+  createFakeRetroArtifactObjects,
+  createFakeRetroArtifacts,
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
+  createSharedRetroArtifactObjects,
+  RetroArtifactConflictError,
+  type RetroArtifactObjects,
+  type RetroArtifacts,
+} from "./artifacts";
 export {
   boundRetroDigest,
   buildRetroDigest,

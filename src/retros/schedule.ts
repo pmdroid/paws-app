@@ -12,7 +12,6 @@ import {
   listWorkspaceMembersSteps,
   listWorkspaceRepositoryNamesSteps,
   newRetroId,
-  readRetroArtifactSteps,
   recordRetroGeneration,
   recordRetroGenerationSteps,
   recordRetroOccurrenceSteps,
@@ -33,6 +32,7 @@ import {
 import { journalCaught } from "../journal";
 import type { AgentModelCatalog } from "../runner-models";
 import { isWorkspaceAdmin } from "../workspace";
+import type { RetroArtifacts } from "./artifacts";
 import { collectRetroDigest, type RetroDigest } from "./digest";
 import type { RetroTranscriptReader } from "./transcripts";
 import { retroGenerationViewSteps, type RetroGenerationView } from "./dispatch";
@@ -312,13 +312,13 @@ function* storedOccurrenceSteps(q: Q, retroId: string) {
 
 export function createRetroScheduler(options: {
   store: Db;
-  artifactRoot: string;
+  artifacts: RetroArtifacts;
   catalogs: RetroCatalogSource;
   now?: () => number;
   secrets?: () => readonly string[];
   transcripts?: () => RetroTranscriptReader | undefined;
 }) {
-  const { store, artifactRoot } = options;
+  const { store, artifacts } = options;
   const now = options.now ?? Date.now;
 
   function* catalogsForSteps(
@@ -471,7 +471,7 @@ export function createRetroScheduler(options: {
     try {
       const collected = await collectRetroDigest(store, {
         retroId: retro.id,
-        artifactRoot,
+        artifacts,
         now: retro.createdAt,
         ...(options.secrets ? { secrets: options.secrets() } : {}),
         transcripts: options.transcripts?.(),
@@ -528,19 +528,26 @@ export function createRetroScheduler(options: {
     return state(plan.due.at, claimed.message);
   }
 
-  function* statusSteps(q: Q, workspaceId: string): Steps<RetroScheduleStatus> {
+  async function emptyPublished(workspaceId: string) {
+    const retro = await store.run((q) => latestPublishedRetroSteps(q, workspaceId));
+    if (retro === null || (await store.run((q) => listRetroItemsSteps(q, retro.id))).length > 0)
+      return null;
+    const digest = await artifacts.read(retro.id, "digest");
+    if (!digest.ok) return null;
+    return retroNeedsGeneration(JSON.parse(new TextDecoder().decode(digest.bytes)) as RetroDigest)
+      ? null
+      : retro.id;
+  }
+
+  function* statusSteps(
+    q: Q,
+    workspaceId: string,
+    emptyRetroId: string | null,
+  ): Steps<RetroScheduleStatus> {
     const at = now();
     const plan = yield* schedulePlanSteps(q, workspaceId, at);
     const runtime = yield* retroScheduleRuntimeSteps(q, workspaceId);
     const published = yield* latestPublishedRetroSteps(q, workspaceId);
-    function* emptyPublishedSteps(retro: Retro) {
-      if ((yield* listRetroItemsSteps(q, retro.id)).length > 0) return false;
-      const digest = yield* readRetroArtifactSteps(q, artifactRoot, retro.id, "digest");
-      if (!digest.ok) return false;
-      return !retroNeedsGeneration(
-        JSON.parse(new TextDecoder().decode(digest.bytes)) as RetroDigest,
-      );
-    }
     const lastSuccess =
       published === null
         ? null
@@ -549,7 +556,9 @@ export function createRetroScheduler(options: {
             cutoff: published.windowEnd,
             windowStart: published.windowStart,
             publishedAt: published.publishedAt,
-            empty: yield* emptyPublishedSteps(published),
+            empty:
+              published.id === emptyRetroId &&
+              (yield* listRetroItemsSteps(q, published.id)).length === 0,
           };
     const open = yield* openRetroSteps(q, workspaceId);
     const latest = yield* latestRetroSteps(q, workspaceId);
@@ -651,8 +660,9 @@ export function createRetroScheduler(options: {
       const retro = (await store.run((q) => getRetroSteps(q, claimed.retro.id)))!;
       return { ...claimed, retro };
     },
-    status(workspaceId: string): Promise<RetroScheduleStatus> {
-      return store.run((q) => statusSteps(q, workspaceId));
+    async status(workspaceId: string): Promise<RetroScheduleStatus> {
+      const empty = await emptyPublished(workspaceId);
+      return store.run((q) => statusSteps(q, workspaceId, empty));
     },
   };
 }

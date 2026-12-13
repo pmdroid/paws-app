@@ -266,6 +266,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "workspace",
     "improvements",
     "closeout-spec",
+    "run-files",
   ],
   "agent-catalog": ["journal", "db"],
   "agent-updates": ["agent-catalog", "core", "db", "settings"],

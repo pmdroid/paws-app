@@ -413,13 +413,17 @@ import {
   readAlertSettings,
 } from "./settings";
 import {
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
   createRetroDispatcher,
   createRetroPreviewHttp,
   createRetroReviewHttp,
   createRetroScheduleHttp,
   createRetroScheduler,
+  createSharedRetroArtifactObjects,
   createRetroSettingsHttp,
   retroReaderAccessSteps,
+  withRetroReaderIndexes,
   RETRO_DISPATCH_JOB,
   RETRO_DISPATCH_TIMING,
   RETRO_SCHEDULE_JOB,
@@ -1444,9 +1448,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let retroDispatcher: RetroDispatcher | undefined;
   const retroCatalog = (q: Q, principal: { workspaceId: string; userId: string }) =>
     runner ? runner.models.readSteps(q, principal) : syncSteps(() => null);
+  const retroArtifacts = createRetroArtifacts({
+    store,
+    objects: sharedObjects
+      ? createSharedRetroArtifactObjects(sharedObjects)
+      : createLocalRetroArtifactObjects(join(paths.home, "retros")),
+  });
   const retroScheduler = createRetroScheduler({
     store,
-    artifactRoot: join(paths.home, "retros"),
+    artifacts: retroArtifacts,
     catalogs: retroCatalog,
     secrets: () => credentialSecrets(),
     transcripts: () => runner?.transcripts,
@@ -1542,7 +1552,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           runner = value;
           retroDispatcher = createRetroDispatcher({
             store,
-            artifactRoot: join(paths.home, "retros"),
+            artifacts: retroArtifacts,
             sign: value.signRetroCommand,
             credentials: value.attachCredentials,
             transcripts: () => value.transcripts,
@@ -1956,8 +1966,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           scheduler: retroScheduler,
           catalog: retroCatalog,
         });
-        const review = createRetroReviewHttp({ store, artifactRoot: join(paths.home, "retros") });
-        const preview = createRetroPreviewHttp({ store, artifactRoot: join(paths.home, "retros") });
+        const review = createRetroReviewHttp({ store, artifacts: retroArtifacts });
+        const preview = createRetroPreviewHttp({ store, artifacts: retroArtifacts });
         return async (
           request: Request,
           principal: WorkspacePrincipal,
@@ -1971,24 +1981,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       blockerChecks: async (request, _principal, sessionIds) =>
         blockerChecks?.(request, sessionIds) ??
         Response.json({ error: "Blocker checks are starting." }, { status: 503 }),
-      improvements: createImprovementsHttp({
-        store,
-        ...(linear?.improvementIssues ? { lookup: linear.improvementIssues } : {}),
-        ...(linear?.improvementDelivery ? { linear: linear.improvementDelivery } : {}),
-        ...(linear?.startSession ? { startSession: linear.startSession } : {}),
-        dashboardUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
-        retroEvidence: function* (q, principal, sessionIds, retroId) {
-          return (
-            (yield* retroReaderAccessSteps(
-              q,
-              join(paths.home, "retros"),
-              principal,
-              sessionIds,
-              retroId,
-            ))?.readable ?? null
-          );
-        },
-      }),
+      improvements: (() => {
+        const improvements = createImprovementsHttp({
+          store,
+          ...(linear?.improvementIssues ? { lookup: linear.improvementIssues } : {}),
+          ...(linear?.improvementDelivery ? { linear: linear.improvementDelivery } : {}),
+          ...(linear?.startSession ? { startSession: linear.startSession } : {}),
+          dashboardUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787"),
+          retroEvidence: function* (q, principal, sessionIds, retroId) {
+            return (
+              (yield* retroReaderAccessSteps(q, retroArtifacts, principal, sessionIds, retroId))
+                ?.readable ?? null
+            );
+          },
+        });
+        return withRetroReaderIndexes(store, retroArtifacts, improvements);
+      })(),
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),

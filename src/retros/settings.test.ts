@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   beginRetroCollection,
   failRetroAttempt,
@@ -11,12 +8,12 @@ import {
   recordRetroEvidence,
   retroRepositories,
   startRetroAttempt,
-  writeRetroArtifact,
   type Db,
 } from "../db";
 import type { AgentModelCatalog } from "../runner-models";
 import {
   checkRetroProfile,
+  createFakeRetroArtifacts,
   DEFAULT_RETRO_PROMPT,
   freezeRetroPrompt,
   freezeRetroRunSteps,
@@ -27,6 +24,7 @@ import {
   retroAttemptLimits,
   retroRunRepositories,
   saveRetroSettings,
+  type RetroArtifacts,
   type RetroSettingsDraft,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
@@ -35,10 +33,8 @@ import { tempStore } from "../../test/pglite";
 const APP = "pmdroid/paws-app";
 const LANDING = "pmdroid/landing";
 const DAY = 86_400_000;
-const roots: string[] = [];
 const stores: { close(): Promise<void> }[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   for (const store of stores.splice(0)) await store.close();
 });
 
@@ -86,9 +82,7 @@ async function harness() {
       .insert(q.t.workspace)
       .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: 0 }),
   );
-  const root = mkdtempSync(join(tmpdir(), "paws-retro-settings-"));
-  roots.push(root);
-  return { db, root: join(root, "artifacts") };
+  return { db, files: createFakeRetroArtifacts(db) };
 }
 
 function draft(change: Partial<RetroSettingsDraft> = {}): RetroSettingsDraft {
@@ -145,7 +139,7 @@ function freeze(
 
 async function collectAndQueue(
   db: Db,
-  root: string,
+  files: RetroArtifacts,
   retroId: string,
   cursors: Record<string, number>,
 ) {
@@ -161,7 +155,7 @@ async function collectAndQueue(
     },
   ]);
   for (const kind of ["digest", "manifest"] as const)
-    await writeRetroArtifact(db, root, {
+    await files.write({
       retroId,
       kind,
       bytes: new TextEncoder().encode(`${kind} ${retroId}`),
@@ -348,14 +342,14 @@ describe("frozen retro runs", () => {
   });
 
   test("a queued run and its retries keep their values after a new save", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await save(db, {
       expectedRevision: 0,
       draft: draft({ agentProfile: { agent: "codex", model: null, effort: null } }),
     });
     const frozen = await freeze(db, { id: "r1", start: 0 });
     if (!frozen.ok) throw new Error(frozen.message);
-    await collectAndQueue(db, root, "r1", { [APP]: 5 });
+    await collectAndQueue(db, files, "r1", { [APP]: 5 });
     await save(db, {
       expectedRevision: 1,
       draft: draft({
@@ -371,7 +365,7 @@ describe("frozen retro runs", () => {
       rendered.push(text);
       return text;
     };
-    const prompt = await freezeRetroPrompt(db, root, { retroId: "r1", render, now: 3 });
+    const prompt = await freezeRetroPrompt(db, files, { retroId: "r1", render, now: 3 });
     if (!prompt.ok) throw new Error(prompt.reason);
     expect(prompt.prompt).toContain("digest r1");
     expect(prompt.prompt).not.toContain("Changed.");
@@ -401,7 +395,7 @@ describe("frozen retro runs", () => {
         ...limits,
       }),
     ).toEqual({ attempt: 2 });
-    const retry = await freezeRetroPrompt(db, root, { retroId: "r1", render, now: 7 });
+    const retry = await freezeRetroPrompt(db, files, { retroId: "r1", render, now: 7 });
     expect(retry).toEqual(prompt);
     expect(rendered).toHaveLength(1);
 
@@ -438,7 +432,7 @@ describe("frozen retro runs", () => {
 
 describe("repository selection", () => {
   test("a newly enabled repository starts with its retained history", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     const publish = async (retroId: string, owner: string) => {
       const attempt = (await startRetroAttempt(db, {
         retroId,
@@ -462,7 +456,7 @@ describe("repository selection", () => {
     await save(db, { expectedRevision: 0, draft: draft({ repositories: [APP] }) });
     const first = await freeze(db, { id: "r1", start: 0 });
     if (!first.ok) throw new Error(first.message);
-    await collectAndQueue(db, root, "r1", { [APP]: 10 });
+    await collectAndQueue(db, files, "r1", { [APP]: 10 });
     await publish("r1", "a");
 
     await save(db, { expectedRevision: 1, draft: draft({ repositories: [LANDING] }) });
@@ -474,10 +468,10 @@ describe("repository selection", () => {
   });
 
   test("re-enabling a repository continues from its last reported cursor", async () => {
-    const { db, root } = await harness();
+    const { db, files } = await harness();
     await save(db, { expectedRevision: 0, draft: draft({ repositories: [APP] }) });
     await freeze(db, { id: "r1", start: 0 });
-    await collectAndQueue(db, root, "r1", { [APP]: 10 });
+    await collectAndQueue(db, files, "r1", { [APP]: 10 });
     const attempt = (await startRetroAttempt(db, {
       retroId: "r1",
       owner: "a",

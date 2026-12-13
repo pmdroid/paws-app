@@ -12,6 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { putWorkspaceUser, syncWorkspaceMember, type Db } from "../src/db";
 import type { AgentModelCatalog } from "../src/runner-models";
 import {
+  createFakeRetroArtifacts,
   createFakeRetroCatalog,
   createRetroPreviewHttp,
   createRetroSettingsHttp,
@@ -156,7 +157,7 @@ async function harness(catalogs: AgentModelCatalog[] | null = CATALOGS) {
   });
   const preview = createRetroPreviewHttp({
     store: db,
-    artifactRoot: "/nonexistent",
+    artifacts: createFakeRetroArtifacts(db),
     now: () => 5,
   });
   const requests: { method: string; path: string; body: unknown }[] = [];
@@ -560,7 +561,7 @@ test("a workspace switch or lost permission clears the draft and preview", async
 test("a report shows the prompt and profile its retro froze", async () => {
   const w = await worldPg();
   stores.push(w.close);
-  const handle = createRetroPreviewHttp({ store: w.db, artifactRoot: w.root });
+  const handle = createRetroPreviewHttp({ store: w.db, artifacts: w.artifacts });
   const controller = createRetroSettings({
     fetch: async (url: string) =>
       (await handle(new Request(String(url)), w.people.admin!, ALL)) ??

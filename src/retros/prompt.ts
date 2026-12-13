@@ -6,16 +6,13 @@ import {
   getRetroSteps,
   listRetrosSteps,
   listWorkspaceRepositoryNames,
-  readRetroArtifact,
-  readRetroArtifactSteps,
-  retroArtifactSteps,
   workspaceMember,
   workspaceMemberSteps,
   workItemSessionKeys,
-  writeRetroArtifactSteps,
   type Retro,
 } from "../db";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import type { RetroArtifacts } from "./artifacts";
 import {
   boundRetroDigest,
   RETRO_PROMPT_DIGEST_CHARS,
@@ -176,13 +173,17 @@ type FrozenInput =
   | { ok: true; digest: RetroDigest; maxDigestChars: number }
   | { ok: false; reason: string };
 
-async function frozenInput(store: Db, root: string, retro: Retro): Promise<FrozenInput> {
+async function frozenInput(
+  store: Db,
+  artifacts: RetroArtifacts,
+  retro: Retro,
+): Promise<FrozenInput> {
   if (retro.digestSha256 === null)
     return { ok: false, reason: "The retro digest is not frozen yet." };
-  const digest = await readRetroArtifact(store, root, retro.id, "digest");
+  const digest = await artifacts.read(retro.id, "digest");
   if (!digest.ok || digest.artifact.sha256 !== retro.digestSha256)
     return { ok: false, reason: "The frozen digest is unreadable." };
-  const manifest = await readRetroArtifact(store, root, retro.id, "manifest");
+  const manifest = await artifacts.read(retro.id, "manifest");
   if (!manifest.ok) return { ok: false, reason: "The frozen manifest is unreadable." };
   try {
     const decode = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)) as unknown;
@@ -217,7 +218,7 @@ function renderForRetro(
 
 export async function freezeRetroPrompt(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: {
     retroId: string;
     render: (template: string, digest: Uint8Array, retro: Retro) => string | Promise<string>;
@@ -227,24 +228,18 @@ export async function freezeRetroPrompt(
   const retro = await store.run((q) => getRetroSteps(q, input.retroId));
   if (retro === null || retro.digestSha256 === null)
     return { ok: false, reason: "The retro digest is not frozen yet." };
-  if ((await store.run((q) => retroArtifactSteps(q, retro.id, "prompt"))) === null) {
-    const digest = await store.run((q) => readRetroArtifactSteps(q, root, retro.id, "digest"));
+  let stored = await artifacts.read(retro.id, "prompt");
+  if (!stored.ok) {
+    const digest = await artifacts.read(retro.id, "digest");
     if (!digest.ok || digest.artifact.sha256 !== retro.digestSha256)
       return {
         ok: false,
         reason: `The frozen digest is unreadable: ${digest.ok ? "hash_mismatch" : digest.reason}.`,
       };
     const bytes = new TextEncoder().encode(await input.render(retro.prompt, digest.bytes, retro));
-    await store.run((q) =>
-      writeRetroArtifactSteps(q, root, {
-        retroId: retro.id,
-        kind: "prompt",
-        bytes,
-        now: input.now,
-      }),
-    );
+    await artifacts.write({ retroId: retro.id, kind: "prompt", bytes, now: input.now });
+    stored = await artifacts.read(retro.id, "prompt");
   }
-  const stored = await store.run((q) => readRetroArtifactSteps(q, root, retro.id, "prompt"));
   if (!stored.ok)
     return { ok: false, reason: `The frozen prompt is unreadable: ${stored.reason}.` };
   return {
@@ -266,18 +261,18 @@ export type FrozenRetroPrompt =
 
 export async function freezeRenderedRetroPrompt(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: { retroId: string; now: number },
 ): Promise<FrozenRetroPrompt> {
   const retro = await store.run((q) => getRetroSteps(q, input.retroId));
   if (retro === null) return { ok: false, reason: "The retro does not exist." };
   let frozen: Awaited<ReturnType<typeof freezeRetroPrompt>>;
   try {
-    frozen = await freezeRetroPrompt(store, root, {
+    frozen = await freezeRetroPrompt(store, artifacts, {
       retroId: retro.id,
       now: input.now,
       render: async (template, _digest, run) => {
-        const source = await frozenInput(store, root, run);
+        const source = await frozenInput(store, artifacts, run);
         if (!source.ok) throw new Error(source.reason);
         const rendered = renderForRetro(source, run, template, run.outputLimits);
         if (!rendered.ok) throw new Error(rendered.problem);
@@ -497,7 +492,7 @@ export function sampleRetroDigest(): RetroDigest {
 
 async function readableEvidence(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
   retro: Retro | null,
@@ -509,7 +504,7 @@ async function readableEvidence(
     ),
   );
   if (!retro.repositories.every((name) => accessible.has(name.toLowerCase()))) return null;
-  const source = await frozenInput(store, root, retro);
+  const source = await frozenInput(store, artifacts, retro);
   if (!source.ok) return null;
   const itemIds = [
     ...new Set([
@@ -544,7 +539,7 @@ export type RetroPromptPreview =
 
 export async function previewRetroPrompt(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: {
     principal: WorkspacePrincipal;
     sessionIds: readonly string[];
@@ -574,7 +569,13 @@ export async function previewRetroPrompt(
           (retro): retro is Retro => retro !== null,
         );
   for (const candidate of candidates) {
-    const readable = await readableEvidence(store, root, principal, input.sessionIds, candidate);
+    const readable = await readableEvidence(
+      store,
+      artifacts,
+      principal,
+      input.sessionIds,
+      candidate,
+    );
     if (readable === null) continue;
     const { retro, source } = readable;
     const digestSha256 = retro.digestSha256;
@@ -618,7 +619,7 @@ export type RetroRenderedPromptRead =
 
 export async function readRetroRenderedPrompt(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   input: { principal: WorkspacePrincipal; sessionIds: readonly string[]; retroId: string },
 ): Promise<RetroRenderedPromptRead> {
   const { principal } = input;
@@ -626,14 +627,14 @@ export async function readRetroRenderedPrompt(
     return { ok: false, reason: "forbidden" };
   const readable = await readableEvidence(
     store,
-    root,
+    artifacts,
     principal,
     input.sessionIds,
     await getRetro(store, input.retroId),
   );
   if (readable === null) return { ok: false, reason: "not_found" };
   const { retro } = readable;
-  const stored = await readRetroArtifact(store, root, retro.id, "prompt");
+  const stored = await artifacts.read(retro.id, "prompt");
   if (!stored.ok) return { ok: false, reason: "not_found" };
   return {
     ok: true,

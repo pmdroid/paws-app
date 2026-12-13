@@ -14,7 +14,7 @@ async function fixture() {
   open.push(w.close);
   const handle = createRetroPreviewHttp({
     store: w.db,
-    artifactRoot: w.root,
+    artifacts: w.artifacts,
     now: () => 9,
   });
   const call = async (

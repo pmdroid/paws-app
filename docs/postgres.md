@@ -54,7 +54,7 @@ You can save the S3 settings in Settings › Storage instead, from an instance o
 - `PAWS_SECRET_KEY` is set and decrypts the secrets in the database. Paws does not create or read `~/.paws/secrets/.envelope-key` in shared mode. The first shared start saves a key check secret, and every later start must decrypt it.
 - It can write, read and delete a test object in the bucket, and `PAWS_SECRET_KEY` opens the key check object under `paws/shared/`.
 
-If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`.
+If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`. Retro digests, manifests and prompts are among them, under `paws/shared/retros/`; in local mode they stay in `~/.paws/retros`. A shared process does not read retro files that an earlier local-mode host wrote to its own disk.
 
 ### Moving a single-host install to shared storage
 

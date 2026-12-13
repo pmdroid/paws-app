@@ -1,6 +1,6 @@
 import {
   getRetroSteps,
-  readRetroArtifactSteps,
+  listRetrosSteps,
   workItemSessionKeysSteps,
   type Q,
   type Retro,
@@ -9,6 +9,7 @@ import {
 } from "../db";
 import { memberRepositoriesSteps } from "../improvements";
 import type { WorkspacePrincipal } from "../workspace";
+import type { RetroArtifacts } from "./artifacts";
 import type { RetroDigest } from "./digest";
 
 type EvidenceSource = { itemId: string; identifier: string; repository: string };
@@ -31,25 +32,40 @@ export type RetroReaderAccess = {
 };
 
 const CACHE_LIMIT = 512;
-const indexes = new Map<string, DigestIndex>();
+const caches = new WeakMap<RetroArtifacts, Map<string, DigestIndex>>();
 
-function* digestIndexSteps(q: Q, root: string, retro: Retro): Steps<DigestIndex | null> {
-  if (retro.digestSha256 === null)
-    return { records: new Map(), itemIds: [], coverage: { sessions: 0, counted: 0, context: 0 } };
+const EMPTY_INDEX: DigestIndex = {
+  records: new Map(),
+  itemIds: [],
+  coverage: { sessions: 0, counted: 0, context: 0 },
+};
+
+function indexesOf(artifacts: RetroArtifacts) {
+  let indexes = caches.get(artifacts);
+  if (!indexes) caches.set(artifacts, (indexes = new Map()));
+  return indexes;
+}
+
+function cachedIndex(artifacts: RetroArtifacts, retro: Retro): DigestIndex | null {
+  if (retro.digestSha256 === null) return EMPTY_INDEX;
+  const indexes = indexesOf(artifacts);
   const key = `${retro.id}:${retro.digestSha256}`;
   const cached = indexes.get(key);
-  if (cached) {
-    indexes.delete(key);
-    indexes.set(key, cached);
-    return cached;
-  }
-  const stored = yield* readRetroArtifactSteps(q, root, retro.id, "digest");
-  if (!stored.ok || stored.artifact.sha256 !== retro.digestSha256) return null;
+  if (!cached) return null;
+  indexes.delete(key);
+  indexes.set(key, cached);
+  return cached;
+}
+
+async function loadIndex(artifacts: RetroArtifacts, retro: Retro) {
+  if (cachedIndex(artifacts, retro) !== null) return;
+  const stored = await artifacts.read(retro.id, "digest");
+  if (!stored.ok || stored.artifact.sha256 !== retro.digestSha256) return;
   let digest: RetroDigest;
   try {
     digest = JSON.parse(new TextDecoder().decode(stored.bytes)) as RetroDigest;
   } catch {
-    return null;
+    return;
   }
   const index: DigestIndex = {
     records: new Map(
@@ -70,21 +86,30 @@ function* digestIndexSteps(q: Q, root: string, retro: Retro): Steps<DigestIndex 
       context: digest.records.filter((record) => record.scope === "context").length,
     },
   };
+  const indexes = indexesOf(artifacts);
   if (indexes.size >= CACHE_LIMIT) indexes.delete(indexes.keys().next().value!);
-  indexes.set(key, index);
-  return index;
+  indexes.set(`${retro.id}:${retro.digestSha256}`, index);
+}
+
+export async function loadRetroReaderIndexes(
+  store: Db,
+  artifacts: RetroArtifacts,
+  workspaceId: string,
+): Promise<void> {
+  for (const retro of await store.run((q) => listRetrosSteps(q, workspaceId)))
+    await loadIndex(artifacts, retro);
 }
 
 export function* retroReaderAccessSteps(
   q: Q,
-  root: string,
+  artifacts: RetroArtifacts,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
   retroId: string,
 ): Steps<RetroReaderAccess | null> {
   const retro = yield* getRetroSteps(q, retroId);
   if (retro === null || retro.workspaceId !== principal.workspaceId) return null;
-  const index = yield* digestIndexSteps(q, root, retro);
+  const index = cachedIndex(artifacts, retro);
   if (index === null) return null;
   const accessible = new Set(
     (yield* memberRepositoriesSteps(q, principal.workspaceId, principal.userId)).map((name) =>
@@ -119,12 +144,26 @@ export function* retroReaderAccessSteps(
   };
 }
 
-export function retroReaderAccess(
+export async function retroReaderAccess(
   store: Db,
-  root: string,
+  artifacts: RetroArtifacts,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
   retroId: string,
 ): Promise<RetroReaderAccess | null> {
-  return store.run((q) => retroReaderAccessSteps(q, root, principal, sessionIds, retroId));
+  const retro = await store.run((q) => getRetroSteps(q, retroId));
+  if (retro === null || retro.workspaceId !== principal.workspaceId) return null;
+  await loadIndex(artifacts, retro);
+  return store.run((q) => retroReaderAccessSteps(q, artifacts, principal, sessionIds, retroId));
+}
+
+export function withRetroReaderIndexes<Rest extends unknown[], Result>(
+  store: Db,
+  artifacts: RetroArtifacts,
+  handler: (request: Request, principal: WorkspacePrincipal, ...rest: Rest) => Promise<Result>,
+) {
+  return async (request: Request, principal: WorkspacePrincipal, ...rest: Rest) => {
+    await loadRetroReaderIndexes(store, artifacts, principal.workspaceId);
+    return handler(request, principal, ...rest);
+  };
 }

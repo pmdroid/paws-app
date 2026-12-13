@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccess,
@@ -10,11 +8,7 @@ import {
   listRetroItems,
   listRetroItemsSteps,
   listRetrosSteps,
-  readRetroArtifact,
-  readRetroArtifactSteps,
-  retroArtifactSteps,
   workspaceMember,
-  type RetroArtifactKind,
   type RetroCoverageGap,
   syncSteps,
   type Q,
@@ -25,7 +19,8 @@ import { improvementFollowThroughSteps, memberRepositoriesSteps } from "../impro
 import { journalCaught } from "../journal";
 import type { AgentModelCatalog } from "../runner-models";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { retroReaderAccessSteps, type RetroReaderAccess } from "./access";
+import { loadRetroReaderIndexes, retroReaderAccessSteps, type RetroReaderAccess } from "./access";
+import type { RetroArtifacts } from "./artifacts";
 import { retroGenerationViewSteps } from "./dispatch";
 import { readRetroRenderedPrompt } from "./prompt";
 import { renderRetroReport, type RetroReport } from "./result";
@@ -172,11 +167,17 @@ const profileOf = (profile: Record<string, unknown>) => ({
   effort: text(profile.effort),
 });
 
-/** `none` when Paws never stored the file, `unavailable` when its record outlived the file. */
-function* artifactStateSteps(q: Q, root: string, retroId: string, kind: RetroArtifactKind) {
-  const record = yield* retroArtifactSteps(q, retroId, kind);
-  if (record === null) return "none" as const;
-  return existsSync(join(root, record.fileName)) ? ("stored" as const) : ("unavailable" as const);
+type ArtifactStates = Record<"digest" | "prompt", "none" | "stored" | "unavailable">;
+
+async function artifactStates(
+  artifacts: RetroArtifacts,
+  access: RetroReaderAccess,
+): Promise<ArtifactStates | null> {
+  if (!access.full) return null;
+  return {
+    digest: await artifacts.state(access.retro.id, "digest"),
+    prompt: await artifacts.state(access.retro.id, "prompt"),
+  };
 }
 
 /** Expired when a source's retention ran out before collection, incomplete for any other gap. */
@@ -187,7 +188,7 @@ const evidenceState = (gaps: readonly RetroCoverageGap[]) =>
       ? ("incomplete" as const)
       : ("complete" as const);
 
-function* historyEntrySteps(q: Q, root: string, access: RetroReaderAccess) {
+function* historyEntrySteps(q: Q, access: RetroReaderAccess, states: ArtifactStates | null) {
   const { retro } = access;
   const items = (yield* listRetroItemsSteps(q, retro.id)).filter((item) =>
     visibleItem(access, item.evidenceIds),
@@ -199,8 +200,8 @@ function* historyEntrySteps(q: Q, root: string, access: RetroReaderAccess) {
   const full = access.full
     ? {
         evidence: evidenceState(yield* listRetroCoverageGapsSteps(q, retro.id)),
-        digest: yield* artifactStateSteps(q, root, retro.id, "digest"),
-        prompt: yield* artifactStateSteps(q, root, retro.id, "prompt"),
+        digest: states?.digest ?? ("unavailable" as const),
+        prompt: states?.prompt ?? ("unavailable" as const),
       }
     : null;
   const result = retro.result as RetroReport | null;
@@ -269,8 +270,8 @@ type PromptManifest = {
  * What the bounded prompt actually gave the agent, from the manifest frozen with the digest.
  * Null when the manifest is missing, unreadable or predates prompt coverage.
  */
-function* promptCoverageSteps(q: Q, root: string, retroId: string) {
-  const stored = yield* readRetroArtifactSteps(q, root, retroId, "manifest");
+async function promptCoverage(artifacts: RetroArtifacts, retroId: string) {
+  const stored = await artifacts.read(retroId, "manifest");
   if (!stored.ok) return null;
   let prompt: PromptManifest | undefined;
   try {
@@ -297,7 +298,7 @@ function* promptCoverageSteps(q: Q, root: string, retroId: string) {
 /** Each visible item's follow-through as it is now, or null when it is not in the reader's inbox. */
 function* currentOutcomesSteps(
   q: Q,
-  root: string,
+  artifacts: RetroArtifacts,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
   access: RetroReaderAccess,
@@ -315,8 +316,8 @@ function* currentOutcomesSteps(
       if (!evidence.has(retroId))
         evidence.set(
           retroId,
-          (yield* retroReaderAccessSteps(reads, root, principal, sessionIds, retroId))?.readable ??
-            null,
+          (yield* retroReaderAccessSteps(reads, artifacts, principal, sessionIds, retroId))
+            ?.readable ?? null,
         );
       return evidence.get(retroId)!;
     },
@@ -387,10 +388,10 @@ function* filteredReportSteps(q: Q, access: RetroReaderAccess) {
 
 export function createRetroReviewHttp(options: {
   store: Db;
-  artifactRoot: string;
+  artifacts: RetroArtifacts;
   now?: () => number;
 }) {
-  const { store, artifactRoot: root } = options;
+  const { store, artifacts } = options;
   const now = options.now ?? Date.now;
   const audit = (principal: WorkspacePrincipal, action: string, subject: string) =>
     auditWorkspaceAccess(store, {
@@ -425,6 +426,7 @@ export function createRetroReviewHttp(options: {
       return json({ error: "Workspace access is unavailable." }, 403);
     }
     if (request.method !== "GET") return json({ error: "Use GET." }, 405);
+    await loadRetroReaderIndexes(store, artifacts, principal.workspaceId);
     if (!report) {
       const cursor = parseHistoryCursor(url.searchParams.get("cursor"));
       const limit = Number(url.searchParams.get("limit") ?? HISTORY_PAGE.size);
@@ -434,7 +436,13 @@ export function createRetroReviewHttp(options: {
       const visible = await store.run(function* (q) {
         const found: RetroReaderAccess[] = [];
         for (const retro of yield* listRetrosSteps(q, principal.workspaceId)) {
-          const access = yield* retroReaderAccessSteps(q, root, principal, sessionIds, retro.id);
+          const access = yield* retroReaderAccessSteps(
+            q,
+            artifacts,
+            principal,
+            sessionIds,
+            retro.id,
+          );
           if (
             access &&
             (access.full ||
@@ -456,10 +464,13 @@ export function createRetroReviewHttp(options: {
             );
       const shown = after.slice(0, size);
       const last = shown.at(-1)?.retro;
+      const states: (ArtifactStates | null)[] = [];
+      for (const access of shown) states.push(await artifactStates(artifacts, access));
       return json({
         retros: await store.run(function* (q) {
           const entries = [];
-          for (const access of shown) entries.push(yield* historyEntrySteps(q, root, access));
+          for (const [index, access] of shown.entries())
+            entries.push(yield* historyEntrySteps(q, access, states[index]!));
           return entries;
         }),
         total: visible.length,
@@ -469,7 +480,7 @@ export function createRetroReviewHttp(options: {
     }
     const [, retroId, file, itemId] = report;
     const access = await store.run((q) =>
-      retroReaderAccessSteps(q, root, principal, sessionIds, retroId!),
+      retroReaderAccessSteps(q, artifacts, principal, sessionIds, retroId!),
     );
     if (
       !access ||
@@ -491,13 +502,13 @@ export function createRetroReviewHttp(options: {
         );
       }
       if (file === "digest") {
-        const stored = await readRetroArtifact(store, root, retroId!, "digest");
+        const stored = await artifacts.read(retroId!, "digest");
         if (!stored.ok) return missing();
         await audit(principal, "retros.digest.downloaded", retroId!);
         return download(stored.bytes, "application/json", `retro-${retroId}-digest.json`);
       }
       if (file === "prompt") {
-        const prompt = await readRetroRenderedPrompt(store, root, {
+        const prompt = await readRetroRenderedPrompt(store, artifacts, {
           principal,
           sessionIds,
           retroId: retroId!,
@@ -538,17 +549,19 @@ export function createRetroReviewHttp(options: {
       });
     }
     const at = now();
+    const states = await artifactStates(artifacts, access);
+    const coverage = access.full ? await promptCoverage(artifacts, retroId!) : null;
     return json(
       await store.run(function* (q) {
         const shown = yield* filteredReportSteps(q, access);
         return {
-          retro: yield* historyEntrySteps(q, root, access),
+          retro: yield* historyEntrySteps(q, access, states),
           report: shown,
           coverageGaps: access.full ? yield* listRetroCoverageGapsSteps(q, retroId!) : null,
-          promptCoverage: access.full ? yield* promptCoverageSteps(q, root, retroId!) : null,
+          promptCoverage: coverage,
           current: yield* currentOutcomesSteps(
             q,
-            root,
+            artifacts,
             principal,
             sessionIds,
             access,

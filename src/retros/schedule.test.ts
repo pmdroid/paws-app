@@ -19,6 +19,8 @@ import type { WorkspacePrincipal } from "../workspace";
 import { seedActivityPg, seedWorkspacePg, sign } from "./dispatch.fixtures";
 import {
   createFakeRetroCatalog,
+  createLocalRetroArtifactObjects,
+  createRetroArtifacts,
   createRetroDispatcher,
   createRetroScheduleHttp,
   createRetroScheduler,
@@ -87,6 +89,10 @@ async function world(options: { activity?: boolean; retries?: number; settings?:
   roots.push(root);
   const { db, close } = await tempStore();
   closes.push(close);
+  const artifacts = createRetroArtifacts({
+    store: db,
+    objects: createLocalRetroArtifactObjects(root),
+  });
   await seedWorkspacePg(db);
   if (options.activity !== false) await seedActivityPg(db, "PAS-817", 2);
   if (options.settings !== false) await save(db, SAVED, { retries: options.retries ?? 1 });
@@ -95,14 +101,14 @@ async function world(options: { activity?: boolean; retries?: number; settings?:
   const open = () =>
     createRetroScheduler({
       store: db,
-      artifactRoot: root,
+      artifacts,
       catalogs: () => syncSteps(() => catalog.value),
       now: () => clock.now,
     });
   const dispatcher = () =>
     createRetroDispatcher({
       store: db,
-      artifactRoot: root,
+      artifacts,
       sign,
       secrets: () => [],
       now: () => clock.now,

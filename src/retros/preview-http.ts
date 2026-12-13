@@ -7,6 +7,7 @@ import {
 import { journalCaught } from "../journal";
 import type { WorkspacePrincipal } from "../workspace";
 import { retroReaderAccess } from "./access";
+import type { RetroArtifacts } from "./artifacts";
 import { previewRetroPrompt, readRetroRenderedPrompt } from "./prompt";
 
 export const RETRO_PREVIEW_PATH = "/api/retros/preview";
@@ -18,10 +19,10 @@ const json = (body: unknown, status = 200) =>
 
 export function createRetroPreviewHttp(options: {
   store: Db;
-  artifactRoot: string;
+  artifacts: RetroArtifacts;
   now?: () => number;
 }) {
-  const { store, artifactRoot: root } = options;
+  const { store, artifacts } = options;
   const now = options.now ?? Date.now;
   const denied = (principal: WorkspacePrincipal, subject: string) =>
     store.run((q) =>
@@ -55,7 +56,7 @@ export function createRetroPreviewHttp(options: {
       typeof body.outputLimits === "object" && body.outputLimits !== null
         ? (body.outputLimits as Record<string, unknown>)
         : {};
-    const result = await previewRetroPrompt(store, root, {
+    const result = await previewRetroPrompt(store, artifacts, {
       principal,
       sessionIds,
       prompt: typeof body.prompt === "string" ? body.prompt : "",
@@ -81,7 +82,7 @@ export function createRetroPreviewHttp(options: {
     retroId: string,
   ) {
     const path = `/api/retros/reports/${retroId}/settings`;
-    const access = await retroReaderAccess(store, root, principal, sessionIds, retroId);
+    const access = await retroReaderAccess(store, artifacts, principal, sessionIds, retroId);
     if (!access)
       return json({ error: "This retro is not available to you.", reason: "not_found" }, 404);
     if (!access.full) {
@@ -95,7 +96,11 @@ export function createRetroPreviewHttp(options: {
       );
     }
     const { retro } = access;
-    const rendered = await readRetroRenderedPrompt(store, root, { principal, sessionIds, retroId });
+    const rendered = await readRetroRenderedPrompt(store, artifacts, {
+      principal,
+      sessionIds,
+      retroId,
+    });
     return json({
       retroId: retro.id,
       settingsRevision: retro.settingsRevision,
