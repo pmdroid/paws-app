@@ -623,6 +623,16 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET PUT", "/api/workspaces/slack/disclosure", "delegated", "src/slack"),
   api("GET PUT DELETE", "/api/workspaces/slack/channel", "delegated", "src/slack"),
   api("GET PUT", "/api/settings/slack-app", "delegated", "src/slack"),
+  api("GET", "/oauth/sentry/callback", "delegated", "src/sentry", {
+    anonymous: 302,
+    publicReason: "Sentry install callback, checked by its session-bound state",
+  }),
+  api("GET", "/api/workspaces/sentry", "delegated", "src/sentry"),
+  api("POST", "/api/workspaces/sentry/install", "delegated", "src/sentry"),
+  api("POST", "/api/workspaces/sentry/service-account", "delegated", "src/sentry"),
+  api("PUT", "/api/workspaces/sentry/:id/projects", "delegated", "src/sentry", {
+    sample: "/api/workspaces/sentry/01M9PMDF0GH5QVAHTMZNWFT83S/projects",
+  }),
   api("GET POST", "/onboard/:id", "delegated", "src/onboarding", {
     anonymous: 404,
     publicReason: "onboarding link, checked by its token",
@@ -647,6 +657,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     ["/webhooks/linear", "src/linear", 404],
     ["/webhooks/github", "src/github", 404],
     ["/webhooks/slack", "src/slack", 401],
+    ["/webhooks/sentry", "src/sentry", 401],
   ].map(([pattern, owner, anonymous]) =>
     api("POST", pattern as string, "preserved", owner as string, {
       anonymous: anonymous as number,

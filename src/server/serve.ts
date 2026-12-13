@@ -52,8 +52,15 @@ import {
   loadEnv,
   loadRuntime,
   loadSettings,
+  readSlackAgentGate,
   resolveAgentProfiles,
 } from "../config";
+import {
+  SENTRY_CALLBACK_PATH,
+  SENTRY_STATUS_PATH,
+  SENTRY_WEBHOOK_PATH,
+  sentryRoutes,
+} from "../sentry";
 import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import {
   handleLinearWebhook,
@@ -692,6 +699,34 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             (await createSlackLinks(slackOptions)(request)) ??
             (await createSlackChannelApproval(slackOptions)(request)));
       if (slack) return slack;
+    }
+    if (
+      (path === SENTRY_CALLBACK_PATH ||
+        path === SENTRY_WEBHOOK_PATH ||
+        path === SENTRY_STATUS_PATH ||
+        path.startsWith(`${SENTRY_STATUS_PATH}/`)) &&
+      secrets.store
+    ) {
+      if (path !== SENTRY_WEBHOOK_PATH)
+        try {
+          await workspace.authenticate(request);
+        } catch (caughtError4) {
+          journalCaught(caughtError4, "serve.route.authenticate", null);
+          return Response.json(
+            { error: "Workspace access could not be verified." },
+            { status: 503 },
+          );
+        }
+      const env = secrets.statusEnv ?? process.env;
+      const home = loadRuntime(env).env.home;
+      const sentry = await sentryRoutes({
+        db: secrets.store,
+        connections: homeConnections(home, secrets.store),
+        env,
+        enabled: async () => (await readSlackAgentGate(home)).enabled,
+        origin: workspace.origin,
+      })(request);
+      if (sentry) return sentry;
     }
     if (path.startsWith("/api/")) {
       let access;

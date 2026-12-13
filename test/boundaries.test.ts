@@ -107,6 +107,7 @@ const MODULES = [
   "shared-storage",
   "tool-grants",
   "tool-registry",
+  "sentry",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -134,6 +135,16 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "slack-model": ["credentials", "db"],
   "tool-grants": ["connections", "core", "db"],
   "tool-registry": ["connections", "journal", "runner-protocol", "tool-grants"],
+  sentry: [
+    "connections",
+    "dashboard-links",
+    "db",
+    "journal",
+    "tool-grants",
+    "tool-registry",
+    "webhook-body",
+    "workspace",
+  ],
   slack: [
     "repository-config",
     "journal",
@@ -188,6 +199,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "dashboard-links",
   ],
   server: [
+    "sentry",
     "credentials",
     "issue-vm",
     "infra-costs",

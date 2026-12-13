@@ -61,8 +61,10 @@ const ROUTES = `
 /auth/github-attribution/callback /oauth/slack/callback /oauth/slack/link /api/workspaces/slack
 /api/workspaces/slack/connect /api/workspaces/slack/adopt /api/workspaces/slack/link
 /api/workspaces/slack/links /api/workspaces/slack/disclosure /api/workspaces/slack/channel /api/settings/slack-app /onboard/:id
+/oauth/sentry/callback /api/workspaces/sentry /api/workspaces/sentry/install
+/api/workspaces/sentry/service-account /api/workspaces/sentry/:id/projects
 /onboard/:id/github /onboard/* /health /webhooks /webhooks/linear /webhooks/github
-/webhooks/slack /dashboard/*
+/webhooks/slack /webhooks/sentry /dashboard/*
 `
   .trim()
   .split(/\s+/)
