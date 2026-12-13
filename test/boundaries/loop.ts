@@ -31,4 +31,6 @@ export default [
   "metrics",
   "mcp-servers",
   "run-files",
+  "tool-grants",
+  "tool-registry",
 ];

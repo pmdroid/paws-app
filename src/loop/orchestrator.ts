@@ -207,6 +207,7 @@ import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
+import { connectionToolsFor, type ConnectionTools } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -1178,6 +1179,7 @@ export type OrchestratorOptions = {
   journal?: (line: string) => void;
   /** How MCP server calls reach the network. Tests pass a fake server's fetch. */
   mcpConnection?: McpConnection;
+  connectionTools?: ConnectionTools;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap" | "storedSessionMove">>;
   /**
    * Whether the item's owner has a runner they may use for this agent. False keeps a queued
@@ -5574,7 +5576,7 @@ export class Orchestrator {
             prompt,
           });
       const hostTools = projectPlan
-        ? joinWithinLimits(undefined, await this.mcpTools(item, "planning"), (names) =>
+        ? joinWithinLimits(undefined, await this.mcpTools(item, run.id, "planning"), (names) =>
             (this.options.journal ?? journal)(
               `mcp.dropped item=${item.id} run=${run.id} tools=${names.join(",")} reason=host tool limits`,
             ),
@@ -16322,7 +16324,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     const hostTools = joinWithinLimits(
       pawsTools,
-      working ? await this.mcpTools(item) : undefined,
+      working ? await this.mcpTools(item, input.runId, "code", pawsTools) : undefined,
       (names) =>
         (this.options.journal ?? journal)(
           `mcp.dropped item=${item.id} run=${input.runId} tools=${names.join(",")} reason=host tool limits`,
@@ -16393,7 +16395,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   /** Code turns get the allowlisted MCP tools; callers pass "planning" only for project plan turns. */
   private async mcpTools(
     item: WorkItemRecord,
-    surface: "code" | "planning" = "code",
+    runId: string,
+    surface: "code" | "planning",
+    own?: HostTools,
   ): Promise<HostTools | undefined> {
     if (surface === "code") {
       const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
@@ -16409,13 +16413,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       store: this.store,
       ...this.options.mcpConnection,
     });
-    return {
+    const legacy: HostTools = {
       definitions: tools.definitions.map((tool) => ({
         ...tool,
         inputSchema: tool.inputSchema as Record<string, unknown>,
       })),
       call: tools.call,
     };
+    const connections = await connectionToolsFor({
+      tools: this.options.connectionTools,
+      store: this.store,
+      itemId: item.id,
+      runId,
+      surface,
+      taken: [...(own?.definitions ?? []), ...legacy.definitions].map((tool) => tool.name),
+      now: () => this.now(),
+    });
+    return joinHostTools(legacy, connections) ?? legacy;
   }
 
   private async labelTools(
