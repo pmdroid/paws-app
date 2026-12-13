@@ -9,12 +9,20 @@ import {
   itemSessionResultsSteps,
   runPlacementCommandSteps,
   inMergeQueueSteps,
+  listWorkItemEventRowsSteps,
   restartedFromMergeQueueSteps,
   slotMovedFromSteps,
   type Q,
   type Steps,
 } from "../db";
-import { OUT_OF_MEMORY_REASON, quotaSignal, RUNNER_MOVE, RUNNER_OVERLOADED_REASON } from "../core";
+import { createHash } from "node:crypto";
+import {
+  OUT_OF_MEMORY_MOVE_BODY,
+  OUT_OF_MEMORY_REASON,
+  quotaSignal,
+  RUNNER_MOVE,
+  RUNNER_OVERLOADED_REASON,
+} from "../core";
 type SessionHolder = {
   runnerId: string;
   agent: string;
@@ -130,7 +138,9 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   const reason = outOfMemory ? OUT_OF_MEMORY_REASON : RUNNER_OVERLOADED_REASON;
   const retryElsewhere =
     result.handedOver !== true &&
-    (yield* answeredRunQuestionSteps(q, row.runId, { reason }, command.issuedAt)) === RUNNER_MOVE;
+    ((yield* answeredRunQuestionSteps(q, row.runId, { reason }, command.issuedAt)) ===
+      RUNNER_MOVE ||
+      (outOfMemory && (yield* movedForMemorySteps(q, itemId))));
   if (
     result.handedOver !== true &&
     !retryElsewhere &&
@@ -194,4 +204,14 @@ export function* itemWorkPlacementSteps(q: Q, itemId: string, agent: string) {
     needsMoreMemory: move?.needsMoreMemory,
     ...(session ? { session } : {}),
   };
+}
+
+function* movedForMemorySteps(q: Q, itemId: string) {
+  const restarts = (yield* listWorkItemEventRowsSteps(q, itemId)).filter(
+    (event) => event.event === "restart",
+  );
+  return (
+    restarts.at(-1)?.payloadDigest ===
+    createHash("sha256").update(OUT_OF_MEMORY_MOVE_BODY).digest("hex")
+  );
 }

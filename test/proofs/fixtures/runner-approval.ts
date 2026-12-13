@@ -84,7 +84,12 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
         });
         await proof.delegate();
         const inState = (state: string) => async () => (await proof.itemState()) === state;
+        if (!visualReview) {
+          await proof.waitFor("the pull request waits for CI", inState("merge_queue"));
+          proof.github.ci.pending = false;
+        }
         await proof.waitFor("Closeout waits for approval", inState("awaiting_input"));
+        proof.github.ci.pending = true;
         const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
         const ask = await getLinkAsk(proof.store, question.id);
         const [item] = await listWorkItems(proof.store);
@@ -110,6 +115,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
           await git(["--git-dir", mirror, "fetch", "-q", tree, `+HEAD:${candidateRef(taskId)}`]);
           const candidate = { itemId: item.id, sha: head, branch: item.branchName };
           await recordItemCandidate(proof.store, { ...candidate, recordedAt: Date.now() });
+          proof.github.ci.pending = false;
         }
         const state = mode === "moved" ? "awaiting_input" : "merge_queue";
         const settled = await proof.waitFor(`Approval reaches ${state}`, inState(state));
