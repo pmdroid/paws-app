@@ -38,8 +38,5 @@ export function* itemToolReadsSteps(q: Q, itemId: string): Steps<RunToolRead[]> 
       .where(eq(runToolRead.itemId, itemId))
       .orderBy(asc(runToolRead.createdAt)),
   );
-  return rows.map(({ itemId: _item, createdAt: _at, destination, ...read }) => ({
-    ...read,
-    destination: destination === "planning" ? "planning" : "code",
-  }));
+  return rows.map(({ itemId: _item, createdAt: _at, ...read }) => read as RunToolRead);
 }

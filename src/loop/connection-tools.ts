@@ -4,7 +4,6 @@ import {
   recordRunToolReadsSteps,
   taskToolRequesterSteps,
   type Db,
-  type RunToolRead,
   type TaskToolRequester,
 } from "../db";
 import type { ToolContext, ToolDependency, ToolGrants } from "../tool-grants";
@@ -127,12 +126,9 @@ export async function connectionToolsFor(input: {
       .transaction((q) => recordRunToolReadsSteps(q, itemId, reads, input.now()))
       .then(
         () => true,
-        (error: unknown) => {
-          journalCaught(error, "loop.connectionTools.record", itemId);
-          return false;
-        },
+        (error: unknown) => journalCaught(error, "loop.connectionTools", itemId),
       );
-    if (!stored) return refuse("Paws withheld the answer because it couldn't record its source.");
+    if (stored !== true) return refuse("Paws withheld the answer because it couldn't record it.");
     released.push(...fresh);
     return answer;
   }
@@ -140,9 +136,7 @@ export async function connectionToolsFor(input: {
 
 /**
  * Whether everything an item's turns read through Connections may still be published, rechecked
- * from the stored reads so any worker sees them. An item that read nothing passes without a
- * recheck. A grant revoked and granted again for the same connection, operation and resource
- * counts as the current grant.
+ * from the stored reads so any worker sees them. An item that read nothing passes without a recheck.
  */
 export async function toolReadsPublishable(input: {
   tools: ConnectionTools | undefined;
@@ -153,34 +147,15 @@ export async function toolReadsPublishable(input: {
   if (!reads.length) return true;
   const grants = input.tools?.grants;
   if (!grants) return false;
-  const groups = new Map<string, RunToolRead[]>();
-  for (const read of reads) {
-    const key = JSON.stringify([read.runId, read.workspaceId, read.memberId, read.destination]);
-    groups.set(key, [...(groups.get(key) ?? []), read]);
-  }
-  for (const [first, ...rest] of groups.values()) {
-    const group = [first!, ...rest];
+  for (const { runId, workspaceId, memberId, destination, ...dependency } of reads) {
     const context: ToolContext = {
-      workspaceId: first!.workspaceId,
-      actor: { kind: "member", memberId: first!.memberId },
-      destination: { kind: first!.destination },
+      workspaceId,
+      actor: { kind: "member", memberId },
+      destination: { kind: destination },
       modelProvider: "runner",
-      requestId: `run-${first!.runId}`,
+      requestId: `run-${runId}`,
     };
-    const current = await grants.allowed(context).catch(() => []);
-    const dependencies = group.map(({ grantId, connectionId, operation, resource }) => ({
-      grantId:
-        current.find(
-          (grant) =>
-            grant.connectionId === connectionId &&
-            grant.operation === operation &&
-            grant.resource === resource,
-        )?.grantId ?? grantId,
-      connectionId,
-      operation,
-      resource,
-    }));
-    if (!(await grants.recheck(context, dependencies, "publication").catch(() => false)))
+    if (!(await grants.recheck(context, [dependency], "publication").catch(() => false)))
       return false;
   }
   return true;

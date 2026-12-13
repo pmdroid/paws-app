@@ -355,7 +355,7 @@ test("a code grant revoked after the turn read it withholds the pull request", a
   expect(published).toMatchObject({ kind: "failed", reason: "connection_access" });
 });
 
-test("a fresh worker withholds the saved work, and granting the same access again releases it", async () => {
+test("a fresh worker withholds the saved work after the grant is revoked", async () => {
   const w = await world();
   const row = await w.grant("code");
   const read = await publishAfterTurn(w, readIssue);
@@ -365,11 +365,6 @@ test("a fresh worker withholds the saved work, and granting the same access agai
   // A new orchestrator has nothing in memory: the reads come from the store.
   const recovered = await publishAfterTurn(w, async () => {});
   expect(recovered.published).toMatchObject({ kind: "failed", reason: "connection_access" });
-  expect(recovered.draft).toContain("Paws withheld this work");
-  await w.grant("code");
-  const granted = await publishAfterTurn(w, async () => {});
-  expect(granted.published).toEqual(PAST_THE_GATE);
-  expect(granted.draft).toBe("saved");
 });
 
 test("a turn whose read is still granted, or that read nothing, publishes as before", async () => {

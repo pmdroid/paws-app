@@ -563,6 +563,7 @@ import {
   workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
+  itemToolReadsSteps,
   listPresentDelegationItemsSteps,
   afterCommit,
   getWorkItemRepositorySteps,
@@ -9737,9 +9738,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (!current) throw new Error("The published task no longer exists.");
         const key = `${purpose}:${merging === true}`;
         if (!mutation && asserted.has(key)) return;
-        // Every GitHub write rechecks: a grant can be revoked while the attempt waits.
-        if (!(await this.connectionReadsAllowed(item.id)))
-          throw new Error(CONNECTION_ACCESS_CHANGED);
         await this.assertPublicationReady(
           current,
           purpose === "merge" ? "merge" : "publish",
@@ -9758,6 +9756,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           throw new Error(
             "The GitHub App installation must cover the repository before publication.",
           );
+        // Last before every GitHub write: a grant can be revoked while the attempt waits.
+        if (!(await this.connectionReadsAllowed(item.id)))
+          throw new Error(CONNECTION_ACCESS_CHANGED);
         asserted.add(key);
       },
     });
@@ -11981,10 +11982,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const active = new Set(
       (yield* listPresentDelegationItemsSteps(q, item.delegationId)).map((present) => present.id),
     );
+    const derived = new Set<string>();
+    for (const blocker of blockers)
+      if ((yield* itemToolReadsSteps(q, blocker.id)).length) derived.add(blocker.id);
     const results = blockers
       .filter((blocker) => active.has(blocker.id))
       .map((blocker) => {
-        const result = blocker.checkpoint ? JSON.parse(blocker.checkpoint)?.resultBody : null;
+        // A result built from Connections reads stays with its task.
+        const result =
+          blocker.checkpoint && !derived.has(blocker.id)
+            ? JSON.parse(blocker.checkpoint)?.resultBody
+            : null;
         return `${blocker.identifier}: ${typeof result === "string" && result.trim() ? result : "Completed."}`;
       });
     const resume = item.checkpoint
@@ -13266,7 +13274,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           issue: item.linearIdentifier,
           draft: description,
           previous,
-          stopped: () => this.stopped(item.id),
+          stopped: async () =>
+            (await this.stopped(item.id)) || !(await this.connectionReadsAllowed(item.id)),
           ...(signal ? { signal } : {}),
           repository,
           github,
@@ -13321,8 +13330,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const count = sent?.turn === turn ? sent.count : 0;
         if (count >= REPLIES_PER_TURN)
           return { posted: false, reason: `at most ${REPLIES_PER_TURN} replies per turn` };
-        if (!(await this.connectionReadsAllowed(item.id)))
-          return { posted: false, reason: "access to a Connections tool you read changed" };
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
@@ -16326,15 +16333,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       repositories,
       working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
       working
-        ? await splitToolsFor({
-            store: this.store,
-            tracker: this.tracker,
-            item,
-            runId: input.runId,
-            repository: `${repository.owner}/${repository.repo}`,
-            now: () => this.now(),
-            onProposed: (runId) => this.askedRuns.add(runId),
-          })
+        ? this.withoutToolReads(
+            item.id,
+            await splitToolsFor({
+              store: this.store,
+              tracker: this.tracker,
+              item,
+              runId: input.runId,
+              repository: `${repository.owner}/${repository.repo}`,
+              now: () => this.now(),
+              onProposed: (runId) => this.askedRuns.add(runId),
+            }),
+          )
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
@@ -16446,6 +16456,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       now: () => this.now(),
     });
     return joinHostTools(legacy, connections) ?? legacy;
+  }
+
+  /** Split drafts become Linear issues after approval, so an item that read Connections tools can't propose one. */
+  private withoutToolReads(itemId: string, tools: HostTools | undefined): HostTools | undefined {
+    if (!tools) return undefined;
+    return {
+      ...tools,
+      call: async (name, args) =>
+        (await this.store.run((q) => itemToolReadsSteps(q, itemId))).length
+          ? { text: SPLIT_AFTER_TOOL_READS, isError: true }
+          : tools.call(name, args),
+    };
   }
 
   /** Whether every Connections read behind this item's work, across all its runs, is still granted. */
@@ -17397,7 +17419,9 @@ const ACCEPTED_ON_REMOTE =
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const TEST_CHECK = "test";
 const CONNECTION_ACCESS_CHANGED =
-  "Paws withheld this work because access to a Connections tool the agent read has changed or the Slack agent and connections switch is off. Grant that access again, then restart the task.";
+  "Paws withheld this work because access to a Connections tool the agent read has changed or the Slack agent and connections switch is off.";
+const SPLIT_AFTER_TOOL_READS =
+  "This task read Connections tools, so Paws won't file split issues from it. Continue the work in this task.";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
