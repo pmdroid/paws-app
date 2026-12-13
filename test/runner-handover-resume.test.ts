@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { PawsShutdown } from "../src/core";
+import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import {
@@ -912,6 +912,65 @@ test("after a restart the handed-over run still avoids the runner it left and wa
   expect(onB.repository.baseSha).toBe(wip);
   await context.submit(onB, runners.b, { candidateSha: wip });
   expect(await resumed.running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
+});
+
+test("a checks command after a handover waits for a busy runner's slot and records no move", async () => {
+  const { db, runners } = context;
+  const { record, notices, stop, running } = await context.handOverTurn(() =>
+    setRunner(db, runners.b, { status: "paused" }),
+  );
+  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
+  const moves = (runId: string) =>
+    db.run((q) =>
+      q.all(
+        q.orm
+          .select({ status: q.t.runnerSessionMove.status })
+          .from(q.t.runnerSessionMove)
+          .where(eq(q.t.runnerSessionMove.runId, runId)),
+      ),
+    );
+  expect(await moves(record.runId)).toEqual([{ status: "waiting" }]);
+  stop.abort();
+  await running;
+  const other = await context.item();
+  await setRunner(db, runners.b, { status: "paused" });
+  const busy = context.turn(other, []);
+  let onA = await context.next(runners.a);
+  while (onA?.type !== "run" || onA.runId !== other.runId) onA = await context.next(runners.a);
+  await db.run((q) =>
+    q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
+  );
+  await setWorkItem(db, record.id, { state: "verifying" });
+  const checksRunId = `checks-command-${record.id}-1`;
+  const checks = (signal: AbortSignal) =>
+    context.backend
+      .forItem(record.id)({
+        role: "implementer",
+        itemId: `display-${record.id}`,
+        runId: checksRunId,
+        prompt: "",
+        checksCommand: { rulecheckMode: "shadow" },
+        checkpoint: false,
+        mainSha: context.base,
+        worktreePath: join(context.root, "workspace"),
+        pawsRoot: context.root,
+        networkGit: async () => "",
+        signal,
+      })
+      .catch((error: unknown) => error);
+  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  expect(await moves(checksRunId)).toEqual([]);
+  await context.submit(onA, runners.a, { candidateSha: context.base });
+  expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
+  await endRun(db, other.runId);
+  const stopChecks = new AbortController();
+  const placed = checks(stopChecks.signal);
+  let command = await context.next(runners.a);
+  while (command?.type !== "checks") command = await context.next(runners.a);
+  expect(command).toMatchObject({ type: "checks", runId: record.runId });
+  expect(await moves(checksRunId)).toEqual([]);
+  stopChecks.abort();
+  await placed;
 });
 
 /** Move to another runner on `runnerId`'s card, as the dashboard posts it. */

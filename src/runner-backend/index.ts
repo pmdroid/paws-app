@@ -873,7 +873,7 @@ export function createRemoteAgentRunner(options: {
         const isChecks = input.checksCommand !== undefined;
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        if (!move.from && !input.prepareOnly && input.role === "implementer") {
+        if (!move.from && !isChecks && !input.prepareOnly && input.role === "implementer") {
           const left = await store.run((q) => handedOverFromSteps(q, itemId, runId));
           if (left) Object.assign(move, left);
         }
