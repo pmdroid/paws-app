@@ -23,6 +23,8 @@ const ROUTES = `
 /api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
 /api/settings/mcp-servers /api/settings/mcp-servers/:id /api/settings/mcp-servers/:id/refresh
 /api/settings/connections /api/settings/connections/:id
+/api/settings/slack-model /api/settings/slack-model/key /api/settings/slack-model/check
+/api/settings/slack-model/activation
 /api/metrics /api/metrics/stages /api/alerts /api/costs /api/settings/storage-usage /api/settings/storage-usage/refresh
 /api/settings/storage-cleanup /api/settings/storage-cleanup/preview
 /api/settings/storage-cleanup/run /api/settings/storage-cleanup/history

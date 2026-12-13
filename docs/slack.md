@@ -164,6 +164,23 @@ In a thread whose work was filed from it ([Work in the thread](#work-in-the-thre
 
 The Prerequisites checks on Workspace › Integrations check each connected Slack workspace: channel threads need the scopes above, and a missing one fails with a reconnect hint. App messages and agent status are shown as optional notes, and Slack Code is shown as not available; neither stops channel threads from working.
 
+## Slack agent model (experimental)
+
+With **Settings › Experimental › Slack agent and connections** on, a workspace admin can give Slack chat its own model provider. Until an admin activates it, Slack chat keeps running on the paired runner with the implementer profile, and the implementation agent never reads these settings. With the switch off, the settings stay stored but every route answers 404 and chat stays on the runner. Members can't read, change or check them.
+
+`/api/settings/slack-model` holds one configuration per Paws workspace:
+
+- **Agent**: `runner` (the default) or `api`.
+- **Provider**: Anthropic, OpenAI or OpenRouter. Each has one fixed endpoint; there is no custom base URL.
+- **Model**: the provider's exact model ID. OpenRouter IDs name their vendor (`vendor/model`); OpenRouter's own routers such as `openrouter/auto` are refused because they choose the model.
+- **Limits**: timeout, steps, input and output token ceilings, requests per hour and tokens per day.
+- **Privacy**: the admin confirms the provider's privacy terms. OpenAI requests always set `store: false`. OpenRouter requests always deny data collection and fallbacks, and can be limited to zero-data-retention endpoints.
+- **Key**: an API key for this provider only, sealed under the Paws secrets directory. It's separate from runner accounts and from connection, MCP and other service credentials. `PUT /api/settings/slack-model/key` replaces it and `DELETE` clears it. The key is never sent back to the browser, and a key that looks like it belongs to another provider is refused. Changing the provider discards the saved key.
+
+Saving these settings makes no request to the provider. `POST /api/settings/slack-model/check` sends one small request that asks the model to call a test tool and contains no conversation data. A pass is recorded against the provider, model, key revision, settings revision and request policy. A failure gives a short reason, never the provider's own message: missing key, refused or expired key, model not allowed or unknown, no tool support, a different model answering, rate limit or quota, billing, timeout, unreachable, or a provider error. For OpenRouter, only the requested model or a dated snapshot of it (`-2026-01-01` or `-20260101`) counts as the same model; any other answering model fails the check. One check runs at a time per workspace; a second one is refused until the first finishes.
+
+`PUT /api/settings/slack-model/activation` with `agent: "api"` works only after a check passes on the current settings. Any later change to the provider, model, limits, privacy or key, and any failed check, returns chat to the runner until a new check passes and an admin activates it again. Each save, key change, check and activation is in the workspace audit under `slack_model.*`, without the key.
+
 ## Use a `paws login slack` connection
 
 `paws login slack` connects Slack to the server rather than to a Paws workspace. It uses the app credentials from the server environment or the dashboard and doesn't save them. When such a connection exists and the Paws workspace has none, the Integrations card offers **Use the paws login slack connection**. It moves that token, with the scopes it already has, into the admin's Paws workspace and removes the server-wide copy, without opening Slack or asking for new permissions. Paws refuses when the workspace is already connected, the Slack workspace belongs to another Paws workspace, the token rotates, or it was issued to an app other than `SLACK_APP_ID`. The move is recorded in the workspace audit as `slack.adopted`.

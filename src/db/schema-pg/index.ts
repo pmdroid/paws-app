@@ -31,3 +31,4 @@ export * from "./agent-usage";
 export * from "./model-prices";
 export * from "./runner-packages";
 export * from "./connections";
+export * from "./slack-model";

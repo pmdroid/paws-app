@@ -103,6 +103,7 @@ const MODULES = [
   "telemetry",
   "mcp-servers",
   "connections",
+  "slack-model",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -127,6 +128,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   config: ["journal", "core", "credentials", "worktree-checkout"],
   credentials: ["journal", "db"],
   connections: ["core", "credentials", "db"],
+  "slack-model": ["credentials", "db"],
   slack: [
     "repository-config",
     "journal",
@@ -210,6 +212,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   ],
   settings: [
     "connections",
+    "slack-model",
     "alerts",
     "slack",
     "agent-catalog",

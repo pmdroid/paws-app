@@ -392,6 +392,18 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("GET PUT", "/api/settings/slack-model", "canonical", "src/settings", {
+    sample: "/api/settings/slack-model",
+  }),
+  api("PUT DELETE", "/api/settings/slack-model/key", "canonical", "src/settings", {
+    sample: "/api/settings/slack-model/key",
+  }),
+  api("POST", "/api/settings/slack-model/check", "canonical", "src/settings", {
+    sample: "/api/settings/slack-model/check",
+  }),
+  api("PUT", "/api/settings/slack-model/activation", "canonical", "src/settings", {
+    sample: "/api/settings/slack-model/activation",
+  }),
   api("GET", "/api/metrics", "preserved", "src/settings", {
     sample: "/api/metrics?names=http.request&step=hour",
   }),
