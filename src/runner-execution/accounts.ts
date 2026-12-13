@@ -6,6 +6,7 @@ import {
   chownSync,
   closeSync,
   constants,
+  cpSync,
   existsSync,
   fchmodSync,
   fchownSync,
@@ -16,10 +17,12 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   rmdirSync,
   statfsSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
   writeSync,
@@ -48,10 +51,18 @@ const ADMISSION_MS = 60_000;
 const SHARE_LIMIT = 100_000;
 export const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 const CACHES = ".paws-account-caches";
+const STATE = ".paws-account-state";
+const DISK_FOLDERS = [
+  ".claude/projects",
+  ".claude/todos",
+  ".claude/shell-snapshots",
+  ".codex/sessions",
+  ".codex/log",
+] as const;
 const RETURNED = ".paws-returned";
 const RETURN_LIMIT = 2_097_152;
 const TMPFS_MAGIC = 0x01021994;
-const SHARED = new Set(["work", RUNNER_ACCOUNT_HOMES, CACHES, MANIFEST, ACTIVE, PUBLISHING]);
+const SHARED = new Set(["work", RUNNER_ACCOUNT_HOMES, CACHES, STATE, MANIFEST, ACTIVE, PUBLISHING]);
 
 const HOME_FOLDERS = [
   ".claude",
@@ -136,7 +147,8 @@ export function openRunnerAccountHome(
   )
     throw new RunnerAccountHomeError("Agent account binding belongs to another account");
   if (options.folders !== false)
-    for (const folder of HOME_FOLDERS) privateDirectory(join(home, folder), true, owners, true);
+    for (const folder of HOME_FOLDERS)
+      if (!movedToDisk(home, folder)) privateDirectory(join(home, folder), true, owners, true);
   return home;
 }
 
@@ -170,11 +182,32 @@ export function runnerAccountCache(
   agentHome: string,
   home: string,
   issueVm = existsSync(ISSUE_VM_MARKER),
-): string | null {
+): { cache: string; state: string } | null {
   if (!issueVm) return null;
   const cache = join(agentHome, CACHES, basename(home));
   mkdirSync(cache, { recursive: true, mode: 0o700 });
-  return cache;
+  const disk = join(agentHome, STATE, basename(home));
+  const state = join(disk, ".local", "state");
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  for (const folder of DISK_FOLDERS) {
+    const link = join(home, folder);
+    const target = join(disk, folder);
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    const info = lstatSync(link, { throwIfNoEntry: false });
+    if (info?.isSymbolicLink() && readlinkSync(link) === target) continue;
+    if (info?.isDirectory()) cpSync(link, target, { recursive: true });
+    rmSync(link, { recursive: true, force: true });
+    mkdirSync(dirname(link), { recursive: true, mode: 0o770 });
+    symlinkSync(target, link);
+  }
+  return { cache, state };
+}
+
+function movedToDisk(home: string, folder: string): boolean {
+  return (
+    (DISK_FOLDERS as readonly string[]).includes(folder) &&
+    lstatSync(join(home, folder), { throwIfNoEntry: false })?.isSymbolicLink() === true
+  );
 }
 
 export function writeReturnedCredentials(home: string, executionId: string, sealed: string) {

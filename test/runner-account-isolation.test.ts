@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +23,7 @@ import {
   runnerAccountCache,
   type RunnerJob,
 } from "../src/runner-execution";
+import { accountHomeEnv } from "../src/acp";
 import type { RunnerAccount } from "../src/runner-protocol";
 import { executeRunnerCommand } from "../src/runner-worker";
 
@@ -131,8 +136,9 @@ test("checks run with their binding's home and never see another account's secre
   expect(env.CLAUDE_CONFIG_DIR).toBe(join(home, ".claude"));
   expect(env.XDG_DATA_HOME).toBe(join(home, ".local", "share"));
   expect(env.XDG_CONFIG_HOME).toBe(join(home, ".config"));
-  expect(env.XDG_STATE_HOME).toBe(join(home, ".local", "state"));
-  expect(env.XDG_CACHE_HOME).toBe(runnerAccountCache(root, home) ?? join(home, ".cache"));
+  const disk = runnerAccountCache(root, home);
+  expect(env.XDG_STATE_HOME).toBe(disk?.state ?? join(home, ".local", "state"));
+  expect(env.XDG_CACHE_HOME).toBe(disk?.cache ?? join(home, ".cache"));
   expect(env.MISE_DATA_DIR).toBe(join(root, ".local", "share", "mise"));
   expect(env.XAI_API_KEY).toBeUndefined();
   const persisted = JSON.stringify([named.result, ...named.files]);
@@ -165,9 +171,66 @@ test.skipIf(!shmTmpfs)("an issue VM moves caches out of the tmpfs account home t
   roots.push(accounts);
   const home = join(accounts, a.bindingId);
   mkdirSync(home);
-  const cache = runnerAccountCache(root, home, true);
-  expect(cache).toBe(join(root, ".paws-account-caches", a.bindingId));
-  expect(onTmpfs(cache!)).toBe(false);
+  const disk = runnerAccountCache(root, home, true);
+  expect(disk?.cache).toBe(join(root, ".paws-account-caches", a.bindingId));
+  expect(onTmpfs(disk!.cache)).toBe(false);
+  expect(onTmpfs(disk!.state)).toBe(false);
+  expect(onTmpfs(realpathSync(join(home, ".codex", "sessions")))).toBe(false);
+});
+
+const linkable = (() => {
+  const root = temporary("paws-account-link-");
+  try {
+    symlinkSync(root, join(root, "link"));
+    return true;
+  } catch (error) {
+    if (!["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    return false;
+  }
+})();
+
+const DISK_FOLDERS = [
+  ".claude/projects",
+  ".claude/todos",
+  ".claude/shell-snapshots",
+  ".codex/sessions",
+  ".codex/log",
+];
+
+test.skipIf(!linkable)(
+  "an issue VM keeps session and state data on disk and credentials in the account home",
+  () => {
+    const root = temporary("paws-account-state-");
+    const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
+    writeFileSync(join(home, ".claude", ".credentials.json"), "{}", { mode: 0o600 });
+    writeFileSync(join(home, ".codex", "auth.json"), "{}", { mode: 0o600 });
+    writeFileSync(join(home, ".codex", "sessions", "earlier.jsonl"), "{}\n");
+    const disk = runnerAccountCache(root, home, true)!;
+    const state = join(root, ".paws-account-state", a.bindingId);
+    const env = accountHomeEnv(home, disk);
+    expect(env.XDG_STATE_HOME).toBe(join(state, ".local", "state"));
+    expect(env.XDG_DATA_HOME).toBe(join(home, ".local", "share"));
+    expect(statSync(env.XDG_STATE_HOME!).mode & 0o777).toBe(0o700);
+    for (const folder of DISK_FOLDERS) {
+      expect(lstatSync(join(home, folder)).isSymbolicLink()).toBe(true);
+      expect(realpathSync(join(home, folder))).toBe(realpathSync(join(state, folder)));
+      expect(statSync(join(state, folder)).mode & 0o777).toBe(0o700);
+    }
+    expect(readFileSync(join(state, ".codex", "sessions", "earlier.jsonl"), "utf8")).toBe("{}\n");
+    for (const credential of [".claude/.credentials.json", ".codex/auth.json"])
+      expect(lstatSync(join(home, credential)).isFile()).toBe(true);
+    expect(openRunnerAccountHome(root, a, "claude", { signIn: true })).toBe(home);
+    expect(runnerAccountCache(root, home, true)).toEqual(disk);
+  },
+);
+
+test("without the issue VM marker, session and state data stay in the account home", () => {
+  const root = temporary("paws-account-state-");
+  const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
+  expect(runnerAccountCache(root, home, false)).toBeNull();
+  expect(accountHomeEnv(home, null).XDG_STATE_HOME).toBe(join(home, ".local", "state"));
+  expect(lstatSync(join(home, ".codex", "sessions")).isDirectory()).toBe(true);
+  expect(readdirSync(root)).not.toContain(".paws-account-state");
 });
 
 test("a named check reports a missing sign-in without opening the default home", async () => {

@@ -65,6 +65,7 @@ type Entry = {
   };
 };
 const HELPER_REPOSITORY_MS = 120_000;
+const WRITE_ERRORS = new Set(["ENOSPC", "EDQUOT", "EROFS", "EIO", "EFBIG"]);
 const unanswered = { text: "Paws could not answer that tool.", isError: true };
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" &&
@@ -221,6 +222,25 @@ export async function openRunnerHealthRuntime(options: {
       entry.id,
       readRunnerCredentials(options.results, entry.id),
     );
+  }
+  async function reportWriteFailure(entry: Entry, error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "";
+    if (entry.command.type === "helper" || entry.result || !WRITE_ERRORS.has(code)) return;
+    entry.result = RunnerHealthResultSchema.parse({
+      executionId: entry.id,
+      commandId: entry.command.id,
+      role: "implementer",
+      stopReason: "error",
+      errorMessage: (error instanceof Error ? error.message : code).slice(0, 16_384),
+      cancelled: false,
+      timedOut: false,
+      authRequired: false,
+      agentExited: false,
+      ...(entry.command.account ? { account: entry.command.account } : {}),
+    });
+    await options.daemon
+      .postHealth(entry.result)
+      .catch(journalRejection("runner-health-runtime.reportWriteFailure", report, null));
   }
   async function forward(entry: Entry) {
     const tools = entry.tools;
@@ -589,6 +609,7 @@ export async function openRunnerHealthRuntime(options: {
       return "finished";
     } catch (caughtError4) {
       journalCaught(caughtError4, "runner-health-runtime.step.check", null);
+      await reportWriteFailure(entry, caughtError4);
       await interrupt(entry);
       report();
     }
@@ -718,6 +739,7 @@ export async function openRunnerHealthRuntime(options: {
             "Runner health operation failed",
         );
         await rm(join(options.root, "repositories", id), { recursive: true, force: true });
+        await reportWriteFailure(entry, caughtError5);
         await interrupt(entry);
         report();
       }

@@ -574,7 +574,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(command).toContain("/paws-runner.service.d/credentials.conf");
       return {};
     });
-    const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
+    const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
