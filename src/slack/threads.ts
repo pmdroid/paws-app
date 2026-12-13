@@ -362,7 +362,7 @@ function* stoppedSteps(q: Q, place: Place, ts: string): Steps<boolean> {
   return !!stoppedTs && tsValue(ts) <= tsValue(stoppedTs);
 }
 
-function* installationSteps(q: Q, home: string, teamId: string) {
+export function* installationSteps(q: Q, home: string, teamId: string) {
   const team = yield* slackTeamOwnerSteps(q, home, teamId);
   const install = team.owner && (yield* installedSlackTokenSteps(q, home, team.owner.value));
   if (!install || install.teamId !== teamId) return null;

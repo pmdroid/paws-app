@@ -1,12 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
-import { consumeWorkspaceBootstrap, JobLoop, OutboxDispatcher, putWorkspaceUser } from "../src/db";
-import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
+import {
+  consumeWorkspaceBootstrap,
+  JobLoop,
+  OutboxDispatcher,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+} from "../src/db";
+import {
+  issueWorkspaceBootstrap,
+  issueWorkspaceSession,
+  WORKSPACE_COOKIE,
+  workspaceTokenHash,
+} from "../src/workspace";
 import {
   acceptSlackInteraction,
   acceptSlackMention,
   acceptSlackSessionStop,
+  createSlackChannelApproval,
   createSlackThreads,
   handleSlackWebhook,
   markSlackInstallationSteps,
@@ -29,7 +41,9 @@ afterEach(async () => {
 type LaneRequest = Parameters<SlackChannelChatLane["reply"]>[0];
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = {}) {
+async function fixture(
+  setup: { slackAgent?: boolean; channelChat?: boolean; approved?: boolean } = {},
+) {
   const home = tempHome();
   const { db, close } = await tempStore();
   cleanup.push(close, () => rmSync(home, { recursive: true, force: true }));
@@ -41,6 +55,7 @@ async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = 
   const unshared = { is_shared: false, is_ext_shared: false, is_org_shared: false };
   const channels: Record<string, Record<string, unknown>> = { C0ONE: { is_member: true } };
   const posted: { method: string; body: Record<string, unknown> }[] = [];
+  const hooks: { info?: () => Promise<unknown> } = {};
   const slackFetch = async (url: string, init?: RequestInit) => {
     const method = url.replace("https://slack.com/api/", "");
     const body = Object.fromEntries(new URLSearchParams(String(init?.body)).entries());
@@ -51,6 +66,7 @@ async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = 
         user: { id, team_id: "T0ONE", is_bot: id.startsWith("UBOT") },
       });
     if (method === "conversations.info") {
+      await hooks.info?.();
       const extra = channels[id];
       const info = { id, is_channel: true, is_private: false, is_pending_ext_shared: false };
       if (extra) return Response.json({ ok: true, channel: { ...info, ...unshared, ...extra } });
@@ -108,8 +124,40 @@ async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = 
     yield* replaceScopedCredentialSteps(q, dir, slack("W1"), installed, 0);
     yield* markSlackInstallationSteps(q, "W1", 1);
   });
-  const approval = JSON.stringify({ teamId: "T0ONE", channelId: "C0ONE", generation: 1 });
-  await sqlRun(db, "INSERT INTO setting VALUES ('slack.channel:W1', ?, 0)", [approval]);
+  const legacy = JSON.stringify({ teamId: "T0ONE", channelId: "C0ONE", generation: 1 });
+  if (setup.approved !== false)
+    await sqlRun(db, "INSERT INTO setting VALUES ('slack.channel:W1', ?, 0)", [legacy]);
+  await putWorkspaceUser(db, { id: "um", linearUserId: "um", name: "um", email: "m@x.invalid" });
+  const sessions: Record<string, { cookie: string; csrf: string }> = {};
+  for (const [user, role] of [
+    ["ua", "admin"],
+    ["um", "member"],
+  ] as const) {
+    const at = { workspaceId: "W1", userId: user, now };
+    await syncWorkspaceMember(db, { ...at, role, active: true, teamIds: [] });
+    const issued = await issueWorkspaceSession(db, at);
+    sessions[user] = {
+      cookie: `${WORKSPACE_COOKIE}=${issued.token}`,
+      csrf: issued.session.csrfToken,
+    };
+  }
+  const route = createSlackChannelApproval({
+    store: db,
+    home,
+    origin: "https://paws.example",
+    fetch: slackFetch,
+    now: () => now,
+  });
+  async function approval(user: string | null, method: string, channelId?: string) {
+    const session = user ? sessions[user]! : null;
+    const headers = session
+      ? { origin: "https://paws.example", cookie: session.cookie, "x-paws-csrf": session.csrf }
+      : {};
+    const body = channelId === undefined ? null : JSON.stringify({ channelId });
+    const url = "https://paws.example/api/workspaces/slack/channel";
+    const response = (await route(new Request(url, { method, headers, body })))!;
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  }
 
   let events = 0;
   let ts = 1_700_000_000;
@@ -171,7 +219,7 @@ async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = 
     settings: (
       await sqlRows(db, "SELECT key FROM setting WHERE key ~ '^slack\\.(member|held|link):'")
     ).length,
-    members: (await sqlRows(db, "SELECT user_id FROM workspace_member")).length,
+    members: (await sqlRows(db, "SELECT user_id FROM workspace_member")).length - 2,
     runnerWaits,
   });
   const reinstall = () => db.transaction((q) => markSlackInstallationSteps(q, "W1", Date.now()));
@@ -190,6 +238,8 @@ async function fixture(setup: { slackAgent?: boolean; channelChat?: boolean } = 
     answers,
     signInTraces,
     reinstall,
+    hooks,
+    approval,
   };
 }
 
@@ -225,7 +275,7 @@ test("two Slack users who never signed in to Paws each get their own answer in t
     expect.objectContaining({ kind: "answer", speaker: "Paws", replyTo: asked.ts }),
     expect.objectContaining({ kind: "current", speaker: "<@SLEO>" }),
   ]);
-  expect(await f.signInTraces()).toEqual({ notices: 0, settings: 0, members: 1, runnerWaits: 0 });
+  expect(await f.signInTraces()).toEqual({ notices: 0, settings: 0, members: 0, runnerWaits: 0 });
 });
 
 test("one Slack message is one question, even when both event types arrive or Slack retries", async () => {
@@ -388,4 +438,73 @@ test("a linked member's unmentioned reply in a Paws thread that channel chat nev
   await f.settle();
   expect(f.lane.requests).toEqual([]);
   expect((await f.signInTraces()).runnerWaits).toBe(before + 1);
+});
+
+const audited = (f: Fixture, action: string) =>
+  sqlRows<{ user_id: string; subject: string }>(
+    f.db,
+    "SELECT user_id, subject FROM workspace_access_audit WHERE action = ? ORDER BY id",
+    [action],
+  );
+
+test("an admin approves a public channel with the bot in Settings, and channel chat answers under policy revision 1", async () => {
+  const f = await fixture({ approved: false });
+  expect((await f.approval("ua", "GET")).body).toEqual({
+    installed: { teamId: "T0ONE" },
+    channel: null,
+  });
+  const approved = await f.approval("ua", "PUT", "C0ONE");
+  const channel = { teamId: "T0ONE", channelId: "C0ONE", revision: 1, current: true };
+  expect(approved).toEqual({ status: 200, body: { installed: { teamId: "T0ONE" }, channel } });
+  expect((await f.approval("ua", "GET")).body.channel).toEqual(channel);
+  expect(await audited(f, "slack.channel_admitted")).toEqual([
+    { user_id: "ua", subject: "slack:T0ONE:C0ONE" },
+  ]);
+  await f.deliver(f.mention("SMAYA", "hello"));
+  await f.settle();
+  expect(f.lane.requests.map((request) => request.actor.policyRevision)).toEqual([1]);
+  expect(f.answers()).toEqual([{ to: "SMAYA", text: "<@SMAYA> answer to hello @channel" }]);
+  expect((await f.signInTraces()).settings).toBe(0);
+});
+
+test("members, signed-out requests, a channel without the bot, a second channel and a reinstall mid-check are refused", async () => {
+  const f = await fixture({ approved: false });
+  f.channels.C0TWO = { is_member: false };
+  f.channels.C0PRIV = { is_member: true, is_private: true };
+  f.channels.C0THREE = { is_member: true };
+  expect((await f.approval(null, "GET")).status).toBe(401);
+  expect((await f.approval("um", "GET")).status).toBe(403);
+  expect((await f.approval("um", "PUT", "C0ONE")).status).toBe(403);
+  expect((await f.approval("ua", "PUT", "C0TWO")).status).toBe(422);
+  expect((await f.approval("ua", "PUT", "C0PRIV")).status).toBe(422);
+  f.hooks.info = () => f.reinstall();
+  expect((await f.approval("ua", "PUT", "C0ONE")).status).toBe(409);
+  expect((await f.approval("ua", "GET")).body.channel).toBeNull();
+  delete f.hooks.info;
+  expect((await f.approval("ua", "PUT", "C0ONE")).status).toBe(200);
+  expect((await f.approval("ua", "PUT", "C0THREE")).status).toBe(409);
+  expect((await f.approval("ua", "GET")).body.channel).toMatchObject({ channelId: "C0ONE" });
+  expect(await audited(f, "slack.channel_admitted")).toHaveLength(1);
+  await writeExperimentalSettings(f.home, { slackAgent: false });
+  expect((await f.approval(null, "GET")).status).toBe(401);
+  expect((await f.approval("ua", "GET")).status).toBe(404);
+  expect((await f.approval("ua", "DELETE")).status).toBe(404);
+});
+
+test("revoking the approved channel withholds a pending answer, and a later approval takes a new revision", async () => {
+  const f = await fixture({ approved: false });
+  expect((await f.approval("ua", "PUT", "C0ONE")).status).toBe(200);
+  await f.deliver(f.mention("SMAYA", "answered after revoke?"));
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect(f.lane.requests).toHaveLength(1);
+  expect(await f.approval("ua", "DELETE")).toEqual({ status: 200, body: { removed: true } });
+  await f.flush();
+  expect(f.answers()).toEqual([]);
+  expect(await audited(f, "slack.channel_revoked")).toEqual([
+    { user_id: "ua", subject: "slack:T0ONE:C0ONE" },
+  ]);
+  expect((await f.approval("ua", "GET")).body.channel).toBeNull();
+  expect((await f.approval("ua", "PUT", "C0ONE")).body.channel).toMatchObject({ revision: 3 });
+  await f.flush();
+  expect(f.answers()).toEqual([]);
 });

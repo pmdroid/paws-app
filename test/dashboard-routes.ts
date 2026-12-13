@@ -607,6 +607,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/workspaces/slack/link", "delegated", "src/slack"),
   api("GET DELETE", "/api/workspaces/slack/links", "delegated", "src/slack"),
   api("GET PUT", "/api/workspaces/slack/disclosure", "delegated", "src/slack"),
+  api("GET PUT DELETE", "/api/workspaces/slack/channel", "delegated", "src/slack"),
   api("GET PUT", "/api/settings/slack-app", "delegated", "src/slack"),
   api("GET POST", "/onboard/:id", "delegated", "src/onboarding", {
     anonymous: 404,
