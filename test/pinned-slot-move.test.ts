@@ -168,37 +168,37 @@ const thoughts = (db: Db) =>
     ),
   );
 
-test("a pinned item that waited 31 minutes moves to a free runner; at 29 minutes it stays", async () => {
+test("a pinned item that waited 3 minutes moves to a free runner; at 1 minute it stays", async () => {
   const { db, pass, hetzner1, hetzner2, runId } = await pinnedToFullRunner(true);
   const journaled: string[] = [];
   const restore = setJournalSink((line) => journaled.push(line));
   try {
     expect(await pass(NOW)).toEqual([]);
-    expect(await pass(NOW + 29 * MINUTE)).toEqual([]);
+    expect(await pass(NOW + MINUTE)).toEqual([]);
     expect(await slotMove(db)).toBeNull();
     expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")?.blockers).toEqual([
       "waiting for a free slot on hetzner-01, where its session runs (1 of 1 busy)",
     ]);
 
-    expect(await pass(NOW + 31 * MINUTE)).toEqual(["pinned"]);
+    expect(await pass(NOW + 3 * MINUTE)).toEqual(["pinned"]);
   } finally {
     restore();
   }
-  expect(await slotMove(db)).toEqual({ runId, fromRunnerId: hetzner1, movedAt: NOW + 31 * MINUTE });
+  expect(await slotMove(db)).toEqual({ runId, fromRunnerId: hetzner1, movedAt: NOW + 3 * MINUTE });
   expect(
-    (await schedulerRunnerSlots(db, NOW + 31 * MINUTE)).find((row) => row.itemId === "pinned")
+    (await schedulerRunnerSlots(db, NOW + 3 * MINUTE)).find((row) => row.itemId === "pinned")
       ?.runnerId,
   ).toBe(hetzner2);
   expect(journaled.filter((line) => line.includes("waiting for a slot"))).toEqual([
-    "moved pinned from hetzner-01 to hetzner-02 after 31 minutes waiting for a slot",
+    "moved pinned from hetzner-01 to hetzner-02 after 3 minutes waiting for a slot",
   ]);
   expect((await thoughts(db)).filter(({ key }) => key.startsWith("slot-move:"))).toHaveLength(1);
 });
 
-test("a pinned item with no free runner stays pinned past 30 minutes", async () => {
+test("a pinned item with no free runner stays pinned past 2 minutes", async () => {
   const { db, pass } = await pinnedToFullRunner(false);
   expect(await pass(NOW)).toEqual([]);
-  expect(await pass(NOW + 31 * MINUTE)).toEqual([]);
+  expect(await pass(NOW + 3 * MINUTE)).toEqual([]);
   expect(await slotMove(db)).toBeNull();
   expect((await listItemHolds(db)).find((hold) => hold.itemId === "pinned")?.blockers).toEqual([
     "waiting for a free slot on hetzner-01, where its session runs (1 of 1 busy)",
@@ -220,14 +220,14 @@ test("an item moves at most once an hour", async () => {
 test("two pinned items and one free slot: only the item admitted there moves", async () => {
   const { db, pass, hetzner2 } = await pinnedToFullRunner(true, ["pinned", "second"]);
   expect(await pass(NOW)).toEqual([]);
-  const admitted = await pass(NOW + 31 * MINUTE);
+  const admitted = await pass(NOW + 3 * MINUTE);
   expect(admitted).toHaveLength(1);
   const [moved] = admitted as [string];
   const stayed = moved === "pinned" ? "second" : "pinned";
-  expect((await slotMove(db, moved))?.movedAt).toBe(NOW + 31 * MINUTE);
+  expect((await slotMove(db, moved))?.movedAt).toBe(NOW + 3 * MINUTE);
   expect(await slotMove(db, stayed)).toBeNull();
   expect(
-    (await schedulerRunnerSlots(db, NOW + 31 * MINUTE)).find((row) => row.itemId === moved)
+    (await schedulerRunnerSlots(db, NOW + 3 * MINUTE)).find((row) => row.itemId === moved)
       ?.runnerId,
   ).toBe(hetzner2);
   expect((await listItemHolds(db)).find((hold) => hold.itemId === stayed)?.blockers).toEqual([
@@ -239,7 +239,7 @@ test("two pinned items and one free slot: only the item admitted there moves", a
 test("an item a later admission check holds back records and announces no move", async () => {
   const { db, pass } = await pinnedToFullRunner(true);
   expect(await pass(NOW)).toEqual([]);
-  expect(await pass(NOW + 31 * MINUTE, 1)).toEqual([]);
+  expect(await pass(NOW + 3 * MINUTE, 1)).toEqual([]);
   expect(await slotMove(db)).toBeNull();
   expect((await thoughts(db)).filter(({ key }) => key.startsWith("slot-move:"))).toHaveLength(0);
 });
@@ -279,17 +279,17 @@ const WAITS = [
   ["there is no snapshot", {}, null, true],
 ] as const;
 
-test.each(WAITS)("a pinned item waits 30 minutes when %s", async (_name, fixture, session, on) => {
+test.each(WAITS)("a pinned item waits 2 minutes when %s", async (_name, fixture, session, on) => {
   const { db, pass, storeSession } = await pinnedToFullRunner(true, ["pinned"], fixture);
   if (session) await storeSession(session);
   expect(await pass(NOW, undefined, on)).toEqual([]);
-  expect(await pass(NOW + 29 * MINUTE, undefined, on)).toEqual([]);
+  expect(await pass(NOW + MINUTE, undefined, on)).toEqual([]);
   expect(await slotMove(db)).toBeNull();
   const lines = await journaledMoves(async () =>
-    expect(await pass(NOW + 31 * MINUTE, undefined, on)).toEqual(["pinned"]),
+    expect(await pass(NOW + 3 * MINUTE, undefined, on)).toEqual(["pinned"]),
   );
   expect(lines).toEqual([
-    "moved pinned from hetzner-01 to hetzner-02 after 31 minutes waiting for a slot",
+    "moved pinned from hetzner-01 to hetzner-02 after 3 minutes waiting for a slot",
   ]);
 });
 
@@ -308,4 +308,27 @@ test("a stored session moved within the last hour does not move again at once", 
   expect(await pass(NOW, undefined, true)).toEqual([]);
   expect(await pass(NOW + MINUTE, undefined, true)).toEqual([]);
   expect(await slotMove(db)).toEqual(earlier);
+});
+
+test("an item restarted from the merge queue also moves after 2 minutes", async () => {
+  const { db, pass, hetzner2 } = await pinnedToFullRunner(true);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      itemId: "pinned",
+      version: 99,
+      at: NOW,
+      fromState: "merge_queue",
+      toState: "queued",
+      event: "restart",
+      kind: "restart",
+      reason: "conflict",
+    }),
+  );
+  expect(await pass(NOW)).toEqual([]);
+  expect(await pass(NOW + MINUTE)).toEqual([]);
+  expect(await pass(NOW + 3 * MINUTE)).toEqual(["pinned"]);
+  expect(
+    (await schedulerRunnerSlots(db, NOW + 3 * MINUTE)).find((row) => row.itemId === "pinned")
+      ?.runnerId,
+  ).toBe(hetzner2);
 });
