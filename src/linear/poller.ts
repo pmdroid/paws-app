@@ -50,7 +50,6 @@ const INITIAL_LOOKBACK_MS = 60 * 60 * 1000;
 const OVERLAP_MS = 5_000;
 const MISSED_DELIVERY_GRACE_MS = 60_000;
 const WEBHOOK_SKIP_MS = 15 * 60_000;
-/** How long one instance holds an unhandled event it is delivering. */
 const DELIVERY_LEASE_MS = 2 * 60_000;
 const EMPTY_SIGHTING: IntakeSighting = {
   sessions: [],
@@ -111,10 +110,6 @@ export type CatchUpPoller = {
   noteWake(): void;
   pollNow(): Promise<void>;
   pollDue(): Promise<void>;
-  /**
-   * Deliver unhandled events the intake queue does not take (stops, comments, issue changes),
-   * such as those a web process only recorded. Each one is leased, so one instance delivers it.
-   */
   replayUnhandled(): Promise<void>;
   budget(): LinearRateBudget | null;
   settled: Promise<void>;
@@ -371,7 +366,6 @@ export function startCatchUpPoller(options: {
     const inFlight = flightsFor(options.store);
     if (inFlight.has(event.dedupeKey)) return;
     inFlight.add(event.dedupeKey);
-    // Another instance may be delivering the same row: the lease lets only one of them.
     const claimed =
       (await options.store.claim(event.dedupeKey, {
         owner: leaseOwner,

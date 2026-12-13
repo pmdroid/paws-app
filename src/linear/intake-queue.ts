@@ -24,7 +24,6 @@ export function intakePollMs(store: Db): number {
   return idleBackstopMs(store, INTAKE_POLL_MS);
 }
 
-/** `also` runs on every insert too, such as the replay of events the queue does not take. */
 export function wakeIntakeOnInsert(
   store: Db,
   queue: IntakeQueue,

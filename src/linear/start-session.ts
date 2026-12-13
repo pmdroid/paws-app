@@ -16,7 +16,6 @@ export function createSessionStarter(options: {
   client: LinearClient;
   store: InboxStore;
   appUserId: string | null;
-  /** Absent on a web process: the created event is only committed, and a worker's intake takes it. */
   onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
 }) {
   return async (

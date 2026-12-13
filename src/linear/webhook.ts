@@ -19,7 +19,6 @@ const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
 
-/** How long one instance holds an unhandled event it is delivering. */
 const DELIVERY_LEASE_MS = 2 * 60_000;
 
 export type SignatureCheck =
@@ -137,11 +136,6 @@ export async function handleLinearWebhook(
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-/**
- * Without `onEvent` (a web process) the committed row waits for a worker to deliver it.
- * Otherwise this lease the row before the response, so a worker replaying unhandled rows
- * cannot deliver it too, and delivery starts once the response is on its way.
- */
 async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
   if (deps.onEvent === undefined) return;
   const pending = flightsFor(deps.store);

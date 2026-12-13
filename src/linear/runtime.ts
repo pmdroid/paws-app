@@ -97,10 +97,6 @@ export async function openLinear(options: {
     enrich?: true,
   ) => Promise<boolean>;
   progressReporter?: (event: AcceptedLinearEvent) => TrackerAdapter["postProgress"];
-  /**
-   * False on a web process. Webhooks and dashboard session starts only commit to the inbox, and
-   * `start` polls nothing: a worker's intake queue and replay deliver every event. Default true.
-   */
   consume?: boolean;
   /** Applies `{ type: 'stop' }`. Default enqueues the command job for the loop to drain. */
   submitCommand?: (command: LinearCommand) => Promise<void>;
@@ -244,11 +240,16 @@ export async function openLinear(options: {
             void found.replayUnhandled().catch((error: unknown) => {
               journalCaught(error, "runtime.startRunning.replayUnhandled", null);
             });
-          // A web process only records events; the insert wakes this worker to deliver them.
-          unlisten =
+          const listening =
             intake === undefined
               ? listenForNotify(options.store, "paws_inbox_ready", replay, "linear.replay", replay)
               : wakeIntakeOnInsert(options.store, intake.queue, replay);
+          const backstop = setInterval(replay, intakePollMs(options.store));
+          backstop.unref?.();
+          unlisten = async () => {
+            clearInterval(backstop);
+            await listening();
+          };
           intake?.queue.wake();
           replay();
         }
