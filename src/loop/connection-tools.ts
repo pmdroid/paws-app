@@ -6,7 +6,11 @@ import type { HostTools } from "./linear-tools";
 
 export type ConnectionTools = { registry: ToolRegistry; grants: ToolGrants };
 
-type TaskConnectionTools = HostTools & { dependencies(): ToolDependency[] };
+export type TaskConnectionTools = HostTools & {
+  dependencies(): ToolDependency[];
+  /** Whether everything this turn read may still be published; true without a call when it read nothing. */
+  recheck(): Promise<boolean>;
+};
 
 const TASK_TOOL_LIFETIME_MS = 6 * 60 * 60 * 1000;
 
@@ -81,6 +85,9 @@ export async function connectionToolsFor(input: {
   return {
     definitions: bound.definitions.map((definition) => ({ ...definition })),
     dependencies: () => released.map((entry) => ({ ...entry })),
+    recheck: async () =>
+      released.length === 0 ||
+      grants.recheck(context, [...released], "publication").catch(() => false),
     // One call at a time: each call's dependencies are the entries it added to the shared list.
     call(name, args) {
       const next = queue.then(() => one(name, args));

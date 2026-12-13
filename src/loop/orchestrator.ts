@@ -207,7 +207,11 @@ import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
-import { connectionToolsFor, type ConnectionTools } from "./connection-tools";
+import {
+  connectionToolsFor,
+  type ConnectionTools,
+  type TaskConnectionTools,
+} from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -1313,6 +1317,8 @@ export class Orchestrator {
   /** Temporary errors thrown while the agent was being prepared, before it started. */
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
+  /** Connections tools each run of an item was given, by item id then run id, for the publication recheck. */
+  private readonly connectionReads = new Map<string, Map<string, TaskConnectionTools[]>>();
   private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
@@ -5658,6 +5664,10 @@ export class Orchestrator {
       }
       activity.flush();
       if (mode === "plan") {
+        if (!(await this.connectionReadsAllowed(item.id))) {
+          await this.fail(item, "answer_error", CONNECTION_ACCESS_CHANGED);
+          return;
+        }
         await this.proposePlan(item, run.id, activity.resultBody(), handoff, projectPlan);
         return;
       }
@@ -9682,6 +9692,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     run: MergeRun,
   ): Promise<MergePublication | MergeStep> {
+    // Pull request text, the ready response and the merge all carry what the turns read.
+    if (!(await this.connectionReadsAllowed(item.id)))
+      return { kind: "failed", reason: "connection_access", message: CONNECTION_ACCESS_CHANGED };
     await this.reconcileForMerge(item, run);
     const repository = await this.mergeRepository(item, run);
     const configuredGitHub = repository === null ? null : this.githubForRepository(repository);
@@ -11779,6 +11792,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...this.authRetries.keys(),
       ...this.activitySeqs.keys(),
       ...this.replies.keys(),
+      ...this.connectionReads.keys(),
     ]);
     if (remembered.size === 0) return;
     const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
@@ -11786,6 +11800,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
+      // A failed item can be restarted on the same branch, so its reads stay until it ends.
+      if (state !== "failed") this.connectionReads.delete(itemId);
       this.linearFiled.delete(itemId);
       this.pullRequestReads.delete(itemId);
       this.notedRunnerTests.delete(itemId);
@@ -13307,6 +13323,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const count = sent?.turn === turn ? sent.count : 0;
         if (count >= REPLIES_PER_TURN)
           return { posted: false, reason: `at most ${REPLIES_PER_TURN} replies per turn` };
+        if (!(await this.connectionReadsAllowed(item.id)))
+          return { posted: false, reason: "access to a Connections tool you read changed" };
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
@@ -16429,7 +16447,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       taken: [...(own?.definitions ?? []), ...legacy.definitions].map((tool) => tool.name),
       now: () => this.now(),
     });
+    if (connections) {
+      const runs = this.connectionReads.get(item.id) ?? new Map<string, TaskConnectionTools[]>();
+      runs.set(runId, [...(runs.get(runId) ?? []), connections]);
+      this.connectionReads.set(item.id, runs);
+    }
     return joinHostTools(legacy, connections) ?? legacy;
+  }
+
+  /**
+   * Whether every Connections read behind this item's work, across all its runs, is still
+   * granted. Items whose turns read nothing pass without a recheck.
+   */
+  private async connectionReadsAllowed(itemId: string): Promise<boolean> {
+    for (const turns of this.connectionReads.get(itemId)?.values() ?? [])
+      for (const turn of turns) if (!(await turn.recheck())) return false;
+    return true;
   }
 
   private async labelTools(
@@ -17368,6 +17401,8 @@ const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const TEST_CHECK = "test";
+const CONNECTION_ACCESS_CHANGED =
+  "Paws withheld this work because access to a Connections tool the agent read has changed or the Slack agent and connections switch is off. Restore the grant, then restart the task.";
 const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;

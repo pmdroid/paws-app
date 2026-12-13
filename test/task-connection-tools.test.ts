@@ -277,3 +277,100 @@ test("a code turn adds granted tools after Paws' own, and nothing changes with t
   w.flag.on = false;
   expect(await implementerTools(w, true)).toEqual(before);
 });
+
+type Publishing = {
+  shutdown(): Promise<void>;
+  trustedRunInputs(
+    item: unknown,
+    input: Pick<RunAgentOptions, "role" | "runId" | "worktreePath" | "readOnly">,
+  ): Promise<{ hostTools?: RunAgentOptions["hostTools"] }>;
+  publishForMerge(item: unknown, run: { payload: unknown; jobId: number }): Promise<unknown>;
+};
+
+/** A code turn that may read the tool, then the publication step on the same orchestrator. */
+async function publishAfterTurn(
+  w: Awaited<ReturnType<typeof world>>,
+  turn: (tools: RunAgentOptions["hostTools"]) => Promise<void>,
+  withTools = true,
+) {
+  await bindWorkItemRepository(w.db as Db, "item", repository);
+  const clock = new FakeClock(1_000);
+  const rechecks: string[] = [];
+  const grants = {
+    ...w.grants,
+    recheck: (...args: Parameters<typeof w.grants.recheck>) => {
+      rechecks.push(args[2]);
+      return w.grants.recheck(...args);
+    },
+  };
+  const orchestrator = new Orchestrator({
+    store: w.db,
+    jobs: new JobLoop(w.db, clock),
+    outbox: new OutboxDispatcher(w.db, clock),
+    clock,
+    pawsRoot: w.home,
+    tracker: createFakeTracker(),
+    repositories: [repository],
+    ...(withTools ? { connectionTools: { registry: w.registry, grants } } : {}),
+  }) as unknown as Publishing;
+  const inputs = await orchestrator.trustedRunInputs((await getWorkItem(w.db, "item"))!, {
+    role: "implementer",
+    runId: "run-1",
+    worktreePath: tmpdir(),
+    readOnly: false,
+  });
+  await turn(inputs.hostTools);
+  await w.setItem({ state: "merge_queue" } as never);
+  const published = await orchestrator
+    .publishForMerge((await getWorkItem(w.db, "item"))!, {
+      payload: {},
+      jobId: 1,
+    })
+    .catch((error: Error) => ({ thrown: error.message }));
+  await orchestrator.shutdown();
+  return { published, rechecks };
+}
+
+const PAST_THE_GATE = { thrown: "Linear execution changes are still being reconciled" };
+
+const readIssue = async (tools: RunAgentOptions["hostTools"]) => {
+  expect((await tools!.call("sentry_get_issue", ask)).isError).toBeUndefined();
+};
+
+test("a code grant revoked after the turn read it withholds the pull request", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  const { published } = await publishAfterTurn(w, async (tools) => {
+    await readIssue(tools);
+    await w.grants.revoke("w1", row.id);
+  });
+  expect(published).toMatchObject({ kind: "failed", reason: "connection_access" });
+});
+
+test("a turn whose read is still granted, or that read nothing, publishes as before", async () => {
+  const w = await world();
+  await w.grant("code");
+  // This fixture's delegation was never reconciled: getting past the gate ends there.
+  const before = await publishAfterTurn(w, async () => {}, false);
+  expect(before.published).toEqual(PAST_THE_GATE);
+  const unread = await publishAfterTurn(w, async () => {});
+  expect(unread).toEqual({ published: before.published, rechecks: [] });
+  const read = await publishAfterTurn(w, readIssue);
+  expect(read.published).toEqual(before.published);
+  expect(read.rechecks).toEqual(["publication", "publication"]);
+});
+
+test("switching Slack agent off withholds read work, and with it off no recheck runs", async () => {
+  const w = await world();
+  await w.grant("code");
+  const midRun = await publishAfterTurn(w, async (tools) => {
+    await readIssue(tools);
+    w.flag.on = false;
+  });
+  expect(midRun.published).toMatchObject({ kind: "failed", reason: "connection_access" });
+  const off = await publishAfterTurn(w, async (tools) => {
+    expect(tools?.definitions.map((tool) => tool.name)).not.toContain("sentry_get_issue");
+  });
+  expect(off.published).toEqual(PAST_THE_GATE);
+  expect(off.rechecks).toEqual([]);
+});
