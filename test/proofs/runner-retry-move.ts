@@ -1,5 +1,11 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { OUT_OF_MEMORY_REASON, OUT_OF_MEMORY_RETRY, RUNNER_MOVE } from "../../src/core";
+import {
+  OUT_OF_MEMORY_MOVE_BODY,
+  OUT_OF_MEMORY_REASON,
+  OUT_OF_MEMORY_RETRY,
+  RUNNER_MOVE,
+} from "../../src/core";
 import {
   insertRun,
   listItemHolds,
@@ -20,7 +26,8 @@ export default {
     "src/runner-placement/{fit,session}.ts",
     "src/runner-backend/index.ts",
   ],
-  summary: "A retry leaves the runner named by the answered move and pins to the new runner.",
+  summary:
+    "A retry leaves the runner named by the answered move, or by the automatic move after a first out-of-memory stop, and pins to the new runner.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -81,8 +88,8 @@ export default {
           answeredAt: NOW - 1,
         }),
       );
-    const holds = async () =>
-      (await listItemHolds(db)).find((hold) => hold.itemId === "oom")?.blockers;
+    const holds = async (itemId = "oom") =>
+      (await listItemHolds(db)).find((hold) => hold.itemId === itemId)?.blockers;
     const admittedToB = async (itemId: string) =>
       (await schedulerRunnerSlots(db, NOW)).some(
         (row) => row.itemId === itemId && row.runnerId === b,
@@ -97,6 +104,31 @@ export default {
     await pass();
     const moreMemory = "waiting for a runner with more memory than A";
     proof.expect("equal memory holds the move", (await holds())?.[0] === moreMemory, await holds());
+
+    await queue("auto");
+    await endedOnA("auto", true);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workItemEvent).values({
+        itemId: "auto",
+        version: 100,
+        at: NOW - 1,
+        fromState: "running",
+        toState: "queued",
+        event: "restart",
+        kind: "restart",
+        reason: "follow_up",
+        payloadDigest: createHash("sha256").update(OUT_OF_MEMORY_MOVE_BODY).digest("hex"),
+      }),
+    );
+    await pass();
+    proof.expect(
+      "the automatic out-of-memory move holds for more memory without a question",
+      (await holds("auto"))?.[0] === moreMemory,
+      await holds("auto"),
+    );
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "auto")),
+    );
 
     await queue("quieter");
     const quieterRun = await endedOnA("quieter");
