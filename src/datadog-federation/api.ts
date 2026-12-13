@@ -12,22 +12,8 @@ export type DatadogIdentity = {
 };
 
 export type DatadogRestApi = {
-  exchange(input: {
-    site: DatadogSite;
-    proof: CallerIdentityProof;
-    signal?: AbortSignal;
-  }): Promise<DatadogToken>;
-  currentUser(input: {
-    site: DatadogSite;
-    accessToken: string;
-    signal?: AbortSignal;
-  }): Promise<DatadogIdentity>;
-  searchMonitors(input: {
-    site: DatadogSite;
-    accessToken: string;
-    query: string;
-    signal?: AbortSignal;
-  }): Promise<unknown[]>;
+  exchange(input: { site: DatadogSite; proof: CallerIdentityProof }): Promise<DatadogToken>;
+  currentUser(input: { site: DatadogSite; accessToken: string }): Promise<DatadogIdentity>;
 };
 
 export type DatadogFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -46,7 +32,6 @@ const DEFAULT_TOKEN_SECONDS = 15 * 60;
 const ENDPOINTS = {
   token: "v2/delegated-token",
   user: "v2/current_user",
-  monitors: "v1/monitor/search",
 } as const;
 export type DatadogEndpoint = keyof typeof ENDPOINTS;
 
@@ -95,10 +80,9 @@ export function httpDatadogRestApi(
   async function call(
     site: DatadogSite,
     endpoint: DatadogEndpoint,
-    { query, ...init }: RequestInit & { headers: Record<string, string>; query?: string },
+    init: RequestInit & { headers: Record<string, string> },
   ): Promise<unknown> {
-    const search = query === undefined ? "" : `?${query}`;
-    const response = await send(`${datadogUrl(site, endpoint)}${search}`, {
+    const response = await send(datadogUrl(site, endpoint), {
       ...init,
       redirect: "error",
       headers: { Accept: "application/json", ...init.headers },
@@ -112,9 +96,6 @@ export function httpDatadogRestApi(
     });
   }
 
-  const watch = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
-  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
-
   return {
     async exchange(input) {
       const body = await call(input.site, "token", {
@@ -124,7 +105,6 @@ export function httpDatadogRestApi(
           Authorization: `Delegated ${delegatedProof(input.proof)}`,
         },
         body: "",
-        ...watch(input.signal),
       });
       return parseDelegatedToken(body, now());
     },
@@ -132,23 +112,9 @@ export function httpDatadogRestApi(
     async currentUser(input) {
       const body = await call(input.site, "user", {
         method: "GET",
-        headers: bearer(input.accessToken),
-        ...watch(input.signal),
+        headers: { Authorization: `Bearer ${input.accessToken}` },
       });
       return parseIdentity(body);
-    },
-
-    async searchMonitors(input) {
-      const query = new URLSearchParams({ query: input.query, per_page: "100" });
-      const body = (await call(input.site, "monitors", {
-        query: query.toString(),
-        method: "GET",
-        headers: bearer(input.accessToken),
-        ...watch(input.signal),
-      })) as { monitors?: unknown } | null;
-      if (!Array.isArray(body?.monitors))
-        throw new DatadogApiError(502, "Datadog's monitor search returned no monitor list.");
-      return body.monitors;
     },
   };
 }

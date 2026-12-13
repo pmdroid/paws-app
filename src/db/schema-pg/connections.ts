@@ -31,23 +31,16 @@ export const connection = pgTable(
     }),
     check(
       "connection_identity_kind",
-      sql`identity_kind IN ('provider_key','app_installation','personal_grant','workload_identity')`,
+      sql`identity_kind IN ('provider_key','app_installation','personal_grant')`,
     ),
     check(
       "connection_member_owner",
       sql`(identity_kind = 'personal_grant') = (member_id IS NOT NULL)`,
     ),
-    check(
-      "connection_secret_source",
-      sql`secret_source IN ('sealed','linear','slack','github','aws')`,
-    ),
+    check("connection_secret_source", sql`secret_source IN ('sealed','linear','slack','github')`),
     check(
       "connection_reference_shared",
-      sql`secret_source = 'sealed' OR identity_kind = 'app_installation' OR identity_kind = 'workload_identity'`,
-    ),
-    check(
-      "connection_workload_identity",
-      sql`(identity_kind = 'workload_identity') = (secret_source = 'aws')`,
+      sql`secret_source = 'sealed' OR identity_kind = 'app_installation'`,
     ),
     check("connection_state", sql`state IN ('active','needs_secret','disconnected','revoked')`),
     check("connection_health", sql`health IN ('unknown','ok','failing')`),

@@ -417,7 +417,6 @@ import {
   activeAgentFleet,
   activeRunnerReadiness,
   homeConnections,
-  homeDatadogFederation,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
@@ -3446,10 +3445,9 @@ function taskConnectionTools(
     connections,
     enabled: () => readCustomMcpConnections(home),
   });
-  const datadog = homeDatadogFederation(home, store).source();
   return {
     grants,
-    registry: openToolRegistry({ grants, connections, sources: [source, datadog], enabled }),
+    registry: openToolRegistry({ grants, connections, sources: [source], enabled }),
   };
 }
 

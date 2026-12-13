@@ -2,7 +2,7 @@ import type { AwsApi, AwsSessionCredentials } from "./api";
 import { sigV4Authorization, type CallerIdentityProof } from "./proof";
 
 export type FakeAwsCall = {
-  operation: "sts:AssumeRole" | "sts:GetCallerIdentity" | "sts:GetCallerIdentity (forwarded)";
+  operation: "sts:AssumeRole" | "sts:GetCallerIdentity";
   region: string;
   accessKeyId: string | null;
 };
@@ -44,7 +44,6 @@ export function fakeAwsApi(account: {
     const authorization = one("Authorization");
     const accessKeyId = /Credential=([^/]+)\//.exec(authorization)?.[1] ?? "";
     const region = /^https:\/\/sts\.([a-z0-9-]+)\.amazonaws\.com$/.exec(proof.url)?.[1] ?? "";
-    calls.push({ operation: "sts:GetCallerIdentity (forwarded)", region, accessKeyId });
     const credentials = issued.find((entry) => entry.accessKeyId === accessKeyId);
     if (credentials === undefined) throw failure("InvalidClientTokenId");
     const signed = Object.fromEntries(

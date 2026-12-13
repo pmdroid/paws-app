@@ -39,7 +39,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `GITHUB_APP_PRIVATE_KEY_PATH`                 | Path to the App private key, mode `0600`.                                                                                                                                                                                                                                                                                                                                                                                           | The key saved in Settings              |
 | `GITHUB_WEBHOOK_SECRET`                       | The GitHub webhook secret.                                                                                                                                                                                                                                                                                                                                                                                                          | The secret saved in Settings           |
 
-[Workspace access](workspace-access.md), [runner enrollment](runner-enrollment.md), [Slack](slack.md) and [Sentry](sentry.md) describe the variables for a public dashboard, the runner listener, Slack and the Sentry app. [Datadog through AWS](datadog-aws.md) connects Datadog with no stored key.
+[Workspace access](workspace-access.md), [runner enrollment](runner-enrollment.md), [Slack](slack.md) and [Sentry](sentry.md) describe the variables for a public dashboard, the runner listener, Slack and the Sentry app.
 
 ### `paws install secrets`
 

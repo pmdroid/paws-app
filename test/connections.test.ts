@@ -446,55 +446,6 @@ describe("connections", () => {
     expect(personal).toBeInstanceOf(ConnectionError);
   });
 
-  test("a federated workload identity is shared, stores no secret and stays bound to its origin", async () => {
-    const w = await world();
-    const c = w.open();
-    const owner = { workspaceId: w.w1, memberId: null };
-    const input = {
-      provider: "datadog",
-      source: "aws" as const,
-      endpoint: "https://api.datadoghq.eu",
-      actorId: null,
-    };
-    const federated = await c.federate(owner, input);
-    expect(federated).toMatchObject({ identityKind: "workload_identity", owner: "workspace" });
-    expect(await c.read(owner, federated.id, "https://api.datadoghq.eu")).toEqual({
-      kind: "federated",
-      id: federated.id,
-      revision: federated.revision,
-      origin: "https://api.datadoghq.eu",
-      source: "aws",
-    });
-    expect(await sqlRows(w.db, "SELECT * FROM connection_secret")).toEqual([]);
-    expect(
-      (await rejection(c.read(owner, federated.id, "https://api.datadoghq.com"))).message,
-    ).toBe("The credential is bound to another origin.");
-    expect(await rejection(c.federate(owner, input))).toBeInstanceOf(ConnectionError);
-    expect(
-      await rejection(c.rotate(owner, federated.id, federated.revision, secret(), null)),
-    ).toBeInstanceOf(ConnectionError);
-    expect(
-      await rejection(c.federate({ workspaceId: w.w1, memberId: w.maya }, input)),
-    ).toBeInstanceOf(ConnectionError);
-    expect(
-      await rejection(
-        c.connect(owner, {
-          provider: "other",
-          identityKind: "workload_identity",
-          endpoint: "https://api.datadoghq.eu",
-          secret: secret(),
-          actorId: null,
-        }),
-      ),
-    ).toBeInstanceOf(ConnectionError);
-    await c.disconnect(owner, federated.id, null);
-    expect(await rejection(c.read(owner, federated.id, "https://api.datadoghq.eu"))).toBeInstanceOf(
-      ConnectionUnavailableError,
-    );
-    w.flag.on = false;
-    expect(await rejection(c.federate(owner, input))).toBeInstanceOf(ConnectionsDisabledError);
-  });
-
   test("no view, error, audit row or stored row carries the secret", async () => {
     const w = await world();
     const c = w.open();

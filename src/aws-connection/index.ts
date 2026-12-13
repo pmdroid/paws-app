@@ -8,7 +8,7 @@ export {
   type AwsConnectionConfig,
   type AwsRole,
 } from "./config";
-export { signCallerIdentity, sigV4Authorization, type CallerIdentityProof } from "./proof";
+export { signCallerIdentity, type CallerIdentityProof } from "./proof";
 export { fakeAwsApi, type FakeAwsCall } from "./fake";
 export {
   AwsAccessError,

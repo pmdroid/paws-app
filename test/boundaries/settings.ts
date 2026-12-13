@@ -1,6 +1,5 @@
 export default [
   "connections",
-  "datadog-federation",
   "slack-model",
   "alerts",
   "slack",

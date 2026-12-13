@@ -11,10 +11,8 @@ export {
   type Connections,
   type ConnectionsOptions,
   type ConnectionView,
-  type FederateInput,
   type FailureReason,
   type IdentityKind,
   type InstallationSource,
   type ReferenceInput,
-  type WorkloadSource,
 } from "./store";

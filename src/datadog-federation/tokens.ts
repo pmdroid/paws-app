@@ -4,25 +4,11 @@ import { DatadogFederationError, type DatadogFederationConfig } from "./config";
 
 export type DatadogTokenKey = { workspaceId: string; connectionId: string; revision: number };
 
-export type DatadogTokens = {
-  use<T>(
-    key: DatadogTokenKey,
-    config: DatadogFederationConfig,
-    work: (accessToken: string) => Promise<T>,
-    signal?: AbortSignal,
-  ): Promise<T>;
-  forget(connectionId: string): void;
-};
-
 export type FederationFailure =
-  | "role"
   | "no_mapping"
   | "wrong_organization"
   | "personal_account"
   | "wrong_identity"
-  | "unauthorized"
-  | "forbidden"
-  | "rate_limited"
   | "unavailable";
 
 export class DatadogFederationAccessError extends DatadogFederationError {
@@ -40,68 +26,47 @@ const RENEW_BEFORE_MS = 60_000;
 const refused = (failure: FederationFailure, message: string) =>
   new DatadogFederationAccessError(failure, message);
 
-export function classifyDatadog(error: unknown): DatadogFederationAccessError {
+function classifyDatadog(error: unknown): DatadogFederationAccessError {
   if (error instanceof DatadogFederationAccessError) return error;
-  const status = error instanceof DatadogApiError ? error.status : 0;
-  if (status === 401)
-    return refused(
-      "unauthorized",
-      "Datadog refused the short-lived token. The next read mints a new one.",
-    );
-  if (status === 403)
-    return refused("forbidden", "Datadog denied the read. Give the service account Monitors Read.");
-  if (status === 429)
-    return refused("rate_limited", "Datadog is limiting requests. Try again in a minute.");
-  return refused("unavailable", "Paws could not reach Datadog's REST API.");
+  const status = error instanceof DatadogApiError ? ` (${error.status})` : "";
+  return refused("unavailable", `Paws could not get a Datadog token${status}.`);
 }
 
 export function openDatadogTokens(options: {
   sessions: AwsSessions;
   api: DatadogRestApi;
   now?: () => number;
-}): DatadogTokens {
+}) {
   const { sessions, api } = options;
   const now = options.now ?? Date.now;
   const held = new Map<string, { connectionId: string; token: DatadogToken }>();
   const cacheKey = (key: DatadogTokenKey, config: DatadogFederationConfig) =>
     JSON.stringify([key.workspaceId, key.connectionId, key.revision, config]);
 
-  async function mint(
-    key: DatadogTokenKey,
-    config: DatadogFederationConfig,
-    signal?: AbortSignal,
-  ): Promise<DatadogToken> {
+  async function mint(key: DatadogTokenKey, config: DatadogFederationConfig) {
     const role = { ...config.role, logGroups: [], namespaces: [] };
-    const watch = signal === undefined ? {} : { signal };
-    const issued = await sessions.use(
-      key,
-      role,
-      async (session) => {
-        const proof = signCallerIdentity({
-          region: session.region,
-          credentials: session.credentials,
-          headers: { "x-ddog-org-id": config.orgUuid },
-          now: now(),
-        });
-        return api.exchange({ site: config.site, proof, ...watch }).catch((error: unknown) => {
-          if (signal?.aborted) throw error;
-          const status = error instanceof DatadogApiError ? error.status : 0;
-          if (status === 401 || status === 403)
-            throw refused(
-              "no_mapping",
-              "Datadog has no identity mapping for this role in the organization, or the AWS account isn't in Datadog's AWS integration.",
-            );
-          throw classifyDatadog(error);
-        });
-      },
-      signal,
-    );
+    const issued = await sessions.use(key, role, async (session) => {
+      const proof = signCallerIdentity({
+        region: session.region,
+        credentials: session.credentials,
+        headers: { "x-ddog-org-id": config.orgUuid },
+        now: now(),
+      });
+      return api.exchange({ site: config.site, proof }).catch((error: unknown) => {
+        const status = error instanceof DatadogApiError ? error.status : 0;
+        if (status === 401 || status === 403)
+          throw refused(
+            "no_mapping",
+            "Datadog has no identity mapping for this role in the organization, or the AWS account isn't in Datadog's AWS integration.",
+          );
+        throw classifyDatadog(error);
+      });
+    });
     if (issued.expiresAt <= now() + RENEW_BEFORE_MS)
       throw refused("unavailable", "Datadog returned a token that has already expired.");
     const identity = await api
-      .currentUser({ site: config.site, accessToken: issued.accessToken, ...watch })
+      .currentUser({ site: config.site, accessToken: issued.accessToken })
       .catch((error: unknown) => {
-        if (signal?.aborted) throw error;
         throw classifyDatadog(error);
       });
     if (identity.orgId !== config.orgUuid)
@@ -122,24 +87,25 @@ export function openDatadogTokens(options: {
     return issued;
   }
 
-  async function token(
-    key: DatadogTokenKey,
-    config: DatadogFederationConfig,
-    signal?: AbortSignal,
-  ) {
+  async function token(key: DatadogTokenKey, config: DatadogFederationConfig) {
     const id = cacheKey(key, config);
     const cached = held.get(id)?.token;
     if (cached !== undefined && cached.expiresAt - RENEW_BEFORE_MS > now()) return cached;
     held.delete(id);
-    const minted = await mint(key, config, signal);
+    const minted = await mint(key, config);
     held.set(id, { connectionId: key.connectionId, token: minted });
     return minted;
   }
 
   return {
-    async use(key, config, work, signal) {
+    /** Runs one Datadog REST call with a verified short-lived token for this tenant and role. */
+    async use<T>(
+      key: DatadogTokenKey,
+      config: DatadogFederationConfig,
+      work: (accessToken: string) => Promise<T>,
+    ): Promise<T> {
       try {
-        return await work((await token(key, config, signal)).accessToken);
+        return await work((await token(key, config)).accessToken);
       } catch (error) {
         // A token Datadog refuses is dropped, never retried here: the next read is a new,
         // separately authorized call that mints a fresh one.
@@ -149,7 +115,7 @@ export function openDatadogTokens(options: {
       }
     },
 
-    forget(connectionId) {
+    forget(connectionId: string) {
       for (const [id, entry] of held) if (entry.connectionId === connectionId) held.delete(id);
       sessions.forget(connectionId);
     },
