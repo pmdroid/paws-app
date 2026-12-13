@@ -64,6 +64,29 @@ export function* ownedConnectionsSteps(q: Q, owner: ConnectionOwner) {
   );
 }
 
+export function* installationConnectionsSteps(
+  q: Q,
+  provider: string,
+  externalInstallationId: string,
+) {
+  const { connection } = q.t;
+  return yield* q.all(
+    q.orm
+      .select()
+      .from(connection)
+      .where(
+        and(
+          eq(connection.provider, provider),
+          eq(connection.identityKind, "app_installation"),
+          eq(connection.externalInstallationId, externalInstallationId),
+          isNull(connection.memberId),
+          inArray(connection.state, LIVE),
+        ),
+      )
+      .orderBy(connection.id),
+  );
+}
+
 export function* changeConnectionSteps(
   q: Q,
   owner: ConnectionOwner,
