@@ -32,6 +32,7 @@ export const runner = pgTable(
     liveReportedAt: bigint("live_reported_at", { mode: "number" }),
     terminationsSince: bigint("terminations_since", { mode: "number" }),
     fixSlots: integer("fix_slots").default(1).notNull(),
+    priority: integer("priority").default(0).notNull(),
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),

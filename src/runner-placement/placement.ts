@@ -695,6 +695,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         a.rank - b.rank ||
         full(a.runner.id) - full(b.runner.id) ||
         Number(a.low) - Number(b.low) ||
+        b.runner.priority - a.runner.priority ||
         right.current - left.current ||
         right.slots - left.slots ||
         right.recent - left.recent ||

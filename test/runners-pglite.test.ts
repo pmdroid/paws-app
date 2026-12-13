@@ -145,6 +145,7 @@ describePglite((connect) => {
       ...box,
       status: "active",
       fence: 0,
+      priority: 0,
     });
     expect(await db.run((q) => getRunnerSteps(q, "gone"))).toBeNull();
     expect((await db.run((q) => listRunnersSteps(q, "acme"))).map((row) => row.id)).toEqual([
@@ -528,6 +529,7 @@ describePglite((connect) => {
       name: "laptop",
       status: "paused",
       fence: 0,
+      priority: 0,
     });
     expect(await auditActions(db)).toEqual(["runner.paired"]);
     expect(await db.run((q) => findRunnerEnrollmentSteps(q, "token", NOW))).toBeNull();

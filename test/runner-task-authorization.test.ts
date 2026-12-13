@@ -38,6 +38,7 @@ type Listed = {
   runners: {
     id: string;
     name: string;
+    priority: number;
     slots: { used: number; total: number };
     running: unknown[];
   }[];
@@ -87,6 +88,7 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
       name: "Shared host",
       status: "active",
       createdAt: now,
+      priority: 70,
     }),
   );
   const runIds: Record<string, string> = {};
@@ -220,8 +222,10 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
     const nobody = await list("nobody");
     expect(identifiers(nobody.body)).toEqual([]);
     for (const listed of [member, administrator, nobody])
-      expect(listed.body.runners.map(({ id, name, slots }) => ({ id, name, slots }))).toEqual([
-        { id: runnerId, name: "Shared host", slots: { used: 3, total: 1 } },
+      expect(
+        listed.body.runners.map(({ id, name, priority, slots }) => ({ id, name, priority, slots })),
+      ).toEqual([
+        { id: runnerId, name: "Shared host", priority: 70, slots: { used: 3, total: 1 } },
       ]);
 
     await mapping(false);

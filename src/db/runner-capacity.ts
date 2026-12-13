@@ -207,6 +207,11 @@ export function* setRunnerFixSlotsSteps(q: Q, runnerId: string, fixSlots: number
   yield* q.exec(q.orm.update(r).set({ fixSlots }).where(eq(r.id, runnerId)));
 }
 
+export function* setRunnerPrioritySteps(q: Q, runnerId: string, priority: number) {
+  const { runner: r } = q.t;
+  yield* q.exec(q.orm.update(r).set({ priority }).where(eq(r.id, runnerId)));
+}
+
 export async function runnerOccupancy(
   store: Db,
   runnerId: string,

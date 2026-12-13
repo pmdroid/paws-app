@@ -1134,6 +1134,162 @@ test("the runner's owner and admins set its fix slots within its capacity, other
   }
 });
 
+function setPriority(db: Db, runnerId: string, priority: number) {
+  return seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ priority }).where(eq(q.t.runner.id, runnerId)),
+  );
+}
+
+test("between free runners that are otherwise equal, the higher priority comes first", () =>
+  withPool(async (pool) => {
+    expect(await pool.ids()).toEqual(["a", "b", "c"]);
+    await setPriority(pool.db, "c", 50);
+    await setPriority(pool.db, "b", 10);
+    expect(await pool.ids()).toEqual(["c", "b", "a"]);
+  }));
+
+test("priority outranks current load but a full runner still comes after a free one", () =>
+  withPool(async (pool) => {
+    await pool.occupy("a");
+    expect(await pool.ids()).toEqual(["a", "b", "c"]);
+    await setPriority(pool.db, "b", 100);
+    expect(await pool.ids()).toEqual(["b", "a", "c"]);
+    await pool.occupy("b");
+    await pool.occupy("b");
+    expect(await pool.ids()).toEqual(["a", "c", "b"]);
+  }));
+
+test("the owner's own free runner still beats a higher-priority issue VM runner", async () => {
+  const placed = await placeItem();
+  try {
+    await setIsolation(placed.db, "pool", "issue_vm");
+    await setPriority(placed.db, "pool", 100);
+    await setPriority(placed.db, "second", 5);
+    expect(await placed.ids()).toEqual(["second", "own", "pool"]);
+  } finally {
+    await placed.close();
+  }
+});
+
+test("only a workspace admin sets a runner's priority from 0 to 100", async () => {
+  const placed = await placeItem();
+  try {
+    const runnerId = workspaceId();
+    await insertRunner(placed.db, {
+      id: runnerId,
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.colleague,
+      createdAt: 0,
+      lastSeenAt: 0,
+    });
+    const revokedId = workspaceId();
+    await insertRunner(placed.db, {
+      id: revokedId,
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.owner,
+      createdAt: 0,
+      lastSeenAt: 0,
+    });
+    await setRunner(placed.db, revokedId, { status: "revoked", revokedAt: placed.now() });
+    const other = await consumeWorkspaceBootstrap(placed.db, {
+      id: workspaceId(),
+      organizationId: "other-org",
+      name: "Other",
+      userId: placed.owner,
+      tokenHash: workspaceTokenHash(
+        await issueWorkspaceBootstrap(placed.db, "other-org", placed.now()),
+      ),
+      now: placed.now(),
+    });
+    const foreignId = workspaceId();
+    await insertRunner(placed.db, {
+      id: foreignId,
+      workspaceId: other.id,
+      ownerUserId: placed.owner,
+      createdAt: 0,
+      lastSeenAt: 0,
+    });
+    const browser = createRunnerPlacementBrowser({ store: placed.db, now: placed.now });
+    const save = async (userId: string, body: unknown, id = runnerId) => {
+      const response = (await browser(
+        new Request(`http://127.0.0.1/api/runners/${id}/priority`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        {
+          workspaceId: placed.workspaceId,
+          userId,
+          role: "member",
+          authenticatedAt: placed.now(),
+          teamIds: ["team"],
+        },
+      ))!;
+      return { status: response.status, body: (await response.json()) as unknown };
+    };
+    const stored = async (id = runnerId) =>
+      (
+        await placed.db.run((q) =>
+          q.one(
+            q.orm
+              .select({ priority: q.t.runner.priority })
+              .from(q.t.runner)
+              .where(eq(q.t.runner.id, id)),
+          ),
+        )
+      )?.priority;
+    expect(await stored()).toBe(0);
+    expect(await save(placed.owner, { priority: 100 })).toEqual({
+      status: 200,
+      body: { priority: 100 },
+    });
+    expect(await stored()).toBe(100);
+    expect((await save(placed.owner, { priority: 0 })).body).toEqual({ priority: 0 });
+    expect(await save(placed.owner, { priority: 40 })).toEqual({
+      status: 200,
+      body: { priority: 40 },
+    });
+    for (const body of [
+      { priority: 101 },
+      { priority: -1 },
+      { priority: 1.5 },
+      { priority: "5" },
+      { priority: 5, extra: true },
+      {},
+    ])
+      expect((await save(placed.owner, body)).status).toBe(400);
+    expect((await save(placed.colleague, { priority: 90 })).status).toBe(403);
+    expect((await save(placed.colleague, { priority: 101 })).status).toBe(403);
+    expect((await save(placed.pool, { priority: 90 })).status).toBe(403);
+    expect((await save(placed.owner, { priority: 90 }, revokedId)).status).toBe(404);
+    expect((await save(placed.owner, { priority: 90 }, foreignId)).status).toBe(404);
+    expect(await stored()).toBe(40);
+    expect(await stored(revokedId)).toBe(0);
+    expect(await stored(foreignId)).toBe(0);
+    const audit = await placed.db.run((q) =>
+      q.all(
+        q.orm
+          .select({
+            action: q.t.workspaceAccessAudit.action,
+            userId: q.t.workspaceAccessAudit.userId,
+            workspaceId: q.t.workspaceAccessAudit.workspaceId,
+          })
+          .from(q.t.workspaceAccessAudit)
+          .where(eq(q.t.workspaceAccessAudit.subject, runnerId)),
+      ),
+    );
+    expect(audit).toEqual(
+      Array.from({ length: 3 }, () => ({
+        action: "runner.priority",
+        userId: placed.owner,
+        workspaceId: placed.workspaceId,
+      })),
+    );
+  } finally {
+    await placed.close();
+  }
+});
+
 test("only an admin overrides a runner's test capacity, and the runner settings show it", async () => {
   const placed = await placeItem();
   try {

@@ -48,6 +48,7 @@ export type RunnerRecord = {
   name: string;
   status: "active" | "paused" | "draining" | "revoked";
   fence: number;
+  priority: number;
 };
 type StoredRunnerCertificate = {
   fingerprint: string;
@@ -65,6 +66,7 @@ function runnerColumns({ t: { runner } }: Q) {
     name: runner.name,
     status: sql<RunnerRecord["status"]>`${runner.status}`,
     fence: runner.fence,
+    priority: runner.priority,
   };
 }
 
@@ -474,6 +476,7 @@ export function* listRunnerOverviewSteps(
       status: row.status,
       isolation: row.isolation,
       fence: row.fence,
+      priority: row.priority,
       metrics:
         row.reportedAt === null
           ? null

@@ -339,6 +339,29 @@ test("an admission reserves only its chosen runner and placement honors that cho
   expect(offered.map((runner) => runner.id)).toEqual([other]);
 });
 
+test("admission and placement both pick the higher-priority runner among free equals", async () => {
+  const db = await database();
+  const { pair, queue, pass } = await workspaceWithRunners(db);
+  const [first, second] = [await pair("one", 2, null), await pair("two", 2, null)].sort();
+  const preferred = second!;
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ priority: 30 }).where(eq(q.t.runner.id, preferred)),
+  );
+  await queue("item");
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const offered = await placement.candidates({
+    itemId: "item",
+    role: "implementer",
+    purpose: "work",
+    profile: { agent: "claude", model: null },
+  });
+  expect(offered.map((runner) => runner.id)).toEqual([preferred, first!]);
+  expect(await pass()).toEqual(["item"]);
+  expect((await schedulerRunnerSlots(db, NOW)).find((row) => row.itemId === "item")?.runnerId).toBe(
+    preferred,
+  );
+});
+
 test("an admin repository policy refusal is not a host-config warning", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
