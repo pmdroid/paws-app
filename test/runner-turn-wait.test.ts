@@ -29,7 +29,10 @@ test("a rollback at dispatch keeps neither the command nor its wait", async () =
     const command = f.runCommand(1);
     await expect(
       f.db.transaction((q) =>
-        f.work.assignSteps(q, command, false, function* () {
+        f.work.assignSteps(q, command, false, function* (tx) {
+          expect(yield* runnerTurnWaitSteps(tx, f.run.id)).toMatchObject({
+            commandId: command.id,
+          });
           throw new Error("dispatch failed");
         }),
       ),
