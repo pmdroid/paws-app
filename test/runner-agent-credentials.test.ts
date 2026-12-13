@@ -745,9 +745,9 @@ test.skipIf(!shmTmpfs)(
       rmSync(credentials);
       writeFileSync(credentials, '{"claudeAiOauth":{"refreshToken":"r2"}}', { mode: 0o600 });
       const accountHome = join(home, ".paws-accounts", account.bindingId);
-      const cache = runnerAccountCache(root, accountHome, true)!;
-      expect(cache).toBe(join(root, ".paws-account-caches", account.bindingId));
-      expect(accountHomeEnv(accountHome, cache)).toMatchObject({ XDG_CACHE_HOME: cache });
+      const disk = runnerAccountCache(root, accountHome, true)!;
+      expect(disk.cache).toBe(join(root, ".paws-account-caches", account.bindingId));
+      expect(accountHomeEnv(accountHome, disk)).toMatchObject({ XDG_CACHE_HOME: disk.cache });
       returnRunnerAgentCredentials(accountHome, "claude", EXECUTION, (files) =>
         writeReturnedCredentials(
           accountHome,

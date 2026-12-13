@@ -122,14 +122,18 @@ function isBenignProxy(value: string): boolean {
   }
 }
 
-export function accountHomeEnv(home: string, cache?: string | null): Record<string, string> {
+export function accountHomeEnv(
+  home: string,
+  disk?: { cache: string; state: string } | null,
+): Record<string, string> {
+  const cache = disk?.cache;
   return {
     HOME: home,
     CODEX_HOME: join(home, ".codex"),
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_STATE_HOME: join(home, ".local", "state"),
+    XDG_STATE_HOME: disk?.state ?? join(home, ".local", "state"),
     XDG_CACHE_HOME: cache ?? join(home, ".cache"),
     ...(cache
       ? {

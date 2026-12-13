@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -525,7 +526,10 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     const fstab = join(dir, "fstab");
     const markerPath = "/etc/paws-runner/issue-vm";
     const marker = join(dir, "paws-runner", "issue-vm");
-    writeFileSync(fstab, "");
+    writeFileSync(
+      fstab,
+      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`,
+    );
     const exe = setup();
     const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
     const setupMarker = `sudo install -D -o root -g root -m 0644 /dev/null ${markerPath} && sudo test -f ${markerPath}`;
@@ -547,7 +551,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       const mocks = [
         'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-agent" ] && echo 456; fi; }',
         "mountpoint() { test -f mounted; }",
-        'mount() { [ -d "$2" ] && echo mounted >> mounted; }',
+        'mount() { if [ "$1" = -o ]; then echo "$2" >> mounted; else [ -d "$2" ] && echo mounted >> mounted; fi; }',
         `findmnt() { [ "$*" = "-rn --mountpoint $homes --types tmpfs" ] && ${tmpfs} && test -f mounted; }`,
         "stat() { echo 123:456:770; }",
       ].join("\n");
@@ -574,10 +578,12 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(command).toContain("/paws-runner.service.d/credentials.conf");
       return {};
     });
-    const entry = `tmpfs ${homes} tmpfs nosuid,nodev,noexec,size=64m,mode=0770,uid=123,gid=456 0 0\n`;
+    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
+      expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("size=64m");
+      expect(readdirSync(dir).filter((name) => /^fstab\.\w{6}$/.test(name))).toEqual([]);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};
     });
