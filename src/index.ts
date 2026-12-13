@@ -122,7 +122,7 @@ import {
   readVmProviderToken,
   experimentalSettings,
   resolveTimeLimits,
-  loadRunnerControl,
+  loadRunnerRoles,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -481,8 +481,11 @@ import {
 import {
   ensureRunnerCoordinator,
   openRunnerCoordinator,
-  type RunnerCoordinator,
+  openRunnerServices,
+  type RunnerHttp,
   type RunnerRepositoryAccessOptions,
+  type RunnerServiceOptions,
+  type RunnerServices,
 } from "./runner-coordinator";
 import { createRunnerSessionMoves } from "./runner-control";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
@@ -581,8 +584,13 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     : publicDashboard
       ? validatePublicTls(envSource)
       : loadPublicTls(envSource);
-  const runnerConfig = loadRunnerControl(envSource, settings.env);
-  if (execution === "remote" && runnerConfig === null)
+  const { listener: runnerConfig, dispatch: runnerDispatch } = loadRunnerRoles(
+    envSource,
+    settings.env,
+    settings.role,
+    execution,
+  );
+  if (execution === "remote" && runnerDispatch === null)
     throw new Error("Remote execution requires runner HTTPS and GitHub App repository access.");
   if (runnerConfig !== null && !publicDashboard)
     throw new Error("Runner control requires the public HTTPS dashboard.");
@@ -600,7 +608,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     )
       throw new Error("Public dashboard requires an HTTPS origin in PAWS_PUBLIC_URL.");
   }
-  return { settings, publicDashboard, proxy, tls, runnerConfig, runnerTls };
+  return { settings, publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls };
 }
 
 async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
@@ -626,7 +634,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerTls } = startup;
+  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
   const { databaseUrl } = startup.settings;
   const paths = pawsPaths(startup.settings.env.home);
   ensureLayout(paths);
@@ -662,7 +670,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
   const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
   let repositoryAccess = options?.runnerRepositoryAccess;
-  const placeOnRunner = runnerConfig !== null;
+  const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const store = observeDb(database.store, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -676,7 +684,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const transcriptStorage = options?.runnerTranscriptObjects
     ? { objects: options.runnerTranscriptObjects, stores: [options.runnerTranscriptObjects] }
-    : runnerConfig !== null
+    : runnerDispatch !== null
       ? loadRunnerTranscriptStores(paths.home, s3)
       : undefined;
   const transcriptObjects = transcriptStorage?.objects;
@@ -1298,8 +1306,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
       workspace = startWorkspaceAccess({
         onMemberRevoked: async () => {
-          const coordinator = await runnerReady;
-          await coordinator?.control.expireConnections();
+          await runnerReady;
+          await runnerHttp?.control.expireConnections();
         },
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
@@ -1387,8 +1395,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void uploadLocalCloseoutEvidence(store, closeoutEvidence).catch((error: unknown) =>
     journalCaught(error, "index.startPaws.uploadLocalCloseoutEvidence", null),
   );
-  let runner: RunnerCoordinator | undefined;
-  if (runnerConfig !== null)
+  let runner: RunnerServices | undefined;
+  let runnerHttp: RunnerHttp | undefined;
+  if (runnerDispatch !== null)
     periodic.push(
       {
         queue: "runner.models.refresh",
@@ -1447,52 +1456,63 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return latestRunner.version;
   };
   const runnerModels = createRunnerModelCatalog({ store, secretsDir: paths.secretsDir });
+  const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
+    db: store,
+    discoverModels: false,
+    modelCatalog: runnerModels,
+    defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
+    checkSignIn: false,
+    root,
+    repositoryAccess,
+    readRepositoryVm,
+    transcripts: transcriptObjects && {
+      objects: transcriptObjects,
+      key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
+    },
+    runnerFiles: runnerFileObjects(),
+    eventKey: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
+    secretsDir: paths.secretsDir,
+    agentSessions: placeOnRunner
+      ? {
+          objects: agentSessionObjects(),
+          key: loadAgentSessionKey(join(paths.secretsDir, AGENT_SESSION_KEY_FILE)),
+        }
+      : undefined,
+    onError: () => console.error("Paws runner connection failed."),
+    slackReplyAuthority: (q, input) => slackReplyAllowedSteps(q, paths.home, input),
+    repositorySummaryAuthority: repositorySummaryAllowedSteps,
+    probeAuthority: probeCollectionAllowedSteps,
+  });
+  const openRunner = async (): Promise<RunnerServices | undefined> => {
+    if (runnerDispatch === null) return undefined;
+    if (runnerConfig === null) return openRunnerServices(runnerServiceOptions(runnerDispatch.root));
+    const coordinator = await openRunnerCoordinator({
+      ...runnerServiceOptions(runnerConfig.root),
+      hostWarnings: runnerHostRefusals.lines,
+      latestRunnerVersion,
+      hostname: runnerConfig.hostname,
+      port: runnerConfig.port,
+      tls: runnerTls!,
+      skillsRoot: paths.skillsDir,
+      skillObjects: skillRegistry.objects,
+      publicUrl: runtime.publicUrl,
+      runnerUrl: runnerConfig.url,
+      retros: () => retroDispatcher?.fetch,
+      storageReports: async (request, runnerId) =>
+        (await storageUsage.fetch(request, runnerId)) ??
+        (await storageCleanup.fetch(request, runnerId)) ??
+        runnerHostMetrics.fetch(request, runnerId),
+      issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
+      observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
+    });
+    runnerHttp = coordinator.http;
+    return coordinator;
+  };
   const runnerReady =
-    runnerConfig === null
+    runnerDispatch === null
       ? Promise.resolve(undefined)
-      : openRunnerCoordinator({
-          db: store,
-          hostWarnings: runnerHostRefusals.lines,
-          latestRunnerVersion,
-          discoverModels: false,
-          modelCatalog: runnerModels,
-          defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
-          checkSignIn: false,
-          root: runnerConfig.root,
-          hostname: runnerConfig.hostname,
-          port: runnerConfig.port,
-          tls: runnerTls!,
-          repositoryAccess,
-          readRepositoryVm,
-          transcripts: transcriptObjects && {
-            objects: transcriptObjects,
-            key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
-          },
-          runnerFiles: runnerFileObjects(),
-          eventKey: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
-          secretsDir: paths.secretsDir,
-          agentSessions: placeOnRunner
-            ? {
-                objects: agentSessionObjects(),
-                key: loadAgentSessionKey(join(paths.secretsDir, AGENT_SESSION_KEY_FILE)),
-              }
-            : undefined,
-          skillsRoot: paths.skillsDir,
-          skillObjects: skillRegistry.objects,
-          publicUrl: runtime.publicUrl,
-          runnerUrl: runnerConfig.url,
-          onError: () => console.error("Paws runner connection failed."),
-          retros: () => retroDispatcher?.fetch,
-          storageReports: async (request, runnerId) =>
-            (await storageUsage.fetch(request, runnerId)) ??
-            (await storageCleanup.fetch(request, runnerId)) ??
-            runnerHostMetrics.fetch(request, runnerId),
-          issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
-          observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
-          slackReplyAuthority: (q, input) => slackReplyAllowedSteps(q, paths.home, input),
-          repositorySummaryAuthority: repositorySummaryAllowedSteps,
-          probeAuthority: probeCollectionAllowedSteps,
-        }).then(async (value) => {
+      : openRunner().then(async (value) => {
+          if (!value) return undefined;
           if (runnerStopping) {
             await value.stop();
             throw new Error("Runner control is stopping.");
@@ -1508,7 +1528,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
           return value;
         });
-  if (runnerConfig !== null)
+  if (runnerDispatch !== null)
     void runnerReady.catch((caughtError1) => {
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
@@ -1572,7 +1592,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     runnerUrl: runnerConfig?.url ?? null,
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
-      const coordinator = await runnerReady;
+      await runnerReady;
+      const coordinator = runnerHttp;
       if (!coordinator) return null;
       return {
         port: coordinator.port,
@@ -1958,8 +1979,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {}
         : {
             runnerHostEnrollment: (request: Request) =>
-              runner
-                ? runner.hostEnrollment(request)
+              runnerHttp
+                ? runnerHttp.hostEnrollment(request)
                 : Promise.resolve(
                     Response.json({ error: "Runner control is starting." }, { status: 503 }),
                   ),
@@ -1971,8 +1992,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               (await memberVmHttp(request, principal)) ??
               (await placementBrowser(request, principal)) ??
               (await sessionMoves?.fetch(request, principal)) ??
-              (runner
-                ? await runner.browser(request, principal, sessionIds)
+              (runnerHttp
+                ? await runnerHttp.browser(request, principal, sessionIds)
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
@@ -2275,7 +2296,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         disconnect: () =>
           void runnerReady
-            .then((coordinator) => coordinator?.control.expireConnections())
+            .then(() => runnerHttp?.control.expireConnections())
             .catch((caughtError8) => {
               journalCaught(caughtError8, "index.disconnect.then", null);
             }),

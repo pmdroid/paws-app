@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { join } from "node:path";
 import type { EnvSource, PawsEnv } from "./env";
+import type { PawsRole } from "./runtime";
 
 export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
   const hostname = source.PAWS_RUNNER_HOST?.trim();
@@ -31,8 +32,29 @@ export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
     port,
     url: rawUrl ? runnerOrigin(rawUrl) : null,
     tls: keyPath || certPath ? { keyPath: keyPath ?? "", certPath: certPath ?? "" } : null,
-    root: join(env.home, "secrets", "runner-identity"),
+    root: runnerIdentityRoot(env.home),
   };
+}
+
+function runnerIdentityRoot(home: string): string {
+  return join(home, "secrets", "runner-identity");
+}
+
+/**
+ * Which runner pieces this process opens. `all` and `web` bind the listener when
+ * `PAWS_RUNNER_HOST` is set. A worker never binds it: it dispatches through the database
+ * whenever runners are configured or execution is remote, signing with the shared key.
+ */
+export function loadRunnerRoles(
+  source: EnvSource,
+  env: PawsEnv,
+  role: PawsRole,
+  execution: string | undefined,
+) {
+  const control = loadRunnerControl(source, env);
+  if (role !== "worker") return { listener: control, dispatch: control && { root: control.root } };
+  const dispatches = control !== null || execution === "remote";
+  return { listener: null, dispatch: dispatches ? { root: runnerIdentityRoot(env.home) } : null };
 }
 
 function runnerOrigin(value: string): string {

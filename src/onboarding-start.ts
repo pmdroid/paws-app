@@ -54,7 +54,7 @@ export async function startBrowserOnboarding(
     reconnect,
     async prepare() {
       const runner = loadRunnerControl(source, runtime.env);
-      if (runner) await ensureRunnerCoordinator(runner.root);
+      if (runner && runtime.role !== "worker") await ensureRunnerCoordinator(runner.root);
     },
     installed() {
       setTimeout(() => {

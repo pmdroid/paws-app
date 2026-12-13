@@ -109,12 +109,13 @@ function newCommandKey() {
   return privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 }
 
-export async function openRunnerCoordinator(options: {
+type RunnerRoute = (request: Request, runnerId: string) => Promise<Response | null>;
+
+/** What a worker needs to dispatch and observe runner commands. Binds no socket. */
+export type RunnerServiceOptions = {
   db: Db;
+  /** Runner identity folder. Services read only its command signing key, never the authority. */
   root: string;
-  tls: { key: string; cert: string };
-  hostname?: string;
-  port: number;
   now?: () => number;
   onError(error: unknown): void;
   repositoryAccess?: RunnerRepositoryAccessOptions;
@@ -130,33 +131,42 @@ export async function openRunnerCoordinator(options: {
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   /** Queue login_check commands in the background so agent sign-in status stays current. */
   checkSignIn?: boolean;
+  readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
+  slackReplyAuthority?: SlackReplyAuthority;
+  repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
+  probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
+};
+
+/** The runner-facing HTTPS listener: mTLS authentication, enrollment, revocation and routes. */
+export type RunnerHttpOptions = {
+  root: string;
+  tls: { key: string; cert: string };
+  hostname?: string;
+  port: number;
+  now?: () => number;
+  repositoryAccess?: RunnerRepositoryAccessOptions;
   /** Registered skill bundles runners download, `<name>/<version>/skill.tar.gz`. */
   skillsRoot?: string;
   skillObjects?: RunFileObjects;
   /** The dashboard's public HTTPS origin, written into a new host's config on Add a host. */
   publicUrl?: string | null;
   runnerUrl?: string | null;
-  retros?: () => ((request: Request, runnerId: string) => Promise<Response | null>) | undefined;
-  storageReports?: (request: Request, runnerId: string) => Promise<Response | null>;
-  issueVms?: (request: Request, runnerId: string) => Promise<Response | null>;
+  retros?: () => RunnerRoute | undefined;
+  storageReports?: RunnerRoute;
+  issueVms?: RunnerRoute;
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
   hostWarnings?: (runnerId: string) => readonly string[];
   latestRunnerVersion?: () => Promise<string | null>;
-  slackReplyAuthority?: SlackReplyAuthority;
-  readRepositoryVm?: Parameters<typeof createRunnerWork>[0]["readRepositoryVm"];
-  repositorySummaryAuthority?: Parameters<typeof createRunnerHelpers>[0]["summary"];
-  probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
-}) {
+};
+
+/**
+ * Signs and stores runner commands, reads results, events and files, and refreshes models and
+ * sign-in status. Everything goes through the database and shared object storage, so a worker
+ * can dispatch to runners that talk to another process's listener.
+ */
+export async function openRunnerServices(options: RunnerServiceOptions) {
   if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
-  const authority = openRunnerAuthority(options.root);
   const signing = signingIdentity(options.root);
-  let listener: RunnerListener | undefined;
-  const control = createRunnerControl({
-    store: options.db,
-    authority,
-    disconnect: (fingerprint) => listener?.revoke(fingerprint),
-    now: options.now,
-  });
   const work = createRunnerWork({
     store: options.db,
     keyId: signing.signingKeys[0].keyId,
@@ -166,10 +176,6 @@ export async function openRunnerCoordinator(options: {
     onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
-  });
-  const workHttp = createRunnerWorkHttp(work, {
-    skillsRoot: options.skillsRoot,
-    skillObjects: options.skillObjects,
   });
   const runnerFiles = options.runnerFiles
     ? createSealedRunnerFiles({
@@ -196,26 +202,12 @@ export async function openRunnerCoordinator(options: {
   });
   const results = createRunnerResults({ store: options.db, work, now: options.now });
   const health = createRunnerHealth({ store: options.db, work, now: options.now });
-  const http = createRunnerHttp(control, {
-    ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
-    ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
-    hostConfig: async () => {
-      if (!options.publicUrl || !listener) return null;
-      const runnerApi = new URL(options.runnerUrl ?? options.publicUrl);
-      if (!options.runnerUrl) runnerApi.port = String(listener.port);
-      return {
-        controlPlaneUrl: new URL(options.publicUrl).origin,
-        runnerApiUrl: runnerApi.origin,
-      };
-    },
-  });
-  const { secretsDir } = options;
   const models = createRunnerModels({
     store: options.db,
     work,
     now: options.now,
     defaultProfiles: options.defaultProfiles,
-    secretsDir,
+    secretsDir: options.secretsDir,
     catalog: options.modelCatalog,
   });
   const artifacts = createRunnerArtifactStore({
@@ -229,9 +221,123 @@ export async function openRunnerCoordinator(options: {
       await inputs.migrateLocal(commands);
       await artifacts.migrateLocal(commands);
     } catch (error) {
-      journalCaught(error, "runner-coordinator.openRunnerCoordinator.migrateLocal", null);
+      journalCaught(error, "runner-coordinator.openRunnerServices.migrateLocal", null);
     }
   }
+  const transcripts = options.transcripts
+    ? createRunnerTranscripts({ store: options.db, work, ...options.transcripts })
+    : undefined;
+  const agentSessions = options.agentSessions
+    ? createAgentSessions({ db: options.db, work, now: options.now, ...options.agentSessions })
+    : undefined;
+  let modelPass: Promise<void> | undefined;
+  const refreshModels = () => {
+    modelPass ??= models
+      .refresh()
+      .catch((error: unknown) => {
+        journalCaught(error, "runner-coordinator.openRunnerServices.refresh", null);
+        options.onError(error);
+      })
+      .finally(() => {
+        modelPass = undefined;
+      });
+  };
+  const modelTimer = options.discoverModels ? setInterval(refreshModels, 15_000) : undefined;
+  modelTimer?.unref();
+  if (options.discoverModels) refreshModels();
+  const checkSignIn = () => {
+    health.refresh().catch((error: unknown) => {
+      journalCaught(error, "runner-coordinator.openRunnerServices.refresh", null);
+      options.onError(error);
+    });
+  };
+  const signInTimer = options.checkSignIn ? setInterval(checkSignIn, 15_000) : undefined;
+  signInTimer?.unref();
+  if (options.checkSignIn) checkSignIn();
+  // The first pass also deletes objects a crash left behind between discarding rows and deleting.
+  const pruneAgentSessions = () =>
+    void agentSessions
+      ?.prune()
+      .catch((error: unknown) =>
+        journalCaught(error, "runner-coordinator.openRunnerServices.prune", null),
+      );
+  const pruneTimer = agentSessions ? setInterval(pruneAgentSessions, 60_000) : undefined;
+  pruneTimer?.unref();
+  pruneAgentSessions();
+  const pruneRunnerFiles = () =>
+    void runnerFiles
+      ?.prune()
+      .catch((error: unknown) =>
+        journalCaught(error, "runner-coordinator.openRunnerServices.pruneRunnerFiles", null),
+      );
+  const runnerFilesTimer = runnerFiles ? setInterval(pruneRunnerFiles, 3_600_000) : undefined;
+  runnerFilesTimer?.unref();
+  pruneRunnerFiles();
+  return {
+    db: options.db,
+    signingKeys: signing.signingKeys,
+    work,
+    results,
+    health,
+    models,
+    helpers,
+    artifacts,
+    inputs,
+    transcripts,
+    agentSessions,
+    runnerFiles,
+    attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
+      work.attachCredentials(runnerId, envelopes),
+    signRetroCommand: (command: RunnerRetroCommand) =>
+      signRunnerRetroCommand({
+        keyId: signing.signingKeys[0].keyId,
+        privateKey: signing.privateKey,
+        command,
+      }),
+    async stop() {
+      clearInterval(modelTimer);
+      clearInterval(signInTimer);
+      clearInterval(pruneTimer);
+      clearInterval(runnerFilesTimer);
+    },
+  };
+}
+
+export type RunnerServices = Awaited<ReturnType<typeof openRunnerServices>>;
+
+/**
+ * Opens the runner authority and binds the mTLS listener over shared services. Stopping it
+ * closes the socket only: commands, leases and results stay in the database for the worker.
+ */
+export async function startRunnerHttp(services: RunnerServices, options: RunnerHttpOptions) {
+  if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
+  const authority = openRunnerAuthority(options.root);
+  const { work, results, helpers, health, artifacts, inputs, signingKeys } = services;
+  const db = services.db;
+  let listener: RunnerListener | undefined;
+  const control = createRunnerControl({
+    store: db,
+    authority,
+    disconnect: (fingerprint) => listener?.revoke(fingerprint),
+    now: options.now,
+  });
+  const workHttp = createRunnerWorkHttp(work, {
+    skillsRoot: options.skillsRoot,
+    skillObjects: options.skillObjects,
+  });
+  const http = createRunnerHttp(control, {
+    ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
+    ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
+    hostConfig: async () => {
+      if (!options.publicUrl || !listener) return null;
+      const runnerApi = new URL(options.runnerUrl ?? options.publicUrl);
+      if (!options.runnerUrl) runnerApi.port = String(listener.port);
+      return {
+        controlPlaneUrl: new URL(options.publicUrl).origin,
+        runnerApiUrl: runnerApi.origin,
+      };
+    },
+  });
   const repository = options.repositoryAccess
     ? createRunnerRepositoryAccess({ ...options.repositoryAccess, work, now: options.now })
     : undefined;
@@ -247,25 +353,16 @@ export async function openRunnerCoordinator(options: {
       : undefined;
   void agentRead?.recover();
   const agentReadAccess = agentRead ? createAgentReadAccess({ work, agentRead }) : undefined;
-  const repositoryCommands = createRepositoryCommandsHttp({
-    store: options.db,
-    now: options.now,
-  });
+  const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const repositoryCommandAccess = options.repositoryAccess
-    ? createRepositoryCommandAccess({
-        ...options.repositoryAccess,
-        store: options.db,
-        now: options.now,
-      })
+    ? createRepositoryCommandAccess({ ...options.repositoryAccess, store: db, now: options.now })
     : undefined;
-  const transcripts = options.transcripts
-    ? createRunnerTranscripts({ store: options.db, work, ...options.transcripts })
+  const transcriptsHttp = services.transcripts
+    ? createRunnerTranscriptsHttp(services.transcripts)
     : undefined;
-  const transcriptsHttp = transcripts ? createRunnerTranscriptsHttp(transcripts) : undefined;
-  const agentSessions = options.agentSessions
-    ? createAgentSessions({ db: options.db, work, now: options.now, ...options.agentSessions })
+  const agentSessionsHttp = services.agentSessions
+    ? createAgentSessionsHttp(services.agentSessions)
     : undefined;
-  const agentSessionsHttp = agentSessions ? createAgentSessionsHttp(agentSessions) : undefined;
   listener = await startRunnerListener({
     tls: { ...options.tls, ca: authority.certificate },
     hostname: options.hostname,
@@ -285,7 +382,7 @@ export async function openRunnerCoordinator(options: {
     revoked: (peer) => control.revoked(peer),
     async fetch(request, peer, { id: runnerId, name }) {
       const renewal = await http.runner(request, peer);
-      if (renewal) return withSigningKeys(renewal, signing.signingKeys);
+      if (renewal) return withSigningKeys(renewal, signingKeys);
       return (
         (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
@@ -308,76 +405,14 @@ export async function openRunnerCoordinator(options: {
   });
   const timer = setInterval(() => {
     control.expireConnections().catch((error: unknown) => {
-      journalCaught(error, "runner-coordinator.openRunnerCoordinator.expireConnections", null);
+      journalCaught(error, "runner-coordinator.startRunnerHttp.expireConnections", null);
     });
   }, 1000);
   timer.unref();
-  let modelPass: Promise<void> | undefined;
-  const refreshModels = () => {
-    modelPass ??= models
-      .refresh()
-      .catch((error: unknown) => {
-        journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
-        options.onError(error);
-      })
-      .finally(() => {
-        modelPass = undefined;
-      });
-  };
-  const modelTimer = options.discoverModels ? setInterval(refreshModels, 15_000) : undefined;
-  modelTimer?.unref();
-  if (options.discoverModels) refreshModels();
-  const checkSignIn = () => {
-    health.refresh().catch((error: unknown) => {
-      journalCaught(error, "runner-coordinator.openRunnerCoordinator.refresh", null);
-      options.onError(error);
-    });
-  };
-  const signInTimer = options.checkSignIn ? setInterval(checkSignIn, 15_000) : undefined;
-  signInTimer?.unref();
-  if (options.checkSignIn) checkSignIn();
-  // The first pass also deletes objects a crash left behind between discarding rows and deleting.
-  const pruneAgentSessions = () =>
-    void agentSessions
-      ?.prune()
-      .catch((error: unknown) =>
-        journalCaught(error, "runner-coordinator.openRunnerCoordinator.prune", null),
-      );
-  const pruneTimer = agentSessions ? setInterval(pruneAgentSessions, 60_000) : undefined;
-  pruneTimer?.unref();
-  pruneAgentSessions();
-  const pruneRunnerFiles = () =>
-    void runnerFiles
-      ?.prune()
-      .catch((error: unknown) =>
-        journalCaught(error, "runner-coordinator.openRunnerCoordinator.pruneRunnerFiles", null),
-      );
-  const runnerFilesTimer = runnerFiles ? setInterval(pruneRunnerFiles, 3_600_000) : undefined;
-  runnerFilesTimer?.unref();
-  pruneRunnerFiles();
   return {
     port: listener.port,
-    signingKeys: signing.signingKeys,
     control,
-    work,
-    results,
-    health,
-    models,
-    helpers,
-    artifacts,
-    inputs,
-    transcripts,
-    agentSessions,
     agentRead,
-    runnerFiles,
-    attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
-      work.attachCredentials(runnerId, envelopes),
-    signRetroCommand: (command: RunnerRetroCommand) =>
-      signRunnerRetroCommand({
-        keyId: signing.signingKeys[0].keyId,
-        privateKey: signing.privateKey,
-        command,
-      }),
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       return (
         (await http.browser(request, principal, sessionIds)) ?? health.browser(request, principal)
@@ -385,15 +420,35 @@ export async function openRunnerCoordinator(options: {
     },
     /** `POST /api/runner-enrollments`: a host enrolls itself with a member's token. */
     async hostEnrollment(request: Request) {
-      return withSigningKeys(await http.hostEnrollment(request), signing.signingKeys);
+      return withSigningKeys(await http.hostEnrollment(request), signingKeys);
     },
     async stop() {
       clearInterval(timer);
-      clearInterval(modelTimer);
-      clearInterval(signInTimer);
-      clearInterval(pruneTimer);
-      clearInterval(runnerFilesTimer);
       await listener?.stop();
+    },
+  };
+}
+
+export type RunnerHttp = Awaited<ReturnType<typeof startRunnerHttp>>;
+
+/** The combined path for `all` and `web`: shared services plus the runner HTTPS listener. */
+export async function openRunnerCoordinator(options: RunnerServiceOptions & RunnerHttpOptions) {
+  const services = await openRunnerServices(options);
+  const http = await startRunnerHttp(services, options).catch(async (error: unknown) => {
+    await services.stop();
+    throw error;
+  });
+  return {
+    ...services,
+    port: http.port,
+    control: http.control,
+    agentRead: http.agentRead,
+    browser: http.browser,
+    hostEnrollment: http.hostEnrollment,
+    http,
+    async stop() {
+      await http.stop();
+      await services.stop();
     },
   };
 }
