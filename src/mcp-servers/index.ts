@@ -11,3 +11,22 @@ export {
 export type { McpServer, McpTool } from "./settings";
 export { fetchMcpCatalog, mcpFailure, mcpHostTools, planMcpTools } from "./tools";
 export type { McpConnection } from "./tools";
+export {
+  mcpServerReference,
+  mcpToolSource,
+  parseScopedMcpConfirmation,
+  readScopedMcpServers,
+  refreshScopedCatalog,
+  scopedConnectionProblem,
+  scopedMcpPlan,
+  testScopedRead,
+  writeScopedMcpServers,
+} from "./scoped";
+export type {
+  McpServerReference,
+  ScopedMcpCatalog,
+  ScopedMcpOptions,
+  ScopedMcpPlan,
+  ScopedMcpReadTest,
+  ScopedMcpServer,
+} from "./scoped";

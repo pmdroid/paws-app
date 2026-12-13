@@ -55,6 +55,7 @@ export type { PlanningSettings } from "./planning";
 export {
   connectionSwitches,
   experimentalSettings,
+  readCustomMcpConnections,
   readSlackAgentGate,
   slackAgentRevisionCurrent,
   storedExperimental,
