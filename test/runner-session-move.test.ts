@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import { sql, type SQL } from "drizzle-orm";
-import { RunnerCapacityWait } from "../src/core";
+import { OUT_OF_MEMORY_MOVE_BODY, RunnerCapacityWait } from "../src/core";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -24,6 +24,7 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { handedOverFromSteps } from "../src/runner-placement";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
@@ -398,6 +399,15 @@ beforeAll(async () => {
 afterAll(() => context.cleanup());
 
 const exec = (query: SQL) => execute(context.db, query);
+const activeItemId = async (db: Db) =>
+  (await db.run((q) =>
+    q.one(
+      q.orm
+        .select({ id: q.t.run.itemId })
+        .from(q.t.run)
+        .where(sql`status='active' AND id IN (SELECT run_id FROM runner_work)`),
+    ),
+  ))!.id;
 
 const FALLBACK =
   "Moved this run to B because A is offline. Starting a new session from the last pushed commit: the earlier session couldn't be restored";
@@ -524,6 +534,32 @@ test("answering Retry on another runner after an overloaded check timeout moves 
   });
   expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
   expect(onB.restoreSession?.generation).toBe(sealed!.generation);
+});
+
+test("the automatic move after an out-of-memory stop takes the next turn to a runner with more memory", async () => {
+  const { runners } = context;
+  const digest = createHash("sha256").update(OUT_OF_MEMORY_MOVE_BODY).digest("hex");
+  let handedOver: unknown;
+  try {
+    const { onA, onB } = await context.move({
+      async change() {
+        await context.work.heartbeat(runners.a);
+        await exec(sql`UPDATE runner_host_status SET memory_total_bytes=CASE runner_id
+          WHEN ${runners.a} THEN 4000000000 ELSE 16000000000 END`);
+        await exec(sql`UPDATE runner_result SET payload=payload || '{"failureReason":"out_of_memory"}'::jsonb
+          WHERE run_id IN (SELECT id FROM run WHERE status='active')`);
+        await exec(sql`INSERT INTO work_item_event(item_id,version,at,from_state,to_state,event,kind,reason,payload_digest)
+          SELECT item_id, 1000, ${context.now}, 'running', 'queued', 'restart', 'restart', 'follow_up', ${digest}
+          FROM run WHERE status='active' AND id IN (SELECT run_id FROM runner_work)`);
+        const itemId = await activeItemId(context.db);
+        handedOver = await context.db.run((q) => handedOverFromSteps(q, itemId));
+      },
+    });
+    expect(handedOver).toMatchObject({ from: runners.a, needsMoreMemory: true, exclude: [] });
+    expect([onA.runnerId, onB.runnerId]).toEqual([runners.a, runners.b]);
+  } finally {
+    await exec(sql`UPDATE runner_host_status SET memory_total_bytes=NULL`);
+  }
 });
 
 test("a run moved after waiting for a slot on its pinned runner takes its next turn on another runner", async () => {

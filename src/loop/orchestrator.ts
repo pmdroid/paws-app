@@ -397,8 +397,10 @@ import {
   recoveryBudgetIn,
   AgentHungError,
   RemoteRunTimedOut,
+  OUT_OF_MEMORY_MOVE_BODY,
   OUT_OF_MEMORY_REASON,
   OUT_OF_MEMORY_RETRY,
+  OUT_OF_MEMORY_RETRY_BODY,
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
@@ -6097,12 +6099,13 @@ export class Orchestrator {
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
         finished.state === "running" &&
-        (await this.askOutOfMemory(
-          finished,
-          run.id,
-          executed.run.errorMessage,
-          profiles.implementer,
-        ))
+        ((await this.retryOutOfMemory(finished, run.id, profiles.implementer)) ||
+          (await this.askOutOfMemory(
+            finished,
+            run.id,
+            executed.run.errorMessage,
+            profiles.implementer,
+          )))
       )
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
@@ -8240,6 +8243,53 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return true;
   }
 
+  private *largerRunnerSteps(
+    q: Q,
+    itemId: string,
+    runId: string,
+    profile: { agent: string; model?: string | null },
+    now: number,
+  ): Steps<{ runnerId: string | undefined; larger: boolean }> {
+    const { itemRunners } = this.options;
+    const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
+    const bigger = runnerId === undefined ? null : yield* largerRunnerIdsSteps(q, runnerId);
+    const verdicts =
+      bigger && bigger.length > 0 && itemRunners
+        ? yield* itemRunners(q, itemId, profile, now)
+        : null;
+    const larger =
+      verdicts?.runners.some(
+        (runner) =>
+          bigger!.includes(runner.id) &&
+          (runner.rejection === null || runner.rejection.startsWith("run pinned to ")),
+      ) ?? false;
+    return { runnerId, larger };
+  }
+
+  private async retryOutOfMemory(
+    item: WorkItemRecord,
+    runId: string,
+    profile: { agent: string; model?: string | null },
+  ): Promise<boolean> {
+    const digests = [OUT_OF_MEMORY_MOVE_BODY, OUT_OF_MEMORY_RETRY_BODY].map((body) =>
+      createHash("sha256").update(body).digest("hex"),
+    );
+    const history = await this.store.run((q) => listWorkItemEventRowsSteps(q, item.id));
+    if (history.some((row) => row.event === "restart" && digests.includes(row.payloadDigest ?? "")))
+      return false;
+    const now = this.now();
+    const { runnerId, larger } = await this.store.transaction((q) =>
+      this.largerRunnerSteps(q, item.id, runId, profile, now),
+    );
+    const body = larger ? OUT_OF_MEMORY_MOVE_BODY : OUT_OF_MEMORY_RETRY_BODY;
+    if ((await restart(this.store, item, { reason: "follow_up", body, now })) === null)
+      return false;
+    (this.options.journal ?? journal)(
+      `oom auto-retry item=${item.id} run=${runId} runner=${runnerId ?? "unknown"} move=${larger}`,
+    );
+    return true;
+  }
+
   private async askOutOfMemory(
     item: WorkItemRecord,
     runId: string,
@@ -8250,20 +8300,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (sessionId === null) return false;
     const now = this.now();
     const cause = (message ?? "The runner ran out of memory.").split("\n\n")[0]!.trim();
-    const { itemRunners } = this.options;
+    const largerRunnerSteps = (q: Q) => this.largerRunnerSteps(q, item.id, runId, profile, now);
     await this.store.transaction(function* (q) {
-      const runnerId = (yield* runPlacementCommandSteps(q, runId))?.runnerId;
-      const bigger = runnerId === undefined ? null : yield* largerRunnerIdsSteps(q, runnerId);
-      const verdicts =
-        bigger && bigger.length > 0 && itemRunners
-          ? yield* itemRunners(q, item.id, profile, now)
-          : null;
-      const larger =
-        verdicts?.runners.some(
-          (runner) =>
-            bigger!.includes(runner.id) &&
-            (runner.rejection === null || runner.rejection.startsWith("run pinned to ")),
-        ) ?? false;
+      const { larger } = yield* largerRunnerSteps(q);
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
       return yield* askSteps(
         q,
