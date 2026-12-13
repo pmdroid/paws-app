@@ -155,7 +155,7 @@ export const linkAsk = pgTable(
     ),
     check(
       "link_ask_check_3",
-      sql`decision IN ('approve', 'changes', 'answer', 'rethink', 'continue', 'stop')`,
+      sql`decision IN ('approve', 'changes', 'answer', 'rethink', 'continue', 'split', 'stop')`,
     ),
     check(
       "link_ask_check_4",
