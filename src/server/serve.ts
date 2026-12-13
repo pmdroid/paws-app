@@ -145,6 +145,9 @@ import {
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
+  SLACK_MODEL_SETTINGS_PATH,
+  handleSlackModelSettingsRequest,
+  homeSlackModel,
   type TelemetrySettingsOptions,
   handleStorageCleanupRequest,
   handleStorageUsageRequest,
@@ -1151,6 +1154,26 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (
       (await handleConnectionsSettingsRequest(request, {
         connections: homeConnections(secrets.agentSettings.home, store),
+        workspaceId,
+        csrfToken,
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
+  }
+  if (
+    (path === SLACK_MODEL_SETTINGS_PATH || path.startsWith(`${SLACK_MODEL_SETTINGS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const home = secrets.agentSettings.home;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (
+      (await handleSlackModelSettingsRequest(request, {
+        home,
+        settings: homeSlackModel(home, store),
         workspaceId,
         csrfToken,
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),

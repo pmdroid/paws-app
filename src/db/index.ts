@@ -217,3 +217,4 @@ export * from "./runner-packages";
 export * from "./ci-runs";
 export * from "./cost-export";
 export * from "./connections";
+export * from "./slack-model";

@@ -121,6 +121,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
+| `src/slack-model`                                        | Slack agent model provider: settings, sealed key and connection check |
 | `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
