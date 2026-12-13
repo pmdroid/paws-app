@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -582,6 +583,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
       expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("size=64m");
+      expect(readdirSync(dir).filter((name) => /^fstab\.\w{6}$/.test(name))).toEqual([]);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};
     });

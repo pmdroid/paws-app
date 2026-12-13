@@ -65,7 +65,7 @@ type Entry = {
   };
 };
 const HELPER_REPOSITORY_MS = 120_000;
-const WRITE_ERROR = /\b(ENOSPC|EDQUOT)\b/;
+const WRITE_ERROR = /^(ENOSPC|EDQUOT)$/;
 const unanswered = { text: "Paws could not answer that tool.", isError: true };
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" &&
@@ -228,7 +228,7 @@ export async function openRunnerHealthRuntime(options: {
     let cause = error;
     for (let depth = 0; cause && depth < 5; depth++, cause = (cause as Error).cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
-      const matched = WRITE_ERROR.exec(`${(cause as NodeJS.ErrnoException).code} ${message}`)?.[1];
+      const matched = WRITE_ERROR.exec(String((cause as NodeJS.ErrnoException).code))?.[1];
       if (!matched) continue;
       if (entry.command.type === "helper" || entry.result) return;
       const result = RunnerHealthResultSchema.parse({
