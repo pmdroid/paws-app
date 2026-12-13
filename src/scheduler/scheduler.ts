@@ -93,7 +93,6 @@ import {
 const TICK = JOB_KIND.schedulerTick;
 const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
-const SLOT_MOVE_WAIT_MS = SESSION_GRACE_MS;
 const SLOT_MOVE_EVERY_MS = 60 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 export const PLANNING_PLACES = 4;
@@ -1013,7 +1012,7 @@ async function admit(
       const hold = pinnedHolds?.get(item.id);
       const runId = item.currentRunId;
       if (!hold?.runnerId || hold.since === null) continue;
-      const early = now - hold.since < SLOT_MOVE_WAIT_MS;
+      const early = now - hold.since < SESSION_GRACE_MS;
       if (early && !options.storedSessionMove) continue;
       if (!runId || held.some((entry) => entry.itemId === item.id)) continue;
       const verdicts = yield* verdictsFor(item.id);
