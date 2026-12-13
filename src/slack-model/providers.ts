@@ -190,7 +190,7 @@ function calledTool(provider: ModelProvider, body: Json): boolean {
 // such as a smaller sibling or a `:free` variant, is a different model.
 const SNAPSHOT_SUFFIX = /^-(\d{4}-\d{2}-\d{2}|\d{8})$/;
 
-function sameModel(requested: string, answered: unknown): boolean {
+export function sameModel(requested: string, answered: unknown): boolean {
   if (typeof answered !== "string") return false;
   if (answered === requested) return true;
   return answered.startsWith(requested) && SNAPSHOT_SUFFIX.test(answered.slice(requested.length));

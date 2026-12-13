@@ -1,4 +1,13 @@
-import { bigint, boolean, check, integer, pgTable, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { workspace } from "./workspace";
 
@@ -48,3 +57,37 @@ export const slackModelKey = pgTable("slack_model_key", {
   ciphertext: text().notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
+
+export const slackModelUsage = pgTable(
+  "slack_model_usage",
+  {
+    requestId: text("request_id").notNull(),
+    attempt: integer().notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    slackUserId: text("slack_user_id").notNull(),
+    provider: text().notNull(),
+    model: text().notNull(),
+    responseModel: text("response_model"),
+    settingsRevision: bigint("settings_revision", { mode: "number" }).notNull(),
+    sent: boolean().notNull(),
+    status: text().notNull(),
+    failure: text(),
+    steps: integer().notNull().default(0),
+    toolCalls: integer("tool_calls").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    cachedInputTokens: bigint("cached_input_tokens", { mode: "number" }).notNull().default(0),
+    reasoningTokens: bigint("reasoning_tokens", { mode: "number" }).notNull().default(0),
+    totalTokens: bigint("total_tokens", { mode: "number" }).notNull().default(0),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    finishedAt: bigint("finished_at", { mode: "number" }),
+    latencyMs: integer("latency_ms"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.requestId, t.attempt] }),
+    index("slack_model_usage_workspace").on(t.workspaceId, t.startedAt),
+    check("slack_model_usage_status", sql`status IN ('running','answered','failed')`),
+  ],
+);
