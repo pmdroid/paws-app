@@ -17,23 +17,43 @@ import {
   completeArtifactAttemptSteps,
   enqueueOutboxOnceSteps,
   getArtifactSteps,
+  getArtifactUploadGrantSteps,
+  getArtifactUploadSteps,
   getEvidenceSteps,
   latestEvidence,
   listEvidenceSteps,
   markArtifactSteps,
+  removeArtifactUploadGrantSteps,
   saveArtifactSteps,
+  saveArtifactUploadSteps,
+  storeArtifactObjectSteps,
   type Db,
   type Q,
   type Steps,
 } from "../db";
-import type { StoredEvidence, WorkItemRecord } from "../db";
+import type { StoredArtifact, StoredEvidence, WorkItemRecord } from "../db";
 import type { LinearFileTransfer, PreparedLinearUpload } from "../linear";
-import { readSecretFile, removeSecret, saveSecret, secretFileExists } from "../credentials";
+import {
+  openSecret,
+  readSecretFile,
+  removeSecret,
+  sealSecret,
+  secretFileExists,
+} from "../credentials";
+import { missingRunFileObject, RUN_FILE_CHUNK_BYTES, type RunFileObjects } from "../run-files";
 import type { PublishedEvidence } from "../closeout-spec";
 import { pawsIssueUrl } from "./open-findings";
 import { rejectedEvidenceIdsSteps } from "../questions";
 
-export function createLinearArtifactReader(options: { store: Db; secretsDir: string }) {
+export type LinearArtifactObjects = () => RunFileObjects | null;
+
+const SNAPSHOT_LIMIT = 10 * 1024 * 1024;
+
+export function createLinearArtifactReader(options: {
+  store: Db;
+  secretsDir: string;
+  objects?: LinearArtifactObjects;
+}) {
   const { store } = options;
   return async (
     id: string,
@@ -43,18 +63,92 @@ export function createLinearArtifactReader(options: { store: Db; secretsDir: str
     if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)) return null;
     const artifact = await store.run((q) => getArtifactSteps(q, id));
     if (artifact === null) return null;
-    const directory = join(options.secretsDir, "linear-artifacts");
+    const bytes = await readSnapshot(artifact, options);
+    signal?.throwIfAborted();
+    if (bytes === null) throw missingSnapshot(artifact);
+    if (!matches(bytes, artifact)) throw new Error("Artifact snapshot integrity check failed");
+    return { bytes, mimeType: artifact.mimeType, displayName: artifact.displayName };
+  };
+}
+
+function missingSnapshot(artifact: StoredArtifact): Error {
+  const where = artifact.objectKey
+    ? `shared storage at ${artifact.objectKey}`
+    : `local storage under secrets/linear-artifacts on this host`;
+  return new Error(
+    `Artifact ${artifact.id} snapshot is missing from ${where}. Publishing the same file again restores it.`,
+  );
+}
+
+function matches(bytes: Uint8Array, artifact: Pick<StoredArtifact, "sizeBytes" | "sha256">) {
+  return bytes.byteLength === artifact.sizeBytes && digest(bytes) === artifact.sha256;
+}
+
+async function readSnapshot(
+  artifact: StoredArtifact,
+  options: { secretsDir: string; objects?: LinearArtifactObjects },
+): Promise<Uint8Array | null> {
+  if (artifact.sizeBytes > SNAPSHOT_LIMIT) throw new Error("Artifact snapshot is too large");
+  if (artifact.objectKey) {
+    const objects = options.objects?.() ?? null;
+    if (objects === null)
+      throw new Error(
+        `Artifact ${artifact.id} is in shared storage, and this Paws instance has no shared storage configured`,
+      );
+    const parts: Uint8Array[] = [];
+    for (let n = 0; n * RUN_FILE_CHUNK_BYTES < artifact.sizeBytes; n++) {
+      try {
+        parts.push(await objects.read(`${artifact.objectKey}/${n}`));
+      } catch (error) {
+        if (!missingRunFileObject(error)) throw error;
+        journalCaught(error, "artifacts.readSnapshot.object", artifact.itemId, "object is missing");
+        return null;
+      }
+    }
+    return new Uint8Array(Buffer.concat(parts));
+  }
+  const directory = join(options.secretsDir, "linear-artifacts");
+  try {
     for (const path of [options.secretsDir, directory]) {
       const info = await lstat(path);
       if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0)
         throw new Error("Artifact storage must be a private directory");
     }
-    const bytes = await readPrivate(join(directory, `${artifact.id}.bytes`), 10 * 1024 * 1024);
-    signal?.throwIfAborted();
-    if (bytes.byteLength !== artifact.sizeBytes || digest(bytes) !== artifact.sha256)
-      throw new Error("Artifact snapshot integrity check failed");
-    return { bytes, mimeType: artifact.mimeType, displayName: artifact.displayName };
-  };
+    return await readPrivate(join(directory, `${artifact.id}.bytes`), SNAPSHOT_LIMIT);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    journalCaught(error, "artifacts.readSnapshot.local", artifact.itemId, "file is missing");
+    return null;
+  }
+}
+
+async function writeSnapshotObject(
+  store: Db,
+  artifact: StoredArtifact,
+  bytes: Uint8Array,
+  options: { secretsDir: string; objects?: LinearArtifactObjects },
+): Promise<StoredArtifact> {
+  const objects = options.objects?.() ?? null;
+  if (objects === null) {
+    if (artifact.objectKey)
+      throw new Error(
+        `Artifact ${artifact.id} is in shared storage, and this Paws instance has no shared storage configured`,
+      );
+    await guardDirectory(options.secretsDir);
+    const directory = join(options.secretsDir, "linear-artifacts");
+    await guardDirectory(directory);
+    await writeAtomic(join(directory, `${artifact.id}.bytes`), bytes);
+    return artifact;
+  }
+  const objectKey = artifact.objectKey ?? `linear-artifacts/${artifact.id}`;
+  for (let n = 0; n * RUN_FILE_CHUNK_BYTES < bytes.byteLength; n++)
+    await objects.write(
+      `${objectKey}/${n}`,
+      bytes.subarray(n * RUN_FILE_CHUNK_BYTES, (n + 1) * RUN_FILE_CHUNK_BYTES),
+    );
+  if (artifact.objectKey !== objectKey)
+    await store.run((q) => storeArtifactObjectSteps(q, artifact.id, objectKey));
+  return { ...artifact, objectKey };
 }
 
 export async function publishedEvidence(store: Db, itemId: string): Promise<PublishedEvidence[]> {
@@ -317,6 +411,7 @@ export async function createLinearArtifactPublisher(options: {
   store: Db;
   files: LinearFileTransfer;
   secretsDir: string;
+  objects?: LinearArtifactObjects;
   itemId: string;
   issueId?: string;
   sessionId: string;
@@ -374,17 +469,9 @@ export async function createLinearArtifactPublisher(options: {
   ): Promise<PublishedArtifact> {
     signal.throwIfAborted();
     const bytes = new Uint8Array(await artifact.bytes.arrayBuffer());
-    if (
-      bytes.byteLength > 10 * 1024 * 1024 ||
-      bytes.byteLength !== artifact.sizeBytes ||
-      digest(bytes) !== artifact.sha256
-    ) {
+    if (bytes.byteLength > SNAPSHOT_LIMIT || !matches(bytes, artifact))
       throw new Error("Artifact snapshot is invalid");
-    }
-    await guardDirectory(options.secretsDir);
-    const directory = join(options.secretsDir, "linear-artifacts");
-    await guardDirectory(directory);
-    const row = await store.run((q) =>
+    const saved = await store.run((q) =>
       saveArtifactSteps(
         q,
         {
@@ -403,25 +490,17 @@ export async function createLinearArtifactPublisher(options: {
         now(),
       ),
     );
-    const snapshotPath = join(directory, `${row.id}.bytes`);
-    try {
-      await readPrivate(snapshotPath, 10 * 1024 * 1024);
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      journalCaught(
-        error,
-        "artifacts.publish.readPrivate",
-        options.itemId,
-        "optional file may be absent",
-      );
-      await writeAtomic(snapshotPath, bytes);
+    const unshared = saved.objectKey == null && (options.objects?.() ?? null) !== null;
+    let row = saved;
+    let persisted = unshared ? null : await readSnapshot(row, options);
+    if (persisted === null) {
+      row = await writeSnapshotObject(store, row, bytes, options);
+      persisted = await readSnapshot(row, options);
+      if (persisted === null) throw missingSnapshot(row);
     }
-    const persisted = await readPrivate(snapshotPath, 10 * 1024 * 1024);
-    if (digest(persisted) !== row.sha256 || persisted.byteLength !== row.sizeBytes) {
-      throw new Error("Artifact snapshot integrity check failed");
-    }
-    const manifestPath = join(directory, `${row.id}.upload`);
-    const grantPath = join(options.secretsDir, `linear-upload-${row.id}`);
+    if (!matches(persisted, row)) throw new Error("Artifact snapshot integrity check failed");
+    const snapshot = persisted;
+    const grantName = `linear-upload-${row.id}`;
     const prepare = async (): Promise<PreparedLinearUpload> => {
       const upload = await options.files.prepareUpload({
         filename: row.displayName,
@@ -429,25 +508,31 @@ export async function createLinearArtifactPublisher(options: {
         size: row.sizeBytes,
         signal,
       });
-      await saveUpload(manifestPath, grantPath, upload, now());
+      const preparedAt = now();
+      const sealed = sealSecret(
+        options.secretsDir,
+        grantName,
+        JSON.stringify({ uploadUrl: upload.uploadUrl, headers: upload.headers ?? [] }),
+      );
+      await store.transaction((q) =>
+        saveArtifactUploadSteps(
+          q,
+          row.id,
+          { assetUrl: upload.assetUrl, expiresAt: preparedAt + UPLOAD_GRANT_MS, preparedAt },
+          sealed,
+        ),
+      );
       return upload;
     };
     let assetUrl = row.assetUrl;
     if (assetUrl === null) {
       try {
-        const manifest = await readManifest(manifestPath);
+        const prepared = await store.run((q) => getArtifactUploadSteps(q, row.id));
         let remoteMissing = false;
-        if (manifest !== null) {
-          if (
-            manifest.filename !== row.displayName ||
-            manifest.contentType !== row.mimeType ||
-            manifest.size !== row.sizeBytes
-          ) {
-            throw new Error("Artifact upload state does not match the snapshot");
-          }
+        if (prepared !== null) {
           try {
-            const remote = await options.files.download({ url: manifest.assetUrl, signal });
-            if (digest(remote.bytes) === row.sha256) assetUrl = manifest.assetUrl;
+            const remote = await options.files.download({ url: prepared.assetUrl, signal });
+            if (digest(remote.bytes) === row.sha256) assetUrl = prepared.assetUrl;
           } catch (error) {
             signal.throwIfAborted();
             if (!(error instanceof Error) || !error.message.includes("HTTP 404")) throw error;
@@ -456,12 +541,22 @@ export async function createLinearArtifactPublisher(options: {
           }
         }
         if (assetUrl === null) {
-          const grant =
-            manifest !== null && manifest.expiresAt > now() ? readGrant(grantPath) : null;
+          const sealed =
+            prepared !== null && prepared.expiresAt > now()
+              ? await store.run((q) => getArtifactUploadGrantSteps(q, row.id))
+              : null;
           let upload: PreparedLinearUpload =
-            manifest !== null && grant !== null ? { ...manifest, ...grant } : await prepare();
+            prepared !== null && sealed !== null
+              ? {
+                  filename: row.displayName,
+                  contentType: row.mimeType,
+                  size: row.sizeBytes,
+                  assetUrl: prepared.assetUrl,
+                  ...openGrant(options.secretsDir, grantName, sealed),
+                }
+              : await prepare();
           try {
-            assetUrl = (await options.files.uploadPrepared({ upload, bytes: persisted, signal }))
+            assetUrl = (await options.files.uploadPrepared({ upload, bytes: snapshot, signal }))
               .assetUrl;
           } catch (error) {
             signal.throwIfAborted();
@@ -469,7 +564,7 @@ export async function createLinearArtifactPublisher(options: {
               throw error;
             journalCaught(error, "artifacts.publish.uploadPrepared", options.itemId);
             upload = await prepare();
-            assetUrl = (await options.files.uploadPrepared({ upload, bytes: persisted, signal }))
+            assetUrl = (await options.files.uploadPrepared({ upload, bytes: snapshot, signal }))
               .assetUrl;
           }
         }
@@ -492,8 +587,10 @@ export async function createLinearArtifactPublisher(options: {
     const label = row.displayName.replace(/[\\[\]]/g, "\\$&");
     const body = `${row.mimeType.startsWith("image/") ? "!" : ""}[${label}](<${assetUrl}>)`;
     const uploaded = assetUrl;
+    const artifactId = row.id;
     await store.transaction(function* (q) {
-      yield* markArtifactSteps(q, row.id, uploaded);
+      yield* markArtifactSteps(q, artifactId, uploaded);
+      yield* removeArtifactUploadGrantSteps(q, artifactId);
       if (yield* artifactAttachmentRequestedSteps(q, options.itemId, identityHash)) {
         if (!options.issueId) throw new Error("Issue attachment is unavailable");
         yield* enqueueOutboxOnceSteps(q, {
@@ -502,11 +599,11 @@ export async function createLinearArtifactPublisher(options: {
           delivery: "ordered",
           priority: 0,
           orderingKey: options.sessionId,
-          idempotencyKey: `artifact-card:${options.sessionId}:${generation}:${row.id}`,
+          idempotencyKey: `artifact-card:${options.sessionId}:${generation}:${artifactId}`,
           generation,
           now: now(),
           payload: {
-            id: row.id,
+            id: artifactId,
             itemId: options.itemId,
             issueId: options.issueId,
             title: row.displayName,
@@ -520,13 +617,12 @@ export async function createLinearArtifactPublisher(options: {
         delivery: "ordered",
         priority: 0,
         orderingKey: options.sessionId,
-        idempotencyKey: `artifact:${options.sessionId}:${generation}:${row.id}`,
+        idempotencyKey: `artifact:${options.sessionId}:${generation}:${artifactId}`,
         generation,
         now: now(),
-        payload: { id: row.id, sessionId: options.sessionId, kind: "thought", body },
+        payload: { id: artifactId, sessionId: options.sessionId, kind: "thought", body },
       });
     });
-    if (secretFileExists(grantPath)) await removeSecret(grantPath);
     return { url: assetUrl, displayName: row.displayName };
   }
 }
@@ -580,73 +676,66 @@ async function readPrivate(path: string, limit: number): Promise<Uint8Array> {
 
 const UPLOAD_GRANT_MS = 10 * 60 * 1000;
 
-type UploadManifest = {
-  filename: string;
-  contentType: string;
-  size: number;
-  assetUrl: string;
-  expiresAt: number;
-};
-
-async function readManifest(path: string): Promise<UploadManifest | null> {
-  try {
-    const text = new TextDecoder().decode(await readPrivate(path, 64 * 1024));
-    const { filename, contentType, size, assetUrl, expiresAt } = JSON.parse(text);
-    return { filename, contentType, size, assetUrl, expiresAt: Number(expiresAt ?? 0) };
-  } catch (error) {
-    if (!isMissing(error)) throw new Error("Artifact upload state is invalid", { cause: error });
-    journalCaught(error, "artifacts.readManifest", null, "optional file may be absent");
-    return null;
-  }
-}
-
-function readGrant(path: string): Pick<PreparedLinearUpload, "uploadUrl" | "headers"> | null {
-  const text = readSecretFile(path, false);
-  if (text === null) return null;
-  const { uploadUrl, headers } = JSON.parse(text);
+function openGrant(
+  secretsDir: string,
+  name: string,
+  sealed: string,
+): Pick<PreparedLinearUpload, "uploadUrl" | "headers"> {
+  const { uploadUrl, headers } = JSON.parse(openSecret(secretsDir, name, sealed));
   return { uploadUrl, headers };
 }
 
-async function saveUpload(
-  manifestPath: string,
-  grantPath: string,
-  upload: Omit<PreparedLinearUpload, "uploadUrl" | "headers"> &
-    Partial<PreparedLinearUpload> & { expiresAt?: number },
-  preparedAt: number,
-): Promise<void> {
-  const { uploadUrl, headers, filename, contentType, size, assetUrl } = upload;
-  if (uploadUrl !== undefined)
-    await saveSecret(grantPath, JSON.stringify({ uploadUrl, headers: headers ?? [] }));
-  const expiresAt = upload.expiresAt ?? preparedAt + UPLOAD_GRANT_MS;
-  const manifest: UploadManifest = { filename, contentType, size, assetUrl, expiresAt };
-  await writeAtomic(manifestPath, new TextEncoder().encode(JSON.stringify(manifest)));
-}
-
-export async function convertLinearUploadManifests(secretsDir: string, now = Date.now()) {
+export async function importLinearUploadManifests(
+  store: Db,
+  secretsDir: string,
+  now = Date.now(),
+): Promise<number> {
   const directory = join(secretsDir, "linear-artifacts");
   const names = await readdir(directory).catch((error: unknown) => {
     if (!isMissing(error)) throw error;
-    journalCaught(error, "artifacts.convertLinearUploadManifests", null, "no artifacts yet");
+    journalCaught(error, "artifacts.importLinearUploadManifests", null, "no artifacts yet");
     return [];
   });
-  let converted = 0;
+  let imported = 0;
   for (const name of names) {
     const match = /^(.+)\.upload$/.exec(name);
     if (match === null) continue;
+    const id = match[1]!;
     const path = join(directory, name);
-    const grantPath = join(secretsDir, `linear-upload-${match[1]}`);
+    const grantPath = join(secretsDir, `linear-upload-${id}`);
     try {
-      const upload = JSON.parse(new TextDecoder().decode(await readPrivate(path, 64 * 1024)));
-      if (upload.uploadUrl !== undefined || upload.headers !== undefined) {
-        await saveUpload(path, grantPath, upload, now);
-        converted++;
-      } else if (Number(upload.expiresAt ?? 0) <= now && secretFileExists(grantPath))
-        await removeSecret(grantPath);
+      const manifest = JSON.parse(new TextDecoder().decode(await readPrivate(path, 64 * 1024)));
+      const grant =
+        manifest.uploadUrl !== undefined
+          ? { uploadUrl: manifest.uploadUrl, headers: manifest.headers ?? [] }
+          : JSON.parse(readSecretFile(grantPath, false) ?? "null");
+      const sealed =
+        grant === null
+          ? null
+          : sealSecret(secretsDir, `linear-upload-${id}`, JSON.stringify(grant));
+      const saved = await store.transaction(function* (q) {
+        if ((yield* getArtifactSteps(q, id)) === null) return false;
+        if ((yield* getArtifactUploadSteps(q, id)) !== null) return false;
+        yield* saveArtifactUploadSteps(
+          q,
+          id,
+          {
+            assetUrl: String(manifest.assetUrl),
+            expiresAt: Number(manifest.expiresAt ?? now + UPLOAD_GRANT_MS),
+            preparedAt: now,
+          },
+          sealed,
+        );
+        return true;
+      });
+      if (saved) imported++;
+      await unlink(path);
+      if (secretFileExists(grantPath)) await removeSecret(grantPath);
     } catch (error) {
-      journalCaught(error, "artifacts.convertLinearUploadManifests.file");
+      journalCaught(error, "artifacts.importLinearUploadManifests.file");
     }
   }
-  return converted;
+  return imported;
 }
 
 async function writeAtomic(path: string, bytes: Uint8Array): Promise<void> {

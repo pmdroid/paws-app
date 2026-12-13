@@ -941,6 +941,7 @@ import {
   publishedEvidenceSteps,
   pullRequestEvidenceIdsSteps,
   type EvidenceSink,
+  type LinearArtifactObjects,
 } from "./artifacts";
 import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
@@ -1094,6 +1095,7 @@ export type OrchestratorOptions = {
   githubInstallation?: GitHubIntegration;
   files?: LinearFileTransfer | null;
   secretsDir?: string;
+  linearArtifactObjects?: LinearArtifactObjects;
   /**
    * Closeout videos and screenshots. Links are `<publicUrl>/evidence/<id>`. With `root` and
    * `files`, the files are also uploaded to Linear and shown inline.
@@ -15160,6 +15162,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             store: this.store,
             files: this.options.files,
             secretsDir: this.options.secretsDir,
+            ...(this.options.linearArtifactObjects
+              ? { objects: this.options.linearArtifactObjects }
+              : {}),
             itemId: item.id,
             issueId: item.linearIssueId,
             sessionId,

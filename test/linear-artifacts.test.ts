@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, readFile, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, readFile, readdir, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ArtifactSnapshot, PublishArtifactContext } from "../src/acp";
 import {
   artifactPublicationReady,
@@ -21,10 +21,14 @@ import {
 } from "../src/db";
 import { createLinearFileTransfer } from "../src/linear";
 import {
-  convertLinearUploadManifests,
   createLinearArtifactPublisher,
   createLinearArtifactReader,
+  importLinearUploadManifests,
+  type LinearArtifactObjects,
 } from "../src/loop";
+import { createFakeRunFileObjects, withSealedRunFileObjects } from "../src/run-files";
+import { saveSecret } from "../src/credentials";
+import { handleStatusRequest } from "../src/dashboard";
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";
 
@@ -48,7 +52,12 @@ const context: PublishArtifactContext = {
 };
 
 async function setup(
-  options: { failAfterUpload?: boolean; fail?: boolean; expired?: boolean } = {},
+  options: {
+    failAfterUpload?: boolean;
+    fail?: boolean;
+    expired?: boolean;
+    objects?: LinearArtifactObjects;
+  } = {},
   database?: { db: Db; close(): Promise<void> },
 ) {
   const { db, close } = database ?? (await tempStore());
@@ -94,16 +103,26 @@ async function setup(
       return stored === null ? new Response(null, { status: 404 }) : new Response(stored);
     },
   });
-  const publisher = (store = db, now = Date.now) =>
+  const publisher = (store = db, now = Date.now, home = secretsDir) =>
     createLinearArtifactPublisher({
       store,
       files,
-      secretsDir,
+      secretsDir: home,
+      ...(options.objects ? { objects: options.objects } : {}),
       itemId: "item",
+      issueId: "issue",
       sessionId: "session",
       now,
     });
-  return { db, close, publisher, secretsDir, prepares: () => prepares, uploads: () => uploads };
+  return {
+    db,
+    close,
+    publisher,
+    secretsDir,
+    objects: options.objects,
+    prepares: () => prepares,
+    uploads: () => uploads,
+  };
 }
 
 test("artifact publication persists immutable bytes privately and a durable inline image", async () => {
@@ -346,29 +365,36 @@ async function plaintext(dir: string): Promise<string> {
   ).join("\n");
 }
 
-test("the signed upload grant stays sealed while retrying and is removed on completion", async () => {
+async function uploadState(db: Db) {
+  return await db.run(function* (q) {
+    const uploads = yield* q.all(q.orm.select().from(q.t.linearArtifactUpload));
+    const grants = yield* q.all(q.orm.select().from(q.t.linearArtifactUploadGrant));
+    return { uploads, grants };
+  });
+}
+
+test("the signed upload grant stays sealed in Postgres while retrying and is removed on completion", async () => {
   const options = { fail: true };
   const env = await setup(options);
   await expect((await env.publisher()).publish(artifact, context)).rejects.toThrow("HTTP 503");
   const row = (await listArtifacts(env.db, "item"))[0]!;
-  const grant = join(env.secretsDir, `linear-upload-${row.id}`);
-  expect(existsSync(grant)).toBe(true);
+  const state = await uploadState(env.db);
+  expect(state.uploads).toEqual([
+    {
+      artifactId: row.id,
+      assetUrl: URL,
+      expiresAt: expect.any(Number),
+      preparedAt: expect.any(Number),
+    },
+  ]);
+  expect(state.grants.map((grant) => grant.artifactId)).toEqual([row.id]);
+  expect(JSON.stringify(state)).not.toContain("private-secret");
   expect(await plaintext(env.secretsDir)).not.toContain("private-secret");
-  expect(
-    JSON.parse(
-      await readFile(join(env.secretsDir, "linear-artifacts", `${row.id}.upload`), "utf8"),
-    ),
-  ).toEqual({
-    filename: "proof.png",
-    contentType: "image/png",
-    size: bytes.length,
-    assetUrl: URL,
-    expiresAt: expect.any(Number),
-  });
+  expect(existsSync(join(env.secretsDir, "linear-artifacts", `${row.id}.upload`))).toBe(false);
   options.fail = false;
   expect(await (await env.publisher()).publish(artifact, context)).toMatchObject({ url: URL });
   expect(env.prepares()).toBe(1);
-  expect(existsSync(grant)).toBe(false);
+  expect((await uploadState(env.db)).grants).toEqual([]);
   expect(JSON.stringify(await listOutbox(env.db, "session"))).not.toContain("private-secret");
   await env.close();
 });
@@ -386,26 +412,163 @@ test("a retry after the upload grant expired asks Linear for a fresh one", async
   await env.close();
 });
 
-test("startup converts a legacy manifest and the retry replays its grant", async () => {
-  const options = { fail: true };
-  const env = await setup(options);
-  await expect((await env.publisher()).publish(artifact, context)).rejects.toThrow("HTTP 503");
+test.each([false, true])(
+  "startup imports a legacy manifest into Postgres and the retry replays its grant, grant in a secret file: %s",
+  async (separateGrant) => {
+    const options = { fail: true };
+    const env = await setup(options);
+    await expect((await env.publisher()).publish(artifact, context)).rejects.toThrow("HTTP 503");
+    const row = (await listArtifacts(env.db, "item"))[0]!;
+    await env.db.run((q) => q.exec(q.orm.delete(q.t.linearArtifactUpload)));
+    const legacy = { filename: "proof.png", contentType: "image/png", size: bytes.length };
+    const grant = { uploadUrl: `${SIGNED}&attempt=0`, headers: [] };
+    const grantPath = join(env.secretsDir, `linear-upload-${row.id}`);
+    if (separateGrant) await saveSecret(grantPath, JSON.stringify(grant));
+    const manifest = join(env.secretsDir, "linear-artifacts", `${row.id}.upload`);
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...legacy, assetUrl: URL, ...(separateGrant ? {} : grant) }),
+      { mode: 0o600 },
+    );
+    expect(await importLinearUploadManifests(env.db, env.secretsDir)).toBe(1);
+    expect(await importLinearUploadManifests(env.db, env.secretsDir)).toBe(0);
+    expect(existsSync(manifest)).toBe(false);
+    expect(existsSync(grantPath)).toBe(false);
+    expect(await plaintext(env.secretsDir)).not.toContain("private-secret");
+    expect(JSON.stringify(await uploadState(env.db))).not.toContain("private-secret");
+    options.fail = false;
+    expect(await (await env.publisher()).publish(artifact, context)).toMatchObject({ url: URL });
+    expect(env.prepares()).toBe(1);
+    expect(env.uploads()).toBe(2);
+    expect((await uploadState(env.db)).grants).toEqual([]);
+    await env.close();
+  },
+);
+
+function sharedObjects() {
+  const raw = createFakeRunFileObjects();
+  const sealed = withSealedRunFileObjects(raw, Buffer.alloc(32, 7));
+  return { raw, objects: () => sealed };
+}
+
+test("a file published to shared storage downloads from another host after the writer's home is gone", async () => {
+  const shared = sharedObjects();
+  const env = await setup({ objects: shared.objects });
+  await (await env.publisher()).publish(artifact, context);
   const row = (await listArtifacts(env.db, "item"))[0]!;
-  const grant = join(env.secretsDir, `linear-upload-${row.id}`);
-  await unlink(grant);
-  const legacy = { filename: "proof.png", contentType: "image/png", size: bytes.length };
-  await writeFile(
-    join(env.secretsDir, "linear-artifacts", `${row.id}.upload`),
-    JSON.stringify({ ...legacy, assetUrl: URL, uploadUrl: `${SIGNED}&attempt=0`, headers: [] }),
+  expect(row.objectKey).toBe(`linear-artifacts/${row.id}`);
+  expect(existsSync(join(env.secretsDir, "linear-artifacts", `${row.id}.bytes`))).toBe(false);
+  expect(shared.raw.writes).toEqual([`linear-artifacts/${row.id}/0`]);
+  expect(
+    Buffer.from(shared.raw.objects.get(`linear-artifacts/${row.id}/0`)!).toString(),
+  ).not.toContain("snapshot bytes");
+  await rm(dirname(env.secretsDir), { recursive: true, force: true });
+  const otherHost = join(tempHome(), "secrets");
+  const read = createLinearArtifactReader({
+    store: env.db,
+    secretsDir: otherHost,
+    objects: shared.objects,
+  });
+  expect(await read(row.id)).toEqual({ bytes, displayName: "proof.png", mimeType: "image/png" });
+  const response = (await handleStatusRequest(
+    new Request(`http://127.0.0.1:8787/api/linear/artifacts/${row.id}?download=1`, {
+      headers: { origin: "http://127.0.0.1:8787" },
+    }),
+    { readLinearArtifact: read },
+  ))!;
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/png");
+  expect(response.headers.get("content-disposition")).toContain('filename="proof.png"');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  await env.close();
+});
+
+test("large snapshots go to shared storage in chunks and read back whole", async () => {
+  const shared = sharedObjects();
+  const env = await setup({ objects: shared.objects });
+  const large = new Uint8Array(1_300_000).map((_, n) => n % 251);
+  await (
+    await env.publisher()
+  ).publish(
+    {
+      ...artifact,
+      sizeBytes: large.length,
+      sha256: createHash("sha256").update(large).digest("hex"),
+      bytes: new Blob([large]),
+    },
+    context,
   );
-  expect(await convertLinearUploadManifests(env.secretsDir)).toBe(1);
-  expect(await convertLinearUploadManifests(env.secretsDir)).toBe(0);
-  expect(await plaintext(env.secretsDir)).not.toContain("private-secret");
-  expect(existsSync(grant)).toBe(true);
-  options.fail = false;
-  expect(await (await env.publisher()).publish(artifact, context)).toMatchObject({ url: URL });
+  const row = (await listArtifacts(env.db, "item"))[0]!;
+  expect(shared.raw.writes).toHaveLength(3);
+  const read = createLinearArtifactReader({ ...env, store: env.db, objects: shared.objects });
+  expect((await read(row.id))?.bytes).toEqual(large);
+  await env.close();
+});
+
+test("another worker finishes an upload whose PUT response was lost, with one attachment and one activity", async () => {
+  const shared = sharedObjects();
+  const env = await setup({ failAfterUpload: true, objects: shared.objects });
+  const first = await env.publisher();
+  const request = { path: artifact.path, attachToIssue: true };
+  await first.begin!(request, { ...context, request });
+  await expect(first.publish(artifact, { ...context, request })).rejects.toThrow(
+    "upload request failed",
+  );
+  await rm(dirname(env.secretsDir), { recursive: true, force: true });
+  const otherWorker = join(tempHome(), "secrets");
+  const second = await env.publisher(env.db, Date.now, otherWorker);
+  expect(await second.publish(artifact, { ...context, request })).toMatchObject({ url: URL });
+  expect(await second.publish(artifact, { ...context, request })).toMatchObject({ url: URL });
   expect(env.prepares()).toBe(1);
-  expect(env.uploads()).toBe(2);
-  expect(existsSync(grant)).toBe(false);
+  expect(env.uploads()).toBe(1);
+  const outbox = await listOutbox(env.db, "session");
+  expect(outbox.filter((row) => row.op === "linear.attachment")).toHaveLength(1);
+  expect(outbox.filter((row) => row.op === "activity")).toHaveLength(1);
+  expect((await listArtifacts(env.db, "item"))[0]?.state).toBe("uploaded");
+  await env.close();
+});
+
+test("a missing shared object is reported and a retry with the original bytes restores it", async () => {
+  const shared = sharedObjects();
+  const env = await setup({ objects: shared.objects });
+  await (await env.publisher()).publish(artifact, context);
+  const row = (await listArtifacts(env.db, "item"))[0]!;
+  const read = createLinearArtifactReader({ ...env, store: env.db, objects: shared.objects });
+  shared.raw.objects.clear();
+  await expect(read(row.id)).rejects.toThrow(
+    `Artifact ${row.id} snapshot is missing from shared storage at linear-artifacts/${row.id}. Publishing the same file again restores it.`,
+  );
+  const tampered = { ...artifact, bytes: new Blob([new TextEncoder().encode("snapshot bytez")]) };
+  await expect((await env.publisher()).publish(tampered, context)).rejects.toThrow("invalid");
+  await expect(read(row.id)).rejects.toThrow("missing");
+  expect(await (await env.publisher()).publish(artifact, context)).toMatchObject({ url: URL });
+  expect(await read(row.id)).toEqual({ bytes, displayName: "proof.png", mimeType: "image/png" });
+  expect(env.uploads()).toBe(1);
+  expect(await listOutbox(env.db, "session")).toHaveLength(1);
+  await env.close();
+});
+
+test("publication refuses a snapshot whose size or digest disagrees, and reads refuse an altered object", async () => {
+  const shared = sharedObjects();
+  const env = await setup({ objects: shared.objects });
+  const publisher = await env.publisher();
+  await expect(
+    publisher.publish({ ...artifact, sizeBytes: artifact.sizeBytes + 1 }, context),
+  ).rejects.toThrow("Artifact snapshot is invalid");
+  await expect(publisher.publish({ ...artifact, sha256: "0".repeat(64) }, context)).rejects.toThrow(
+    "Artifact snapshot is invalid",
+  );
+  expect(await listArtifacts(env.db, "item")).toEqual([]);
+  expect(shared.raw.writes).toEqual([]);
+  await publisher.publish(artifact, context);
+  const row = (await listArtifacts(env.db, "item"))[0]!;
+  const key = `linear-artifacts/${row.id}/0`;
+  const stored = shared.raw.objects.get(key)!;
+  stored[stored.length - 1]! ^= 1;
+  const read = createLinearArtifactReader({ ...env, store: env.db, objects: shared.objects });
+  await expect(read(row.id)).rejects.toThrow("authenticate");
+  await expect(
+    createLinearArtifactReader({ store: env.db, secretsDir: env.secretsDir })(row.id),
+  ).rejects.toThrow("no shared storage configured");
   await env.close();
 });

@@ -12,7 +12,15 @@ export type StoredArtifact = {
   sha256: string;
   state: "pending" | "uploaded" | "failed";
   assetUrl: string | null;
+  objectKey: string | null;
 };
+
+type NewArtifact = Omit<StoredArtifact, "objectKey"> & {
+  objectKey?: string | null;
+  identityHash?: string;
+};
+
+export type ArtifactUpload = { assetUrl: string; expiresAt: number; preparedAt: number };
 
 function columns(q: Q) {
   const { linearArtifact } = q.t;
@@ -27,20 +35,24 @@ function columns(q: Q) {
     sha256: linearArtifact.sha256,
     state: sql<StoredArtifact["state"]>`${linearArtifact.state}`,
     assetUrl: linearArtifact.assetUrl,
+    objectKey: linearArtifact.objectKey,
   };
 }
 
-export function* saveArtifactSteps(
-  q: Q,
-  artifact: StoredArtifact & { identityHash?: string },
-  now: number,
-) {
+export function* saveArtifactSteps(q: Q, artifact: NewArtifact, now: number) {
   const { linearArtifact } = q.t;
   const identityHash = artifact.identityHash ?? null;
   yield* q.exec(
     q.orm
       .insert(linearArtifact)
-      .values({ ...artifact, state: "pending", assetUrl: null, createdAt: now, identityHash })
+      .values({
+        ...artifact,
+        state: "pending",
+        assetUrl: null,
+        objectKey: null,
+        createdAt: now,
+        identityHash,
+      })
       .onConflictDoNothing(),
   );
   const stored = (yield* q.one(
@@ -73,7 +85,7 @@ export function* saveArtifactSteps(
 
 export async function saveArtifact(
   store: Db,
-  artifact: StoredArtifact & { identityHash?: string },
+  artifact: NewArtifact,
   now: number,
 ): Promise<StoredArtifact> {
   return store.run((q) => saveArtifactSteps(q, artifact, now));
@@ -86,6 +98,64 @@ export function* markArtifactSteps(q: Q, id: string, assetUrl: string | null) {
       .update(linearArtifact)
       .set({ state: assetUrl === null ? "failed" : "uploaded", assetUrl })
       .where(eq(linearArtifact.id, id)),
+  );
+}
+
+export function* storeArtifactObjectSteps(q: Q, id: string, objectKey: string) {
+  const { linearArtifact } = q.t;
+  yield* q.exec(q.orm.update(linearArtifact).set({ objectKey }).where(eq(linearArtifact.id, id)));
+}
+
+export function* getArtifactUploadSteps(q: Q, artifactId: string) {
+  const { linearArtifactUpload } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        assetUrl: linearArtifactUpload.assetUrl,
+        expiresAt: linearArtifactUpload.expiresAt,
+        preparedAt: linearArtifactUpload.preparedAt,
+      })
+      .from(linearArtifactUpload)
+      .where(eq(linearArtifactUpload.artifactId, artifactId)),
+  );
+  return row ?? null;
+}
+
+export function* getArtifactUploadGrantSteps(q: Q, artifactId: string) {
+  const { linearArtifactUploadGrant } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ sealed: linearArtifactUploadGrant.sealed })
+      .from(linearArtifactUploadGrant)
+      .where(eq(linearArtifactUploadGrant.artifactId, artifactId)),
+  );
+  return row?.sealed ?? null;
+}
+
+export function* saveArtifactUploadSteps(
+  q: Q,
+  artifactId: string,
+  upload: ArtifactUpload,
+  sealed: string | null,
+) {
+  const { linearArtifactUpload, linearArtifactUploadGrant } = q.t;
+  yield* q.exec(
+    q.orm
+      .insert(linearArtifactUpload)
+      .values({ artifactId, ...upload })
+      .onConflictDoUpdate({ target: linearArtifactUpload.artifactId, set: upload }),
+  );
+  yield* removeArtifactUploadGrantSteps(q, artifactId);
+  if (sealed !== null)
+    yield* q.exec(q.orm.insert(linearArtifactUploadGrant).values({ artifactId, sealed }));
+}
+
+export function* removeArtifactUploadGrantSteps(q: Q, artifactId: string) {
+  const { linearArtifactUploadGrant } = q.t;
+  yield* q.exec(
+    q.orm
+      .delete(linearArtifactUploadGrant)
+      .where(eq(linearArtifactUploadGrant.artifactId, artifactId)),
   );
 }
 
