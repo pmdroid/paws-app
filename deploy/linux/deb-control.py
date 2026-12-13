@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ SYSTEMD_RUNTIME = pathlib.Path("/run/systemd/system")
 EXPORTER = "prometheus-node-exporter.service"
 EXPORTER_ARGS = 'ARGS="--web.listen-address=127.0.0.1:9100"'
 EXPORTER_LINE = re.compile(r"\s*ARGS\s*=(.*)")
+APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"
 
 
 def active_services():
@@ -141,9 +143,36 @@ def configure_user_namespaces(root=pathlib.Path("/"), command=None):
         print(f"Warning: Could not enable unprivileged user namespaces: {error}. Add '{setting}' to {config} and run sysctl --load {config} on the host.", file=sys.stderr)
 
 
+def apt_source_script(root=""):
+    sources = shlex.quote(f"{root}/etc/apt/sources.list.d")
+    return f"""  if [ ! -e {sources}/paws.list ] && [ ! -L {sources}/paws.list ] && [ ! -e {sources}/paws.sources ] && [ ! -L {sources}/paws.sources ]; then
+    mkdir -p {sources}
+    printf '%s' '{APT_SOURCE}' > {sources}/.paws.sources.new
+    chmod 0644 {sources}/.paws.sources.new
+    mv -f -- {sources}/.paws.sources.new {sources}/paws.sources
+  fi
+"""
+
+
+def apt_source_purge(root, other):
+    source = shlex.quote(f"{root}/etc/apt/sources.list.d/paws.sources")
+    return f"""  if [ ! -e {shlex.quote(root + other)} ] && [ -f {source} ] && printf '%s' '{APT_SOURCE}' | cmp -s - {source}; then
+    rm -f -- {source}
+  fi
+"""
+
+
+def write_apt_source(root=""):
+    try:
+        subprocess.run(["/bin/sh", "-c", "set -eu\n" + apt_source_script(root)], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Warning: Could not add the Paws apt source: {error}", file=sys.stderr)
+
+
 def configure_image():
     if SYSTEMD_RUNTIME.exists() or installer.RUNNER_CONFIG.exists():
         raise ValueError("Image installation requires a fresh root filesystem without a running systemd")
+    write_apt_source()
     arguments = SimpleNamespace(manifest=str(ROOT / "manifest.json"), artifact=str(ROOT / "artifact.tar"))
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
         manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
@@ -169,6 +198,7 @@ def configure():
         bind_node_exporter()
     except (OSError, ValueError) as error:
         print(json.dumps({"event": "node_exporter_skipped", "reason": " ".join(str(error).split())[:300]}), file=sys.stderr)
+    write_apt_source()
     journal = installer.Journal()
     arguments = SimpleNamespace(**{name: str(ROOT / filename) for name, filename in (("manifest", "manifest.json"), ("artifact", "artifact.tar"))})
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
@@ -303,7 +333,7 @@ if [ "$1" = configure ]; then
   fi
   systemctl daemon-reload
   if [ -z "${{2:-}}" ]; then systemctl enable paws.service; fi
-  if [ -f {root}/etc/paws/control-plane.env ]; then
+{apt_source_script(root)}  if [ -f {root}/etc/paws/control-plane.env ]; then
     systemctl start paws.service
   fi
 fi
@@ -312,12 +342,14 @@ fi
 set -eu
 if [ "$1" = remove ]; then systemctl disable --now paws.service; fi
 """,
-        "postrm": """#!/bin/sh
+        "postrm": f"""#!/bin/sh
 set -eu
 case "$1" in
   remove|purge) systemctl daemon-reload ;;
   abort-upgrade) systemctl start paws.service ;;
 esac
+if [ "$1" = purge ]; then
+{apt_source_purge(root, "/usr/lib/paws-runner-package/deb-control.py")}fi
 """,
     }
 

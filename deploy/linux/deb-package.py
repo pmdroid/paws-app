@@ -15,6 +15,20 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 
+def control():
+    control_spec = importlib.util.spec_from_file_location("deb_control", ROOT / "deb-control.py")
+    module = importlib.util.module_from_spec(control_spec)
+    control_spec.loader.exec_module(module)
+    return module
+
+
+def stage_keyring(package):
+    target = package / "usr/share/keyrings/paws-archive-keyring.gpg"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "paws-archive-keyring.gpg", target)
+    target.chmod(0o644)
+
+
 def write(path, content, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
@@ -95,7 +109,7 @@ esac
 if [ "$1" = purge ]; then
   rm -f -- {root}/etc/paws-runner/config.json
   rm -rf -- {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
-  for file in {root}/etc/subuid {root}/etc/subgid; do
+{control().apt_source_purge(root, "/usr/lib/paws/paws")}  for file in {root}/etc/subuid {root}/etc/subgid; do
     if [ -f "$file" ] && grep -Eq '^paws-(runner|agent):' "$file"; then
       sed -i -E '/^paws-(runner|agent):/d' "$file"
     fi
@@ -131,6 +145,7 @@ def build(arguments):
         architecture = {"linux-x64": "amd64", "linux-arm64": "arm64"}[manifest["platform"]]
         package = root / "package"
         payload = stage_runner(package, artifact, root / "manifest.json", manifest, fingerprint, launcher)
+        stage_keyring(package)
         admission = (payload / "admission.json").read_text()
         size = sum(path.stat().st_size for path in payload.iterdir())
         write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd\nRecommends: prometheus-node-exporter\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
@@ -176,18 +191,16 @@ def build_control_plane(arguments):
         raise ValueError("Invalid release version")
     if arguments.architecture not in ("amd64", "arm64"):
         raise ValueError("Invalid Debian architecture")
-    control_spec = importlib.util.spec_from_file_location("deb_control", ROOT / "deb-control.py")
-    control = importlib.util.module_from_spec(control_spec)
-    control_spec.loader.exec_module(control)
     output = pathlib.Path(arguments.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="paws-control-plane-") as temporary:
         package = pathlib.Path(temporary)
         stage_control_plane(arguments.binary, package)
+        stage_keyring(package)
         write(package / "DEBIAN/conffiles", "/etc/paws/control-plane.env\n")
         size = sum(path.stat().st_size for path in package.rglob("*") if path.is_file())
         write(package / "DEBIAN/control", f"Package: paws-control-plane\nVersion: {arguments.version}\nArchitecture: {arguments.architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: systemd, coreutils, findutils, libc6, libstdc++6, libgcc-s1\nInstalled-Size: {(size + 1023) // 1024}\nDescription: Paws control plane\n Delegates Linear issues to paired Linux runners.\n")
-        for name, script in control.control_plane_scripts().items():
+        for name, script in control().control_plane_scripts().items():
             write(package / "DEBIAN" / name, script, 0o755)
         for directory in [package, *[path for path in package.rglob("*") if path.is_dir()]]:
             directory.chmod(0o755)
