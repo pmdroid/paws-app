@@ -58,7 +58,14 @@ test("the control-plane rebase of a stored candidate records the pushed head in 
   const main = await h.moveMain("side.txt", "side\n");
   h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
   h.state.ci = pendingCi;
+  const clones: string[][] = [];
+  h.state.beforeGit = (args) => {
+    if (args.includes("clone")) clones.push(args.slice(args.indexOf("clone")));
+  };
   const step = await h.pass("ENG-1");
+  expect(clones).toEqual([
+    ["clone", "--filter=blob:none", "--no-checkout", h.bare, expect.any(String)],
+  ]);
   const head = await h.remoteHead("ENG-1");
   expect(head).not.toBe(item.accepted);
   expect(step).toMatchObject({ kind: "wait", reason: "ci", base: main, head });

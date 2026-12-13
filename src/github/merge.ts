@@ -732,6 +732,8 @@ async function rebaseInCheckout(
   }
 }
 
+const CLONE_REBASE_MS = 10 * 60_000;
+
 async function rebaseInClone(
   input: SerialMergeInput,
   ref: string,
@@ -741,28 +743,32 @@ async function rebaseInClone(
 ): Promise<Awaited<ReturnType<typeof pushRebased>>> {
   const dir = await gitTempDirectory("paws-rebase-");
   const tree = path.join(dir, "tree");
+  const deadline = AbortSignal.timeout(CLONE_REBASE_MS);
   try {
     const token = await operationToken(input, "push");
-    const fetch = (args: string[], cwd: string) =>
-      withCredential(
-        token,
-        gitExec,
-        (helper) => helper.exec([...helper.argsPrefix, ...args], { cwd, env: helper.env }),
-        { sleep: input.sleep },
-      ).catch((error: unknown) => {
-        throw new Error(`fetch failed: ${gitFailureReason(token, error)}`, { cause: error });
-      });
-    await fetch(["clone", "--no-checkout", url, tree], dir);
-    const present = await git(tree, ["cat-file", "-e", `${ref}^{commit}`], gitExec).then(
-      () => true,
-      () => false,
-    );
-    if (!present) await fetch(["fetch", url, ref], tree);
-    await git(tree, ["checkout", "-q", "--detach", ref], gitExec);
-    const checkout: SerialMergeInput = { ...input, worktree: tree };
-    delete checkout.ref;
-    delete checkout.storedCandidate;
-    return await pushRebased(checkout, url, branch, gitExec);
+    return await withCredential(token, gitExec, async (helper) => {
+      const bounded: GitExec = (args, options) =>
+        gitExec([...helper.argsPrefix, ...args], {
+          ...options,
+          env: { ...helper.env, ...options.env },
+          signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+        });
+      const fetch = (args: string[], cwd: string) =>
+        bounded(args, { cwd, env: {} }).catch((error: unknown) => {
+          throw new Error(`fetch failed: ${gitFailureReason(token, error)}`, { cause: error });
+        });
+      await fetch(["clone", "--filter=blob:none", "--no-checkout", url, tree], dir);
+      const present = await git(tree, ["cat-file", "-e", `${ref}^{commit}`], bounded).then(
+        () => true,
+        () => false,
+      );
+      if (!present) await fetch(["fetch", url, ref], tree);
+      await git(tree, ["checkout", "-q", "--detach", ref], bounded);
+      const checkout: SerialMergeInput = { ...input, worktree: tree };
+      delete checkout.ref;
+      delete checkout.storedCandidate;
+      return await pushRebased(checkout, url, branch, bounded);
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
