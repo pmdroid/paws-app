@@ -133,7 +133,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   connections: ["core", "credentials", "db"],
   "slack-model": ["credentials", "db"],
   "tool-grants": ["connections", "core", "db"],
-  "tool-registry": ["connections", "journal", "mcp-servers", "runner-protocol", "tool-grants"],
+  "tool-registry": ["connections", "journal", "runner-protocol", "tool-grants"],
   slack: [
     "repository-config",
     "journal",
@@ -149,7 +149,6 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "questions",
     "notebook",
     "mcp-servers",
-    "tool-registry",
   ],
   core: [],
   "host-operation": [],

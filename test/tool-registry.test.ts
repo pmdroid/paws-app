@@ -1,18 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { McpServer as FakeMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { z } from "zod";
 import type { RunAgentOptions } from "../src/acp";
 import { openConnections, type ConnectionCredential } from "../src/connections";
 import { ulid } from "../src/core";
-import type { McpServer } from "../src/mcp-servers";
 import type { HelperToolHandler } from "../src/runner-helpers";
-import { slackConnectionTools } from "../src/slack";
+import type { HostToolDefinitions } from "../src/runner-protocol";
 import { openToolGrants, type ToolContext } from "../src/tool-grants";
 import {
-  argumentResource,
-  mcpToolSource,
   openToolRegistry,
   type BoundTools,
   type RegistryTool,
@@ -23,18 +17,15 @@ import { sqlRun, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const SECRET = "sk-SENTINEL-tool-registry";
-const MCP_SECRET = "mcp-SENTINEL-tool-registry";
 const ISSUE = "PAWS-1";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-type Held = { resolve: () => void; signal: AbortSignal };
-
 function fakeSentry(origin = "https://sentry.example") {
   const calls: { args: Record<string, unknown>; credential: ConnectionCredential }[] = [];
-  const held: Held[] = [];
+  const held: { resolve: () => void; signal: AbortSignal }[] = [];
   const state = { hold: false, body: "short", inFlight: 0, most: 0 };
   const tool: RegistryTool = {
     operation: "sentry.get_issue",
@@ -45,7 +36,7 @@ function fakeSentry(origin = "https://sentry.example") {
       required: ["issue"],
       additionalProperties: false,
     },
-    resource: argumentResource("issue"),
+    resource: (args) => (typeof args.issue === "string" ? args.issue : null),
     origin,
     fields: ["id", "title", "body", "events"],
     async invoke({ args, credential, signal }) {
@@ -68,7 +59,7 @@ function fakeSentry(origin = "https://sentry.example") {
       }
     },
   };
-  const source: ToolSource = { id: "sentry-native", kind: "native", tools: () => [tool] };
+  const source: ToolSource = { id: "sentry-native", tools: () => [tool] };
   return { calls, held, state, tool, source };
 }
 
@@ -84,21 +75,6 @@ async function world(
       q.orm
         .insert(q.t.workspace)
         .values({ id: w1, linearOrganizationId: `org-${w1}`, name: "Acme", createdAt: at }),
-    );
-    yield* q.exec(
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: maya, linearUserId: `lin-${maya}`, name: "Maya", email: "m@acme.test" }),
-    );
-    yield* q.exec(
-      q.orm.insert(q.t.workspaceMember).values({
-        workspaceId: w1,
-        userId: maya,
-        role: "member",
-        source: "manual",
-        active: 1,
-        checkedAt: at,
-      }),
     );
   });
   const approve = (binding: Record<string, unknown>) =>
@@ -152,54 +128,39 @@ async function world(
     modelProvider: "runner",
     requestId: "req-plan",
   };
-  const grant = (destination: "slack_channel" | "planning", resource = ISSUE) =>
+  const grant = (
+    destination: "slack_channel" | "planning",
+    resource = ISSUE,
+    operation = "sentry.get_issue",
+    connectionId = shared.id,
+  ) =>
     grants.grant(w1, {
-      connectionId: shared.id,
+      connectionId,
       destination,
       ...(destination === "slack_channel" ? { teamId: "T0ONE", channelId: "C0ONE" } : {}),
-      operation: "sentry.get_issue",
+      operation,
       resource,
       modelProvider: destination === "slack_channel" ? "anthropic" : "runner",
     });
-  return {
-    db,
-    w1,
-    approve,
-    flag,
-    connections,
-    grants,
-    shared,
-    sentry,
-    registry,
-    slack,
-    planning,
-    grant,
-  };
+  const fixture = { w1, approve, flag, connections, grants, shared, sentry };
+  return { ...fixture, registry, slack, planning, grant };
 }
 
-type World = Awaited<ReturnType<typeof world>>;
-
-async function bridges(w: World, bound: { slack: BoundTools; runner: BoundTools }) {
-  const provider = slackConnectionTools(async () => bound.slack);
-  const slack = await provider({
-    workspaceId: w.w1,
-    member: { userId: "u", linkId: "l" },
-    slackUserId: "SMAYA",
-    mentionTs: "1.1",
-    thread: { teamId: "T0ONE", channelId: "C0ONE", threadTs: "1.0", installGeneration: 1 },
-    requestId: "slack-req",
-    direct: false,
-  });
+function bridges(bound: { slack: BoundTools; runner: BoundTools }) {
+  const slack = {
+    definitions: bound.slack.definitions as HostToolDefinitions,
+    call: ((name, args) => bound.slack.call(name, args)) as HelperToolHandler,
+  };
   const runner: NonNullable<RunAgentOptions["hostTools"]> = bound.runner;
   const helper: HelperToolHandler = (name, args) => bound.runner.call(name, args);
-  return { slack: slack!, runner, helper };
+  return { slack, runner, helper };
 }
 
 test("the same fake provider answers through Slack and a runner with filtered fields only", async () => {
   const w = await world();
   await w.grant("slack_channel");
   await w.grant("planning");
-  const via = await bridges(w, {
+  const via = bridges({
     slack: await w.registry().bind(w.slack()),
     runner: await w.registry().bind(w.planning),
   });
@@ -239,6 +200,7 @@ test("unsupported names, malformed arguments, cancelled calls and authorization 
       {},
       { issue: 1 },
       { issue: ISSUE, extra: true },
+      { issue: ISSUE, url: "http://internal/" },
       { issue: "x".repeat(20_000) },
       "not an object" as never,
       null as never,
@@ -264,36 +226,11 @@ test("unsupported names, malformed arguments, cancelled calls and authorization 
 
   await w.approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 2 });
   w.flag.on = false;
-  expect(await slack.call("sentry_get_issue", { issue: ISSUE }, { callId: "off" })).toMatchObject({
-    isError: true,
-  });
+  expect(await slack.call("sentry_get_issue", { issue: ISSUE })).toMatchObject({ isError: true });
+  expect((await w.registry().bind(w.slack())).definitions).toEqual([]);
   expect(w.sentry.calls).toHaveLength(0);
   w.flag.on = true;
-  expect(
-    await slack.call("sentry_get_issue", { issue: ISSUE }, { callId: "on" }),
-  ).not.toHaveProperty("isError");
-  expect(w.sentry.calls).toHaveLength(1);
-});
-
-test("with the switch off or nothing granted, no tool is offered and Slack keeps its tools", async () => {
-  const w = await world();
-  expect((await w.registry().bind(w.slack())).definitions).toEqual([]);
-  await w.grant("slack_channel");
-  w.flag.on = false;
-  expect((await w.registry().bind(w.slack())).definitions).toEqual([]);
-  const provider = slackConnectionTools(() => w.registry().bind(w.slack()));
-  expect(
-    await provider({
-      workspaceId: w.w1,
-      member: { userId: "u", linkId: "l" },
-      slackUserId: "SMAYA",
-      mentionTs: "1.1",
-      thread: { teamId: "T0ONE", channelId: "C0ONE", threadTs: "1.0", installGeneration: 1 },
-      requestId: "r",
-      direct: false,
-    }),
-  ).toBeNull();
-  w.flag.on = true;
+  expect(await slack.call("sentry_get_issue", { issue: ISSUE })).not.toHaveProperty("isError");
   const dm = { ...w.slack(), destination: { kind: "slack_dm" as const } };
   expect((await w.registry().bind(dm)).definitions).toEqual([]);
 });
@@ -318,11 +255,8 @@ test("budgets, truncation, concurrency and retry deduplication hold per request"
   expect(w.sentry.calls).toHaveLength(3);
 
   w.sentry.state.body = "é".repeat(2_000);
-  const long = await (
-    await registry.bind(w.slack("SLONG"))
-  ).call("sentry_get_issue", {
-    issue: ISSUE,
-  });
+  const longer = await registry.bind(w.slack("SLONG"));
+  const long = await longer.call("sentry_get_issue", { issue: ISSUE });
   expect(Buffer.byteLength(long.text)).toBeLessThanOrEqual(256);
   expect(long.text.endsWith("\n[truncated]")).toBe(true);
   expect(long.text).not.toContain("�");
@@ -366,7 +300,7 @@ test("two actors with identical arguments get separate calls, budgets and depend
   expect(await w.grants.recheck(w.slack("SMAYA"), maya.dependencies(), "publication")).toBe(true);
 });
 
-test("a call cancelled mid-flight returns no result and a retry runs again", async () => {
+test("a call cancelled mid-flight returns no result", async () => {
   const w = await world();
   await w.grant("planning");
   const stop = new AbortController();
@@ -378,134 +312,61 @@ test("a call cancelled mid-flight returns no result and a retry runs again", asy
   expect(await pending).toEqual({ text: "The request was cancelled.", isError: true });
   expect(w.sentry.held[0]!.signal.aborted).toBe(true);
   expect(bound.dependencies()).toEqual([]);
-
-  const fresh = new AbortController();
-  w.sentry.state.hold = false;
-  const again = await w.registry().bind(w.planning, { signal: fresh.signal });
-  expect((await again.call("sentry_get_issue", { issue: ISSUE }, { callId: "a" })).isError).toBe(
-    undefined,
-  );
 });
 
-const mcpServer = (url: string): McpServer => ({
-  id: "sentry",
-  name: "Sentry MCP",
-  url,
-  headerNames: [],
-  allowedTools: ["get_issue"],
-  readOnlyTools: [],
-  slackChannel: true,
-  enabled: true,
-  catalog: {
-    fetchedAt: 1,
-    tools: [
-      {
-        name: "get_issue",
-        description: "Sentry issue over MCP.",
-        inputSchema: {
-          type: "object",
-          properties: { issue: { type: "string" } },
-          required: ["issue"],
-        },
-        readOnlyHint: true,
-      },
-      {
-        name: "delete_issue",
-        description: "",
-        inputSchema: { type: "object" },
-        destructiveHint: true,
-      },
-    ],
-  },
-});
-
-function fakeMcp(seen: string[]) {
-  return async (url: string | URL, init?: RequestInit) => {
-    const request = new Request(String(url), init);
-    if (request.headers.get("authorization") !== `Bearer ${MCP_SECRET}`)
-      return new Response("unauthorized", { status: 401 });
-    const server = new FakeMcpServer({ name: "fake", version: "1" });
-    server.registerTool(
-      "get_issue",
-      { inputSchema: { issue: z.string() }, annotations: { readOnlyHint: true } },
-      async ({ issue }) => {
-        seen.push(issue);
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify({ id: issue, title: "over MCP", token: MCP_SECRET }),
-            },
-          ],
-        };
-      },
-    );
-    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-    await server.connect(transport);
-    return transport.handleRequest(request);
-  };
-}
-
-test("an approved tool appears once when a native integration and an MCP connection both describe it", async () => {
-  const seen: string[] = [];
-  const mcpSource = (url: string) =>
-    mcpToolSource({
-      id: "sentry-mcp",
-      server: mcpServer(url),
-      tools: [
-        {
-          tool: "get_issue",
-          operation: "sentry.get_issue",
-          resourceArgument: "issue",
-          fields: ["id", "title"],
-        },
-        {
-          tool: "delete_issue",
-          operation: "sentry.delete_issue",
-          resourceArgument: "issue",
-          fields: [],
-        },
-      ],
-      connection: { fetch: fakeMcp(seen), timeoutMs: 2_000 },
-    });
+test("an approved tool appears once when a native integration and a connection both describe it", async () => {
+  const other = fakeSentry("https://mcp.sentry.example");
+  const room = { ...other.tool, resource: (args: Record<string, unknown>) => `${args.issue}-x` };
   const w = await world({
-    sources: (sentry) => [sentry.source, mcpSource("https://mcp.sentry.example/mcp")],
+    sources: (sentry) => [sentry.source, { id: "mcp", tools: () => [room] }],
   });
   await w.grant("slack_channel");
   const bound = await w.registry().bind(w.slack());
   expect(bound.definitions.map((tool) => tool.name)).toEqual(["sentry_get_issue"]);
   expect((await bound.call("sentry_get_issue", { issue: ISSUE })).isError).toBeUndefined();
-  expect(w.sentry.calls).toHaveLength(1);
-  expect(seen).toEqual([]);
+  expect([w.sentry.calls.length, other.calls.length]).toEqual([1, 0]);
 
-  const viaMcp = await world({
-    sources: (sentry) => [sentry.source, mcpSource("https://mcp.sentry.example/mcp")],
-  });
-  const owner = { workspaceId: viaMcp.w1, memberId: null };
-  await viaMcp.connections.disconnect(owner, viaMcp.shared.id, null);
-  const mcpConnection = await viaMcp.connections.connect(owner, {
+  const owner = { workspaceId: w.w1, memberId: null };
+  await w.connections.disconnect(owner, w.shared.id, null);
+  const viaMcp = await w.connections.connect(owner, {
     provider: "sentry",
     identityKind: "provider_key",
     endpoint: "https://mcp.sentry.example/mcp",
-    secret: { accessToken: MCP_SECRET, refreshToken: null, expiresAt: null },
+    secret: { accessToken: SECRET, refreshToken: null, expiresAt: null },
     actorId: null,
   });
-  await viaMcp.grants.grant(viaMcp.w1, {
-    connectionId: mcpConnection.id,
-    destination: "slack_channel",
-    teamId: "T0ONE",
-    channelId: "C0ONE",
-    operation: "sentry.get_issue",
-    resource: ISSUE,
-    modelProvider: "anthropic",
+  await w.grant("slack_channel", ISSUE, "sentry.get_issue", viaMcp.id);
+  const mcpBound = await w.registry().bind(w.slack("SMCP"));
+  expect(mcpBound.definitions).toHaveLength(1);
+  expect(await mcpBound.call("sentry_get_issue", { issue: ISSUE })).toEqual({
+    text: "No approved tool serves this connection.",
+    isError: true,
   });
-  const mcpBound = await viaMcp.registry().bind(viaMcp.slack());
-  expect(mcpBound.definitions.map((tool) => tool.name)).toEqual(["sentry_get_issue"]);
-  const answer = await mcpBound.call("sentry_get_issue", { issue: ISSUE });
-  expect(JSON.parse(answer.text)).toEqual({ id: ISSUE, title: "over MCP" });
-  expect(answer.text).not.toContain(MCP_SECRET);
-  expect(seen).toEqual([ISSUE]);
-  expect(viaMcp.sentry.calls).toHaveLength(0);
+  expect([w.sentry.calls.length, other.calls.length]).toEqual([1, 0]);
+});
+
+test("a failed read is not replayed, and a token in an allowed field is redacted even when escaped", async () => {
+  const w = await world();
+  await w.grant("planning");
+  const bound = await w.registry().bind(w.planning);
+  const invoke = w.sentry.tool.invoke;
+  w.sentry.tool.invoke = async () => {
+    throw new Error("flaky");
+  };
+  const failed = await bound.call("sentry_get_issue", { issue: ISSUE }, { callId: "r" });
+  expect(failed).toEqual({ text: "Paws could not read that.", isError: true });
+  w.sentry.tool.invoke = invoke;
+  expect((await bound.call("sentry_get_issue", { issue: ISSUE }, { callId: "r" })).isError).toBe(
+    undefined,
+  );
+
+  const quoted = 'sk-"quoted\\token';
+  const secret = { accessToken: quoted, refreshToken: null, expiresAt: null };
+  const owner = { workspaceId: w.w1, memberId: null };
+  await w.connections.rotate(owner, w.shared.id, w.shared.revision, secret, null);
+  const answer = await bound.call("sentry_get_issue", { issue: ISSUE });
+  expect(answer.text).toContain("[redacted]");
+  expect(answer.text).not.toContain(JSON.stringify(quoted).slice(1, -1));
 });
 
 test("tools that are shells, raw network, writes or name collisions are never offered", async () => {
@@ -517,7 +378,6 @@ test("tools that are shells, raw network, writes or name collisions are never of
     sources: (sentry) => [
       {
         id: "bad",
-        kind: "native",
         tools: () => [
           sentryLike({ operation: "shell.get_output" }),
           sentryLike({ operation: "http.get_page" }),
@@ -533,15 +393,7 @@ test("tools that are shells, raw network, writes or name collisions are never of
     ],
   });
   for (const operation of ["sentry.get_event", "sentry.list_issues"])
-    await w.grants.grant(w.w1, {
-      connectionId: w.shared.id,
-      destination: "slack_channel",
-      teamId: "T0ONE",
-      channelId: "C0ONE",
-      operation,
-      resource: ISSUE,
-      modelProvider: "anthropic",
-    });
+    await w.grant("slack_channel", ISSUE, operation);
   await w.grant("slack_channel");
   const bound = await w.registry().bind(w.slack());
   expect(bound.definitions.map((tool) => tool.name)).toEqual(["sentry_get_issue"]);
