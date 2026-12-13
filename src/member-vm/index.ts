@@ -11,6 +11,7 @@ export {
   findMemberVm,
   getMemberVm,
   listDeletableMemberVms,
+  MEMBER_VM_CLOSE_INBOUND_QUEUE,
   MEMBER_VM_DELETE_QUEUE,
   MEMBER_VM_DELETE_STEPS,
   MEMBER_VM_QUEUE,

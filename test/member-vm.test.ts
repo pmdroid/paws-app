@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { loadSettings, memberVmProvider, useSettingsStore } from "../src/config";
 import { FakeClock } from "../src/core";
 import {
@@ -19,6 +19,8 @@ import {
 import {
   createMemberVmProvisioning,
   findMemberVm,
+  getMemberVm,
+  MEMBER_VM_CLOSE_INBOUND_QUEUE,
   MEMBER_VM_POLL_MS,
   memberVmView,
   MEMBER_VM_QUEUE,
@@ -56,6 +58,7 @@ import { waitFor } from "./wait-for";
 
 const EXE_DEV_TOKEN = "fake_exe_dev_token_for_tests_ABCDEFGHIJKLMNOP";
 const LEASE_MS = 60_000;
+const MIGRATION = join(import.meta.dir, "../src/db/drizzle-pg/0134_close_ready_boat_inbound.sql");
 
 const roots: string[] = [];
 const stores: (() => Promise<void>)[] = [];
@@ -332,6 +335,72 @@ describe("member VM", () => {
     expect(f.exeDev.calls).toHaveLength(0);
     const view = memberVmView(row, f.clock.now());
     expect(view.provider).toBe("boat");
+  });
+
+  test("the one-off job closes inbound once per ready boat VM and records a refusal on the row", async () => {
+    const f = await fixture();
+    const refusal = "boat refused to close inbound access for x: the plan has no network controls.";
+    const boat = createFakeBoat({
+      closeInbound: (vm) => {
+        if (vm === refused)
+          throw new ProvisioningError("closeInbound", "unauthorized", refusal, 403);
+      },
+    });
+    const ready = async (provider: "boat" | "exe-dev" | "instabox", state = "ready") => {
+      const vm = await startMemberVm(f.db, { ...f.member, provider, now: f.clock.now() });
+      if (provider === "boat") {
+        await boat.createVm(vm.vmName);
+        boat.setState(vm.vmName, state);
+      }
+      await seed(f.db, (q) =>
+        q.orm.update(q.t.memberVm).set({ step: "ready" }).where(eq(q.t.memberVm.id, vm.id)),
+      );
+      return vm;
+    };
+    const open = await ready("boat");
+    const stopped = await ready("boat", "archived");
+    const blocked = await ready("boat");
+    const refused = blocked.vmName;
+    const others = [await ready("exe-dev"), await ready("instabox")];
+    await seed(f.db, (q) => q.orm.delete(q.t.job).where(eq(q.t.job.queue, MEMBER_VM_QUEUE)));
+    const loop = new JobLoop(f.db, f.clock, { leaseMs: LEASE_MS });
+    registerMemberVmJob(loop, {
+      provision: (id) => {
+        if (id !== "boat") throw new Error(`no ${id} provider in this test`);
+        return {
+          provider: boat,
+          bootstrap: f.bootstrap,
+          mintEnrollment: () => ({ token: "", expiresAt: 0 }),
+        };
+      },
+      now: () => f.clock.now(),
+    });
+    const closes = () => boat.calls.filter((call) => call.operation === "closeInbound");
+    const migration = readFileSync(MIGRATION, "utf8");
+    await seed(f.db, (q) => q.orm.execute(sql.raw(migration)));
+    await seed(f.db, (q) => q.orm.execute(sql.raw(migration)));
+    expect(
+      (await listJobs(f.db)).filter((job) => job.queue === MEMBER_VM_CLOSE_INBOUND_QUEUE),
+    ).toHaveLength(1);
+    await seed(f.db, (q) => q.orm.update(q.t.job).set({ runAt: f.clock.now() }));
+    while ((await loop.tick()) !== null);
+    expect(
+      closes()
+        .map((call) => call.vm)
+        .sort(),
+    ).toEqual([open.vmName, stopped.vmName, refused].sort());
+    for (const vm of [open, stopped, ...others])
+      expect(await getMemberVm(f.db, vm.id)).toMatchObject({ step: "ready", failure: null });
+    const row = (await getMemberVm(f.db, blocked.id))!;
+    expect(row).toMatchObject({ step: "ready", failure: refusal, deleteStep: null });
+    expect(boat.sandboxes.has(refused)).toBe(true);
+    expect(boat.calls.filter((call) => call.operation === "deleteVm")).toHaveLength(0);
+
+    await retryMemberVm(f.db, { ...f.member, id: blocked.id, now: f.clock.now() });
+    while ((await loop.tick()) !== null);
+    expect(closes()).toHaveLength(4);
+    expect(closes().at(-1)?.vm).toBe(refused);
+    expect((await getMemberVm(f.db, blocked.id))!.failure).toBe(refusal);
   });
 
   test("Create VM uses the boat default with a legacy boat size in Settings", async () => {

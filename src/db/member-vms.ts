@@ -189,6 +189,20 @@ export function* insertMemberVmSteps(q: Q, input: NewMemberVm) {
   );
 }
 
+export function* readyMemberVmIdsSteps(q: Q, provider: MemberVmProvider) {
+  const { memberVm: m } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: m.id })
+      .from(m)
+      .where(
+        and(eq(m.provider, provider), eq(m.step, "ready"), isNull(m.failure), isNull(m.deleteStep)),
+      )
+      .orderBy(m.createdAt, m.id),
+  );
+  return rows.map((row) => row.id);
+}
+
 export function* memberVmProvidersSteps(q: Q) {
   const { memberVm: m } = q.t;
   const rows = yield* q.all(q.orm.selectDistinct({ provider: m.provider }).from(m));
