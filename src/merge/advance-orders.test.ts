@@ -812,6 +812,38 @@ async function localPass(
   );
 }
 
+async function failTestJob(
+  h: MergeHarnessPg,
+  item: HarnessItem,
+  locations: readonly (string | null)[],
+) {
+  h.state.ci = () => [failedJob(testJob)];
+  await h.db.run((q) =>
+    recordCiRunSteps(
+      q,
+      {
+        head: item.accepted,
+        kind: "pull_request",
+        runId: 900,
+        attempt: 1,
+        status: "completed",
+        conclusion: "failure",
+        updatedAt: "2026-11-04T22:33:20Z",
+        completedAt: "2026-11-04T22:33:20Z",
+        url: "https://github.com/acme/app/actions/runs/900/attempts/1",
+        failedJobs: [
+          {
+            id: 1,
+            name: testJob,
+            tests: locations.map((location) => ({ name: "test", location })),
+          },
+        ],
+      },
+      [item.id],
+    ),
+  );
+}
+
 describe("advanceMerge with local proof of failed CI", () => {
   test.each([
     ["no mapping", "passed", "exited 0"],
@@ -860,37 +892,70 @@ describe("advanceMerge with local proof of failed CI", () => {
           ...(mode === "selected" ? { targets: ["test/a.test.ts", "test/b.test.ts"] } : {}),
         },
       });
-      h.state.ci = () => [failedJob(testJob)];
-      await h.db.run((q) =>
-        recordCiRunSteps(
-          q,
-          {
-            head: item.accepted,
-            kind: "pull_request",
-            runId: 900,
-            attempt: 1,
-            status: "completed",
-            conclusion: "failure",
-            updatedAt: "2026-11-04T22:33:20Z",
-            completedAt: "2026-11-04T22:33:20Z",
-            url: "https://github.com/acme/app/actions/runs/900/attempts/1",
-            failedJobs: [
-              {
-                id: 1,
-                name: testJob,
-                tests: locations.map((location) => ({ name: "test", location })),
-              },
-            ],
-          },
-          [item.id],
-        ),
-      );
+      await failTestJob(h, item, locations);
       expect(await h.pass(item.id)).toMatchObject(
         proven ? { kind: "wait", reason: "ci" } : { kind: "returned" },
       );
       expect(h.state.ciReruns).toHaveLength(proven ? 1 : 0);
     },
   );
+
+  test.each([
+    {
+      name: "outside an exact selection",
+      selectedBy: "graph",
+      exact: true,
+      file: "z",
+      rerun: true,
+    },
+    {
+      name: "outside a direct fallback",
+      selectedBy: "direct",
+      exact: false,
+      file: "z",
+      rerun: false,
+    },
+    { name: "selected and passed", selectedBy: "graph", exact: true, file: "a", rerun: true },
+    { name: "selected and failed", selectedBy: "graph", exact: true, file: "a", rerun: false },
+  ] as const)("a failed test $name", async ({ name, selectedBy, exact, file, rerun }) => {
+    const h = await start();
+    const item = await h.addItem("ENG-1");
+    h.state.ciMappings = [{ id: "test", ci: "test (*)" }];
+    await localPass(h, item, "test", {
+      ...(name === "selected and failed"
+        ? { state: "failed", detail: "exited 1", exitCode: 1 }
+        : {}),
+      testSelection: {
+        mode: "selected",
+        reasons: [],
+        selected: 1,
+        base: item.base,
+        head: item.accepted,
+        selectedBy,
+        ...(exact ? { exact } : {}),
+        targets: ["test/a.test.ts"],
+      },
+    });
+    await failTestJob(h, item, [`test/${file}.test.ts:3`]);
+    const reason =
+      file === "z" ? "the failed tests aren't reached by this change" : "test passed locally";
+    expect(await h.pass(item.id)).toMatchObject(
+      rerun
+        ? {
+            kind: "wait",
+            reason: "ci",
+            message: `Re-ran failed CI jobs on ${item.accepted.slice(0, 7)} once: ${reason}.`,
+          }
+        : { kind: "returned" },
+    );
+    expect(h.state.ciReruns).toHaveLength(rerun ? 1 : 0);
+    expect(await resumes(h)).toHaveLength(rerun ? 0 : 1);
+    if (!rerun) return;
+    expect(await listCiReruns(h.db, item.id)).toMatchObject([{ head: item.accepted, reason }]);
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(h.state.ciReruns).toHaveLength(1);
+    expect((await resumes(h)).map((resume) => resume.reason)).toEqual(["ci"]);
+  });
 
   test("a rebased head uses the Closeout run for the accepted head", async () => {
     const h = await start({ settings: { mainMoved: "ci" } });

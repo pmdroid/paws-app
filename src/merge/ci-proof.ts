@@ -46,6 +46,7 @@ export async function proveFailedCi(
   const runIds = new Set<number>();
   const checkIds = new Set<string>();
   const seenJobs = new Set<number>();
+  let unreached = false;
   const steps = new Map(accepted.steps.map((step) => [step.id, step]));
   const mappings = policy.ci.map((mapping) => ({ ...mapping, pattern: ciPattern(mapping.ci) }));
   const urlPrefix = `https://github.com/${repository.owner}/${repository.repo}/actions/runs/`;
@@ -76,11 +77,12 @@ export async function proveFailedCi(
         const job = jobs.find(
           (entry) => entry.id === Number(action[2]) && entry.name === failure.name,
         );
-        if (
-          step.testSelection?.head !== accepted.head ||
-          !testFilesProven(step, job?.tests, repository.repo)
-        )
-          return null;
+        const proven =
+          step.testSelection?.head === accepted.head
+            ? testFilesProven(step, job?.tests, repository.repo)
+            : null;
+        if (!proven) return null;
+        unreached ||= proven === "unreached";
       }
       checkIds.add(id);
     }
@@ -88,7 +90,7 @@ export async function proveFailedCi(
   }
   if (ciRun && runIds.has(ciRun.runId) && ciRun.failedJobs?.some((job) => !seenJobs.has(job.id)))
     return null;
-  return { runIds: [...runIds], checks: [...checkIds].sort() };
+  return { runIds: [...runIds], checks: [...checkIds].sort(), unreached };
 }
 
 const RECORDED_TEST_LIMIT = 5;
@@ -99,20 +101,30 @@ function testFilesProven(
   repository: string,
 ) {
   const selection = step.testSelection;
-  if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return false;
-  return tests.every(({ location }) => {
+  if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return null;
+  const exact =
+    selection.mode === "selected" &&
+    selection.selectedBy === "graph" &&
+    selection.exact === true &&
+    selection.targets !== undefined;
+  let unreached = false;
+  const proven = tests.every(({ location }) => {
     if (!location) return false;
     const file = location.replace(/:\d+$/, "");
     const checkout = `/home/runner/work/${repository}/${repository}/`;
     const relative = posix.normalize(
       file.startsWith(checkout) ? file.slice(checkout.length) : file,
     );
-    return (
-      relative !== "." &&
-      relative !== ".." &&
-      !relative.startsWith("../") &&
-      !posix.isAbsolute(relative) &&
-      (selection.mode === "full" || selection.targets?.includes(relative) === true)
-    );
+    if (
+      relative === "." ||
+      relative === ".." ||
+      relative.startsWith("../") ||
+      posix.isAbsolute(relative)
+    )
+      return false;
+    if (selection.mode === "full" || selection.targets?.includes(relative) === true) return true;
+    unreached ||= exact;
+    return exact;
   });
+  return proven ? (unreached ? ("unreached" as const) : ("selected" as const)) : null;
 }

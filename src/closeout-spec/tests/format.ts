@@ -62,6 +62,7 @@ export function storedTestSelection(
           files: selection.targets.length,
           targets: selection.targets,
           selectedBy: selection.direct ? ("direct" as const) : ("graph" as const),
+          ...(selection.exact && !selection.direct ? { exact: true as const } : {}),
         }
       : selection.files !== undefined
         ? { files: selection.files }

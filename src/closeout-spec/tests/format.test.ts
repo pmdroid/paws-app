@@ -35,6 +35,9 @@ test("a stored selection keeps 10 reasons, the head and whether the graph or dir
     head: "h",
     selectedBy: "graph",
   });
+  expect(
+    storedTestSelection({ mode: "selected", targets, reasons, exact: true }, "b", "h"),
+  ).toMatchObject({ selectedBy: "graph", exact: true });
   const direct = { mode: "selected" as const, targets, reasons, direct: true as const };
   const stored = storedTestSelection(direct, "b", "h");
   expect(stored).toMatchObject({ selectedBy: "direct", files: 3 });

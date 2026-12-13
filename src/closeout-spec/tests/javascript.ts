@@ -92,6 +92,7 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
     selection: {
       mode: "selected",
       targets,
+      exact: true,
       reasons: [
         ...reaching.sort().map((path) => `${path} reaches a changed path`),
         ...[...opaque].map(([path, source]) => opaqueReason(path, source)),
