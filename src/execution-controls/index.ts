@@ -6,7 +6,8 @@ import {
   deadDeliveryIsFinalStopSteps,
   deadDeliveryItemIdSteps,
   emitJobReady,
-  enqueueJobOnce,
+  cancelUnhandledJobSteps,
+  enqueueCommandJob,
   forwardCommandSteps,
   getConversationSteps,
   getLinearSessionSteps,
@@ -18,6 +19,7 @@ import {
   resumeUsagePauseNowSteps,
   retryDeadDeliverySteps,
   type Db,
+  type Job,
   submitCommandSteps,
   usagePauseSteps,
   workspaceMemberSteps,
@@ -58,9 +60,10 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
+// `workItemId`, not `itemId`: an item-scoped job is cancelled by the item's own Pause or Stop.
 type QueuedControl = {
   action: string;
-  itemId: string;
+  workItemId: string;
   version: number;
   currentRunId: string | null;
   sessionGeneration: number;
@@ -73,7 +76,7 @@ function parseQueuedControl(payload: unknown): QueuedControl | null {
   const value = payload as Record<string, unknown>;
   const text = (key: string) => typeof value[key] === "string";
   return text("action") &&
-    text("itemId") &&
+    text("workItemId") &&
     text("workspaceId") &&
     text("userId") &&
     Number.isSafeInteger(value["version"]) &&
@@ -242,22 +245,32 @@ export function createExecutionControls(input: {
     const port = input.getPort(control.workspaceId);
     if (!port) throw new Error("Execution controls are not ready");
     const principal = { workspaceId: control.workspaceId, userId: control.userId };
-    const item = await store.run(function* (q): Steps<WorkItemRecord | null> {
-      const current = yield* getWorkItemSteps(q, control.itemId);
-      return current ? yield* permittedSteps(q, current, principal, null, {}) : null;
+    // The member's session scope is read again now, as the dashboard request read it.
+    const checked = await store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, control.workItemId);
+      const clientId = current?.sessionKey
+        ? yield* linearSessionClientIdSteps(q, current.sessionKey)
+        : null;
+      const sessionIds = clientId
+        ? yield* workspaceSessionIdsSteps(q, principal.workspaceId, principal.userId, clientId)
+        : [];
+      const item = current ? yield* permittedSteps(q, current, principal, sessionIds, {}) : null;
+      return { item, sessionIds };
     });
+    const { item, sessionIds } = checked;
     const refuse = async (outcome: "denied" | "stale") => {
       await audit({
         ...principal,
         action: outcome === "denied" ? "access.denied" : "execution.stale",
-        subject: `execution.${control.action}:${control.itemId}`,
+        subject: `execution.${control.action}:${control.workItemId}`,
         now: now(),
       });
       return outcome;
     };
     if (item === null) return await refuse("denied");
+    // The attempt is the run and session generation; bookkeeping that moves only the version
+    // does not supersede it. A replay of an applied control shares its finished job key.
     if (
-      item.version !== control.version ||
       item.currentRunId !== control.currentRunId ||
       !(await actionsFor(item, principal)).actions.includes(control.action)
     )
@@ -266,11 +279,18 @@ export function createExecutionControls(input: {
       item,
       control.action,
       principal,
-      null,
+      sessionIds,
       control.sessionGeneration,
       port,
     );
     return applied ? "applied" : await refuse("stale");
+  }
+  /** Job handler: a refused control cancels its job, so the same request later is checked again. */
+  async function runQueued(job: Job): Promise<"applied" | "denied" | "stale"> {
+    const outcome = await applyQueued(job.payload);
+    if (outcome !== "applied")
+      await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
+    return outcome;
   }
   async function stopTask(request: TaskStopRequest): Promise<TaskStopOutcome | null> {
     const port = input.getPort(request.workspaceId);
@@ -327,6 +347,7 @@ export function createExecutionControls(input: {
   return {
     stopTask,
     applyQueued,
+    runQueued,
     async handle(
       request: Request,
       principal: WorkspacePrincipal,
@@ -509,21 +530,25 @@ export function createExecutionControls(input: {
         const requestedAt = now();
         const control: QueuedControl = {
           action,
-          itemId: item.id,
+          workItemId: item.id,
           version: item.version,
           currentRunId: item.currentRunId,
           sessionGeneration,
           workspaceId: principal.workspaceId,
           userId: principal.userId,
         };
-        await enqueueJobOnce(store, {
+        await enqueueCommandJob(store, {
           queue: EXECUTION_CONTROL_JOB,
-          jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}`,
+          jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
           payload: control,
           now: requestedAt,
           runAt: requestedAt,
         });
-        return Response.json({ applied: true, queued: true, itemId: item.id, action });
+        // Accepted, not applied: the worker that owns the run re-checks and applies it.
+        return Response.json(
+          { applied: false, queued: true, itemId: item.id, action },
+          { status: 202 },
+        );
       }
       let applied: boolean;
       try {

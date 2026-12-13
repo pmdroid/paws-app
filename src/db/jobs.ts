@@ -381,6 +381,20 @@ export async function reenqueueJob(
   return { id, pending };
 }
 
+/**
+ * Keep one keyed command: an open or finished row absorbs a replay, while a row its handler
+ * cancelled as refused, or one that died, is armed again so a later request is checked afresh.
+ */
+export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: string }) {
+  const armed = await store.transaction(function* (q) {
+    const status = yield* jobStatusByKeySteps(q, job.jobKey);
+    if (status === "cancelled" || status === "dead")
+      return (yield* reenqueueJobSteps(q, job)).armed;
+    return (yield* enqueueJobOnceSteps(q, job)).inserted;
+  });
+  if (armed) emitJobReady(store);
+}
+
 /** Make a dead job claimable again. A row another worker has re-armed or claimed is left alone. */
 export function* rearmDeadJobSteps(q: Q, id: number, now = Date.now()) {
   const { job } = q.t;

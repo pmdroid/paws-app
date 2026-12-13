@@ -357,10 +357,10 @@ import {
   probeCollectionAllowedSteps,
 } from "./probe-collector";
 import {
-  applyQueuedAnswer,
   handleLinkAskAnswer,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
+  runQueuedAnswer,
 } from "./questions";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
@@ -2846,14 +2846,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       executionControls = controls;
       created.jobs.register(EXECUTION_CONTROL_JOB, async (job) => {
-        await controls.applyQueued(job.payload);
+        await controls.runQueued(job);
       });
-      created.jobs.register(QUESTION_ANSWER_JOB, async (job, context) => {
-        const outcome = await applyQueuedAnswer(store, job.payload, (input) =>
-          attached.answerFromPaws(input),
-        );
-        if (outcome === "rejected" && context.signal.aborted)
-          throw new Error("Paws stopped before the answer was applied");
+      created.jobs.register(QUESTION_ANSWER_JOB, async (job) => {
+        await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
       });
       if (workspace && linear?.tracker && linear.issueLifecycle) {
         reconciler = createItemReconciler({

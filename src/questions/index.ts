@@ -21,6 +21,7 @@ export {
   applyQueuedAnswer,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
+  runQueuedAnswer,
   isPawsAnswerKind,
   pawsAnswerNote,
   QUESTION_ANSWER_PATH,

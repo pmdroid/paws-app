@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, eq, like } from "drizzle-orm";
+import { and, asc, eq, like, sql } from "drizzle-orm";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -12,6 +12,8 @@ import {
   claimRun,
   commandDeliveryQueue,
   completeJob,
+  enqueueCommandJob,
+  failJob,
   getWorkItem,
   insertQueuedItem,
   openPawsStore,
@@ -23,11 +25,11 @@ import {
 } from "../src/db";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "../src/execution-controls";
 import {
-  applyQueuedAnswer,
   getQuestion,
   handleQuestionAnswer,
   QUESTION_ANSWER_JOB,
   QUESTION_ANSWER_PATH,
+  runQueuedAnswer,
   type QuestionAnswer,
 } from "../src/questions";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
@@ -101,65 +103,108 @@ test("controls accepted on a web replica reach the owning worker once, even when
       bus: fixture.orchestrator.bus,
       getPort: () => fixture.port,
     });
+    const work = async (at = Date.now()) => {
+      const job = await claimNextJob(worker, {
+        workerId: "worker-b",
+        queues: [EXECUTION_CONTROL_JOB],
+        now: at,
+      });
+      expect(job).not.toBeNull();
+      const outcome = await workerControls.runQueued(job!);
+      if (outcome === "applied") expect(await completeJob(worker, job!, at)).toBe(true);
+      return outcome;
+    };
+    const send = async (
+      action: string,
+      identity = "member",
+      shown?: { workItemId: string; version: number },
+    ) => {
+      const response = await fixture.call(
+        action,
+        identity,
+        "controlled",
+        {},
+        shown ?? (await fixture.snapshot()),
+      );
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ applied: false, queued: true });
+    };
+    const statuses = async () => (await jobs(web, EXECUTION_CONTROL_JOB)).map((job) => job.status);
 
+    // A replayed request shares one job; another member's Pause is its own request.
     const shown = await fixture.snapshot();
-    const paused = await fixture.call("pause", "member", "controlled", {}, shown);
-    expect(paused.status).toBe(200);
-    expect(await paused.json()).toMatchObject({ applied: true, queued: true });
-    expect((await fixture.call("pause", "member", "controlled", {}, shown)).status).toBe(200);
+    await send("pause", "member", shown);
+    await send("pause", "member", shown);
     expect((await getWorkItem(web, "controlled"))!.state).toBe("running");
-    expect(await jobs(web, EXECUTION_CONTROL_JOB)).toHaveLength(1);
+    await send("pause", "admin", shown);
+    expect(await statuses()).toEqual(["pending", "pending"]);
 
+    // The first worker loses its lease mid-apply; the replacement applies the Pause once.
     const claimedAt = Date.now();
     const lost = await claimNextJob(worker, {
       workerId: "worker-a",
       queues: [EXECUTION_CONTROL_JOB],
       now: claimedAt,
     });
-    expect(lost).not.toBeNull();
-    expect(
-      await claimNextJob(worker, {
-        workerId: "worker-b",
-        queues: [EXECUTION_CONTROL_JOB],
-        now: claimedAt,
-      }),
-    ).toBeNull();
     const reclaimed = await claimNextJob(worker, {
       workerId: "worker-b",
       queues: [EXECUTION_CONTROL_JOB],
       now: claimedAt + LEASE_EXPIRED_MS,
     });
     expect(reclaimed?.id).toBe(lost!.id);
-    expect(await workerControls.applyQueued(reclaimed!.payload)).toBe("applied");
-    await completeJob(worker, reclaimed!, claimedAt + LEASE_EXPIRED_MS);
+    expect(await workerControls.runQueued(reclaimed!)).toBe("applied");
+    expect(await completeJob(worker, reclaimed!, claimedAt + LEASE_EXPIRED_MS)).toBe(true);
     expect((await getWorkItem(web, "controlled"))!.state).toBe("paused");
     expect(await jobs(web, commandDeliveryQueue(owner.id))).toHaveLength(1);
-
-    expect(await workerControls.applyQueued(lost!.payload)).toBe("stale");
+    expect(await workerControls.runQueued(lost!)).toBe("stale");
+    expect(await work()).toBe("stale");
     expect(await audits(web, "execution.pause")).toHaveLength(1);
+    expect(await statuses()).toEqual(["done", "cancelled"]);
+    expect((await fixture.call("pause", "member", "controlled", {}, shown)).status).toBe(409);
+    expect(await statuses()).toEqual(["done", "cancelled"]);
 
-    const pausedAt = await fixture.snapshot();
-    expect((await fixture.call("resume", "member", "controlled", {}, pausedAt)).status).toBe(200);
-    expect((await fixture.call("stop", "member", "controlled", {}, pausedAt)).status).toBe(200);
-    const [resume, staleStop] = (await jobs(web, EXECUTION_CONTROL_JOB)).slice(1);
-    expect(await workerControls.applyQueued(resume!.payload)).toBe("applied");
-    expect(await workerControls.applyQueued(staleStop!.payload)).toBe("stale");
-    expect((await getWorkItem(web, "controlled"))!.state).not.toBe("cancelled");
+    // Bookkeeping that moves only the item version does not supersede the attempt.
+    await send("resume");
+    await seed(web, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ version: sql`${q.t.workItem.version} + 1` })
+        .where(eq(q.t.workItem.id, "controlled")),
+    );
+    expect(await work()).toBe("applied");
+    expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
 
-    const resumed = await fixture.snapshot();
-    expect((await fixture.call("stop", "member", "controlled", {}, resumed)).status).toBe(200);
-    const stop = (await jobs(web, EXECUTION_CONTROL_JOB)).at(-1)!;
+    // A Stop sent for a session generation that has since been superseded is stale.
+    await send("stop");
+    await seed(web, (q) =>
+      q.orm
+        .update(q.t.linearSession)
+        .set({ generation: sql`${q.t.linearSession.generation} + 1` })
+        .where(eq(q.t.linearSession.sessionId, "session-controlled")),
+    );
+    expect(await work()).toBe("stale");
+    expect(await audits(web, "execution.stale")).toContainEqual({
+      subject: "execution.stop:controlled",
+    });
+    expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
+
+    // A member deactivated before the worker applies Stop is refused; the same request once
+    // they are active again is checked afresh and applied once.
+    const stopShown = await fixture.snapshot();
+    await send("stop", "member", stopShown);
     await setActive(web, "member", 0);
-    expect(await workerControls.applyQueued(stop.payload)).toBe("denied");
-    expect((await getWorkItem(web, "controlled"))!.state).not.toBe("cancelled");
+    expect(await work()).toBe("denied");
+    expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
     expect(await audits(web, "access.denied")).toContainEqual({
       subject: "execution.stop:controlled",
     });
-
     await setActive(web, "member", 1);
-    expect(await workerControls.applyQueued(stop.payload)).toBe("applied");
+    const count = (await statuses()).length;
+    await send("stop", "member", stopShown);
+    expect(await statuses()).toHaveLength(count);
+    expect(await work()).toBe("applied");
     expect((await getWorkItem(web, "controlled"))!.state).toBe("cancelled");
-    expect(await workerControls.applyQueued(stop.payload)).toBe("stale");
+    expect((await statuses()).at(-1)).toBe("done");
     expect(await audits(web, "execution.stop")).toHaveLength(1);
   } finally {
     await fixture.close();
@@ -246,11 +291,12 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({ ok: true, queued: true });
     expect((await web())?.status).toBe(200);
-    const queued = await jobs(db, QUESTION_ANSWER_JOB);
-    expect(queued).toHaveLength(1);
+    expect(await jobs(db, QUESTION_ANSWER_JOB)).toHaveLength(1);
     expect((await getQuestion(db, question.id))?.status).toBe("open");
 
+    let live = false;
     const submit: QuestionAnswer = async (input) => {
+      if (!live) return "rejected";
       submitted.push(`${input.answeredBy} ${input.answer}`);
       await seed(db, (q) =>
         q.orm
@@ -260,13 +306,67 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
       );
       return "answered";
     };
+    let at = Date.now();
+    const work = async () => {
+      at += LEASE_EXPIRED_MS;
+      const job = await claimNextJob(db, {
+        workerId: "worker",
+        queues: [QUESTION_ANSWER_JOB],
+        now: at,
+      });
+      expect(job).not.toBeNull();
+      try {
+        const outcome = await runQueuedAnswer(db, job!, submit);
+        if (outcome === "answered") await completeJob(db, job!, at);
+        return outcome;
+      } catch (error) {
+        await failJob(db, job!, error, { now: at });
+        return "retry";
+      }
+    };
+    const status = async () => (await jobs(db, QUESTION_ANSWER_JOB))[0]!.status;
+
+    // The worker has no live agent yet: the open question keeps the answer queued for a retry.
+    expect(await work()).toBe("retry");
+    expect(await status()).toBe("pending");
+
+    // The answerer loses access before the worker applies it: refused, nothing submitted.
     await member("user-1", false);
-    expect(await applyQueuedAnswer(db, queued[0]!.payload, submit)).toBe("rejected");
+    expect(await work()).toBe("rejected");
+    expect(await status()).toBe("cancelled");
     expect(submitted).toEqual([]);
+
+    // Sent again once they are back, the same answer is checked afresh and applied once.
     await member("user-1", true);
-    expect(await applyQueuedAnswer(db, queued[0]!.payload, submit)).toBe("answered");
-    expect(await applyQueuedAnswer(db, queued[0]!.payload, submit)).toBe("rejected");
+    live = true;
+    expect((await web())?.status).toBe(200);
+    expect(await status()).toBe("pending");
+    expect(await work()).toBe("answered");
+    expect(await status()).toBe("done");
+    expect((await web())?.status).toBe(409);
+    expect(await jobs(db, QUESTION_ANSWER_JOB)).toHaveLength(1);
     expect(submitted).toEqual(["linear-1 Fix the policy"]);
+
+    // An answer for a question answered elsewhere before the worker ran is dropped.
+    const other = await openQuestionPg(db, {
+      itemId: item.id,
+      sessionId: "ses_1",
+      body: "Which branch?",
+      options: ["main", "next"],
+      now,
+    });
+    await enqueueCommandJob(db, {
+      queue: QUESTION_ANSWER_JOB,
+      jobKey: "superseded",
+      payload: { questionId: other.id, answer: "main", workspaceId: "ws", userId: "user-1" },
+      now: at,
+      runAt: at,
+    });
+    await seed(db, (q) =>
+      q.orm.update(q.t.question).set({ status: "answered" }).where(eq(q.t.question.id, other.id)),
+    );
+    expect(await work()).toBe("rejected");
+    expect(submitted).toHaveLength(1);
   } finally {
     await close();
   }

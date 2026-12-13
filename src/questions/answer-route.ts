@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccess,
-  enqueueJobOnce,
+  cancelUnhandledJobSteps,
+  enqueueCommandJob,
   getWorkItem,
   linearSessionClientIdSteps,
   workspaceMember,
   workspaceSessionIdsSteps,
   type Db,
+  type Job,
 } from "../db";
 import { canAnswer } from "./answerers";
 import { getQuestionSteps, type QuestionKind } from "./store";
@@ -100,7 +102,7 @@ export async function applyQueuedAnswer(
   payload: unknown,
   submit: QuestionAnswer,
   now: () => number = Date.now,
-): Promise<"answered" | "rejected" | "refused"> {
+): Promise<"answered" | "rejected" | "refused" | "retry"> {
   const value = (payload ?? {}) as Partial<Record<keyof QueuedAnswer, unknown>>;
   const { questionId, answer, workspaceId, userId } = value;
   if (
@@ -129,12 +131,35 @@ export async function applyQueuedAnswer(
     return "refused";
   }
   if (permission.status !== "allowed") return "rejected";
-  return await submit({
+  const result = await submit({
     questionId,
     answer,
     answeredBy: permission.linearUserId,
     answeredByName: permission.name,
   });
+  if (result === "answered") return result;
+  // Still open: this worker could not apply it yet (no live agent during replacement).
+  return (await store.run((q) => getQuestionSteps(q, questionId)))?.status === "open"
+    ? "retry"
+    : "rejected";
+}
+
+/**
+ * Job handler for a queued answer. An answer the worker could not apply while the question is
+ * still open throws, so the job retries; a refused or superseded one cancels its job, so the
+ * same answer sent again is checked afresh. An applied answer's finished job absorbs replays.
+ */
+export async function runQueuedAnswer(
+  store: Db,
+  job: Job,
+  submit: QuestionAnswer,
+  now: () => number = Date.now,
+): Promise<"answered" | "rejected" | "refused"> {
+  const outcome = await applyQueuedAnswer(store, job.payload, submit, now);
+  if (outcome === "retry") throw new Error("The question is still open; the answer is retried");
+  if (outcome !== "answered")
+    await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
+  return outcome;
 }
 
 export async function handleQuestionAnswer(
@@ -184,7 +209,7 @@ export async function handleQuestionAnswer(
     };
     const digest = createHash("sha256").update(answer).digest("hex");
     const at = (options.now ?? Date.now)();
-    await enqueueJobOnce(store, {
+    await enqueueCommandJob(store, {
       queue: QUESTION_ANSWER_JOB,
       jobKey: `${QUESTION_ANSWER_JOB}:${questionId}:${principal.userId}:${digest}`,
       payload: queued,
