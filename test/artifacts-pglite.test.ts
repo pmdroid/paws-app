@@ -38,6 +38,7 @@ function artifact(id: string, sha256: string): StoredArtifact {
     sha256,
     state: "pending",
     assetUrl: null,
+    objectKey: null,
   };
 }
 

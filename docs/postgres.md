@@ -56,6 +56,8 @@ You can save the S3 settings in Settings › Storage instead, from an instance o
 
 If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`. Retro digests, manifests and prompts are among them, under `paws/shared/retros/`; in local mode they stay in `~/.paws/retros`. A shared process does not read retro files that an earlier local-mode host wrote to its own disk.
 
+Files an agent publishes to Linear are stored under `paws/shared/linear-artifacts/` before Paws links them, so any web host on the deployment can serve them from the dashboard. Paws keeps Linear upload progress in the database, including the signed upload URL, which is encrypted. If a worker stops during an upload, the next worker to publish the file checks whether the upload finished before it uploads again. If an object goes missing from the bucket, the dashboard logs which artifact and object key it was. Publishing the same file again restores it. In local mode these files stay under `~/.paws/secrets/linear-artifacts/`. Files that were published before the change stay on the host that wrote them.
+
 ### Moving a single-host install to shared storage
 
 1. On the host that wrote the secrets, read the existing key with `base64 < ~/.paws/secrets/.envelope-key` and keep the value. A new key cannot decrypt the secrets already in the database, and Paws refuses to start with one.

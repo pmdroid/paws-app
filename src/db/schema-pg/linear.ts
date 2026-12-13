@@ -90,12 +90,29 @@ export const linearArtifact = pgTable(
     assetUrl: text("asset_url"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     identityHash: text("identity_hash"),
+    objectKey: text("object_key"),
   },
   (table) => [
     unique().on(table.itemId, table.path, table.displayName, table.mimeType, table.sha256),
     check("linear_artifact_check_1", sql`state IN ('pending', 'uploaded', 'failed')`),
   ],
 );
+
+export const linearArtifactUpload = pgTable("linear_artifact_upload", {
+  artifactId: text("artifact_id")
+    .primaryKey()
+    .references(() => linearArtifact.id, { onDelete: "cascade" }),
+  assetUrl: text("asset_url").notNull(),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  preparedAt: bigint("prepared_at", { mode: "number" }).notNull(),
+});
+
+export const linearArtifactUploadGrant = pgTable("linear_artifact_upload_grant", {
+  artifactId: text("artifact_id")
+    .primaryKey()
+    .references(() => linearArtifact.id, { onDelete: "cascade" }),
+  sealed: text().notNull(),
+});
 
 export const linearConversation = pgTable(
   "linear_conversation",

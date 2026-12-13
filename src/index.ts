@@ -346,7 +346,7 @@ import {
   repositoryGrant,
   recordMissingProjectTeams,
   createRepositoryGit,
-  convertLinearUploadManifests,
+  importLinearUploadManifests,
   backfillRunProfiles,
   repositoryCommentFilter,
 } from "./loop";
@@ -719,7 +719,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? loadRunnerTranscriptStores(paths.home, s3)
       : undefined;
   const transcriptObjects = transcriptStorage?.objects;
-  await convertLinearUploadManifests(paths.secretsDir);
+  await importLinearUploadManifests(store, paths.secretsDir);
+  const linearArtifactObjects = () => sharedObjects;
   await importLinearTokenFile(store, paths.secretsDir, runtime.linearTokenFile);
   await importCredentialFile(
     store,
@@ -2096,7 +2097,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? (request, fileOptions) => linear.tracker!.fileFindingIssue!(request, fileOptions)
           : undefined,
       }),
-      readLinearArtifact: createLinearArtifactReader({ store, secretsDir: paths.secretsDir }),
+      readLinearArtifact: createLinearArtifactReader({
+        store,
+        secretsDir: paths.secretsDir,
+        objects: linearArtifactObjects,
+      }),
       ...(linear?.startSession ? { startLinearSession: linear.startSession } : {}),
       skillSettings: {
         home: paths.home,
@@ -2781,6 +2786,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         pullRequestMember: delegatorPullRequestMember(store, workspace?.access),
         files: linear?.files,
         secretsDir: paths.secretsDir,
+        linearArtifactObjects,
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
         evidence: runtime.publicUrl

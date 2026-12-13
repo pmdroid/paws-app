@@ -77,8 +77,9 @@ export {
   createLinearArtifactPublisher,
   EVIDENCE_INLINE_LIMITS,
   createLinearArtifactReader,
-  convertLinearUploadManifests,
+  importLinearUploadManifests,
   type EvidenceSink,
+  type LinearArtifactObjects,
 } from "./artifacts";
 
 export { refreshLinearNotificationContext } from "./linear-notification-context";
