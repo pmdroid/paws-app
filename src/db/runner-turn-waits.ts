@@ -94,6 +94,16 @@ export function* closeRunnerTurnWaitSteps(
   );
 }
 
+/** Closes every open wait of a run that ended or was lost, whatever its generation. */
+export function* closeRunnerTurnWaitsForRunSteps(
+  q: Q,
+  runId: string,
+  reason: string,
+  now: number,
+): Steps<number> {
+  return yield* closeWaitsSteps(q, openWaits(q, runId), "cancelled", reason, now);
+}
+
 function* closeWaitsSteps(
   q: Q,
   where: ReturnType<typeof openWaits>,

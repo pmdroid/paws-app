@@ -5,6 +5,8 @@ import {
   enqueueJob,
   leasedRunnerWorkCommandSteps,
   listJobs,
+  loseActiveItemRunsSteps,
+  markRunSteps,
   runnerTurnWaitKey,
   runnerTurnWaitSteps,
   runnerWorkAssignmentSteps,
@@ -133,6 +135,23 @@ test("a cancel ends the generation's wait", async () => {
     await f.close();
   }
 }, 30_000);
+
+test("a run that is lost or ends closes its wait", async () => {
+  for (const end of ["lost", "ended", "item"] as const) {
+    const f = await runnerWorkFixture();
+    try {
+      await f.admit(1);
+      await f.db.run((q) =>
+        end === "item"
+          ? loseActiveItemRunsSteps(q, f.run.itemId, f.clock.at)
+          : markRunSteps(q, f.run.id, end, f.clock.at),
+      );
+      expect((await waits(f.db)).map((wait) => wait.status)).toEqual(["cancelled"]);
+    } finally {
+      await f.close();
+    }
+  }
+}, 60_000);
 
 test("a replacement generation supersedes the stale wait and retries never lower the sequence", async () => {
   const f = await runnerWorkFixture();
