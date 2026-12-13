@@ -8,6 +8,10 @@ trap 'gpgconf --kill gpg-agent; rm -rf -- "$work"' EXIT
 mkdir -m 700 "$GNUPGHOME"
 gpg --batch --pinentry-mode loopback --passphrase test --quick-generate-key 'Apt test <apt@example.invalid>' rsa2048 sign 1d
 gpg --export > "$work/public.gpg"
+mkdir "$work/linux"
+cp "$(dirname "$publisher")"/{publish-apt.sh,apt-repository.sh,install.sh} "$work/linux/"
+cp "$work/public.gpg" "$work/linux/paws-archive-keyring.gpg"
+publisher="$work/linux/publish-apt.sh"
 mkdir "$work/incoming" "$work/repo"
 make_deb() {
   mkdir -p "$work/package/DEBIAN"

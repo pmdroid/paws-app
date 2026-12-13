@@ -146,10 +146,7 @@ def configure_user_namespaces(root=pathlib.Path("/"), command=None):
 def apt_source_script(root=""):
     sources = shlex.quote(f"{root}/etc/apt/sources.list.d")
     return f"""  if [ ! -e {sources}/paws.list ] && [ ! -L {sources}/paws.list ] && [ ! -e {sources}/paws.sources ] && [ ! -L {sources}/paws.sources ]; then
-    mkdir -p {sources}
-    printf '%s' '{APT_SOURCE}' > {sources}/.paws.sources.new
-    chmod 0644 {sources}/.paws.sources.new
-    mv -f -- {sources}/.paws.sources.new {sources}/paws.sources
+    {{ mkdir -p {sources} && printf '%s' '{APT_SOURCE}' > {sources}/.paws.sources.new && chmod 0644 {sources}/.paws.sources.new && mv -f -- {sources}/.paws.sources.new {sources}/paws.sources; }} || {{ rm -f -- {sources}/.paws.sources.new; echo "Warning: Could not add the Paws apt source." >&2; }}
   fi
 """
 
@@ -164,7 +161,7 @@ def apt_source_purge(root, other):
 
 def write_apt_source(root=""):
     try:
-        subprocess.run(["/bin/sh", "-c", "set -eu\n" + apt_source_script(root)], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
+        subprocess.run(["/bin/sh", "-c", "set -eu\n" + apt_source_script(root)], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         print(f"Warning: Could not add the Paws apt source: {error}", file=sys.stderr)
 

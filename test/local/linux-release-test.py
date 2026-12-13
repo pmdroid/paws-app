@@ -2795,6 +2795,20 @@ class ControlPlaneDebTests(unittest.TestCase):
             self.assertEqual((sources / "paws.list").read_bytes(), b"deb [signed-by=/usr/share/keyrings/paws.gpg] https://get.paws.boo/apt stable main\n")
             self.assertEqual(sorted(path.name for path in sources.iterdir()), ["paws.list"])
 
+    def test_configure_starts_the_service_when_the_apt_source_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            run = self.control_plane_root(root)
+            log = root / "systemctl.log"
+            (root / "commands/systemctl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(log))}\n')
+            (root / "commands/chown").write_text("#!/bin/sh\n")
+            (root / "commands/chown").chmod(0o755)
+            (root / "etc/paws").mkdir(parents=True)
+            (root / "etc/paws/control-plane.env").write_text("")
+            (root / "etc/apt").write_text("")
+            run("postinst", "configure")
+            self.assertIn("start paws.service", log.read_text().splitlines())
+
     def test_purge_removes_only_an_unchanged_apt_source_once_the_runner_is_gone(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
