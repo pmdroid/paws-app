@@ -386,6 +386,12 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/mcp-servers/:id/refresh", "canonical", "src/settings", {
     sample: "/api/settings/mcp-servers/sentry/refresh",
   }),
+  api("GET", "/api/settings/connections", "canonical", "src/settings", {
+    sample: "/api/settings/connections",
+  }),
+  api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
+    sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
+  }),
   api("GET", "/api/metrics", "preserved", "src/settings", {
     sample: "/api/metrics?names=http.request&step=hour",
   }),

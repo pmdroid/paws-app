@@ -102,6 +102,7 @@ const MODULES = [
   "costs",
   "telemetry",
   "mcp-servers",
+  "connections",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -125,6 +126,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   "worktree-checkout": ["journal"],
   config: ["journal", "core", "credentials", "worktree-checkout"],
   credentials: ["journal", "db"],
+  connections: ["core", "credentials", "db"],
   slack: [
     "repository-config",
     "journal",
@@ -207,6 +209,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "costs",
   ],
   settings: [
+    "connections",
     "alerts",
     "slack",
     "agent-catalog",

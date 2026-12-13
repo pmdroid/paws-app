@@ -45,6 +45,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
+| `src/connections`                                        | Workspace connections: identities, sealed secrets, refresh and revoke |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
