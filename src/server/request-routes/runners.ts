@@ -1,0 +1,38 @@
+export const routes: readonly string[] = `
+/api/runners
+/api/runners/:id/coding-agents/:agent/update
+/api/runners/:id/concurrency
+/api/runners/:id/fix-slots
+/api/runners/:id/health
+/api/runners/:id/policy
+/api/runners/:id/priority
+/api/runners/:id/repositories
+/api/runners/:id/sessions/:session/move
+/api/runners/:id/sessions/move
+/api/runners/:id/status
+/api/runners/:id/vm-host
+/api/runners/agent-accounts
+/api/runners/agent-accounts/:id
+/api/runners/agent-accounts/:id/api-key
+/api/runners/agent-accounts/:id/credential
+/api/runners/agent-accounts/:id/device
+/api/runners/agent-accounts/:id/enabled
+/api/runners/agent-accounts/:id/extra-usage
+/api/runners/agent-accounts/:id/google-sign-in
+/api/runners/agent-accounts/:id/google-terms
+/api/runners/agent-accounts/:id/sign-in
+/api/runners/agent-accounts/:id/token
+/api/runners/agent-accounts/order
+/api/runners/coding-agents/update-all
+/api/runners/enrollments
+/api/runners/issue-vms
+/api/runners/models
+/api/runners/usage
+/api/runners/vm
+/api/runners/vm/delete
+/api/runners/vm/pool
+/api/runners/vm/pools
+/api/runners/vm/retry
+`
+  .trim()
+  .split("\n");

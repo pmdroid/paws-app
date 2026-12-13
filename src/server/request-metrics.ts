@@ -1,74 +1,74 @@
 import { journalCaught } from "../journal";
 import type { MetricsRecorder } from "../metrics";
+import { routes as alertsRoutes } from "./request-routes/alerts";
+import { routes as aliasesRoutes } from "./request-routes/aliases";
+import { routes as authRoutes } from "./request-routes/auth";
+import { routes as blockerChecksRoutes } from "./request-routes/blocker-checks";
+import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-artifact";
+import { routes as costsRoutes } from "./request-routes/costs";
+import { routes as evidenceRoutes } from "./request-routes/evidence";
+import { routes as executionControlsRoutes } from "./request-routes/execution-controls";
+import { routes as findingGroupsRoutes } from "./request-routes/finding-groups";
+import { routes as findingsRoutes } from "./request-routes/findings";
+import { routes as fixRecordsRoutes } from "./request-routes/fix-records";
+import { routes as improvementsRoutes } from "./request-routes/improvements";
+import { routes as issuesRoutes } from "./request-routes/issues";
+import { routes as linearRoutes } from "./request-routes/linear";
+import { routes as linkAsksRoutes } from "./request-routes/link-asks";
+import { routes as mergeQueueRoutes } from "./request-routes/merge-queue";
+import { routes as metricsRoutes } from "./request-routes/metrics";
+import { routes as notebooksRoutes } from "./request-routes/notebooks";
+import { routes as otherRoutes } from "./request-routes/other";
+import { routes as overviewRoutes } from "./request-routes/overview";
+import { routes as pagesRoutes } from "./request-routes/pages";
+import { routes as questionsRoutes } from "./request-routes/questions";
+import { routes as retrosRoutes } from "./request-routes/retros";
+import { routes as reviewFindingsRoutes } from "./request-routes/review-findings";
+import { routes as runnerEnrollmentsRoutes } from "./request-routes/runner-enrollments";
+import { routes as runnersRoutes } from "./request-routes/runners";
+import { routes as runsRoutes } from "./request-routes/runs";
+import { routes as settingsRoutes } from "./request-routes/settings";
+import { routes as setupRoutes } from "./request-routes/setup";
+import { routes as statusRoutes } from "./request-routes/status";
+import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
+import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
+import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
-const ROUTES = `
-/dashboard /dashboard/:page /dashboard/runs/:id/transcript /dashboard/assets/:file / /status
-/status/:page /evidence/:id /api/overview /api/setup /api/issues /api/issues/:id
-/api/issues/:id/attempts/:attempt/checks/:check/log /api/questions /api/questions/:id
-/api/merge-queue /api/evidence /api/evidence/:id/metadata /api/evidence/:id /api/evidence/*
-/api/notebooks /api/notebooks/:kind/:id /api/notebooks/:kind/:id/edits
-/api/notebooks/:kind/:id/undo /api/aliases/:kind/:id /api/status /api/status/items/:id
-/api/closeout-artifact /api/runs/transcript /api/linear/artifacts/* /api/linear/sessions
-/api/link-asks /api/questions/answer /api/execution-controls /api/blocker-checks /api/fix-records
-/api/findings /api/finding-groups /api/review-findings/issues /api/visual-review-changes
-/api/settings/agents /api/settings/brief /api/settings/brief/preview
-/api/settings/agent-updates /api/settings/alerts /api/settings/alerts/slack-channels /api/settings/alerts/test /api/settings/findings /api/settings/hooks /api/settings/issue-vm /api/settings/splits /api/settings/planning /api/settings/experimental
-/api/settings/linear-session
-/api/settings/model-prices /api/settings/runner-prices /api/settings/cost-export /api/settings/cost-export/check /api/settings/cost-export/run /api/settings/cost-export/runs /api/settings/vm-sizes /api/settings/merging /api/settings/skills /api/settings/time-limits
-/api/settings/github-access /api/settings/storage /api/settings/closeout-summary
-/api/settings/runner-packages /api/settings/issue-vm/members
-/api/settings/issue-vm/grants /api/settings/issue-vm/spend /api/settings/issue-vm/grants/:id
-/api/settings/runner-vm-keys /api/settings/linear-client/webhook-secret /api/settings/linear-client
-/api/settings/vm-providers /api/settings/vm-providers/check /api/settings/doctor
-/api/settings/storage/check /api/settings/telemetry /api/settings/telemetry/check
-/api/settings/mcp-servers /api/settings/mcp-servers/:id /api/settings/mcp-servers/:id/refresh /api/settings/mcp-servers/:id/connection /api/settings/mcp-servers/:id/connection/refresh /api/settings/mcp-servers/:id/connection/test
-/api/settings/connections /api/settings/connections/:id
-/api/settings/slack-model /api/settings/slack-model/key /api/settings/slack-model/check
-/api/settings/slack-model/activation
-/api/metrics /api/metrics/stages /api/alerts /api/costs /api/settings/storage-usage /api/settings/storage-usage/refresh
-/api/settings/storage-cleanup /api/settings/storage-cleanup/preview
-/api/settings/storage-cleanup/run /api/settings/storage-cleanup/history
-/api/settings/probes/collect /api/retros/settings
-/api/retros/schedule /api/retros/runs /api/retros/preview /api/retros/history
-/api/retros/reports/:id /api/retros/reports/:id/digest /api/retros/reports/:id/report
-/api/retros/reports/:id/prompt /api/retros/reports/:id/settings
-/api/retros/reports/:id/items/:item/evidence /api/improvements /api/improvements/:id
-/api/improvements/:id/decision /api/improvements/attention /api/improvements/:id/follow-through
-/api/improvements/:id/delegate /api/improvements/:id/verification /api/improvements/:id/criterion
-/api/improvements/:id/recovery /api/improvements/:id/deliveries/:delivery/retry
-/api/improvements/:id/deliveries/:delivery/cancel
-/api/improvements/:id/deliveries/:delivery/destination /api/runners /api/runners/:id/vm-host
-/api/vm-hosts
-/api/runners/enrollments /api/runners/usage /api/runners/models
-/api/runners/coding-agents/update-all /api/runners/:id/coding-agents/:agent/update
-/api/runners/:id/status /api/runners/:id/health /api/runners/:id/concurrency
-/api/runners/:id/repositories /api/runners/:id/policy /api/runners/:id/fix-slots
-/api/runners/:id/priority
-/api/runners/:id/sessions/move /api/runners/:id/sessions/:session/move /api/runners/vm
-/api/runners/vm/delete /api/runners/vm/retry /api/runners/vm/pool /api/runners/vm/pools /api/runners/issue-vms
-/api/runners/agent-accounts /api/runners/agent-accounts/order
-/api/runners/agent-accounts/:id/extra-usage /api/runners/agent-accounts/:id/enabled
-/api/runners/agent-accounts/:id /api/runners/agent-accounts/:id/sign-in
-/api/runners/agent-accounts/:id/device /api/runners/agent-accounts/:id/credential
-/api/runners/agent-accounts/:id/token /api/runners/agent-accounts/:id/api-key
-/api/runners/agent-accounts/:id/google-sign-in /api/runners/agent-accounts/:id/google-terms
-/api/runner-enrollments /api/auth/session /api/auth/logout /api/workspaces /api/workspaces/select
-/api/workspaces/members /api/workspaces/repositories /api/workspaces/audit
-/api/workspaces/decisions /api/workspaces/github-attribution /api/workspaces/github-integration
-/api/workspaces/github-connect /api/workspaces/github-app
-/api/workspaces/github-app/webhook-secret /api/workspaces/github-setup /setup
-/auth/linear /auth/linear/callback /auth/linear/install/callback /auth/github-app/callback
-/auth/github-attribution/callback /oauth/slack/callback /oauth/slack/link /api/workspaces/slack
-/api/workspaces/slack/connect /api/workspaces/slack/adopt /api/workspaces/slack/link
-/api/workspaces/slack/links /api/workspaces/slack/disclosure /api/workspaces/slack/channel /api/settings/slack-app /onboard/:id
-/oauth/sentry/callback /api/workspaces/sentry /api/workspaces/sentry/install
-/api/workspaces/sentry/service-account /api/workspaces/sentry/:id/projects
-/onboard/:id/github /onboard/* /health /webhooks /webhooks/linear /webhooks/github
-/webhooks/slack /webhooks/sentry /dashboard/*
-`
-  .trim()
-  .split(/\s+/)
-  .map((pattern) => ({ pattern, parts: pattern.split("/") }));
+const ROUTES = [
+  ...alertsRoutes,
+  ...aliasesRoutes,
+  ...authRoutes,
+  ...blockerChecksRoutes,
+  ...closeoutArtifactRoutes,
+  ...costsRoutes,
+  ...evidenceRoutes,
+  ...executionControlsRoutes,
+  ...findingGroupsRoutes,
+  ...findingsRoutes,
+  ...fixRecordsRoutes,
+  ...improvementsRoutes,
+  ...issuesRoutes,
+  ...linearRoutes,
+  ...linkAsksRoutes,
+  ...mergeQueueRoutes,
+  ...metricsRoutes,
+  ...notebooksRoutes,
+  ...otherRoutes,
+  ...overviewRoutes,
+  ...pagesRoutes,
+  ...questionsRoutes,
+  ...retrosRoutes,
+  ...reviewFindingsRoutes,
+  ...runnerEnrollmentsRoutes,
+  ...runnersRoutes,
+  ...runsRoutes,
+  ...settingsRoutes,
+  ...setupRoutes,
+  ...statusRoutes,
+  ...visualReviewChangesRoutes,
+  ...vmHostsRoutes,
+  ...workspacesRoutes,
+].map((pattern) => ({ pattern, parts: pattern.split("/") }));
 
 function rank(parts: readonly string[]): string {
   return parts.map((part) => (part === "*" ? "2" : part.startsWith(":") ? "1" : "0")).join("");

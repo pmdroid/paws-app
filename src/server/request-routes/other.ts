@@ -1,0 +1,22 @@
+export const routes: readonly string[] = `
+/auth/github-app/callback
+/auth/github-attribution/callback
+/auth/linear
+/auth/linear/callback
+/auth/linear/install/callback
+/health
+/oauth/sentry/callback
+/oauth/slack/callback
+/oauth/slack/link
+/onboard/*
+/onboard/:id
+/onboard/:id/github
+/setup
+/webhooks
+/webhooks/github
+/webhooks/linear
+/webhooks/sentry
+/webhooks/slack
+`
+  .trim()
+  .split("\n");
