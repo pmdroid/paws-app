@@ -1,6 +1,11 @@
 import { fullStatusFixture, issueList, pageData } from "../../test/fixtures";
 import { beforeEach, expect, test } from "bun:test";
-import { SETTINGS_PAGES, setSettingsAdmin, settingsPageRoute } from "./settings-pages";
+import {
+  SETTINGS_PAGES,
+  setExperimentShown,
+  setSettingsAdmin,
+  settingsPageRoute,
+} from "./settings-pages";
 import { NAVIGATION, PAGES } from "./navigation";
 import {
   issueListRedirect,
@@ -34,6 +39,8 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = { view, id: null } as Route;
     expect(parseRoute(routeHref(route)).view).toBe(view);
   }
+  // Overview is closed while the Slack agent experiment is off; open it to check every page.
+  setExperimentShown("slackAgent", true);
   for (const page of SETTINGS_PAGES) {
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
@@ -42,6 +49,9 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
   }
+  setExperimentShown("slackAgent", false);
+  const closed = render({ ...model, route: settingsPageRoute("overview") });
+  expect(closed.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe("Your account");
 });
 
 test("empty pages retain their own heading and empty state", () => {
