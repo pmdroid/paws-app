@@ -8,7 +8,13 @@ import { dirname, join } from "node:path";
 import { tempStore } from "./pglite";
 import { eq } from "drizzle-orm";
 import { repositoryAtPath, itemPathId } from "../src/loop";
-import { githubBlobCache, bindWorkItemRepository, getWorkItem, insertQueuedItem } from "../src/db";
+import {
+  GITHUB_BLOB_CACHE_MAX_BYTES,
+  githubBlobCache,
+  bindWorkItemRepository,
+  getWorkItem,
+  insertQueuedItem,
+} from "../src/db";
 import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
   COMMIT_LOOKUP_UNREACHABLE,
@@ -162,6 +168,44 @@ function apiReader(
     ...(blobs ? { blobs } : {}),
   });
 }
+
+test("the blob cache keeps blobs up to the limit and skips larger ones", async () => {
+  const store = await tempStore();
+  try {
+    const blobs = githubBlobCache(store.db);
+    const atLimit = new Uint8Array(GITHUB_BLOB_CACHE_MAX_BYTES).fill(97);
+    await blobs.put("a".repeat(40), atLimit);
+    expect(await blobs.get("a".repeat(40))).toEqual(atLimit);
+    await blobs.put("b".repeat(40), new Uint8Array(GITHUB_BLOB_CACHE_MAX_BYTES + 1).fill(98));
+    expect(await blobs.get("b".repeat(40))).toBeNull();
+  } finally {
+    await store.close();
+  }
+});
+
+test("a blob over the cache limit is read whole from GitHub every time", async () => {
+  const large = "x".repeat(GITHUB_BLOB_CACHE_MAX_BYTES + 1);
+  const { work, calls, client } = fixture({ "docs/large.txt": large });
+  const sha = execFileSync("git", ["-C", work, "rev-parse", "HEAD:docs/large.txt"])
+    .toString()
+    .trim();
+  const store = await tempStore();
+  try {
+    const blobs = githubBlobCache(store.db);
+    for (let read = 0; read < 2; read++) {
+      calls.length = 0;
+      const git = apiReader(client, blobs);
+      expect((await git.readBlob(MIRROR, sha)).ok).toBe(false);
+      expect(await git.fill(MIRROR)).toBe(true);
+      const result = await git.readBlob(MIRROR, sha);
+      expect(result.ok && Buffer.from(result.bytes).toString()).toBe(large);
+      expect(calls).toEqual([`/repos/acme/app/git/blobs/${sha}`]);
+    }
+    expect(await blobs.get(sha)).toBeNull();
+  } finally {
+    await store.close();
+  }
+});
 
 test("the GitHub reader loads the same policy as the mirror reader at the same commit", async () => {
   const { work, head, calls, client } = fixture();
