@@ -74,8 +74,8 @@ export async function handleMcpServersSettingsRequest(
   options: McpServersSettingsOptions,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
-  const scoped = scopedRoute(path);
-  if (scoped !== null) return handleScopedRequest(request, options, scoped);
+  const connectionRoute = scopedRoute(path);
+  if (connectionRoute !== null) return handleScopedRequest(request, options, connectionRoute);
   const refresh = REFRESH_ROUTE.exec(path)?.[1];
   const id = refresh ?? SERVER_ROUTE.exec(path)?.[1];
   if (path !== MCP_SERVERS_SETTINGS_PATH && id === undefined) return null;
@@ -214,7 +214,8 @@ async function handleScopedRequest(
 
   const view = async (extra: Record<string, unknown> = {}) => {
     const entry = await confirmed();
-    const plan = await scopedMcpPlan(input, workspaceId);
+    const plan = await scopedMcpPlan(input, workspaceId, false);
+    const ready = await scopedMcpPlan(input, workspaceId);
     const connection =
       entry === undefined
         ? null
@@ -226,6 +227,8 @@ async function handleScopedRequest(
         .filter((tool) => tool.entry.server.id === id)
         .map((tool) => ({ tool: tool.tool.name, name: tool.name, operation: tool.operation })),
       skipped: plan.skipped.filter((tool) => tool.server === id),
+      blocked:
+        ready.skipped.find((tool) => tool.server === id && tool.tool === "*")?.reason ?? null,
       ...extra,
     });
   };

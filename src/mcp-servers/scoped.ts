@@ -238,7 +238,7 @@ export function planScopedMcpTools(entries: readonly Entry[]): ScopedMcpPlan {
         skip("it is no longer allowed on the server");
         continue;
       }
-      const tool = scoped.catalog?.tools.find((entry) => entry.name === name);
+      const tool = scoped.catalog?.tools.find((listed) => listed.name === name);
       if (tool === undefined) {
         skip("it is not in the connection's tool list");
         continue;
