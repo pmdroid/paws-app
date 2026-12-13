@@ -1,20 +1,44 @@
-import { test } from "bun:test";
+import { afterAll, beforeAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { probeRunnerControlStartup } from "./local/runner-control-startup";
+import {
+  generateRunnerControlStartupTls,
+  probeRunnerControlStartupMode,
+  runnerControlStartupModes,
+} from "./local/runner-control-startup";
 
-test("startup rejects local execution and serves runner control over HTTPS", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-runner-startup-"));
-  const names: string[] = [];
-  try {
-    await probeRunnerControlStartup(root, (name, passed) => {
+const expected: Record<(typeof runnerControlStartupModes)[number], number> = {
+  enabled: 12,
+  disabled: 2,
+  missing: 3,
+  pending: 2,
+  invalid: 1,
+  remote: 5,
+  "invalid-execution": 1,
+  "transcripts-later": 1,
+  proxy: 1,
+};
+
+let root = "";
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "paws-runner-startup-"));
+  generateRunnerControlStartupTls(root);
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+for (const mode of runnerControlStartupModes) {
+  test(`startup in ${mode} mode rejects local execution and serves runner control over HTTPS`, async () => {
+    const names: string[] = [];
+    await probeRunnerControlStartupMode(root, mode, (name, passed) => {
       assert(passed, name);
       names.push(name);
     });
-    assert.equal(names.length, 28);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}, 90_000);
+    assert.equal(names.length, expected[mode], names.join("\n"));
+  }, 30_000);
+}
