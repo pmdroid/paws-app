@@ -15,6 +15,7 @@ import { resolveLinearClient } from "../src/onboarding";
 import { startServer } from "../src/server";
 import { migratedHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const SECRET = "webhook-secret";
 
@@ -169,6 +170,7 @@ describe("linear webhooks", () => {
     expect((await store.listUnhandled()).map((event) => event.dedupeKey)).toEqual([
       sessionCreatedKey("ses_1"),
     ]);
+    await waitFor(() => calls.length === 1, { what: "the webhook to start delivering" });
     expect(calls).toEqual([sessionCreatedKey("ses_1")]);
 
     const replay = await handleLinearWebhook(signedRequest(body, SECRET, "del-2"), SECRET, {
@@ -184,10 +186,9 @@ describe("linear webhooks", () => {
     expect(calls).toEqual([sessionCreatedKey("ses_1")]);
 
     release();
-    await gate;
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(await store.listUnhandled()).toHaveLength(0);
+    await waitFor(async () => (await store.listUnhandled()).length === 0, {
+      what: "the delivered event to be marked handled",
+    });
     await close();
   });
 
@@ -222,11 +223,12 @@ describe("linear webhooks", () => {
       );
       expect(response.status).toBe(200);
     }
-    expect(seen).toEqual([
-      { body: "  /paws stop please", signal: "stop" },
-      { body: "Please do not /paws stop yet", signal: null },
-    ]);
-    expect(isPawsStop(seen[0]!.body)).toBe(true);
+    await waitFor(() => seen.length === 2, { what: "both prompted events to be delivered" });
+    const stop = { body: "  /paws stop please", signal: "stop" };
+    const plain = { body: "Please do not /paws stop yet", signal: null };
+    expect(seen).toHaveLength(2);
+    expect(seen).toEqual(expect.arrayContaining([stop, plain]));
+    expect(isPawsStop(stop.body)).toBe(true);
     await close();
   });
 
