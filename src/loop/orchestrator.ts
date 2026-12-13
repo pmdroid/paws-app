@@ -1078,6 +1078,8 @@ export type OrchestratorOptions = {
   instanceId?: string;
   jobs: JobLoop;
   outbox: OutboxDispatcher;
+  /** False on a web process: workers admit and dispatch; their job handlers and 30 s tick pick up its writes. */
+  executes?: boolean;
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
@@ -11520,6 +11522,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async reconcileExecution(): Promise<void> {
+    if (this.options.executes === false) return;
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
     await this.dispatch();
@@ -11740,6 +11743,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async dispatch(): Promise<void> {
+    if (this.options.executes === false) return;
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = this.issueVmPlacementState();
     let config: ReturnType<typeof loadSettings> | null = null;

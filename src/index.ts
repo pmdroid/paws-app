@@ -165,6 +165,7 @@ import {
   COMMAND_DELIVERY_MS,
   bindInstance,
   INSTANCE_HEARTBEAT_MS,
+  roleComponents,
   roleRunsJobs,
   RUN_TAKEOVER_JOB,
   RUN_TAKEOVER_MS,
@@ -605,16 +606,19 @@ export type StartOptions = {
 const LOOPBACK = "127.0.0.1";
 const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
+const WORKER_NEEDS_SETUP =
+  "Paws setup is not complete or Linear needs reconnecting. Finish it on a web process, then start this worker.";
 
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
   const publicDashboard = envSource.PAWS_PUBLIC_DASHBOARD === "1";
   const proxy = publicTlsProxy(envSource);
-  const tls = proxy
-    ? undefined
-    : publicDashboard
-      ? validatePublicTls(envSource)
-      : loadPublicTls(envSource);
+  const tls =
+    proxy || !roleComponents(settings.role).web
+      ? undefined
+      : publicDashboard
+        ? validatePublicTls(envSource)
+        : loadPublicTls(envSource);
   const { listener: runnerConfig, dispatch: runnerDispatch } = loadRunnerRoles(
     envSource,
     settings.env,
@@ -667,6 +671,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
   const { databaseUrl } = startup.settings;
+  const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
   if (storageMode === "shared") requireSharedSettings(envSource, databaseUrl);
   else {
@@ -776,6 +781,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         (await readStoredToken(store, paths.secretsDir)) === null))
   ) {
     const reconnect = await linearRevoked();
+    if (!components.web) {
+      await database.close();
+      throw new Error(WORKER_NEEDS_SETUP);
+    }
     return startBrowserOnboarding(
       runtime,
       tls,
@@ -887,9 +896,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
   useGitReader(!startupMirrors ? githubGitReader : null);
-  // Before this instance's runs can move to another one, store the profiles only its home has.
-  await backfillRunProfiles(store, paths.home);
-  await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
+  if (components.worker) {
+    // Before this instance's runs can move to another one, store the profiles only its home has.
+    await backfillRunProfiles(store, paths.home);
+    await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
+  }
   const abort = new AbortController();
   let orchestrator: Orchestrator | null = null;
   let reconciler: ReturnType<typeof createItemReconciler> | null = null;
@@ -1935,6 +1946,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
+      healthOnly: !components.web,
+      role: runtime.role,
       storageUsage,
       telemetry,
       deployLag,
@@ -2193,8 +2206,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const managed = Boolean(workspace && linear?.tracker && linear.issueLifecycle);
   if (!managed) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
-  await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
-  await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
+  if (components.worker) {
+    await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
+    await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
+  }
   const enqueueMissingSnapshots = async () => {
     const targets = await store.run(missingSnapshotTargetsSteps);
     for (const target of targets)
@@ -2214,7 +2229,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError, "index.commentAccess", null);
     });
   const teamMemberships = members;
-  if (workspace && tracker && teamMemberships)
+  if (components.worker && workspace && tracker && teamMemberships)
     void workspace.access
       .then(async () => {
         const organization = await teamMemberships.installation(
@@ -2234,7 +2249,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         journalCaught(caughtError, "index.recordMissingProjectTeams", null);
       });
   const improvementDelivery = linear?.improvementDelivery;
-  if (improvementDelivery && workspace) {
+  if (components.worker && improvementDelivery && workspace) {
     const access = workspace.access;
     startImprovementDeliveries({
       store,
@@ -2436,6 +2451,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         instanceId: instance.id,
         jobs: created.jobs,
         outbox: created.outbox,
+        executes: components.worker,
         pawsRoot: paths.home,
         connectionTools: taskConnectionTools(paths.home, store),
         linearSessionDetail: () =>
@@ -2894,9 +2910,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
           afterChanges: (changes) => attached.finishDelegationChanges(changes),
         });
-        void reconciler
-          .recheckBlocked(abort.signal)
-          .catch((error) => journalCaught(error, "index.reconciler.startupRecheck", null));
+        if (components.worker)
+          void reconciler
+            .recheckBlocked(abort.signal)
+            .catch((error) => journalCaught(error, "index.reconciler.startupRecheck", null));
         publication = createPublicationReadiness({
           store,
           reconciler,
@@ -3271,17 +3288,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }, 1000);
   lagTimer.unref();
   abort.signal.addEventListener("abort", () => clearInterval(lagTimer), { once: true });
-  const host = startHost({
-    store,
-    clock: options?.hostClock,
-    signal: abort.signal,
-    stopAgent: (itemId) => {
-      void orchestrator?.stopAgent(itemId).catch((caughtError9) => {
-        journalCaught(caughtError9, "index.stopAgent", itemId);
-        return undefined;
+  const host = !components.worker
+    ? null
+    : startHost({
+        store,
+        clock: options?.hostClock,
+        signal: abort.signal,
+        stopAgent: (itemId) => {
+          void orchestrator?.stopAgent(itemId).catch((caughtError9) => {
+            journalCaught(caughtError9, "index.stopAgent", itemId);
+            return undefined;
+          });
+        },
       });
-    },
-  });
 
   const instanceTimer = setInterval(() => {
     const now = Date.now();
@@ -3302,6 +3321,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }, METRICS_FLUSH_EVERY_MS);
   metricsTimer.unref();
   const commandTimer = setInterval(() => {
+    if (!components.worker) return;
     orchestrator
       ?.deliverInstanceCommands()
       .catch((error: unknown) =>
@@ -3324,7 +3344,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     stop() {
       stopping ??= stopStarted(
         [
-          [abortStage, issueVmStage, { name: "host", stop: () => host.stop() }],
+          [abortStage, issueVmStage, { name: "host", stop: () => host?.stop() }],
           [{ name: "metrics flush", stop: () => metricsFlush }],
           startedLinear,
           [
