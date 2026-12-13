@@ -1820,6 +1820,7 @@ class RunnerUpgrade(unittest.TestCase):
         self.root = pathlib.Path(self.temporary.name)
         self.deb = load("deb-control")
         self.installer = self.deb.installer
+        self.apt_source = self.deb.write_apt_source
         self.base = self.root / "opt/paws-runner"
         self.state = self.root / "state"
         self.state.mkdir()
@@ -1938,6 +1939,7 @@ class RunnerUpgrade(unittest.TestCase):
         installer = self.installer
         stop = installer.stop_for_install
         return [
+            mock.patch.object(self.deb, "write_apt_source", lambda: self.apt_source(str(self.root))),
             mock.patch.object(installer, "BASE", self.base),
             mock.patch.object(installer, "STATE", self.state),
             mock.patch.object(self.deb, "RESTART", self.state / "debian-services.json"),
@@ -2001,6 +2003,56 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertTrue((self.state / "image-installed").is_file())
         self.assertEqual(self.systemctl.calls, [("--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path")])
         self.assertEqual(self.order, ["sync", "agents", "switch", "finish_agents"])
+
+    def configured_sources(self, existing):
+        sources = self.root / "etc/apt/sources.list.d"
+        sources.mkdir(parents=True)
+        for name, content in existing.items():
+            (sources / name).write_bytes(content)
+        self.configure(self.record("agents"))
+        return {path.name: path.read_bytes() for path in sources.iterdir()}
+
+    def test_configure_adds_the_apt_source_where_no_paws_source_exists(self):
+        self.assertEqual(self.configured_sources({}), {"paws.sources": APT_SOURCE.encode()})
+        self.assertEqual(stat.S_IMODE((self.root / "etc/apt/sources.list.d/paws.sources").stat().st_mode), 0o644)
+
+    def test_configure_leaves_an_existing_paws_list_alone(self):
+        existing = {"paws.list": b"deb [signed-by=/usr/share/keyrings/paws.gpg] https://mirror.example/apt stable main\n"}
+        self.assertEqual(self.configured_sources(existing), existing)
+
+    def test_configure_leaves_an_edited_apt_source_alone(self):
+        existing = {"paws.sources": b"Types: deb\nURIs: https://mirror.example/apt\n"}
+        self.assertEqual(self.configured_sources(existing), existing)
+
+    def test_image_install_adds_the_apt_source(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.patches(self.record("agents")):
+                stack.enter_context(patch)
+            stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
+            stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
+            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}))
+            self.deb.configure()
+        self.assertEqual((self.root / "etc/apt/sources.list.d/paws.sources").read_text(), APT_SOURCE)
+
+    def test_purge_removes_only_an_unchanged_apt_source_once_the_control_plane_is_gone(self):
+        units = sorted(name for name in release.ASSETS if name.endswith((".service", ".socket", ".path")))
+        source = self.root / "etc/apt/sources.list.d/paws.sources"
+        script = self.root / "postrm"
+        script.write_text(load("deb-package").postrm(units, str(self.root)))
+        purge = lambda action="purge": subprocess.run(["/bin/sh", str(script), action], env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, check=True, timeout=30)
+        assert_apt_source_purge(self, self.root, source, purge, self.root / "usr/lib/paws/paws")
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is required to build the package")
+    def test_the_built_package_ships_the_archive_keyring(self):
+        package = load("deb-package")
+
+        def verified(arguments, staging):
+            (staging / "manifest.json").write_text("{}")
+            return {"version": "0.1.75", "platform": "linux-x64", "artifactSha256": "digest"}, self.artifact, "fingerprint"
+
+        with mock.patch.object(package.release, "verify_release", verified):
+            destination = package.build(SimpleNamespace(output=str(self.root / "output")))
+        assert_ships_keyring(self, destination, self.root / "extracted")
 
     def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
         def prepare_agents(artifact):
@@ -2533,6 +2585,35 @@ class AgentStateHandoverAsAgent(unittest.TestCase):
 
 
 
+APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"
+KEYRING = pathlib.Path(sys.argv[1]).with_name("paws-archive-keyring.gpg")
+
+
+def assert_ships_keyring(test, destination, extracted):
+    listing = subprocess.run(["dpkg-deb", "-c", str(destination)], check=True, capture_output=True, text=True).stdout
+    test.assertRegex(listing, r"(?m)^-rw-r--r-- root/root +\d+ .* \./usr/share/keyrings/paws-archive-keyring\.gpg$")
+    subprocess.run(["dpkg-deb", "-x", str(destination), str(extracted)], check=True)
+    test.assertEqual((extracted / "usr/share/keyrings/paws-archive-keyring.gpg").read_bytes(), KEYRING.read_bytes())
+
+
+def assert_apt_source_purge(test, root, source, run, other):
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(APT_SOURCE)
+    run("remove")
+    test.assertEqual(source.read_text(), APT_SOURCE)
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("installed")
+    run()
+    test.assertEqual(source.read_text(), APT_SOURCE)
+    other.unlink()
+    source.write_text(APT_SOURCE + "Enabled: no\n")
+    run()
+    test.assertEqual(source.read_text(), APT_SOURCE + "Enabled: no\n")
+    source.write_text(APT_SOURCE)
+    run()
+    test.assertFalse(source.exists())
+
+
 class ControlPlaneDebTests(unittest.TestCase):
     def test_unsigned_packages_and_layout(self):
         package = load("deb-package")
@@ -2683,6 +2764,85 @@ class ControlPlaneDebTests(unittest.TestCase):
             self.assertFalse(config.exists())
             self.assertNotIn("chown", log.read_text())
             self.assertNotIn("systemctl start", log.read_text())
+
+    def control_plane_root(self, root):
+        commands = root / "commands"
+        commands.mkdir()
+        for name in ("systemctl", "systemd-sysusers", "systemd-tmpfiles"):
+            (commands / name).write_text("#!/bin/sh\n")
+            (commands / name).chmod(0o755)
+        scripts = load("deb-control").control_plane_scripts(str(root))
+        def run(name, *args):
+            script = root / name
+            script.write_text(scripts[name])
+            subprocess.run(["sh", str(script), *args], env={**os.environ, "PATH": f"{commands}:{os.environ['PATH']}"}, check=True)
+        return run
+
+    def test_configure_adds_the_apt_source_only_where_no_paws_source_exists(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            run = self.control_plane_root(root)
+            sources = root / "etc/apt/sources.list.d"
+            run("postinst", "configure")
+            self.assertEqual((sources / "paws.sources").read_text(), APT_SOURCE)
+            self.assertEqual(stat.S_IMODE((sources / "paws.sources").stat().st_mode), 0o644)
+            (sources / "paws.sources").write_text("Types: deb\nURIs: https://mirror.example/apt\n")
+            run("postinst", "configure", "1.0.0")
+            self.assertEqual((sources / "paws.sources").read_text(), "Types: deb\nURIs: https://mirror.example/apt\n")
+            (sources / "paws.sources").unlink()
+            (sources / "paws.list").write_bytes(b"deb [signed-by=/usr/share/keyrings/paws.gpg] https://get.paws.boo/apt stable main\n")
+            run("postinst", "configure", "1.0.0")
+            self.assertEqual((sources / "paws.list").read_bytes(), b"deb [signed-by=/usr/share/keyrings/paws.gpg] https://get.paws.boo/apt stable main\n")
+            self.assertEqual(sorted(path.name for path in sources.iterdir()), ["paws.list"])
+
+    def test_configure_starts_the_service_when_the_apt_source_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            run = self.control_plane_root(root)
+            log = root / "systemctl.log"
+            (root / "commands/systemctl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(log))}\n')
+            (root / "commands/chown").write_text("#!/bin/sh\n")
+            (root / "commands/chown").chmod(0o755)
+            (root / "etc/paws").mkdir(parents=True)
+            (root / "etc/paws/control-plane.env").write_text("")
+            (root / "etc/apt").write_text("")
+            run("postinst", "configure")
+            self.assertIn("start paws.service", log.read_text().splitlines())
+
+    def test_purge_removes_only_an_unchanged_apt_source_once_the_runner_is_gone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            run = self.control_plane_root(root)
+            assert_apt_source_purge(self, root, root / "etc/apt/sources.list.d/paws.sources", lambda action="purge": run("postrm", action), root / "usr/lib/paws-runner-package/deb-control.py")
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is required to build the package")
+    def test_the_built_package_ships_the_archive_keyring(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            (root / "paws").write_bytes(b"compiled fixture")
+            destination = load("deb-package").build_control_plane(SimpleNamespace(binary=root / "paws", version="1.2.3", architecture="amd64", output=root / "output"))
+            assert_ships_keyring(self, destination, root / "extracted")
+
+    @unittest.skipUnless(shutil.which("gpg"), "gpg is required to generate a signing key")
+    def test_publication_refuses_a_signing_key_the_shipped_keyring_does_not_hold(self):
+        with tempfile.TemporaryDirectory(prefix="paws-gpg-", dir="/tmp") as temporary:
+            root = pathlib.Path(temporary)
+            home = root / "gnupg"
+            home.mkdir(mode=0o700)
+            gpg = lambda *args: subprocess.run(["gpg", "--batch", "--homedir", str(home), *args], check=True, capture_output=True).stdout
+            gpg("--passphrase", "", "--quick-gen-key", "Throwaway <throwaway@example.invalid>", "ed25519", "sign", "1d")
+            commands = root / "commands"
+            commands.mkdir()
+            log = root / "aws.log"
+            (commands / "aws").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(log))}\n')
+            (commands / "aws").chmod(0o755)
+            secrets = {name: "fixture" for name in ("PAWS_APT_R2_ACCOUNT_ID", "PAWS_APT_R2_ACCESS_KEY_ID", "PAWS_APT_R2_SECRET_ACCESS_KEY", "PAWS_APT_R2_BUCKET", "PAWS_APT_SIGNING_PASSPHRASE")}
+            environment = {"PATH": f"{commands}:/usr/bin:/bin", "LANG": "C", "HOME": temporary, "PAWS_APT_SIGNING_KEY": gpg("--armor", "--export-secret-keys").decode(), **secrets}
+            result = subprocess.run(["bash", str(KEYRING.with_name("publish-apt.sh")), "resign_only"], env=environment, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Refusing apt publication: the signing key differs from deploy/linux/paws-archive-keyring.gpg.", result.stderr)
+            self.assertFalse(log.exists())
+            subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
 
 
 

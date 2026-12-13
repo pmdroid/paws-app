@@ -30,6 +30,12 @@ mkdir -m 700 "$GNUPGHOME"
 printf '%s' "$PAWS_APT_SIGNING_KEY" | gpg --batch --import
 gpg --batch --export > "$work/paws.gpg"
 test -s "$work/paws.gpg"
+primaries() { gpg --batch --with-colons --show-keys "$1" | awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print $10 } { primary = 0 }' | sort; }
+shipped=$(primaries "$(dirname "$script")/paws-archive-keyring.gpg")
+if [[ -z "$shipped" || "$(primaries "$work/paws.gpg")" != "$shipped" ]]; then
+  echo 'Refusing apt publication: the signing key differs from deploy/linux/paws-archive-keyring.gpg.' >&2
+  exit 1
+fi
 export AWS_ACCESS_KEY_ID="$PAWS_APT_R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$PAWS_APT_R2_SECRET_ACCESS_KEY" AWS_DEFAULT_REGION=auto
 endpoint="https://$PAWS_APT_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
 remote="s3://$PAWS_APT_R2_BUCKET"
