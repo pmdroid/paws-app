@@ -411,7 +411,12 @@ function* canBindOnResumeSteps(
       continue;
     if (routed && !(yield* routed(q, accountId))) continue;
     if (yield* googleAiPlanRefusalSteps(q, accountId, model, input.itemId, true)) continue;
-    if (yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now)) continue;
+    const modelRefusal = yield* modelRefusalSteps(q, runnerId, agent, model, !!routed, now);
+    if (
+      modelRefusal &&
+      (modelRefusal.code !== "model" || (yield* runnerModelCatalogSteps(q, runnerId, agent)))
+    )
+      continue;
     const health = yield* bindingAccountHealthSteps(
       q,
       { ...account, workspaceId, agent, runnerId },
