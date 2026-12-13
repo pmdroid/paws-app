@@ -20,6 +20,7 @@ import {
   listAgentBindingsSteps,
   modelUnofferedReason,
   modelsNotProbedReason,
+  recentFinishedAgentModelProbesSteps,
   runnerAccountUnsupportedSteps,
   runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
@@ -135,6 +136,52 @@ export function* runnerModelCatalogSteps(
 export const openRouterModel = (agent: string, model: string | null | undefined) =>
   agent === "opencode" && (model?.startsWith("openrouter/") ?? false);
 
+export const MODEL_PROBE_FAILURE_STREAK = 3;
+
+export function modelProbeSaves(probe: { model: string; resultJson: string | null }): boolean {
+  if (!probe.resultJson) return false;
+  const result = RunnerHealthResultSchema.safeParse(JSON.parse(probe.resultJson)).data;
+  return (
+    result?.stopReason === "end_turn" &&
+    result.agentExited &&
+    !result.authRequired &&
+    !result.cancelled &&
+    !result.timedOut &&
+    !result.errorMessage &&
+    !!result.models?.length &&
+    (!probe.model || result.identity?.model === probe.model)
+  );
+}
+
+export function* modelProbeFailuresSteps(
+  q: Q,
+  runnerId: string,
+  agent: string,
+): Steps<{ count: number; lastError: string }> {
+  const probes = yield* recentFinishedAgentModelProbesSteps(
+    q,
+    runnerId,
+    agent,
+    MODEL_PROBE_FAILURE_STREAK + 1,
+  );
+  const saved = probes.findIndex(modelProbeSaves);
+  const count = saved === -1 ? probes.length : saved;
+  const last = probes[0]?.resultJson;
+  const error = last
+    ? RunnerHealthResultSchema.safeParse(JSON.parse(last)).data?.errorMessage
+    : undefined;
+  return { count, lastError: error ?? "no result before the probe expired" };
+}
+
+function* notProbedSteps(q: Q, runnerId: string, agent: string): Steps<AccountRefusal> {
+  const failures = yield* modelProbeFailuresSteps(q, runnerId, agent);
+  const reason =
+    failures.count < MODEL_PROBE_FAILURE_STREAK
+      ? modelsNotProbedReason(agent)
+      : `${modelsNotProbedReason(agent)}; the last ${MODEL_PROBE_FAILURE_STREAK} probes failed: ${failures.lastError}`;
+  return { reason, code: "model" };
+}
+
 export function* modelRefusalSteps(
   q: Q,
   runnerId: string,
@@ -150,12 +197,12 @@ export function* modelRefusalSteps(
     (yield* pendingRunnerAgentUpdatesSteps(q, at, { runnerId, agent })).some(
       (update) => !update.stalled,
     );
-  if (updating || (version && catalog && catalog.agentVersion !== version))
-    return { reason: `${agent} is updating on this runner`, code: "upgrading" };
+  if (updating) return { reason: `${agent} is updating on this runner`, code: "upgrading" };
+  if (version && catalog && catalog.agentVersion !== version)
+    return yield* notProbedSteps(q, runnerId, agent);
   if (googleAiPlanModel(model)) return null;
   if (routed && openRouterModel(agent, model)) return null;
-  if (!catalog && (model || version))
-    return { reason: modelsNotProbedReason(agent), code: "model" };
+  if (!catalog && (model || version)) return yield* notProbedSteps(q, runnerId, agent);
   if (model && catalog && !catalogModelId(model, catalog.entries))
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
   return null;

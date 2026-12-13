@@ -10,6 +10,7 @@ import {
   newestAgentModelsSteps,
   latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
+  getRunnerSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
   pendingAgentModelProbesSteps,
@@ -33,6 +34,9 @@ import { journal, journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
+  MODEL_PROBE_FAILURE_STREAK,
+  modelProbeFailuresSteps,
+  modelProbeSaves,
   openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
@@ -242,29 +246,22 @@ export function createRunnerModels(
     for (const probe of pending) {
       if (!probe.resultJson && probe.expiresAt > now()) continue;
       await store.transaction(function* (q) {
-        if (probe.resultJson) {
-          const result = RunnerHealthResultSchema.safeParse(JSON.parse(probe.resultJson)).data;
-          if (
-            result?.stopReason === "end_turn" &&
-            result.agentExited &&
-            !result.authRequired &&
-            !result.cancelled &&
-            !result.timedOut &&
-            !result.errorMessage &&
-            result.models?.length &&
-            (!probe.model || result.identity?.model === probe.model)
-          ) {
-            yield* saveAgentModelCatalogSteps(q, {
-              runnerId: probe.runnerId,
-              userId: probe.userId,
-              agent: probe.agent,
-              model: probe.model,
-              resultJson: probe.resultJson,
-              updatedAt: now(),
-            });
-          }
-        }
+        const saves = modelProbeSaves(probe);
+        if (saves)
+          yield* saveAgentModelCatalogSteps(q, {
+            runnerId: probe.runnerId,
+            userId: probe.userId,
+            agent: probe.agent,
+            model: probe.model,
+            resultJson: probe.resultJson!,
+            updatedAt: now(),
+          });
         yield* finishAgentModelProbeSteps(q, probe.commandId, now());
+        if (saves) return;
+        const failures = yield* modelProbeFailuresSteps(q, probe.runnerId, probe.agent);
+        if (failures.count !== MODEL_PROBE_FAILURE_STREAK) return;
+        const runner = (yield* getRunnerSteps(q, probe.runnerId))?.name ?? probe.runnerId;
+        afterCommit(q, () => journal(`model_probe_failing runner=${runner} agent=${probe.agent}`));
       });
     }
   }
