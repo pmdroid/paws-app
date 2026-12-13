@@ -50,6 +50,7 @@ export function startupSettings(source: EnvSource = process.env) {
     throw new Error(CONFIG_FILE_RETIRED);
   return {
     env,
+    role: readRole(optional(source, "PAWS_ROLE")),
     publicUrl: env.publicUrl ?? null,
     databaseUrl: url === null ? null : checkDatabaseUrl(url, "PAWS_DATABASE_URL"),
   };
