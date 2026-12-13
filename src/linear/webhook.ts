@@ -161,9 +161,9 @@ async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Pr
     .catch((error: unknown) => {
       journalCaught(error, "webhook.schedule.then", null);
     })
-    .finally(async () => {
+    .finally(() => {
       pending.delete(event.dedupeKey);
-      await deps.store.release(event.dedupeKey, owner).catch((error: unknown) => {
+      void deps.store.release(event.dedupeKey, owner).catch((error: unknown) => {
         journalCaught(error, "webhook.schedule.release", null);
       });
     });
