@@ -1,8 +1,9 @@
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
+  drainRunnerOutOfMemorySteps,
   emitJobReady,
   insertRunnerFollowUpSteps,
   insertRunnerQuestionAnswerSteps,
@@ -111,6 +112,7 @@ export function createRunnerResults(options: {
     }) {
       const result = RunnerResultSchema.parse(input.result);
       let woke = false;
+      let drained = false;
       const receipt = await store.transaction(function* (q) {
         const { command } = yield* work.authorizeSteps(q, input);
         if (
@@ -156,6 +158,12 @@ export function createRunnerResults(options: {
           receivedAt: at,
         });
         if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
+        if (result.failureReason === "out_of_memory")
+          drained = yield* drainRunnerOutOfMemorySteps(q, {
+            runnerId: input.runnerId,
+            runId: input.runId,
+            now: at,
+          });
         if (command.type !== "checks") {
           if (result.agentLimits) {
             yield* recordRunnerAgentUsageSteps(q, {
@@ -185,6 +193,8 @@ export function createRunnerResults(options: {
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);
+      if (drained)
+        journal(`runner drained reason=out_of_memory runner=${input.runnerId} run=${input.runId}`);
       return receipt;
     },
     async read(runId: string, generation: number, commandId: string): Promise<RunnerResult | null> {
