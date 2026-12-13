@@ -40,6 +40,8 @@ export function openDatadogTokens(options: {
   const { sessions, api } = options;
   const now = options.now ?? Date.now;
   const held = new Map<string, { connectionId: string; token: DatadogToken }>();
+  // Bumped by forget(): a token minted across a disconnect is neither cached nor used.
+  const disconnects = new Map<string, number>();
   const cacheKey = (key: DatadogTokenKey, config: DatadogFederationConfig) =>
     JSON.stringify([key.workspaceId, key.connectionId, key.revision, config]);
 
@@ -62,8 +64,6 @@ export function openDatadogTokens(options: {
         throw classifyDatadog(error);
       });
     });
-    if (issued.expiresAt <= now() + RENEW_BEFORE_MS)
-      throw refused("unavailable", "Datadog returned a token that has already expired.");
     const identity = await api
       .currentUser({ site: config.site, accessToken: issued.accessToken })
       .catch((error: unknown) => {
@@ -84,6 +84,9 @@ export function openDatadogTokens(options: {
         "wrong_identity",
         "The identity mapping points at a different service account than the approved one.",
       );
+    // Checked after verification, so a token that expired while Paws verified it is never used.
+    if (issued.expiresAt <= now() + RENEW_BEFORE_MS)
+      throw refused("unavailable", "Datadog returned a token that has already expired.");
     return issued;
   }
 
@@ -92,7 +95,10 @@ export function openDatadogTokens(options: {
     const cached = held.get(id)?.token;
     if (cached !== undefined && cached.expiresAt - RENEW_BEFORE_MS > now()) return cached;
     held.delete(id);
+    const before = disconnects.get(key.connectionId) ?? 0;
     const minted = await mint(key, config);
+    if ((disconnects.get(key.connectionId) ?? 0) !== before)
+      throw refused("unavailable", "The Datadog connection was disconnected.");
     held.set(id, { connectionId: key.connectionId, token: minted });
     return minted;
   }
@@ -116,6 +122,7 @@ export function openDatadogTokens(options: {
     },
 
     forget(connectionId: string) {
+      disconnects.set(connectionId, (disconnects.get(connectionId) ?? 0) + 1);
       for (const [id, entry] of held) if (entry.connectionId === connectionId) held.delete(id);
       sessions.forget(connectionId);
     },

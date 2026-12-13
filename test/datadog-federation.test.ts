@@ -57,7 +57,19 @@ function world() {
   const externalId = newExternalId();
   const aws = fakeAwsApi({ accountId: ACCOUNT, roleArn: ROLE, externalId, now });
   const datadog = fakeDatadog({ site: "eu1", identify: aws.identify, now });
-  const api = httpDatadogRestApi({ fetch: datadog.fetch, now });
+  // While `hold` is set, the identity check's answer waits for the test to release it.
+  const gate = { hold: null as Promise<void> | null, reached: () => {} };
+  const api = httpDatadogRestApi({
+    now,
+    fetch: async (url, init) => {
+      const response = await datadog.fetch(url, init);
+      if (gate.hold !== null && url.endsWith("/api/v2/current_user")) {
+        gate.reached();
+        await gate.hold;
+      }
+      return response;
+    },
+  });
   const tokens = openDatadogTokens({ sessions: openAwsSessions({ api: aws.api, now }), api, now });
   const config = checkFederation({ ...setup(), externalId });
   const key = (connectionId = "C1", workspaceId = "W1"): DatadogTokenKey => ({
@@ -81,7 +93,7 @@ function world() {
   const reads: string[] = [];
   const exchanges = () =>
     datadog.calls.filter((call) => call.path === "/api/v2/delegated-token").length;
-  return { clock, aws, datadog, tokens, config, key, map, search, exchanges, reads };
+  return { clock, aws, datadog, tokens, config, key, map, search, exchanges, reads, gate };
 }
 
 test("setup refuses Government sites with the token fallback, and checks org, identity, and role", () => {
@@ -199,4 +211,31 @@ test("forget (disconnect) drops the token, and a removed mapping stops further r
   w.datadog.mappings.length = 0;
   await expect(w.search()).rejects.toBeInstanceOf(DatadogFederationAccessError);
   expect(w.reads.length).toBe(1);
+});
+
+async function heldIdentityCheck(w: ReturnType<typeof world>, during: () => void) {
+  let release = () => {};
+  const reached = new Promise<void>((resolve) => (w.gate.reached = resolve));
+  w.gate.hold = new Promise<void>((resolve) => (release = resolve));
+  const read = w.search();
+  await reached;
+  during();
+  w.gate.hold = null;
+  release();
+  await expect(read).rejects.toBeInstanceOf(DatadogFederationAccessError);
+  expect(w.reads).toEqual([]);
+}
+
+test("a disconnect during the token check leaves no cached token and runs no read", async () => {
+  const w = world();
+  w.map(SERVICE_ACCOUNT);
+  await heldIdentityCheck(w, () => w.tokens.forget("C1"));
+  await w.search();
+  expect(w.exchanges()).toBe(2);
+});
+
+test("a token that expires while Paws verifies it is never used", async () => {
+  const w = world();
+  w.map(SERVICE_ACCOUNT);
+  await heldIdentityCheck(w, () => (w.clock.at += 16 * 60_000));
 });
