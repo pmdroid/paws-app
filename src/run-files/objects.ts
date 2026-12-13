@@ -34,10 +34,13 @@ export function missingRunFileObject(error: unknown) {
   return code === "ENOENT" || code === "NoSuchKey";
 }
 
-type RunFileObjectKind = RunFileKind | "evidence" | "skill bundle";
+type RunFileObjectKind = RunFileKind | "evidence" | "skill bundle" | "shared object";
 
 function label(kind: RunFileObjectKind) {
-  const noun = kind === "evidence" || kind === "skill bundle" ? kind : RUN_FILE_KINDS[kind].noun;
+  const noun =
+    kind === "evidence" || kind === "skill bundle" || kind === "shared object"
+      ? kind
+      : RUN_FILE_KINDS[kind].noun;
   return { noun, Noun: noun[0]!.toUpperCase() + noun.slice(1) };
 }
 

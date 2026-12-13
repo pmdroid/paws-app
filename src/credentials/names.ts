@@ -17,6 +17,7 @@ const OWNED_SECRET_NAMES = new Set([
   "runner-transcript-storage.json",
   "runner-transcript.key",
   "setup-token",
+  "shared-key-check",
   "slack-app.json",
   "slack-oauth.json",
   "tailscale-authkey",

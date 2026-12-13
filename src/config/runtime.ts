@@ -122,6 +122,10 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
 }
 
+export function roleOf(source: EnvSource): PawsRole {
+  return readRole(optional(source, "PAWS_ROLE"));
+}
+
 function readRole(value: string | null): PawsRole {
   if (value === null) return "all";
   const role = PAWS_ROLES.find((known) => known === value);
