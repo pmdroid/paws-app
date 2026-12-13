@@ -121,6 +121,28 @@ export function* claimRunSteps(q: Q, runId: string, ownerInstance: string): Step
   yield* q.exec(q.orm.update(runTable).set({ ownerInstance }).where(eq(runTable.id, runId)));
 }
 
+export function* claimRunFromSteps(
+  q: Q,
+  runId: string,
+  observed: string | null,
+  ownerInstance: string,
+): Steps<boolean> {
+  const { run: runTable } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(runTable)
+      .set({ ownerInstance })
+      .where(
+        and(
+          eq(runTable.id, runId),
+          observed === null ? isNull(runTable.ownerInstance) : eq(runTable.ownerInstance, observed),
+        ),
+      )
+      .returning({ id: runTable.id }),
+  );
+  return rows.length > 0;
+}
+
 export async function claimRun(store: Db, runId: string, ownerInstance: string): Promise<void> {
   await store.run((q) => claimRunSteps(q, runId, ownerInstance));
 }

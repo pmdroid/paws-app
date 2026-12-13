@@ -3,6 +3,7 @@ import {
   count,
   desc,
   eq,
+  exists,
   gt,
   gte,
   inArray,
@@ -847,8 +848,13 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
 }
 
 /** Compensate authority that was live at the last responsive control-plane sample. */
-export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: number) {
-  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c } = q.t;
+export function* extendStalledRunnerWorkSteps(
+  q: Q,
+  startedAt: number,
+  lagMs: number,
+  ownerInstance: string,
+) {
+  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c, run } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
@@ -858,10 +864,16 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
         commandId: w.commandId,
       })
       .from(w)
-      .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
+      .innerJoin(run, eq(run.id, w.runId))
+      .where(
+        and(
+          eq(run.ownerInstance, ownerInstance),
+          isNull(w.endedAt),
+          gt(w.leaseUntil, runnerLeaseCutoff(startedAt)),
+        ),
+      ),
   );
   if (rows.length === 0) return;
-  const runIds = rows.map((row) => row.runId);
   const commandIds = rows.map((row) => row.commandId);
   const until = sql.join(
     rows.map((row) => sql`WHEN ${row.runId} THEN ${row.leaseUntil + lagMs}::bigint`),
@@ -871,7 +883,18 @@ export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: nu
     q.orm
       .update(w)
       .set({ leaseUntil: sql`GREATEST(${w.leaseUntil}, CASE ${w.runId} ${until} END)` })
-      .where(inArray(w.runId, runIds)),
+      .where(
+        and(
+          or(...rows.map((row) => and(eq(w.runId, row.runId), eq(w.generation, row.generation)))),
+          isNull(w.endedAt),
+          exists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(run)
+              .where(and(eq(run.id, w.runId), eq(run.ownerInstance, ownerInstance))),
+          ),
+        ),
+      ),
   );
   yield* q.exec(
     q.orm

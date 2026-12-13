@@ -1315,6 +1315,11 @@ export function createRunnerWork(options: {
 export type RunnerWork = ReturnType<typeof createRunnerWork>;
 
 // Use the same monotonic lease extension as heartbeat renewal.
-export function recoverRunnerWorkStall(store: Db, startedAt: number, lagMs: number): Promise<void> {
-  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs));
+export function recoverRunnerWorkStall(
+  store: Db,
+  startedAt: number,
+  lagMs: number,
+  ownerInstance: string,
+): Promise<void> {
+  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs, ownerInstance));
 }

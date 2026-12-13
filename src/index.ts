@@ -212,12 +212,12 @@ import {
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
   jobInstanceElsewhereSteps,
-  recoverOnStartupSteps,
+  recoverOnStartup,
   registerInstanceSteps,
   runPendingJobNowSteps,
   runRunnerAvailability,
   stopInstanceSteps,
-  takeOverGoneRunsSteps,
+  takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   type Steps,
   githubBlobCache,
@@ -841,12 +841,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   useGitReader(!startupMirrors ? githubGitReader : null);
   // Before this instance's runs can move to another one, store the profiles only its home has.
   await backfillRunProfiles(store, paths.home);
-  const recoveryWake = { armed: false };
-  const recoveredAt = Date.now();
-  await store.transaction((q) =>
-    recoverOnStartupSteps(q, recoveredAt, undefined, instance.id, recoveryWake),
-  );
-  if (recoveryWake.armed) emitJobReady(store);
+  await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
   const abort = new AbortController();
   let orchestrator: Orchestrator | null = null;
   let reconciler: ReturnType<typeof createItemReconciler> | null = null;
@@ -2235,10 +2230,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     async prepare(created) {
       // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
-        const wake = { armed: false };
-        const now = Date.now();
-        await store.transaction((q) => takeOverGoneRunsSteps(q, instance.id, now, wake));
-        if (wake.armed) emitJobReady(store);
+        await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
       await enqueueJobOnce(store, {
         queue: RUN_TAKEOVER_JOB,
@@ -3187,7 +3179,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const hostMetrics = { recordDuration, setGauge };
   const lagWatchdog = createLagWatchdog({
-    recover: (lag, startedAt) => recoverRunnerWorkStall(store, startedAt, lag),
+    recover: (lag, startedAt) => recoverRunnerWorkStall(store, startedAt, lag, instance.id),
     metrics: hostMetrics,
   });
   const processMetrics = createProcessMetrics({ metrics: hostMetrics, signal: abort.signal });
