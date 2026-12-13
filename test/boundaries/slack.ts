@@ -1,0 +1,16 @@
+export default [
+  "repository-config",
+  "journal",
+  "config",
+  "credentials",
+  "db",
+  "webhook-body",
+  "workspace",
+  "dashboard-links",
+  "project-context",
+  "github",
+  "improvements",
+  "questions",
+  "notebook",
+  "mcp-servers",
+];

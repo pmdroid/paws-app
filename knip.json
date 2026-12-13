@@ -6,6 +6,7 @@
     "src/dashboard/src/client/main.ts!",
     "scripts/*.ts",
     "test/**/*.test.ts",
+    "test/boundaries/*.ts",
     "test/local/*.ts",
     "test/proofs/*.ts",
     ".agents/probes/*.ts",
