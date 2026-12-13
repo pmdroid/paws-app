@@ -22,7 +22,7 @@ import {
   workspaceSessionIds,
   type Db,
 } from "../../src/db";
-import { createExecutionControls } from "../../src/execution-controls";
+import { createExecutionControls, type ExecutionControlPort } from "../../src/execution-controls";
 import { createFakeTracker, createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator } from "../../src/loop";
 import { startServer } from "../../src/server";
@@ -41,6 +41,7 @@ import { tempStore } from "../pglite";
 type ExecutionControlsFixtureOptions = {
   interruptItem?: (id: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
+  queue?: boolean;
 };
 
 export async function createExecutionControlsFixturePg(
@@ -176,24 +177,26 @@ async function executionControlsFixture(
   });
   let joining: Promise<void> | null = null;
   let revokeOnResume = false;
+  const port: ExecutionControlPort = {
+    pauseItem: (id, canAct, onCommitted) => orchestrator.pauseItem(id, canAct, onCommitted),
+    resumeItem(id, canAct, onCommitted) {
+      const resumed = orchestrator.resumeItem(id, canAct, onCommitted);
+      if (!revokeOnResume) return resumed;
+      const revoked = deactivate("member");
+      return Promise.all([resumed, revoked]).then(([value]) => value);
+    },
+    async interruptItem(id) {
+      if (joining) await joining;
+      await orchestrator.interruptItem(id);
+    },
+    clearStuckAgent: (id, canAct, onCommitted) =>
+      orchestrator.clearStuckAgent(id, canAct, onCommitted),
+  };
   const controls = createExecutionControls({
     db,
     bus: orchestrator.bus,
-    getPort: () => ({
-      pauseItem: (id, canAct, onCommitted) => orchestrator.pauseItem(id, canAct, onCommitted),
-      resumeItem(id, canAct, onCommitted) {
-        const resumed = orchestrator.resumeItem(id, canAct, onCommitted);
-        if (!revokeOnResume) return resumed;
-        const revoked = deactivate("member");
-        return Promise.all([resumed, revoked]).then(([value]) => value);
-      },
-      async interruptItem(id) {
-        if (joining) await joining;
-        await orchestrator.interruptItem(id);
-      },
-      clearStuckAgent: (id, canAct, onCommitted) =>
-        orchestrator.clearStuckAgent(id, canAct, onCommitted),
-    }),
+    getPort: () => port,
+    ...(options.queue ? { queue: true } : {}),
   });
   const ready = Promise.withResolvers<WorkspaceAccess>();
   const server = startServer({
@@ -250,6 +253,7 @@ async function executionControlsFixture(
   }
   return {
     controls,
+    port,
     orchestrator,
     origin,
     runId: run.id,
