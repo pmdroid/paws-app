@@ -26,8 +26,13 @@ import {
 } from "../db";
 
 export type { ConnectionOwner };
-export type IdentityKind = "provider_key" | "app_installation" | "personal_grant";
+export type IdentityKind =
+  | "provider_key"
+  | "app_installation"
+  | "personal_grant"
+  | "workload_identity";
 export type InstallationSource = "linear" | "slack" | "github";
+export type WorkloadSource = "aws";
 export type FailureReason =
   | "unauthorized"
   | "unreachable"
@@ -59,7 +64,8 @@ export type ConnectionView = {
 
 export type ConnectionCredential =
   | { kind: "secret"; id: string; revision: number; origin: string; accessToken: string }
-  | { kind: "reference"; id: string; revision: number; source: InstallationSource };
+  | { kind: "reference"; id: string; revision: number; source: InstallationSource }
+  | { kind: "federated"; id: string; revision: number; origin: string; source: WorkloadSource };
 
 const FAILURES: Record<FailureReason, string> = {
   unauthorized: "The provider refused the credential. Reconnect it.",
@@ -123,11 +129,19 @@ export type ReferenceInput = {
   actorId: string | null;
 };
 
+export type FederateInput = {
+  provider: string;
+  source: WorkloadSource;
+  endpoint: string;
+  actorId: string | null;
+};
+
 export type Connections = {
   list(owner: ConnectionOwner): Promise<ConnectionView[]>;
   get(owner: ConnectionOwner, id: string): Promise<ConnectionView>;
   connect(owner: ConnectionOwner, input: ConnectInput): Promise<ConnectionView>;
   reference(owner: ConnectionOwner, input: ReferenceInput): Promise<ConnectionView>;
+  federate(owner: ConnectionOwner, input: FederateInput): Promise<ConnectionView>;
   read(owner: ConnectionOwner, id: string, origin: string): Promise<ConnectionCredential>;
   rotate(
     owner: ConnectionOwner,
@@ -357,6 +371,8 @@ export function openConnections(options: ConnectionsOptions): Connections {
     async connect(owner, input) {
       await gate();
       checkOwnerKind(owner, input.identityKind);
+      if (input.identityKind === "workload_identity")
+        throw new ConnectionError("A workload identity holds no secret. Federate it instead.");
       if (!PROVIDER.test(input.provider))
         throw new ConnectionError("The provider must be 2 to 40 lowercase letters or digits.");
       const installation = input.externalInstallationId ?? null;
@@ -425,6 +441,37 @@ export function openConnections(options: ConnectionsOptions): Connections {
       return connectionView(row, now());
     },
 
+    async federate(owner, input) {
+      await gate();
+      checkOwnerKind(owner, "workload_identity");
+      if (!PROVIDER.test(input.provider))
+        throw new ConnectionError("The provider must be 2 to 40 lowercase letters or digits.");
+      if (input.source !== "aws") throw new ConnectionError("The workload source is not valid.");
+      approvedOrigin(input.endpoint);
+      const at = now();
+      const id = ulid(at);
+      const row = await db.transaction(function* (q) {
+        const inserted = yield* insertConnectionSteps(q, {
+          id,
+          workspaceId: owner.workspaceId,
+          memberId: null,
+          provider: input.provider,
+          identityKind: "workload_identity",
+          externalInstallationId: null,
+          endpoint: input.endpoint,
+          secretSource: input.source,
+          state: "active",
+          createdAt: at,
+          updatedAt: at,
+        });
+        if (!inserted) throw new ConnectionError(DUPLICATE, 409);
+        const stored = yield* owned(q, owner, id);
+        yield* audit(q, stored, "federate", stored.revision, input.actorId, at);
+        return stored;
+      });
+      return connectionView(row, now());
+    },
+
     async read(owner, id, origin) {
       await gate();
       const at = now();
@@ -436,6 +483,14 @@ export function openConnections(options: ConnectionsOptions): Connections {
           throw new ConnectionError("The credential is bound to another origin.", 409);
         if (row.expiresAt !== null && row.expiresAt <= at)
           throw new ConnectionUnavailableError("expired");
+        if (row.identityKind === "workload_identity")
+          return {
+            kind: "federated" as const,
+            id,
+            revision: row.revision,
+            origin,
+            source: row.secretSource as WorkloadSource,
+          };
         if (row.secretSource !== "sealed")
           return {
             kind: "reference" as const,
