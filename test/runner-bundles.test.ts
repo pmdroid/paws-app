@@ -494,7 +494,7 @@ describe("run bundles", () => {
     expect(objects.objects.size).toBe(0);
     expect(await bundleCount()).toBe(0);
   });
-  test("a run is limited in bundles and bytes, and a new checkpoint supersedes older ones", async () => {
+  test("a run is limited in bundles and bytes, and a new candidate or checkpoint supersedes older ones", async () => {
     const run = await startRun("limits");
     const access = await assign(run, await enroll("a"), 1);
     const bundles = createRunBundles({
@@ -540,6 +540,15 @@ describe("run bundles", () => {
     expect(await unlimited.receipt(first.id, workspaces[0]!)).toBeNull();
     expect(await unlimited.receipt(second.id, workspaces[0]!)).toEqual(second);
     expect(await collect(unlimited.read(second))).toEqual(MARKER.subarray(1));
+
+    const older = await store(unlimited, access, "candidate", 1, MARKER);
+    clock += 1;
+    const newer = await store(unlimited, access, "candidate", 2, MARKER.subarray(2));
+    expect(await unlimited.latest(run.itemId, "candidate")).toEqual(newer);
+    expect(await unlimited.receipt(older.id, workspaces[0]!)).toBeNull();
+    expect(await unlimited.receipt(second.id, workspaces[0]!)).toEqual(second);
+    await unlimited.prune();
+    expect(await collect(unlimited.read(newer))).toEqual(MARKER.subarray(2));
   });
 
   test("two concurrent requests for the same chunk both succeed", async () => {
@@ -576,7 +585,7 @@ describe("run bundles", () => {
     await store(bundles, access, "checkpoint", 0, MARKER);
     broken = stuck.id;
     await setItemState("cancelled", run.itemId);
-    expect(await bundles.prune()).toBe(3);
+    expect(await bundles.prune()).toBe(2);
     expect(await bundleCount()).toBe(1);
     expect(objects.objects.size).toBe(1);
     broken = "";

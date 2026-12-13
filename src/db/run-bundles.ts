@@ -79,11 +79,13 @@ export function* lockRunBundleUsageSteps(
   return { bundles: Number(usage?.bundles ?? 0), bytes: Number(usage?.bytes ?? 0) };
 }
 
-/** Discards the run's ready checkpoints older than `keep`: only the last confirmed one is kept. */
-export function* discardSupersededCheckpointsSteps(
+/**
+ * Discards the run's ready bundles of `keep`'s kind that are older than `keep`: only the last
+ * confirmed candidate and checkpoint are kept.
+ */
+export function* discardSupersededRunBundlesSteps(
   q: Q,
-  runId: string,
-  keep: { id: string; readyAt: number },
+  keep: Pick<RunBundleRow, "id" | "runId" | "kind"> & { readyAt: number },
 ): Steps<void> {
   const b = q.t.runBundle;
   yield* q.exec(
@@ -92,8 +94,8 @@ export function* discardSupersededCheckpointsSteps(
       .set({ status: "discarded" })
       .where(
         and(
-          eq(b.runId, runId),
-          eq(b.kind, "checkpoint"),
+          eq(b.runId, keep.runId),
+          eq(b.kind, keep.kind),
           eq(b.status, "ready"),
           ne(b.id, keep.id),
           or(lt(b.readyAt, keep.readyAt), and(eq(b.readyAt, keep.readyAt), lt(b.id, keep.id))),

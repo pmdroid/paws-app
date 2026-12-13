@@ -1,5 +1,5 @@
 {
-  "id": "fcce13ff-7cd8-42bc-88e3-efe44545ec36",
+  "id": "b31f4626-7bc8-43fc-92ae-1639a76c0277",
   "prevId": "ac39fead-8225-4691-88d6-9032f6335541",
   "version": "7",
   "dialect": "postgresql",
@@ -24694,6 +24694,21 @@
             },
             {
               "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "run_bundle_status_idx": {
+          "name": "run_bundle_status_idx",
+          "columns": [
+            {
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

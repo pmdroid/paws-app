@@ -3,7 +3,7 @@ import { ulid } from "../core";
 import {
   deleteRunBundleSteps,
   discardStaleRunBundlesSteps,
-  discardSupersededCheckpointsSteps,
+  discardSupersededRunBundlesSteps,
   insertRunBundleSteps,
   latestReadyRunBundleSteps,
   lockRunBundleUsageSteps,
@@ -277,11 +277,7 @@ export function createRunBundles(options: {
           readyAt: now(),
         };
         yield* updateRunBundleSteps(q, row.id, ready);
-        if (row.kind === "checkpoint")
-          yield* discardSupersededCheckpointsSteps(q, row.runId, {
-            id: row.id,
-            readyAt: ready.readyAt,
-          });
+        yield* discardSupersededRunBundlesSteps(q, { ...row, readyAt: ready.readyAt });
         return receiptOf({ ...row, ...ready });
       });
     },

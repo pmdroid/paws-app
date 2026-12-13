@@ -28,4 +28,5 @@ ALTER TABLE "run_bundle" ADD CONSTRAINT "run_bundle_workspace_id_workspace_id_fk
 ALTER TABLE "run_bundle" ADD CONSTRAINT "run_bundle_run_id_run_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."run"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "run_bundle" ADD CONSTRAINT "run_bundle_item_id_work_item_id_fk" FOREIGN KEY ("item_id") REFERENCES "public"."work_item"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "run_bundle_address_key" ON "run_bundle" USING btree ("run_id","generation","kind","sequence");--> statement-breakpoint
-CREATE INDEX "run_bundle_item_id_idx" ON "run_bundle" USING btree ("item_id","kind");
+CREATE INDEX "run_bundle_item_id_idx" ON "run_bundle" USING btree ("item_id","kind");--> statement-breakpoint
+CREATE INDEX "run_bundle_status_idx" ON "run_bundle" USING btree ("status");

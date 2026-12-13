@@ -44,6 +44,7 @@ export const runBundle = pgTable(
       table.sequence,
     ),
     index("run_bundle_item_id_idx").on(table.itemId, table.kind),
+    index("run_bundle_status_idx").on(table.status),
     check("run_bundle_check_1", sql`kind IN ('candidate','checkpoint')`),
     check("run_bundle_check_2", sql`status IN ('uploading','ready','discarded')`),
   ],
