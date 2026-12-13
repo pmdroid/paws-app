@@ -1,9 +1,15 @@
+import { createHash } from "node:crypto";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccess,
+  cancelUnhandledJobSteps,
+  enqueueCommandJob,
   getWorkItem,
+  linearSessionClientIdSteps,
   workspaceMember,
+  workspaceSessionIdsSteps,
   type Db,
+  type Job,
 } from "../db";
 import { canAnswer } from "./answerers";
 import { getQuestionSteps, type QuestionKind } from "./store";
@@ -52,7 +58,109 @@ export type QuestionAnswerOptions = {
   sessionIds: readonly string[] | undefined;
   submit: QuestionAnswer;
   now?: () => number;
+  queue?: boolean;
 };
+
+export const QUESTION_ANSWER_JOB = "question.answer";
+
+type QueuedAnswer = { questionId: string; answer: string; workspaceId: string; userId: string };
+
+type Permission =
+  | { status: "waiting" }
+  | { status: "not_answerable" }
+  | { status: "refused"; subject: string }
+  | { status: "allowed"; linearUserId: string; name: string };
+
+async function answerPermission(
+  store: Db,
+  questionId: string,
+  principal: { workspaceId: string; userId: string },
+  sessionIds: readonly string[],
+): Promise<Permission> {
+  const question = await store.run((q) => getQuestionSteps(q, questionId));
+  const item = question ? await getWorkItem(store, question.itemId) : null;
+  if (
+    question?.status !== "open" ||
+    item?.sessionKey == null ||
+    !sessionIds.includes(item.sessionKey)
+  )
+    return { status: "waiting" };
+  const kind = question.kind;
+  if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
+  const member = await workspaceMember(store, principal.workspaceId, principal.userId);
+  if (
+    !workspaceMemberUsable(member) ||
+    !member.linearUserId ||
+    !canAnswer({ kind }, { id: member.linearUserId })
+  )
+    return { status: "refused", subject: `${item.linearIdentifier ?? item.id} ${kind}` };
+  return { status: "allowed", linearUserId: member.linearUserId, name: member.name };
+}
+
+export async function applyQueuedAnswer(
+  store: Db,
+  payload: unknown,
+  submit: QuestionAnswer,
+  now: () => number = Date.now,
+): Promise<"answered" | "rejected" | "refused" | "retry"> {
+  const value = (payload ?? {}) as Partial<Record<keyof QueuedAnswer, unknown>>;
+  const { questionId, answer, workspaceId, userId } = value;
+  if (
+    typeof questionId !== "string" ||
+    typeof answer !== "string" ||
+    typeof workspaceId !== "string" ||
+    typeof userId !== "string"
+  )
+    return "rejected";
+  const question = await store.run((q) => getQuestionSteps(q, questionId));
+  const sessionIds = question
+    ? await store.run(function* (q) {
+        const clientId = yield* linearSessionClientIdSteps(q, question.sessionId);
+        return clientId ? yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId) : [];
+      })
+    : [];
+  const permission = await answerPermission(store, questionId, { workspaceId, userId }, sessionIds);
+  if (permission.status === "refused") {
+    await auditWorkspaceAccess(store, {
+      workspaceId,
+      userId,
+      action: "question.refused",
+      subject: permission.subject,
+      now: now(),
+    });
+    return "refused";
+  }
+  if (permission.status !== "allowed") return "rejected";
+  const result = await submit({
+    questionId,
+    answer,
+    answeredBy: permission.linearUserId,
+    answeredByName: permission.name,
+  });
+  if (result === "answered") return result;
+  // Still open: this worker could not apply it yet (no live agent during replacement).
+  return (await store.run((q) => getQuestionSteps(q, questionId)))?.status === "open"
+    ? "retry"
+    : "rejected";
+}
+
+/**
+ * Job handler for a queued answer. An answer the worker could not apply while the question is
+ * still open throws, so the job retries; a refused or superseded one cancels its job, so the
+ * same answer sent again is checked afresh. An applied answer's finished job absorbs replays.
+ */
+export async function runQueuedAnswer(
+  store: Db,
+  job: Job,
+  submit: QuestionAnswer,
+  now: () => number = Date.now,
+): Promise<"answered" | "rejected" | "refused"> {
+  const outcome = await applyQueuedAnswer(store, job.payload, submit, now);
+  if (outcome === "retry") throw new Error("The question is still open; the answer is retried");
+  if (outcome !== "answered")
+    await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
+  return outcome;
+}
 
 export async function handleQuestionAnswer(
   request: Request,
@@ -77,37 +185,44 @@ export async function handleQuestionAnswer(
   )
     return Response.json({ error: "Send a question and an answer." }, { status: 400 });
   const questionId = body.questionId;
-  const question = await store.run((q) => getQuestionSteps(q, questionId));
-  const item = question ? await getWorkItem(store, question.itemId) : null;
-  if (
-    question?.status !== "open" ||
-    item?.sessionKey == null ||
-    !sessionIds.includes(item.sessionKey)
-  )
+  const permission = await answerPermission(store, questionId, principal, sessionIds);
+  if (permission.status === "waiting")
     return Response.json({ error: NOT_WAITING }, { status: 409 });
-  const kind = question.kind;
-  if (!isPawsAnswerKind(kind))
+  if (permission.status === "not_answerable")
     return Response.json({ error: "Answer this on the issue page" }, { status: 400 });
-  const member = await workspaceMember(store, principal.workspaceId, principal.userId);
-  if (
-    !workspaceMemberUsable(member) ||
-    !member.linearUserId ||
-    !canAnswer({ kind }, { id: member.linearUserId })
-  ) {
+  if (permission.status === "refused") {
     await auditWorkspaceAccess(store, {
       workspaceId: principal.workspaceId,
       userId: principal.userId,
       action: "question.refused",
-      subject: `${item.linearIdentifier ?? item.id} ${kind}`,
+      subject: permission.subject,
       now: (options.now ?? Date.now)(),
     });
     return Response.json({ error: REFUSED }, { status: 403 });
   }
+  if (options.queue) {
+    const queued: QueuedAnswer = {
+      questionId,
+      answer,
+      workspaceId: principal.workspaceId,
+      userId: principal.userId,
+    };
+    const digest = createHash("sha256").update(answer).digest("hex");
+    const at = (options.now ?? Date.now)();
+    await enqueueCommandJob(store, {
+      queue: QUESTION_ANSWER_JOB,
+      jobKey: `${QUESTION_ANSWER_JOB}:${questionId}:${principal.userId}:${digest}`,
+      payload: queued,
+      now: at,
+      runAt: at,
+    });
+    return Response.json({ ok: true, queued: true });
+  }
   const result = await options.submit({
-    questionId: question.id,
+    questionId,
     answer,
-    answeredBy: member.linearUserId,
-    answeredByName: member.name,
+    answeredBy: permission.linearUserId,
+    answeredByName: permission.name,
   });
   if (result === "answered") return Response.json({ ok: true });
   return Response.json({ error: NOT_WAITING }, { status: 409 });

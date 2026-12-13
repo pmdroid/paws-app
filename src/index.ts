@@ -356,7 +356,12 @@ import {
   handleProbeCollectionRequest,
   probeCollectionAllowedSteps,
 } from "./probe-collector";
-import { handleLinkAskAnswer, handleQuestionAnswer } from "./questions";
+import {
+  handleLinkAskAnswer,
+  handleQuestionAnswer,
+  QUESTION_ANSWER_JOB,
+  runQueuedAnswer,
+} from "./questions";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
 import {
@@ -371,7 +376,7 @@ import {
   liftStartupPausesSteps,
   mainCommitRepository,
 } from "./intake";
-import { createExecutionControls } from "./execution-controls";
+import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import {
   createIssueVmDrivers,
   enabledIssueVmProviders,
@@ -2088,6 +2093,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           principal,
           sessionIds,
           submit: async (input) => (orchestrator ? orchestrator.answerFromPaws(input) : "rejected"),
+          queue: !roleRunsJobs(runtime.role),
         }),
       findingIssues: createFindingIssueRoute({
         db: store,
@@ -2838,10 +2844,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       });
       orchestrator = attached;
-      executionControls = createExecutionControls({
+      const controls = createExecutionControls({
         db: store,
         bus: attached.bus,
         getPort: () => attached,
+        queue: !roleRunsJobs(runtime.role),
+      });
+      executionControls = controls;
+      created.jobs.register(EXECUTION_CONTROL_JOB, async (job) => {
+        await controls.runQueued(job);
+      });
+      created.jobs.register(QUESTION_ANSWER_JOB, async (job) => {
+        await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
       });
       if (workspace && linear?.tracker && linear.issueLifecycle) {
         reconciler = createItemReconciler({

@@ -6,6 +6,9 @@ import {
   deadDeliveryIsFinalStopSteps,
   deadDeliveryItemIdSteps,
   emitJobReady,
+  cancelUnhandledJobSteps,
+  enqueueCommandJob,
+  forwardCommandSteps,
   getConversationSteps,
   getLinearSessionSteps,
   getWorkItemSteps,
@@ -16,6 +19,7 @@ import {
   resumeUsagePauseNowSteps,
   retryDeadDeliverySteps,
   type Db,
+  type Job,
   submitCommandSteps,
   usagePauseSteps,
   workspaceMemberSteps,
@@ -25,7 +29,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { journalCaught } from "../journal";
-import { CommandBus, TERMINAL_WORK_ITEM_STATES } from "../core";
+import { CommandBus, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
 import type { WorkspacePrincipal } from "../workspace";
 
 export type ExecutionControlPort = {
@@ -52,11 +56,42 @@ export type TaskStopRequest = {
 
 export type TaskStopOutcome = "stopped" | "finished" | "denied";
 
+type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
+
+export const EXECUTION_CONTROL_JOB = "execution.control";
+
+// `workItemId`, not `itemId`: an item-scoped job is cancelled by the item's own Pause or Stop.
+type QueuedControl = {
+  action: string;
+  workItemId: string;
+  version: number;
+  currentRunId: string | null;
+  sessionGeneration: number;
+  workspaceId: string;
+  userId: string;
+};
+
+function parseQueuedControl(payload: unknown): QueuedControl | null {
+  if (!payload || typeof payload !== "object") return null;
+  const value = payload as Record<string, unknown>;
+  const text = (key: string) => typeof value[key] === "string";
+  return text("action") &&
+    text("workItemId") &&
+    text("workspaceId") &&
+    text("userId") &&
+    Number.isSafeInteger(value["version"]) &&
+    Number.isSafeInteger(value["sessionGeneration"]) &&
+    (value["currentRunId"] === null || text("currentRunId"))
+    ? (value as QueuedControl)
+    : null;
+}
+
 export function createExecutionControls(input: {
   db: Db;
   bus: CommandBus;
   getPort: (workspaceId: string) => ExecutionControlPort | null;
   now?: () => number;
+  queue?: boolean;
 }) {
   const now = input.now ?? Date.now;
   const store = input.db;
@@ -102,6 +137,161 @@ export function createExecutionControls(input: {
   }
   const audit = (entry: Parameters<typeof auditWorkspaceAccessSteps>[1]) =>
     store.run((q) => auditWorkspaceAccessSteps(q, entry));
+  function* vouchesSteps(q: Q, principal: Principal): Steps<boolean> {
+    return (
+      (yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId))?.role === "admin"
+    );
+  }
+  async function actionsFor(item: WorkItemRecord, principal: Principal) {
+    const blocked = (await store.run((q) => getConversationSteps(q, item.id))).blocked;
+    const pause = item.currentRunId
+      ? await store.run((q) => usagePauseSteps(q, item.currentRunId!))
+      : null;
+    const actions = [
+      ...((TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state)
+        ? []
+        : [
+            "stop",
+            ...(pause
+              ? ["resume_now"]
+              : item.state === "running"
+                ? ["pause"]
+                : item.state === "paused"
+                  ? ["resume"]
+                  : []),
+          ]),
+      ...(blocked && (await store.run((q) => vouchesSteps(q, principal)))
+        ? ["clear_stuck_agent"]
+        : []),
+    ];
+    return { actions, blocked };
+  }
+  async function applyAction(
+    item: WorkItemRecord,
+    action: string,
+    principal: Principal,
+    sessionIds: readonly string[] | null,
+    sessionGeneration: number,
+    port: ExecutionControlPort,
+  ): Promise<boolean> {
+    const canAct = function* (q: Q): Steps<boolean> {
+      const current = yield* authorizedSteps(q, item.id, principal, sessionIds);
+      return (
+        current !== null &&
+        current.version === item.version &&
+        current.currentRunId === item.currentRunId &&
+        (yield* getLinearSessionSteps(q, item.sessionKey!))?.generation === sessionGeneration
+      );
+    };
+    const onCommitted = function* (q: Q): Steps<void> {
+      yield* auditWorkspaceAccessSteps(q, {
+        ...principal,
+        action: `execution.${action}`,
+        subject: item.id,
+        now: now(),
+      });
+    };
+    const self = commandInstance(input.db);
+    let ready = false;
+    if (action === "stop") {
+      const applied = await store.transaction(function* (q) {
+        if (!(yield* canAct(q))) return false;
+        yield* onCommitted(q);
+        const result = yield* submitCommandSteps(
+          q,
+          { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now() },
+          (command) => input.bus.emit(command),
+          () => (ready = true),
+          self,
+        );
+        if (!result.applied) throw new Error("Item changed before Stop committed");
+        return true;
+      });
+      if (ready) emitJobReady(input.db);
+      if (applied) await port.interruptItem(item.id);
+      return applied;
+    }
+    if (action === "clear_stuck_agent")
+      return await port.clearStuckAgent(
+        item.id,
+        function* (q) {
+          return (yield* vouchesSteps(q, principal)) && (yield* canAct(q));
+        },
+        onCommitted,
+      );
+    if (action === "resume_now")
+      return await store.transaction(function* (q) {
+        if (!(yield* canAct(q))) return false;
+        if (!(yield* resumeUsagePauseNowSteps(q, item.currentRunId!, now()))) return false;
+        yield* onCommitted(q);
+        return true;
+      });
+    if (action === "pause") {
+      const paused = await port.pauseItem(item.id, canAct, function* (q) {
+        yield* onCommitted(q);
+        if (self === undefined) return;
+        const at = now();
+        const command = { type: "stop", source: "dashboard", itemId: item.id, requestedAt: at };
+        ready = (yield* forwardCommandSteps(q, self, command as LinearCommand, at)).inserted;
+      });
+      if (ready) emitJobReady(input.db);
+      return paused;
+    }
+    return await port.resumeItem(item.id, canAct, onCommitted);
+  }
+  async function applyQueued(payload: unknown): Promise<"applied" | "denied" | "stale"> {
+    const control = parseQueuedControl(payload);
+    if (control === null) return "stale";
+    const port = input.getPort(control.workspaceId);
+    if (!port) throw new Error("Execution controls are not ready");
+    const principal = { workspaceId: control.workspaceId, userId: control.userId };
+    // The member's session scope is read again now, as the dashboard request read it.
+    const checked = await store.run(function* (q) {
+      const current = yield* getWorkItemSteps(q, control.workItemId);
+      const clientId = current?.sessionKey
+        ? yield* linearSessionClientIdSteps(q, current.sessionKey)
+        : null;
+      const sessionIds = clientId
+        ? yield* workspaceSessionIdsSteps(q, principal.workspaceId, principal.userId, clientId)
+        : [];
+      const item = current ? yield* permittedSteps(q, current, principal, sessionIds, {}) : null;
+      return { item, sessionIds };
+    });
+    const { item, sessionIds } = checked;
+    const refuse = async (outcome: "denied" | "stale") => {
+      await audit({
+        ...principal,
+        action: outcome === "denied" ? "access.denied" : "execution.stale",
+        subject: `execution.${control.action}:${control.workItemId}`,
+        now: now(),
+      });
+      return outcome;
+    };
+    if (item === null) return await refuse("denied");
+    // The attempt is the run and session generation; bookkeeping that moves only the version
+    // does not supersede it. A replay of an applied control shares its finished job key.
+    if (
+      item.currentRunId !== control.currentRunId ||
+      !(await actionsFor(item, principal)).actions.includes(control.action)
+    )
+      return await refuse("stale");
+    const applied = await applyAction(
+      item,
+      control.action,
+      principal,
+      sessionIds,
+      control.sessionGeneration,
+      port,
+    );
+    return applied ? "applied" : await refuse("stale");
+  }
+  /** Job handler: a refused control cancels its job, so the same request later is checked again. */
+  async function runQueued(job: Job): Promise<"applied" | "denied" | "stale"> {
+    const outcome = await applyQueued(job.payload);
+    if (outcome !== "applied")
+      await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
+    return outcome;
+  }
   async function stopTask(request: TaskStopRequest): Promise<TaskStopOutcome | null> {
     const port = input.getPort(request.workspaceId);
     if (!port) return null;
@@ -156,6 +346,8 @@ export function createExecutionControls(input: {
   }
   return {
     stopTask,
+    applyQueued,
+    runQueued,
     async handle(
       request: Request,
       principal: WorkspacePrincipal,
@@ -296,33 +488,7 @@ export function createExecutionControls(input: {
         return Response.json({ applied: true, itemId: item.id, action: "retry" });
       }
       const port = input.getPort(principal.workspaceId);
-      const blocked = (await store.run((q) => getConversationSteps(q, item.id))).blocked;
-      // Only an admin may vouch that the old agent is gone: a wrong call runs two.
-      function* vouchesSteps(q: Q): Steps<boolean> {
-        return (
-          (yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId))?.role ===
-          "admin"
-        );
-      }
-      const vouches = () => store.run(vouchesSteps);
-      const pause = item.currentRunId
-        ? await store.run((q) => usagePauseSteps(q, item.currentRunId!))
-        : null;
-      const actions = [
-        ...((TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state)
-          ? []
-          : [
-              "stop",
-              ...(pause
-                ? ["resume_now"]
-                : item.state === "running"
-                  ? ["pause"]
-                  : item.state === "paused"
-                    ? ["resume"]
-                    : []),
-            ]),
-        ...(blocked && (await vouches()) ? ["clear_stuck_agent"] : []),
-      ];
+      const { actions, blocked } = await actionsFor(item, principal);
       if (request.method === "GET")
         return Response.json(
           {
@@ -339,7 +505,7 @@ export function createExecutionControls(input: {
           { error: "Execution controls are not ready. Try again." },
           { status: 503 },
         );
-      if (action === "clear_stuck_agent" && !(await vouches())) {
+      if (action === "clear_stuck_agent" && !(await store.run((q) => vouchesSteps(q, principal)))) {
         await audit({
           workspaceId: principal.workspaceId,
           userId: principal.userId,
@@ -360,64 +526,33 @@ export function createExecutionControls(input: {
       const sessionGeneration = (await store.run((q) =>
         getLinearSessionSteps(q, item.sessionKey!),
       ))!.generation;
-      const canAct = function* (q: Q): Steps<boolean> {
-        const current = yield* authorizedSteps(q, item.id, principal, sessionIds);
-        return (
-          current !== null &&
-          current.version === item.version &&
-          current.currentRunId === item.currentRunId &&
-          (yield* getLinearSessionSteps(q, item.sessionKey!))?.generation === sessionGeneration
-        );
-      };
-      const onCommitted = function* (q: Q): Steps<void> {
-        yield* auditWorkspaceAccessSteps(q, {
+      if (input.queue) {
+        const requestedAt = now();
+        const control: QueuedControl = {
+          action,
+          workItemId: item.id,
+          version: item.version,
+          currentRunId: item.currentRunId,
+          sessionGeneration,
           workspaceId: principal.workspaceId,
           userId: principal.userId,
-          action: `execution.${action}`,
-          subject: item.id,
-          now: now(),
+        };
+        await enqueueCommandJob(store, {
+          queue: EXECUTION_CONTROL_JOB,
+          jobKey: `${EXECUTION_CONTROL_JOB}:${item.id}:${item.version}:${action}:${principal.userId}`,
+          payload: control,
+          now: requestedAt,
+          runAt: requestedAt,
         });
-      };
+        // Accepted, not applied: the worker that owns the run re-checks and applies it.
+        return Response.json(
+          { applied: false, queued: true, itemId: item.id, action },
+          { status: 202 },
+        );
+      }
       let applied: boolean;
       try {
-        if (action === "stop") {
-          let ready = false;
-          applied = await store.transaction(function* (q) {
-            if (!(yield* canAct(q))) return false;
-            yield* onCommitted(q);
-            const result = yield* submitCommandSteps(
-              q,
-              { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now() },
-              (command) => input.bus.emit(command),
-              () => (ready = true),
-              commandInstance(input.db),
-            );
-            if (!result.applied) throw new Error("Item changed before Stop committed");
-            return true;
-          });
-          if (ready) emitJobReady(input.db);
-          if (applied) await port.interruptItem(item.id);
-        } else if (action === "clear_stuck_agent") {
-          applied = await port.clearStuckAgent(
-            item.id,
-            function* (q) {
-              return (yield* vouchesSteps(q)) && (yield* canAct(q));
-            },
-            onCommitted,
-          );
-        } else if (action === "resume_now") {
-          applied = await store.transaction(function* (q) {
-            if (!(yield* canAct(q))) return false;
-            if (!(yield* resumeUsagePauseNowSteps(q, item.currentRunId!, now()))) return false;
-            yield* onCommitted(q);
-            return true;
-          });
-        } else
-          applied = await port[action === "pause" ? "pauseItem" : "resumeItem"](
-            item.id,
-            canAct,
-            onCommitted,
-          );
+        applied = await applyAction(item, action, principal, sessionIds, sessionGeneration, port);
       } catch (caughtError2) {
         journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
         return Response.json(

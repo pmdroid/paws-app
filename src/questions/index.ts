@@ -18,7 +18,10 @@ export {
   shortCommit,
 } from "./link-ask";
 export {
+  applyQueuedAnswer,
   handleQuestionAnswer,
+  QUESTION_ANSWER_JOB,
+  runQueuedAnswer,
   isPawsAnswerKind,
   pawsAnswerNote,
   QUESTION_ANSWER_PATH,
