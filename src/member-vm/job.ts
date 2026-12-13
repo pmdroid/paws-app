@@ -5,6 +5,7 @@ import {
   failMemberVmStepSteps,
   memberVmByIdSteps,
   parkLeasedJobSteps,
+  readyMemberVmIdsSteps,
   recordMemberVmEnrollmentSteps,
   restoreMemberVmCreateRequestSteps,
   runnerIdentitySteps,
@@ -27,7 +28,13 @@ import {
 } from "../provisioning";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceTokenHash } from "../workspace";
-import { freeVmNameSteps, MEMBER_VM_QUEUE, type MemberRef, type MemberVm } from "./store";
+import {
+  freeVmNameSteps,
+  MEMBER_VM_CLOSE_INBOUND_QUEUE,
+  MEMBER_VM_QUEUE,
+  type MemberRef,
+  type MemberVm,
+} from "./store";
 
 export type MintEnrollment = (
   member: MemberRef,
@@ -76,6 +83,12 @@ type Outcome = { next: "advance" | "poll" | "done" };
 export function registerMemberVmJob(jobs: JobLoop, options: MemberVmJobOptions): void {
   const handler = createMemberVmHandler(jobs.store, options);
   jobs.register(MEMBER_VM_QUEUE, handler);
+  jobs.register(MEMBER_VM_CLOSE_INBOUND_QUEUE, async (job, context) => {
+    for (const id of await jobs.store.run((q) => readyMemberVmIdsSteps(q, "boat"))) {
+      if (!(await context.isCurrent())) return;
+      await handler({ ...job, payload: { memberVmId: id } }, context);
+    }
+  });
 }
 
 export function createMemberVmHandler(store: Db, options: MemberVmJobOptions) {
@@ -85,8 +98,8 @@ export function createMemberVmHandler(store: Db, options: MemberVmJobOptions) {
   return async (job: Job, context: JobContext): Promise<void> => {
     const id = memberVmId(job.payload);
     const row = id === null ? null : await store.run((q) => memberVmByIdSteps(q, id));
-    if (row === null || row.failure !== null || row.step === "ready" || row.deleteStep !== null)
-      return;
+    if (row === null || row.failure !== null || row.deleteStep !== null) return;
+    if (row.step === "ready" && row.provider !== "boat") return;
     const minted: string[] = [];
     let outcome: Outcome;
     try {
@@ -279,6 +292,9 @@ async function runStep(
     }
 
     case "ready":
+      if (!isBoatProvider(provider))
+        throw new Error(`${vm}: the boat provider cannot close inbound access.`);
+      await provider.closeInbound(vm);
       return { next: "done" };
   }
 }

@@ -28,6 +28,7 @@ import { isExeDevVmName, type VmProviderId } from "../provisioning";
 
 export const MEMBER_VM_QUEUE = "member_vm.provision";
 export const MEMBER_VM_DELETE_QUEUE = "member_vm.delete";
+export const MEMBER_VM_CLOSE_INBOUND_QUEUE = "member_vm.close_inbound";
 
 export type MemberVmBlockingTask = { itemId: string; identifier: string; title: string };
 
