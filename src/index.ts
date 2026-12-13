@@ -523,7 +523,6 @@ import {
 } from "./runner-transcript-config";
 import {
   localStorageNote,
-  openSharedObjects,
   requireSharedObjects,
   requireSharedSettings,
   SharedStorageError,
@@ -702,8 +701,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   const sharedObjects = await Promise.try(async () => {
-    if (storageMode === "local")
-      return s3 === null ? null : openSharedObjects(paths.home, paths.secretsDir);
+    if (storageMode === "local") return null;
     const objects = requireSharedObjects(paths.home, paths.secretsDir);
     await objects.check();
     return objects;

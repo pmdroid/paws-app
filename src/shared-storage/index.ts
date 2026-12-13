@@ -2,7 +2,6 @@ export {
   SHARED_KEY_CHECK_FILE,
   SharedStorageError,
   localStorageNote,
-  openSharedObjects,
   requireSharedObjects,
   requireSharedSettings,
   storageModeOf,

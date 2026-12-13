@@ -213,6 +213,19 @@ describe("shared storage", () => {
     }
   });
 
+  test("a failed read of the key-check object is reported as the bucket, not the key", async () => {
+    await ready(spawnPaws(tempHome(), shared({ PAWS_ROLE: "web" })));
+    // One GET fails and the next would succeed: the failure must not be blamed on the key.
+    s3.failingReads.set(KEY_CHECK_OBJECT, 1);
+    try {
+      const output = await refused(spawnPaws(tempHome(), shared({ PAWS_ROLE: "worker" })));
+      expect(output).toContain("Paws could not write, read and delete a test object");
+      expect(output).not.toContain("does not decrypt");
+    } finally {
+      s3.failingReads.delete(KEY_CHECK_OBJECT);
+    }
+  });
+
   test("missing settings are refused before a local key or PGlite takes over", async () => {
     const noKeyHome = tempHome();
     expect(

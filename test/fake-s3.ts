@@ -3,6 +3,8 @@ export const FAKE_S3_SECRET = "fake-s3-secret-access-key-do-not-print";
 export function startFakeS3(bucket = "paws-shared-test") {
   const objects = new Map<string, Uint8Array>();
   const requests: string[] = [];
+  /** How many more GETs of each key answer 503, as a flaky bucket would. */
+  const failingReads = new Map<string, number>();
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -20,6 +22,11 @@ export function startFakeS3(bucket = "paws-shared-test") {
         objects.delete(key);
         return new Response(null, { status: 204 });
       }
+      const failures = failingReads.get(key) ?? 0;
+      if (request.method === "GET" && failures > 0) {
+        failingReads.set(key, failures - 1);
+        return new Response("busy", { status: 503 });
+      }
       const bytes = objects.get(key);
       if (bytes === undefined)
         return new Response(
@@ -36,5 +43,5 @@ export function startFakeS3(bucket = "paws-shared-test") {
     PAWS_S3_ACCESS_KEY_ID: "fake-access-key-id",
     PAWS_S3_SECRET_ACCESS_KEY: FAKE_S3_SECRET,
   };
-  return { objects, requests, env, stop: () => server.stop(true) };
+  return { objects, requests, failingReads, env, stop: () => server.stop(true) };
 }

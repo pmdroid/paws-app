@@ -97,7 +97,7 @@ export type SharedObjects = RunFileObjects & {
   check(): Promise<void>;
 };
 
-export function openSharedObjects(home: string, secretsDir: string): SharedObjects | null {
+function openSharedObjects(home: string, secretsDir: string): SharedObjects | null {
   const s3 = loadRunnerTranscriptS3(home);
   if (s3 === null) return null;
   const settings = runnerStorageSettings(home);
@@ -110,8 +110,12 @@ export function openSharedObjects(home: string, secretsDir: string): SharedObjec
     read: (key) => raw.read(prefixed(key)),
     delete: (key) => raw.delete(prefixed(key)),
   };
-  const sealed = withSealedRunFileObjects(store, envelopeSubkey(secretsDir, OBJECT_KEY_PURPOSE));
-  return { ...sealed, where, check: () => checkObjects(sealed, store, where, s3.redact) };
+  const key = envelopeSubkey(secretsDir, OBJECT_KEY_PURPOSE);
+  const sealed = withSealedRunFileObjects(store, key);
+  // Opens bytes already read, so a failure here is about the key, never the network.
+  const open = (name: string, bytes: Uint8Array) =>
+    withSealedRunFileObjects({ ...store, read: async () => bytes }, key).read(name);
+  return { ...sealed, where, check: () => checkObjects(sealed, store, open, where, s3.redact) };
 }
 
 export function requireSharedObjects(home: string, secretsDir: string): SharedObjects {
@@ -138,6 +142,7 @@ function describe(error: unknown): string {
 async function checkObjects(
   sealed: RunFileObjects,
   store: RunFileObjects,
+  open: (name: string, bytes: Uint8Array) => Promise<Uint8Array>,
   where: string,
   redact: (message: string) => string,
 ): Promise<void> {
@@ -166,16 +171,16 @@ async function checkObjects(
     throw unreachable(error);
   }
   const readCheck = async (): Promise<Uint8Array | null> => {
+    let stored: Uint8Array;
     try {
-      return await sealed.read(SHARED_KEY_CHECK_OBJECT);
+      stored = await store.read(SHARED_KEY_CHECK_OBJECT);
     } catch (error) {
       if (missingRunFileObject(error)) return null;
-      const stored = await store.read(SHARED_KEY_CHECK_OBJECT).then(
-        () => true,
-        () => false,
-      );
-      throw stored ? mismatch : unreachable(error);
+      throw unreachable(error);
     }
+    return open(SHARED_KEY_CHECK_OBJECT, stored).catch(() => {
+      throw mismatch;
+    });
   };
   // Instances reach this check only after the database accepted their key, so every writer
   // here seals the same bytes with the same key and the last write changes nothing.
