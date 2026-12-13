@@ -3057,23 +3057,37 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: QUEUE_DEPTH_EVERY_MS,
         now: Date.now(),
       });
+      const workspaceApp = (workspaceId: string) => async () => {
+        const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
+        if (!connection?.secret_id) throw new Error("Connect the workspace GitHub App first.");
+        return {
+          ...appActivation.read<ActiveGitHubApp>(connection.secret_id),
+          generation: connection.generation,
+        };
+      };
       created.jobs.register(CLOSEOUT_POLICY_REFRESH, async (job, context) => {
         const refreshed = await refreshCloseoutPolicySummary({
           store,
           pawsRoot: paths.home,
+          mirrors: githubMirrorsOn(loadSettings(paths.home)),
+          github: (repository, workspaceId, signal) =>
+            createGitHubGitReader({
+              locate: () => {
+                const binding = githubBinding(
+                  authProvider(runtime, repository, "read", workspaceApp(workspaceId)),
+                );
+                return binding
+                  ? { ...binding, owner: repository.owner, repo: repository.repo }
+                  : null;
+              },
+              blobs: githubBlobCache(store),
+              signal,
+            }),
           signal: AbortSignal.any([context.signal, abort.signal]),
           now: Date.now(),
           resolveRepository: repositoryBinding,
           repositoryToken: (repository, workspaceId) =>
-            authProvider(runtime, repository, "read", async () => {
-              const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
-              if (!connection?.secret_id)
-                throw new Error("Connect the workspace GitHub App first.");
-              return {
-                ...appActivation.read<ActiveGitHubApp>(connection.secret_id),
-                generation: connection.generation,
-              };
-            })!.token(),
+            authProvider(runtime, repository, "read", workspaceApp(workspaceId))!.token(),
         });
         if (refreshed && (await context.isCurrent()))
           await enqueueJobOnce(store, {

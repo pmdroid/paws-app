@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,9 +13,13 @@ import {
   saveCloseoutPolicySummarySteps,
   type Db,
 } from "../src/db";
+import { mirrorPath } from "../src/acp";
+import { createFakeGitReader } from "../src/closeout-spec";
+import { createGitHubGitReader, type GitHubClient } from "../src/github";
 import { Orchestrator, refreshCloseoutPolicySummary } from "../src/loop";
 import { CLOSEOUT_SUMMARY_PATH, handleCloseoutSummaryRequest } from "../src/settings";
 import { seed } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 import { tempStore } from "./pglite";
 
 let db: Db;
@@ -210,6 +215,8 @@ test("refreshes the stalest repository per run and skips fresh rows", async () =
     refreshCloseoutPolicySummary({
       store: db,
       pawsRoot: home,
+      mirrors: true,
+      github: () => createFakeGitReader(),
       now,
       signal: new AbortController().signal,
       repositoryToken: async () => {
@@ -231,6 +238,143 @@ test("refreshes the stalest repository per run and skips fresh rows", async () =
   };
   expect(repositories[1]!.error).toContain("could not refresh");
   expect(repositories[0]!.checks).toHaveLength(1);
+});
+
+function githubServing(policy: string, fail = false, hold?: Promise<void>) {
+  const main = "c".repeat(40);
+  const blob = createHash("sha1")
+    .update(`blob ${Buffer.byteLength(policy)}\0${policy}`)
+    .digest("hex");
+  const calls: string[] = [];
+  const client: GitHubClient = {
+    async request({ method, path }) {
+      calls.push(`${method} ${path}`);
+      await hold;
+      const route = path.replace("/repos/acme/api", "");
+      if (fail) return { status: 503, body: { message: "Service Unavailable" } };
+      if (route === "/git/ref/heads/main")
+        return { status: 200, body: { object: { sha: main, type: "commit" } } };
+      if (route === `/git/trees/${main}?recursive=1`)
+        return {
+          status: 200,
+          body: {
+            truncated: false,
+            tree: [{ path: ".agents/closeout.yaml", mode: "100644", type: "blob", sha: blob }],
+          },
+        };
+      if (route === `/git/blobs/${blob}`)
+        return {
+          status: 200,
+          body: { encoding: "base64", content: Buffer.from(policy).toString("base64") },
+        };
+      return { status: 404, body: { message: "Not Found" } };
+    },
+  };
+  const mirror = mirrorPath(home, "acme", "api");
+  const scopes: string[] = [];
+  const github = (
+    repository: { owner: string; repo: string },
+    workspaceId: string,
+    signal: AbortSignal,
+  ) => {
+    scopes.push(`${workspaceId}:${repository.owner}/${repository.repo}`);
+    return createGitHubGitReader({
+      signal,
+      locate: (path) =>
+        path === mirror
+          ? {
+              client,
+              owner: repository.owner,
+              repo: repository.repo,
+              tokenProvider: { mode: "app" as const, tokenFor: async () => "t" },
+            }
+          : null,
+    });
+  };
+  return { main, calls, github, scopes };
+}
+
+const MIRRORS_OFF_NOW = 24 * 60 * 60_000;
+
+async function seedOtherRepositories() {
+  for (const repo of ["bad", "new", "web"])
+    await db.run((q) =>
+      saveCloseoutPolicySummarySteps(q, {
+        workspaceId: "ws",
+        repository: `acme/${repo}`,
+        readAt: MIRRORS_OFF_NOW,
+        summary: { ok: false, message: "seeded" },
+      }),
+    );
+}
+
+function refreshMirrorsOff(
+  github: ReturnType<typeof githubServing>["github"],
+  signal = new AbortController().signal,
+) {
+  return refreshCloseoutPolicySummary({
+    store: db,
+    pawsRoot: home,
+    mirrors: false,
+    github,
+    now: MIRRORS_OFF_NOW,
+    signal,
+    repositoryToken: async () => {
+      throw new Error("Mirrors are off");
+    },
+    resolveRepository: (name) => {
+      const [owner, repo] = name.split("/") as [string, string];
+      return { owner, repo, remoteUrl: join(home, "missing") };
+    },
+  });
+}
+
+async function refreshWithMirrorsOff(github: ReturnType<typeof githubServing>["github"]) {
+  await seedOtherRepositories();
+  expect(await refreshMirrorsOff(github)).toBe(true);
+  expect(existsSync(join(home, "repos"))).toBe(false);
+  const { repositories } = (await (await call("admin", MIRRORS_OFF_NOW)).json()) as {
+    repositories: Record<string, unknown>[];
+  };
+  return repositories.find((entry) => entry.repository === "acme/api")!;
+}
+
+test("with mirrors off, the refresh reads main's policy from GitHub without a mirror", async () => {
+  const served = githubServing(PLAIN);
+  expect(await refreshWithMirrorsOff(served.github)).toEqual({
+    repository: "acme/api",
+    commit: served.main,
+    readAt: 24 * 60 * 60_000,
+    rerun: null,
+    checks: [{ id: "test", since: ["bun", "test", "{since}"] }],
+  });
+  expect(served.calls[0]).toBe("GET /repos/acme/api/git/ref/heads/main");
+  expect(served.scopes).toEqual(["ws:acme/api"]);
+});
+
+test("with mirrors off, an aborted refresh saves no summary", async () => {
+  let release!: () => void;
+  const served = githubServing(PLAIN, false, new Promise<void>((resolve) => (release = resolve)));
+  await seedOtherRepositories();
+  const abort = new AbortController();
+  const refresh = refreshMirrorsOff(served.github, abort.signal);
+  await waitFor(() => served.calls.length > 0);
+  abort.abort();
+  release();
+  await expect(refresh).rejects.toThrow();
+  const { repositories } = (await (await call("admin", MIRRORS_OFF_NOW)).json()) as {
+    repositories: Record<string, unknown>[];
+  };
+  expect(repositories.find((entry) => entry.repository === "acme/api")?.commit).toBeUndefined();
+  expect(existsSync(join(home, "repos"))).toBe(false);
+});
+
+test("with mirrors off, a GitHub failure records the refresh failure without a mirror", async () => {
+  const served = githubServing(PLAIN, true);
+  const summary = await refreshWithMirrorsOff(served.github);
+  expect(summary.error).toContain("could not refresh");
+  expect(summary.commit).toBeUndefined();
+  expect(served.calls.length).toBeGreaterThan(0);
 });
 
 test("non-admins get 403", async () => {

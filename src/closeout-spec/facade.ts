@@ -509,7 +509,11 @@ export type PolicySummary =
 
 export const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
-export async function policySummary(repo: string, pinned?: string): Promise<PolicySummary> {
+export async function policySummary(
+  repo: string,
+  pinned?: string,
+  reader: Omit<GitReader, "fetchOriginMain" | "lsRemoteOriginMain"> = localGitReader,
+): Promise<PolicySummary> {
   const main =
     pinned === undefined ? await diskMirrorMain(repo) : ({ ok: true, commit: pinned } as const);
   if (!main.ok) return { ok: false, message: NOT_FETCHED_MESSAGE };
@@ -517,7 +521,7 @@ export async function policySummary(repo: string, pinned?: string): Promise<Poli
   const loaded = await loadPolicy({
     repo,
     git: {
-      ...localGitReader,
+      ...reader,
       fetchOriginMain: async () => ({ ok: true, commit }),
       lsRemoteOriginMain: async () => ({ ok: true, stdout: `${commit}\trefs/heads/main\n` }),
     },

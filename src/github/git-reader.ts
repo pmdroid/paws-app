@@ -66,6 +66,7 @@ export function createGitHubGitReader(options: {
   locate(repo: string): GitHubGitRepository | null | Promise<GitHubGitRepository | null>;
   blobs?: GitHubBlobCache;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): GitHubGitReader {
   const mains = new Map<string, string>();
   const trees = new Map<string, Entry[]>();
@@ -82,7 +83,10 @@ export function createGitHubGitReader(options: {
       token: await acquireOperationToken(target, "pr"),
       owner: target.owner,
       repo: target.repo,
-      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(options.timeoutMs ?? 60_000),
+        ...(options.signal ? [options.signal] : []),
+      ]),
     })(suffix);
   const compare = async (
     target: GitHubGitRepository,
