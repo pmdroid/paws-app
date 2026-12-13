@@ -250,8 +250,11 @@ test("the audit keeps allowed and denied decisions without payloads, for 30 days
   await w.grants.authorize(w.context({ requestId: "req-old" }), w.read);
   w.clock.at = old + 31 * 86_400_000;
   const dependency = await w.grants.authorize(w.context(), w.read);
+  w.clock.at += 1;
   await w.grants.authorize(w.context(), { ...w.read, resource: "PAWS-2" });
+  w.clock.at += 1;
   await w.grants.recheck(w.context(), [dependency!], "publication");
+  w.clock.at += 1;
   const forged = `sentry.get_issue ${"SECRET-PAYLOAD ".repeat(500)}`;
   expect(await w.grants.authorize(w.context(), { ...w.read, operation: forged })).toBeNull();
   const rows = await w.grants.audit(w.w1);
@@ -287,11 +290,14 @@ test("withdrawing or changing the channel approval, or a new installation, stops
 
 test("a recheck of an answer that read nothing still needs the switch and an allowed destination", async () => {
   const w = await world();
+  // Same-millisecond ULIDs sort randomly, so each decision gets its own createdAt.
   expect(await w.grants.recheck(w.context(), [], "publication")).toBe(true);
+  w.clock.at += 1;
   expect(
     await w.grants.recheck(w.context({ destination: { kind: "slack_dm" } }), [], "reuse"),
   ).toBe(false);
   w.flag.on = false;
+  w.clock.at += 1;
   expect(await w.grants.recheck(w.context(), [], "publication")).toBe(false);
   const rows = await w.grants.audit(w.w1);
   expect(rows.map((row) => [row.operation, row.decision, row.reason])).toEqual([
