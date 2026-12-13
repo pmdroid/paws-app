@@ -41,6 +41,7 @@ export type HealthOptions = {
   jobLoop?: () => JobLoopLiveness | null;
   disk?: { paths: Readonly<Record<string, string>>; statfs?: StatFs };
   instanceId?: string;
+  role?: string;
 };
 
 type LiveInstance = { id: string; role: string; version: string | null; heartbeatAt: number };
@@ -198,6 +199,7 @@ export function createHealthReport(options: HealthOptions) {
       ok: failedChecks.length === 0,
       service: "paws",
       instance: options.instanceId ?? null,
+      role: options.role ?? null,
       instances,
       checks,
       failedChecks,

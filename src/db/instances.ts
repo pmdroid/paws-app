@@ -8,8 +8,14 @@ export const INSTANCE_DEAD_MS = 60_000;
 
 export type InstanceRole = "all" | "web" | "worker";
 
+export type RoleComponents = { web: boolean; worker: boolean };
+
+export function roleComponents(role: InstanceRole): RoleComponents {
+  return { web: role !== "worker", worker: role !== "web" };
+}
+
 export function roleRunsJobs(role: InstanceRole): boolean {
-  return role !== "web";
+  return roleComponents(role).worker;
 }
 
 export type Instance = {

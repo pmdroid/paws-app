@@ -498,6 +498,7 @@ import {
   taskRequiresRepositorySteps,
   commandInstance,
   emitJobReady,
+  runPendingJobKeyNowSteps,
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
   getOutboxSteps,
@@ -1073,6 +1074,7 @@ export type OrchestratorOptions = {
   instanceId?: string;
   jobs: JobLoop;
   outbox: OutboxDispatcher;
+  executes?: boolean;
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
@@ -11654,6 +11656,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async reconcileExecution(): Promise<void> {
+    if (this.options.executes === false) return this.wakeScheduler();
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
     await this.dispatch();
@@ -11873,7 +11876,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return [resume, dependencies].filter(Boolean).join("\n\n") || undefined;
   }
 
+  private async wakeScheduler(): Promise<void> {
+    await this.store.run((q) => runPendingJobKeyNowSteps(q, JOB_KIND.schedulerTick, this.now()));
+    emitJobReady(this.store);
+  }
+
   private async dispatch(): Promise<void> {
+    if (this.options.executes === false) return this.wakeScheduler();
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;

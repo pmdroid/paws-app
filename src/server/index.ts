@@ -1,4 +1,5 @@
 export { serverStore, startServer } from "./serve";
+export { startHealthServer } from "./health-server";
 export type { ServerOptions } from "./serve";
 export { createHostedGitHubConnect } from "./github-connect";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";

@@ -325,6 +325,7 @@ export type ServerOptions = {
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
+  role?: string;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
@@ -405,6 +406,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
     ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
     ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
     ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+    ...(options.role === undefined ? {} : { role: options.role }),
   });
   const statusEnv = options.statusEnv;
   const githubStatus = createGitHubStatusCache();

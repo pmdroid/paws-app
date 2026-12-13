@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { loadRuntime } from "../src/config";
 import { OUTBOX_ACTIVITY } from "../src/core";
 import {
@@ -16,18 +17,26 @@ import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 
 const ROOT = new URL("..", import.meta.url).pathname;
+const SECRET_KEY = randomBytes(32).toString("base64");
 
-function spawnPaws(home: string, role: InstanceRole, url: string) {
+function spawnPaws(role: InstanceRole, url: string) {
   const env: Record<string, string | undefined> = {
     ...process.env,
     PAWS_DATABASE_URL: url,
-    PAWS_HOME: home,
+    PAWS_HOME: tempHome(),
+    PAWS_SECRET_KEY: SECRET_KEY,
     PAWS_PORT: "0",
     PAWS_HOST: "127.0.0.1",
     PAWS_ROLE: role,
   };
   for (const key of Object.keys(env))
-    if (key.startsWith("LINEAR_") || key === "PAWS_EXECUTION" || key === "PAWS_PUBLIC_URL")
+    if (
+      key.startsWith("LINEAR_") ||
+      key.startsWith("PAWS_S3_") ||
+      key === "PAWS_STORAGE" ||
+      key === "PAWS_EXECUTION" ||
+      key === "PAWS_PUBLIC_URL"
+    )
       delete env[key];
   return Bun.spawn(["bun", "src/index.ts"], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
 }
@@ -183,9 +192,8 @@ describe("roles", () => {
   });
 
   test("a web process beside a worker claims nothing and keeps the worker's recurring jobs", async () => {
-    const home = tempHome();
     const server = await pgliteServer();
-    const worker = spawnPaws(home, "worker", server.url);
+    const worker = spawnPaws("worker", server.url);
     let web: ReturnType<typeof spawnPaws> | undefined;
     try {
       const workerUrl = await readyUrl(worker);
@@ -203,7 +211,7 @@ describe("roles", () => {
           recurringEveryMs: 600_000,
           now: Date.now() + 600_000,
         });
-        web = spawnPaws(home, "web", server.url);
+        web = spawnPaws("web", server.url);
         const webUrl = await readyUrl(web);
         const health = (await (await fetch(`${webUrl}/health`)).json()) as {
           instances: { role: string }[];
@@ -286,9 +294,8 @@ describe("roles", () => {
   });
 
   test("a second worker leaves a refresh that already ran for its next interval", async () => {
-    const home = tempHome();
     const server = await pgliteServer();
-    const first = spawnPaws(home, "worker", server.url);
+    const first = spawnPaws("worker", server.url);
     let second: ReturnType<typeof spawnPaws> | undefined;
     const runAt = () =>
       server.store.run((q) =>
@@ -304,7 +311,7 @@ describe("roles", () => {
       await waitFor(async () => ((await runAt())?.run_at ?? 0) > Date.now() + 60_000);
       const scheduled = await runAt();
       expect(scheduled?.status).toBe("pending");
-      second = spawnPaws(home, "worker", server.url);
+      second = spawnPaws("worker", server.url);
       await readyUrl(second);
       await Bun.sleep(1_500);
       expect(await runAt()).toEqual(scheduled);

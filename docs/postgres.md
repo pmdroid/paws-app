@@ -71,6 +71,21 @@ Stop the instance. Start it again, or start a replacement on an empty disk, with
 
 Paws ignores a `~/.paws/paws.db` from an earlier release and leaves it in place: see [Moving to Postgres](database-reset.md).
 
+## Web and worker processes
+
+A single host runs one `PAWS_ROLE=all` process, the default, which does everything below. For a hosted deployment, run one or more `web` processes and at least one `worker`, all with the same [shared storage](#shared-storage) settings and each with its own `PAWS_HOME`:
+
+| Role     | Starts                                                                                                                                                                                                                                                              | Listens on                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `web`    | The dashboard and API, the Linear, GitHub and Slack webhooks, and runner enrollment and traffic. It records webhook events and dashboard commands in the database and wakes the workers; it never runs jobs, admits work, delivers outgoing messages or owns a run. | `PAWS_HOST`:`PAWS_PORT`, with the public TLS settings, and the runner listener (`PAWS_RUNNER_*`). |
+| `worker` | Linear intake processing, admission and scheduling, agent turns and their supervision, recovery of a stopped process's runs, scheduled jobs and outgoing Linear, GitHub and Slack messages.                                                                         | `127.0.0.1`:`PAWS_PORT` for `GET /health` only.                                                   |
+
+Route the public origin in `PAWS_PUBLIC_URL`, the webhooks and the runner URL to the `web` processes only. Workers need no inbound route: they reach the database, the bucket, GitHub and Linear on their own, and runners collect the commands workers write from a web process. Point each host's health check at its own `/health`, which reports the process `role`; a web process reports `jobProgress` as `not_observed` because it runs no jobs. A worker's `/health` answers only on `127.0.0.1`, so check it from the same host or network namespace, for example with a container exec probe. Give each process on the same host its own `PAWS_PORT`; a worker on the port a web process already uses fails to start.
+
+Finish browser setup on a `web` or `all` process. A worker with `PAWS_PUBLIC_DASHBOARD=1` that starts before setup is complete, or while Linear needs reconnecting, exits with `Paws setup is not complete or Linear needs reconnecting. Finish it on a web process, then start this worker.` Start it again once setup is done.
+
+You can replace a web process at any time; runs continue on the workers and runners reconnect to the replacement. When a worker stops or its host is lost, another worker takes over its runs within about a minute, or sooner when the old process ran on the same host.
+
 ## A database from an older Paws
 
 Paws ships one migration, `0000_baseline`. Before it applies migrations, Paws reads the migration history the database recorded. When that history names a migration Paws does not ship, Paws refuses to start, prints one line and exits with status 1:
