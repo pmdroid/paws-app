@@ -12,6 +12,7 @@ import {
   recordLinkAskDecisionSteps,
   saveConversationSteps,
   type Db,
+  type LinkAskDecision,
 } from "../src/db";
 import {
   describePglite,
@@ -97,6 +98,37 @@ describePglite((open) => {
     expect(
       (await db.run((q) => openLinkAsksSteps(q, "item"))).map((row) => row.questionId),
     ).toEqual(["q3"]);
+  });
+
+  test("a rounds ask records the split decision", async () => {
+    const db = await connect(open);
+    await withoutForeignKeys(db);
+    await db.run((q) => insertLinkAskSteps(q, { ...ask("split", 5), kind: "rounds" }));
+    const decision = { decision: "split" as const, note: null, decidedBy: "lead", now: 10 };
+    expect(await db.run((q) => recordLinkAskDecisionSteps(q, "split", decision))).toBe(true);
+    const row = await db.run((q) => getLinkAskSteps(q, "split"));
+    expect([row?.decision, row?.closedReason]).toEqual(["split", "decided"]);
+  });
+
+  test("the table accepts every link ask decision", async () => {
+    // Keyed by the union, so a new decision fails typecheck until it is listed here.
+    const decisions: Record<LinkAskDecision, true> = {
+      approve: true,
+      changes: true,
+      answer: true,
+      rethink: true,
+      continue: true,
+      split: true,
+      stop: true,
+    };
+    const db = await connect(open);
+    await withoutForeignKeys(db);
+    for (const [index, decision] of (Object.keys(decisions) as LinkAskDecision[]).entries()) {
+      await db.run((q) => insertLinkAskSteps(q, ask(decision, index)));
+      const input = { decision, note: null, decidedBy: "lead", now: 10 };
+      expect(await db.run((q) => recordLinkAskDecisionSteps(q, decision, input))).toBe(true);
+      expect((await db.run((q) => getLinkAskSteps(q, decision)))?.decision).toBe(decision);
+    }
   });
 
   test("a conversation's block only rises on save and clears by its time", async () => {

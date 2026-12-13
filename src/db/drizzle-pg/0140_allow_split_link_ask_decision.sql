@@ -1,0 +1,2 @@
+ALTER TABLE "link_ask" DROP CONSTRAINT "link_ask_check_3";--> statement-breakpoint
+ALTER TABLE "link_ask" ADD CONSTRAINT "link_ask_check_3" CHECK (decision IN ('approve', 'changes', 'answer', 'rethink', 'continue', 'split', 'stop'));
