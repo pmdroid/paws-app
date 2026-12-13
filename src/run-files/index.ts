@@ -5,7 +5,7 @@ export {
   S3_OBJECT_PREFIXES,
   type RunFileKind,
 } from "./kinds";
-export { loadRunFileKey, runFileKeyId } from "./key";
+export { loadRunFileKey, openRunFileChunk, runFileKeyId, sealRunFileChunk } from "./key";
 export {
   createLocalRunFileObjects,
   createS3RunFileObjects,

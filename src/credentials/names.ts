@@ -12,6 +12,7 @@ const OWNED_SECRET_NAMES = new Set([
   "linear-oauth.json",
   "linear-setup-pending",
   "linear-webhook",
+  "run-bundle.key",
   "runner-event.key",
   "runner-file.key",
   "runner-transcript-storage.json",

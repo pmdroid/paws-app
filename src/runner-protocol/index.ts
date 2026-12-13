@@ -131,6 +131,17 @@ export {
   type RunnerArtifact,
   type RunnerArtifactChunk,
 } from "./artifacts";
+export {
+  RUN_BUNDLE_CHUNK_BYTES,
+  RUN_BUNDLE_MAX_BYTES,
+  RUN_BUNDLE_RUN_MAX_BUNDLES,
+  RUN_BUNDLE_RUN_MAX_BYTES,
+  RunBundleChunkSchema,
+  RunBundleFinishSchema,
+  type RunBundleFinish,
+  type RunBundleKind,
+  type RunBundleOutcome,
+} from "./bundles";
 
 export {
   RunnerPromptContextSchema,

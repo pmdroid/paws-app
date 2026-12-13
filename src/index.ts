@@ -533,6 +533,12 @@ import {
   loadAgentSessionKey,
 } from "./agent-sessions";
 import {
+  createLocalRunBundleObjects,
+  createS3RunBundleObjects,
+  loadRunBundleKey,
+  RUN_BUNDLE_KEY_FILE,
+} from "./runner-bundles";
+import {
   loadRunnerTranscriptStores,
   loadRunnerTranscriptS3,
   runRunnerTranscriptStorageCli,
@@ -653,6 +659,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
       RUNNER_EVENT_KEY_FILE,
       RUNNER_TRANSCRIPT_KEY_FILE,
       AGENT_SESSION_KEY_FILE,
+      RUN_BUNDLE_KEY_FILE,
     ].map((name) => join(paths.secretsDir, name)),
   );
   const runtime = loadRuntime(envSource);
@@ -1531,6 +1538,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
     },
     runnerFiles: runnerFileObjects(),
+    runBundles: {
+      objects: s3
+        ? createS3RunBundleObjects(s3)
+        : createLocalRunBundleObjects(join(paths.home, "run-bundles")),
+      key: loadRunBundleKey(join(paths.secretsDir, RUN_BUNDLE_KEY_FILE)),
+    },
     eventKey: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
     secretsDir: paths.secretsDir,
     agentSessions: placeOnRunner
