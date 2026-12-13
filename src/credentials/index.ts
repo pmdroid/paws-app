@@ -7,6 +7,7 @@ export {
   uncopiedSecretFile,
   storedSecrets,
   refreshStoredSecrets,
+  openSecret,
   openSecretAt,
   sealSecret,
   decodeSecretEnvelope,
