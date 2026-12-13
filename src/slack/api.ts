@@ -102,6 +102,7 @@ export type SlackAudience =
   | {
       kind: "public" | "private" | "org_shared" | "ext_shared" | "pending_ext_shared";
       guests: "none" | "present" | "unknown";
+      botMember?: boolean;
     };
 
 const PENDING = ["pending_shared", "pending_connected_team_ids"];
@@ -150,7 +151,9 @@ export async function slackChannelAudience(
               ? "private"
               : "public");
   const guests = options.guests ? await channelGuests(call, channelId, signal) : "unknown";
-  return { kind, guests };
+  return typeof c.is_member === "boolean"
+    ? { kind, guests, botMember: c.is_member }
+    : { kind, guests };
 }
 
 async function channelGuests(
@@ -233,6 +236,19 @@ async function pages<T>(
     cursor = next;
   }
   return null;
+}
+
+export async function slackHuman(
+  call: SlackCall,
+  input: { teamId: string; slackUserId: string },
+  signal: AbortSignal,
+): Promise<boolean> {
+  const data = await call("users.info", { user: input.slackUserId }, signal).catch(() => null);
+  const u = (data?.user ?? null) as Record<string, unknown> | null;
+  if (u?.id !== input.slackUserId || u.team_id !== input.teamId) return false;
+  return (
+    u.is_bot === false && u.is_app_user !== true && u.deleted !== true && u.is_stranger !== true
+  );
 }
 
 /**

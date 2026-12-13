@@ -54,7 +54,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import type { RepositoryConfigReader } from "../repository-config";
-import { readSlackAgentGate } from "../config";
+import { readSlackAgentGate, slackAgentRevisionCurrent } from "../config";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   canAnswer,
@@ -76,6 +76,7 @@ import {
   slackCaller,
   postSlackAlert,
   slackChannelAudience,
+  slackHuman,
   slackChannelReaders,
   type SlackAudience,
   type SlackCall,
@@ -117,9 +118,20 @@ import {
   slackTeamOwnerSteps,
   type SlackFetch,
 } from "./oauth";
+import {
+  acceptSlackChatThreadSteps,
+  slackChannelActorSteps,
+  slackChannelKey as channelKey,
+  slackChatStoppedSteps,
+  slackChatThreadAcceptedSteps,
+  stopSlackChatSteps,
+  takeSlackChatSlotSteps,
+  type SlackChannelActor,
+} from "./actor";
 import type { SlackInteraction, SlackMention, SlackSessionStop } from "./webhook";
 import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
+import { slackChatAnswer, slackChatPrompt } from "./chat";
 import {
   addressesSomeoneElse,
   mentionsSlackBot,
@@ -255,7 +267,27 @@ type Notice = Place & {
   visible?: boolean;
   proposal?: { repositories: string[]; linearTeamIds: string[] };
 };
-type Payload = Reply | Notice | SlackTaskPost | SlackStatusPost;
+type Chat = Place & {
+  kind: "chat";
+  actor: SlackChannelActor;
+  rollout: number;
+  mentionTs: string;
+  question: string;
+  text: string;
+};
+type Payload = Reply | Notice | Chat | SlackTaskPost | SlackStatusPost;
+
+export type SlackChannelChatLane = {
+  reply(request: {
+    workspaceId: string;
+    actor: SlackChannelActor;
+    requestId: string;
+    prompt: string;
+    signal: AbortSignal;
+  }): Promise<{ status: string; text?: string }>;
+};
+
+export type SlackChannelChat = { channelChat?: boolean };
 
 const sourceId = (ref: SlackSourceRef) => `${ref.repository.toLowerCase()}@${ref.commit}`;
 
@@ -272,7 +304,6 @@ type Gate =
   | { kind: "guide"; setup: boolean }
   | { kind: "member"; userId: string; linkId: string };
 
-const channelKey = (workspaceId: string) => `slack.channel:${workspaceId}`;
 const memberKey = (teamId: string, slackUserId: string) => `slack.member:${teamId}:${slackUserId}`;
 const codePrefix = (workspaceId: string) => `slack.link:${workspaceId}:`;
 const unlinkedKey = (workspaceId: string, teamId: string, slackUserId: string) =>
@@ -597,12 +628,118 @@ function* recordEventSteps(q: Q, dedupeKey: string, payload: unknown, at: number
   return inserted;
 }
 
+function legacyCommand(text: string, bot: string): boolean {
+  const command = slackMessageText(text, { bot });
+  return (
+    STOP_ISSUE.test(command) ||
+    CANCEL.test(command) ||
+    FOLLOW_UPS.test(command) ||
+    UNLINK.test(command) ||
+    LINK_CODE.test(text) ||
+    slackSourceCommand(command) !== null ||
+    work.slackStartCommand(command) !== null
+  );
+}
+
+function* chatAllowedSteps(
+  q: Q,
+  home: string,
+  actor: SlackChannelActor,
+  place: Place,
+  ts: string,
+): Steps<boolean> {
+  const install = yield* installationSteps(q, home, actor.teamId);
+  const now = yield* slackChannelActorSteps(q, install, actor);
+  if (now?.policyRevision !== actor.policyRevision) return false;
+  return !(yield* slackChatStoppedSteps(q, place, ts));
+}
+
+async function chatRollout(home: string, chat: SlackChannelChat): Promise<number | null> {
+  if (!chat.channelChat) return null;
+  const gate = await readSlackAgentGate(home);
+  return gate.enabled ? gate.revision : null;
+}
+
+async function acceptSlackChat(
+  store: Db,
+  home: string,
+  mention: SlackMention,
+  rollout: number,
+  at: number,
+): Promise<boolean> {
+  const dedupeKey = `slack:${mention.teamId}:chat:${mention.channelId}:${mention.ts}`;
+  let queued = false;
+  const taken = await store.transaction(function* (q): Steps<boolean> {
+    queued = false;
+    const install = yield* installationSteps(q, home, mention.teamId);
+    if (!install || (mention.appId && install.appId && mention.appId !== install.appId))
+      return false;
+    const { workspaceId, generation } = install;
+    const { teamId, channelId, threadTs, slackUserId } = mention;
+    const place: Place = { workspaceId, teamId, channelId, threadTs, slackUserId, generation };
+    const actor = yield* slackChannelActorSteps(q, install, place);
+    const bot = install.botUserId;
+    if (!actor || legacyCommand(mention.text, bot) || (yield* work.filingStartedSteps(q, place)))
+      return false;
+    if (slackUserId === bot) return true;
+    const mentioned = mentionsSlackBot(mention.text, bot);
+    if (mention.mentioned !== false && !mentioned) return true;
+    if (!mentioned && !(yield* slackChatThreadAcceptedSteps(q, actor, threadTs))) return false;
+    if (!mentioned && addressesSomeoneElse(mention.text, bot)) return true;
+    const event = {
+      type: "SlackChannelChat",
+      workspaceId,
+      generation,
+      actor,
+      rollout,
+      mention,
+      bot,
+    };
+    if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return true;
+    if (STOP.test(slackMessageText(mention.text, { bot }))) {
+      yield* stopSlackChatSteps(q, place, mention.ts, at);
+      return true;
+    }
+    if (yield* slackChatStoppedSteps(q, place, mention.ts)) return true;
+    if (!(yield* takeSlackChatSlotSteps(q, actor, at))) return true;
+    if (mentioned) yield* acceptSlackChatThreadSteps(q, actor, threadTs, at);
+    const job = { queue: SLACK_THREAD_JOB, jobKey: dedupeKey, payload: { dedupeKey }, now: at };
+    queued = (yield* enqueueJobOnceSteps(q, job)).inserted;
+    return true;
+  });
+  if (queued) emitJobReady(store);
+  return taken;
+}
+
+async function stopSlackChat(
+  store: Db,
+  home: string,
+  input: { appId: string | null; place: Omit<Place, "workspaceId" | "generation"> },
+  ts: string,
+  at: number,
+): Promise<void> {
+  await store.transaction(function* (q) {
+    const install = yield* installationSteps(q, home, input.place.teamId);
+    if (!install || (input.appId && install.appId && input.appId !== install.appId)) return;
+    const { workspaceId, generation } = install;
+    const place: Place = { ...input.place, workspaceId, generation };
+    if (yield* slackChannelActorSteps(q, install, place))
+      yield* stopSlackChatSteps(q, place, ts, at);
+  });
+}
+
 export async function acceptSlackSessionStop(
   store: Db,
   home: string,
   stop: SlackSessionStop,
   at = Date.now(),
+  chat: SlackChannelChat = {},
 ): Promise<void> {
+  if ((await chatRollout(home, chat)) !== null) {
+    const { teamId, appId, channelId, threadTs, slackUserId } = stop;
+    const place = { teamId, channelId, threadTs, slackUserId };
+    await stopSlackChat(store, home, { appId, place }, stop.eventTs, at);
+  }
   await store.transaction(function* (q) {
     const install = yield* installationSteps(q, home, stop.teamId);
     if (!install || (stop.appId && install.appId && stop.appId !== install.appId)) return;
@@ -622,8 +759,13 @@ export async function acceptSlackInteraction(
   home: string,
   interaction: SlackInteraction,
   at = Date.now(),
+  chat: SlackChannelChat = {},
 ): Promise<void> {
   const { teamId, channelId, messageTs, actionId, value, slackUserId } = interaction;
+  if (actionId === SLACK_STOP_ACTION && (await chatRollout(home, chat)) !== null) {
+    const place = { teamId, channelId, threadTs: interaction.threadTs, slackUserId };
+    await stopSlackChat(store, home, { appId: interaction.appId, place }, interaction.actionTs, at);
+  }
   const decision = actionId === work.SLACK_FILE_ACTION || actionId === work.SLACK_DISCARD_ACTION;
   const queued = await store.transaction(function* (q): Steps<boolean> {
     const install = yield* installationSteps(q, home, teamId);
@@ -750,9 +892,12 @@ export async function acceptSlackMention(
   home: string,
   mention: SlackMention,
   at = Date.now(),
+  chat: SlackChannelChat = {},
 ): Promise<void> {
   if (mention.externallyShared) return;
   const { direct } = mention;
+  const rollout = direct ? null : await chatRollout(home, chat);
+  if (rollout !== null && (await acceptSlackChat(store, home, mention, rollout, at))) return;
   if (direct && linkCode(mention.text)) return acceptSlackDirect(store, home, mention, at);
   const agent = (await readSlackAgentGate(home)).enabled;
   const dedupeKey = direct
@@ -857,6 +1002,7 @@ export function createSlackThreads<Profile>(options: {
   answer?: QuestionAnswer;
   stop?: () => SlackTaskStop | null;
   tools?: SlackToolProvider[];
+  channelReplies?: () => SlackChannelChatLane | null;
 }) {
   const { store, home, env } = options;
   const sources = createSlackSource({ store, reader: options.source ?? null });
@@ -1089,6 +1235,17 @@ export function createSlackThreads<Profile>(options: {
       linkHash?: string;
       botUserId?: string;
     };
+    const chatEvent = JSON.parse(event.payload) as {
+      actor?: SlackChannelActor;
+      rollout?: number;
+      bot?: string;
+    };
+    if (chatEvent.actor && chatEvent.rollout !== undefined && chatEvent.bot)
+      return chat(
+        { actor: chatEvent.actor, rollout: chatEvent.rollout, mention, bot: chatEvent.bot },
+        dedupeKey!,
+        context,
+      );
     const mode: SlackMentionMode = botUserId ? { bot: botUserId } : null;
     const { teamId, channelId, threadTs, slackUserId } = mention;
     const place: Place = { workspaceId, teamId, channelId, threadTs, slackUserId, generation };
@@ -1148,6 +1305,69 @@ export function createSlackThreads<Profile>(options: {
     if (!last) throw new Error("The member's runner conversation lane is busy.");
     journal(`slack ${dedupeKey}: no answer (busy)`);
     await unanswered(place, asker, mention.ts, context);
+  }
+
+  async function chat(
+    input: { actor: SlackChannelActor; rollout: number; mention: SlackMention; bot: string },
+    dedupeKey: string,
+    context: Parameters<typeof handle>[1],
+  ): Promise<void> {
+    const { actor, rollout, mention, bot } = input;
+    const { workspaceId, teamId, channelId, slackUserId, generation } = actor;
+    const place: Place = { ...actor, threadTs: mention.threadTs };
+    const lane = options.channelReplies?.() ?? null;
+    if (!lane) {
+      journal(`slack ${dedupeKey}: no answer (channel chat is off)`);
+      return;
+    }
+    const allowed = () => store.run((q) => chatAllowedSteps(q, home, actor, place, mention.ts));
+    if (!(await slackAgentRevisionCurrent(home, rollout)) || !(await allowed())) return;
+    const call = await slackFor(workspaceId);
+    if (!(await slackHuman(call, place, context.signal))) return;
+    const audience = await slackChannelAudience(call, place, context.signal);
+    if (audience.kind !== "public" || audience.botMember !== true) return;
+    const replyKey = `slack:chat:${teamId}:${channelId}:${mention.ts}`;
+    const sent = await store.run(function* (q) {
+      if (yield* slackOutboxExistsSteps(q, replyKey)) return null;
+      return yield* slackThreadContextSteps(q, { ...place, generation });
+    });
+    const question = slackMessageText(mention.text, { bot });
+    if (!sent || !question) return;
+    const prompt = slackChatPrompt(sent, slackUserId, mention.ts, question);
+    const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
+    const requestId = `slack-chat-${teamId}-${channelId}-${mention.ts.replace(".", "-")}`;
+    const signal = context.signal;
+    const outcome = await lane
+      .reply({ workspaceId, actor, requestId, prompt, signal })
+      .finally(() => clearInterval(heartbeat));
+    const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
+    if (!answer) {
+      journal(`slack ${dedupeKey}: no answer (${outcome.status})`);
+      return;
+    }
+    if (!(await slackAgentRevisionCurrent(home, rollout))) return;
+    await store.transaction(function* (q) {
+      if (!(yield* context.isCurrentSteps(q))) return;
+      if (!(yield* chatAllowedSteps(q, home, actor, place, mention.ts))) return;
+      if (yield* slackOutboxExistsSteps(q, replyKey)) return;
+      const text = `<@${slackUserId}> ${answer}`;
+      const payload: Payload = {
+        ...place,
+        kind: "chat",
+        actor,
+        rollout,
+        mentionTs: mention.ts,
+        question,
+        text,
+      };
+      const row = {
+        target: "slack" as const,
+        op: "chat.postMessage",
+        idempotencyKey: replyKey,
+        payload,
+      };
+      yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
+    });
   }
 
   function* workStateSteps(q: Q, place: Place, userId: string): Steps<string> {
@@ -2152,7 +2372,7 @@ export function createSlackThreads<Profile>(options: {
       return store.run((q) => settleSlackOutboxSteps(q, row, outcome, now()));
     };
     const resume =
-      payload.kind === "reply"
+      payload.kind === "reply" || payload.kind === "chat"
         ? slackStreamState(await store.run((q) => slackOutboxExternalIdSteps(q, row.id)))
         : null;
     const withhold = async (note: string) => {
@@ -2224,6 +2444,8 @@ export function createSlackThreads<Profile>(options: {
       return settle({ kind: "sent", ts: typeof ts === "string" && ts ? ts : "ok" });
     }
     function* allowedSteps(q: Q): Steps<boolean> {
+      if (payload.kind === "chat")
+        return yield* chatAllowedSteps(q, home, payload.actor, payload, payload.mentionTs);
       if (payload.kind === "task" && !(yield* taskAllowedSteps(q, payload, row.id))) return false;
       if (payload.kind === "status" && !(yield* statusAllowedSteps(q, payload))) return false;
       if (payload.kind === "reply" && payload.followUp && now() > payload.followUp.expiresAt)
@@ -2322,9 +2544,11 @@ export function createSlackThreads<Profile>(options: {
       }
       return true;
     }
-    const sourceCurrent = () =>
-      payload.kind !== "reply" ||
-      currentSources(payload, payload.userId, payload.sources ?? [], context.signal);
+    const sourceCurrent = async () =>
+      payload.kind === "chat"
+        ? slackAgentRevisionCurrent(home, payload.rollout)
+        : payload.kind !== "reply" ||
+          currentSources(payload, payload.userId, payload.sources ?? [], context.signal);
     const allowed = (await store.run(allowedSteps)) && (await sourceCurrent());
     const call = allowed ? await slackFor(payload.workspaceId) : null;
     const audience = call
@@ -2335,7 +2559,9 @@ export function createSlackThreads<Profile>(options: {
     const reachable =
       payload.kind === "notice" && payload.safe
         ? audience?.kind !== "unavailable"
-        : answers(audience);
+        : payload.kind === "chat"
+          ? audience?.kind === "public" && audience.botMember === true
+          : answers(audience);
     if (!call || !audience || !reachable) {
       if (repositories.length && audience && audience.kind !== "unavailable")
         await store.transaction(withholdSourceSteps);
@@ -2368,7 +2594,7 @@ export function createSlackThreads<Profile>(options: {
       return withhold("access changed or the thread stopped before delivery");
     if (sending === "taken")
       return settle({ kind: "unknown", note: "an earlier attempt may have posted it; not resent" });
-    if (payload.kind === "reply") {
+    if (payload.kind === "reply" || payload.kind === "chat") {
       let state = resume;
       const save = (next: SlackStream) =>
         store.run((q) => slackStreamingSteps(q, row, slackStreamId(next)));
@@ -2426,7 +2652,7 @@ export function createSlackThreads<Profile>(options: {
               kind: "unknown",
               note: "Slack closed the stream at ten minutes, unfinished",
             });
-          await store.transaction((q) => proposalsSteps(q, payload));
+          if (payload.kind === "reply") await store.transaction((q) => proposalsSteps(q, payload));
           return settle({ kind: "sent", ts: state.ts });
         }
         while (state.sent < chunks.length - 1 && now() - state.startedAt < SLACK_STREAM_CLOSE_MS) {
@@ -2440,7 +2666,7 @@ export function createSlackThreads<Profile>(options: {
         const session_status = await store.run((q) => slackThreadStatusSteps(q, payload));
         const close = { blocks: [stopActions()], session_status };
         await write("chat.stopStream", { ...close, ...(rest ? { markdown_text: rest } : {}) });
-        await store.transaction((q) => proposalsSteps(q, payload));
+        if (payload.kind === "reply") await store.transaction((q) => proposalsSteps(q, payload));
         return settle({ kind: "sent", ts: state.ts });
       } catch (caught) {
         if (caught instanceof SlackNotSentError) {
