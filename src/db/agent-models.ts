@@ -1,4 +1,18 @@
-import { and, desc, eq, gte, inArray, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  max,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -204,6 +218,24 @@ type NewAgentModelProbe = ProbeOwner & { commandId: string; model: string; reque
 
 export function* insertAgentModelProbeSteps(q: Q, probe: NewAgentModelProbe) {
   yield* q.exec(q.orm.insert(q.t.agentModelProbe).values({ ...probe, finishedAt: null }));
+}
+
+export function* recentFinishedAgentModelProbesSteps(
+  q: Q,
+  runnerId: string,
+  agent: string,
+  limit: number,
+) {
+  const { agentModelProbe: p, runnerHealthResult: h } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ model: p.model, resultJson: h.resultJson })
+      .from(p)
+      .leftJoin(h, eq(h.commandId, p.commandId))
+      .where(and(eq(p.runnerId, runnerId), eq(p.agent, agent), isNotNull(p.finishedAt)))
+      .orderBy(desc(p.finishedAt), desc(p.requestedAt), desc(p.commandId))
+      .limit(limit),
+  );
 }
 
 export function* lastAgentModelProbeAtSteps(q: Q, owner: ProbeOwner, model?: string) {

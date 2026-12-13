@@ -172,6 +172,47 @@ test("a runner behind the offered Claude version is refused only while its updat
   expect(journal).toEqual(["agent update stalled runner=jose agent=claude version=0.115.1"]);
 });
 
+test("a catalog probed under an older version is not probed, not updating, without a pending update", async () => {
+  const { db, pair, queue } = await fixture();
+  const runnerId = await pair("jose", 2, null);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.agentVersion).values({
+      agent: "claude",
+      version: "0.117.0",
+      status: "eligible",
+      integrity: "fixture",
+      firstSeenAt: NOW,
+      checkedAt: NOW,
+    }),
+  );
+  const report = (version: string) =>
+    db.run((q) =>
+      recordRunnerAgentsSteps(q, runnerId, [{ agent: "claude", status: "current", version }], NOW),
+    );
+  await report("0.115.0");
+  await offer(db, runnerId, [MODEL]);
+  await report("0.116.0");
+  await queue("item");
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const rejected: { code: string; detail: string }[] = [];
+  const candidates = () =>
+    placement.candidates({ ...request, onRejected: (refusal) => void rejected.push(refusal) });
+  expect(await candidates()).toEqual([]);
+  expect(rejected).toEqual([
+    expect.objectContaining({
+      code: "model_not_offered",
+      detail: "claude models are not probed yet on this runner",
+    }),
+  ]);
+
+  rejected.length = 0;
+  await requestTarget(db, runnerId, "claude", "0.117.0");
+  expect(await candidates()).toEqual([]);
+  expect(rejected).toEqual([
+    expect.objectContaining({ code: "upgrading", detail: "claude is updating on this runner" }),
+  ]);
+});
+
 test("a turn goes only to the runner whose catalog lists the selected model", async () => {
   const { db, pair, queue } = await fixture();
   const lagging = await pair("lagging", 2, null);

@@ -186,6 +186,9 @@ export { createRunnerPlacementBrowser } from "./browser";
 export {
   itemRunnerAccountSteps,
   itemRunnerVerdictsSteps,
+  MODEL_PROBE_FAILURE_STREAK,
+  modelProbeFailuresSteps,
+  modelProbeSaves,
   openRouterModel,
   ownRunnerFreeSteps,
   RETRO_ACCOUNT_CHECKS,

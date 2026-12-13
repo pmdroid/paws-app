@@ -8,7 +8,9 @@ import {
   recordRunnerAgentsSteps,
   syncWorkspaceMember,
 } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import { createRunnerModels } from "../src/runner-models";
+import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
 import { sqlRows, tempStore } from "./pglite";
@@ -91,6 +93,12 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
       reviewer: { agent: "claude", model: null },
     }),
   });
+  const later = (ms: number) => {
+    now += ms;
+    return seed(db, (q) =>
+      q.orm.update(q.t.runner).set({ lastSeenAt: now }).where(eq(q.t.runner.id, runnerId)),
+    );
+  };
   const probes = async () =>
     (await sqlRows<{ model: string }>(db, "SELECT model FROM agent_model_probe")).length;
   return {
@@ -123,19 +131,19 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
       db.run((q) =>
         recordRunnerAgentsSteps(q, runnerId, [{ agent, version, status: "current" }], now),
       ),
-    later: (ms: number) => {
-      now += ms;
-      return seed(db, (q) =>
-        q.orm.update(q.t.runner).set({ lastSeenAt: now }).where(eq(q.t.runner.id, runnerId)),
-      );
-    },
-    async probeAnswered(model = "") {
+    later,
+    async probeAnswered(model = "", failure?: string | null) {
       await models.refresh();
       const [probe] = await sqlRows<{ command_id: string; model: string }>(
         db,
         "SELECT command_id, model FROM agent_model_probe WHERE finished_at IS NULL",
       );
       expect(probe?.model).toBe(model);
+      if (failure === null) {
+        await later(121_000);
+        await models.refresh();
+        return;
+      }
       await seed(db, (q) =>
         q.orm.insert(q.t.runnerHealthResult).values({
           commandId: probe!.command_id,
@@ -152,6 +160,7 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
             identity: { session: "s", model: model || ids[0]!, provider: "openai" },
             models: ids.map((id) => ({ id, name: id })),
             efforts: [{ id: "high", name: "High" }],
+            ...(failure ? { errorMessage: failure } : {}),
           }),
           receivedAt: now,
         }),
@@ -159,6 +168,15 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
       await models.refresh();
     },
     refresh: () => models.refresh(),
+    refusal: () =>
+      db.run((q) =>
+        resolveRunnerAccountSteps(q, { id: runnerId }, workspace, {
+          agent,
+          model: null,
+          purpose: "work",
+          at: now,
+        }),
+      ),
   };
 }
 
@@ -229,4 +247,42 @@ test("OpenCode probes configured and recent models daily and refreshes the heade
   await runner.probeAnswered(selected);
   await runner.refresh();
   expect(await runner.probes()).toBe(8);
+});
+
+test("three failed probes in a row journal once and name the last error until a catalog saves", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  const runner = await modelRunner();
+  await runner.reports("2.1.1");
+  const failing = () => lines.filter((line) => line.startsWith("model_probe_failing"));
+  const refusal = async () => JSON.stringify(await runner.refusal());
+  const notProbed = "codex models are not probed yet on this runner";
+
+  await runner.probeAnswered("", null);
+  await runner.later(minutes);
+  await runner.probeAnswered("", "No space left on device");
+  await runner.later(minutes);
+  expect(failing()).toEqual([]);
+  expect(await refusal()).toContain(notProbed);
+  expect(await refusal()).not.toContain("probes failed");
+
+  await runner.probeAnswered("", "No space left on device");
+  expect(failing()).toEqual(["model_probe_failing runner=pascal-paws agent=codex"]);
+  expect(await refusal()).toContain(
+    `${notProbed}; the last 3 probes failed: No space left on device`,
+  );
+
+  await runner.later(minutes);
+  await runner.probeAnswered("", null);
+  expect(failing()).toHaveLength(1);
+  expect(await refusal()).toContain(
+    `${notProbed}; the last 3 probes failed: no result before the probe expired`,
+  );
+
+  await runner.later(minutes);
+  await runner.probeAnswered();
+  expect(await runner.stored()).toEqual([{ model: "", agent_version: "2.1.1" }]);
+  expect(await refusal()).not.toContain("probes failed");
+  expect(failing()).toHaveLength(1);
 });
