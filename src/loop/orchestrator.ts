@@ -131,6 +131,19 @@ import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
+import {
+  PLAN_HELD_KINDS,
+  PLAN_QUIET_JOB,
+  armPlanQuiet,
+  closeActiveRunSteps,
+  holdPlanReply,
+  isProjectPlan,
+  planHook,
+  planningSessions,
+  proposePlan,
+  requestTaskClarification,
+  type PlanStepState,
+} from "./plan-steps";
 import { takeLinkedPull } from "./linked-pull";
 import {
   RUNNER_REPOSITORY_REASON,
@@ -215,7 +228,6 @@ import type {
   PostUpdateHook,
   PullRequestHook,
   ReplyHook,
-  UpdatePlanHook,
 } from "../acp";
 import {
   executeItem,
@@ -253,7 +265,6 @@ import {
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
-  planningSettings,
   storedExperimental,
   mergeLaneKey,
   readMergeSettings,
@@ -484,11 +495,9 @@ import {
   replaceLeasedJobPayloadSteps,
   resolveTaskClassificationSteps,
   restartHoldSteps,
-  savePlanProposalSteps,
   saveRunResultSteps,
   saveTaskModeSteps,
   getTaskSteps,
-  getPlanProposalSteps,
   type PlanScope,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
@@ -972,12 +981,7 @@ import {
   PLAN_PROMPT,
   PLAN_QUIET_MS,
   PROJECT_PLAN_PROMPT,
-  parsePlanResult,
-  planDecision,
   projectPlanChoice,
-  parseProjectPlanResult,
-  planOptions,
-  planProposalBody,
 } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
@@ -1438,7 +1442,7 @@ export class Orchestrator {
         ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
-      planning: () => this.planningSessions(),
+      planning: () => planningSessions(this.planStepState()),
     });
     this.catchUpFn = options.catchUp ?? (() => Promise.resolve());
     this.bus.subscribe((command) => {
@@ -1902,7 +1906,12 @@ export class Orchestrator {
           await this.flush();
           return;
         }
-        if (question && questionItem && (await this.holdPlanReply(question, event))) return;
+        if (
+          question &&
+          questionItem &&
+          (await holdPlanReply(this.planStepState(), question, event))
+        )
+          return;
       }
       if (!question && event.sessionId) {
         await this.resumeLinearSession(event.sessionId);
@@ -1980,11 +1989,6 @@ export class Orchestrator {
     await this.flush();
   }
 
-  private async isProjectPlan(itemId: string): Promise<boolean> {
-    const task = await this.store.run((q) => getTaskSteps(q, itemId));
-    return task?.mode === "plan" && task.planScope === "project";
-  }
-
   private async projectPlanPrompt(
     event: AcceptedLinearEvent,
     sessionId: string,
@@ -1992,7 +1996,8 @@ export class Orchestrator {
   ): Promise<boolean> {
     const routed = await this.store.run((q) => workItemForSessionSteps(q, sessionId));
     const item = routed ? await this.store.run((q) => getWorkItemSteps(q, routed.id)) : null;
-    if (!item || item.state !== "running" || !(await this.isProjectPlan(item.id))) return false;
+    if (!item || item.state !== "running" || !(await isProjectPlan(this.planStepState(), item.id)))
+      return false;
     const choice = projectPlanChoice(body);
     const now = this.now();
     if (choice === "discard") {
@@ -2029,46 +2034,17 @@ export class Orchestrator {
     return true;
   }
 
-  private async holdPlanReply(question: StoredQuestion, event: AcceptedLinearEvent) {
-    if (!PLAN_HELD_KINDS.includes(question.kind)) return false;
-    if (!(await this.isProjectPlan(question.itemId))) return false;
-    if (question.kind === "plan-approval") {
-      const proposal = await this.store.run((q) => getPlanProposalSteps(q, question.id));
-      const decision = proposal && planDecision(event.body ?? "", proposal.drafts.length, true);
-      const held = (
-        await this.store.run((q) => listPendingLinearTurnsSteps(q, question.sessionId))
-      ).filter((turn) => turn.eventKey !== event.dedupeKey);
-      if (decision === "discard") {
-        const keys = held.map((turn) => turn.eventKey);
-        await this.store.transaction((q) => discardLinearTurnsSteps(q, question.sessionId, keys));
-        return false;
-      }
-      if ((decision === "create" || decision === "create-delegate") && !held.length) return false;
-    }
-    await this.armPlanQuiet(question.sessionId, event.dedupeKey);
-    return true;
-  }
-
-  private async armPlanQuiet(sessionId: string, key: string, from = this.now()): Promise<void> {
-    const now = this.now();
-    await this.store.transaction((q) =>
-      enqueueJobOnceSteps(q, {
-        queue: PLAN_QUIET_JOB,
-        jobKey: `${PLAN_QUIET_JOB}:${sessionId}:${key}`,
-        payload: { sessionId },
-        runAt: from + PLAN_QUIET_MS,
-        now,
-      }),
-    );
-    emitJobReady(this.store);
-  }
-
   private async answerHeldPlanReplies(sessionId: string): Promise<void> {
     const turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
     if (!turns.length) return;
     const latest = turns.reduce((max, turn) => Math.max(max, turn.createdAtMs), 0);
     if (latest + PLAN_QUIET_MS > this.now()) {
-      await this.armPlanQuiet(sessionId, `${turns.at(-1)!.eventKey}:${latest}`, latest);
+      await armPlanQuiet(
+        this.planStepState(),
+        sessionId,
+        `${turns.at(-1)!.eventKey}:${latest}`,
+        latest,
+      );
       return;
     }
     const question = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
@@ -5073,7 +5049,7 @@ export class Orchestrator {
     if (!(await this.checkProfileLabels(item, run.id))) return false;
     if (!handoff) {
       if (classification?.mode !== "clarify") throw new Error("Task clarification is missing");
-      return this.requestTaskClarification(item, run.id, classification.question);
+      return requestTaskClarification(this.planStepState(), item, run.id, classification.question);
     }
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
@@ -5095,7 +5071,7 @@ export class Orchestrator {
         launch: (input) => this.launchAgent(input),
         agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         onCleanupFailure: () => this.blockConversation(item.id),
-        planning: await this.planningSessions(),
+        planning: await planningSessions(this.planStepState()),
       });
       controller.signal.throwIfAborted();
       if (
@@ -5104,7 +5080,7 @@ export class Orchestrator {
       )
         return false;
       if (resolved.mode === "clarify")
-        return this.requestTaskClarification(item, run.id, resolved.question);
+        return requestTaskClarification(this.planStepState(), item, run.id, resolved.question);
       if (
         resolved.mode === "code" &&
         (classification?.mode === "clarify" || saved === "answer" || saved === "artifact") &&
@@ -5178,51 +5154,6 @@ export class Orchestrator {
       post: (body) => this.post(item, "thought", body, `${item.id}:linked-pull`),
       now: this.now(),
     });
-  }
-
-  private async planningSessions(): Promise<boolean> {
-    const sections = await this.store.run((q) => readSettingSectionsSteps(q, ["planning"]));
-    return planningSettings(sections["planning"]).enabled;
-  }
-
-  private async requestTaskClarification(
-    item: WorkItemRecord,
-    runId: string,
-    body: string,
-  ): Promise<false> {
-    const sessionId = this.activitySession(item);
-    if (!sessionId) throw new Error("Task clarification requires a Linear session");
-    await this.store.transaction((q) =>
-      this.requestTaskClarificationSteps(q, item, runId, sessionId, body),
-    );
-    await this.flush();
-    return false;
-  }
-
-  private *requestTaskClarificationSteps(
-    q: Q,
-    item: WorkItemRecord,
-    runId: string,
-    sessionId: string,
-    body: string,
-  ): Steps<void> {
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (
-      !current ||
-      (current.state !== "running" && current.state !== "queued") ||
-      current.cancelRequested
-    )
-      throw new Error("The task changed before clarification");
-    yield* askSteps(
-      q,
-      { itemId: item.id, runId, sessionId, version: item.version },
-      "clarification",
-      body,
-      {
-        now: this.now(),
-      },
-    );
-    yield* closeActiveRunSteps(q, runId, this.now());
   }
 
   private async runResponse(
@@ -5350,7 +5281,7 @@ export class Orchestrator {
           checkpoint: false,
           signal: controller.signal,
           askTeam: this.askHook(item, run.id),
-          updatePlan: this.planHook(item, sessionProgress),
+          updatePlan: planHook(this.planStepState(), item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
           ...(hostTools ? { hostTools } : {}),
@@ -5409,7 +5340,14 @@ export class Orchestrator {
       }
       activity.flush();
       if (mode === "plan") {
-        await this.proposePlan(item, run.id, activity.resultBody(), handoff, projectPlan);
+        await proposePlan(
+          this.planStepState(),
+          item,
+          run.id,
+          activity.resultBody(),
+          handoff,
+          projectPlan,
+        );
         return;
       }
       const finish = {
@@ -5472,88 +5410,9 @@ export class Orchestrator {
       this.endLive(run.id, live);
       const held = projectPlan && item.sessionKey;
       const pending = held ? await this.store.run((q) => listPendingLinearTurnsSteps(q, held)) : [];
-      if (held && pending.length) await this.armPlanQuiet(held, run.id);
+      if (held && pending.length) await armPlanQuiet(this.planStepState(), held, run.id);
       await this.flush();
     }
-  }
-
-  /**
-   * Ask to file the drafts a plan turn proposed. The elicitation carries the
-   * proposal and its Create, Edit and Discard options; the drafts are stored
-   * under the question id, which keys the filing.
-   */
-  private async proposePlan(
-    item: WorkItemRecord,
-    runId: string,
-    body: string,
-    handoff?: string,
-    project = false,
-  ): Promise<void> {
-    let plan: ReturnType<typeof parsePlanResult>;
-    try {
-      plan = project ? parseProjectPlanResult(body) : parsePlanResult(body);
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      await this.assertJobCurrent(item.id);
-      const prefix = `plan-format:${item.id}:`;
-      const retries = await this.store.run((q) => restartsSinceHumanTurnSteps(q, item.id, prefix));
-      if (retries === 0) {
-        await restart(this.store, item, {
-          reason: "follow_up",
-          body: [handoff, "Return the complete plan with these problems fixed:", error.message]
-            .filter(Boolean)
-            .join("\n\n"),
-          jobKey: `${prefix}${runId}`,
-          now: this.now(),
-        });
-      } else {
-        await this.requestTaskClarification(
-          item,
-          runId,
-          `The plan still has problems after one retry:\n\n${error.message}\n\nWhat should change in the plan?`,
-        );
-      }
-      return;
-    }
-    const sessionId = this.activitySession(item);
-    if (!sessionId) throw new Error("A plan proposal requires a Linear session");
-    const parentIssueId = (await this.delegationIssueId(item)) ?? item.linearIssueId;
-    const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-    await this.store.transaction((q) =>
-      this.proposePlanSteps(q, item, runId, sessionId, parentIssueId, repository, plan),
-    );
-    await this.flush();
-  }
-
-  private *proposePlanSteps(
-    q: Q,
-    item: WorkItemRecord,
-    runId: string,
-    sessionId: string,
-    parentIssueId: string,
-    repository: RepositoryBinding | null,
-    plan: ReturnType<typeof parsePlanResult>,
-  ): Steps<void> {
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (current?.state !== "running" || current.cancelRequested || current.currentRunId !== runId)
-      throw new Error("The task changed before its plan could be proposed");
-    const asked = yield* askSteps(
-      q,
-      { itemId: item.id, runId, sessionId, version: current.version },
-      "plan-approval",
-      planProposalBody(item.linearIdentifier, plan),
-      { options: planOptions(plan.drafts.length, plan.project !== undefined), now: this.now() },
-    );
-    yield* savePlanProposalSteps(q, {
-      questionId: asked.question.id,
-      itemId: item.id,
-      parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
-      repository: repository ? `${repository.owner}/${repository.repo}` : null,
-      drafts: plan.drafts,
-      project: plan.project ?? null,
-      now: this.now(),
-    });
-    yield* closeActiveRunSteps(q, runId, this.now());
   }
 
   private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
@@ -5781,7 +5640,7 @@ export class Orchestrator {
         signal: controller.signal,
         promptRunner,
         askTeam,
-        updatePlan: this.planHook(item, sessionProgress),
+        updatePlan: planHook(this.planStepState(), item, sessionProgress),
         pullRequest: this.pullRequestHook(item),
         postUpdate: this.updateHook(item),
         reply: this.replyHook(item),
@@ -12809,17 +12668,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!(yield* this.stoppedSteps(q, item.id))) yield* progress.steps.plan(q, steps);
   }
 
-  private planHook(
-    item: WorkItemRecord,
-    progress: LinearSessionProgress | null,
-  ): UpdatePlanHook | undefined {
-    if (!progress) return undefined;
+  private planStepState(): PlanStepState {
     return {
-      update: async (steps) => {
-        if (await this.stopped(item.id)) throw new Error("Plan updates are closed for this run");
-        await progress.plan(steps);
-        await this.flush();
-      },
+      store: this.store,
+      now: () => this.now(),
+      flush: () => this.flush(),
+      stopped: (itemId) => this.stopped(itemId),
+      assertJobCurrent: (itemId) => this.assertJobCurrent(itemId),
+      delegationIssueId: (item) => this.delegationIssueId(item),
     };
   }
 
@@ -17067,8 +16923,6 @@ const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
 const PLAN_REPLY_TURNS = 20;
-const PLAN_QUIET_JOB = "linear.plan_quiet";
-const PLAN_HELD_KINDS: readonly string[] = ["plan-approval", "agent", "clarification"];
 
 const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
   answer:
@@ -17080,16 +16934,6 @@ const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
 
 export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
   return new Orchestrator(options);
-}
-
-function* closeActiveRunSteps(
-  q: Q,
-  runId: string,
-  now: number,
-  status: "ended" | "lost" = "ended",
-): Steps<void> {
-  const run = yield* getRunSteps(q, runId);
-  if (run && run.status === "active") yield* markRunSteps(q, runId, status, now);
 }
 
 type LiveOperation = {
