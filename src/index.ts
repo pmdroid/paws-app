@@ -27,9 +27,11 @@ import { createOnboardingReadiness } from "./onboarding-readiness";
 import {
   createMemberVmHttp,
   createMemberVmProvisioning,
+  chooseVmProvider,
   usableVmProvider,
   registerMemberVmDeleteJob,
   registerMemberVmJob,
+  type VmProviderUsabilitySource,
 } from "./member-vm";
 import {
   boatKeyCheck,
@@ -116,7 +118,6 @@ import {
   ignoredAgentDefaults,
   MEMBER_VM_PROVIDERS,
   memberVmKeyReadable,
-  memberVmProvider,
   readMemberVmSizes,
   readVmProviderToken,
   experimentalSettings,
@@ -1257,9 +1258,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const exeDevToken = exeDevTokenReader(paths.home);
   const memberVmSettings = () => loadSettings(paths.home).vmSizes;
-  const memberVmProviderSetting = () => memberVmProvider(memberVmSettings());
   const createVmAvailable = async () =>
-    options?.memberVm !== undefined || memberVmKeyReadable(paths.home, memberVmSettings());
+    options?.memberVm !== undefined || memberVmKeyReadable(paths.home);
   const vmProviderKeys = () =>
     MEMBER_VM_PROVIDERS.map((provider) =>
       Promise.resolve()
@@ -1647,17 +1647,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checkApiKey: (agent, key) => checkApiKey(agent, key),
   });
   const sessionMovesStop = new AbortController();
+  const memberVmUsability: VmProviderUsabilitySource = {
+    store,
+    keySaved: (id) =>
+      options?.memberVm !== undefined || readVmProviderToken(paths.home, id) !== null,
+    offProviders: () => memberVmSettings()?.offProviders,
+  };
   const memberVmHttp = createMemberVmHttp({
     store,
     available: createVmAvailable,
-    provider: memberVmProviderSetting,
-    usable: (provider) =>
-      usableVmProvider(provider, {
-        store,
-        keySaved: (id) =>
-          options?.memberVm !== undefined || readVmProviderToken(paths.home, id) !== null,
-        offProviders: () => memberVmSettings()?.offProviders,
-      }),
+    provider: async () =>
+      (await chooseVmProvider(memberVmSettings()?.provider, memberVmUsability)).provider,
+    usable: (provider) => usableVmProvider(provider, memberVmUsability),
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
   });
   const githubRead = (repository: { owner: string; repo: string }) => () => {

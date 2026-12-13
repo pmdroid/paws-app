@@ -72,19 +72,18 @@ describe("[vm_sizes]", () => {
     expect(() => parseConfigToml("[vm_sizes.aws]\ncpu = 2\n")).toThrow("unknown section");
   });
 
-  test("Create VM is offered only once the configured provider's key is saved", async () => {
+  test("Create VM is offered once any provider's key is saved", async () => {
     const home = mkdtempSync(join(tmpdir(), "paws-vm-keys-"));
     try {
       ensureLayout(pawsPaths(home));
-      writeSecretFile(join(pawsPaths(home).secretsDir, "exe-dev-token"), "exe1.token");
-      expect(memberVmKeyReadable(home, undefined)).toBe(true);
-      expect(memberVmKeyReadable(home, { provider: "boat" })).toBe(false);
+      expect(memberVmKeyReadable(home)).toBe(false);
       expect(vmProviderTokenStatus(home, "boat")).toBe("absent");
       writeSecretFile(boatTokenPath(home), "boat-key\n");
-      expect(memberVmKeyReadable(home, { provider: "boat" })).toBe(true);
-      expect(memberVmKeyReadable(home, { provider: "instabox" })).toBe(false);
+      expect(memberVmKeyReadable(home)).toBe(true);
       await removeSecret(boatTokenPath(home));
-      expect(memberVmKeyReadable(home, { provider: "boat" })).toBe(false);
+      expect(memberVmKeyReadable(home)).toBe(false);
+      writeSecretFile(join(pawsPaths(home).secretsDir, "exe-dev-token"), "exe1.token");
+      expect(memberVmKeyReadable(home)).toBe(true);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

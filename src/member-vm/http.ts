@@ -219,7 +219,7 @@ export function createMemberVmHttp(options: {
   available: () => boolean | Promise<boolean>;
   /** The VM size from Settings. */
   size?: () => ExeDevVmSize;
-  provider?: () => VmProviderId;
+  provider?: () => VmProviderId | Promise<VmProviderId>;
   usable?: (provider: VmProviderId) => Promise<VmProviderUsability>;
   /** For `pool list` and `pool adopt`. Without it the pool routes answer 404. */
   exeDev?: Pick<ExeDev, "listPools" | "adoptVm">;
@@ -280,6 +280,8 @@ export function createMemberVmHttp(options: {
     const member = { workspaceId: principal.workspaceId, userId: principal.userId };
     const at = now();
     if (pools !== undefined && path === "/api/runners/vm/pools") {
+      if (((await options.provider?.()) ?? "exe-dev") !== "exe-dev")
+        return json({ available: false } satisfies MemberVmPoolsResponse);
       try {
         return json({
           available: true,
@@ -303,7 +305,7 @@ export function createMemberVmHttp(options: {
         );
         if (!workspaceMemberUsable(owner))
           return json({ error: "memberUserId must name an active workspace member." }, 400);
-        const provider = options.provider?.() ?? "exe-dev";
+        const provider = (await options.provider?.()) ?? "exe-dev";
         const usable = (await options.usable?.(provider)) ?? { usable: true };
         if (!usable.usable) return json({ error: usable.reason }, 409);
         await startMemberVm(store, {
