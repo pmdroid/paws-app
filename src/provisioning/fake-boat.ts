@@ -23,6 +23,7 @@ export type FakeBoatOptions = {
   retryAfterSeconds?: number;
   zeroDataRetention?: boolean;
   lookup?: (name: string) => string | null;
+  closeInbound?: (name: string) => void | Promise<void>;
 };
 
 export type FakeBoat = BoatProvider & {
@@ -158,6 +159,13 @@ export function createFakeBoat(options: FakeBoatOptions = {}): FakeBoat {
       if (sandbox.state !== "archived") return;
       start("resumeVm", vm);
       sandbox.state = "provisioning";
+    },
+
+    async closeInbound(name) {
+      calls.push({ operation: "closeInbound", vm: name });
+      const vm = assertVmName("closeInbound", name);
+      existing("closeInbound", vm);
+      await options.closeInbound?.(vm);
     },
 
     async deleteVm(name) {

@@ -375,6 +375,50 @@ describe("member VM", () => {
     expect(ready.failure).toBeNull();
   });
 
+  test.each([
+    ["boat", null],
+    ["boat", "boat refused to close inbound access for x: the plan has no network controls."],
+    ["exe-dev", null],
+  ] as const)(
+    "a %s runner VM closes inbound access only on boat, after the first heartbeat (%s)",
+    async (provider, refusal) => {
+      const f = await fixture();
+      await startMemberVm(f.db, { ...f.member, provider, now: f.clock.now() });
+      const boat = createFakeBoat({
+        closeInbound: () => {
+          if (refusal !== null)
+            throw new ProvisioningError("closeInbound", "unauthorized", refusal, 403);
+        },
+      });
+      const loop = new JobLoop(f.db, f.clock, { leaseMs: LEASE_MS });
+      registerMemberVmJob(loop, {
+        provision: (id) => ({
+          provider: id === "boat" ? boat : f.exeDev,
+          bootstrap: f.bootstrap,
+          mintEnrollment: (ref, request) =>
+            f.control.createEnrollment({ ...f.member, userId: ref.userId }, request),
+        }),
+        now: () => f.clock.now(),
+      });
+      const closes = () => boat.calls.filter((call) => call.operation === "closeInbound");
+      const health = await drive(f, loop, (row) => row.step === "health" || row.failure !== null);
+      expect(health.failure).toBeNull();
+      f.clock.advance(MEMBER_VM_POLL_MS);
+      await loop.tick();
+      expect(closes()).toHaveLength(0);
+      await heartbeat(f.db, health.runnerId!, f.clock.now());
+      const row = await drive(f, loop, settled);
+      if (provider === "exe-dev") {
+        expect(row.step).toBe("ready");
+        expect(boat.calls).toHaveLength(0);
+        return;
+      }
+      expect(closes()).toEqual([{ operation: "closeInbound", vm: health.vmName }]);
+      expect(row.step).toBe(refusal === null ? "ready" : "health");
+      expect(row.failure).toBe(refusal);
+    },
+  );
+
   test("the create step refuses a size the row's provider can't give, before calling it", async () => {
     const f = await fixture();
     await startMemberVm(f.db, { ...f.member, provider: "boat", now: f.clock.now() });

@@ -75,6 +75,28 @@ describe("boat issue VMs", () => {
     ]);
   });
 
+  test.each([
+    null,
+    "boat refused to close inbound access for pas-1-vm: the plan has no network controls.",
+  ])("create closes inbound access after starting the runner (refusal: %s)", async (refusal) => {
+    const seen: string[][] = [];
+    const { boat, bootstrap, create } = setup({
+      closeInbound: () => {
+        seen.push(bootstrap.calls.map((call) => call.step));
+        if (refusal !== null)
+          throw new ProvisioningError("closeInbound", "unauthorized", refusal, 403);
+      },
+    });
+    const created = await rejection(create("pas-1-vm"));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.at(-1)).toBe("startRunner");
+    expect(boat.calls.filter((call) => call.operation === "closeInbound")).toEqual([
+      { operation: "closeInbound", vm: "pas-1-vm" },
+    ]);
+    if (refusal === null) expect(created).toBeNull();
+    else expect((created as Error).message).toBe(refusal);
+  });
+
   test("an issue gets a VM from the snapshot, sleeps, wakes and is deleted", async () => {
     const { boat, bootstrap, vms, create } = setup();
     const vm = await create("pas-1-vm");

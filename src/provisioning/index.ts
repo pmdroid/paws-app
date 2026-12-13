@@ -66,7 +66,7 @@ export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
 export type { FakeExecScript, FakeExeDev, FakeExeDevCall, FakeFailure } from "./fake";
 export { isExeDevPoolName, isExeDevVmName, MAX_EXEC_COMMAND_BYTES } from "./names";
-export { exeDevVmState, isProvisioningError, ProvisioningError } from "./types";
+export { exeDevVmState, isBoatProvider, isProvisioningError, ProvisioningError } from "./types";
 export type {
   BoatProvider,
   CreatedVm,

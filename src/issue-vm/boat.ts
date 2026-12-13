@@ -222,6 +222,9 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       budget.check("starting the runner");
       await input.owned?.();
       await bootstrap.startRunner(input.name, "issue-vm");
+      budget.check("closing inbound access");
+      await input.owned?.();
+      await boat.closeInbound(input.name);
       return { name: input.name, id: created.id, ...enrolled };
     },
 
