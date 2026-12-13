@@ -20,6 +20,7 @@ import {
   isProvisioningError,
   type ExeDevBootstrap,
   type ExeDevVmSize,
+  type BoatProvider,
   type ProvisioningErrorCode,
   type VmProvider,
   type VmProviderId,
@@ -264,6 +265,7 @@ async function runStep(
       if (runner === null || runner.status === "revoked")
         throw new Error(`${vm}: the runner was removed before its first heartbeat.`);
       if (runner.lastSeenAt !== null) {
+        if (provider.id === "boat") await (provider as BoatProvider).closeInbound(vm);
         await advance(store, row, "ready", now());
         return { next: "done" };
       }

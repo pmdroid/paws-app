@@ -25,6 +25,7 @@ function client(
   options: { token?: string | null; ids?: Record<string, string> } = {},
 ) {
   const sent: Sent[] = [];
+  const slept: number[] = [];
   const fetch: ExeDevFetch = async (url, init) => {
     const entry = {
       url,
@@ -40,8 +41,11 @@ function client(
     fetch,
     readToken: () => (options.token === undefined ? TOKEN : options.token),
     lookup: (name) => ids[name] ?? null,
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
   });
-  return { boat, sent };
+  return { boat, sent, slept };
 }
 
 async function failure(promise: Promise<unknown>): Promise<ProvisioningError> {
@@ -266,5 +270,46 @@ describe("boat client", () => {
     expect((await failure(busy.boat.createVm("ada-paws"))).retryAfterMs).toBe(2_500);
     const plain = client(() => json({ ok: false, code: "not_found" }, 404));
     expect((await failure(plain.boat.stopVm("ada-paws"))).retryAfterMs).toBeNull();
+  });
+
+  const policy = (status: string, code = 200) =>
+    json({ ok: true, type: "network.updated", network: { inbound: "boat-only", status } }, code);
+
+  test("closing inbound sends boat-only and is done on 200", async () => {
+    const { boat, sent, slept } = client(() => policy("enforced"));
+    await boat.closeInbound("ada-paws");
+    expect(sent.map((r) => [r.method, r.url, r.body])).toEqual([
+      ["PUT", `${BOAT_ENDPOINT}/sandboxes/${ID}/network`, { inbound: "boat-only" }],
+    ]);
+    expect(slept).toEqual([]);
+  });
+
+  test("a 202 polls the policy every 5 s until it is enforced", async () => {
+    const reads = ["pending", "enforced"];
+    const { boat, sent, slept } = client((r) =>
+      r.method === "PUT" ? policy("pending", 202) : policy(reads.shift() ?? "enforced"),
+    );
+    await boat.closeInbound("ada-paws");
+    expect(sent.map((r) => r.method)).toEqual(["PUT", "GET", "GET"]);
+    expect(slept).toEqual([5_000, 5_000]);
+  });
+
+  test("a policy still pending after 60 s fails as a timeout", async () => {
+    const { boat, slept } = client((r) => policy("pending", r.method === "PUT" ? 202 : 200));
+    const error = await failure(boat.closeInbound("ada-paws"));
+    expect(error.code).toBe("timeout");
+    expect(error.message).toContain("could not close inbound access for ada-paws");
+    expect(slept).toHaveLength(12);
+  });
+
+  test.each([
+    ["plan_required", "the plan has no network controls."],
+    ["forbidden", "the boat key lacks network.write (forbidden)."],
+  ])("a 403 %s names the cause", async (code, cause) => {
+    const { boat } = client(() => json({ ok: false, code, message: "No." }, 403));
+    const error = await failure(boat.closeInbound("ada-paws"));
+    expect(error.operation).toBe("closeInbound");
+    expect(error.code).toBe("unauthorized");
+    expect(error.message).toBe(`boat refused to close inbound access for ada-paws: ${cause}`);
   });
 });

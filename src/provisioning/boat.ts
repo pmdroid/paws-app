@@ -18,11 +18,12 @@ export type BoatOptions = {
   lookup: (name: string) => string | null | Promise<string | null>;
   fetch?: ExeDevFetch;
   timeoutMs?: Partial<Record<BoatOperation, number>>;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 type BoatOperation = Extract<
   ProvisioningOperation,
-  "createVm" | "deleteVm" | "execVm" | "getVm" | "listVms" | "stopVm" | "resumeVm"
+  "createVm" | "deleteVm" | "execVm" | "getVm" | "listVms" | "stopVm" | "resumeVm" | "closeInbound"
 >;
 
 export type BoatSandbox = { id: string; state: VmState };
@@ -37,7 +38,11 @@ const TIMEOUT_MS: Readonly<Record<BoatOperation, number>> = {
   listVms: 10_000,
   stopVm: 30_000,
   resumeVm: 60_000,
+  closeInbound: 15_000,
 };
+
+const INBOUND_POLL_MS = 5_000;
+const INBOUND_WAIT_MS = 60_000;
 
 const SIZES = [
   [2, 4, "small"],
@@ -79,6 +84,7 @@ function boatSandboxType(size: ExeDevVmSize | undefined): string {
 export function createBoat(options: BoatOptions): Boat {
   const fetcher: ExeDevFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const timeout = { ...TIMEOUT_MS, ...options.timeoutMs };
+  const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   async function call(
     operation: BoatOperation,
@@ -310,6 +316,45 @@ export function createBoat(options: BoatOptions): Boat {
       );
     },
 
+    async closeInbound(name) {
+      const vm = assertVmName("closeInbound", name);
+      try {
+        const id = await sandbox("closeInbound", vm);
+        const network = (method: string) =>
+          call(
+            "closeInbound",
+            vm,
+            {
+              method,
+              path: `/sandboxes/${id}/network`,
+              ...(method === "PUT" ? { body: { inbound: "boat-only" } } : {}),
+            },
+            timeout.closeInbound,
+          );
+        const policy = (response: { status: number; body: unknown }) => {
+          const said = record(record(response.body)?.["network"]);
+          if (said === null || (said["inbound"] !== undefined && said["inbound"] !== "boat-only"))
+            throw invalid("closeInbound", vm, response.status);
+          return said["status"];
+        };
+        const put = await network("PUT");
+        let status = policy(put);
+        if (put.status === 200) return;
+        for (let waited = 0; status !== "enforced"; waited += INBOUND_POLL_MS) {
+          if (waited >= INBOUND_WAIT_MS)
+            throw new ProvisioningError(
+              "closeInbound",
+              "timeout",
+              `boat did not enforce the inbound policy for ${vm} within 60 s.`,
+            );
+          await sleep(INBOUND_POLL_MS);
+          status = policy(await network("GET"));
+        }
+      } catch (error) {
+        throw inboundError(vm, error);
+      }
+    },
+
     async deleteVm(name) {
       const vm = assertVmName("deleteVm", name);
       let id: string;
@@ -334,6 +379,27 @@ export function createBoat(options: BoatOptions): Boat {
 }
 
 const AUTO_STOP_CODE = "trial_auto_stop_required";
+
+function inboundError(vm: string, error: unknown): unknown {
+  if (!(error instanceof ProvisioningError)) return error;
+  const boatCode = error.detail?.split(":")[0] ?? null;
+  const refused =
+    boatCode === "plan_required"
+      ? "the plan has no network controls"
+      : error.status === 403 || error.status === 401
+        ? `the boat key lacks network.write${boatCode === null ? "" : ` (${boatCode})`}`
+        : null;
+  return new ProvisioningError(
+    "closeInbound",
+    error.code,
+    refused === null
+      ? `boat could not close inbound access for ${vm}: ${error.message}`
+      : `boat refused to close inbound access for ${vm}: ${refused}.`,
+    error.status,
+    error.detail,
+    error.retryAfterMs,
+  );
+}
 
 async function bearer(operation: ProvisioningOperation, read: ExeDevTokenReader): Promise<string> {
   let token: string | null;

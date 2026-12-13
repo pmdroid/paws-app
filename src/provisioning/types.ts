@@ -8,7 +8,8 @@ export type ProvisioningOperation =
   | "listPools"
   | "adoptVm"
   | "stopVm"
-  | "resumeVm";
+  | "resumeVm"
+  | "closeInbound";
 
 export type ProvisioningErrorCode =
   | "invalid_name"
@@ -127,6 +128,7 @@ export type VmProvider = {
 export type BoatProvider = VmProvider & {
   stopVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
+  closeInbound(name: string): Promise<void>;
 };
 
 export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {

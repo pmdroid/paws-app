@@ -34,9 +34,11 @@ For boat and InstaBox, set CPU and memory together or leave both unset. boat acc
 
 ## boat
 
-[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
+[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
+
+Once the runner is installed and has sent its first heartbeat, Paws sets the VM's inbound network policy to `boat-only`, so SSH, forwarded ports and hosted ports stop answering; Paws keeps driving the VM through boat's API. Issue VMs on boat do the same once their runner starts. This needs boat's network controls plan feature and the key's `network.write` action. Without them the VM doesn't become ready, and the failure names the cause, for example "boat refused to close inbound access for ada-paws: the plan has no network controls."
 
 ## InstaBox
 
