@@ -310,14 +310,15 @@ export function* bumpImprovementVersionSteps(q: Q, improvementId: string): Steps
 export function* expiredImprovementDelegationsSteps(
   q: Q,
   now: number,
+  limit?: number,
 ): Steps<ImprovementDelegation[]> {
   const { improvementDelegation: delegation } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select()
-      .from(delegation)
-      .where(and(eq(delegation.state, "requested"), lte(delegation.leaseExpiresAt, now))),
-  );
+  const query = q.orm
+    .select()
+    .from(delegation)
+    .where(and(eq(delegation.state, "requested"), lte(delegation.leaseExpiresAt, now)))
+    .orderBy(asc(delegation.leaseExpiresAt), asc(delegation.improvementId));
+  const rows = yield* q.all(limit === undefined ? query : query.limit(Math.max(0, limit)));
   return rows.map(delegationFromRow);
 }
 

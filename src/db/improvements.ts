@@ -920,16 +920,24 @@ export async function claimableImprovementDeliveries(
   return store.run((q) => claimableImprovementDeliveriesSteps(q, workspaceId, now));
 }
 
-export function* claimableImprovementDeliveriesSteps(q: Q, workspaceId: string, now: number) {
+export function* claimableImprovementDeliveriesSteps(
+  q: Q,
+  workspaceId: string,
+  now: number,
+  limit?: number,
+) {
   const { improvement, improvementDelivery: d } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select(getTableColumns(d))
-      .from(d)
-      .innerJoin(improvement, eq(improvement.id, d.improvementId))
-      .where(and(eq(improvement.workspaceId, workspaceId), deliveryDue(q, now)))
-      .orderBy(asc(d.createdAt), asc(d.id)),
-  );
+  const query = q.orm
+    .select(getTableColumns(d))
+    .from(d)
+    .innerJoin(improvement, eq(improvement.id, d.improvementId))
+    .where(and(eq(improvement.workspaceId, workspaceId), deliveryDue(q, now)))
+    .orderBy(
+      sql`CASE ${d.operation} WHEN 'create_issue' THEN 0 WHEN 'link_issue' THEN 1 ELSE 2 END`,
+      asc(d.createdAt),
+      asc(d.id),
+    );
+  const rows = yield* q.all(limit === undefined ? query : query.limit(Math.max(0, limit)));
   return rows.map((row) => deliveryFromRow(q, row));
 }
 

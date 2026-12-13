@@ -24,8 +24,8 @@ export {
   improvementCommentUuid,
   improvementIssueMarker,
   improvementIssueUuid,
-  startImprovementDeliveries,
 } from "./delivery";
+export { IMPROVEMENT_JOB, improvementJobs } from "./jobs";
 export { createImprovementsHttp, IMPROVEMENTS_PATH, type RetroEvidenceReader } from "./http";
 export {
   delegateImprovement,
@@ -37,7 +37,6 @@ export {
   recordCriterion,
   recordVerification,
   recoverImprovement,
-  startImprovementOutcomeSync,
   syncImprovementOutcomes,
   type AttentionState,
   type FollowThrough,
