@@ -53,6 +53,21 @@ describe("interrupted verification", () => {
     expect((await pending(db)).map((job) => job.queue)).toEqual([JOB_KIND.reverify]);
   });
 
+  test("a re-verify a clean shutdown cut short re-verifies again instead of asking", async () => {
+    const { db, item, run } = await verifying();
+    expect(await recoverOnStartup(db, NOW + 1)).toEqual([{ type: "reverify", resumed: true }]);
+    await prepareShutdown(db, NOW + 60_000);
+    expect(await getWorkItem(db, item.id)).toMatchObject({
+      state: "verifying",
+      recoveryAttempts: 0,
+    });
+    expect((await getRun(db, run.id))?.status).toBe("lost");
+    expect(await recoverOnStartup(db, NOW + 120_000)).toEqual([
+      { type: "reverify", resumed: true },
+    ]);
+    expect(await recoverOnStartup(db, NOW + 180_000)).toEqual([{ type: "ask_restart" }]);
+  });
+
   test("a crash start re-verifies the candidate once and then asks", async () => {
     const { db, item } = await verifying();
     expect(await recoverOnStartup(db, NOW + 1)).toEqual([{ type: "reverify", resumed: true }]);

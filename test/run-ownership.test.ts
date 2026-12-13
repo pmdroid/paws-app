@@ -20,6 +20,7 @@ import {
   type Db,
 } from "../src/db";
 import { tempHome } from "./helpers";
+import { seed } from "./pglite-fixtures";
 import { pgliteServer, tempStore } from "./pglite";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -214,8 +215,18 @@ describe("run ownership", () => {
       });
       const mine = await runningItem(a, "acme-1", acme.id, 0);
       const theirs = await runningItem(b, "acme-2", other.id, 0);
+      await insertQueuedItem(a, { id: "acme-3", sessionKey: "acme-3-session", now: 0 });
+      await beginImplementRun(a, "acme-3", 0, checkpoint);
+      await seed(a, (q) => q.orm.update(q.t.workItem).set({ recoveryAttempts: 1 }));
 
       await prepareShutdown(a, 1_000, undefined, acme.id);
+
+      const attempts = async (id: string) => (await getWorkItem(a, id))?.recoveryAttempts;
+      expect([
+        await attempts("acme-1"),
+        await attempts("acme-2"),
+        await attempts("acme-3"),
+      ]).toEqual([0, 1, 1]);
 
       expect((await getRun(a, mine))?.status).toBe("lost");
       expect((await getWorkItem(a, "acme-1"))?.state).toBe("recovering");
