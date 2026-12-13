@@ -79,7 +79,7 @@ export async function proveFailedCi(
         );
         const proven =
           step.testSelection?.head === accepted.head
-            ? testFilesProven(step, job?.tests, repository.repo)
+            ? testFilesProven(step, job?.tests, repository.repo, head === accepted.head)
             : null;
         if (!proven) return null;
         unreached ||= proven === "unreached";
@@ -99,10 +99,12 @@ function testFilesProven(
   step: CloseoutStepRecord,
   tests: { location: string | null }[] | null | undefined,
   repository: string,
+  sameHead: boolean,
 ) {
   const selection = step.testSelection;
   if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return null;
   const exact =
+    sameHead &&
     selection.mode === "selected" &&
     selection.selectedBy === "graph" &&
     selection.exact === true &&
@@ -123,8 +125,9 @@ function testFilesProven(
     )
       return false;
     if (selection.mode === "full" || selection.targets?.includes(relative) === true) return true;
-    unreached ||= exact;
-    return exact;
+    const testFile = exact && /\.(test|spec)\.[cm]?[jt]sx?$/.test(relative);
+    unreached ||= testFile;
+    return testFile;
   });
   return proven ? (unreached ? ("unreached" as const) : ("selected" as const)) : null;
 }

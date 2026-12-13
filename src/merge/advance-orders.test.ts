@@ -816,13 +816,14 @@ async function failTestJob(
   h: MergeHarnessPg,
   item: HarnessItem,
   locations: readonly (string | null)[],
+  head = item.accepted,
 ) {
   h.state.ci = () => [failedJob(testJob)];
   await h.db.run((q) =>
     recordCiRunSteps(
       q,
       {
-        head: item.accepted,
+        head,
         kind: "pull_request",
         runId: 900,
         attempt: 1,
@@ -915,6 +916,13 @@ describe("advanceMerge with local proof of failed CI", () => {
       file: "z",
       rerun: false,
     },
+    {
+      name: "in a helper outside an exact selection",
+      selectedBy: "graph",
+      exact: true,
+      file: "helper",
+      rerun: false,
+    },
     { name: "selected and passed", selectedBy: "graph", exact: true, file: "a", rerun: true },
     { name: "selected and failed", selectedBy: "graph", exact: true, file: "a", rerun: false },
   ] as const)("a failed test $name", async ({ name, selectedBy, exact, file, rerun }) => {
@@ -936,7 +944,7 @@ describe("advanceMerge with local proof of failed CI", () => {
         targets: ["test/a.test.ts"],
       },
     });
-    await failTestJob(h, item, [`test/${file}.test.ts:3`]);
+    await failTestJob(h, item, [file === "helper" ? "test/helper.ts:3" : `test/${file}.test.ts:3`]);
     const reason =
       file === "z" ? "the failed tests aren't reached by this change" : "test passed locally";
     expect(await h.pass(item.id)).toMatchObject(
@@ -975,6 +983,31 @@ describe("advanceMerge with local proof of failed CI", () => {
     });
     expect(await h.pass(item.id)).toEqual({ kind: "returned" });
     expect(await listCiReruns(h.db, item.id)).toMatchObject([{ head, runIds: [900] }]);
+  });
+
+  test("a failed test outside the selection on a rebased head goes back to the agent", async () => {
+    const h = await start({ settings: { mainMoved: "ci" } });
+    const item = await h.addItem("ENG-1");
+    h.state.ciMappings = [{ id: "test", ci: "test (*)" }];
+    await localPass(h, item, "test", {
+      testSelection: {
+        mode: "selected",
+        reasons: [],
+        selected: 1,
+        base: item.base,
+        head: item.accepted,
+        selectedBy: "graph",
+        exact: true,
+        targets: ["test/a.test.ts"],
+      },
+    });
+    await h.moveMain("side.txt", "side\n");
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+    const head = await h.remoteHead(item.id);
+    expect(head).not.toBe(item.accepted);
+    await failTestJob(h, item, ["test/z.test.ts:3"], head);
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(h.state.ciReruns).toEqual([]);
   });
 });
 
