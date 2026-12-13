@@ -250,8 +250,11 @@ test("the audit keeps allowed and denied decisions without payloads, for 30 days
   await w.grants.authorize(w.context({ requestId: "req-old" }), w.read);
   w.clock.at = old + 31 * 86_400_000;
   const dependency = await w.grants.authorize(w.context(), w.read);
+  w.clock.at += 1;
   await w.grants.authorize(w.context(), { ...w.read, resource: "PAWS-2" });
+  w.clock.at += 1;
   await w.grants.recheck(w.context(), [dependency!], "publication");
+  w.clock.at += 1;
   const forged = `sentry.get_issue ${"SECRET-PAYLOAD ".repeat(500)}`;
   expect(await w.grants.authorize(w.context(), { ...w.read, operation: forged })).toBeNull();
   const rows = await w.grants.audit(w.w1);
@@ -275,11 +278,15 @@ test("withdrawing or changing the channel approval, or a new installation, stops
   const dependency = await w.grants.authorize(w.context(), w.read);
   expect(dependency).not.toBeNull();
   await w.approve({ revision: 3 });
+  w.clock.at += 1;
   expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
+  w.clock.at += 1;
   expect(await w.grants.recheck(w.context(), [dependency!], "publication")).toBe(false);
   await w.approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 4 });
+  w.clock.at += 1;
   expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
   await w.approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 2, revision: 2 });
+  w.clock.at += 1;
   expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
   const rows = await w.grants.audit(w.w1);
   expect(rows[0]!.reason).toBe("channel");
@@ -288,10 +295,12 @@ test("withdrawing or changing the channel approval, or a new installation, stops
 test("a recheck of an answer that read nothing still needs the switch and an allowed destination", async () => {
   const w = await world();
   expect(await w.grants.recheck(w.context(), [], "publication")).toBe(true);
+  w.clock.at += 1;
   expect(
     await w.grants.recheck(w.context({ destination: { kind: "slack_dm" } }), [], "reuse"),
   ).toBe(false);
   w.flag.on = false;
+  w.clock.at += 1;
   expect(await w.grants.recheck(w.context(), [], "publication")).toBe(false);
   const rows = await w.grants.audit(w.w1);
   expect(rows.map((row) => [row.operation, row.decision, row.reason])).toEqual([

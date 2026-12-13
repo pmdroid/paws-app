@@ -6,6 +6,9 @@ const template = "## Summary\n\n<!-- Describe this change -->\n\n- [ ] Verified"
 
 export default {
   covers: [
+    "scripts/run-proof.ts",
+    "scripts/verify-proof.ts",
+    "test/proofs/harness.ts",
     "src/loop/**",
     "src/merge/**",
     "src/closeout/**",

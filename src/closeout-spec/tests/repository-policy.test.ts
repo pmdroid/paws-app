@@ -44,8 +44,24 @@ function graphSelected(selected: TestPlan): string[] {
   );
 }
 
-test("this repository's policy runs only the always tests for a browser proof script", async () => {
-  expect(graphSelected(await plan("scripts/verify-dashboard-ui.ts"))).toEqual([]);
+const proofTests = [
+  "test/bench-closeout.test.ts",
+  "test/conflict-checks-gate.test.ts",
+  "test/merge-repeated-failure.test.ts",
+];
+
+test("an unrelated browser script does not pull in the proof harness tests", async () => {
+  const selected = await plan("scripts/verify-dashboard-ui.ts");
+  expect(graphSelected(selected)).toEqual([]);
+  // graphSelected filters out tests that reach dynamic imports. Check the actual targets too.
+  if (selected.selection.mode === "selected") {
+    for (const file of proofTests) expect(selected.selection.targets).not.toContain(file);
+  }
+});
+
+test("editing the shared proof harness still runs its tests", async () => {
+  const selected = await plan("test/proofs/harness.ts");
+  expect(graphSelected(selected)).toEqual(expect.arrayContaining(proofTests));
 });
 
 test("this repository's policy selects a script's own test from the import graph", async () => {

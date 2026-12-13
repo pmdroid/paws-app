@@ -17,7 +17,7 @@ test("verify-proof runs eight scenarios four at a time and reports a failing bun
     const names = Array.from({ length: 8 }, (_, index) => `scenario-${index}`);
     for (const name of names) writeFileSync(join(proofs, `${name}.ts`), "");
     writeFileSync(
-      join(proofs, "harness.ts"),
+      join(scripts, "run-proof.ts"),
       `
       import { setTimeout as delay } from "node:timers/promises";
       const name = process.argv[2];

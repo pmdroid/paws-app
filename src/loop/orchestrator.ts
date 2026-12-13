@@ -1078,6 +1078,8 @@ export type OrchestratorOptions = {
   reviewRequirements?: typeof reviewRequirements;
   /** How often a merge-queue re-check or a deferred `test` reads CI while it waits, and how long. */
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
+  /** Minimum time between CI reads when a delivery wakes the same merge head. */
+  ciReadDebounceMs?: number;
   tracker?: TrackerAdapter | null;
   linearTaskModes?: boolean;
   linearAccess?: LinearTaskAccess;
@@ -9478,7 +9480,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             typeof ciWaitReadAt !== "number"
           )
             return published;
-          const debounceUntil = ciWaitReadAt + 60_000;
+          const debounceUntil = ciWaitReadAt + (this.options.ciReadDebounceMs ?? 60_000);
           return this.now() < debounceUntil
             ? { kind: "wait", reason: "ci", message: "Waiting to read CI again.", debounceUntil }
             : published;
