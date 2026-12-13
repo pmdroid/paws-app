@@ -1,3 +1,17 @@
+import {
+  activitySession,
+  allItemsSteps,
+  assignSessionSteps,
+  delegationItemsSteps,
+  hasPublishedPullRequestSteps,
+  itemSessionSteps,
+  itemsForSessionSteps,
+  keptAdmissionLabelsSteps,
+  missingAgentAccountSteps,
+  type MissingAgentAccount,
+  type ProfileLabels,
+  type ProfileRole,
+} from "./item-reads";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { issueVmAllowanceSteps } from "../issue-vm";
 import {
@@ -53,7 +67,6 @@ import {
   gatherLinearComments,
   getConversationSteps,
   getItemBranchStateSteps,
-  getAdmissionLabelsSteps,
   getItemCandidateSteps,
   getItemRunCommitPolicySteps,
   getRunProfileSteps,
@@ -121,7 +134,6 @@ import {
   AFTER_PULL_REQUEST_RESPONSE,
   CLOSEOUT_KEEPALIVE_PREFIX,
   canReportProgressSteps as canReportSessionProgressSteps,
-  hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps,
 } from "./activity-policy";
 import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
@@ -424,7 +436,6 @@ import {
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
-  IN_FLIGHT_ITEM_STATES,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -551,9 +562,7 @@ import {
   workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
-  listItemIdsSteps,
   listPresentDelegationItemsSteps,
-  listWorkItemsSteps,
   afterCommit,
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
@@ -1532,14 +1541,14 @@ export class Orchestrator {
         (await this.store.run((q) => closedLinearChoiceSteps(q, prompt.sessionId, prompt.body)))
       ) &&
       (!openQuestion ||
-        (await this.store.run((q) => this.hasPublishedPullRequestSteps(q, event.sessionId!))) ||
+        (await this.store.run((q) => hasPublishedPullRequestSteps(q, event.sessionId!))) ||
         (await this.sessionPaused(event.sessionId)))
     ) {
       const turn = await this.recordTurn(event);
       if (turn) turnEventKey = turn.eventKey;
       if (
         turn?.state === "pending" &&
-        !(await this.store.run((q) => this.hasPublishedPullRequestSteps(q, event.sessionId!))) &&
+        !(await this.store.run((q) => hasPublishedPullRequestSteps(q, event.sessionId!))) &&
         (await this.forwardFollowUp(event.sessionId, turn))
       )
         return;
@@ -2498,8 +2507,6 @@ export class Orchestrator {
       for (const item of items) yield* assignUnownedItemSteps(q, item.id, ownerId);
     }
     const settings = this.options;
-    const assignSessionSteps = (q: Q, delegationId: string, session: string) =>
-      this.assignSessionSteps(q, delegationId, session);
     const timeLimits = () => this.timeLimits();
     const intakeCurrent = async () => {
       if (!(await isCurrent())) return false;
@@ -4732,7 +4739,7 @@ export class Orchestrator {
       ((this.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
         this.repositoryAdmissions.get(item.id)?.version !== item.version) ||
       (this.hasAdmissionPresets(config) &&
-        !(await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item))))
+        !(await this.store.run((q) => keptAdmissionLabelsSteps(q, item))))
     )
       await this.readRepositoryAdmission(item);
     const now = this.now();
@@ -4744,7 +4751,7 @@ export class Orchestrator {
         if (!hasLiveIssueVm(yield* latestItemIssueVmSteps(q, item.id))) {
           const profiles = yield* this.admissionProfilesSteps(q, item, config);
           if (!profiles) return null;
-          const missing = yield* this.missingAgentAccountSteps(q, item.id, profiles);
+          const missing = yield* missingAgentAccountSteps(q, item.id, profiles);
           if (missing) return (yield* issueVm(q, item.id, now, { create: false })) && missing;
         }
         return yield* this.placeAndReportIssueVmSteps(q, item.id);
@@ -11339,7 +11346,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     let deferred = false;
     const notifications = { ready: false };
     const self = commandInstance(this.store);
-    const itemsForSessionSteps = (q: Q, id: string) => this.itemsForSessionSteps(q, id);
     const accepted = await this.store.transaction(function* (q) {
       if ((yield* acceptLinearStopSteps(q, sessionId, eventKey, requestedAt)) === null)
         return false;
@@ -11508,7 +11514,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...changes.removedItemIds,
         ...changes.canceledItemIds,
         ...(changes.parentCanceled
-          ? (yield* this.delegationItemsSteps(q, changes.delegationId)).map((item) => item.id)
+          ? (yield* delegationItemsSteps(q, changes.delegationId)).map((item) => item.id)
           : []),
       ]);
       for (const itemId of new Set([...canceled, ...changes.specChangedItemIds])) {
@@ -12004,7 +12010,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
-      sessionFor: (q, itemId) => this.itemSessionSteps(q, itemId),
+      sessionFor: (q, itemId) => itemSessionSteps(q, itemId),
       admissionRepository: (itemId, version) => {
         const entry = this.repositoryAdmissions.get(itemId);
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
@@ -12031,7 +12037,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               if (
                 (this.repositoryAdmission(q, item) === undefined ||
                   (this.hasAdmissionPresets(config) &&
-                    !(yield* this.keptAdmissionLabelsSteps(q, item)))) &&
+                    !(yield* keptAdmissionLabelsSteps(q, item)))) &&
                 !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
               )
                 return yield* issueVm(q, itemId, now, { create: false });
@@ -12209,11 +12215,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return yield* applyModelAnswersSteps(q, item.id, profiles);
   }
 
-  private *itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
-    const item = yield* getWorkItemSteps(q, itemId);
-    return item ? this.activitySession(item) : null;
-  }
-
   private *itemRunnersSteps(
     q: Q,
     itemId: string,
@@ -12266,7 +12267,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const profiles = yield* this.admissionProfilesSteps(q, item, config);
     if (!profiles) return null;
     if (this.options.issueVm) {
-      const missing = yield* this.missingAgentAccountSteps(q, itemId, profiles);
+      const missing = yield* missingAgentAccountSteps(q, itemId, profiles);
       if (missing) return missing;
     }
     const readiness = this.options.ownerHasRunner?.(
@@ -12278,39 +12279,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return readiness ? yield* readiness : null;
   }
 
-  private *missingAgentAccountSteps(
-    q: Q,
-    itemId: string,
-    profiles: AgentProfiles,
-  ): Steps<MissingAgentAccount | null> {
-    const owner = yield* itemOwnerScopeSteps(q, itemId);
-    if (!owner) return null;
-    const { implementer, reviewer } = profiles;
-    if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, implementer.agent)))
-      return { reason: "no-agent-account", agent: implementer.agent };
-    if (
-      reviewer.agent !== implementer.agent &&
-      !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))
-    )
-      return { reason: "no-agent-account", agent: reviewer.agent, forReviews: true };
-    return null;
-  }
-
   /** The labels read for this queue entry, or else the ones the last run used. */
   private *knownProfileLabelsSteps(q: Q, item: WorkItemRecord): Steps<ProfileLabels | undefined> {
-    const kept = yield* this.keptAdmissionLabelsSteps(q, item);
+    const kept = yield* keptAdmissionLabelsSteps(q, item);
     if (kept) return kept.labels;
     if (!item.currentRunId) return undefined;
     return (yield* this.profileSnapshotSteps(q, item.currentRunId))?.profileLabels;
-  }
-
-  private *keptAdmissionLabelsSteps(
-    q: Q,
-    item: WorkItemRecord,
-  ): Steps<{ labels?: ProfileLabels } | null> {
-    const kept = yield* getAdmissionLabelsSteps(q, item.id);
-    if (!kept || kept.version !== item.version) return null;
-    return kept.labels ? { labels: kept.labels as ProfileLabels } : {};
   }
 
   private hasAdmissionPresets(config: ReturnType<typeof loadSettings>): boolean {
@@ -12336,7 +12310,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (
       !item ||
       !this.hasAdmissionPresets(config) ||
-      (await this.store.run((q) => this.keptAdmissionLabelsSteps(q, item)))
+      (await this.store.run((q) => keptAdmissionLabelsSteps(q, item)))
     )
       return false;
     this.admissionLabelReads.add(itemId);
@@ -13651,7 +13625,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       )) &&
       (kind === "thought" ||
         kind === "action" ||
-        (yield* this.hasPublishedPullRequestSteps(q, sessionId))) &&
+        (yield* hasPublishedPullRequestSteps(q, sessionId))) &&
       !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
       !(kind === "thought" && key.startsWith("pull-request-opened:"))
     )
@@ -13725,15 +13699,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return (
       sessionId === null ||
       ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-        (closeoutKeepalive || !(yield* this.hasPublishedPullRequestSteps(q, sessionId))))
-    );
-  }
-
-  private *hasPublishedPullRequestSteps(q: Q, sessionId: string): Steps<boolean> {
-    return yield* hasPublishedPullRequestPolicySteps(
-      q,
-      sessionId,
-      yield* getLinearSessionGenerationSteps(q, sessionId),
+        (closeoutKeepalive || !(yield* hasPublishedPullRequestSteps(q, sessionId))))
     );
   }
 
@@ -13773,14 +13739,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       payload: { itemId: item.id, linearIssueId: issueId, stateType },
       now: this.now(),
     });
-  }
-
-  private *assignSessionSteps(q: Q, delegationId: string, sessionId: string): Steps<void> {
-    const items = yield* this.delegationItemsSteps(q, delegationId);
-    const item =
-      items.find((entry) => (IN_FLIGHT_ITEM_STATES as readonly string[]).includes(entry.state)) ??
-      items.find((entry) => entry.state === "queued");
-    if (item) yield* activateLinearItemSteps(q, sessionId, item.id);
   }
 
   private *jobCurrentSteps(q: Q, itemId: string): Steps<boolean> {
@@ -14672,37 +14630,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private itemsForSession(sessionId: string): Promise<WorkItemRecord[]> {
-    return this.store.run((q) => this.itemsForSessionSteps(q, sessionId));
+    return this.store.run((q) => itemsForSessionSteps(q, sessionId));
   }
 
   private async sessionItemIds(sessionId: string): Promise<string | null> {
     return (await this.itemsForSession(sessionId)).map((item) => item.id).join(",") || null;
   }
 
-  private *itemsForSessionSteps(q: Q, sessionId: string): Steps<WorkItemRecord[]> {
-    return (yield* this.allItemsSteps(q)).filter((item) => item.sessionKey === sessionId);
-  }
-
   private allItems(includeArchived = false): Promise<WorkItemRecord[]> {
-    return this.store.run((q) => this.allItemsSteps(q, includeArchived));
-  }
-
-  private *allItemsSteps(q: Q, includeArchived = false): Steps<WorkItemRecord[]> {
-    const items = yield* listWorkItemsSteps(q);
-    if (includeArchived) return items;
-    const present = new Set(yield* listItemIdsSteps(q, false));
-    return items.filter((item) => present.has(item.id));
-  }
-
-  private *delegationItemsSteps(q: Q, delegationId: string): Steps<WorkItemRecord[]> {
-    const items = (yield* this.allItemsSteps(q)).filter(
-      (item) => item.delegationId === delegationId,
-    );
-    return items.sort((left, right) => left.position - right.position);
+    return this.store.run((q) => allItemsSteps(q, includeArchived));
   }
 
   private delegationItems(delegationId: string): Promise<WorkItemRecord[]> {
-    return this.store.run((q) => this.delegationItemsSteps(q, delegationId));
+    return this.store.run((q) => delegationItemsSteps(q, delegationId));
   }
 
   private parentTaskKey(item: WorkItemRecord): Promise<string | null> {
@@ -15217,7 +15157,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (
       !link ||
       sessionId === null ||
-      !(await this.store.run((q) => this.hasPublishedPullRequestSteps(q, sessionId)))
+      !(await this.store.run((q) => hasPublishedPullRequestSteps(q, sessionId)))
     )
       return;
     await enqueueEvidenceCard(this.store, {
@@ -15887,9 +15827,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private activitySession(item: WorkItemRecord): string | null {
-    const session = item.sessionKey;
-    if (session === null || session.length === 0) return null;
-    return session;
+    return activitySession(item);
   }
 
   private async candidateForItem(
@@ -17586,11 +17524,6 @@ function brokenRuleOf(report: string | undefined): string | undefined {
     return undefined;
   }
 }
-
-/** The issue labels kept with the task's merge settings when it started. */
-type ProfileRole = "implementer" | "reviewer";
-type MissingAgentAccount = Extract<RunnerSetupNeed, { reason: "no-agent-account" }>;
-type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 /** What a run saved about its agents, in `run_profile`. */
 type ProfileModelCatalog = {
