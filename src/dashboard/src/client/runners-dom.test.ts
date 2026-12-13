@@ -891,3 +891,72 @@ test("a waiting agent row shows the session count", async () => {
   const block = root.querySelector(`section[aria-labelledby="runner-${RUNNER}-agents"]`)!;
   expect(block.textContent).toContain("Update to 2.1.0 waiting for 2 sessions to end");
 });
+
+async function mountPriority(answer: (priority: number) => Response) {
+  asAdmin();
+  let stored = 5;
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = new URL(String(url), ORIGIN).pathname;
+    if (path === "/api/runners")
+      return Response.json({ runners: [{ ...runner, priority: stored }], serverVersion: null });
+    if (path !== `/api/runners/${RUNNER}/priority`) return fallback(url as string, init);
+    requests.push({ url: path, init });
+    const { priority } = JSON.parse(String(init!.body)) as { priority: number };
+    const response = answer(priority);
+    if (response.ok) stored = priority;
+    return response;
+  }) as unknown as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
+  createRunners().mount(root, ORIGIN, "live", RUNNER);
+  await waitFor(() => root.querySelector("form[data-runner-priority]") !== null);
+  return root;
+}
+
+function savePriority(root: HTMLElement, value: string) {
+  const input = root.querySelector<HTMLInputElement>('input[name="priority"]')!;
+  input.value = value;
+  input.dispatchEvent(new window.Event("input") as unknown as Event);
+  root
+    .querySelector<HTMLFormElement>("form[data-runner-priority]")!
+    .dispatchEvent(new window.Event("submit", { cancelable: true }) as unknown as Event);
+}
+
+test("an admin saves a runner priority with PUT and sees the new value", async () => {
+  const root = await mountPriority((priority) => Response.json({ priority }));
+  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("5");
+  savePriority(root, "20");
+  await waitFor(() => root.textContent!.includes("Runner priority saved."));
+  const put = requests.find((request) => request.url === `/api/runners/${RUNNER}/priority`);
+  expect(put?.init?.method).toBe("PUT");
+  expect(JSON.parse(String(put!.init!.body))).toEqual({ priority: 20 });
+  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("20");
+  expect(root.querySelector(".runner-meta")!.textContent).toContain("Priority 20");
+});
+
+test("a refused priority shows the server's error by the field and keeps the draft", async () => {
+  const root = await mountPriority(() =>
+    Response.json({ error: "Choose a priority from 0 to 100." }, { status: 400 }),
+  );
+  savePriority(root, "300");
+  await waitFor(() => root.querySelector("form[data-runner-priority] + [role=alert]") !== null);
+  expect(root.querySelector("form[data-runner-priority] + [role=alert]")!.textContent).toBe(
+    "Choose a priority from 0 to 100.",
+  );
+  expect(root.querySelector<HTMLInputElement>('input[name="priority"]')!.value).toBe("300");
+});
+
+test("a member sees a runner priority as text, without the field", async () => {
+  const fallback = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
+    new URL(String(url), ORIGIN).pathname === "/api/runners"
+      ? Response.json({ runners: [{ ...runner, priority: 20 }], serverVersion: null })
+      : fallback(url as string, init)) as unknown as typeof fetch;
+  const root = window.document.createElement("div") as unknown as HTMLElement;
+  window.document.body.append(root as unknown as Parameters<typeof window.document.body.append>[0]);
+  createRunners().mount(root, ORIGIN, "live", RUNNER);
+  await waitFor(() => root.querySelector(".runner-settings") !== null);
+  expect(root.querySelector("form[data-runner-priority]")).toBeNull();
+  expect(root.querySelector(".runner-settings")!.textContent).toContain("Priority 20");
+});
