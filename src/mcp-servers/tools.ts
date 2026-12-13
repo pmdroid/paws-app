@@ -71,7 +71,7 @@ const publicFetch: McpFetch = async (url, init) => {
 async function withClient<T>(
   server: McpServer,
   headers: Record<string, string>,
-  connection: McpConnection,
+  connection: McpConnection & { signal?: AbortSignal },
   use: (client: Client) => Promise<T>,
 ): Promise<T> {
   const client = new Client({ name: "paws", version: "1" });
@@ -80,15 +80,45 @@ async function withClient<T>(
     fetch: connection.fetch ?? publicFetch,
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped: (() => void) | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new McpTimeout()), connection.timeoutMs ?? TIMEOUT_MS);
+    const signal = connection.signal;
+    if (signal === undefined) return;
+    stopped = () => reject(signal.reason ?? new Error("cancelled"));
+    if (signal.aborted) stopped();
+    else signal.addEventListener("abort", stopped, { once: true });
   });
   try {
     return await Promise.race([client.connect(transport).then(() => use(client)), timeout]);
   } finally {
     clearTimeout(timer);
+    if (stopped) connection.signal?.removeEventListener("abort", stopped);
     void client.close().catch(() => undefined);
   }
+}
+
+export type McpToolAnswer = { content: unknown[]; structuredContent?: unknown; isError: boolean };
+
+export async function callMcpTool(
+  server: McpServer,
+  headers: Record<string, string>,
+  tool: string,
+  args: Record<string, unknown>,
+  connection: McpConnection & { signal?: AbortSignal } = {},
+): Promise<McpToolAnswer> {
+  const answer = await withClient(server, headers, connection, (client) =>
+    client.callTool({ name: tool, arguments: args }, undefined, {
+      ...(connection.signal ? { signal: connection.signal } : {}),
+    }),
+  );
+  return {
+    content: Array.isArray(answer.content) ? answer.content : [],
+    ...(answer.structuredContent === undefined
+      ? {}
+      : { structuredContent: answer.structuredContent }),
+    isError: answer.isError === true,
+  };
 }
 
 export function mcpFailure(server: McpServer, error: unknown, timeoutMs = TIMEOUT_MS): string {
@@ -198,23 +228,21 @@ export async function mcpHostTools(
       const started = Date.now();
       let result: Answer;
       try {
-        const answer = await withClient(
+        const answer = await callMcpTool(
           entry.server,
           mcpServerHeaders.read(input.home, entry.server.id),
+          entry.tool.name,
+          args,
           input,
-          (client) => client.callTool({ name: entry.tool.name, arguments: args }),
         );
-        const content = Array.isArray(answer.content) ? answer.content : [];
-        const text = content
-          .map((part: { type: string; text?: string }) =>
-            part.type === "text" ? (part.text ?? "") : JSON.stringify(part),
-          )
+        const text = (answer.content as { type: string; text?: string }[])
+          .map((part) => (part.type === "text" ? (part.text ?? "") : JSON.stringify(part)))
           .join("\n");
         result = {
           text: new TextDecoder()
             .decode(Buffer.from(text).subarray(0, HOST_TOOL_LIMITS.answerBytes))
             .replace(/\ufffd$/, ""),
-          ...(answer.isError === true ? { isError: true } : {}),
+          ...(answer.isError ? { isError: true } : {}),
         };
       } catch (error) {
         result = { text: mcpFailure(entry.server, error, input.timeoutMs), isError: true };

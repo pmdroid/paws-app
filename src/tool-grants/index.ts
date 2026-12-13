@@ -1,8 +1,10 @@
 export {
   ToolGrantError,
   openToolGrants,
+  readOperation,
   type GrantDestination,
   type ToolActor,
+  type ToolAllowance,
   type ToolContext,
   type ToolDependency,
   type ToolDestination,

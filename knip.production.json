@@ -21,6 +21,10 @@
   "src/rulecheck-shadow/index.ts": "no issue yet",
   "src/rulecheck-shadow/receipt.ts": "no issue yet",
   "src/rulecheck-shadow/report.ts": "no issue yet",
-  "src/tool-grants/grants.ts": "PAS-3677",
-  "src/tool-grants/index.ts": "PAS-3677"
+  "src/slack/connection-tools.ts": "PAS-3686",
+  "src/tool-grants/grants.ts": "PAS-3686",
+  "src/tool-grants/index.ts": "PAS-3686",
+  "src/tool-registry/index.ts": "PAS-3686",
+  "src/tool-registry/mcp.ts": "PAS-3686",
+  "src/tool-registry/registry.ts": "PAS-3686"
 }

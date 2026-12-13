@@ -39,6 +39,7 @@ export type { SlackAlertPost, SlackTaskUpdateKind } from "./delivery";
 export { SLACK_STATUS_EVERY_MS, SLACK_STATUS_JOB } from "./status";
 export { createSlackChannelAccess } from "./notebook-access";
 export { slackNotebookTools } from "./notebook";
+export { slackConnectionTools } from "./connection-tools";
 export { slackMcpTools } from "./mcp-tools";
 export { SlackApiError, listSlackChannels, postSlackAlert, slackCaller } from "./api";
 export type { SlackCall } from "./api";
