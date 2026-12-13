@@ -64,11 +64,13 @@ async function saveGitHubPolicySummary(
   path: string,
   reader: GitReader,
   readAt: number,
+  signal: AbortSignal,
 ) {
   const main = await reader.fetchOriginMain(path);
   if (!main.ok) throw new Error(main.stderr);
   const summary = await policySummary(path, main.commit, reader);
   for (;;) {
+    signal.throwIfAborted();
     const old = await store.run((q) => closeoutPolicySummarySteps(q, workspaceId, repository));
     if (old && readAt <= old.readAt) return;
     const row = { workspaceId, repository, commit: main.commit, readAt, summary };
@@ -80,7 +82,7 @@ export async function refreshCloseoutPolicySummary(options: {
   store: Db;
   pawsRoot: string;
   mirrors: boolean;
-  github: GitReader;
+  github: (repository: RepositoryBinding, workspaceId: string, signal: AbortSignal) => GitReader;
   signal: AbortSignal;
   now: number;
   repositoryToken: (repository: RepositoryBinding, workspaceId: string) => Promise<string>;
@@ -96,7 +98,8 @@ export async function refreshCloseoutPolicySummary(options: {
     if (!binding) throw new Error("Invalid repository name.");
     if (!options.mirrors) {
       const path = mirrorPath(options.pawsRoot, binding.owner, binding.repo);
-      await saveGitHubPolicySummary(store, workspaceId, repository, path, options.github, now);
+      const reader = options.github(binding, workspaceId, signal);
+      await saveGitHubPolicySummary(store, workspaceId, repository, path, reader, now, signal);
       return true;
     }
     const { path } = await ensureBareMirror({
