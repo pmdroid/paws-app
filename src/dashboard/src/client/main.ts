@@ -51,6 +51,7 @@ import { livePoll, PAGE_POLL_MS } from "./poll";
 import { createPageLoader, errorText } from "./page-loader";
 import {
   loadExperimentsShown,
+  onWorkspacePagesChange,
   settingsAreEditable,
   settingsQuery,
   settingsRedirect,
@@ -133,6 +134,7 @@ let currentIssueId: string | undefined;
 let showAllDone = false;
 
 document.addEventListener("click", onClick);
+onWorkspacePagesChange(paint);
 document.addEventListener(
   "toggle",
   (event) => {
@@ -211,14 +213,12 @@ document.addEventListener("change", (event) => {
 void boot();
 
 async function boot(): Promise<void> {
-  workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  if (ready) await refreshExperiments();
+  workspaceReady = ready;
   shell.setAuthenticated(workspaceReady);
   shownReader = workspaceReader();
   if (!workspaceReady) return;
-  if (settingsAreEditable())
-    void loadExperimentsShown().catch((cause) =>
-      journalCaught(cause, "main.boot.experiments", null),
-    );
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
@@ -315,9 +315,16 @@ async function signedIn(response: Response): Promise<boolean> {
   return workspaceReady;
 }
 
+function refreshExperiments(): Promise<void> {
+  return loadExperimentsShown().catch((cause) =>
+    journalCaught(cause, "main.boot.experiments", null),
+  );
+}
+
 function readerChanged(): void {
   if (workspaceReader() === shownReader) return;
   shownReader = workspaceReader();
+  if (workspaceReady) void refreshExperiments();
   if (document.getElementById("repositories-settings")) painted.delete("#page-content");
   loader.reset();
   closeout.logs = {};

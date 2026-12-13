@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { USER_SETTINGS_PAGES, workspacePages, setSettingsAdmin } from "./settings-pages";
+import { userSettingsPages, workspacePages, setSettingsAdmin } from "./settings-pages";
 import type { Route } from "./route";
 import { Breadcrumb, Navigation } from "./shell";
 
@@ -78,7 +78,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
     });
     const settings = links.findIndex((link) => link.text === "Settings");
     expect(links[settings]).toMatchObject({ href: "/settings", current: null });
-    const own = USER_SETTINGS_PAGES.map((page) => ({
+    const own = userSettingsPages().map((page) => ({
       text: page.name,
       href: `/settings/${page.id}`,
       current: page.id === "agent-accounts" ? "page" : null,

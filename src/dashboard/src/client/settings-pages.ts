@@ -2,6 +2,14 @@ import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
+    id: "overview",
+    name: "Overview",
+    description:
+      "What changes only your account and what changes the whole workspace. Open a page to change it.",
+
+    sections: ["Personal", "Workspace", "More workspace settings"],
+  },
+  {
     id: "account",
     name: "Your account",
     description: "Manage your sign-in and public GitHub credit.",
@@ -222,13 +230,22 @@ const experimentsShown: Record<Experiment, boolean> = { mcpServers: false, slack
  * Workspace pages that exist only while their experimental switch is on. A page behind
  * `slackAgent` is also closed to direct links; MCP servers keeps its earlier behaviour.
  */
-const PAGE_EXPERIMENT: Partial<Record<string, Experiment>> = { "mcp-servers": "mcpServers" };
+const PAGE_EXPERIMENT: Partial<Record<string, Experiment>> = {
+  overview: "slackAgent",
+  "mcp-servers": "mcpServers",
+};
 const pageShown = (page: string | null | undefined) => {
   const experiment = PAGE_EXPERIMENT[page ?? ""];
   return experiment === undefined || experimentsShown[experiment];
 };
 const closedToLinks = (page: string | null | undefined) =>
   PAGE_EXPERIMENT[page ?? ""] === "slackAgent" && !experimentsShown.slackAgent;
+const closedLanding = (page: string | null | undefined): SettingsPage =>
+  settingsAdmin && isWorkspacePage(page) ? "agents" : "account";
+export const userSettingsPages = () =>
+  USER_SETTINGS_PAGES.filter((page) => !closedToLinks(page.id));
+const settingsLanding = (): UserSettingsPage =>
+  closedToLinks("overview") ? "account" : "overview";
 let shownWorkspacePages: readonly (typeof WORKSPACE_PAGES)[number][] = WORKSPACE_PAGES.filter(
   (page) => pageShown(page.id),
 );
@@ -250,7 +267,7 @@ export function experimentShown(experiment: Experiment): boolean {
   return experimentsShown[experiment];
 }
 
-/** Reads the experimental switches so the menu shows their pages; admins only. */
+/** Reads the experimental switches so the menu shows their pages. */
 export async function loadExperimentsShown(): Promise<void> {
   const response = await fetch("/api/settings/experimental", { cache: "no-store" });
   if (!response.ok) throw new Error(`Experimental settings failed (${response.status}).`);
@@ -279,8 +296,14 @@ function memberCanOpen(page: string | null | undefined): boolean {
 }
 
 export function ownSettingsPages(): readonly { id: SettingsPage; name: string }[] {
-  if (settingsAdmin) return USER_SETTINGS_PAGES;
-  return [...USER_SETTINGS_PAGES, ...WORKSPACE_PAGES.filter((page) => memberPage(page.id))];
+  if (settingsAdmin) return userSettingsPages();
+  return [...userSettingsPages(), ...WORKSPACE_PAGES.filter((page) => memberPage(page.id))];
+}
+
+export function openableSettingsPages(): readonly (typeof SETTINGS_PAGES)[number][] {
+  return settingsAdmin
+    ? [...userSettingsPages(), ...workspacePages()]
+    : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id) && !closedToLinks(page.id));
 }
 export function settingsAreEditable(): boolean {
   return settingsAdmin;
@@ -310,9 +333,10 @@ export function settingsPageRoute(page: SettingsPage): Route {
 }
 
 export function shownSettingsPage(route: Route): SettingsPage | null {
-  if (route.view === "settings") return route.page ?? "account";
+  if (route.view === "settings")
+    return closedToLinks(route.page) ? "account" : (route.page ?? settingsLanding());
   if (route.view !== "workspace") return null;
-  if (closedToLinks(route.page)) return settingsAdmin ? "agents" : "account";
+  if (closedToLinks(route.page)) return closedLanding(route.page);
   if (settingsAdmin) return route.page ?? "agents";
   return route.page && memberPage(route.page) ? route.page : "account";
 }
@@ -325,9 +349,7 @@ export function settingsQuery(search: string): string {
 
 export function searchSettings(query: string): SettingsMatch[] {
   const needle = query.trim().toLowerCase();
-  const pages = settingsAdmin
-    ? [...USER_SETTINGS_PAGES, ...workspacePages()]
-    : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id));
+  const pages = openableSettingsPages();
   const has = (text: string) => text.toLowerCase().includes(needle);
   return pages.flatMap((page) => {
     const section = (page.sections as readonly string[]).find(has) ?? null;
@@ -354,6 +376,7 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
+  if (head === "settings" && closedToLinks(page)) return "/settings/account";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))
@@ -368,9 +391,7 @@ export function agentAccountsHeader(add = ""): string {
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
   const page = closedToLinks(requested)
-    ? settingsAdmin
-      ? "agents"
-      : "account"
+    ? closedLanding(requested)
     : settingsAdmin || memberCanOpen(requested)
       ? requested
       : "account";
@@ -379,5 +400,7 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
+  if (page === "overview")
+    return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
   return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : ""}</div>`;
 }

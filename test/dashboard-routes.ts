@@ -110,6 +110,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   spa("/retros", "improvements", "alias", "PAS-918"),
   spa("/retros/:id", "improvements", "alias", "PAS-918"),
   spa("/settings", "settings", "preserved", "src/settings"),
+  settingsPage("settings", "overview", "canonical", "PAS-3697"),
   ...USER_SETTINGS_PAGE_IDS.map((id) => settingsPage("settings", id, "preserved", "src/settings")),
   spa("/workspace", "workspace", "canonical", "PAS-2086"),
   ...WORKSPACE_PAGE_IDS.map((id) => settingsPage("workspace", id, "canonical", "PAS-2086")),
