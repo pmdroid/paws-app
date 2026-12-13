@@ -4,7 +4,7 @@ import { openConnections } from "../src/connections";
 import { ulid } from "../src/core";
 import { openToolGrants, type ToolContext, type ToolRequest } from "../src/tool-grants";
 import { tempHome } from "./helpers";
-import { sqlRows, tempStore } from "./pglite";
+import { sqlRows, sqlRun, tempStore } from "./pglite";
 
 const SECRET = "sk-SENTINEL-tool-grants";
 const RESOURCE = "PAWS-SENTINEL-1";
@@ -41,6 +41,13 @@ async function world() {
       }),
     );
   });
+  const approve = (binding: Record<string, unknown>) =>
+    sqlRun(
+      db,
+      "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      [`slack.channel:${w1}`, JSON.stringify(binding)],
+    );
+  await approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 2 });
   const flag = { on: true };
   const clock = { at };
   const enabled = async () => flag.on;
@@ -61,16 +68,20 @@ async function world() {
   const context = (over: Partial<ToolContext> = {}, user = "SMAYA"): ToolContext => ({
     workspaceId: w1,
     actor: { kind: "slack_channel", teamId: "T0ONE", slackUserId: user },
-    destination: { kind: "slack_channel", teamId: "T0ONE", channelId: "C0ONE", external: false },
+    destination: {
+      kind: "slack_channel",
+      teamId: "T0ONE",
+      channelId: "C0ONE",
+      external: false,
+      generation: 1,
+      revision: 2,
+    },
     modelProvider: "anthropic",
     requestId: `req-${user}`,
     ...over,
   });
-  const read: ToolRequest = {
-    provider: "sentry",
-    operation: "sentry.get_issue",
-    resource: RESOURCE,
-  };
+  const operation = "sentry.get_issue";
+  const read: ToolRequest = { provider: "sentry", operation, resource: RESOURCE };
   const grantChannel = (over: Record<string, string> = {}) =>
     grants.grant(w1, {
       connectionId: shared.id,
@@ -82,7 +93,8 @@ async function world() {
       modelProvider: "anthropic",
       ...over,
     });
-  return { db, w1, w2, maya, flag, clock, grants, shared, connect, context, read, grantChannel };
+  const fixture = { db, w1, w2, maya, approve, flag, clock, grants, shared, connect };
+  return { ...fixture, context, read, grantChannel };
 }
 
 test("a channel has no shared reads until an admin grants one", async () => {
@@ -107,7 +119,14 @@ test("two people in the approved channel get identical shared reads, linked or n
 test("another channel, model, resource or operation is denied without a reason", async () => {
   const w = await world();
   await w.grantChannel();
-  const other = { kind: "slack_channel", teamId: "T0ONE", channelId: "C0TWO", external: false };
+  const other = {
+    kind: "slack_channel",
+    teamId: "T0ONE",
+    channelId: "C0TWO",
+    external: false,
+    generation: 1,
+    revision: 2,
+  };
   const denied = [
     await w.grants.authorize(
       w.context({ destination: other as ToolContext["destination"] }),
@@ -142,7 +161,14 @@ test("forged actor fields in the request change nothing, and a mismatched actor 
 test("Slack Connect channels and direct messages are denied, and DMs can't be granted", async () => {
   const w = await world();
   await w.grantChannel();
-  const external = { kind: "slack_channel", teamId: "T0ONE", channelId: "C0ONE", external: true };
+  const external = {
+    kind: "slack_channel",
+    teamId: "T0ONE",
+    channelId: "C0ONE",
+    external: true,
+    generation: 1,
+    revision: 2,
+  };
   const shared = w.context({ destination: external as ToolContext["destination"] });
   expect(await w.grants.authorize(shared, w.read)).toBeNull();
   expect(
@@ -226,28 +252,51 @@ test("the audit keeps allowed and denied decisions without payloads, for 30 days
   const dependency = await w.grants.authorize(w.context(), w.read);
   await w.grants.authorize(w.context(), { ...w.read, resource: "PAWS-2" });
   await w.grants.recheck(w.context(), [dependency!], "publication");
+  const forged = `sentry.get_issue ${"SECRET-PAYLOAD ".repeat(500)}`;
+  expect(await w.grants.authorize(w.context(), { ...w.read, operation: forged })).toBeNull();
   const rows = await w.grants.audit(w.w1);
   expect(rows.map((row) => [row.surface, row.decision, row.reason])).toEqual([
+    ["tool", "deny", "operation"],
     ["publication", "allow", "granted"],
     ["tool", "deny", "no_grant"],
     ["tool", "allow", "granted"],
   ]);
   const stored = JSON.stringify(await sqlRows(w.db, "SELECT * FROM tool_grant_audit"));
-  for (const payload of [RESOURCE, "PAWS-2", SECRET, "req-old"])
+  expect(rows[0]!.operation).toBe("invalid");
+  for (const payload of [RESOURCE, "PAWS-2", SECRET, "req-old", "SECRET-PAYLOAD"])
     expect(stored).not.toContain(payload);
-  expect(Object.keys(rows[0]!).sort()).toEqual(
-    [
-      "actor",
-      "connectionId",
-      "createdAt",
-      "decision",
-      "durationMs",
-      "id",
-      "operation",
-      "reason",
-      "requestId",
-      "surface",
-      "workspaceId",
-    ].sort(),
-  );
+  const columns = "actor connectionId createdAt decision durationMs id operation reason";
+  expect(Object.keys(rows[0]!).sort().join(" ")).toBe(`${columns} requestId surface workspaceId`);
+});
+
+test("withdrawing or changing the channel approval, or a new installation, stops existing grants", async () => {
+  const w = await world();
+  await w.grantChannel();
+  const dependency = await w.grants.authorize(w.context(), w.read);
+  expect(dependency).not.toBeNull();
+  await w.approve({ revision: 3 });
+  expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
+  expect(await w.grants.recheck(w.context(), [dependency!], "publication")).toBe(false);
+  await w.approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision: 4 });
+  expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
+  await w.approve({ teamId: "T0ONE", channelId: "C0ONE", generation: 2, revision: 2 });
+  expect(await w.grants.authorize(w.context(), w.read)).toBeNull();
+  const rows = await w.grants.audit(w.w1);
+  expect(rows[0]!.reason).toBe("channel");
+});
+
+test("a recheck of an answer that read nothing still needs the switch and an allowed destination", async () => {
+  const w = await world();
+  expect(await w.grants.recheck(w.context(), [], "publication")).toBe(true);
+  expect(
+    await w.grants.recheck(w.context({ destination: { kind: "slack_dm" } }), [], "reuse"),
+  ).toBe(false);
+  w.flag.on = false;
+  expect(await w.grants.recheck(w.context(), [], "publication")).toBe(false);
+  const rows = await w.grants.audit(w.w1);
+  expect(rows.map((row) => [row.operation, row.decision, row.reason])).toEqual([
+    ["none", "deny", "disabled"],
+    ["none", "deny", "dm"],
+    ["none", "allow", "nothing_read"],
+  ]);
 });

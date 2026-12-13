@@ -6,6 +6,7 @@ import {
   insertToolGrantSteps,
   toolGrantAuditSteps,
   toolGrantsSteps,
+  readSettingSteps,
   type Db,
   type ToolGrantAuditRow,
   type ToolGrantRow,
@@ -13,7 +14,15 @@ import {
 
 /** Where a tool result goes. DMs are a destination of their own and never match a grant. */
 export type ToolDestination =
-  | { kind: "slack_channel"; teamId: string; channelId: string; external: boolean }
+  | {
+      kind: "slack_channel";
+      teamId: string;
+      channelId: string;
+      external: boolean;
+      /** Installation generation and approval revision from the verified Slack channel actor. */
+      generation: number;
+      revision: number;
+    }
   | { kind: "slack_dm" }
   | { kind: "planning" }
   | { kind: "code" };
@@ -84,6 +93,7 @@ export function readOperation(provider: string, operation: string): boolean {
   return /^(get|list|search|read)(_[a-z0-9]+){0,4}$/.test(verb);
 }
 
+const OPERATION = /^[a-z0-9_]{1,40}\.[a-z0-9_]{1,60}$/;
 const bounded = (resource: string) => RESOURCE.test(resource) && !resource.includes("..");
 
 type Place = { destination: GrantDestination; teamId: string; channelId: string };
@@ -129,6 +139,25 @@ export function openToolGrants(options: {
     return usable ? found : null;
   }
 
+  /**
+   * The context's grant place. A channel must still be the one an admin approved, at the
+   * installation generation and approval revision the request was verified against
+   * (the binding src/slack keeps in `slack.channel:<workspace>`).
+   */
+  async function scope(context: ToolContext): Promise<Place | string> {
+    const place = placeFor(context);
+    const { destination } = context;
+    if (typeof place === "string" || destination.kind !== "slack_channel") return place;
+    const stored = await db.run((q) => readSettingSteps(q, `slack.channel:${context.workspaceId}`));
+    const binding = stored === null ? null : (JSON.parse(stored) as Record<string, unknown>);
+    const approved =
+      binding?.teamId === destination.teamId &&
+      binding.channelId === destination.channelId &&
+      binding.generation === destination.generation &&
+      (binding.revision ?? 0) === destination.revision;
+    return approved ? place : "channel";
+  }
+
   async function matching(context: ToolContext, place: Place, want: Partial<ToolGrantRow>) {
     const rows = await db.run((q) => toolGrantsSteps(q, context.workspaceId));
     return rows.filter(
@@ -160,7 +189,7 @@ export function openToolGrants(options: {
       workspaceId: context.workspaceId,
       actor: actorKey(context.actor),
       connectionId: decided.connectionId ?? null,
-      operation,
+      operation: operation === "none" || OPERATION.test(operation) ? operation : "invalid",
       surface,
       decision: decided.allow ? "allow" : "deny",
       reason: decided.reason,
@@ -229,7 +258,7 @@ export function openToolGrants(options: {
       const { provider, operation, resource } = request;
       let dependency: ToolDependency | null = null;
       const allowed = await decide(context, "tool", operation, async () => {
-        const place = placeFor(context);
+        const place = await scope(context);
         if (typeof place === "string") return { allow: false, reason: place };
         if (!readOperation(provider, operation)) return { allow: false, reason: "operation" };
         if (!bounded(resource)) return { allow: false, reason: "resource" };
@@ -245,9 +274,15 @@ export function openToolGrants(options: {
     },
 
     async recheck(context, dependencies, surface) {
+      if (!dependencies.length)
+        return decide(context, surface, "none", async () => {
+          const place = await scope(context);
+          if (typeof place === "string") return { allow: false, reason: place };
+          return { allow: true, reason: "nothing_read" };
+        });
       for (const { grantId, connectionId, operation, resource } of dependencies) {
         const allowed = await decide(context, surface, operation, async () => {
-          const place = placeFor(context);
+          const place = await scope(context);
           if (typeof place === "string") return { allow: false, reason: place, connectionId };
           const grants = await matching(context, place, { id: grantId, operation, resource });
           if (!grants.length) return { allow: false, reason: "no_grant", connectionId };
