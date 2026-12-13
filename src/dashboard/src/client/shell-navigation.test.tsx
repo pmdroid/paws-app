@@ -2,11 +2,19 @@ import { afterEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { userSettingsPages, workspacePages, setSettingsAdmin } from "./settings-pages";
+import {
+  setExperimentShown,
+  setSettingsAdmin,
+  userSettingsPages,
+  workspacePages,
+} from "./settings-pages";
 import type { Route } from "./route";
 import { Breadcrumb, Navigation } from "./shell";
 
-afterEach(() => setSettingsAdmin(false));
+afterEach(() => {
+  setSettingsAdmin(false);
+  setExperimentShown("slackAgent", false);
+});
 
 function sidebar(
   admin: boolean,
@@ -123,4 +131,35 @@ test("the breadcrumb names the settings page and keeps its ancestors for screen 
   expect(crumb.textContent).toBe("Workspace/Agent instructions");
   expect(crumb.querySelector("[aria-current=page]")?.textContent).toBe("Agent instructions");
   expect(crumb.querySelector("span")?.className).toContain("max-md:sr-only");
+});
+
+test("with the Slack agent switch on, Overview appears once under Workspace and never under Settings", () => {
+  setExperimentShown("slackAgent", true);
+  const route: Route = { view: "workspace", page: "overview" };
+  const admin = sidebar(true, "/workspace/overview", route);
+  expect(admin.filter((link) => link.text === "Overview" && link.href !== "/")).toEqual([
+    { text: "Overview", href: "/workspace/overview", current: "page", group: "Workspace pages" },
+  ]);
+  // The main work dashboard's Overview keeps its own entry.
+  expect(admin.filter((link) => link.href === "/")).toMatchObject([
+    { text: "Overview", group: "Work" },
+  ]);
+  const settings = sidebar(true, "/settings", { view: "settings" });
+  expect(settings.filter((link) => link.group === "Settings pages").map((l) => l.text)).toEqual([
+    "Your account",
+    "Agent accounts",
+  ]);
+  expect(settings.find((link) => link.current === "page")?.text).toBe("Your account");
+  const member = sidebar(false, "/settings", { view: "settings" });
+  expect(member.map((link) => link.href)).not.toContain("/workspace/overview");
+  expect(member.find((link) => link.current === "page")?.text).toBe("Your account");
+
+  setSettingsAdmin(true);
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter initialEntries={["/workspace/overview"]}>
+      <Breadcrumb authenticated route={route} detail={null} />
+    </MemoryRouter>,
+  );
+  expect(document.querySelector("nav")!.textContent).toBe("Workspace/Overview");
 });

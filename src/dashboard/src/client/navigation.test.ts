@@ -50,8 +50,11 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     expect(result.title).toContain(page.name);
   }
   setExperimentShown("slackAgent", false);
+  // With the switch off, Workspace › Overview falls back to the admin's Workspace landing page.
+  expect(settingsPageRoute("overview")).toEqual({ view: "workspace", page: "overview" });
   const closed = render({ ...model, route: settingsPageRoute("overview") });
-  expect(closed.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe("Your account");
+  expect(closed.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe("Agents");
+  expect(closed.content).not.toContain("settings-overview");
 });
 
 test("empty pages retain their own heading and empty state", () => {

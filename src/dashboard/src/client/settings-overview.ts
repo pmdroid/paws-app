@@ -3,7 +3,7 @@ import { latestDoctorChecks } from "./doctor-checks";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import {
-  isUserSettingsPage,
+  isWorkspacePage,
   onSettingsRoleChange,
   onWorkspacePagesChange,
   openableSettingsPages,
@@ -45,11 +45,7 @@ const SWITCH_NAMES: Record<string, string> = {
 const empty = (): Summaries => ({ flags: null, mcp: null, doctor: null });
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-export function overviewState(
-  id: SettingsPage,
-  summaries: Summaries,
-  admin: boolean,
-): string | null {
+function overviewState(id: SettingsPage, summaries: Summaries): string | null {
   if (id === "experimental" && summaries.flags) {
     const on = Object.keys(SWITCH_NAMES).filter((key) => summaries.flags![key] === true);
     if (on.length === 0) return "All off";
@@ -59,11 +55,11 @@ export function overviewState(
       ? `Slack agent and connections on${rest ? ` · ${rest} more on` : ""}`
       : `${on.length} of ${Object.keys(SWITCH_NAMES).length} on`;
   }
-  if (id === "mcp-servers" && admin && summaries.mcp)
+  if (id === "mcp-servers" && summaries.mcp)
     return summaries.mcp.servers === 0
       ? "No servers yet"
       : `${plural(summaries.mcp.servers, "server")} · ${summaries.mcp.on} on`;
-  if (id === "integrations" && admin && summaries.doctor)
+  if (id === "integrations" && summaries.doctor)
     return summaries.doctor.missing === 0
       ? `All ${plural(summaries.doctor.checks, "prerequisite")} pass`
       : `${plural(summaries.doctor.missing, "prerequisite")} missing`;
@@ -72,11 +68,9 @@ export function overviewState(
 
 type Page = ReturnType<typeof openableSettingsPages>[number];
 
-function row(page: Page, summaries: Summaries, admin: boolean, viewOnly: boolean): string {
-  const state = overviewState(page.id, summaries, admin);
-  const detail =
-    state ??
-    `${viewOnly ? "View only · " : ""}${(page.sections as readonly string[]).slice(0, 3).join(", ")}`;
+function row(page: Page, summaries: Summaries): string {
+  const state = overviewState(page.id, summaries);
+  const detail = state ?? (page.sections as readonly string[]).slice(0, 3).join(", ");
   return `<div class="ds-setting settings-overview-row" data-overview-page="${page.id}"><div><a href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${esc(page.name)}</a><p class="ds-hint">${esc(page.description)}</p></div><p class="settings-overview-state"${state ? ' role="status"' : ""}>${esc(detail)}</p></div>`;
 }
 
@@ -85,36 +79,27 @@ function section(id: string, title: string, hint: string, rows: string[]): strin
   return `<section aria-labelledby="overview-${id}"><h2 class="ds-settings-section" id="overview-${id}">${title}</h2><p class="ds-hint settings-overview-hint">${hint}</p>${rows.join("")}</section>`;
 }
 
+/** Workspace destinations an admin may open. A member gets nothing: the page is admin-only. */
 export function renderOverview(summaries: Summaries): string {
-  const admin = settingsAreEditable();
-  const pages = openableSettingsPages().filter((page) => page.id !== "overview");
-  const personal = pages.filter((page) => isUserSettingsPage(page.id));
-  const workspace = pages.filter((page) => !isUserSettingsPage(page.id));
+  if (!settingsAreEditable()) return "";
+  const workspace = openableSettingsPages().filter(
+    (page) => page.id !== "overview" && isWorkspacePage(page.id),
+  );
   const leading = LEADING.flatMap((id) => workspace.filter((page) => page.id === id));
   const rest = workspace.filter((page) => !LEADING.includes(page.id));
-  const workspaceRows = (list: Page[]) => list.map((page) => row(page, summaries, admin, !admin));
+  const rows = (list: Page[]) => list.map((page) => row(page, summaries));
   return (
     section(
-      "personal",
-      "Personal",
-      "Only you. These change your own sign-in and the agent accounts you sign in to.",
-      personal.map((page) => row(page, summaries, admin, false)),
-    ) +
-    section(
       "workspace",
-      "Workspace",
-      admin
-        ? "Everyone in the workspace. A change here applies to every member and every run."
-        : "Everyone in the workspace. Only a workspace admin can change these.",
-      workspaceRows(leading),
+      "Services and access",
+      "Connected services, the Slack agent, agents and who may change them.",
+      rows(leading),
     ) +
     section(
       "more",
       "More workspace settings",
-      admin
-        ? "How work runs, merges and is stored, for everyone."
-        : "Only a workspace admin can change these.",
-      workspaceRows(rest),
+      "How work runs, merges and is stored, for everyone.",
+      rows(rest),
     )
   );
 }
@@ -153,8 +138,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
   const load = () => {
     const current = ++generation;
     const target = engine!;
-    const admin = settingsAreEditable();
     const fresh = () => current === generation && engine === target;
+    if (!settingsAreEditable()) return;
     void read<Flags>(target, "/api/settings/experimental")
       .then((flags) => {
         if (!fresh()) return;
@@ -162,7 +147,7 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
         paint();
       })
       .catch((error: unknown) => journalCaught(error, "settings-overview.flags", null));
-    if (admin && openableSettingsPages().some((page) => page.id === "mcp-servers"))
+    if (openableSettingsPages().some((page) => page.id === "mcp-servers"))
       void read<{ servers?: { enabled?: boolean }[] }>(target, "/api/settings/mcp-servers")
         .then(({ servers = [] }) => {
           if (!fresh()) return;

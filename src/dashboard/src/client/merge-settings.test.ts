@@ -49,7 +49,8 @@ const REPOSITORY_KEYS = [
 
 describe("Settings → Merging", () => {
   test("is a workspace page after Agents", () => {
-    expect(WORKSPACE_PAGES.map((page) => page.id).indexOf("merging")).toBe(1);
+    const ids = WORKSPACE_PAGES.map((page) => page.id);
+    expect(ids.indexOf("merging")).toBe(ids.indexOf("agents") + 1);
     expect(parseRoute("/workspace/merging")).toEqual({ view: "workspace", page: "merging" });
   });
 
