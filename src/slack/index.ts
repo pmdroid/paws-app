@@ -13,6 +13,7 @@ export { SLACK_INSTALL_SCOPES, slackCapabilities, slackConnectionsSteps } from "
 export type { SlackCapabilities } from "./manifest";
 export { createSlackRevocation } from "./revoke";
 export { createSlackLinks } from "./links";
+export type { SlackChannelActor } from "./actor";
 export {
   acceptSlackInteraction,
   acceptSlackMention,
@@ -23,6 +24,7 @@ export {
   directGateSteps,
   slackReplyAllowedSteps,
 } from "./threads";
+export type { SlackChannelChatLane } from "./threads";
 export type { SlackToolProvider } from "./tools";
 export {
   slackLinearTools,
