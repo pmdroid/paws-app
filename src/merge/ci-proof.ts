@@ -13,7 +13,7 @@ import type { PullFacts } from "../github";
 export async function proveFailedCi(
   store: Db,
   itemId: string,
-  { head, readiness }: PullFacts,
+  { head, readiness, containsMain }: PullFacts,
   repository: { owner: string; repo: string },
   policy: PolicyDigests | null,
 ) {
@@ -50,6 +50,16 @@ export async function proveFailedCi(
   const steps = new Map(accepted.steps.map((step) => [step.id, step]));
   const mappings = policy.ci.map((mapping) => ({ ...mapping, pattern: ciPattern(mapping.ci) }));
   const urlPrefix = `https://github.com/${repository.owner}/${repository.repo}/actions/runs/`;
+  const runOf = (url: string | null) => /\/actions\/runs\/(\d+)(?:\/|$)/.exec(url ?? "")?.[1];
+  const dependent = (check: (typeof failures)[number]) =>
+    failures.some(
+      (cause) =>
+        cause !== check &&
+        runOf(cause.url) !== undefined &&
+        runOf(cause.url) === runOf(check.url) &&
+        Date.parse(check.startedAt ?? "") >= Date.parse(cause.completedAt ?? ""),
+    );
+  let causes = 0;
   for (const failure of failures) {
     if (!readiness.failedActions?.includes(failure.name)) return null;
     const action = failure.url?.toLowerCase().startsWith(urlPrefix.toLowerCase())
@@ -62,6 +72,9 @@ export async function proveFailedCi(
     for (const job of jobs)
       if (job.name === failure.name && (action[2] === undefined || job.id === Number(action[2])))
         seenJobs.add(job.id);
+    runIds.add(runId);
+    if (dependent(failure)) continue;
+    causes += 1;
     const matched = mappings.filter(({ pattern }) => pattern.test(failure.name));
     if (!matched.length) return null;
     for (const { id, selectsTests } of matched) {
@@ -79,15 +92,20 @@ export async function proveFailedCi(
         );
         const proven =
           step.testSelection?.head === accepted.head
-            ? testFilesProven(step, job?.tests, repository.repo, head === accepted.head)
+            ? testFilesProven(
+                step,
+                job?.tests,
+                repository.repo,
+                head === accepted.head && containsMain,
+              )
             : null;
         if (!proven) return null;
         unreached ||= proven === "unreached";
       }
       checkIds.add(id);
     }
-    runIds.add(runId);
   }
+  if (!causes) return null;
   if (ciRun && runIds.has(ciRun.runId) && ciRun.failedJobs?.some((job) => !seenJobs.has(job.id)))
     return null;
   return { runIds: [...runIds], checks: [...checkIds].sort(), unreached };

@@ -75,7 +75,12 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
           logReads++;
           return {
             status: 200,
-            body: "    at (test/a.test.ts:124:8)\n(fail) rejects invalid updates",
+            body: [
+              "test/a.test.ts:",
+              "    at (test/b.test.ts:9:3)",
+              "    at (test/a.test.ts:124:8)",
+              "(fail) rejects invalid updates",
+            ].join("\n"),
           };
         }
         if (++jobReads === 1) return { status: 503, body: {} };

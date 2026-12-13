@@ -294,25 +294,34 @@ function failingTests(log: string, token: string) {
   const clean = cleanLogLines(redactAgentText(log, [token])).join("\n");
   const xml = clean.match(/<(testsuites?)\b[\s\S]*?<\/\1>/)?.[0];
   const junit = xml && parseJunit(xml);
-  const location = (text: string) => text.match(/[^\s():]+\.[\w]+:\d+(?=[:\s)]|$)/)?.[0] ?? null;
+  const frames = (text: string) =>
+    [...text.matchAll(/[^\s():]+\.[\w]+:\d+(?=[:\s)]|$)/gm)].map(([frame]) => frame);
+  const inFile = (frame: string, file: string | null | undefined) => {
+    const path = frame.replace(/:\d+$/, "");
+    return !file || path === file || path.endsWith(`/${file}`);
+  };
+  const owner = (found: string[], file: string | null | undefined) =>
+    found.find((frame) => inFile(frame, file)) ?? file ?? found[0] ?? null;
   if (junit && junit.ok && junit.failures.some((test) => test.name))
     return junit.failures
       .flatMap((test) =>
-        test.name
-          ? [{ name: test.name, location: location(test.message) ?? test.file ?? null }]
-          : [],
+        test.name ? [{ name: test.name, location: owner(frames(test.message), test.file) }] : [],
       )
       .slice(0, 5);
   const tests = [];
-  let at: string | null = null;
+  let found: string[] = [];
+  let file: string | null = null;
   for (const line of clean.split("\n")) {
-    if (/\.test\.[\w]+:$/.test(line)) at = null;
-    if (line.trimStart().startsWith("at ")) at ??= location(line);
+    if (/\.test\.[\w]+:$/.test(line)) {
+      found = [];
+      file = line.trim().slice(0, -1);
+    }
+    if (line.trimStart().startsWith("at ")) found.push(...frames(line).slice(0, 1));
     const failed = line.match(/^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/);
     if (!failed) continue;
-    tests.push({ name: failed[1]!, location: at });
+    tests.push({ name: failed[1]!, location: owner(found, file) });
+    found = [];
     if (tests.length === 5) break;
-    at = null;
   }
   return tests;
 }
