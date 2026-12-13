@@ -14,12 +14,7 @@ import {
 } from "./item-reads";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { issueVmAllowanceSteps } from "../issue-vm";
-import {
-  capacityWaitReadySteps,
-  itemOwnerScopeSteps,
-  quotaOnlyRefusal,
-  type RunnerPlacement,
-} from "../runner-placement";
+import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
@@ -421,7 +416,6 @@ import {
   IDENTITY_REJECTION,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
-  RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
@@ -432,8 +426,6 @@ import {
   SavedWorkRewritten,
   type RunnerRepositoryRefusal,
   type RunnerSetupNeed,
-  placementWaitMs,
-  resumeRetrySpreadMs,
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
@@ -447,11 +439,9 @@ import {
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
-  accrueAwake,
   getQueuePosition,
   clearQueueWait,
   queueWaitSince,
-  activeRunnerIdsSteps,
   announceLinearTurnSteps,
   artifactPublicationReadySteps,
   assertLinearSessionCleanupSteps,
@@ -559,7 +549,6 @@ import {
   ownerHasSignedInAgentAccountSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
-  releaseIssueVmSteps,
   workspaceMemberSteps,
   itemSpecificationRevisionSteps,
   landedTaskBlockersSteps,
@@ -857,6 +846,20 @@ import {
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
+import {
+  capacityWaitIn,
+  helperRunner,
+  nextRunnerWait,
+  ownerRunnerInsteadSteps,
+  readString,
+  runnerWaitMs,
+  runnerWorkspace,
+  settleItemAwake,
+  waitingForConversation,
+  waitingForRunnerSlot,
+  waitWithoutAwake,
+  type RunnerWaitState,
+} from "./runner-waits";
 import { PULL_REVIEW_POLL_MS, handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import {
   rerunItemCi,
@@ -2308,26 +2311,6 @@ export class Orchestrator {
     }
   }
 
-  private *ownerRunnerInsteadSteps(q: Q, itemId: string): Steps<boolean> {
-    const preview = this.options.intakePlacement?.previewSteps;
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (!preview || !item?.brief?.issueVmIntake || !item.sessionKey || item.state !== "queued")
-      return false;
-    const vm = yield* latestItemIssueVmSteps(q, itemId);
-    const live = hasLiveIssueVm(vm);
-    if (live && (vm!.state !== "creating" || vm!.runnerId !== null)) return false;
-    const candidates = yield* preview(q, {
-      sessionId: item.sessionKey,
-      purpose: "helper",
-      role: "implementer",
-      profile: helperProfile(resolveAgentProfiles(loadSettings(this.options.pawsRoot)).implementer),
-    });
-    if (!candidates.length) return false;
-    if (live && !(yield* releaseIssueVmSteps(q, { id: vm!.id, now: this.now() }))) return false;
-    if (live) afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${itemId}`));
-    return true;
-  }
-
   private async needsIssueVmForIntake(sessionId: string) {
     const preview = this.options.intakePlacement?.previewSteps;
     if (!preview) return false;
@@ -2724,6 +2707,7 @@ export class Orchestrator {
   }
 
   private register(): void {
+    const waits = this.runnerWaitState();
     const loop = this.options.jobs;
     const jobs: Pick<typeof loop, "register"> = {
       register: (queue, handler) =>
@@ -2862,14 +2846,14 @@ export class Orchestrator {
     });
     jobs.register(JOB_KIND.start, async (job, context) => {
       if (await this.waitingForConversation(job, context)) return;
-      if (await this.waitingForRunnerSlot(job)) return;
+      if (await waitingForRunnerSlot(waits, job)) return;
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
       if (await this.waitingForItemOwner(job, context)) return;
       if (await this.waitingForConversation(job, context)) return;
-      if (await this.waitingForRunnerSlot(job)) return;
+      if (await waitingForRunnerSlot(waits, job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
       await this.announceFixRound(job);
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
@@ -2917,7 +2901,7 @@ export class Orchestrator {
             job = { ...job, payload: rest };
         };
         if (
-          await this.waitingForRunnerSlot(job, async () => {
+          await waitingForRunnerSlot(waits, job, async () => {
             await clearWait();
             return job;
           })
@@ -2955,7 +2939,7 @@ export class Orchestrator {
               (await this.askAboutModel(item.id, error)))
           )
             return;
-          const wait = await this.nextRunnerWait(job, error);
+          const wait = await nextRunnerWait(waits, job, error);
           if (!wait || !(await context.isCurrent())) throw error;
           journalCaught(
             error,
@@ -2966,8 +2950,8 @@ export class Orchestrator {
           );
           await clearWait();
           const waitingId = readString(job.payload, "itemId");
-          if (waitingId) await this.settleItemAwake(waitingId);
-          await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait);
+          if (waitingId) await settleItemAwake(waits, waitingId);
+          await waitForRunnerSlot(this.store, job, this.now(), runnerWaitMs(waits, wait), wait);
         }
       });
     });
@@ -3047,7 +3031,7 @@ export class Orchestrator {
       }
       if (waiting === undefined) return;
       const waitingId = readString(job.payload, "itemId");
-      if (waitingId) await this.settleItemAwake(waitingId);
+      if (waitingId) await settleItemAwake(waits, waitingId);
       const parked = await parkMerge(this.store, job, this.now(), waiting);
       if (parked === "parked" || parked === "lost") return;
       const itemId = readString(job.payload, "itemId");
@@ -3567,6 +3551,7 @@ export class Orchestrator {
   }
 
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
+    const waits = this.runnerWaitState();
     let capacityRun: { itemId: string; runId: string } | undefined;
     let capacityParked = false;
     try {
@@ -3583,7 +3568,7 @@ export class Orchestrator {
         (await context.isCurrent())
       ) {
         if (item.state === "verifying") {
-          await this.settleItemAwake(item.id);
+          await settleItemAwake(waits, item.id);
           await deferWorkItem(this.store, item, {
             retry: 0,
             retryCandidateCi: true,
@@ -3596,7 +3581,7 @@ export class Orchestrator {
           return;
         }
         if (item.state === "running" && job.queue === JOB_KIND.start) {
-          await this.settleItemAwake(item.id);
+          await settleItemAwake(waits, item.id);
           const now = this.now();
           const inserted = await this.store.transaction(function* (q) {
             if (!(yield* context.isCurrentSteps(q))) return false;
@@ -3663,7 +3648,7 @@ export class Orchestrator {
         return;
       if (await this.askAboutModel(item.id, error)) return;
       const capacityWait = capacityWaitIn(error);
-      const modelWait = capacityWait?.modelWait ? await this.nextRunnerWait(job, error) : null;
+      const modelWait = capacityWait?.modelWait ? await nextRunnerWait(waits, job, error) : null;
       if (
         modelWait &&
         !(item.state === "queued" && sameRunnerWait(runnerCapacityWait(job.payload), modelWait)) &&
@@ -3694,7 +3679,7 @@ export class Orchestrator {
       if (resetAt !== null) {
         const { agent, resetsAt } = error as Error & { agent: string; resetsAt: number | null };
         if (await this.leaveCoolingAgent(item, job, error)) return;
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           usageLimitUntil: resetsAt,
           retry: retryCount(job.payload),
@@ -3724,11 +3709,16 @@ export class Orchestrator {
             if (yield* context.isCurrentSteps(q))
               yield* closeActiveRunSteps(q, item.currentRunId!, now);
           });
-        const wait = await this.nextRunnerWait(job, error);
+        const wait = await nextRunnerWait(waits, job, error);
         if (
           wait &&
-          (await waitForRunnerSlot(this.store, job, this.now(), this.runnerWaitMs(wait), wait)) ===
-            "parked"
+          (await waitForRunnerSlot(
+            this.store,
+            job,
+            this.now(),
+            runnerWaitMs(waits, wait),
+            wait,
+          )) === "parked"
         ) {
           capacityParked = true;
           return;
@@ -3743,7 +3733,7 @@ export class Orchestrator {
         throw error;
       }
       if (slotsBusy(error)) {
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
           delayMs: SLOTS_BUSY_RETRY_MS,
@@ -3760,17 +3750,17 @@ export class Orchestrator {
         );
         return;
       }
-      const wait = await this.nextRunnerWait(job, error);
+      const wait = await nextRunnerWait(waits, job, error);
       if (wait) {
         // Settle the attempt before the park. The parked interval is waiting, not a lease expiry,
         // and the item keeps this run (PAS-898).
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         if (
           (await waitForRunnerSlot(
             this.store,
             job,
             this.now(),
-            this.runnerWaitMs(wait, job.queue === JOB_KIND.resume),
+            runnerWaitMs(waits, wait, job.queue === JOB_KIND.resume),
             wait,
           )) === "lost"
         )
@@ -3827,7 +3817,7 @@ export class Orchestrator {
           transientRetryDelayMs(retry + 1, error, this.options.retryBaseMs),
           DATABASE_RETRY_CAP_MS,
         );
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           retry,
           delayMs,
@@ -3882,7 +3872,7 @@ export class Orchestrator {
 
         const diskFull = isHostDiskFull(error);
         if (diskFull) await this.noteHostDiskFull(item.id, error);
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           retry,
           delayMs,
@@ -3912,7 +3902,7 @@ export class Orchestrator {
         );
       // A start is only claimed while its item is queued, so its retries continue as a resume.
       else if (job.queue === JOB_KIND.start && item.state === "running") {
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(waits, item.id);
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
           delayMs: transientRetryDelayMs(1, error, this.options.retryBaseMs),
@@ -4157,7 +4147,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const now = this.now();
     const runnersUrl = this.options.runnersUrl ?? dashboardUrl("http://127.0.0.1:8787", "/runners");
-    await this.settleItemAwake(item.id);
+    await settleItemAwake(this.runnerWaitState(), item.id);
     const asked = await this.store.transaction((q) =>
       this.askRunnerRepositorySteps(q, item.id, refused, runnersUrl, now),
     );
@@ -4206,7 +4196,7 @@ export class Orchestrator {
       typeof fault !== "string" && item.currentRunId
         ? (await this.profileSnapshot(item.currentRunId)).implementer
         : null;
-    await this.settleItemAwake(item.id);
+    await settleItemAwake(this.runnerWaitState(), item.id);
     const { itemRunners } = this.options;
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -4362,74 +4352,6 @@ export class Orchestrator {
     return `You don't have a runner Paws can use yet. Create a VM or add a host here: ${url}. I'll start on my own once it's ready.`;
   }
 
-  private async nextRunnerWait(job: Job, caught: unknown): Promise<RunnerCapacityWaitState | null> {
-    const error = capacityWaitIn(caught);
-    if (!error) return null;
-    const busy = error.runnerIds.length > 0;
-    const previous = runnerCapacityWait(job.payload);
-    // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
-    // its clock starts when the runners stop being offered.
-    const waited = previous && previous.runnerIds.length > 0 === busy ? previous : null;
-    if (!busy && !error.modelWait && waited && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS)
-      return null;
-    return {
-      since: waited?.since ?? this.now(),
-      attempt: waited ? waited.attempt + 1 : 0,
-      runnerIds: error.runnerIds,
-      ...(error.modelProbe ? { modelProbe: error.modelProbe } : {}),
-      ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
-      online: waited?.online ?? (await this.store.run((q) => activeRunnerIdsSteps(q, this.now()))),
-      ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
-      ...(error.modelWait ? { reason: error.message } : {}),
-    };
-  }
-
-  private runnerWaitMs(wait: RunnerCapacityWaitState, recoveringResume = false): number {
-    const baseMs = placementWaitMs(wait.attempt, this.options.placementPollMs);
-    return recoveringResume ? baseMs - resumeRetrySpreadMs(baseMs, this.options.random) : baseMs;
-  }
-
-  private async waitingForConversation(
-    job: Job,
-    context: { isCurrent(): Promise<boolean> },
-  ): Promise<boolean> {
-    const itemId = readString(job.payload, "itemId");
-    const talk = itemId === null ? null : await this.options.conversations?.();
-    if (!talk || (await talk.open(itemId!)).length === 0 || !(await context.isCurrent()))
-      return false;
-    await waitForMergeTurn(this.store, job, this.now(), PULL_REVIEW_POLL_MS);
-    return true;
-  }
-
-  private async waitingForRunnerSlot(job: Job, beforePark?: () => Promise<Job>): Promise<boolean> {
-    const waited = runnerCapacityWait(job.payload);
-    const itemId = readString(job.payload, "itemId");
-    const item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (
-      !waited ||
-      !item ||
-      item.cancelRequested ||
-      !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
-      this.shuttingDown ||
-      (waited.runnerIds.length === 0 && this.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||
-      this.now() - waited.since >= (waited.holdMs ?? Infinity)
-    )
-      return false;
-    const runId = item.currentRunId ?? "";
-    const now = this.now();
-    if (
-      await this.store.run((q) =>
-        capacityWaitReadySteps(q, runId, waited, now, this.options.accountChecks),
-      )
-    )
-      return false;
-    const next = { ...waited, attempt: waited.attempt + 1 };
-    job = (await beforePark?.()) ?? job;
-    const delayMs = this.runnerWaitMs(next, job.queue === JOB_KIND.resume);
-    await waitForRunnerSlot(this.store, job, this.now(), delayMs, next);
-    return true;
-  }
-
   /**
    * Parks a merge job whose push GitHub refused in a push outage, or that the outage held. The
    * item keeps its state and its work, and the attempt is not spent. False for any other error.
@@ -4475,7 +4397,7 @@ export class Orchestrator {
     operation: "start" | "re-verify" | "merge",
   ): Promise<true> {
     const itemId = readString(job.payload, "itemId");
-    if (itemId) await this.settleItemAwake(itemId);
+    if (itemId) await settleItemAwake(this.runnerWaitState(), itemId);
     const held = {
       ...job,
       payload: { ...(job.payload as Record<string, unknown>), githubWorkspaceFaultLogged: true },
@@ -4728,7 +4650,7 @@ export class Orchestrator {
         ("runnerId" in fallback && unchangingErrorQuestion(error, item.linearIdentifier))
       )
         throw error;
-      await this.settleItemAwake(itemId);
+      await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
   }
@@ -4748,7 +4670,9 @@ export class Orchestrator {
       await this.readRepositoryAdmission(item);
     const now = this.now();
     if (ownFirst && item.brief?.issueVmIntake)
-      await this.store.transaction((q) => this.ownerRunnerInsteadSteps(q, item.id));
+      await this.store.transaction((q) =>
+        ownerRunnerInsteadSteps(this.runnerWaitState(), q, item.id),
+      );
     if (ownFirst && (await this.ownRunnerFree(item, config, now))) return null;
     const prepared = await this.store.transaction(
       function* (this: Orchestrator, q: Q) {
@@ -4762,7 +4686,7 @@ export class Orchestrator {
       }.bind(this),
     );
     if (prepared && "reason" in prepared) {
-      await this.settleItemAwake(item.id);
+      await settleItemAwake(this.runnerWaitState(), item.id);
       await this.noteRunnerSetup([item.id], config, new Map([[item.id, prepared]]));
       return false;
     }
@@ -4937,7 +4861,7 @@ export class Orchestrator {
       (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
       (item.state === "running" && job.queue === JOB_KIND.start)
     ) {
-      await this.settleItemAwake(item.id);
+      await settleItemAwake(this.runnerWaitState(), item.id);
       await deferWorkItem(this.store, item, {
         retry: 0,
         delayMs: Math.max(0, at - now),
@@ -5105,45 +5029,6 @@ export class Orchestrator {
     }
   }
 
-  private helperRunner(
-    item: WorkItemRecord,
-    purpose: "classify" | "select_repository",
-  ): typeof runAgent | undefined {
-    if (!this.options.remoteExecution) return undefined;
-    if (!item.sessionKey) throw new Error("Remote helper requires a Linear session");
-    const { remoteExecution } = this.options;
-    const sessionId = item.sessionKey;
-    return async (input) => {
-      const vm = item.brief?.issueVmIntake
-        ? await this.store.run((q) => latestItemIssueVmSteps(q, item.id))
-        : null;
-      const vmReady = vm?.state === "awake" && !vm.operation && vm.runnerId;
-      if (
-        item.brief?.issueVmIntake &&
-        !vmReady &&
-        !(await this.store.transaction((q) => this.ownerRunnerInsteadSteps(q, item.id)))
-      )
-        throw new RunnerUnavailableError("Waiting for its issue VM to be created");
-      return remoteExecution.agentForSession(
-        sessionId,
-        purpose,
-        this.helperLaneWait(item.id),
-        item.id,
-        vmReady || undefined,
-      )(input);
-    };
-  }
-
-  /** Time a helper spends held back by a busy helper lane counts as waiting, not work. */
-  private helperLaneWait(itemId: string): (waiting: boolean) => Promise<void> {
-    return async (waiting) => {
-      const job = this.leasedJobs.get(itemId);
-      if (!job) return;
-      const clock = this.options.clock ?? systemClock;
-      await markJobAwakeWait(this.store, job, waiting, clock.mono(), clock.now(), "runner");
-    };
-  }
-
   private async repositoryBeforeSelection(item: WorkItemRecord): Promise<RepositoryBinding | null> {
     const bound = await this.repositoryForItem(item);
     if (bound) return bound;
@@ -5250,7 +5135,7 @@ export class Orchestrator {
         helper: profiles
           ? profiles.helper
           : await this.resolveHelperProfile(item.id, readAgentSettings(config).defaults.helper),
-        agentRunner: this.helperRunner(item, "classify"),
+        agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         request: async (signal) =>
           this.classificationRequest(
             sessionKey,
@@ -5342,7 +5227,7 @@ export class Orchestrator {
         helper,
         signal: controller.signal,
         launch: (input) => this.launchAgent(input),
-        agentRunner: this.helperRunner(item, "classify"),
+        agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         onCleanupFailure: () => this.blockConversation(item.id),
         planning: await this.planningSessions(),
       });
@@ -6023,7 +5908,9 @@ export class Orchestrator {
         home: this.options.home ?? homedir(),
         checkoutExclusions: checkout.agent,
         ...(worktreeStartRef(item) ? { startRef: worktreeStartRef(item) } : {}),
-        ...(this.options.remoteExecution ? { workspace: this.runnerWorkspace(run.id) } : {}),
+        ...(this.options.remoteExecution
+          ? { workspace: runnerWorkspace(this.runnerWaitState(), run.id) }
+          : {}),
         ...(this.mirrorsOff() ? { storedCandidate: true } : {}),
         signal: controller.signal,
         promptRunner,
@@ -6049,7 +5936,7 @@ export class Orchestrator {
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
       });
       if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
-        await this.settleItemAwake(item.id);
+        await settleItemAwake(this.runnerWaitState(), item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))
         await this.settleLinearCommentBrief(item, comments);
       await this.assertJobCurrent(item.id);
@@ -7630,7 +7517,7 @@ export class Orchestrator {
             rulecheckMode: input.rulecheckMode,
             ...(input.testRetries ? { testRetries: input.testRetries } : {}),
           },
-          worktreePath: this.runnerWorkspace(checksRunId),
+          worktreePath: runnerWorkspace(this.runnerWaitState(), checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
           closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
@@ -7872,7 +7759,8 @@ export class Orchestrator {
             },
             now: () => this.now(),
             sleep: (ms) =>
-              this.waitWithoutAwake(
+              waitWithoutAwake(
+                this.runnerWaitState(),
                 item.id,
                 "runner",
                 ms,
@@ -7902,6 +7790,7 @@ export class Orchestrator {
     signal: AbortSignal | undefined,
     assertCurrent: () => Promise<void>,
   ): Promise<void> {
+    const waits = this.runnerWaitState();
     const runId = item.currentRunId;
     if (runId === null) return;
     const { pollMs, askAfterMs } = this.options.runnerWait ?? {};
@@ -7915,7 +7804,7 @@ export class Orchestrator {
       },
       now: () => this.now(),
       sleep: (ms) =>
-        this.waitWithoutAwake(item.id, "runner", ms, signal, this.options.runnerWait?.sleep),
+        waitWithoutAwake(waits, item.id, "runner", ms, signal, this.options.runnerWait?.sleep),
       waiting: async (reason) => {
         if (stepId)
           await this.store.transaction((q) =>
@@ -8501,7 +8390,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           });
           return conflictsAt(read, head);
         },
-        sleep: (ms) => this.waitWithoutAwake(item.id, "ci", ms, signal),
+        sleep: (ms) => waitWithoutAwake(this.runnerWaitState(), item.id, "ci", ms, signal),
         waitForDelivery: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
         now: () => this.now(),
         ...(this.options.ciRecheckWait ?? {}),
@@ -12036,7 +11925,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               opts?: { create?: boolean },
             ) {
               const item = yield* getWorkItemSteps(q, itemId);
-              if (!item || (yield* this.ownerRunnerInsteadSteps(q, itemId))) return null;
+              if (!item || (yield* ownerRunnerInsteadSteps(this.runnerWaitState(), q, itemId)))
+                return null;
               const now = this.now();
               if (
                 (this.repositoryAdmission(q, item) === undefined ||
@@ -12228,7 +12118,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<ItemRunnerVerdicts | null> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || !config) return null;
-    if (item.brief?.issueVmIntake && !(yield* this.ownerRunnerInsteadSteps(q, itemId))) return null;
+    if (
+      item.brief?.issueVmIntake &&
+      !(yield* ownerRunnerInsteadSteps(this.runnerWaitState(), q, itemId))
+    )
+      return null;
     const profile = (yield* this.admissionProfilesSteps(q, item, config))?.implementer;
     if (!profile) return null;
     const verdicts = yield* itemRunners(
@@ -12570,7 +12464,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.readRunRepositoryConfig(item),
     );
     if (selection.profiles.implementer.agent === pause.agent) return false;
-    await this.settleItemAwake(item.id);
+    await settleItemAwake(this.runnerWaitState(), item.id);
     await deferWorkItem(this.store, item, {
       retry: 0,
       delayMs: 0,
@@ -16145,7 +16039,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     // A runner-backed item gets its candidate ref in the mirror, not a worktree.
     const worktree = this.options.remoteExecution
       ? {
-          path: this.runnerWorkspace(runId),
+          path: runnerWorkspace(this.runnerWaitState(), runId),
           repo: await this.ensureRecordedCandidate(item, placement, signal),
         }
       : await createWorktree({
@@ -16922,17 +16816,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  /** Where a runner-backed run stages the agent's input files; it is no checkout. */
-  private runnerWorkspace(runId: string): string {
-    const path = join(runDir(this.options.pawsRoot, runId), "workspace");
-    mkdirSync(path, { recursive: true, mode: 0o700 });
-    return path;
-  }
-
   private async selectRepository(
     item: WorkItemRecord,
     access: "read" | "write" = "write",
   ): Promise<boolean> {
+    const waits = this.runnerWaitState();
     if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
       throw new Error("Prior ACP process cleanup could not be verified");
     const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
@@ -17027,7 +16915,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           helper: await this.resolveHelperProfile(item.id, profiles.helper),
           signal: controller.signal,
           launch: this.launchAgent,
-          agentRunner: this.helperRunner(item, "select_repository"),
+          agentRunner: helperRunner(waits, item, "select_repository"),
           onCleanupFailure: () => this.blockConversation(item.id),
         });
         controller.signal.throwIfAborted();
@@ -17191,7 +17079,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           controller.signal.throwIfAborted();
 
           if (attempt < 3)
-            await this.waitWithoutAwake(item.id, "backoff", attempt * 500, controller.signal);
+            await waitWithoutAwake(waits, item.id, "backoff", attempt * 500, controller.signal);
         }
       }
       if (suggested)
@@ -17296,6 +17184,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   };
 
+  private runnerWaitState(): RunnerWaitState {
+    return {
+      store: this.store,
+      options: this.options,
+      leasedJobs: this.leasedJobs,
+      shuttingDown: () => this.shuttingDown,
+      now: () => this.now(),
+    };
+  }
+
+  private waitingForConversation(job: Job, context: { isCurrent(): Promise<boolean> }) {
+    return waitingForConversation(this.runnerWaitState(), job, context);
+  }
+
   private now(): number {
     return (this.options.clock ?? systemClock).now();
   }
@@ -17303,24 +17205,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async claimRun(runId: string): Promise<void> {
     const instanceId = this.options.instanceId;
     if (instanceId !== undefined) await this.store.run((q) => claimRunSteps(q, runId, instanceId));
-  }
-
-  private async waitWithoutAwake(
-    itemId: string,
-    reason: "ci" | "runner" | "backoff",
-    ms: number,
-    signal?: AbortSignal,
-    sleep?: (ms: number) => Promise<void>,
-  ): Promise<void> {
-    const clock = this.options.clock ?? systemClock;
-    const job = this.leasedJobs.get(itemId);
-    if (job) await markJobAwakeWait(this.store, job, true, clock.mono(), clock.now(), reason);
-    try {
-      if (sleep) await sleep(ms);
-      else await delay(ms, undefined, signal ? { signal } : {});
-    } finally {
-      if (job) await markJobAwakeWait(this.store, job, false, clock.mono(), clock.now(), reason);
-    }
   }
 
   private async waitForCiDelivery(itemId: string, head: string, ms: number, signal?: AbortSignal) {
@@ -17331,7 +17215,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           if (signal?.aborted || !wake.aborted) throw error;
         },
       );
-    await this.waitWithoutAwake(
+    await waitWithoutAwake(
+      this.runnerWaitState(),
       itemId,
       "ci",
       ms,
@@ -17349,12 +17234,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     } finally {
       await armCiWake(this.store, job.id, null);
     }
-  }
-
-  /** Records awake time up to this instant, under the item's category before the next wait. */
-  private async settleItemAwake(itemId: string): Promise<void> {
-    const clock = this.options.clock ?? systemClock;
-    await accrueAwake(this.store, itemId, clock.mono(), clock.now());
   }
 }
 
@@ -17498,12 +17377,6 @@ function closeoutFaults(payload: unknown): CloseoutFaults | null {
   const { head, reasons } = faults as { head?: unknown; reasons?: unknown };
   if (typeof head !== "string" || !Array.isArray(reasons)) return null;
   return { head, reasons: reasons.filter((entry) => typeof entry === "string") };
-}
-
-function readString(payload: unknown, key: string): string | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const value = (payload as Record<string, unknown>)[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function readBoolean(payload: unknown, key: string): boolean | null {
@@ -17673,14 +17546,6 @@ function sameRunnerWait(
       wait.holdMs ?? null,
     ]);
   return previous?.reason !== undefined && key(previous) === key(next);
-}
-
-function capacityWaitIn(error: unknown): RunnerCapacityWait | null {
-  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
-    if (current instanceof RunnerCapacityWait) return current;
-    current = current.cause;
-  }
-  return null;
 }
 
 /** A temporary owner conflict preserves the reverify request without spending attempts. */
