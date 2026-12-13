@@ -11,6 +11,7 @@ import {
   renderSettingsPage,
   searchSettings,
   ownSettingsPages,
+  workspacePages,
   setExperimentShown,
   setSettingsAdmin,
   settingsQuery,
@@ -133,15 +134,21 @@ test("every Settings and Workspace page shows its title and description with no 
   setExperimentShown("slackAgent", false);
 });
 
-test("the Settings overview exists only while the Slack agent switch is on", () => {
+test("Overview is a Workspace page for admins while the Slack agent switch is on", () => {
   for (const admin of [true, false]) {
     setSettingsAdmin(admin);
     setExperimentShown("slackAgent", false);
     expect(shownSettingsPage({ view: "settings" })).toBe("account");
-    expect(shownSettingsPage({ view: "settings", page: "overview" })).toBe("account");
-    expect(renderSettingsPage("overview")).toContain("<h1>Your account</h1>");
+    expect(shownSettingsPage({ view: "workspace", page: "overview" })).toBe(
+      admin ? "agents" : "account",
+    );
+    expect(renderSettingsPage("overview")).not.toContain("settings-overview");
     expect(settingsRedirect("/settings/overview")).toBe("/settings/account");
+    expect(settingsRedirect("/workspace/overview")).toBe(
+      admin ? "/workspace/agents" : "/settings/account",
+    );
     expect(ownSettingsPages().map((page) => page.id)).not.toContain("overview");
+    expect(workspacePages().map((page) => page.id)).not.toContain("overview");
     expect(searchSettings("overview")).toEqual([]);
     expect(searchSettings("more workspace settings")).toEqual([]);
     expect(
@@ -149,13 +156,31 @@ test("the Settings overview exists only while the Slack agent switch is on", () 
     ).toBe("Paws status · Your account");
 
     setExperimentShown("slackAgent", true);
-    expect(shownSettingsPage({ view: "settings" })).toBe("overview");
-    expect(shownSettingsPage({ view: "settings", page: "account" })).toBe("account");
-    expect(renderSettingsPage("overview")).toContain('<div id="settings-overview"></div>');
-    expect(settingsRedirect("/settings/overview")).toBeNull();
-    expect(ownSettingsPages()[0]?.id).toBe("overview");
-    expect(searchSettings("overview").map((match) => match.id)).toEqual(["overview"]);
+    // Personal Settings lands on Your account with either switch state.
+    expect(shownSettingsPage({ view: "settings" })).toBe("account");
+    expect(
+      render({ route: { view: "settings" }, phase: "ready", error: null, engineUrl: ENGINE }).title,
+    ).toBe("Paws status · Your account");
+    expect(parseRoute("/settings/overview")).toEqual({ view: "settings" });
+    expect(parseRoute("/workspace/overview")).toEqual({ view: "workspace", page: "overview" });
+    expect(ownSettingsPages().map((page) => page.id)).not.toContain("overview");
     expect(shownSettingsPage({ view: "workspace" })).toBe(admin ? "agents" : "account");
+    if (admin) {
+      expect(shownSettingsPage({ view: "workspace", page: "overview" })).toBe("overview");
+      expect(renderSettingsPage("overview")).toContain('<div id="settings-overview"></div>');
+      expect(settingsRedirect("/settings/overview")).toBe("/workspace/overview");
+      expect(settingsRedirect("/workspace/overview")).toBeNull();
+      expect(workspacePages().filter((page) => page.id === "overview")).toHaveLength(1);
+      expect(workspacePages()[0]?.id).toBe("overview");
+      expect(searchSettings("overview").map((match) => match.id)).toEqual(["overview"]);
+    } else {
+      expect(shownSettingsPage({ view: "workspace", page: "overview" })).toBe("account");
+      expect(renderSettingsPage("overview")).not.toContain("settings-overview");
+      expect(settingsRedirect("/settings/overview")).toBe("/settings/account");
+      expect(settingsRedirect("/workspace/overview")).toBe("/settings/account");
+      expect(searchSettings("overview")).toEqual([]);
+      expect(searchSettings("more workspace settings")).toEqual([]);
+    }
   }
   setExperimentShown("slackAgent", false);
   setSettingsAdmin(true);

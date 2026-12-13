@@ -14,7 +14,7 @@ let flags: Record<string, boolean>;
 let servers: { name: string; enabled: boolean }[];
 
 beforeEach(() => {
-  window = new Window({ url: `${ENGINE}/dashboard/settings/overview` });
+  window = new Window({ url: `${ENGINE}/dashboard/workspace/overview` });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -71,10 +71,10 @@ const ids = (root: HTMLElement, section: string) =>
 const state = (root: HTMLElement, page: string) =>
   root.querySelector(`[data-overview-page="${page}"] .settings-overview-state`)?.textContent;
 
-test("an admin sees personal pages apart from workspace pages, with stored state and real links", async () => {
+test("an admin sees workspace destinations only, with stored state and workspace links", async () => {
   setSettingsAdmin(true);
   const { root } = mount();
-  expect(ids(root, "personal")).toEqual(["account", "agent-accounts"]);
+  expect(ids(root, "personal")).toEqual([]);
   expect(ids(root, "workspace")).toEqual([
     "integrations",
     "mcp-servers",
@@ -84,15 +84,13 @@ test("an admin sees personal pages apart from workspace pages, with stored state
     "experimental",
   ]);
   expect(ids(root, "more")).toContain("merging");
-  expect(ids(root, "more")).not.toContain("overview");
-  expect(
-    root
-      .querySelector<HTMLAnchorElement>('[data-overview-link="integrations"]')!
-      .getAttribute("href"),
-  ).toBe("/dashboard/workspace/integrations");
-  expect(
-    root.querySelector<HTMLAnchorElement>('[data-overview-link="account"]')!.getAttribute("href"),
-  ).toBe("/dashboard/settings/account");
+  const all = [...root.querySelectorAll<HTMLElement>("[data-overview-link]")];
+  expect(all.map((link) => link.dataset.overviewLink)).not.toContain("overview");
+  expect(all.map((link) => link.dataset.overviewLink)).not.toContain("account");
+  expect(all.map((link) => link.dataset.overviewLink)).not.toContain("agent-accounts");
+  expect(new Set(all.map((link) => link.dataset.overviewLink)).size).toBe(all.length);
+  for (const link of all)
+    expect(link.getAttribute("href")).toBe(`/dashboard/workspace/${link.dataset.overviewLink}`);
   await until(() => state(root, "mcp-servers") === "2 servers · 1 on");
   await until(() => state(root, "experimental") === "Slack agent and connections on · 2 more on");
   expect(root.textContent).not.toContain("Secret Sentry");
@@ -102,19 +100,12 @@ test("an admin sees personal pages apart from workspace pages, with stored state
   ]);
 });
 
-test("a member sees only the pages they may open, with no admin-only counts or names", async () => {
+test("a member gets no entries, names, counts or requests", async () => {
   setSettingsAdmin(false);
   const { root } = mount();
-  expect(ids(root, "personal")).toEqual(["account", "agent-accounts"]);
-  expect(ids(root, "workspace")).toEqual(["agents", "experimental"]);
-  expect(ids(root, "more")).toEqual(["repositories", "splits", "issue-vms"]);
-  await until(() => state(root, "experimental") !== undefined && requests.length > 0);
-  await until(() => state(root, "experimental") === "Slack agent and connections on · 2 more on");
-  expect(requests).not.toContain("/api/settings/mcp-servers");
-  for (const hidden of ["MCP servers", "Members", "Audit history", "Integrations", "server"])
-    expect(root.textContent).not.toContain(hidden);
-  expect(root.textContent).toContain("Only a workspace admin can change these.");
-  expect(state(root, "agents")).toStartWith("View only · ");
+  expect(root.querySelectorAll("[data-overview-link]")).toHaveLength(0);
+  expect(root.textContent).toBe("");
+  expect(requests).toEqual([]);
 });
 
 test("a role or switch change updates the entries at once", async () => {
@@ -124,7 +115,9 @@ test("a role or switch change updates the entries at once", async () => {
   setExperimentShown("mcpServers", false);
   expect(ids(root, "workspace")).not.toContain("mcp-servers");
   setSettingsAdmin(false);
-  expect(ids(root, "workspace")).toEqual(["agents", "experimental"]);
+  expect(root.querySelectorAll("[data-overview-link]")).toHaveLength(0);
+  for (const hidden of ["Members", "Audit history", "Integrations", "server"])
+    expect(root.textContent).not.toContain(hidden);
   setSettingsAdmin(true);
   expect(ids(root, "workspace")).toContain("members");
 });
@@ -158,12 +151,12 @@ test("j and k move focus between the overview's links in reading order", () => {
     );
   const focused = () => (document.activeElement as HTMLElement | null)?.dataset.overviewLink;
   press("j");
-  expect(focused()).toBe("account");
-  press("j");
-  expect(focused()).toBe("agent-accounts");
-  press("j");
   expect(focused()).toBe("integrations");
+  press("j");
+  expect(focused()).toBe("mcp-servers");
+  press("j");
+  expect(focused()).toBe("agents");
   press("k");
-  expect(focused()).toBe("agent-accounts");
+  expect(focused()).toBe("mcp-servers");
   expect(root.querySelectorAll("[data-overview-link]").length).toBeGreaterThan(10);
 });

@@ -2,14 +2,6 @@ import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
-    id: "overview",
-    name: "Overview",
-    description:
-      "What changes only your account and what changes the whole workspace. Open a page to change it.",
-
-    sections: ["Personal", "Workspace", "More workspace settings"],
-  },
-  {
     id: "account",
     name: "Your account",
     description: "Manage your sign-in and public GitHub credit.",
@@ -33,6 +25,14 @@ export const USER_SETTINGS_PAGES = [
 ] as const;
 
 export const WORKSPACE_PAGES = [
+  {
+    id: "overview",
+    name: "Overview",
+    description:
+      "Where each workspace setting lives. A change on these pages applies to every member and every run.",
+
+    sections: ["Services and access", "More workspace settings"],
+  },
   {
     id: "agents",
     name: "Agents",
@@ -244,8 +244,6 @@ const closedLanding = (page: string | null | undefined): SettingsPage =>
   settingsAdmin && isWorkspacePage(page) ? "agents" : "account";
 export const userSettingsPages = () =>
   USER_SETTINGS_PAGES.filter((page) => !closedToLinks(page.id));
-const settingsLanding = (): UserSettingsPage =>
-  closedToLinks("overview") ? "account" : "overview";
 let shownWorkspacePages: readonly (typeof WORKSPACE_PAGES)[number][] = WORKSPACE_PAGES.filter(
   (page) => pageShown(page.id),
 );
@@ -333,8 +331,7 @@ export function settingsPageRoute(page: SettingsPage): Route {
 }
 
 export function shownSettingsPage(route: Route): SettingsPage | null {
-  if (route.view === "settings")
-    return closedToLinks(route.page) ? "account" : (route.page ?? settingsLanding());
+  if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
   if (closedToLinks(route.page)) return closedLanding(route.page);
   if (settingsAdmin) return route.page ?? "agents";
@@ -377,6 +374,8 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
   if (head === "settings" && closedToLinks(page)) return "/settings/account";
+  if (head === "workspace" && closedToLinks(page))
+    return settingsAdmin ? "/workspace/agents" : "/settings/account";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))

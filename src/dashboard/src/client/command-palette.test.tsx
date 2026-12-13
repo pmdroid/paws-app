@@ -111,9 +111,14 @@ test("settings pages open in Settings and workspace pages in Workspace, for admi
     ["Settings · Agent accounts", "/settings/agent-accounts"],
   ]);
   setExperimentShown("slackAgent", true);
-  expect(pages()[0]).toEqual(["Settings · Overview", "/settings/overview"]);
-  setExperimentShown("slackAgent", false);
+  expect(pages().map(([title]) => title)).not.toContain("Workspace · Overview");
   expect(pages().map(([title]) => title)).not.toContain("Settings · Overview");
+  setSettingsAdmin(true);
+  const overview = pages().filter(([title]) => title!.endsWith("· Overview"));
+  expect(overview).toEqual([["Workspace · Overview", "/workspace/overview"]]);
+  setExperimentShown("slackAgent", false);
+  expect(pages().map(([title]) => title)).not.toContain("Workspace · Overview");
+  setSettingsAdmin(false);
 });
 
 test("Ctrl K opens the palette, Down then Enter opens the second item and Escape closes", async () => {
