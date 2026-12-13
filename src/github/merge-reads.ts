@@ -1,6 +1,9 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { acquireOperationToken } from "./auth/provider";
-import { gitHubCommitPatchIds } from "./candidate-reads";
+import { repoApiPath } from "./client";
 import { repositoryGet, type RepositoryGet } from "./compare";
+import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
 import { readBranchTip } from "./pull-head";
 
@@ -29,17 +32,23 @@ export async function compareOnGitHub(
   return { mergeBase, contains: mergeBase === base.toLowerCase() };
 }
 
-async function rangeCommits(get: RepositoryGet, base: string, head: string): Promise<string[]> {
-  const shas: string[] = [];
-  for (let page = 1; ; page++) {
-    const body = await get(`/compare/${base}...${head}?per_page=100&page=${page}`);
-    const commits: unknown[] = Array.isArray(body.commits) ? body.commits : [];
-    for (const commit of commits) {
-      const sha = (commit as { sha?: unknown } | null)?.sha;
-      if (typeof sha === "string") shas.push(sha.toLowerCase());
-    }
-    if (commits.length < 100) return shas;
-  }
+async function rangePatchId(repository: Read, token: string, from: string, to: string) {
+  const diff = await repository.client.request({
+    method: "GET",
+    path: repoApiPath(repository.owner, repository.repo, `/compare/${from}...${to}`),
+    token,
+    signal: repository.signal,
+    accept: "diff",
+  });
+  if (diff.status !== 200 || typeof diff.body !== "string")
+    throw new Error(`GitHub could not diff ${from.slice(0, 7)} with ${to.slice(0, 7)}`);
+  const running = promisify(execFile)("git", ["patch-id", "--stable"], {
+    env: gitEnv(),
+    encoding: "utf8",
+    maxBuffer: 1024 * 1024,
+  });
+  running.child.stdin?.on("error", () => {}).end(diff.body);
+  return (await running).stdout.split(" ")[0] ?? "";
 }
 
 export async function sameRangePatchesOnGitHub(
@@ -47,19 +56,10 @@ export async function sameRangePatchesOnGitHub(
   before: { from: string; to: string },
   after: { from: string; to: string },
 ): Promise<boolean> {
-  const get = await reader(repository);
-  const [old, rebased] = await Promise.all([
-    rangeCommits(get, before.from, before.to),
-    rangeCommits(get, after.from, after.to),
-  ]);
-  if (old.length !== rebased.length) return false;
+  const token = await acquireOperationToken(repository, "pr");
   const [left, right] = await Promise.all([
-    gitHubCommitPatchIds(repository, old, repository.signal),
-    gitHubCommitPatchIds(repository, rebased, repository.signal),
+    rangePatchId(repository, token, before.from, before.to),
+    rangePatchId(repository, token, after.from, after.to),
   ]);
-  return (
-    left.length === old.length &&
-    right.length === rebased.length &&
-    left.every((id, index) => id === right[index])
-  );
+  return left === right;
 }

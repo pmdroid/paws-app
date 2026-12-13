@@ -364,6 +364,14 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       if (sha === null) return { status: 404, body: {} };
       return { status: 200, body: { object: { sha: sha.trim(), type: "commit" } } };
     }
+    const diffed = /^\/repos\/acme\/app\/compare\/([^.]+)\.\.\.([^?]+)$/.exec(req.path);
+    if (diffed && req.accept === "diff") {
+      const [, base, head] = diffed as unknown as [string, string, string];
+      return {
+        status: 200,
+        body: await at("diff", (await at("merge-base", base, head)).trim(), head),
+      };
+    }
     const compared = /^\/repos\/acme\/app\/compare\/([^.]+)\.\.\.([^?]+)\?(.*)$/.exec(req.path);
     if (compared) {
       const [, base, head, query] = compared as unknown as [string, string, string, string];

@@ -158,3 +158,41 @@ test("with mirrors off, a head GitHub made with a different patch is refused", a
   ]);
   expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
 });
+
+test("with mirrors off, a head GitHub made in a different number of commits with the same patch is adopted", async () => {
+  const h = (harness = await mergeHarnessPg(await tempStore(), {
+    storedCandidates: true,
+    mirror: true,
+    githubMirrors: false,
+    settings: { mainMoved: "ci" },
+  }));
+  await h.addItem("ENG-1");
+  const main = await h.moveMain("side.txt", "side\n");
+  let headRefOid = "";
+  h.state.updateBranch = async () => {
+    const clone = path.join(h.root, "github-split");
+    await h.git(h.root, "clone", "-q", h.bare, clone);
+    const as = ["-c", "user.email=gh@example.com", "-c", "user.name=GitHub"];
+    await h.git(clone, "checkout", "-q", "main");
+    for (const content of ["draft\n", "ENG-1\n"]) {
+      await Bun.write(path.join(clone, "ENG-1.txt"), content);
+      await h.git(clone, "add", ".");
+      await h.git(clone, ...as, "commit", "-qm", "ENG-1 change");
+    }
+    await h.git(clone, "push", "-qf", "origin", "HEAD:refs/heads/paws/ENG-1");
+    headRefOid = await h.git(clone, "rev-parse", "HEAD");
+    return {
+      status: 200,
+      body: { data: { updatePullRequestBranch: { pullRequest: { headRefOid } } } },
+    };
+  };
+  h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
+  h.state.ci = pendingCi;
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const step = await h.pass("ENG-1").finally(restore);
+  expect(lines.filter((line) => line.includes("rebases"))).toEqual([]);
+  expect(step).toMatchObject({ kind: "wait", reason: "ci", base: main, head: headRefOid });
+  expect((await getItemCandidate(h.db, "ENG-1"))?.sha).toBe(headRefOid);
+  expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
+});
