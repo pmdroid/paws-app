@@ -239,6 +239,7 @@ export function openSlackModelSettings(options: SlackModelSettingsOptions): Slac
   const gate = async () => {
     if (!(await options.enabled())) throw new SlackModelError(DISABLED, 404);
   };
+  const checking = new Set<string>();
 
   function* audit(
     q: Q,
@@ -318,6 +319,88 @@ export function openSlackModelSettings(options: SlackModelSettingsOptions): Slac
     );
     if (revision === null) throw new SlackModelError(CHANGED, 409);
     return revision;
+  }
+
+  async function runCheck(
+    workspaceId: string,
+    actorId: string | null,
+  ): Promise<SlackModelCheckResult> {
+    const loaded = await db.run(function* (q) {
+      const row = yield* slackModelSettingSteps(q, workspaceId);
+      if (row === null) throw new SlackModelError(UNSAVED, 409);
+      const key = yield* slackModelKeySteps(q, workspaceId);
+      return { row, key };
+    });
+    const { row, key } = loaded;
+    const provider = row.provider as ModelProvider | null;
+    let failure: CheckFailure | null = null;
+    if (provider === null || row.model === null || !row.privacyAcknowledged) failure = "incomplete";
+    else if (key === null || key.provider !== provider || key.revision !== row.keyRevision)
+      failure = "missing_key";
+    else {
+      const outcome = await runConnectionCheck(
+        {
+          provider,
+          model: row.model,
+          key: openSecret(
+            secretsDir,
+            sealName(workspaceId, provider, key.revision),
+            key.ciphertext,
+          ),
+          zeroDataRetention: row.zeroDataRetention,
+          timeoutMs: row.timeoutMs,
+        },
+        fetch,
+      );
+      failure = outcome.ok ? null : outcome.failure;
+    }
+    await gate();
+    const at = now();
+    const view = await db.transaction(function* (q) {
+      const passed = failure === null && provider !== null;
+      yield* changeSteps(
+        q,
+        workspaceId,
+        row.revision,
+        passed
+          ? {
+              checkedRevision: row.revision,
+              checkedProvider: provider,
+              checkedModel: row.model,
+              checkedKeyRevision: row.keyRevision,
+              checkedPolicy: checkPolicy(provider, row.zeroDataRetention),
+              checkedAt: at,
+              checkFailure: null,
+            }
+          : {
+              checkedRevision: null,
+              checkedProvider: null,
+              checkedModel: null,
+              checkedKeyRevision: null,
+              checkedPolicy: null,
+              checkedAt: at,
+              checkFailure: failure,
+              agent: "runner",
+            },
+        at,
+        false,
+      );
+      yield* audit(
+        q,
+        workspaceId,
+        actorId,
+        "check",
+        `${passed ? "Passed" : `Failed (${failure})`} the Slack model check for ${provider ?? "no provider"} ${row.model ?? "no model"} key revision ${row.keyRevision} at revision ${row.revision}`,
+        at,
+      );
+      return yield* viewSteps(q, workspaceId);
+    });
+    return {
+      ok: failure === null,
+      failure,
+      message: failure === null ? null : CHECK_FAILURES[failure],
+      view,
+    };
   }
 
   return {
@@ -430,85 +513,18 @@ export function openSlackModelSettings(options: SlackModelSettingsOptions): Slac
 
     async check(workspaceId, actorId) {
       await gate();
-      const loaded = await db.run(function* (q) {
-        const row = yield* slackModelSettingSteps(q, workspaceId);
-        if (row === null) throw new SlackModelError(UNSAVED, 409);
-        const key = yield* slackModelKeySteps(q, workspaceId);
-        return { row, key };
-      });
-      const { row, key } = loaded;
-      const provider = row.provider as ModelProvider | null;
-      let failure: CheckFailure | null = null;
-      if (provider === null || row.model === null || !row.privacyAcknowledged)
-        failure = "incomplete";
-      else if (key === null || key.provider !== provider || key.revision !== row.keyRevision)
-        failure = "missing_key";
-      else {
-        const outcome = await runConnectionCheck(
-          {
-            provider,
-            model: row.model,
-            key: openSecret(
-              secretsDir,
-              sealName(workspaceId, provider, key.revision),
-              key.ciphertext,
-            ),
-            zeroDataRetention: row.zeroDataRetention,
-            timeoutMs: row.timeoutMs,
-          },
-          fetch,
+      if (checking.has(workspaceId))
+        throw new SlackModelError(
+          "A connection check is already running. Wait for it to finish.",
+          409,
         );
-        failure = outcome.ok ? null : outcome.failure;
+      checking.add(workspaceId);
+      try {
+        return await runCheck(workspaceId, actorId);
+      } finally {
+        checking.delete(workspaceId);
       }
-      await gate();
-      const at = now();
-      const view = await db.transaction(function* (q) {
-        const passed = failure === null && provider !== null;
-        yield* changeSteps(
-          q,
-          workspaceId,
-          row.revision,
-          passed
-            ? {
-                checkedRevision: row.revision,
-                checkedProvider: provider,
-                checkedModel: row.model,
-                checkedKeyRevision: row.keyRevision,
-                checkedPolicy: checkPolicy(provider, row.zeroDataRetention),
-                checkedAt: at,
-                checkFailure: null,
-              }
-            : {
-                checkedRevision: null,
-                checkedProvider: null,
-                checkedModel: null,
-                checkedKeyRevision: null,
-                checkedPolicy: null,
-                checkedAt: at,
-                checkFailure: failure,
-                agent: "runner",
-              },
-          at,
-          false,
-        );
-        yield* audit(
-          q,
-          workspaceId,
-          actorId,
-          "check",
-          `${passed ? "Passed" : `Failed (${failure})`} the Slack model check for ${provider ?? "no provider"} ${row.model ?? "no model"} key revision ${row.keyRevision} at revision ${row.revision}`,
-          at,
-        );
-        return yield* viewSteps(q, workspaceId);
-      });
-      return {
-        ok: failure === null,
-        failure,
-        message: failure === null ? null : CHECK_FAILURES[failure],
-        view,
-      };
     },
-
     async activate(workspaceId, expectedRevision, agent, actorId) {
       await gate();
       if (agent !== "runner" && agent !== "api")

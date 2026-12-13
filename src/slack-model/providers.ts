@@ -186,19 +186,26 @@ function calledTool(provider: ModelProvider, body: Json): boolean {
   );
 }
 
+// Only a dated snapshot of the requested model counts as the same model; any other suffix,
+// such as a smaller sibling or a `:free` variant, is a different model.
+const SNAPSHOT_SUFFIX = /^-(\d{4}-\d{2}-\d{2}|\d{8})$/;
+
 function sameModel(requested: string, answered: unknown): boolean {
-  return (
-    typeof answered === "string" &&
-    (answered === requested ||
-      answered.startsWith(`${requested}-`) ||
-      answered.startsWith(`${requested}:`))
-  );
+  if (typeof answered !== "string") return false;
+  if (answered === requested) return true;
+  return answered.startsWith(requested) && SNAPSHOT_SUFFIX.test(answered.slice(requested.length));
 }
 
 async function errorText(response: Response): Promise<string> {
   const text = await response.text().catch(() => "");
   return text.slice(0, ERROR_TEXT_LIMIT);
 }
+
+const BILLING = /credit balance|insufficient[ _](credits|quota|funds)|billing|payment required/i;
+const UNKNOWN_MODEL =
+  /model[ _]not[ _]found|(unknown|invalid|unsupported) model|not a valid model|model\b[^.]{0,80}\b(does not exist|not found|is not available)|no such model/i;
+const TOOLS_UNSUPPORTED =
+  /(does not|doesn't|not) support (tools|tool[ _]use|tool calls|function[ _]calling)|tools? (are|is) not supported|no endpoints found that support tool/i;
 
 async function failureFor(response: Response): Promise<CheckFailure> {
   const status = response.status;
@@ -209,9 +216,10 @@ async function failureFor(response: Response): Promise<CheckFailure> {
   if (status === 429) return "rate_limited";
   if (status === 400 || status === 404 || status === 422) {
     const text = await errorText(response);
-    if (/\btools?\b|tool[ _]use|function[ _]call/i.test(text)) return "tools_unsupported";
-    if (status === 404 || /\bmodel\b/i.test(text)) return "unknown_model";
-    return "provider_error";
+    if (BILLING.test(text)) return "billing";
+    if (UNKNOWN_MODEL.test(text)) return "unknown_model";
+    if (TOOLS_UNSUPPORTED.test(text)) return "tools_unsupported";
+    return status === 404 ? "unknown_model" : "provider_error";
   }
   return "provider_error";
 }

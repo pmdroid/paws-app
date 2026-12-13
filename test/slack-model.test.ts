@@ -19,6 +19,7 @@ import {
   type SlackModelView,
 } from "../src/slack-model";
 import { tempHome } from "./helpers";
+import { waitFor } from "./wait-for";
 import { sqlRows, tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
 
@@ -267,6 +268,20 @@ describe("Slack model settings", () => {
       [{ kind: "error", status: 503, message: vendor }, "provider_error"],
       [{ kind: "text" }, "no_tool_call"],
       [{ kind: "tool_call", model: "other-vendor/fallback-model" }, "model_mismatch"],
+      [{ kind: "tool_call", model: "vendor/test-model-mini" }, "model_mismatch"],
+      [{ kind: "tool_call", model: "vendor/test-model:free" }, "model_mismatch"],
+      [
+        { kind: "error", status: 400, message: "max_tokens exceeds the model's limit" },
+        "provider_error",
+      ],
+      [
+        { kind: "error", status: 400, message: "Your credit balance is too low for this model" },
+        "billing",
+      ],
+      [
+        { kind: "error", status: 400, message: "This model does not support tools" },
+        "tools_unsupported",
+      ],
       [{ kind: "network" }, "unreachable"],
     ] as const;
     for (const [reply, failure] of cases) {
@@ -285,6 +300,24 @@ describe("Slack model settings", () => {
     );
     expect(audits).toHaveLength(cases.length);
     expect(JSON.stringify(audits)).not.toContain(KEYS.openrouter);
+  });
+
+  test("a dated snapshot of the requested OpenRouter model passes", async () => {
+    const w = await world();
+    await configure(w, "openrouter");
+    w.fake.reply({ kind: "tool_call", model: `${MODELS.openrouter}-20260101` });
+    expect((await check(w)).body).toMatchObject({ ok: true });
+  });
+
+  test("a second check while one is running is refused without a vendor request", async () => {
+    const w = await world();
+    await configure(w, "anthropic", { timeoutMs: 1_000 });
+    w.fake.reply({ kind: "hang" });
+    const first = check(w);
+    await waitFor(() => w.fake.calls.length === 1);
+    expect((await check(w)).status).toBe(409);
+    expect((await first).body).toMatchObject({ ok: false, failure: "timeout" });
+    expect(w.fake.calls).toHaveLength(1);
   });
 
   test("a provider that never answers times out at the configured timeout", async () => {
