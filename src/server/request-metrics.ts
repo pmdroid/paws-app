@@ -59,7 +59,7 @@ const ROUTES = `
 /auth/linear /auth/linear/callback /auth/linear/install/callback /auth/github-app/callback
 /auth/github-attribution/callback /oauth/slack/callback /oauth/slack/link /api/workspaces/slack
 /api/workspaces/slack/connect /api/workspaces/slack/adopt /api/workspaces/slack/link
-/api/workspaces/slack/links /api/workspaces/slack/disclosure /api/settings/slack-app /onboard/:id
+/api/workspaces/slack/links /api/workspaces/slack/disclosure /api/workspaces/slack/channel /api/settings/slack-app /onboard/:id
 /onboard/:id/github /onboard/* /health /webhooks /webhooks/linear /webhooks/github
 /webhooks/slack /dashboard/*
 `

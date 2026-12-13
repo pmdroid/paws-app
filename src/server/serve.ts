@@ -35,6 +35,7 @@ import {
   createSlackAuth,
   slackCaller,
   createSlackChannelAccess,
+  createSlackChannelApproval,
   createSlackConnect,
   createSlackLinkPage,
   createSlackLinks,
@@ -688,7 +689,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         path === "/oauth/slack/link"
           ? await createSlackLinkPage(slackOptions)(request)
           : ((await createSlackConnect(slackOptions)(request)) ??
-            (await createSlackLinks(slackOptions)(request)));
+            (await createSlackLinks(slackOptions)(request)) ??
+            (await createSlackChannelApproval(slackOptions)(request)));
       if (slack) return slack;
     }
     if (path.startsWith("/api/")) {
