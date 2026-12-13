@@ -47,7 +47,7 @@ for (const range of `${RANGES} ${MORE} 64:ff9b:1::/48 2002::/16 fe80::/10 ff00::
   PRIVATE.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
 }
 
-const publicFetch: McpFetch = async (url, init) => {
+export const publicFetch: McpFetch = async (url, init) => {
   const target = new URL(String(url));
   const host = target.hostname.replace(/^\[|\]$/g, "");
   const addresses = isIP(host)

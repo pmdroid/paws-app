@@ -30,3 +30,5 @@ export type {
   ScopedMcpReadTest,
   ScopedMcpServer,
 } from "./scoped";
+export { McpMachineError, openMachineTokens } from "./machine";
+export type { McpMachineClient, McpMachineTokens } from "./machine";
