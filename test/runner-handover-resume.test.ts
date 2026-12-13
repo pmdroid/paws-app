@@ -960,17 +960,20 @@ test("a checks command after a handover waits for a busy runner's slot and recor
       .catch((error: unknown) => error);
   expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
   expect(await moves(checksRunId)).toEqual([]);
+  await setRunner(db, runners.a, { status: "paused" });
+  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  await setRunner(db, runners.a, { status: "active" });
   await context.submit(onA, runners.a, { candidateSha: context.base });
   expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
   await endRun(db, other.runId);
-  const stopChecks = new AbortController();
-  const placed = checks(stopChecks.signal);
+  const placed = checks(new AbortController().signal);
   let command = await context.next(runners.a);
   while (command?.type !== "checks") command = await context.next(runners.a);
   expect(command).toMatchObject({ type: "checks", runId: record.runId });
   expect(await moves(checksRunId)).toEqual([]);
-  stopChecks.abort();
-  await placed;
+  await context.submit(command as unknown as RunCommand, runners.a, {});
+  expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  expect(await moves(checksRunId)).toEqual([]);
 });
 
 /** Move to another runner on `runnerId`'s card, as the dashboard posts it. */

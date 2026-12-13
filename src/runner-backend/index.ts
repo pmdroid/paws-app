@@ -525,6 +525,7 @@ export function createRemoteAgentRunner(options: {
         limit.runnerId,
         readyRunners,
       );
+    if (placement.checks) throw new RunnerCapacityWait(busy, undefined, placementReasons);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
         `No available paired runner can access this Linear task repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
