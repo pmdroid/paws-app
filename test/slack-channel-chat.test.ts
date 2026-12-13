@@ -150,7 +150,7 @@ async function fixture(
   });
   async function approval(user: string | null, method: string, channelId?: string) {
     const session = user ? sessions[user]! : null;
-    const headers = session
+    const headers: Record<string, string> = session
       ? { origin: "https://paws.example", cookie: session.cookie, "x-paws-csrf": session.csrf }
       : {};
     const body = channelId === undefined ? null : JSON.stringify({ channelId });
