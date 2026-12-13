@@ -581,6 +581,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
+      expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("size=64m");
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
       return {};
     });

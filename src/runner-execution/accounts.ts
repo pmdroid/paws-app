@@ -6,6 +6,7 @@ import {
   chownSync,
   closeSync,
   constants,
+  cpSync,
   existsSync,
   fchmodSync,
   fchownSync,
@@ -181,6 +182,7 @@ export function runnerAccountCache(
   agentHome: string,
   home: string,
   issueVm = existsSync(ISSUE_VM_MARKER),
+  executionId?: string,
 ): { cache: string; state: string } | null {
   if (!issueVm) return null;
   const cache = join(agentHome, CACHES, basename(home));
@@ -188,11 +190,12 @@ export function runnerAccountCache(
   const disk = join(agentHome, STATE, basename(home));
   const state = join(disk, ".local", "state");
   mkdirSync(state, { recursive: true, mode: 0o700 });
+  const idle = activeExecutions(home, executionId).length === 0;
   for (const folder of DISK_FOLDERS) {
     const target = join(disk, folder);
     mkdirSync(target, { recursive: true, mode: 0o700 });
     try {
-      linkToDisk(home, folder, target);
+      linkToDisk(home, folder, target, idle);
     } catch (error) {
       journalCaught(error, "accounts.runnerAccountCache.link", null, "folder stays in the home");
     }
@@ -200,7 +203,7 @@ export function runnerAccountCache(
   return { cache, state };
 }
 
-function linkToDisk(home: string, folder: string, target: string) {
+function linkToDisk(home: string, folder: string, target: string, idle: boolean) {
   const parent = openSync(
     join(home, dirname(folder)),
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -210,7 +213,20 @@ function linkToDisk(home: string, folder: string, target: string) {
     const info = lstatSync(link, { throwIfNoEntry: false });
     if (info?.isSymbolicLink() && readlinkSync(link) === target) return;
     if (info?.isSymbolicLink()) unlinkSync(link);
-    else if (info) rmdirSync(link);
+    else if (info?.isDirectory() && idle && readdirSync(link).length > 0) {
+      const aside = `${link}.paws-moved`;
+      cpSync(link, target, { recursive: true });
+      rmSync(aside, { recursive: true, force: true });
+      renameSync(link, aside);
+      try {
+        symlinkSync(target, link);
+      } catch (error) {
+        renameSync(aside, link);
+        throw error;
+      }
+      rmSync(aside, { recursive: true, force: true });
+      return;
+    } else if (info) rmdirSync(link);
     symlinkSync(target, link);
   } finally {
     closeSync(parent);

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   markRunnerAccountSignedIn,
   runnerAgentCredentials,
@@ -206,19 +206,25 @@ test.skipIf(!linkable)(
     writeFileSync(join(home, ".codex", "auth.json"), "{}", { mode: 0o600 });
     mkdirSync(join(home, ".claude", "projects"));
     writeFileSync(join(home, ".claude", "projects", "earlier.jsonl"), "{}\n");
+    const other = join(home, ".paws-active", "01J0000000000000000000EXE2");
+    mkdirSync(dirname(other), { recursive: true });
+    writeFileSync(other, JSON.stringify({ scope: "0123456789abcdef" }));
+    runnerAccountCache(root, home, true, "01J0000000000000000000EXE1");
+    expect(lstatSync(join(home, ".claude", "projects")).isDirectory()).toBe(true);
+    rmSync(other);
     const disk = runnerAccountCache(root, home, true)!;
     const state = join(root, ".paws-account-state", a.bindingId);
     const env = accountHomeEnv(home, disk);
     expect(env.XDG_STATE_HOME).toBe(join(state, ".local", "state"));
     expect(env.XDG_DATA_HOME).toBe(join(home, ".local", "share"));
     expect(statSync(env.XDG_STATE_HOME!).mode & 0o777).toBe(0o700);
-    for (const folder of DISK_FOLDERS.slice(1)) {
+    for (const folder of DISK_FOLDERS) {
       expect(lstatSync(join(home, folder)).isSymbolicLink()).toBe(true);
       expect(realpathSync(join(home, folder))).toBe(realpathSync(join(state, folder)));
       expect(statSync(join(state, folder)).mode & 0o777).toBe(0o700);
     }
-    expect(lstatSync(join(home, ".claude", "projects")).isDirectory()).toBe(true);
-    expect(readdirSync(join(home, ".claude", "projects"))).toEqual(["earlier.jsonl"]);
+    expect(readdirSync(join(state, ".claude", "projects"))).toEqual(["earlier.jsonl"]);
+    expect(readdirSync(join(home, ".claude"))).not.toContain("projects.paws-moved");
     for (const credential of [".claude/.credentials.json", ".codex/auth.json"])
       expect(lstatSync(join(home, credential)).isFile()).toBe(true);
     expect(openRunnerAccountHome(root, a, "claude", { signIn: true })).toBe(home);

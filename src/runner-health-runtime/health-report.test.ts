@@ -165,8 +165,7 @@ test("a probe that fails on a full disk reports the write error instead of expir
     },
   });
   try {
-    await runtime.tick();
-    await runtime.tick();
+    for (let attempt = 0; attempt < 10 && posted.length < 2; attempt++) await runtime.tick();
     expect(posted).toHaveLength(2);
     expect(posted[1]).toEqual(posted[0]!);
     expect(posted[0]).toMatchObject({

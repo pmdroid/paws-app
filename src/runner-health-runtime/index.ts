@@ -65,7 +65,7 @@ type Entry = {
   };
 };
 const HELPER_REPOSITORY_MS = 120_000;
-const WRITE_ERROR = /\b(ENOSPC|EDQUOT|EROFS|EIO|EFBIG)\b/;
+const WRITE_ERROR = /\b(ENOSPC|EDQUOT)\b/;
 const unanswered = { text: "Paws could not answer that tool.", isError: true };
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" &&
@@ -224,7 +224,7 @@ export async function openRunnerHealthRuntime(options: {
     );
   }
   const writeFailures = new Map<string, { result: RunnerHealthResult; expiresAt: number }>();
-  async function reportWriteFailure(entry: Entry, error: unknown) {
+  function reportWriteFailure(entry: Entry, error: unknown) {
     let cause = error;
     for (let depth = 0; cause && depth < 5; depth++, cause = (cause as Error).cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -250,19 +250,24 @@ export async function openRunnerHealthRuntime(options: {
       return postWriteFailures();
     }
   }
-  async function postWriteFailures() {
-    for (const [id, failure] of writeFailures) {
-      if (now() >= failure.expiresAt) writeFailures.delete(id);
-      else
-        await options.daemon.postHealth(failure.result).then(
-          () => writeFailures.delete(id),
-          (error) => {
-            journalCaught(error, "runner-health-runtime.postWriteFailures", null);
-            if (error instanceof RunnerRequestError && [403, 409, 410].includes(error.status))
-              writeFailures.delete(id);
-          },
-        );
-    }
+  let posting: Promise<void> | undefined;
+  function postWriteFailures() {
+    posting ??= (async () => {
+      for (const [id, failure] of writeFailures) {
+        if (now() >= failure.expiresAt) writeFailures.delete(id);
+        else
+          await options.daemon.postHealth(failure.result).then(
+            () => writeFailures.delete(id),
+            (error) => {
+              journalCaught(error, "runner-health-runtime.postWriteFailures", null);
+              if (error instanceof RunnerRequestError && [403, 409, 410].includes(error.status))
+                writeFailures.delete(id);
+            },
+          );
+      }
+    })().finally(() => {
+      posting = undefined;
+    });
   }
   async function forward(entry: Entry) {
     const tools = entry.tools;
@@ -631,14 +636,14 @@ export async function openRunnerHealthRuntime(options: {
       return "finished";
     } catch (caughtError4) {
       journalCaught(caughtError4, "runner-health-runtime.step.check", null);
-      await reportWriteFailure(entry, caughtError4);
+      reportWriteFailure(entry, caughtError4);
       await interrupt(entry);
       report();
     }
     return "held";
   }
   async function step(admit: boolean) {
-    await postWriteFailures();
+    postWriteFailures();
     for (const entry of [...talks.values()])
       if ((await advance(entry)) !== "held") talks.delete(entry.id);
     let slot = true;
@@ -762,7 +767,7 @@ export async function openRunnerHealthRuntime(options: {
             "Runner health operation failed",
         );
         await rm(join(options.root, "repositories", id), { recursive: true, force: true });
-        await reportWriteFailure(entry, caughtError5);
+        reportWriteFailure(entry, caughtError5);
         await interrupt(entry);
         report();
       }
