@@ -75,6 +75,8 @@ bun --no-env-file scripts/verify-local.ts workspace
 
 Drive these serially. `audit` builds the dashboard and runs `test/local/instance.ts`, including orchestration and boundary probes. `workspace` runs `test/local/workspace-instance.ts` for workspace access, authentication, authorization, refresh and startup behavior over local HTTP with scripted providers.
 
+For a focused rerun, `bun run verify:local workflows` checks startup, dependent Linear items, the question and answer, Closeout failure and repair, pull request publication, and reviewer behavior. It skips the separate boundary and runner probes. Use `audit` for full coverage.
+
 The launcher prints its `paws-verify-*` evidence directory. Read `manifest.json`, `commands.json`, command logs and `observations.json`. Require every relevant observation to pass. It retains evidence and removes its temporary home and scratch directory after the run.
 
 `bun --no-env-file scripts/verify-local.ts check` runs lint, formatting, type checks, the test suite, dashboard build and links before the integration audit. For the repository's complete static and test checks, run `bun --no-env-file run check`; read `package.json` for its current contents. These are separate entry points.

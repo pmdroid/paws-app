@@ -3,8 +3,10 @@ import { join, resolve } from "node:path";
 import { throwawayEnvironment } from "./throwaway-environment";
 
 const mode = process.argv[2] ?? "check";
-if (!["check", "audit", "serve", "workspace", "workspace-serve"].includes(mode)) {
-  throw new Error("Usage: bun run verify:local [check|audit|serve|workspace|workspace-serve]");
+if (!["check", "audit", "workflows", "serve", "workspace", "workspace-serve"].includes(mode)) {
+  throw new Error(
+    "Usage: bun run verify:local [check|audit|workflows|serve|workspace|workspace-serve]",
+  );
 }
 const repo = resolve(import.meta.dir, "..");
 const { root, home, env } = throwawayEnvironment();

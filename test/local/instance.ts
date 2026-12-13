@@ -1,10 +1,10 @@
-import { useFixtureSettings } from "../fixture-agent-defaults";
-import { writeAgentSettings } from "../fixture-agent-defaults";
+import { useFixtureSettings, writeAgentSettings } from "../fixture-agent-defaults";
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { systemClock, WORK_ITEM_STATES } from "../../src/core";
-import { type AgentSettings } from "../../src/config";
+import { JOB_KIND, systemClock, WORK_ITEM_STATES } from "../../src/core";
+import { ensureLayout, pawsPaths, type AgentSettings } from "../../src/config";
+import { createCloseoutGate } from "../../src/closeout";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -13,12 +13,8 @@ import {
   submitCommand,
 } from "../../src/db";
 import { createFakeTracker } from "../../src/linear";
-import {
-  createFakeGitHub,
-  fakeMergeReadiness,
-  fakeRequiredChecks,
-  type GitHubClient,
-} from "../../src/github";
+import { createFakeGitHub, type GitHubClient } from "../../src/github";
+import { githubClient } from "../e2e-harness";
 import { startPaws } from "../../src/index";
 import { attachOrchestrator, type AgentLaunch } from "../../src/loop";
 import { handleStatusRequest, parseIssueListResponse } from "../../src/dashboard";
@@ -28,6 +24,7 @@ import { probeBoundaries } from "./probes";
 import { probeRunnerProtocol } from "./runner-protocol";
 import { probeRunnerDaemon } from "./runner-daemon";
 import { probeRunnerRepositoryAccess } from "./runner-repository-access";
+import { workspaceAdmission } from "../fake-workspace";
 import { tempStore } from "../pglite";
 
 const root = process.env.PAWS_VERIFY_ROOT;
@@ -87,6 +84,8 @@ items:
 `;
 const reviewInstruction = "LOCAL_REVIEW_SENTINEL: verify the complete issue acceptance criteria.";
 const issueBody = "ACCEPTANCE_SENTINEL: preserve archived rows when the team answers yes.";
+const productQuestion = "Include archived rows?";
+const answer = "yes";
 const token = "local-fake-token";
 async function scenario(
   name: string,
@@ -98,7 +97,7 @@ async function scenario(
   const pawsRoot = join(dir, "paws");
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
-  mkdirSync(pawsRoot, { recursive: true });
+  ensureLayout(pawsPaths(pawsRoot));
   useFixtureSettings(pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
   if (settings) await writeAgentSettings(pawsRoot, settings);
   await git("init", "--bare", "-b", "main", bare);
@@ -134,39 +133,21 @@ async function scenario(
   linear.deps.set("issue-3", [
     { blockerLinearIssueId: "issue-2", blockedLinearIssueId: "issue-3" },
   ]);
+  const repository = { owner: "local", repo: "fixture", remoteUrl: bare };
+  const github = githubClient(bare, pulls, [], repository);
   const client: GitHubClient = {
     async request(request) {
       requests.push(request);
-      if (request.path === "/graphql") {
-        const { head } = (request.body as { variables: { head: string } }).variables;
-        return { status: 200, body: fakeMergeReadiness(head) };
-      }
-      const required = fakeRequiredChecks(request);
-      if (required) return required;
-      if (request.method === "POST" && request.path.endsWith("/pulls")) {
-        const body = request.body as { title: string; head: string; base: string; body: string };
-        const pull = await pulls.open({ repository: "local/fixture", ...body });
-        return { status: 201, body: { number: pull.number, html_url: pull.url, body: body.body } };
-      }
       if (request.method === "PUT" && request.path.endsWith("/merge")) {
-        const body = request.body as { sha: string; commit_message?: string };
         const number = Number(request.path.split("/").at(-2));
         const branch = pulls.opened[number - 1]?.head;
         assert(branch);
-        assert.equal(await git("--git-dir", bare, "rev-parse", branch), body.sha);
-        await git("-C", seed, "fetch", "origin");
-        await git("-C", seed, "merge", "--squash", body.sha);
-        await git("-C", seed, "commit", "-m", body.commit_message ?? "Local squash");
-        await git("-C", seed, "push", "origin", "HEAD:main");
-        await pulls.merge({ repository: "local/fixture", number, expectedHeadSha: body.sha });
-        return {
-          status: 200,
-          body: { merged: true, sha: await git("-C", seed, "rev-parse", "HEAD") },
-        };
+        assert.equal(
+          await git("--git-dir", bare, "rev-parse", branch),
+          (request.body as { sha: string }).sha,
+        );
       }
-      if (request.method === "POST" && request.path.endsWith("/labels"))
-        return { status: 201, body: { name: "paws" } };
-      throw new Error(`Unexpected fake GitHub request: ${request.method} ${request.path}`);
+      return github.request(request);
     },
   };
   const { db, close } = await tempStore();
@@ -185,33 +166,25 @@ async function scenario(
       path: join(input.worktree, file),
       content,
     });
-    const steps: FakeStep[] =
-      input.purpose === "review"
-        ? [chunk(reviewerText)]
-        : input.purpose === "fix"
-          ? [write("result.txt", "yes\n")]
-          : [
-              ...["I", " will", " check", " locally."].map(chunk),
-              {
-                type: "update",
-                update: { sessionUpdate: "tool_call", toolCallId: "check", title: "Check locally" },
-              },
-              ...(secondItem(input.itemId)
-                ? [
-                    {
-                      type: "ask_team" as const,
-                      question: "Include archived rows?",
-                      options: ["yes", "no"],
-                    },
-                  ]
-                : []),
-              write(
-                "result.txt",
-                name === "happy" && secondItem(input.itemId) ? "broken\n" : "yes\n",
-              ),
-              write(`${input.itemId}.txt`, "done\n"),
-              ...["Verified", " locally."].map(chunk),
-            ];
+    const steps: FakeStep[] = [];
+    if (input.purpose === "review") steps.push(chunk(reviewerText));
+    if (input.purpose === "fix") steps.push(write("result.txt", "yes\n"));
+    if (input.purpose === "implement") {
+      if (secondItem(input.itemId) && !input.prompt.includes(`Answer: ${answer}`)) {
+        steps.push({ type: "ask_team", question: productQuestion, options: ["yes", "no"] });
+      } else {
+        steps.push(
+          ...["I", " will", " check", " locally."].map(chunk),
+          {
+            type: "update",
+            update: { sessionUpdate: "tool_call", toolCallId: "check", title: "Check locally" },
+          },
+          write("result.txt", name === "happy" && secondItem(input.itemId) ? "broken\n" : "yes\n"),
+          write(`${input.itemId}.txt`, "done\n"),
+          ...["Verified", " locally."].map(chunk),
+        );
+      }
+    }
     const agent = input.profile?.agent ?? (input.role === "reviewer" ? "codex" : "claude");
     const defaultModels = {
       claude: "test-claude-model",
@@ -247,12 +220,15 @@ async function scenario(
   };
   const orchestrator = attachOrchestrator({
     store: db,
+    admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot,
     home: process.env.HOME,
     tracker: linear,
-    repositories: [{ owner: "local", repo: "fixture", remoteUrl: bare }],
+    repositories: [repository],
+    // Exercise all reviewer retries without waiting for production backoff.
+    closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
     githubForRepository: () => ({
       appId: "",
       installationId: "",
@@ -308,16 +284,25 @@ async function scenario(
     },
   });
   const origin = `http://127.0.0.1:${server.port}`;
-  let stopped = false;
-  let answered = false;
-  let parked: unknown;
-  const answerer = (async () => {
-    for (;;) {
-      if (stopped) return;
+  let parked: string[] | undefined;
+  try {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if (interrupted) break;
+      const items = await listWorkItemsByStates(db, WORK_ITEM_STATES);
+      if (
+        items.some((item) => item.state === "failed") ||
+        (items.length === 2 && items.every((item) => item.state === "merged"))
+      )
+        break;
+
+      // Wait for the question job to settle before resuming the item. Setup and review
+      // questions must stay unanswered so the negative scenarios can inspect them.
       const question = linear.questions.at(-1);
-      if (question && !answered) {
-        answered = true;
-        parked = (await listWorkItemsByStates(db, WORK_ITEM_STATES)).map((item) => item.state);
+      if (question && items.some((item) => item.state === "awaiting_input")) {
+        if (!question.body.includes(productQuestion)) break;
+        if (parked) throw new Error("The agent repeated the product question after the answer");
+        parked = items.map((item) => item.state);
         const parkedQuestions = await (await fetch(`${origin}/api/questions`)).json();
         save(`${name}-parked.json`, parkedQuestions);
         const parsed = parseQuestionListResponse(parkedQuestions);
@@ -338,36 +323,22 @@ async function scenario(
           issueId: null,
           activityId: "local-answer",
           actorId: "teammate",
-          body: "yes",
+          body: answer,
           signal: null,
           updatedAtMs: Date.now(),
           payload: "{}",
         });
       }
-      await Bun.sleep(10);
-    }
-  })();
-  try {
-    const deadline = Date.now() + 60_000;
-    while (
-      (await listWorkItemsByStates(db, WORK_ITEM_STATES)).length === 0 &&
-      Date.now() < deadline
-    )
-      await Bun.sleep(20);
-    while (Date.now() < deadline) {
-      if (interrupted) break;
-      const items = await listWorkItemsByStates(db, WORK_ITEM_STATES);
-      if (
-        items.some((item) => ["failed"].includes(item.state)) ||
-        (name !== "happy" && items.some((item) => item.state === "awaiting_input") && answered) ||
-        items.every((item) => item.state === "merged")
-      )
-        break;
-      await jobs.tick();
+      await orchestrator.reconcileExecution();
+      const job = await jobs.tick();
+      await outbox.tick();
+      // A malformed review defers re-verification. Inspect the retry instead of waiting for it.
+      if (name === "malformed-review" && job?.queue === JOB_KIND.reverify) break;
       await Bun.sleep(20);
     }
-    stopped = true;
-    await answerer;
+    await orchestrator.flushPosts();
+    await outbox.idle();
+    while ((await outbox.tick()).length) await outbox.idle();
     const issues = await (await fetch(`${origin}/api/issues`)).json();
     assert(parseIssueListResponse(issues).ok);
     const states = (await listWorkItemsByStates(db, WORK_ITEM_STATES)).map((item) => item.state);
@@ -380,6 +351,7 @@ async function scenario(
       initialHead,
       finalHead,
       launches,
+      questions: linear.questions,
       progress: linear.progress,
       pulls: pulls.opened,
       merged: pulls.merged,
@@ -406,11 +378,11 @@ async function scenario(
     }
     return result;
   } finally {
-    stopped = true;
-    await answerer;
     await server.stop(true);
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
+    await orchestrator.shutdown();
+    await outbox.idle();
     await close();
   }
 }
@@ -492,9 +464,16 @@ try {
     happy.states.join() === "merged,merged" &&
       happy.initialHead !== happy.finalHead &&
       happy.finalContent === "yes" &&
-      happy.launches.some((run) => run.purpose === "fix") &&
+      happy.questions.length === 1 &&
+      happy.launches.some(
+        (run) =>
+          run.purpose === "fix" &&
+          secondItem(run.itemId) &&
+          run.prompt.includes("test (command): failed"),
+      ) &&
       JSON.stringify(happy.parked) === '["awaiting_input","queued"]' &&
-      happy.merged.length === 2,
+      happy.merged.length === 2 &&
+      happy.merged.every((pull, index) => pull.number === index + 1),
     { states: happy.states, parked: happy.parked, merges: happy.merged.length },
   );
   const publications = happy.requests.filter(
@@ -513,44 +492,76 @@ try {
       happy.pulls.every(
         (pull, index) =>
           pull.body.startsWith(`Fixes LOCAL-${index + 2}\n`) &&
-          pull.body.includes("Closeout") &&
+          pull.body.includes("Closeout: accepted") &&
           !pull.body.includes("Closes #"),
       ),
     { publications, pulls: happy.pulls },
   );
-  observe(
-    "completion does not post an epic summary or a raw turn",
-    !happy.progress.some((update) => update.body.includes("Epic complete.")) &&
-      !happy.progress.some((update) => update.body.includes("Epic abandoned.")) &&
-      !happy.progress.some((update) => /^(I will|Verified locally)/.test(update.body)),
-    happy.progress
-      .filter((update) => update.body.includes("Verified") || update.body.includes("Epic"))
-      .map((update) => update.body),
+  const opened = "Opened https://github.com/local/fixture/pull/";
+  const announcements = happy.progress.filter(
+    (update) => update.kind === "response" && update.body.includes(opened),
   );
   observe(
-    "implementation receives issue acceptance criteria",
-    happy.launches
-      .filter((run) => run.purpose === "implement")
-      .every((run) => run.prompt.includes(issueBody)),
-    happy.launches.find((run) => run.purpose === "implement")?.prompt,
+    "completion reports each pull request without posting an epic summary or a standalone agent turn",
+    announcements.length === 2 &&
+      happy.merged.length === 2 &&
+      happy.merged.every(({ number }) =>
+        announcements.some((update) => update.body.includes(`${opened}${number}.`)),
+      ) &&
+      !happy.progress.some(
+        (update) =>
+          update.body.includes("Epic complete.") ||
+          update.body.includes("Epic abandoned.") ||
+          update.body.startsWith("I will") ||
+          (update.body.startsWith("Verified locally.") && !announcements.includes(update)),
+      ),
+    happy.progress.map((update) => update.body),
   );
+  const implementations = happy.launches
+    .filter((run) => run.purpose === "implement")
+    .map((run) => ({
+      item: run.itemId,
+      brief: run.prompt.includes(issueBody),
+      answered: run.prompt.includes(`Answer: ${answer}`),
+    }));
   observe(
-    "review receives the configured skill instructions",
-    happy.launches
-      .filter((run) => run.purpose === "review")
-      .every((run) => run.prompt.includes(reviewInstruction)),
-    happy.launches.find((run) => run.purpose === "review")?.prompt,
+    "implementation receives issue acceptance criteria and the answer on restart",
+    implementations.some((run) => secondItem(run.item) && run.answered) &&
+      implementations.every((run) => run.brief),
+    implementations,
   );
-  if (mode !== "serve") {
+  // Closeout passes the commit range and issue brief to the native review command.
+  const reviews = happy.launches.filter((run) => run.purpose === "review");
+  observe(
+    "review receives the issue brief and each merged head without an inline skill",
+    reviews.length > 0 &&
+      reviews.every(
+        (run) => run.prompt.includes(issueBody) && !run.prompt.includes(reviewInstruction),
+      ) &&
+      happy.merged.every(({ expectedHeadSha }) =>
+        reviews.some((run) => run.prompt.includes(`..${expectedHeadSha}`)),
+      ),
+    reviews.map((run) => run.prompt.split("\n")[0]),
+  );
+  if (mode !== "serve" && mode !== "workflows") {
     await probeBoundaries(evidenceRoot, observe);
     probeRunnerProtocol(evidenceRoot, observe);
     await probeRunnerDaemon(join(evidenceRoot, "runner-daemon"), observe);
     await probeRunnerRepositoryAccess(join(evidenceRoot, "runner-repository-access"), observe);
+  }
+  if (mode !== "serve") {
     const malformed = await scenario("malformed-review", "I could not review this change.");
-    observe("malformed reviewer output blocks merging", malformed.merged.length === 0, {
-      states: malformed.states,
-      merges: malformed.merged.length,
-    });
+    observe(
+      "malformed reviewer output blocks merging",
+      malformed.launches.some((run) => run.purpose === "review") &&
+        malformed.jobs.some((job) => job.queue === JOB_KIND.reverify && job.status === "pending") &&
+        malformed.pulls.length === 0 &&
+        malformed.merged.length === 0,
+      {
+        states: malformed.states,
+        merges: malformed.merged.length,
+      },
+    );
     const codex = await scenario("codex", "[]", "codex", {
       defaults: {
         implementer: { agent: "codex", model: "test-codex-implementer" },
@@ -559,7 +570,13 @@ try {
     });
     observe(
       "advertised Codex implementer completes independent review",
-      codex.states.join() === "merged,merged",
+      codex.states.join() === "merged,merged" &&
+        codex.launches.some(
+          (run) => run.purpose === "implement" && run.profile?.model === "test-codex-implementer",
+        ) &&
+        codex.launches.some(
+          (run) => run.purpose === "review" && run.profile?.model === "test-codex-reviewer",
+        ),
       {
         states: codex.states,
         merges: codex.merged.length,
@@ -571,7 +588,10 @@ try {
     const incompatible = await scenario("same-model", "[]", "codex");
     observe(
       "same-model reviewer is rejected before implementation",
-      incompatible.merged.length === 0 &&
+      incompatible.questions.some((question) =>
+        question.body.includes("different reviewer model"),
+      ) &&
+        incompatible.merged.length === 0 &&
         !incompatible.launches.some((launch) => launch.purpose === "implement"),
       {
         states: incompatible.states,
