@@ -60,13 +60,17 @@ function scopedRoute(path: string): { id: string; action?: "refresh" | "test" } 
   return test === undefined ? null : { id: test, action: "test" };
 }
 
-type Scoped = { workspaceId: string; connections: Connections };
+type Scoped = { workspaceId: string; connections: Connections; on: () => Promise<boolean> };
 
 async function scopedAccess(options: McpServersSettingsOptions): Promise<Scoped | null> {
   const on = options.customMcpConnections ?? (() => readCustomMcpConnections(options.home));
   if (options.workspaceId === undefined || options.connections === undefined) return null;
   if (!(await on().catch(() => false))) return null;
-  return { workspaceId: options.workspaceId, connections: options.connections };
+  return {
+    workspaceId: options.workspaceId,
+    connections: options.connections,
+    on: () => on().catch(() => false),
+  };
 }
 
 export async function handleMcpServersSettingsRequest(
@@ -204,7 +208,7 @@ async function handleScopedRequest(
   const input = {
     store: options.store,
     connections,
-    enabled: async () => true,
+    enabled: scoped.on,
     workspaceId,
     serverId: id,
     ...(options.connection === undefined ? {} : { connection: options.connection }),
@@ -222,6 +226,7 @@ async function handleScopedRequest(
         : await connections.get(owner, entry.connectionId).catch(() => null);
     return json({
       reference: mcpServerReference(server),
+      machineReference: mcpServerReference(server, true),
       confirmed: entry === undefined ? null : summary(entry, connection),
       offered: plan.tools
         .filter((tool) => tool.entry.server.id === id)
@@ -317,12 +322,14 @@ async function scopedConnection(
   options: McpServersSettingsOptions,
 ): Promise<string> {
   const owner = { workspaceId: scoped.workspaceId, memberId: null };
-  const { accessToken, connectionId } = body;
+  const field = body.scheme === "client_credentials" ? "clientSecret" : "accessToken";
+  const accessToken = body[field];
+  const { connectionId } = body;
   if ((accessToken === undefined) === (connectionId === undefined))
-    throw new McpServerError("Send either connectionId or a new accessToken.");
+    throw new McpServerError(`Send either connectionId or a new ${field}.`);
   if (typeof connectionId === "string") return connectionId;
   if (typeof accessToken !== "string" || accessToken.trim() === "" || /[\r\n\0]/.test(accessToken))
-    throw new McpServerError("accessToken must be one line of text.");
+    throw new McpServerError(`${field} must be one line of text.`);
   const secret = { accessToken: accessToken.trim(), refreshToken: null, expiresAt: null };
   const actorId = options.userId ?? null;
   const held =
@@ -351,6 +358,7 @@ function summary(entry: ScopedMcpServer, connection: ConnectionView | null) {
     url: entry.url,
     headerName: entry.headerName,
     scheme: entry.scheme,
+    machine: entry.machine ?? null,
     resourceArgument: entry.resourceArgument,
     tools: entry.tools,
     revision: entry.revision,

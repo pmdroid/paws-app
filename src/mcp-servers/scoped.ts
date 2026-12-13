@@ -18,6 +18,14 @@ import {
   type McpServer,
   type McpTool,
 } from "./settings";
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  McpMachineError,
+  checkMachineClient,
+  machineTokens,
+  type McpMachineClient,
+  type McpMachineTokens,
+} from "./machine";
 import {
   MCP_BUDGET,
   bytes,
@@ -32,6 +40,7 @@ export type ScopedMcpCatalog = {
   fetchedAt: number;
   origin: string;
   connectionRevision: number;
+  identity?: string | null;
 };
 
 export type ScopedMcpReadTest = {
@@ -47,7 +56,8 @@ export type ScopedMcpServer = {
   serverId: string;
   url: string;
   headerName: string;
-  scheme: "bearer" | "plain";
+  scheme: "bearer" | "plain" | "client_credentials";
+  machine?: McpMachineClient | null;
   connectionId: string;
   resourceArgument: string;
   tools: string[];
@@ -107,10 +117,10 @@ export async function writeScopedMcpServers(
   );
 }
 
-export function mcpServerReference(server: McpServer): McpServerReference {
+export function mcpServerReference(server: McpServer, machine = false): McpServerReference {
   const no = (reason: string) => ({ eligible: false, reason });
   if (!server.enabled) return no("The server is turned off.");
-  if (server.headerNames.length !== 1)
+  if (!machine && server.headerNames.length !== 1)
     return no(
       "Scoped connections send one credential header. This server uses several static headers, so it stays on the existing path.",
     );
@@ -121,7 +131,7 @@ export function mcpServerReference(server: McpServer): McpServerReference {
 
 export type ScopedMcpConfirmation = Pick<
   ScopedMcpServer,
-  "scheme" | "resourceArgument" | "tools" | "url" | "headerName"
+  "scheme" | "resourceArgument" | "tools" | "url" | "headerName" | "machine"
 >;
 
 export function parseScopedMcpConfirmation(
@@ -131,7 +141,11 @@ export function parseScopedMcpConfirmation(
   const fail = (message: string): never => {
     throw new McpServerError(message);
   };
-  const reference = mcpServerReference(server);
+  const scheme = body.scheme ?? "bearer";
+  if (scheme !== "bearer" && scheme !== "plain" && scheme !== "client_credentials")
+    fail("scheme must be bearer, plain or client_credentials.");
+  const machine = scheme === "client_credentials";
+  const reference = mcpServerReference(server, machine);
   if (!reference.eligible) fail(reference.reason ?? "This server can't be confirmed.");
   if (body.confirmOwnership !== true)
     fail("Confirm that the workspace owns the credential for this server.");
@@ -140,8 +154,13 @@ export function parseScopedMcpConfirmation(
   const resourceArgument = typeof body.resourceArgument === "string" ? body.resourceArgument : "";
   if (!ARGUMENT.test(resourceArgument))
     fail("resourceArgument must name the argument that carries the resource.");
-  const scheme = body.scheme ?? "bearer";
-  if (scheme !== "bearer" && scheme !== "plain") fail("scheme must be bearer or plain.");
+  let client: McpMachineClient | null = null;
+  if (machine)
+    try {
+      client = checkMachineClient(body);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "The OAuth client is not valid.");
+    }
   const tools = body.tools ?? server.allowedTools;
   if (
     !Array.isArray(tools) ||
@@ -151,8 +170,9 @@ export function parseScopedMcpConfirmation(
     fail("tools must name tools already allowed on this server.");
   return {
     url: server.url,
-    headerName: server.headerNames[0]!,
+    headerName: machine ? "Authorization" : server.headerNames[0]!,
     scheme: scheme as ScopedMcpServer["scheme"],
+    machine: client,
     resourceArgument,
     tools: [...new Set(tools as string[])],
   };
@@ -176,7 +196,11 @@ function staleReason(
 ): string | null {
   if (server === undefined) return "The MCP server was removed.";
   if (server.url !== scoped.url) return "The server's URL changed. Confirm it again.";
-  if (!mcpServerReference(server).eligible || server.headerNames[0] !== scoped.headerName)
+  const machine = scoped.scheme === "client_credentials";
+  if (
+    !mcpServerReference(server, machine).eligible ||
+    (machine ? !scoped.machine : server.headerNames[0] !== scoped.headerName)
+  )
     return "The server's settings changed. Confirm it again.";
   if (view === null || view.state !== "active") return "The connection is not active.";
   const problem = scopedConnectionProblem(server, view);
@@ -187,6 +211,8 @@ function staleReason(
     return scoped.catalogError ?? "Paws has no tool list for this connection yet.";
   if (catalog.origin !== origin || catalog.connectionRevision !== view.revision)
     return "The credential changed since the tool list was read. Refresh it.";
+  if (machine && !machineBound(scoped, catalog.identity))
+    return "The OAuth client changed since the tool list was read. Refresh it.";
   if (!requireReadTest) return null;
   if (readTest === null) return "Run a read test before agents can use this server.";
   if (readTest.revision !== scoped.revision || readTest.connectionRevision !== view.revision)
@@ -304,6 +330,7 @@ export type ScopedMcpOptions = {
   connections: Connections;
   enabled: () => Promise<boolean>;
   connection?: McpConnection;
+  machineTokens?: McpMachineTokens;
   now?: () => number;
 };
 
@@ -331,34 +358,94 @@ export async function scopedMcpPlan(
   return { tools: plan.tools, skipped: [...blocked, ...plan.skipped] };
 }
 
-function credentialHeaders(scoped: ScopedMcpServer, credential: ConnectionCredential) {
+function machineBound(scoped: ScopedMcpServer, identity: string | null | undefined): boolean {
+  const client = scoped.machine;
+  return (
+    client !== null &&
+    client !== undefined &&
+    typeof identity === "string" &&
+    identity.startsWith(`client_credentials ${client.issuer} ${client.clientId} `)
+  );
+}
+
+type Access = { headers: Record<string, string>; identity: string | null };
+type AccessInput = Pick<ScopedMcpOptions, "store" | "connections" | "enabled" | "machineTokens"> & {
+  workspaceId: string;
+  connection: McpConnection;
+};
+
+function stillCurrent(input: AccessInput, scoped: ScopedMcpServer, connectionRevision: number) {
+  return async () => {
+    if (!(await input.enabled().catch(() => false))) return false;
+    const server = (await readMcpServers(input.store)).find(
+      (entry) => entry.id === scoped.serverId,
+    );
+    const now = (await readScopedMcpServers(input.store, input.workspaceId)).find(
+      (entry) => entry.serverId === scoped.serverId,
+    );
+    if (
+      server?.url !== scoped.url ||
+      now?.revision !== scoped.revision ||
+      now.connectionId !== scoped.connectionId
+    )
+      return false;
+    const view = await input.connections
+      .get(shared(input.workspaceId), scoped.connectionId)
+      .catch(() => null);
+    return view?.state === "active" && view.revision === connectionRevision;
+  };
+}
+
+async function access(
+  input: AccessInput,
+  scoped: ScopedMcpServer,
+  credential: ConnectionCredential,
+): Promise<Access> {
   if (credential.kind !== "secret") throw new Error("The connection holds no key.");
-  const value =
-    scoped.scheme === "bearer" ? `Bearer ${credential.accessToken}` : credential.accessToken;
-  return { [scoped.headerName]: value };
+  if (scoped.scheme !== "client_credentials") {
+    const value =
+      scoped.scheme === "bearer" ? `Bearer ${credential.accessToken}` : credential.accessToken;
+    return { headers: { [scoped.headerName]: value }, identity: null };
+  }
+  if (!scoped.machine) throw new McpMachineError("changed", "The OAuth client is missing.");
+  const token = await (input.machineTokens ?? machineTokens).token({
+    workspaceId: input.workspaceId,
+    serverId: scoped.serverId,
+    serverUrl: scoped.url,
+    client: scoped.machine,
+    connectionId: credential.id,
+    connectionRevision: credential.revision,
+    scopedRevision: scoped.revision,
+    clientSecret: credential.accessToken,
+    current: stillCurrent(input, scoped, credential.revision),
+    connection: input.connection,
+  });
+  return { headers: { Authorization: `Bearer ${token.accessToken}` }, identity: token.identity };
 }
 
 type Answer = { content: { type: "text"; text: string }[]; isError?: true };
 
 async function callScoped(
+  input: AccessInput,
   planned: Planned,
   credential: ConnectionCredential,
   args: Record<string, unknown>,
-  connection: McpConnection,
   signal?: AbortSignal,
 ): Promise<Answer> {
   const { server, scoped } = planned.entry;
   const started = Date.now();
   let ok = false;
   try {
-    const answer = await withClient(
-      server,
-      credentialHeaders(scoped, credential),
-      connection,
-      (client) =>
-        client.callTool({ name: planned.tool.name, arguments: args }, undefined, {
-          ...(signal === undefined ? {} : { signal }),
-        }),
+    const granted = await access(input, scoped, credential);
+    if (
+      scoped.scheme === "client_credentials" &&
+      granted.identity !== (scoped.catalog?.identity ?? null)
+    )
+      throw new McpMachineError("changed", "The OAuth identity differs from the tool list's.");
+    const answer = await withClient(server, granted.headers, input.connection, (client) =>
+      client.callTool({ name: planned.tool.name, arguments: args }, undefined, {
+        ...(signal === undefined ? {} : { signal }),
+      }),
     );
     const parts = Array.isArray(answer.content) ? answer.content : [];
     const content = parts
@@ -369,6 +456,17 @@ async function callScoped(
       }));
     ok = answer.isError !== true;
     return { content, ...(ok ? {} : { isError: true as const }) };
+  } catch (error) {
+    if (
+      scoped.scheme === "client_credentials" &&
+      error instanceof StreamableHTTPError &&
+      (error.code === 401 || error.code === 403)
+    )
+      (input.machineTokens ?? machineTokens).forget({
+        workspaceId: input.workspaceId,
+        serverId: scoped.serverId,
+      });
+    throw error;
   } finally {
     journal(
       `mcp.scoped.call server=${server.id} tool=${planned.tool.name} ms=${Date.now() - started} ${ok ? "ok" : "error"}`,
@@ -415,7 +513,13 @@ export function mcpToolSource(options: ScopedMcpOptions): ToolSource {
           credential.origin !== new URL(still.entry.server.url).origin
         )
           throw new Error("The credential is bound to another origin.");
-        return callScoped(still, credential, args, options.connection ?? {}, signal);
+        return callScoped(
+          { ...options, workspaceId: context.workspaceId, connection: options.connection ?? {} },
+          still,
+          credential,
+          args,
+          signal,
+        );
       },
     };
   }
@@ -467,15 +571,22 @@ export async function refreshScopedCatalog(input: AdminInput): Promise<ScopedMcp
       scoped.connectionId,
       origin,
     );
-    const listed = await fetchMcpCatalog(
-      server,
-      credentialHeaders(scoped, credential),
-      input.connection,
+    const granted = await access(
+      { ...input, connection: input.connection ?? {} },
+      scoped,
+      credential,
     );
-    catalog = { ...listed, origin, connectionRevision: credential.revision };
+    const listed = await fetchMcpCatalog(server, granted.headers, input.connection);
+    catalog = {
+      ...listed,
+      origin,
+      connectionRevision: credential.revision,
+      identity: granted.identity,
+    };
   } catch (error) {
     catalogError =
-      error instanceof Error && error.name.startsWith("Connection")
+      error instanceof McpMachineError ||
+      (error instanceof Error && error.name.startsWith("Connection"))
         ? error.message
         : error instanceof McpServerError
           ? error.message
@@ -485,6 +596,7 @@ export async function refreshScopedCatalog(input: AdminInput): Promise<ScopedMcp
     a !== null &&
     b !== null &&
     a.connectionRevision === b.connectionRevision &&
+    a.identity === b.identity &&
     JSON.stringify(a.tools) === JSON.stringify(b.tools);
   const next = {
     ...scoped,
@@ -534,7 +646,12 @@ export async function testScopedRead(
           scoped.connectionId,
           new URL(server.url).origin,
         );
-        const answer = await callScoped(planned, credential, input.args, input.connection ?? {});
+        const answer = await callScoped(
+          { ...input, connection: input.connection ?? {} },
+          planned,
+          credential,
+          input.args,
+        );
         test =
           answer.isError === true
             ? result(false, `${server.name} answered the read with an error.`)
@@ -543,7 +660,8 @@ export async function testScopedRead(
       } catch (error) {
         test = result(
           false,
-          error instanceof Error && error.name.startsWith("Connection")
+          error instanceof McpMachineError ||
+            (error instanceof Error && error.name.startsWith("Connection"))
             ? error.message
             : mcpFailure(server, error, input.connection?.timeoutMs),
         );
