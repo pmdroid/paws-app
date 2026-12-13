@@ -111,10 +111,8 @@ function newCommandKey() {
 
 type RunnerRoute = (request: Request, runnerId: string) => Promise<Response | null>;
 
-/** What a worker needs to dispatch and observe runner commands. Binds no socket. */
 export type RunnerServiceOptions = {
   db: Db;
-  /** Runner identity folder. Services read only its command signing key, never the authority. */
   root: string;
   now?: () => number;
   onError(error: unknown): void;
@@ -137,7 +135,6 @@ export type RunnerServiceOptions = {
   probeAuthority?: Parameters<typeof createRunnerHelpers>[0]["probes"];
 };
 
-/** The runner-facing HTTPS listener: mTLS authentication, enrollment, revocation and routes. */
 export type RunnerHttpOptions = {
   root: string;
   tls: { key: string; cert: string };
@@ -159,11 +156,6 @@ export type RunnerHttpOptions = {
   latestRunnerVersion?: () => Promise<string | null>;
 };
 
-/**
- * Signs and stores runner commands, reads results, events and files, and refreshes models and
- * sign-in status. Everything goes through the database and shared object storage, so a worker
- * can dispatch to runners that talk to another process's listener.
- */
 export async function openRunnerServices(options: RunnerServiceOptions) {
   if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
   const signing = signingIdentity(options.root);
@@ -305,10 +297,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
 
 export type RunnerServices = Awaited<ReturnType<typeof openRunnerServices>>;
 
-/**
- * Opens the runner authority and binds the mTLS listener over shared services. Stopping it
- * closes the socket only: commands, leases and results stay in the database for the worker.
- */
 export async function startRunnerHttp(services: RunnerServices, options: RunnerHttpOptions) {
   if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
   const authority = openRunnerAuthority(options.root);
@@ -431,7 +419,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
 
 export type RunnerHttp = Awaited<ReturnType<typeof startRunnerHttp>>;
 
-/** The combined path for `all` and `web`: shared services plus the runner HTTPS listener. */
 export async function openRunnerCoordinator(options: RunnerServiceOptions & RunnerHttpOptions) {
   const services = await openRunnerServices(options);
   const http = await startRunnerHttp(services, options).catch(async (error: unknown) => {

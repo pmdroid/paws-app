@@ -40,11 +40,6 @@ function runnerIdentityRoot(home: string): string {
   return join(home, "secrets", "runner-identity");
 }
 
-/**
- * Which runner pieces this process opens. `all` and `web` bind the listener when
- * `PAWS_RUNNER_HOST` is set. A worker never binds it: it dispatches through the database
- * whenever runners are configured or execution is remote, signing with the shared key.
- */
 export function loadRunnerRoles(
   source: EnvSource,
   env: PawsEnv,
