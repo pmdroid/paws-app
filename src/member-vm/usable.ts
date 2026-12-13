@@ -1,4 +1,4 @@
-import type { MemberVmProviderName } from "../config";
+import { MEMBER_VM_PROVIDERS, type MemberVmProviderName } from "../config";
 import { vmProviderCheckSteps, type Db } from "../db";
 
 export type VmProviderUsability = { usable: true } | { usable: false; reason: string };
@@ -35,4 +35,21 @@ export async function usableVmProvider(
     };
   }
   return { usable: true };
+}
+
+export type ChosenVmProvider = { provider: MemberVmProviderName; usability: VmProviderUsability };
+
+export async function chooseVmProvider(
+  setting: MemberVmProviderName | undefined,
+  source: VmProviderUsabilitySource,
+): Promise<ChosenVmProvider> {
+  if (setting !== undefined)
+    return { provider: setting, usability: await usableVmProvider(setting, source) };
+  let first: ChosenVmProvider | undefined;
+  for (const provider of MEMBER_VM_PROVIDERS) {
+    const usability = await usableVmProvider(provider, source);
+    if (usability.usable) return { provider, usability };
+    first ??= { provider, usability };
+  }
+  return first!;
 }

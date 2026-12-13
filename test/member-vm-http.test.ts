@@ -16,6 +16,7 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import {
+  chooseVmProvider,
   createMemberVmHttp,
   createMemberVmProvisioning,
   findMemberVm,
@@ -50,7 +51,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource } = {}) {
+async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource; choose?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-member-vm-http-"));
   roots.push(root);
   const clock = new FakeClock(Date.UTC(2026, 9, 25));
@@ -135,14 +136,19 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource } = {}) {
     now: () => clock.now(),
   });
   let available = true;
-  let provider: VmProviderId = "exe-dev";
+  let provider: VmProviderId | undefined = options.choose ? undefined : "exe-dev";
   let off: VmProviderId[] = [];
+  let keys: VmProviderId[] = ["exe-dev", "boat", "instabox"];
+  const source = {
+    store: db,
+    keySaved: (id: VmProviderId) => keys.includes(id),
+    offProviders: () => off,
+  };
   const http = createMemberVmHttp({
     store: db,
     available: () => available,
-    provider: () => provider,
-    usable: (id) =>
-      usableVmProvider(id, { store: db, keySaved: () => true, offProviders: () => off }),
+    provider: async () => (await chooseVmProvider(provider, source)).provider,
+    usable: (id) => usableVmProvider(id, source),
     exeDev,
     ...(options.size === undefined ? {} : { size: () => options.size! }),
     now: () => clock.now(),
@@ -198,6 +204,18 @@ async function fixture(options: { size?: ExeDevVmSize; env?: EnvSource } = {}) {
     setAvailable: (value: boolean) => (available = value),
     setProvider: (value: VmProviderId) => (provider = value),
     setOff: (value: VmProviderId[]) => (off = value),
+    setKeys: (value: VmProviderId[]) => (keys = value),
+    check: (name: VmProviderId, state: "rejected" | "working") =>
+      db.run((q) =>
+        putVmProviderCheckSteps(q, {
+          name,
+          state,
+          message: "",
+          facts: [],
+          checkedAt: Date.UTC(2026, 10, 24, 4, 12),
+          lastWorkingAt: null,
+        }),
+      ),
   };
 }
 
@@ -617,5 +635,57 @@ describe("member VM routes", () => {
     const response = await f.call(f.admin, "POST", "/api/runners/vm/retry");
     expect(response.status).toBe(409);
     expect(response.body.error).toBe("This member has no VM to retry.");
+  });
+});
+
+describe("member VM provider choice without vm_sizes.provider", () => {
+  test("exe.dev turned off and boat working: Create VM goes to boat", async () => {
+    const f = await fixture({ choose: true });
+    f.setOff(["exe-dev", "instabox"]);
+    await f.check("boat", "working");
+    expect((await f.create(f.member)).status).toBe(200);
+    expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
+  });
+
+  test("exe.dev's key rejected but not off: Create VM goes to boat", async () => {
+    const f = await fixture({ choose: true });
+    await f.check("exe-dev", "rejected");
+    await f.check("boat", "working");
+    expect((await f.create(f.member)).status).toBe(200);
+    expect((await findMemberVm(f.db, f.member))!.provider).toBe("boat");
+  });
+
+  test("a set provider wins over the first usable one, and is refused when off", async () => {
+    const f = await fixture({ choose: true });
+    f.setProvider("exe-dev");
+    f.setOff(["exe-dev"]);
+    expect(await f.create(f.member)).toMatchObject({
+      status: 409,
+      body: { error: "exe.dev is turned off on Settings › Runner VMs." },
+    });
+    f.setOff([]);
+    expect((await f.create(f.member)).status).toBe(200);
+    expect((await findMemberVm(f.db, f.member))!.provider).toBe("exe-dev");
+  });
+
+  test("no usable provider answers 409 with the first provider's reason", async () => {
+    const f = await fixture({ choose: true });
+    f.setKeys(["boat"]);
+    f.setOff(["boat"]);
+    expect(await f.create(f.member)).toMatchObject({
+      status: 409,
+      body: { error: "exe.dev has no saved key; save one on Settings › Runner VMs." },
+    });
+    expect(await findMemberVm(f.db, f.member)).toBeNull();
+  });
+
+  test("the pools route answers available false for boat without asking exe.dev", async () => {
+    const f = await fixture({ choose: true });
+    f.setOff(["exe-dev"]);
+    expect(await f.call(f.admin, "GET", "/api/runners/vm/pools")).toEqual({
+      status: 200,
+      body: { available: false },
+    });
+    expect(f.exeDev.calls.filter((call) => call.operation === "listPools")).toEqual([]);
   });
 });
