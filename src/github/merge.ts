@@ -770,12 +770,16 @@ async function rebaseInClone(
         () => true,
         () => false,
       );
-      if (!present) await fetch(["fetch", url, ref], tree);
+      if (!present) await fetch(["fetch", "--filter=blob:none", url, ref], tree);
       await git(tree, ["checkout", "-q", "--detach", ref], bounded);
+      await fetch(
+        ["fetch", "--filter=blob:none", url, `+refs/heads/main:${UPSTREAM_MAIN_REF}`],
+        tree,
+      );
       const checkout: SerialMergeInput = { ...input, worktree: tree };
       delete checkout.ref;
       delete checkout.storedCandidate;
-      return await pushRebased(checkout, url, branch, bounded);
+      return await pushRebased(checkout, url, branch, bounded, { mainFetched: true });
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -787,11 +791,12 @@ async function pushRebased(
   url: string,
   branch: string,
   gitExec: GitExec,
+  fetched: { mainFetched?: boolean } = {},
 ): Promise<{ ok: true; base: string; head: string } | { ok: false; result: SerialMergeResult }> {
   const minted = await operationToken(input, "push");
   input.onCredential?.("push", minted);
   try {
-    await fetchMain(input.worktree, url, minted, gitExec, input.sleep);
+    if (!fetched.mainFetched) await fetchMain(input.worktree, url, minted, gitExec, input.sleep);
     const base = await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
     const before = await git(input.worktree, ["rev-parse", "HEAD"], gitExec);
     const commitExec: GitExec = input.commitEnv
