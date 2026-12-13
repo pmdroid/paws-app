@@ -182,7 +182,6 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     };
     expect(await deliver("check-run", 17, "check_run")).toBe(true);
     expect(await deliver("check-run", 17, "check_run")).toBe(false);
-    expect(await ciJobs(db)).toEqual([]);
     expect(await deliver("candidate", 17)).toBe(true);
     expect((await ciJobs(db)).map((job) => [job.status, job.payload])).toEqual([
       ["pending", { repository: full_name, suiteId: 17, head: head_sha, branch: null }],
@@ -435,7 +434,7 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
     let failures = 2;
     const binding = tokenBinding(async (request) =>
       failures-- > 0
-        ? { status: 503, body: {} }
+        ? { status: failures % 2 ? 403 : 503, body: {} }
         : (fake.respond(request) ?? { status: 404, body: {} }),
     );
     const worker = new JobLoop(db, new FakeClock(2), { backoffBaseMs: 0 });

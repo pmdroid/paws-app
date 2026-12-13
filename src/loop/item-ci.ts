@@ -72,10 +72,20 @@ const itemCiSuite = z.object({
 });
 
 function deliverySuite(event: string, payload: unknown): ItemCiSuite | null {
-  if (event !== "check_suite") return null;
-  const body = payload as { repository?: { full_name?: unknown }; check_suite?: unknown };
+  const body = payload as {
+    repository?: { full_name?: unknown };
+    check_suite?: unknown;
+    check_run?: { head_sha?: unknown; check_suite?: Record<string, unknown> };
+  };
+  const source =
+    event === "check_suite"
+      ? body?.check_suite
+      : event === "check_run" && body?.check_run?.check_suite
+        ? { head_sha: body.check_run.head_sha, ...body.check_run.check_suite }
+        : null;
+  if (!source) return null;
   const repository = repositoryName.safeParse(body?.repository?.full_name);
-  const check = suite.safeParse(body?.check_suite);
+  const check = suite.safeParse(source);
   if (!repository.success || !check.success) return null;
   return {
     repository: repository.data,
@@ -161,9 +171,10 @@ export async function recordItemCi(
       accept,
       signal,
     });
-    if (response.status === 429 || response.status >= 500)
+    if (response.status === 404) return null;
+    if (response.status !== 200)
       throw new ItemCiReadError(path.replace(/\?.*$/, ""), response.status);
-    return response.status === 200 ? response.body : null;
+    return response.body;
   };
   const runs = z.object({ workflow_runs: z.array(runSchema) });
   const result = runs.safeParse(
