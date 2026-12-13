@@ -21,7 +21,7 @@ import type {
 } from "./catchup";
 import { polledCommentEvent } from "./comments";
 import { activityKey, promptMetadata, sessionCreatedKey, type AcceptedLinearEvent } from "./events";
-import { flightsFor, isPawsStop } from "./event-dispatch";
+import { claimDelivery, flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import {
@@ -50,7 +50,6 @@ const INITIAL_LOOKBACK_MS = 60 * 60 * 1000;
 const OVERLAP_MS = 5_000;
 const MISSED_DELIVERY_GRACE_MS = 60_000;
 const WEBHOOK_SKIP_MS = 15 * 60_000;
-const DELIVERY_LEASE_MS = 2 * 60_000;
 const EMPTY_SIGHTING: IntakeSighting = {
   sessions: [],
   issues: [],
@@ -202,7 +201,10 @@ export function startCatchUpPoller(options: {
     replaying = (async () => {
       do {
         replayAgain = false;
-        for (const event of await options.store.listUnhandled()) {
+        const unhandled = await options.store.listUnhandled();
+        const keys = new Set(unhandled.map((event) => event.dedupeKey));
+        for (const key of retryAfter.keys()) if (!keys.has(key)) retryAfter.delete(key);
+        for (const event of unhandled) {
           if (control.stopped) return;
           if (options.intake?.accepts(event)) continue;
           if ((retryAfter.get(event.dedupeKey) ?? 0) > now()) continue;
@@ -368,22 +370,27 @@ export function startCatchUpPoller(options: {
     const inFlight = flightsFor(options.store);
     if (inFlight.has(event.dedupeKey)) return;
     inFlight.add(event.dedupeKey);
-    const claimed =
-      (await options.store.claim(event.dedupeKey, {
-        owner: leaseOwner,
-        now: now(),
-        leaseMs: DELIVERY_LEASE_MS,
-      })) !== null;
     try {
-      if (claimed) await deliver(event);
-      retryAfter.delete(event.dedupeKey);
-    } catch (error) {
-      retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
-      if (error instanceof LinearRateLimitError || control.stopped) throw error;
-      journalCaught(error, "poller.deliverOrSkip.deliver", null);
+      const lease = await claimDelivery(
+        options.store,
+        event.dedupeKey,
+        leaseOwner,
+        now,
+        "poller.deliverOrSkip",
+      );
+      if (lease === null) return;
+      try {
+        await deliver(event);
+        retryAfter.delete(event.dedupeKey);
+      } catch (error) {
+        retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
+        if (error instanceof LinearRateLimitError || control.stopped) throw error;
+        journalCaught(error, "poller.deliverOrSkip.deliver", null);
+      } finally {
+        await lease.release();
+      }
     } finally {
       inFlight.delete(event.dedupeKey);
-      if (claimed) await options.store.release(event.dedupeKey, leaseOwner);
     }
   }
 

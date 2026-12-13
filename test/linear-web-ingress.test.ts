@@ -267,3 +267,63 @@ test("two workers replaying the same unhandled stop deliver it once", async () =
     await close();
   }
 });
+
+test("a claim that fails once leaves the event for the next replay instead of stranding it", async () => {
+  const { workers, close } = await cluster();
+  const inner = createInboxStore(workers[0]);
+  let failClaim = true;
+  const store: InboxStore = {
+    ...inner,
+    claim: async (key, claim) => {
+      if (failClaim) {
+        failClaim = false;
+        throw new Error("connection reset");
+      }
+      return inner.claim(key, claim);
+    },
+  };
+  const delivered: string[] = [];
+  const poller = startCatchUpPoller({
+    source: {
+      poll: async () => ({
+        sessions: [],
+        issues: [],
+        comments: [],
+        activities: [],
+        budget: null,
+        caughtUp: true,
+        queried: false,
+      }),
+    },
+    store,
+    onEvent: async (event: AcceptedLinearEvent) => {
+      delivered.push(event.dedupeKey);
+    },
+    timer: false,
+  });
+  try {
+    await inner.commit({
+      dedupeKey: "activity:acme-stop:stop",
+      deliveryId: "acme-stop-delivery",
+      source: "webhook",
+      action: "prompted",
+      sessionId: "acme-session",
+      issueId: "acme-issue",
+      activityId: "acme-stop",
+      body: "",
+      signal: "stop",
+      updatedAtMs: Date.now(),
+      payload: "{}",
+    });
+    await poller.replayUnhandled();
+    expect(delivered).toEqual([]);
+    await poller.replayUnhandled();
+    expect({ delivered, rows: await inboxRows(workers[0]) }).toEqual({
+      delivered: ["activity:acme-stop:stop"],
+      rows: [{ key: "activity:acme-stop:stop", handled: 1 }],
+    });
+  } finally {
+    await poller.stop();
+    await close();
+  }
+});

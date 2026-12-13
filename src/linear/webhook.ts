@@ -10,7 +10,7 @@ import {
   type LinearEventAction,
 } from "./events";
 import { webhookCommentEvent } from "./comments";
-import { flightsFor, isPawsStop } from "./event-dispatch";
+import { claimDelivery, flightsFor, isPawsStop } from "./event-dispatch";
 import type { InboxStore } from "./inbox";
 import type { IntakeQueue } from "./intake-queue";
 import { isRecord, readNumber, readString } from "./read";
@@ -18,8 +18,6 @@ import { isRecord, readNumber, readString } from "./read";
 const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
-
-const DELIVERY_LEASE_MS = 2 * 60_000;
 
 export type SignatureCheck =
   | { ok: true }
@@ -132,41 +130,39 @@ export async function handleLinearWebhook(
   if (deps.intake?.accepts(event)) {
     if (committed.inserted) deps.intake.arrive(event);
     else if (!committed.handled) deps.intake.wake();
-  } else if (committed.inserted || !committed.handled) await schedule(deps, event);
+  } else if (committed.inserted || !committed.handled) schedule(deps, event);
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
-  if (deps.onEvent === undefined) return;
+/** Delivers in the background so the 200 never waits on the lease claim. */
+function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): void {
+  const onEvent = deps.onEvent;
+  if (onEvent === undefined) return;
   const pending = flightsFor(deps.store);
   if (pending.has(event.dedupeKey)) return;
   pending.add(event.dedupeKey);
-  const owner = `webhook:${crypto.randomUUID()}`;
-  const now = deps.now?.() ?? Date.now();
-  let claimed = false;
-  try {
-    claimed =
-      (await deps.store.claim(event.dedupeKey, { owner, now, leaseMs: DELIVERY_LEASE_MS })) !==
-      null;
-  } catch (error) {
-    journalCaught(error, "webhook.schedule.claim", null);
-  }
-  if (!claimed) {
-    pending.delete(event.dedupeKey);
-    return;
-  }
-  void Promise.resolve()
-    .then(() => deps.onEvent!(event))
-    .then(() => deps.store.markHandled(event.dedupeKey))
-    .catch((error: unknown) => {
+  const store = deps.store;
+  const now = () => deps.now?.() ?? Date.now();
+  void (async () => {
+    const lease = await claimDelivery(
+      store,
+      event.dedupeKey,
+      `webhook:${crypto.randomUUID()}`,
+      now,
+      "webhook.schedule",
+    );
+    if (lease === null) return;
+    try {
+      await onEvent(event);
+      await store.markHandled(event.dedupeKey);
+    } catch (error) {
       journalCaught(error, "webhook.schedule.then", null);
-    })
-    .finally(() => {
-      pending.delete(event.dedupeKey);
-      void deps.store.release(event.dedupeKey, owner).catch((error: unknown) => {
-        journalCaught(error, "webhook.schedule.release", null);
-      });
-    });
+    } finally {
+      await lease.release();
+    }
+  })().finally(() => {
+    pending.delete(event.dedupeKey);
+  });
 }
 
 function reject(reason: string): Response {
