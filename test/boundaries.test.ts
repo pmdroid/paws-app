@@ -105,6 +105,7 @@ const MODULES = [
   "connections",
   "slack-model",
   "shared-storage",
+  "tool-grants",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -130,6 +131,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
   credentials: ["journal", "db"],
   connections: ["core", "credentials", "db"],
   "slack-model": ["credentials", "db"],
+  "tool-grants": ["connections", "core", "db"],
   slack: [
     "repository-config",
     "journal",
