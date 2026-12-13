@@ -190,6 +190,7 @@ export function startCatchUpPoller(options: {
     return active;
   }
 
+  const retryAfter = new Map<string, number>();
   let replaying: Promise<void> | null = null;
   let replayAgain = false;
   function replayUnhandled(): Promise<void> {
@@ -204,6 +205,7 @@ export function startCatchUpPoller(options: {
         for (const event of await options.store.listUnhandled()) {
           if (control.stopped) return;
           if (options.intake?.accepts(event)) continue;
+          if ((retryAfter.get(event.dedupeKey) ?? 0) > now()) continue;
           await deliverOrSkip(event);
         }
       } while (replayAgain && !control.stopped);
@@ -374,7 +376,9 @@ export function startCatchUpPoller(options: {
       })) !== null;
     try {
       if (claimed) await deliver(event);
+      retryAfter.delete(event.dedupeKey);
     } catch (error) {
+      retryAfter.set(event.dedupeKey, now() + POLL_INTERVAL_FAILING_MS);
       if (error instanceof LinearRateLimitError || control.stopped) throw error;
       journalCaught(error, "poller.deliverOrSkip.deliver", null);
     } finally {
