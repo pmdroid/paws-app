@@ -684,8 +684,8 @@ async function acceptSlackChat(
     if (slackUserId === bot) return true;
     const mentioned = mentionsSlackBot(mention.text, bot);
     if (mention.mentioned !== false && !mentioned) return true;
+    if (!mentioned && !(yield* slackChatThreadAcceptedSteps(q, actor, threadTs))) return false;
     if (!mentioned && addressesSomeoneElse(mention.text, bot)) return true;
-    if (!mentioned && !(yield* slackChatThreadAcceptedSteps(q, actor, threadTs))) return true;
     const event = {
       type: "SlackChannelChat",
       workspaceId,

@@ -360,3 +360,32 @@ test("without the switch or a channel chat lane, an unlinked speaker gets the si
   await f.settle();
   expect(f.lane.requests).toEqual([]);
 });
+
+test("a linked member's unmentioned reply in a Paws thread that channel chat never accepted keeps its existing path", async () => {
+  const f = await fixture();
+  const link = {
+    teamId: "T0ONE",
+    channelId: "C0ONE",
+    generation: 1,
+    workspaceId: "W1",
+    userId: "ua",
+    id: "l1",
+  };
+  await sqlRun(
+    f.db,
+    "INSERT INTO setting(key, value, updated_at) VALUES ('slack.member:T0ONE:SADMIN', ?, 0)",
+    [JSON.stringify(link)],
+  );
+  await writeExperimentalSettings(f.home, { slackAgent: false });
+  const asked = f.mention("SADMIN", "a question before channel chat");
+  await f.deliver(asked);
+  await f.settle();
+  const before = (await f.signInTraces()).runnerWaits;
+  expect(before).toBe(1);
+
+  await writeExperimentalSettings(f.home, { slackAgent: true });
+  await f.deliver(f.reply("SADMIN", "and a follow-up", asked.ts));
+  await f.settle();
+  expect(f.lane.requests).toEqual([]);
+  expect((await f.signInTraces()).runnerWaits).toBe(before + 1);
+});
