@@ -65,7 +65,7 @@ type Entry = {
   };
 };
 const HELPER_REPOSITORY_MS = 120_000;
-const WRITE_ERRORS = new Set(["ENOSPC", "EDQUOT", "EROFS", "EIO", "EFBIG"]);
+const WRITE_ERROR = /\b(ENOSPC|EDQUOT|EROFS|EIO|EFBIG)\b/;
 const unanswered = { text: "Paws could not answer that tool.", isError: true };
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" &&
@@ -223,24 +223,46 @@ export async function openRunnerHealthRuntime(options: {
       readRunnerCredentials(options.results, entry.id),
     );
   }
+  const writeFailures = new Map<string, { result: RunnerHealthResult; expiresAt: number }>();
   async function reportWriteFailure(entry: Entry, error: unknown) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "";
-    if (entry.command.type === "helper" || entry.result || !WRITE_ERRORS.has(code)) return;
-    entry.result = RunnerHealthResultSchema.parse({
-      executionId: entry.id,
-      commandId: entry.command.id,
-      role: "implementer",
-      stopReason: "error",
-      errorMessage: (error instanceof Error ? error.message : code).slice(0, 16_384),
-      cancelled: false,
-      timedOut: false,
-      authRequired: false,
-      agentExited: false,
-      ...(entry.command.account ? { account: entry.command.account } : {}),
-    });
-    await options.daemon
-      .postHealth(entry.result)
-      .catch(journalRejection("runner-health-runtime.reportWriteFailure", report, null));
+    let cause = error;
+    for (let depth = 0; cause && depth < 5; depth++, cause = (cause as Error).cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const matched = WRITE_ERROR.exec(`${(cause as NodeJS.ErrnoException).code} ${message}`)?.[1];
+      if (!matched) continue;
+      if (entry.command.type === "helper" || entry.result) return;
+      const result = RunnerHealthResultSchema.parse({
+        executionId: entry.id,
+        commandId: entry.command.id,
+        role: "implementer",
+        stopReason: "error",
+        errorMessage: (message.includes(matched) ? message : `${matched}: ${message}`).slice(
+          0,
+          16_384,
+        ),
+        cancelled: false,
+        timedOut: false,
+        authRequired: false,
+        agentExited: false,
+        ...(entry.command.account ? { account: entry.command.account } : {}),
+      });
+      writeFailures.set(entry.id, { result, expiresAt: entry.command.expiresAt });
+      return postWriteFailures();
+    }
+  }
+  async function postWriteFailures() {
+    for (const [id, failure] of writeFailures) {
+      if (now() >= failure.expiresAt) writeFailures.delete(id);
+      else
+        await options.daemon.postHealth(failure.result).then(
+          () => writeFailures.delete(id),
+          (error) => {
+            journalCaught(error, "runner-health-runtime.postWriteFailures", null);
+            if (error instanceof RunnerRequestError && [403, 409, 410].includes(error.status))
+              writeFailures.delete(id);
+          },
+        );
+    }
   }
   async function forward(entry: Entry) {
     const tools = entry.tools;
@@ -616,6 +638,7 @@ export async function openRunnerHealthRuntime(options: {
     return "held";
   }
   async function step(admit: boolean) {
+    await postWriteFailures();
     for (const entry of [...talks.values()])
       if ((await advance(entry)) !== "held") talks.delete(entry.id);
     let slot = true;

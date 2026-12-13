@@ -6,7 +6,6 @@ import {
   chownSync,
   closeSync,
   constants,
-  cpSync,
   existsSync,
   fchmodSync,
   fchownSync,
@@ -190,23 +189,40 @@ export function runnerAccountCache(
   const state = join(disk, ".local", "state");
   mkdirSync(state, { recursive: true, mode: 0o700 });
   for (const folder of DISK_FOLDERS) {
-    const link = join(home, folder);
     const target = join(disk, folder);
     mkdirSync(target, { recursive: true, mode: 0o700 });
-    const info = lstatSync(link, { throwIfNoEntry: false });
-    if (info?.isSymbolicLink() && readlinkSync(link) === target) continue;
-    if (info?.isDirectory()) cpSync(link, target, { recursive: true });
-    rmSync(link, { recursive: true, force: true });
-    mkdirSync(dirname(link), { recursive: true, mode: 0o770 });
-    symlinkSync(target, link);
+    try {
+      linkToDisk(home, folder, target);
+    } catch (error) {
+      journalCaught(error, "accounts.runnerAccountCache.link", null, "folder stays in the home");
+    }
   }
   return { cache, state };
 }
 
+function linkToDisk(home: string, folder: string, target: string) {
+  const parent = openSync(
+    join(home, dirname(folder)),
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    const link = `/proc/self/fd/${parent}/${basename(folder)}`;
+    const info = lstatSync(link, { throwIfNoEntry: false });
+    if (info?.isSymbolicLink() && readlinkSync(link) === target) return;
+    if (info?.isSymbolicLink()) unlinkSync(link);
+    else if (info) rmdirSync(link);
+    symlinkSync(target, link);
+  } finally {
+    closeSync(parent);
+  }
+}
+
 function movedToDisk(home: string, folder: string): boolean {
+  const link = join(home, folder);
   return (
     (DISK_FOLDERS as readonly string[]).includes(folder) &&
-    lstatSync(join(home, folder), { throwIfNoEntry: false })?.isSymbolicLink() === true
+    lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() === true &&
+    readlinkSync(link) === join(dirname(dirname(home)), STATE, basename(home), folder)
   );
 }
 

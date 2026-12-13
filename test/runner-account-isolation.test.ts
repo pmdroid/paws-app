@@ -170,7 +170,7 @@ test.skipIf(!shmTmpfs)("an issue VM moves caches out of the tmpfs account home t
   const accounts = mkdtempSync("/dev/shm/paws-account-homes-");
   roots.push(accounts);
   const home = join(accounts, a.bindingId);
-  mkdirSync(home);
+  mkdirSync(join(home, ".codex"), { recursive: true });
   const disk = runnerAccountCache(root, home, true);
   expect(disk?.cache).toBe(join(root, ".paws-account-caches", a.bindingId));
   expect(onTmpfs(disk!.cache)).toBe(false);
@@ -204,23 +204,30 @@ test.skipIf(!linkable)(
     const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
     writeFileSync(join(home, ".claude", ".credentials.json"), "{}", { mode: 0o600 });
     writeFileSync(join(home, ".codex", "auth.json"), "{}", { mode: 0o600 });
-    writeFileSync(join(home, ".codex", "sessions", "earlier.jsonl"), "{}\n");
+    mkdirSync(join(home, ".claude", "projects"));
+    writeFileSync(join(home, ".claude", "projects", "earlier.jsonl"), "{}\n");
     const disk = runnerAccountCache(root, home, true)!;
     const state = join(root, ".paws-account-state", a.bindingId);
     const env = accountHomeEnv(home, disk);
     expect(env.XDG_STATE_HOME).toBe(join(state, ".local", "state"));
     expect(env.XDG_DATA_HOME).toBe(join(home, ".local", "share"));
     expect(statSync(env.XDG_STATE_HOME!).mode & 0o777).toBe(0o700);
-    for (const folder of DISK_FOLDERS) {
+    for (const folder of DISK_FOLDERS.slice(1)) {
       expect(lstatSync(join(home, folder)).isSymbolicLink()).toBe(true);
       expect(realpathSync(join(home, folder))).toBe(realpathSync(join(state, folder)));
       expect(statSync(join(state, folder)).mode & 0o777).toBe(0o700);
     }
-    expect(readFileSync(join(state, ".codex", "sessions", "earlier.jsonl"), "utf8")).toBe("{}\n");
+    expect(lstatSync(join(home, ".claude", "projects")).isDirectory()).toBe(true);
+    expect(readdirSync(join(home, ".claude", "projects"))).toEqual(["earlier.jsonl"]);
     for (const credential of [".claude/.credentials.json", ".codex/auth.json"])
       expect(lstatSync(join(home, credential)).isFile()).toBe(true);
     expect(openRunnerAccountHome(root, a, "claude", { signIn: true })).toBe(home);
     expect(runnerAccountCache(root, home, true)).toEqual(disk);
+    rmSync(join(home, ".codex", "sessions"));
+    symlinkSync(temporary("paws-account-elsewhere-"), join(home, ".codex", "sessions"));
+    expect(() => openRunnerAccountHome(root, a, "claude", { signIn: true })).toThrow(
+      "not a private directory",
+    );
   },
 );
 

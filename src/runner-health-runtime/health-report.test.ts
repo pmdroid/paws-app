@@ -142,6 +142,7 @@ test("a probe that fails on a full disk reports the write error instead of expir
       async acknowledgeCommand() {},
       async postHealth(result) {
         posted.push(result);
+        if (posted.length === 1) throw new Error("ENOSPC: no space left on device, write");
         return { duplicate: false };
       },
       async heartbeat() {
@@ -156,8 +157,8 @@ test("a probe that fails on a full disk reports the write error instead of expir
     },
     broker: {
       async start() {
-        throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
-          code: "ENOSPC",
+        throw new Error("Runner could not start the probe", {
+          cause: Object.assign(new Error("no space left on device, write"), { code: "ENOSPC" }),
         });
       },
       async stop() {},
@@ -165,7 +166,9 @@ test("a probe that fails on a full disk reports the write error instead of expir
   });
   try {
     await runtime.tick();
-    expect(posted).toHaveLength(1);
+    await runtime.tick();
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual(posted[0]!);
     expect(posted[0]).toMatchObject({
       commandId: probe.id,
       stopReason: "error",
