@@ -220,11 +220,14 @@ async function rerunCiForMerge(
       );
   if ((!readiness.onlyCancelled && !proof) || (await caps.stopped())) return null;
   const checks = proof ? new Intl.ListFormat("en").format(proof.checks) : "";
+  const proven = proof?.unreached
+    ? "the failed tests aren't reached by this change"
+    : `${checks} passed locally`;
   const result = await rerunItemCi({
     store,
     itemId: item.id,
     label: item.linearIdentifier,
-    reason: proof ? `${checks} passed locally` : CANCELLED_CI_RERUN,
+    reason: proof ? proven : CANCELLED_CI_RERUN,
     github: {
       ...github,
       ...repository,
@@ -240,7 +243,7 @@ async function rerunCiForMerge(
   if (await caps.stopped()) return { kind: "obsolete" };
   if (!result?.rerun) return null;
   const message = proof
-    ? `Re-ran failed CI jobs on ${head.slice(0, 7)}${limit === undefined ? " once" : ""}: ${checks} passed locally.`
+    ? `Re-ran failed CI jobs on ${head.slice(0, 7)}${limit === undefined ? " once" : ""}: ${proven}.`
     : `Re-ran cancelled CI jobs on ${head.slice(0, 7)}.`;
   await store.run((q) => caps.voice.status(q, item, message, `${item.id}:ci-rerun:${head}`));
   await caps.voice.flush();
