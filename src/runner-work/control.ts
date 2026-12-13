@@ -21,6 +21,7 @@ import {
   endRunnerWorkSteps,
   extendRunnerWorkLeaseSteps,
   finishRunnerWorkSteps,
+  reactivateIdleDrainedRunnerSteps,
   getLinearSessionAccessSteps,
   getLinearSessionSteps,
   getRunSteps,
@@ -219,6 +220,14 @@ export function createRunnerWork(options: {
         sizeBytes,
         agents,
       }));
+  }
+  function* reactivateIdleSteps(q: Q, runnerId: string | undefined) {
+    if (runnerId === undefined) return null;
+    return (yield* reactivateIdleDrainedRunnerSteps(q, runnerId, now())) ? runnerId : null;
+  }
+  function reactivatedRunner(db: Db, runnerId: string) {
+    journal(`runner reactivated reason=idle_after_out_of_memory runner=${runnerId}`);
+    emitJobReady(db);
   }
   function* runnerSteps(q: Q, id: string, lock = false) {
     const row = yield* availableRunnerIdentitySteps(q, id, lock);
@@ -1174,7 +1183,9 @@ export function createRunnerWork(options: {
               yield* confirmRunnerWorkSteps(q, { runId, generation, at, runnerId });
         }
         const finishedRuns = yield* runnerFinishedRunsSteps(q, runnerId);
+        const reactivated = (yield* reactivateIdleSteps(q, runnerId)) !== null;
         return {
+          reactivated,
           leases,
           fenced,
           ...(finishedRuns.length ? { finishedRuns } : {}),
@@ -1189,8 +1200,9 @@ export function createRunnerWork(options: {
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
-      if (woke) emitJobReady(store);
-      const { packageRepositories, firstHeartbeat, ...heartbeat } = reply;
+      const { packageRepositories, firstHeartbeat, reactivated, ...heartbeat } = reply;
+      if (reactivated) reactivatedRunner(store, runnerId);
+      else if (woke) emitJobReady(store);
       if (firstHeartbeat && accounts)
         await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
           journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
@@ -1303,11 +1315,16 @@ export function createRunnerWork(options: {
     },
     authorizeSteps,
     async finish(runId: string, generation: number, db = store) {
-      await db.transaction(function* (q) {
+      const reactivated = await db.transaction(function* (q) {
         if ((yield* finishRunnerWorkSteps(q, runId, generation, now())) !== 1)
           throw new Error("Run assignment changed.");
         yield* deleteRunnerWorkGrantsSteps(q, runId);
+        return yield* reactivateIdleSteps(
+          q,
+          (yield* runnerWorkAssignmentSteps(q, runId))?.runnerId,
+        );
       });
+      if (reactivated !== null) reactivatedRunner(db, reactivated);
     },
   };
   return api;

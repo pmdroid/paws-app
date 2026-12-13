@@ -28,6 +28,7 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindSignedInAccountsToRunnerSteps, boundAgentAccountWhere } from "./agent-accounts";
 import {
   conversationsInUseSteps,
+  runnerOccupancySteps,
   runnerSlotOccupancySql,
   undeliveredHelperStreakSteps,
   wakeRunnerSlotWaitsSteps,
@@ -856,7 +857,7 @@ export function* renewRunnerCertificateSteps(
 type RunnerStatusUpdate = {
   runnerId: string;
   workspaceId: string;
-  userId: string;
+  userId: string | null;
   status: RunnerRecord["status"];
   now: number;
 };
@@ -923,6 +924,57 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
     now: input.now,
   });
   return revoked ? certificates.map((row) => row.fingerprint) : [];
+}
+
+export function* drainRunnerOutOfMemorySteps(
+  q: Q,
+  input: { runnerId: string; runId: string; now: number },
+): Steps<boolean> {
+  const identity = yield* runnerIdentitySteps(q, input.runnerId);
+  if (!identity || identity.status !== "active" || identity.revokedAt !== null) return false;
+  const { occupied } = yield* runnerOccupancySteps(q, input.runnerId, input.now, input.runId);
+  if (occupied === 0) return false;
+  yield* updateRunnerStatusSteps(q, {
+    runnerId: input.runnerId,
+    workspaceId: identity.workspaceId,
+    userId: null,
+    status: "draining",
+    now: input.now,
+  });
+  return true;
+}
+
+export function* reactivateIdleDrainedRunnerSteps(
+  q: Q,
+  runnerId: string,
+  now: number,
+): Steps<boolean> {
+  const identity = yield* runnerIdentitySteps(q, runnerId);
+  if (!identity || identity.status !== "draining" || identity.revokedAt !== null) return false;
+  const { workspaceAccessAudit: audit } = q.t;
+  const latest = yield* q.one(
+    q.orm
+      .select({ action: audit.action, userId: audit.userId })
+      .from(audit)
+      .where(
+        and(
+          eq(audit.subject, runnerId),
+          inArray(audit.action, ["runner.active", "runner.draining", "runner.paused"]),
+        ),
+      )
+      .orderBy(desc(audit.id))
+      .limit(1),
+  );
+  if (latest?.action !== "runner.draining" || latest.userId !== null) return false;
+  if ((yield* runnerOccupancySteps(q, runnerId, now)).occupied !== 0) return false;
+  yield* updateRunnerStatusSteps(q, {
+    runnerId,
+    workspaceId: identity.workspaceId,
+    userId: null,
+    status: "active",
+    now,
+  });
+  return true;
 }
 
 export function* runRunnerNameSteps(q: Q, runId: string) {
