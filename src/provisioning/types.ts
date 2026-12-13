@@ -131,6 +131,12 @@ export type BoatProvider = VmProvider & {
   closeInbound(name: string): Promise<void>;
 };
 
+export function isBoatProvider(provider: VmProvider): provider is BoatProvider {
+  return (
+    provider.id === "boat" && typeof (provider as Partial<BoatProvider>).closeInbound === "function"
+  );
+}
+
 export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
   createVm(
     name: string,

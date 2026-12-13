@@ -19,6 +19,7 @@ export type BoatOptions = {
   fetch?: ExeDevFetch;
   timeoutMs?: Partial<Record<BoatOperation, number>>;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 };
 
 type BoatOperation = Extract<
@@ -85,6 +86,7 @@ export function createBoat(options: BoatOptions): Boat {
   const fetcher: ExeDevFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const timeout = { ...TIMEOUT_MS, ...options.timeoutMs };
   const sleep = options.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = options.now ?? (() => Date.now());
 
   async function call(
     operation: BoatOperation,
@@ -320,6 +322,7 @@ export function createBoat(options: BoatOptions): Boat {
       const vm = assertVmName("closeInbound", name);
       try {
         const id = await sandbox("closeInbound", vm);
+        const deadline = now() + INBOUND_WAIT_MS;
         const network = (method: string) =>
           call(
             "closeInbound",
@@ -329,7 +332,9 @@ export function createBoat(options: BoatOptions): Boat {
               path: `/sandboxes/${id}/network`,
               ...(method === "PUT" ? { body: { inbound: "boat-only" } } : {}),
             },
-            timeout.closeInbound,
+            method === "PUT"
+              ? timeout.closeInbound
+              : Math.max(1, Math.min(timeout.closeInbound, deadline - now())),
           );
         const policy = (response: { status: number; body: unknown }) => {
           const said = record(record(response.body)?.["network"]);
@@ -339,9 +344,9 @@ export function createBoat(options: BoatOptions): Boat {
         };
         const put = await network("PUT");
         let status = policy(put);
-        if (put.status === 200) return;
-        for (let waited = 0; status !== "enforced"; waited += INBOUND_POLL_MS) {
-          if (waited >= INBOUND_WAIT_MS)
+        if (put.status === 200 && status !== "pending") return;
+        while (status !== "enforced") {
+          if (now() + INBOUND_POLL_MS > deadline)
             throw new ProvisioningError(
               "closeInbound",
               "timeout",
@@ -383,12 +388,15 @@ const AUTO_STOP_CODE = "trial_auto_stop_required";
 function inboundError(vm: string, error: unknown): unknown {
   if (!(error instanceof ProvisioningError)) return error;
   const boatCode = error.detail?.split(":")[0] ?? null;
+  const said = boatCode === null ? "" : ` (${boatCode})`;
   const refused =
     boatCode === "plan_required"
       ? "the plan has no network controls"
-      : error.status === 403 || error.status === 401
-        ? `the boat key lacks network.write${boatCode === null ? "" : ` (${boatCode})`}`
-        : null;
+      : error.status === 401
+        ? `the boat key is missing, invalid or expired${said}`
+        : error.status === 403
+          ? `the boat key may lack network.write${said}`
+          : null;
   return new ProvisioningError(
     "closeInbound",
     error.code,

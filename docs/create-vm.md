@@ -38,7 +38,7 @@ For boat and InstaBox, set CPU and memory together or leave both unset. boat acc
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 
-Once the runner is installed and has sent its first heartbeat, Paws sets the VM's inbound network policy to `boat-only`, so SSH, forwarded ports and hosted ports stop answering; Paws keeps driving the VM through boat's API. Issue VMs on boat do the same once their runner starts. This needs boat's network controls plan feature and the key's `network.write` action. Without them the VM doesn't become ready, and the failure names the cause, for example "boat refused to close inbound access for ada-paws: the plan has no network controls."
+Once the runner is installed and has sent its first heartbeat, Paws sets the VM's inbound network policy to `boat-only`, so SSH, forwarded ports and hosted ports stop answering; Paws keeps driving the VM through boat's API. Issue VMs on boat do the same once their runner starts. This needs boat's network controls plan feature and the key's `network.write` action. Without them the VM doesn't become ready, and the failure names the cause, for example "boat refused to close inbound access for ada-paws: the plan has no network controls." A boat runner VM that was already ready before Paws started closing inbound access keeps inbound open; delete it and create it again to close it.
 
 ## InstaBox
 

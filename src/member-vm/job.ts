@@ -16,11 +16,11 @@ import {
   type MemberVmStepFields,
 } from "../db";
 import {
+  isBoatProvider,
   isBootstrapError,
   isProvisioningError,
   type ExeDevBootstrap,
   type ExeDevVmSize,
-  type BoatProvider,
   type ProvisioningErrorCode,
   type VmProvider,
   type VmProviderId,
@@ -265,7 +265,11 @@ async function runStep(
       if (runner === null || runner.status === "revoked")
         throw new Error(`${vm}: the runner was removed before its first heartbeat.`);
       if (runner.lastSeenAt !== null) {
-        if (provider.id === "boat") await (provider as BoatProvider).closeInbound(vm);
+        if (provider.id === "boat") {
+          if (!isBoatProvider(provider))
+            throw new Error(`${vm}: the boat provider cannot close inbound access.`);
+          await provider.closeInbound(vm);
+        }
         await advance(store, row, "ready", now());
         return { next: "done" };
       }
