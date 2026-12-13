@@ -1316,7 +1316,10 @@ export function createSlackThreads<Profile>(options: {
     const { workspaceId, teamId, channelId, slackUserId, generation } = actor;
     const place: Place = { ...actor, threadTs: mention.threadTs };
     const lane = options.channelReplies?.() ?? null;
-    if (!lane) return void journal(`slack ${dedupeKey}: no answer (channel chat is off)`);
+    if (!lane) {
+      journal(`slack ${dedupeKey}: no answer (channel chat is off)`);
+      return;
+    }
     const allowed = () => store.run((q) => chatAllowedSteps(q, home, actor, place, mention.ts));
     if (!(await slackAgentRevisionCurrent(home, rollout)) || !(await allowed())) return;
     const call = await slackFor(workspaceId);
@@ -1338,7 +1341,10 @@ export function createSlackThreads<Profile>(options: {
       .reply({ workspaceId, actor, requestId, prompt, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
-    if (!answer) return void journal(`slack ${dedupeKey}: no answer (${outcome.status})`);
+    if (!answer) {
+      journal(`slack ${dedupeKey}: no answer (${outcome.status})`);
+      return;
+    }
     if (!(await slackAgentRevisionCurrent(home, rollout))) return;
     await store.transaction(function* (q) {
       if (!(yield* context.isCurrentSteps(q))) return;
