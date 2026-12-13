@@ -219,3 +219,22 @@ test("mcpHostTools is empty with the switch off, calls tools, and reports timeou
   ]);
   expect(lines.join("\n")).not.toContain("boom");
 });
+
+test("existing MCP tools follow the MCP servers switch alone, whatever the Slack agent switch says", async () => {
+  const { home, db, call } = await setup();
+  await call("PUT", "/sentry", "admin", { ...sentry, allowedTools: ["search_issues"] });
+  const input = { workspaceId: "w", surface: "code" as const, home, store: db, fetch: fakeMcp() };
+  const offered: string[] = [];
+  for (const slackAgent of [false, true])
+    for (const mcpServers of [false, true]) {
+      await writeExperimentalSettings(home, { slackAgent, mcpServers });
+      const names = (await mcpHostTools(input)).definitions.map((entry) => entry.name);
+      offered.push(`slackAgent=${slackAgent} mcpServers=${mcpServers}: ${names.join(",")}`);
+    }
+  expect(offered).toEqual([
+    "slackAgent=false mcpServers=false: ",
+    "slackAgent=false mcpServers=true: sentry__search_issues",
+    "slackAgent=true mcpServers=false: ",
+    "slackAgent=true mcpServers=true: sentry__search_issues",
+  ]);
+});

@@ -6,7 +6,7 @@ import {
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { checkServerIdentity, type PeerCertificate } from "node:tls";
-import { experimentalSettings } from "../config";
+import { connectionSwitches, experimentalSettings } from "../config";
 import type { Db } from "../db";
 import { journal } from "../journal";
 import { BUILT_IN_HOST_TOOL_NAMES, HOST_TOOL_LIMITS } from "../runner-protocol";
@@ -181,7 +181,8 @@ export async function mcpHostTools(
   definitions: HostToolDefinition[];
   call(name: string, args: Record<string, unknown>): Promise<Answer>;
 }> {
-  if (!experimentalSettings(input.home).mcpServers) return { definitions: [], call: noTool };
+  if (!connectionSwitches(experimentalSettings(input.home)).mcpTools)
+    return { definitions: [], call: noTool };
   const plan = planMcpTools(
     (await readMcpServers(input.store)).filter(
       (server) =>

@@ -1,9 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { experimentalSettings, useSettingsStore } from "../src/config";
+import {
+  connectionSwitches,
+  experimentalSettings,
+  readSlackAgentGate,
+  slackAgentRevisionCurrent,
+  useSettingsStore,
+} from "../src/config";
 import {
   handleExperimentalSettingsRequest,
   handlePlanningSettingsRequest,
+  slackAgentRouteClosed,
   type ExperimentalSettingsOptions,
 } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -54,6 +61,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
+    slackAgent: false,
     planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -65,6 +73,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
+    slackAgent: false,
     planningSessions: false,
   });
   expect(audits).toEqual([]);
@@ -74,6 +83,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
+    slackAgent: false,
     planningSessions: false,
   });
   expect(audits).toEqual([
@@ -117,7 +127,127 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: true,
     mcpServers: false,
+    slackAgent: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);
+});
+
+test("the Slack agent switch is off by default, gates its routes and work, and survives a restart", async () => {
+  const home = tempHome();
+  const other = tempHome();
+  const { db, close } = await tempStore();
+  let settings = await useSettingsStore(home, sectionSettings(db));
+  const otherProcess = await useSettingsStore(other, sectionSettings(db));
+  cleanups.push(close, () => {
+    settings.release();
+    otherProcess.release();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  });
+  const origin = "http://127.0.0.1:8787";
+  const path = "/api/settings/experimental";
+  const audits: string[] = [];
+  const call = async (body: unknown, role: string, headers: Record<string, string> = {}) =>
+    (await handleExperimentalSettingsRequest(
+      new Request(`${origin}${path}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-paws-csrf": "csrf", ...headers },
+        body: JSON.stringify(body),
+      }),
+      {
+        home,
+        csrfToken: "csrf",
+        role,
+        audit: async (action, subject) => {
+          audits.push(`${action}: ${subject}`);
+        },
+      },
+    ))!;
+
+  expect(experimentalSettings(home).slackAgent).toBe(false);
+  expect(await readSlackAgentGate(home)).toEqual({ enabled: false, revision: 0 });
+  expect((await slackAgentRouteClosed(home))?.status).toBe(404);
+
+  expect((await call({ slackAgent: true }, "member")).status).toBe(403);
+  expect((await call({ slackAgent: true }, "admin", { "x-paws-csrf": "wrong" })).status).toBe(403);
+  expect(
+    (await call({ slackAgent: true }, "admin", { origin: "https://evil.example" })).status,
+  ).toBe(403);
+  expect(experimentalSettings(home).slackAgent).toBe(false);
+  expect(audits).toEqual([]);
+
+  const on = await call({ slackAgent: true }, "admin");
+  expect(((await on.json()) as { slackAgent: boolean }).slackAgent).toBe(true);
+  expect(audits).toEqual([
+    "settings.experimental: Set the Slack agent and connections (experimental) from off to on",
+  ]);
+  expect(experimentalSettings(home)).toMatchObject({ slackAgent: true, mcpServers: false });
+  expect(await slackAgentRouteClosed(home)).toBeNull();
+  const started = await readSlackAgentGate(home);
+  expect(started).toEqual({ enabled: true, revision: 1 });
+  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(true);
+
+  await call({ mcpServers: true }, "admin");
+  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(true);
+
+  expect(experimentalSettings(other).slackAgent).toBe(false);
+  expect(await readSlackAgentGate(other)).toEqual(started);
+
+  await call({ slackAgent: false }, "admin");
+  expect(experimentalSettings(other).slackAgent).toBe(false);
+  expect(await slackAgentRevisionCurrent(other, started.revision)).toBe(false);
+  expect((await slackAgentRouteClosed(other))?.status).toBe(404);
+  await call({ slackAgent: true }, "admin");
+  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(false);
+  expect(await readSlackAgentGate(home)).toEqual({ enabled: true, revision: 3 });
+  expect(experimentalSettings(home).mcpServers).toBe(true);
+  expect(audits.at(-1)).toBe(
+    "settings.experimental: Set the Slack agent and connections (experimental) from off to on",
+  );
+
+  settings.release();
+  settings = await useSettingsStore(home, sectionSettings(db));
+  expect(experimentalSettings(home)).toMatchObject({ slackAgent: true, mcpServers: true });
+  expect(await readSlackAgentGate(home)).toEqual({ enabled: true, revision: 3 });
+});
+
+test("MCP tools follow their own switch, native connections need the Slack agent, custom MCP needs both", () => {
+  const combinations = [false, true].flatMap((slackAgent) =>
+    [false, true].map((mcpServers) => ({
+      slackAgent,
+      mcpServers,
+      ...connectionSwitches({ slackAgent, mcpServers }),
+    })),
+  );
+  expect(combinations).toEqual([
+    {
+      slackAgent: false,
+      mcpServers: false,
+      mcpTools: false,
+      nativeConnections: false,
+      customMcpConnections: false,
+    },
+    {
+      slackAgent: false,
+      mcpServers: true,
+      mcpTools: true,
+      nativeConnections: false,
+      customMcpConnections: false,
+    },
+    {
+      slackAgent: true,
+      mcpServers: false,
+      mcpTools: false,
+      nativeConnections: true,
+      customMcpConnections: false,
+    },
+    {
+      slackAgent: true,
+      mcpServers: true,
+      mcpTools: true,
+      nativeConnections: true,
+      customMcpConnections: true,
+    },
+  ]);
 });
