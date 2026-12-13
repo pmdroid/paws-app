@@ -9,6 +9,7 @@ import {
 import {
   auditWorkspaceAccessSteps,
   changeConnectionSteps,
+  connectionMemberSteps,
   connectionSecretSteps,
   deleteConnectionSecretSteps,
   insertConnectionSteps,
@@ -64,7 +65,7 @@ const FAILURES: Record<FailureReason, string> = {
   unauthorized: "The provider refused the credential. Reconnect it.",
   unreachable: "Paws could not reach the provider.",
   rate_limited: "The provider is limiting requests. Paws will try again later.",
-  expired: "The credential expired. Reconnect it.",
+  expired: "The credential expired. Refresh or reconnect it.",
   refresh_failed: "Paws could not refresh the credential. Reconnect it.",
   origin_changed: "The endpoint moved to another origin, so Paws discarded the credential.",
   revoked: "The credential was revoked. Reconnect it.",
@@ -72,6 +73,7 @@ const FAILURES: Record<FailureReason, string> = {
 
 const MISSING = "No such connection.";
 const CHANGED = "The connection changed. Reload and try again.";
+const DUPLICATE = "A connection for this provider already exists. Rotate or disconnect it first.";
 const TRIES = 5;
 
 export class ConnectionError extends Error {
@@ -297,7 +299,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
       from?: readonly ConnectionState[];
       secret?: { origin: string; value: ConnectionSecret } | "discard";
       expected?: number;
-    },
+    } | null,
   ): Promise<ConnectionView> {
     await gate();
     for (let attempt = 0; attempt < TRIES; attempt++) {
@@ -305,6 +307,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
       const done = await db.transaction(function* (q) {
         const row = yield* owned(q, owner, id);
         const step = plan(row);
+        if (step === null) return row;
         const revision = yield* changeConnectionSteps(
           q,
           owner,
@@ -364,6 +367,11 @@ export function openConnections(options: ConnectionsOptions): Connections {
       const at = now();
       const id = ulid(at);
       const row = await db.transaction(function* (q) {
+        if (
+          owner.memberId !== null &&
+          !(yield* connectionMemberSteps(q, owner.workspaceId, owner.memberId))
+        )
+          throw new ConnectionError(MISSING, 404);
         const inserted = yield* insertConnectionSteps(q, {
           id,
           workspaceId: owner.workspaceId,
@@ -378,7 +386,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
           createdAt: at,
           updatedAt: at,
         });
-        if (!inserted) throw new ConnectionError(CHANGED, 409);
+        if (!inserted) throw new ConnectionError(DUPLICATE, 409);
         const stored = yield* owned(q, owner, id);
         yield* sealSteps(q, stored, origin, stored.revision, secret, at);
         yield* audit(q, stored, "connect", stored.revision, input.actorId, at);
@@ -409,7 +417,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
           createdAt: at,
           updatedAt: at,
         });
-        if (!inserted) throw new ConnectionError(CHANGED, 409);
+        if (!inserted) throw new ConnectionError(DUPLICATE, 409);
         const stored = yield* owned(q, owner, id);
         yield* audit(q, stored, "reference", stored.revision, input.actorId, at);
         return stored;
@@ -576,17 +584,36 @@ export function openConnections(options: ConnectionsOptions): Connections {
     },
 
     disconnect(owner, id, actorId) {
-      return change(owner, id, "disconnect", actorId, () => ({
-        change: { state: "disconnected", health: "unknown", failureReason: null, expiresAt: null },
-        secret: "discard",
-      }));
+      return change(owner, id, "disconnect", actorId, (row) =>
+        row.state === "disconnected" || row.state === "revoked"
+          ? null
+          : {
+              change: {
+                state: "disconnected",
+                health: "unknown",
+                failureReason: null,
+                expiresAt: null,
+              },
+              secret: "discard",
+            },
+      );
     },
 
     revoke(owner, id, actorId) {
-      return change(owner, id, "revoke", actorId, () => ({
-        change: { state: "revoked", health: "failing", failureReason: "revoked", expiresAt: null },
-        secret: "discard",
-      }));
+      return change(owner, id, "revoke", actorId, (row) =>
+        row.state === "revoked"
+          ? null
+          : {
+              from: ["active", "needs_secret", "disconnected"],
+              change: {
+                state: "revoked",
+                health: "failing",
+                failureReason: "revoked",
+                expiresAt: null,
+              },
+              secret: "discard",
+            },
+      );
     },
   };
 

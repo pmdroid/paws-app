@@ -1,6 +1,7 @@
 import { pawsPaths, readSlackAgentGate } from "../config";
 import {
   ConnectionError,
+  ConnectionsDisabledError,
   openConnections,
   type ConnectionOwner,
   type Connections,
@@ -13,13 +14,32 @@ export const CONNECTIONS_SETTINGS_PATH = "/api/settings/connections";
 
 const CONNECTION_ROUTE = /^\/api\/settings\/connections\/([0-9A-Z]+)$/;
 
+const opened = new WeakMap<Db, Map<string, Connections>>();
+
+/** One Connections per store and home, so its secret cache outlives a single request. */
 export function homeConnections(home: string, db: Db): Connections {
-  return openConnections({
+  const byHome = opened.get(db) ?? new Map<string, Connections>();
+  opened.set(db, byHome);
+  const existing = byHome.get(home);
+  if (existing !== undefined) return existing;
+  const connections = openConnections({
     db,
     secretsDir: pawsPaths(home).secretsDir,
     enabled: async () => (await readSlackAgentGate(home)).enabled,
   });
+  byHome.set(home, connections);
+  return connections;
 }
+
+const missing = (error: unknown): null => {
+  if (
+    error instanceof ConnectionError &&
+    error.status === 404 &&
+    !(error instanceof ConnectionsDisabledError)
+  )
+    return null;
+  throw error;
+};
 
 export type ConnectionsSettingsOptions = {
   connections: Connections;
@@ -54,11 +74,9 @@ export async function handleConnectionsSettingsRequest(
         workspace: await connections.list(shared),
         personal: personal === null ? [] : await connections.list(personal),
       });
-    const owner =
-      personal !== null && (await connections.list(personal)).some((row) => row.id === id)
-        ? personal
-        : shared;
-    const found = await connections.get(owner, id);
+    const mine = personal === null ? null : await connections.get(personal, id).catch(missing);
+    const owner = mine === null || personal === null ? shared : personal;
+    const found = mine ?? (await connections.get(shared, id));
     if (request.method === "GET") return json(found);
     if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
       return json({ error: "CSRF token missing" }, 403);

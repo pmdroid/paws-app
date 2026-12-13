@@ -184,15 +184,15 @@ describe("connections", () => {
     ];
     for (const [owner, id] of foreign) {
       for (const attempt of [
-        c.read(owner, id, ORIGIN),
-        c.get(owner, id),
-        c.rotate(owner, id, 1, secret("stolen"), null),
-        c.disconnect(owner, id, null),
-        c.revoke(owner, id, null),
-        c.moveEndpoint(owner, id, 1, "https://attacker.example/mcp", null),
-        c.refresh(owner, id, async () => secret("stolen")),
+        () => c.read(owner, id, ORIGIN),
+        () => c.get(owner, id),
+        () => c.rotate(owner, id, 1, secret("stolen"), null),
+        () => c.disconnect(owner, id, null),
+        () => c.revoke(owner, id, null),
+        () => c.moveEndpoint(owner, id, 1, "https://attacker.example/mcp", null),
+        () => c.refresh(owner, id, async () => secret("stolen")),
       ]) {
-        const error = await rejection(attempt);
+        const error = await rejection(attempt());
         expect(error).toBeInstanceOf(ConnectionError);
         expect((error as ConnectionError).status).toBe(404);
       }
@@ -212,10 +212,15 @@ describe("connections", () => {
         { ...base, identityKind: "personal_grant", secret: secret() },
       ),
     );
-    expect(notMember).not.toBeInstanceOf(ConnectionError);
+    expect(notMember).toBeInstanceOf(ConnectionError);
+    expect((notMember as ConnectionError).status).toBe(404);
     const duplicate = await rejection(
       c.connect(mayaW1, { ...base, identityKind: "personal_grant", secret: secret() }),
     );
+    expect(duplicate.message).toBe(
+      "A connection for this provider already exists. Rotate or disconnect it first.",
+    );
+    expect((duplicate as ConnectionError).status).toBe(409);
     expect(leaks(duplicate)).toBe(false);
   });
 
@@ -256,6 +261,14 @@ describe("connections", () => {
     expect(
       await rejection(c.rotate(owner, grant.id, disconnected.revision, secret(), null)),
     ).toBeInstanceOf(ConnectionError);
+    const again = await c.disconnect(owner, grant.id, w.maya);
+    expect(again.state).toBe("disconnected");
+    expect(again.revision).toBe(disconnected.revision);
+    const revoked = await c.revoke(owner, grant.id, w.maya);
+    expect(revoked.state).toBe("revoked");
+    expect(revoked.revision).toBe(disconnected.revision + 1);
+    expect((await c.revoke(owner, grant.id, w.maya)).revision).toBe(revoked.revision);
+    expect((await c.disconnect(owner, grant.id, w.maya)).state).toBe("revoked");
   });
 
   test("concurrent refreshes call the provider once and rotation invalidates another process's cache", async () => {
@@ -323,7 +336,9 @@ describe("connections", () => {
     const expired = await rejection(c.read(owner, grant.id, ORIGIN));
     expect((expired as ConnectionUnavailableError).reason).toBe("expired");
     expect((await c.get(owner, grant.id)).state).toBe("expired");
-    expect((await c.get(owner, grant.id)).failure).toBe("The credential expired. Reconnect it.");
+    expect((await c.get(owner, grant.id)).failure).toBe(
+      "The credential expired. Refresh or reconnect it.",
+    );
 
     const renewed = await c.refresh(owner, grant.id, async () =>
       secret("renewed", { expiresAt: clock + 60_000 }),
