@@ -35,7 +35,7 @@ beforeAll(() => {
   mkdirSync(join(root, "test/proofs"), { recursive: true });
   for (const file of ["verify-proof.ts", "throwaway-environment.ts"])
     copyFileSync(join(import.meta.dir, file), join(root, "scripts", file));
-  writeFileSync(join(root, "test/proofs/harness.ts"), HARNESS);
+  writeFileSync(join(root, "scripts/run-proof.ts"), HARNESS);
   for (const name of ["bundled", "unbundled", "large"])
     writeFileSync(join(root, `test/proofs/${name}.ts`), "export default {};\n");
 });

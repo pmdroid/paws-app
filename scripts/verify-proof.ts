@@ -73,7 +73,7 @@ async function runScenario(name: string) {
   rmSync(`${bundle}.md`, { force: true });
   rmSync(`${bundle}.json`, { force: true });
   const { root, home, env } = throwawayEnvironment();
-  const child = Bun.spawn([process.execPath, "--no-env-file", "test/proofs/harness.ts", name], {
+  const child = Bun.spawn([process.execPath, "--no-env-file", "scripts/run-proof.ts", name], {
     cwd: repo,
     env: { ...env, PAWS_EVIDENCE_DIR: evidence },
     stdout: "pipe",

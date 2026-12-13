@@ -63,6 +63,8 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
     covers: [],
     summary: "",
     ciPending: true,
+    // Exercise the conflict fix immediately. The merge-pending-check proof covers the real delay.
+    ciReadDebounceMs: 0,
     files: {
       ".agents/skills/acme-review/SKILL.md":
         "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",

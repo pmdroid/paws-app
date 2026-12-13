@@ -23,6 +23,7 @@ const review = (id: string) =>
 
 export default {
   covers: [
+    "src/loop/orchestrator.ts",
     "src/loop/agents.ts",
     "src/loop/conflict-checks.ts",
     "src/loop/closeout-focus.ts",
@@ -32,6 +33,7 @@ export default {
   summary:
     "A pull request conflicts with main in the merge queue; closeout.yaml's rerun.conflict lists lint and typecheck with reviews: false, so the rebase turn lists only those, Closeout keeps proof's and both reviews' passes from the accepted commit, and the pull request merges after green CI.",
   ciPending: true,
+  ciReadDebounceMs: 0,
   files: {
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",

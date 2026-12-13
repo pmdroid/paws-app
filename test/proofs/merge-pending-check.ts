@@ -8,6 +8,7 @@ const clock = new FakeClock(Date.now() + 60_000);
 
 export default {
   covers: [
+    "src/loop/orchestrator.ts",
     "src/merge/advance.ts",
     "src/merge/merge-denied.ts",
     "src/merge/step.ts",

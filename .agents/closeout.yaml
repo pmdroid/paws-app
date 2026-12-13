@@ -74,6 +74,9 @@ items:
     exec: ["bun", "run", "verify:proof", "--changed", "origin/main"]
     timeoutSeconds: 900
     paths:
+      - "scripts/run-proof.ts"
+      - "scripts/verify-proof.ts"
+      - "test/proofs/harness.ts"
       - "src/loop/**"
       - "src/db/commands.ts"
       - "src/merge/**"
