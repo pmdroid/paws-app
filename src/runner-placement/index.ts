@@ -108,7 +108,6 @@ export type PlacementRequest = {
   excludeRunnerIds?: readonly string[];
   /** Runner assigned to this run. Work moves only when unavailable; preparation is unpinned. */
   pinnedRunnerId?: string;
-  checks?: boolean;
   /** For unpinned work: the runner tried first when it has a free slot, the run's own. */
   preferRunnerId?: string;
   /** The runner a handed-over run left: the pin no longer holds there, and the run avoids it. */

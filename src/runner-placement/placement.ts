@@ -104,7 +104,6 @@ export class PlacementRaceError extends Error {
 
 /** How long a continuing task waits for the busy runner that holds its agent session. */
 const PINNED_ELSEWHERE = "run pinned to another online runner";
-const PINNED_FULL = "the run's runner has no free slot; moving to a free runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
 const PLANNING_OWN_RUNNERS = "planning sessions run only on their owner's runners";
@@ -368,8 +367,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     input: PlacementRequest,
     preview = false,
     precomputed?: PlacementPrecomputed,
-    keepPin = false,
-  ): Steps<{ id: string; workspaceId: string; account?: PlacementAccount }[]> {
+  ) {
     input.signal?.throwIfAborted();
     const current = yield* scopeSteps(q, input);
     let admissionRunner: string | null | undefined = null;
@@ -381,18 +379,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
     const binding = preview ? "" : yield* authoritySteps(q, current);
     const at = now();
-    function* freeSteps(id: string) {
-      const runId = current.item?.currentRunId ?? "";
-      return yield* runnerHasCapacitySteps(
-        q,
-        id,
-        at,
-        runId,
-        (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)) +
-          (input.reserved?.get(id) ?? 0) +
-          (yield* pinnedSlotsReservedSteps(q, id, input.itemId!, at)),
-      );
-    }
     // A task runs on the runners of the person who delegated it, or on a runner that gives
     // each issue its own VM.
     // Preparation probes identities without moving a checkout or resuming an agent session.
@@ -459,7 +445,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       input.itemId && input.purpose !== "helper"
         ? yield* latestItemIssueVmSteps(q, input.itemId)
         : null;
-    let pinnedOnline =
+    const pinnedOnline =
       pinnedReachable &&
       !(hasLiveIssueVm(ownVm) && ownVm!.runnerId !== pinnedRunnerId) &&
       (agent === undefined ||
@@ -476,33 +462,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         "reason" in pinnedFit &&
         (pinnedFit.refusals ?? []).every((refusal) => UNUSABLE_PIN.has(refusal.reason))
       );
-    const onRejected = input.onRejected;
-    const deferred: PlacementRefusal[] = [];
-    let leaving = false;
-    if (
-      pinnedOnline &&
-      !keepPin &&
-      input.itemId &&
-      input.role === "implementer" &&
-      input.purpose === "work" &&
-      !input.checks
-    ) {
-      const pin = pinnedRunnerId!;
-      if (yield* freeSteps(pin)) sessionWaits.delete(input.itemId);
-      else {
-        const waiting = sessionWaits.get(input.itemId);
-        const since =
-          waiting?.runnerId === pin && at - waiting.seen < 2 * SESSION_GRACE_MS
-            ? waiting.since
-            : at;
-        sessionWaits.set(input.itemId, { runnerId: pin, since, seen: at });
-        leaving = at - since >= SESSION_GRACE_MS;
-      }
-    }
-    if (leaving) {
-      pinnedOnline = false;
-      input = { ...input, onRejected: (refusal) => deferred.push(refusal) };
-    }
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
       ownVm && hasLiveIssueVm(ownVm)
         ? ownVm.runnerId === runnerId && !["failed", "deleting"].includes(ownVm.state)
@@ -681,20 +640,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         if (free) restorers.add(`${id}:${entry.account?.bindingId ?? ""}`);
       }
     }
-    if (leaving) {
-      let elsewhere = false;
-      for (const { runner } of ranked)
-        if (runner.id !== pinnedRunnerId && (yield* freeSteps(runner.id))) {
-          elsewhere = true;
-          break;
-        }
-      if (!elsewhere)
-        return yield* selectSteps(q, { ...input, onRejected }, preview, precomputed, true);
-      for (const refusal of deferred) onRejected?.(refusal);
-      onRejected?.({ runnerId: pinnedRunnerId!, code: "no_free_capacity", detail: PINNED_FULL });
-      for (let i = ranked.length - 1; i >= 0; i--)
-        if (ranked[i]!.runner.id === pinnedRunnerId) ranked.splice(i, 1);
-    }
     const session =
       !pinnedRunnerId && input.role === "implementer" && input.purpose === "work" && input.session;
     const holder = session
@@ -706,7 +651,12 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       : undefined;
     let heldForSession = false;
     if (holder && input.itemId) {
-      if (yield* freeSteps(holder.runner.id)) {
+      const runId = current.item?.currentRunId ?? "";
+      const held =
+        (yield* runnerSlotsHeldBetweenCommandsSteps(q, holder.runner.id, at, runId)) +
+        (input.reserved?.get(holder.runner.id) ?? 0) +
+        (yield* pinnedSlotsReservedSteps(q, holder.runner.id, input.itemId, at));
+      if (yield* runnerHasCapacitySteps(q, holder.runner.id, at, runId, held)) {
         holder.rank = -1;
         sessionWaits.delete(input.itemId);
       } else {
@@ -753,6 +703,18 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       );
     });
     if (admissionRunner) {
+      const runId = current.item?.currentRunId ?? "";
+      function* freeSteps(id: string) {
+        return yield* runnerHasCapacitySteps(
+          q,
+          id,
+          at,
+          runId,
+          (yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, runId)) +
+            (input.reserved?.get(id) ?? 0) +
+            (yield* pinnedSlotsReservedSteps(q, id, input.itemId!, at)),
+        );
+      }
       let chosen: (typeof ranked)[number] | undefined;
       for (const entry of ranked)
         if (entry.runner.id === admissionRunner && (yield* freeSteps(entry.runner.id))) {
