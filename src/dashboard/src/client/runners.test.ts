@@ -103,6 +103,35 @@ describe("fix slots setting", () => {
   });
 });
 
+describe("priority setting", () => {
+  test("an admin edits the saved value; a member reads it only when it isn't 0", () => {
+    const admin = runnerDetailMarkup({ ...runner, priority: 20 }, view);
+    expect(admin).toContain('data-runner-priority="01JRUNNER0000000000000000A"');
+    expect(admin).toContain('name="priority" inputmode="numeric"');
+    expect(admin).toContain('aria-label="Priority, from 0 to 100" value="20"');
+    expect(admin).toContain("Higher runs first when several runners have a free slot.");
+    expect(admin).toContain("<span>Priority 20</span>");
+    const draft = runnerDetailMarkup(runner, {
+      ...view,
+      priorityDraft: "300",
+      priorityError: "Choose 0 to 100.",
+    });
+    expect(draft).toContain('value="300"');
+    expect(draft).toContain('<p role="alert" class="err">Choose 0 to 100.</p>');
+    const member = { ...view, role: "member" };
+    const preferred = runnerDetailMarkup({ ...runner, priority: 20 }, member);
+    expect(preferred).not.toContain("data-runner-priority");
+    expect(preferred).toContain("<h3>Priority</h3><div>Priority 20</div>");
+    const plain = runnerDetailMarkup({ ...runner, priority: 0 }, member);
+    expect(plain).not.toContain("Priority");
+  });
+  test("the list row shows a priority that isn't 0", () => {
+    const row = { now, serverVersion: "1.2.0", latestRunnerVersion: null };
+    expect(runnerRowMarkup({ ...runner, priority: 20 }, row)).toContain("Priority 20");
+    expect(runnerRowMarkup({ ...runner, priority: 0 }, row)).not.toContain("Priority");
+  });
+});
+
 test("the runner details show the test lane in use, and an admin sets its capacity", () => {
   const testLane = {
     cpus: 4,

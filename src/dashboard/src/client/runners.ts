@@ -49,6 +49,7 @@ export type Runner = {
   helpersUndelivered?: boolean;
   unhealthy?: string | null;
   slots?: { used: number; total: number };
+  priority?: number;
   /** Desired is chosen in Paws; applied and ceiling are what the runner last reported. */
   concurrency?: { desired: number | null; applied: number; ceiling: number | null } | null;
   /** Sessions with a live work lease on this runner, oldest first. */
@@ -767,6 +768,7 @@ export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
       : "Never reported",
     runner.ownerName ? `Owned by ${runner.ownerName}` : "",
     os,
+    runner.priority ? `Priority ${runner.priority}` : "",
   ]
     .filter(Boolean)
     .map(esc)
@@ -1174,6 +1176,19 @@ export function runnerFixSlotsMarkup(
   return `<form class="row" data-runner-fix-slots="${id}"><input class="concurrency-input" name="fixSlots" inputmode="numeric" pattern="[0-9]*" maxlength="2" size="3" required aria-label="Slots kept for merge-queue fixes${most === undefined ? "" : `, from 0 to ${most}`}" value="${esc(state.draft ?? value)}" data-focus="fix-slots:${id}"${disabled}><button class="btn" type="submit" data-focus="fix-slots:${id}:save"${disabled}>Save</button></form>${help}`;
 }
 
+export function runnerPriorityMarkup(
+  runner: Runner,
+  state: { manages: boolean; busy: boolean; draft?: string; error?: string },
+): string {
+  if (runner.status === "revoked") return "";
+  const value = String(runner.priority ?? 0);
+  if (!state.manages) return runner.priority ? `Priority ${esc(value)}` : "";
+  const id = esc(runner.id);
+  const disabled = state.busy ? " disabled" : "";
+  const error = state.error ? `<p role="alert" class="err">${esc(state.error)}</p>` : "";
+  return `<form class="row" data-runner-priority="${id}"><input class="concurrency-input" name="priority" inputmode="numeric" pattern="[0-9]*" maxlength="3" size="3" required aria-label="Priority, from 0 to 100" value="${esc(state.draft ?? value)}" data-focus="priority:${id}"${disabled}><button class="btn" type="submit" data-focus="priority:${id}:save"${disabled}>Save</button></form>${error}<p class="muted">Higher runs first when several runners have a free slot. 0 to 100; default 0.</p>`;
+}
+
 export function runnerTestLaneMarkup(
   runner: Runner,
   policy: HostPolicy | null,
@@ -1438,6 +1453,8 @@ export function runnerDetailMarkup(
     open?: ReadonlySet<string>;
     concurrencyDraft?: string;
     fixSlotsDraft?: string;
+    priorityDraft?: string;
+    priorityError?: string;
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
     catalog?: readonly AgentCatalogEntry[];
@@ -1453,6 +1470,7 @@ export function runnerDetailMarkup(
     runner.version ? `Runner ${runner.version}` : "Version not reported",
     os || "OS not reported",
     metrics ? `Seen ${updatedLabel(metrics.reportedAt, view.now)}` : "Never seen",
+    runner.priority ? `Priority ${runner.priority}` : "",
     runner.agentUser
       ? `Agents run as: ${runner.agentUser === "paws-agent" ? "paws-agent" : "paws-runner"}`
       : "",
@@ -1548,6 +1566,12 @@ export function runnerDetailMarkup(
     busy: view.busy,
     ...(view.fixSlotsDraft === undefined ? {} : { draft: view.fixSlotsDraft }),
   });
+  const priority = runnerPriorityMarkup(runner, {
+    manages,
+    busy: view.busy,
+    ...(view.priorityDraft === undefined ? {} : { draft: view.priorityDraft }),
+    ...(view.priorityError === undefined ? {} : { error: view.priorityError }),
+  });
   const testLane = runnerTestLaneMarkup(runner, view.policy, { manages, busy: view.busy });
   const repositories = runnerRepositoriesMarkup(runner, {
     manages,
@@ -1560,6 +1584,7 @@ export function runnerDetailMarkup(
     fixSlots
       ? `<div class="runner-setting"><h3>Slots kept for merge-queue fixes</h3><div>${fixSlots}</div></div>`
       : "",
+    priority ? `<div class="runner-setting"><h3>Priority</h3><div>${priority}</div></div>` : "",
     testLane
       ? `<div class="runner-setting"><h3>Test capacity</h3><div>${testLane}</div></div>`
       : "",
@@ -1623,6 +1648,8 @@ export function createRunners() {
   let pendingFocus: string | null = null;
   const concurrencyDrafts = new Map<string, string>();
   const fixSlotsDrafts = new Map<string, string>();
+  const priorityDrafts = new Map<string, string>();
+  const priorityErrors = new Map<string, string>();
   const repositoryDrafts = new Map<string, string[] | null>();
   let workspaceRepositories: string[] = [];
   let agentUpdates: AgentUpdateSettings | null = null;
@@ -2026,6 +2053,8 @@ export function createRunners() {
         ? { concurrencyDraft: concurrencyDrafts.get(runner.id)! }
         : {}),
       ...(fixSlotsDrafts.has(runner.id) ? { fixSlotsDraft: fixSlotsDrafts.get(runner.id)! } : {}),
+      ...(priorityDrafts.has(runner.id) ? { priorityDraft: priorityDrafts.get(runner.id)! } : {}),
+      ...(priorityErrors.has(runner.id) ? { priorityError: priorityErrors.get(runner.id)! } : {}),
       ...(repositoryDrafts.has(runner.id)
         ? { repositoryDraft: repositoryDrafts.get(runner.id)! }
         : {}),
@@ -2391,6 +2420,35 @@ export function createRunners() {
           fixSlotsDrafts.delete(runnerId);
           feedback = "Runner settings saved.";
         }, false);
+      });
+    }
+    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-priority]")) {
+      const runnerId = form.dataset.runnerPriority!;
+      const input = form.querySelector<HTMLInputElement>('input[name="priority"]')!;
+      input.addEventListener("input", () => priorityDrafts.set(runnerId, input.value));
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        priorityDrafts.set(runnerId, input.value);
+        priorityErrors.delete(runnerId);
+        void change(async () => {
+          try {
+            await api(
+              `/api/runners/${encodeURIComponent(runnerId)}/priority`,
+              { priority: Number(input.value) },
+              15_000,
+              "PUT",
+            );
+          } catch (caught) {
+            journalCaught(caught, "runners.priority.save", null);
+            priorityErrors.set(
+              runnerId,
+              caught instanceof Error ? caught.message : "The priority change failed.",
+            );
+            return;
+          }
+          priorityDrafts.delete(runnerId);
+          feedback = "Runner priority saved.";
+        });
       });
     }
     for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-test-capacity]")) {
