@@ -249,6 +249,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     /** GitHub's answer to `updatePullRequestBranch`, which rebases the branch onto main by default. */
     updateBranch: null as ((id: string) => Promise<GitHubResponse | null>) | null,
     branchUpdates: [] as { id: string; expectedHead: string }[],
+    /** GitHub's status for a comparison rendered as a diff. */
+    compareDiffStatus: 200,
   };
   /** Tasks the lane published, in order: every lane attempt past the dependency check. */
   const publishedIds: string[] = [];
@@ -366,6 +368,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     }
     const diffed = /^\/repos\/acme\/app\/compare\/([^.]+)\.\.\.([^?]+)$/.exec(req.path);
     if (diffed && req.accept === "diff") {
+      if (state.compareDiffStatus !== 200) return { status: state.compareDiffStatus, body: "" };
       const [, base, head] = diffed as unknown as [string, string, string];
       return {
         status: 200,

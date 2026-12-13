@@ -203,3 +203,29 @@ test("with mirrors off, a head GitHub made in a different number of commits with
   expect((await getItemCandidate(h.db, "ENG-1"))?.sha).toBe(headRefOid);
   expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
 });
+
+test("with mirrors off, a branch GitHub moved but could not diff is rebased over its new head", async () => {
+  const h = (harness = await mergeHarnessPg(await tempStore(), {
+    storedCandidates: true,
+    mirror: true,
+    githubMirrors: false,
+    settings: { mainMoved: "ci" },
+  }));
+  const item = await h.addItem("ENG-1");
+  const main = await h.moveMain("side.txt", "side\n");
+  h.state.compareDiffStatus = 502;
+  h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
+  h.state.ci = pendingCi;
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const step = await h.pass("ENG-1").finally(restore);
+  expect(h.state.branchUpdates).toEqual([{ id: "ENG-1", expectedHead: item.accepted }]);
+  expect(lines.filter((line) => line.includes("without GitHub's update-branch"))).toEqual([
+    expect.stringContaining("GitHub could not diff"),
+  ]);
+  const head = await h.remoteHead("ENG-1");
+  expect(head).not.toBe(item.accepted);
+  expect(step).toMatchObject({ kind: "wait", reason: "ci", base: main, head });
+  expect((await getItemCandidate(h.db, "ENG-1"))?.sha).toBe(head);
+  expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
+});

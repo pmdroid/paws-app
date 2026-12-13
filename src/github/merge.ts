@@ -353,7 +353,7 @@ export async function updateBranchOnGitHub(
   input: SerialMergeInput,
   heads: { head: string; base: string },
   signal: AbortSignal,
-): Promise<RebaseResult | { refused: string }> {
+): Promise<RebaseResult | { refused: string; moved?: string }> {
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
@@ -409,7 +409,15 @@ export async function updateBranchOnGitHub(
     rebased = (await readHead())?.head ?? heads.head;
   }
   if (rebased === heads.head) return { refused: "GitHub did not move the branch" };
-  return adoptRunnerRebase(input, { ...heads, rebased, ontoFetchedMain: true }, signal);
+  const adopted = await adoptRunnerRebase(
+    input,
+    { ...heads, rebased, ontoFetchedMain: true },
+    signal,
+  ).catch((error: unknown) => {
+    signal.throwIfAborted();
+    return { refused: error instanceof Error ? error.message : String(error) };
+  });
+  return "refused" in adopted ? { ...adopted, moved: rebased } : adopted;
 }
 
 async function patchId(

@@ -824,14 +824,20 @@ async function updateOnGitHub(
     signal,
   ).catch((error: unknown) => {
     if (signal.aborted) throw error;
-    return { refused: error instanceof Error ? error.message : String(error) };
+    return { refused: error instanceof Error ? error.message : String(error), moved: undefined };
   });
   signal.throwIfAborted();
   if (!("refused" in updated)) return updated;
   journal(
     `item ${item.linearIdentifier} rebases without GitHub's update-branch: ${updated.refused}`,
   );
-  return rebaseOnRunner(item, caps, lane, pull, signal);
+  return rebaseOnRunner(
+    item,
+    caps,
+    updated.moved ? { ...lane, expectedHead: updated.moved } : lane,
+    pull,
+    signal,
+  );
 }
 
 async function rebaseOnRunner(
