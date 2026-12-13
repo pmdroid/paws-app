@@ -1,0 +1,115 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Read-only role for Paws: CloudWatch metric data and Logs Insights queries on named log groups, in this stack's region only.",
+  "Parameters": {
+    "TrustedPrincipalArn": {
+      "Type": "String",
+      "Description": "The AWS role Paws runs as.",
+      "AllowedPattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$"
+    },
+    "ExternalId": {
+      "Type": "String",
+      "Description": "The external ID Paws issued to this workspace.",
+      "AllowedPattern": "^paws-[0-9a-f]{32}$"
+    },
+    "LogGroupNames": {
+      "Type": "CommaDelimitedList",
+      "Description": "Log groups Paws may query, by exact name."
+    },
+    "RoleName": {
+      "Type": "String",
+      "Default": "PawsCloudWatchRead",
+      "AllowedPattern": "^[A-Za-z0-9+=,.@_-]{1,64}$"
+    }
+  },
+  "Resources": {
+    "PawsRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": { "Ref": "RoleName" },
+        "Description": "Paws reads CloudWatch metric aggregates and Logs Insights counts.",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "AWS": { "Ref": "TrustedPrincipalArn" } },
+              "Action": "sts:AssumeRole",
+              "Condition": { "StringEquals": { "sts:ExternalId": { "Ref": "ExternalId" } } }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "PawsCloudWatchRead",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "MetricData",
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:GetMetricData",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": { "aws:RequestedRegion": { "Ref": "AWS::Region" } }
+                  }
+                },
+                {
+                  "Sid": "QueryNamedLogGroups",
+                  "Effect": "Allow",
+                  "Action": "logs:StartQuery",
+                  "Resource": {
+                    "Fn::Split": [
+                      ",",
+                      {
+                        "Fn::Join": [
+                          "",
+                          [
+                            "arn:aws:logs:*:*:log-group:",
+                            {
+                              "Fn::Join": [
+                                ",arn:aws:logs:*:*:log-group:",
+                                { "Ref": "LogGroupNames" }
+                              ]
+                            },
+                            ",arn:aws:logs:*:*:log-group:",
+                            {
+                              "Fn::Join": [
+                                ":*,arn:aws:logs:*:*:log-group:",
+                                { "Ref": "LogGroupNames" }
+                              ]
+                            },
+                            ":*"
+                          ]
+                        ]
+                      }
+                    ]
+                  },
+                  "Condition": {
+                    "StringEquals": { "aws:RequestedRegion": { "Ref": "AWS::Region" } }
+                  }
+                },
+                {
+                  "Sid": "QueryResults",
+                  "Effect": "Allow",
+                  "Action": ["logs:GetQueryResults", "logs:StopQuery"],
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": { "aws:RequestedRegion": { "Ref": "AWS::Region" } }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "RoleArn": {
+      "Description": "Enter this role ARN in Paws.",
+      "Value": { "Fn::GetAtt": ["PawsRole", "Arn"] }
+    }
+  }
+}
