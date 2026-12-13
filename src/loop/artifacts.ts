@@ -21,6 +21,7 @@ import {
   getArtifactUploadSteps,
   getEvidenceSteps,
   latestEvidence,
+  listAllArtifactsSteps,
   listEvidenceSteps,
   markArtifactSteps,
   removeArtifactUploadGrantSteps,
@@ -744,6 +745,96 @@ export async function importLinearUploadManifests(
     }
   }
   return imported;
+}
+
+export type LinearSnapshotBackfill = {
+  copied: string[];
+  alreadyShared: string[];
+  missing: string[];
+  corrupt: string[];
+  unreadable: string[];
+  failed: string[];
+};
+
+export async function backfillLinearSnapshots(options: {
+  store: Db;
+  secretsDir: string;
+  objects: RunFileObjects;
+}): Promise<LinearSnapshotBackfill> {
+  const { store, secretsDir, objects } = options;
+  const shared = { secretsDir, objects: () => objects };
+  const local = { secretsDir };
+  const report: LinearSnapshotBackfill = {
+    copied: [],
+    alreadyShared: [],
+    missing: [],
+    corrupt: [],
+    unreadable: [],
+    failed: [],
+  };
+  for (const row of await store.run(listAllArtifactsSteps)) {
+    let copy: "none" | "differs" | "unread" = "none";
+    if (row.objectKey) {
+      try {
+        const stored = await readSnapshot(row, shared);
+        if (stored !== null && matches(stored, row)) {
+          report.alreadyShared.push(row.id);
+          continue;
+        }
+        if (stored !== null) copy = "differs";
+      } catch (error) {
+        journalCaught(error, "artifacts.backfillLinearSnapshots.shared", row.itemId);
+        copy = "unread";
+      }
+    }
+    let original: Uint8Array | null;
+    try {
+      original = await readSnapshot({ ...row, objectKey: null }, local);
+    } catch (error) {
+      journalCaught(error, "artifacts.backfillLinearSnapshots.local", row.itemId);
+      report.unreadable.push(row.id);
+      continue;
+    }
+    if (original === null) {
+      ({ none: report.missing, differs: report.corrupt, unread: report.failed })[copy].push(row.id);
+      continue;
+    }
+    if (!matches(original, row)) {
+      report.corrupt.push(row.id);
+      continue;
+    }
+    const objectKey = row.objectKey ?? `linear-artifacts/${row.id}`;
+    try {
+      for (let n = 0; n === 0 || n * RUN_FILE_CHUNK_BYTES < original.byteLength; n++)
+        await objects.write(
+          `${objectKey}/${n}`,
+          original.subarray(n * RUN_FILE_CHUNK_BYTES, (n + 1) * RUN_FILE_CHUNK_BYTES),
+        );
+      const written = await readSnapshot({ ...row, objectKey }, shared);
+      if (written === null || !matches(written, row))
+        throw new Error(`Artifact ${row.id} did not read back from shared storage as written`);
+      if (row.objectKey !== objectKey)
+        await store.run((q) => storeArtifactObjectSteps(q, row.id, objectKey));
+    } catch (error) {
+      journalCaught(error, "artifacts.backfillLinearSnapshots.copy", row.itemId);
+      report.failed.push(row.id);
+      continue;
+    }
+    report.copied.push(row.id);
+  }
+  return report;
+}
+
+export async function unimportedLinearUploadManifests(secretsDir: string): Promise<string[]> {
+  const names = await readdir(join(secretsDir, "linear-artifacts")).catch((error: unknown) => {
+    if (!isMissing(error)) throw error;
+    journalCaught(error, "artifacts.unimportedLinearUploadManifests", null, "no artifacts yet");
+    return [];
+  });
+  return names
+    .map((name) => /^(.+)\.upload$/.exec(name)?.[1])
+    .filter((id) => id !== undefined)
+    .sort();
 }
 
 async function writeAtomic(path: string, bytes: Uint8Array): Promise<void> {

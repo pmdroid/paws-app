@@ -556,6 +556,24 @@ export function* recordRetroArtifactSteps(q: Q, row: RetroArtifactRow) {
   return (yield* retroArtifactSteps(q, row.retroId, row.kind))!;
 }
 
+export function* listRetroArtifactRowsSteps(q: Q): Steps<RetroArtifactRow[]> {
+  const { retroArtifact: artifact } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        retroId: artifact.retroId,
+        kind: artifact.kind,
+        sha256: artifact.sha256,
+        sizeBytes: artifact.sizeBytes,
+        fileName: artifact.fileName,
+        createdAt: artifact.createdAt,
+      })
+      .from(artifact)
+      .orderBy(artifact.retroId, artifact.kind),
+  );
+  return rows as RetroArtifactRow[];
+}
+
 export async function retroArtifact(
   store: Db,
   retroId: string,
