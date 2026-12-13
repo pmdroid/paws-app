@@ -25,10 +25,8 @@ export async function compareOnGitHub(
   const sha = (body.merge_base_commit as { sha?: unknown } | undefined)?.sha;
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha))
     throw new Error(`GitHub could not compare ${base.slice(0, 7)} with ${head.slice(0, 7)}`);
-  return {
-    mergeBase: sha.toLowerCase(),
-    contains: body.status === "ahead" || body.status === "identical",
-  };
+  const mergeBase = sha.toLowerCase();
+  return { mergeBase, contains: mergeBase === base.toLowerCase() };
 }
 
 async function rangeCommits(get: RepositoryGet, base: string, head: string): Promise<string[]> {
