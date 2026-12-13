@@ -1,0 +1,1 @@
+ALTER TABLE "runner" ADD COLUMN "priority" integer DEFAULT 0 NOT NULL;

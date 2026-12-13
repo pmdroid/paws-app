@@ -43,6 +43,7 @@ const ROUTES = `
 /api/runners/coding-agents/update-all /api/runners/:id/coding-agents/:agent/update
 /api/runners/:id/status /api/runners/:id/health /api/runners/:id/concurrency
 /api/runners/:id/repositories /api/runners/:id/policy /api/runners/:id/fix-slots
+/api/runners/:id/priority
 /api/runners/:id/sessions/move /api/runners/:id/sessions/:session/move /api/runners/vm
 /api/runners/vm/delete /api/runners/vm/retry /api/runners/vm/pool /api/runners/vm/pools /api/runners/issue-vms
 /api/runners/agent-accounts /api/runners/agent-accounts/order

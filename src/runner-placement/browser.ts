@@ -6,6 +6,7 @@ import {
   runnerTestLaneSteps,
   runnerUsageListSteps,
   setRunnerFixSlotsSteps,
+  setRunnerPrioritySteps,
   setRunnerTestCapacitySteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -30,6 +31,9 @@ const policyInput = z.strictObject({
 });
 const fixSlotsInput = z.strictObject({
   fixSlots: z.number().int().min(0),
+});
+const priorityInput = z.strictObject({
+  priority: z.number().int().min(0).max(100),
 });
 
 const SETTINGS_BODY_ERRORS: Record<JsonBodyError["reason"], string> = {
@@ -76,7 +80,8 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
     const path = new URL(request.url).pathname;
     const match = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/policy$/.exec(path);
     const fix = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/fix-slots$/.exec(path);
-    if (!match && !fix && path !== "/api/runners/usage") return null;
+    const priority = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/priority$/.exec(path);
+    if (!match && !fix && !priority && path !== "/api/runners/usage") return null;
     try {
       const current = await store.run((q) => memberSteps(q, principal));
       if (path === "/api/runners/usage") {
@@ -132,6 +137,30 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
           return jsonResponse({ error: `Choose between 0 and ${saved} fix slots.` }, 400);
         return jsonResponse({ ok: true });
       }
+      if (priority) {
+        if (request.method !== "PUT") return jsonResponse({ error: "Use PUT." }, 405);
+        if (!isWorkspaceAdmin(current.role))
+          return jsonResponse({ error: "Only a workspace admin can change runner priority." }, 403);
+        const runnerId = priority[1]!;
+        const input = priorityInput.parse(await body(request));
+        const saved = await store.transaction(function* (q) {
+          if (!isWorkspaceAdmin((yield* memberSteps(q, principal)).role))
+            throw new Error("Only a workspace admin can change runner priority.");
+          const host = yield* workspaceRunnerHostSteps(q, runnerId, principal.workspaceId);
+          if (!host || host.revokedAt !== null) return false;
+          yield* setRunnerPrioritySteps(q, runnerId, input.priority);
+          yield* auditWorkspaceAccessSteps(q, {
+            workspaceId: principal.workspaceId,
+            userId: principal.userId,
+            action: "runner.priority",
+            subject: runnerId,
+            now: now(),
+          });
+          return true;
+        });
+        if (!saved) return jsonResponse({ error: "Runner is unavailable." }, 404);
+        return jsonResponse({ priority: input.priority });
+      }
       const runnerId = match![1]!;
       function* runnerSteps(q: Q) {
         const row = yield* workspaceRunnerHostSteps(q, runnerId, principal.workspaceId);
@@ -166,7 +195,11 @@ export function createRunnerPlacementBrowser(options: { store: Db; now?: () => n
       if (error instanceof z.ZodError || error instanceof SyntaxError)
         return jsonResponse(
           {
-            error: fix ? "Choose a valid number of fix slots." : "Choose a valid setting.",
+            error: fix
+              ? "Choose a valid number of fix slots."
+              : priority
+                ? "Choose a priority from 0 to 100."
+                : "Choose a valid setting.",
           },
           400,
         );

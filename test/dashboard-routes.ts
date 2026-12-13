@@ -530,6 +530,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
     ["PUT", "/api/runners/:id/repositories"],
     ["GET PUT", "/api/runners/:id/policy"],
     ["POST", "/api/runners/:id/fix-slots"],
+    ["PUT", "/api/runners/:id/priority"],
     ["POST", "/api/runners/:id/sessions/move"],
     ["POST", "/api/runners/:id/sessions/:session/move"],
     ["GET POST", "/api/runners/vm"],

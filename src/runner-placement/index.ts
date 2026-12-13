@@ -57,6 +57,7 @@ export type EligibleRunner = {
   cooldownUntil: number;
   virtualFinish: number;
   lastUsedAt: number;
+  priority: number;
   resolvedModel: string | null;
   eligible: boolean;
   reason: EligibleRunnerReason;
