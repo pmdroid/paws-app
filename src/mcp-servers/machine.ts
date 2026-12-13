@@ -224,6 +224,7 @@ export type MachineTokenRequest = {
   clientSecret: string;
   current: () => Promise<boolean>;
   connection: McpConnection;
+  fresh?: boolean;
 };
 
 export type MachineToken = { accessToken: string; identity: string };
@@ -288,6 +289,7 @@ export function openMachineTokens(options: { now?: () => number } = {}): McpMach
         request.connectionRevision,
         request.scopedRevision,
       ].join(" ");
+      if (request.fresh === true) drop(request.workspaceId, request.serverId);
       const cached = held.get(key);
       if (cached !== undefined && cached.expiresAt > now())
         return { accessToken: cached.accessToken, identity: cached.identity };

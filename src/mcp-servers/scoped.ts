@@ -400,6 +400,7 @@ async function access(
   input: AccessInput,
   scoped: ScopedMcpServer,
   credential: ConnectionCredential,
+  fresh = false,
 ): Promise<Access> {
   if (credential.kind !== "secret") throw new Error("The connection holds no key.");
   if (scoped.scheme !== "client_credentials") {
@@ -419,6 +420,7 @@ async function access(
     clientSecret: credential.accessToken,
     current: stillCurrent(input, scoped, credential.revision),
     connection: input.connection,
+    fresh,
   });
   return { headers: { Authorization: `Bearer ${token.accessToken}` }, identity: token.identity };
 }
@@ -431,12 +433,13 @@ async function callScoped(
   credential: ConnectionCredential,
   args: Record<string, unknown>,
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<Answer> {
   const { server, scoped } = planned.entry;
   const started = Date.now();
   let ok = false;
   try {
-    const granted = await access(input, scoped, credential);
+    const granted = await access(input, scoped, credential, fresh);
     if (
       scoped.scheme === "client_credentials" &&
       granted.identity !== (scoped.catalog?.identity ?? null)
@@ -575,6 +578,7 @@ export async function refreshScopedCatalog(input: AdminInput): Promise<ScopedMcp
       { ...input, connection: input.connection ?? {} },
       scoped,
       credential,
+      true,
     );
     const listed = await fetchMcpCatalog(server, granted.headers, input.connection);
     catalog = {
@@ -651,6 +655,8 @@ export async function testScopedRead(
           planned,
           credential,
           input.args,
+          undefined,
+          true,
         );
         test =
           answer.isError === true
