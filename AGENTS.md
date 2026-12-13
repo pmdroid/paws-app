@@ -124,6 +124,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
 | `src/slack-model`                                        | Slack agent model provider: settings, key, check and chat tool loop   |
 | `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
+| `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
 | `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |

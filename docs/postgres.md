@@ -54,9 +54,9 @@ You can save the S3 settings in Settings › Storage instead, from an instance o
 - `PAWS_SECRET_KEY` is set and decrypts the secrets in the database. Paws does not create or read `~/.paws/secrets/.envelope-key` in shared mode. The first shared start saves a key check secret, and every later start must decrypt it.
 - It can write, read and delete a test object in the bucket, and `PAWS_SECRET_KEY` opens the key check object under `paws/shared/`.
 
-If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`. Retro digests, manifests and prompts are among them, under `paws/shared/retros/`; in local mode they stay in `~/.paws/retros`. A shared process does not read retro files that an earlier local-mode host wrote to its own disk.
+If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`. Retro digests, manifests and prompts are among them, under `paws/shared/retros/`; in local mode they stay in `~/.paws/retros`. A shared process does not read retro files that an earlier local-mode host wrote to its own disk until you copy them with [`paws storage backfill`](#copying-files-from-the-original-host).
 
-Files an agent publishes to Linear are stored under `paws/shared/linear-artifacts/` before Paws links them, so any web host on the deployment can serve them from the dashboard. Paws keeps Linear upload progress in the database, including the signed upload URL, which is encrypted. If a worker stops during an upload, the next worker to publish the file checks whether the upload finished before it uploads again. If an object goes missing from the bucket, the dashboard logs which artifact and object key it was. Publishing the same file again restores it. In local mode these files stay under `~/.paws/secrets/linear-artifacts/`. Files that were published before the change stay on the host that wrote them.
+Files an agent publishes to Linear are stored under `paws/shared/linear-artifacts/` before Paws links them, so any web host on the deployment can serve them from the dashboard. Paws keeps Linear upload progress in the database, including the signed upload URL, which is encrypted. If a worker stops during an upload, the next worker to publish the file checks whether the upload finished before it uploads again. If an object goes missing from the bucket, the dashboard logs which artifact and object key it was. Publishing the same file again restores it. In local mode these files stay under `~/.paws/secrets/linear-artifacts/`. Files that were published before the change stay on the host that wrote them until you copy them with [`paws storage backfill`](#copying-files-from-the-original-host).
 
 ### Moving a single-host install to shared storage
 
@@ -64,6 +64,53 @@ Files an agent publishes to Linear are stored under `paws/shared/linear-artifact
 2. Move the database to a Postgres server, set `PAWS_DATABASE_URL`, and start that host once so it copies its secret files into the database.
 3. On every instance, set `PAWS_SECRET_KEY` to the value from step 1, along with the `PAWS_S3_*` settings, in the service environment file at mode `0600`.
 4. Start one instance and wait for it to report ready, then start the others.
+5. On the original host, before you remove its disk, copy its files to the bucket as described next.
+
+### Copying files from the original host
+
+A single-host install keeps Linear artifact snapshots in `~/.paws/secrets/linear-artifacts/` and retro digests, manifests, prompts and reports in `~/.paws/retros/`. A shared instance on another host can't read them there. Run the backfill on the host that wrote them, while its disk is still attached, with the same shared settings as every other instance:
+
+```sh
+PAWS_DATABASE_URL=postgres://paws:password@db.example.com:5432/paws \
+PAWS_SECRET_KEY=<base64 of the 32-byte envelope key> \
+PAWS_S3_BUCKET=paws-acme PAWS_S3_ENDPOINT=https://s3.example.com PAWS_S3_REGION=us-east-1 \
+PAWS_S3_ACCESS_KEY_ID=<access key id> PAWS_S3_SECRET_ACCESS_KEY=<secret access key> \
+paws storage backfill
+```
+
+It runs the same checks as a shared start, then:
+
+- moves any Linear upload still recorded in a legacy `.upload` file into the database, so another instance can finish it;
+- copies each Linear snapshot and retro file that the database records and the bucket lacks, reads it back and checks its size and SHA-256 against the database before a shared instance is pointed at it;
+- leaves every local file where it is, and never writes a replacement for a file that is missing or doesn't match its recorded digest.
+
+Paws can keep running on Postgres while it runs. You can stop it at any point and run it again: it skips objects that already match, and copies the rest. It prints counts and the ids of what it could not copy, never file contents, URLs or credentials:
+
+```text
+Linear snapshots: 41 copied, 3 already shared, 1 missing, 1 corrupt, 0 unreadable, 0 failed
+  missing 0f6c2c1e-8e0b-4d6b-9a37-2f8d8a7f1c42
+  corrupt 5b1e9a07-3a0c-4c55-8f0e-4c1b7e2d9a10
+Linear pending uploads: 2 imported, 0 unresolved
+Retro files: 12 copied, 0 already shared, 0 missing, 0 corrupt, 0 unreadable, 0 failed
+Some files have no verified copy in shared storage. Keep this host's disk until you have inspected them.
+```
+
+It exits with status 0 when every recorded file has a verified copy in the bucket, and 1 otherwise.
+
+- **missing**: neither this host nor the bucket has the file. Look on other disks or backups of `PAWS_HOME`, put the file back under the same name, and run the backfill again.
+- **corrupt**: the file exists but its size or digest differs from the database. Paws keeps it in place and doesn't copy it.
+- **unreadable**: the snapshot file is not a private regular file (mode `0600` in a `0700` directory). Fix its permissions and run the backfill again.
+- **failed**: writing the file to the bucket or recording it in the database failed, the copy did not read back with the recorded size and digest, or the bucket copy could not be read while this host has no original. The local file is unchanged. Check the bucket and database settings and run the backfill again.
+- **unresolved** pending uploads: the legacy `.upload` file under `~/.paws/secrets/linear-artifacts/` has no asset URL or can't be parsed. The next publication of that file asks Linear for a new upload.
+
+To inspect the rows behind the reported ids before you decide anything, query the database:
+
+```sql
+SELECT id, item_id, display_name, state, asset_url, object_key FROM linear_artifact WHERE id IN ('<id>', …);
+SELECT retro_id, kind, file_name, size_bytes, created_at FROM retro_artifact WHERE retro_id = '<retro id>';
+```
+
+A Linear snapshot that is still missing can be restored by publishing the same file again; the dashboard reports it as missing until then. A retro file that is still missing keeps the dashboard from showing that part of the retro. Paws never deletes these rows. Remove the original disk only after the backfill exits with status 0, or after you have accepted each reported id as lost.
 
 ### Restarting or replacing an instance
 

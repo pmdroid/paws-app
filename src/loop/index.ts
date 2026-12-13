@@ -77,7 +77,10 @@ export {
   createLinearArtifactPublisher,
   EVIDENCE_INLINE_LIMITS,
   createLinearArtifactReader,
+  backfillLinearSnapshots,
   importLinearUploadManifests,
+  unimportedLinearUploadManifests,
+  type LinearSnapshotBackfill,
   type EvidenceSink,
   type LinearArtifactObjects,
 } from "./artifacts";

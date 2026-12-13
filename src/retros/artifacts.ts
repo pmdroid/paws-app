@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
+  listRetroArtifactRowsSteps,
   recordRetroArtifactSteps,
   retroArtifactSteps,
   type Db,
@@ -169,6 +170,79 @@ export function createRetroArtifacts(options: { store: Db; objects: RetroArtifac
 }
 
 export type RetroArtifacts = ReturnType<typeof createRetroArtifacts>;
+
+export type RetroArtifactBackfill = {
+  copied: string[];
+  alreadyShared: string[];
+  missing: string[];
+  corrupt: string[];
+  unreadable: string[];
+  failed: string[];
+};
+
+export async function backfillRetroArtifacts(options: {
+  store: Db;
+  root: string;
+  objects: RunFileObjects;
+}): Promise<RetroArtifactBackfill> {
+  const shared = createSharedRetroArtifactObjects(options.objects);
+  const local = createLocalRetroArtifactObjects(options.root);
+  const matches = (bytes: Uint8Array, row: { sizeBytes: number; sha256: string }) =>
+    bytes.byteLength === row.sizeBytes && sha256(bytes) === row.sha256;
+  const report: RetroArtifactBackfill = {
+    copied: [],
+    alreadyShared: [],
+    missing: [],
+    corrupt: [],
+    unreadable: [],
+    failed: [],
+  };
+  const sharedCopy = async (row: { fileName: string; sizeBytes: number; sha256: string }) => {
+    try {
+      return matches(await shared.read(row.fileName, row.sizeBytes), row) ? "same" : "differs";
+    } catch (error) {
+      if (missingRunFileObject(error)) return "none";
+      journalCaught(error, "retros.backfillRetroArtifacts.shared", null);
+      return "unread";
+    }
+  };
+  for (const row of await options.store.run(listRetroArtifactRowsSteps)) {
+    const id = `${row.retroId}/${row.kind}`;
+    const copy = await sharedCopy(row);
+    if (copy === "same") {
+      report.alreadyShared.push(id);
+      continue;
+    }
+    let original: Uint8Array;
+    try {
+      original = await local.read(row.fileName, row.sizeBytes);
+    } catch (error) {
+      if (missingRunFileObject(error))
+        ({ none: report.missing, differs: report.corrupt, unread: report.failed })[copy].push(id);
+      else {
+        journalCaught(error, "retros.backfillRetroArtifacts.local", null);
+        report.unreadable.push(id);
+      }
+      continue;
+    }
+    if (!matches(original, row)) {
+      report.corrupt.push(id);
+      continue;
+    }
+    try {
+      await shared.write(row.fileName, original);
+      const written = await shared.read(row.fileName, row.sizeBytes);
+      if (!matches(written, row))
+        throw new Error(`Retro ${id} did not read back from shared storage as written`);
+    } catch (error) {
+      journalCaught(error, "retros.backfillRetroArtifacts.copy", null);
+      report.failed.push(id);
+      continue;
+    }
+    report.copied.push(id);
+  }
+  return report;
+}
 
 export function createFakeRetroArtifactObjects() {
   const objects = new Map<string, Uint8Array>();

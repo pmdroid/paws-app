@@ -546,6 +546,11 @@ import {
   type SharedObjects,
 } from "./shared-storage";
 import {
+  backfillSharedStorage,
+  formatStorageBackfillReport,
+  storageBackfillComplete,
+} from "./storage-backfill";
+import {
   createRemoteAgentRunner,
   createConversationTurns,
   createSlackReplies,
@@ -3651,6 +3656,7 @@ Commands:
   paws login slack              connect Slack
   paws setup-link               print the browser setup link
   paws runner <command>         enroll and run a remote runner
+  paws storage backfill         copy this host's Linear and retro files to shared storage
 
 GitHub access uses the GitHub App only. See docs/github-app.md.`;
 
@@ -3681,6 +3687,50 @@ function sealedEvidenceObjects(paths: { home: string; secretsDir: string }): Evi
     const key = envelopeSubkey(paths.secretsDir, "paws-evidence-objects");
     return withSealedRunFileObjects(createS3RunFileObjects("evidence", s3), key);
   };
+}
+
+export async function storageBackfillMain(
+  argv: string[],
+  source: EnvSource,
+  print: (text: string) => void = console.log,
+): Promise<number> {
+  if (argv.length !== 0) {
+    console.error("usage: paws storage backfill");
+    return 1;
+  }
+  try {
+    if (source.PAWS_SECRET_KEY) process.env.PAWS_SECRET_KEY ??= source.PAWS_SECRET_KEY;
+    requireSharedSettings(source, databaseUrlOf(source));
+    const paths = pawsPaths(loadEnv(source).home);
+    const database = await openCommandStore(source, "Storage");
+    if (database === null) {
+      console.error("Set PAWS_DATABASE_URL to the shared deployment's database.");
+      return 1;
+    }
+    try {
+      await verifySharedKey(paths.secretsDir);
+      const objects = requireSharedObjects(paths.home, paths.secretsDir);
+      await objects.check();
+      print(`Copying files from ${paths.home} to ${objects.where}.`);
+      const report = await backfillSharedStorage({
+        store: database.store,
+        home: paths.home,
+        secretsDir: paths.secretsDir,
+        objects,
+      });
+      print(formatStorageBackfillReport(report));
+      return storageBackfillComplete(report) ? 0 : 1;
+    } finally {
+      await database.close();
+    }
+  } catch (error) {
+    if (error instanceof SharedStorageError) {
+      console.error(error.message);
+      return 1;
+    }
+    journalCaught(error, "paws storage backfill failed. Run it again to continue.", null);
+    return 1;
+  }
 }
 
 async function withDatabaseSecrets(
@@ -3780,6 +3830,8 @@ if (import.meta.main || compiled()) {
         withSecretStore(merged, work, null),
       ),
     );
+  if (command === "storage" && argv[1] === "backfill")
+    process.exit(await storageBackfillMain(argv.slice(2), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
   if (command === "login" && argv[1] === "slack") {
     try {

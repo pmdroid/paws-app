@@ -174,6 +174,11 @@ export async function listArtifacts(store: Db, itemId: string): Promise<StoredAr
   return store.run((q) => listArtifactsSteps(q, itemId));
 }
 
+export function* listAllArtifactsSteps(q: Q) {
+  const { linearArtifact } = q.t;
+  return yield* q.all(q.orm.select(columns(q)).from(linearArtifact).orderBy(linearArtifact.id));
+}
+
 export function* getArtifactSteps(q: Q, id: string) {
   const { linearArtifact } = q.t;
   const row = yield* q.one(

@@ -42,12 +42,14 @@ export {
   type RetroReaderAccess,
 } from "./access";
 export {
+  backfillRetroArtifacts,
   createFakeRetroArtifactObjects,
   createFakeRetroArtifacts,
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
   createSharedRetroArtifactObjects,
   RetroArtifactConflictError,
+  type RetroArtifactBackfill,
   type RetroArtifactObjects,
   type RetroArtifacts,
 } from "./artifacts";
