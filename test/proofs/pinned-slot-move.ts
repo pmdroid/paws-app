@@ -17,7 +17,7 @@ export default {
     "src/db/runner-session-moves.ts",
   ],
   summary:
-    "An item pinned to a full runner waits there for 29 minutes, then after 30 minutes moves to the free runner, once.",
+    "An item pinned to a full runner waits there for 1 minute, then after 2 minutes moves to the free runner, once.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
@@ -57,19 +57,19 @@ export default {
       });
     };
     await pass(NOW);
-    const waited = await pass(NOW + 29 * MINUTE);
+    const waited = await pass(NOW + MINUTE);
     const hold = (await listItemHolds(db)).find((h) => h.itemId === "pinned")?.blockers[0];
     proof.expect(
-      "at 29 minutes the item still waits for its pinned runner",
+      "at 1 minute the item still waits for its pinned runner",
       waited.length === 0 &&
         hold === "waiting for a free slot on hetzner-01, where its session runs (1 of 1 busy)",
       hold,
     );
-    const admitted = await pass(NOW + 31 * MINUTE);
+    const admitted = await pass(NOW + 3 * MINUTE);
     proof.expect(
-      "at 31 minutes it is admitted on the free runner",
+      "at 3 minutes it is admitted on the free runner",
       admitted.includes("pinned") &&
-        (await schedulerRunnerSlots(db, NOW + 31 * MINUTE)).find((r) => r.itemId === "pinned")
+        (await schedulerRunnerSlots(db, NOW + 3 * MINUTE)).find((r) => r.itemId === "pinned")
           ?.runnerId === free,
       admitted,
     );
