@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import {
   beginImplementRun,
+  claimRun,
   applyWorkItemEvent,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -310,7 +311,11 @@ export async function probeRunnerWork(
     const beforeStall = now;
     now = command.expiresAt + 1000;
     const stallMs = now - beforeStall;
-    await recoverRunnerWorkStall(db, beforeStall, stallMs);
+    await claimRun(db, run.id, "paws-a");
+    await recoverRunnerWorkStall(db, beforeStall, stallMs, "paws-b");
+    const untouched = await db.run((q) => q.one(q.orm.select().from(q.t.runnerWorkGrant)));
+    assert.equal(untouched!.expiresAt, grant.expiresAt);
+    await recoverRunnerWorkStall(db, beforeStall, stallMs, "paws-a");
     const extended = await db.run((q) => q.one(q.orm.select().from(q.t.runnerWorkGrant)));
     assert.equal(extended!.expiresAt, grant.expiresAt + stallMs);
     await work.event({

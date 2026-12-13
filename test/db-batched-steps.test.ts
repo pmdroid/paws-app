@@ -123,7 +123,7 @@ test("carried handoffs are marked in one statement", async () => {
   ]);
 });
 
-test("a stall extends every live lease, command and grant in a fixed number of statements", async () => {
+test("a stall extends every live lease, command and grant of its own runs in a fixed number of statements", async () => {
   const counts: number[] = [];
   for (const size of [1, 4]) {
     const db = await store();
@@ -133,20 +133,32 @@ test("a stall extends every live lease, command and grant in a fixed number of s
       db,
       `INSERT INTO runner_work (run_id, runner_id, workspace_id, generation, runner_fence, command_id, lease_until, ended_at)
        SELECT 'run-' || n, 'r', 'w', 2, 0, 'cmd-' || n, 1000 + 10 * n, NULL ${live}
-       UNION ALL SELECT 'run-0', 'r', 'w', 1, 0, 'cmd-0', 1000, 1000`,
+       UNION ALL SELECT 'run-0', 'r', 'w', 1, 0, 'cmd-0', 1000, 1000
+       UNION ALL SELECT 'run-x', 'r', 'w', 2, 0, 'cmd-x', 1050, NULL`,
+    );
+    await sqlRun(
+      db,
+      `INSERT INTO run (id, item_id, kind, agent, status, created_at, updated_at, owner_instance)
+       SELECT 'run-' || n, 'item', 'implement', 'claude', 'active', 0, 0, 'self'
+       FROM generate_series(0, ${size}) n
+       UNION ALL SELECT 'run-x', 'item', 'implement', 'claude', 'active', 0, 0, 'other'`,
     );
     await sqlRun(
       db,
       `INSERT INTO runner_command (id, runner_id, run_id, kind, envelope, expires_at)
-       SELECT 'cmd-' || n, 'r', 'run-' || n, 'run', '{}', 1005 FROM generate_series(0, ${size}) n`,
+       SELECT 'cmd-' || n, 'r', 'run-' || n, 'run', '{}'::jsonb, 1005 FROM generate_series(0, ${size}) n
+       UNION ALL SELECT 'cmd-x', 'r', 'run-x', 'run', '{}'::jsonb, 1005`,
     );
     await sqlRun(
       db,
       `INSERT INTO runner_work_grant (token_hash, run_id, generation, expires_at)
-       SELECT g || '-' || n, 'run-' || n, g, 1005 ${live}, generate_series(1, 2) g`,
+       SELECT g || '-' || n, 'run-' || n, g, 1005 ${live}, generate_series(1, 2) g
+       UNION ALL SELECT '2-x', 'run-x', 2, 1005`,
     );
     counts.push(
-      await statements(db, () => db.transaction((q) => extendStalledRunnerWorkSteps(q, 1000, 100))),
+      await statements(db, () =>
+        db.transaction((q) => extendStalledRunnerWorkSteps(q, 1000, 100, "self")),
+      ),
     );
     const read = (query: string) =>
       sqlRows<{ id: string; at: number }>(db, `${query} ORDER BY id`).then((rows) =>
@@ -156,14 +168,17 @@ test("a stall extends every live lease, command and grant in a fixed number of s
     expect(await read("SELECT run_id id, lease_until::int at FROM runner_work")).toEqual([
       "run-0=1000",
       ...runs.map((n) => `run-${n}=${1100 + 10 * n}`),
+      "run-x=1050",
     ]);
     expect(await read("SELECT id, expires_at::int at FROM runner_command")).toEqual([
       "cmd-0=1005",
       ...runs.map((n) => `cmd-${n}=1105`),
+      "cmd-x=1005",
     ]);
     expect(await read("SELECT token_hash id, expires_at::int at FROM runner_work_grant")).toEqual([
       ...runs.map((n) => `1-${n}=1005`),
       ...runs.map((n) => `2-${n}=1105`),
+      "2-x=1005",
     ]);
   }
   expect(counts[1]).toBe(counts[0]!);
