@@ -88,6 +88,12 @@ const MERGING_SHORTCUTS = [
   ["esc", "Discard changes"],
 ] as const;
 
+const SETTINGS_OVERVIEW_SHORTCUTS = [
+  ["j k", "move"],
+  ["↵", "open"],
+  ["/", "search settings"],
+] as const;
+
 const KBD = "rounded border border-border px-1";
 
 function ShortcutsHelp({
@@ -97,8 +103,10 @@ function ShortcutsHelp({
   issues,
   merging,
   agentAccounts,
+  settingsOverview,
 }: {
   overview: boolean;
+  settingsOverview: boolean;
   open: boolean;
   agentAccounts: boolean;
   onOpenChange(next: boolean): void;
@@ -109,6 +117,7 @@ function ShortcutsHelp({
     ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
+    ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS : []),
     ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
     [shortcutLabel(), "Jump to…"],
     ...(merging ? MERGING_SHORTCUTS : []),
@@ -318,6 +327,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const merging = shownSettingsPage(route) === "merging";
+    const settingsOverview = shownSettingsPage(route) === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [authenticated, setAuthenticated] = useState(false);
     const overview = authenticated && route.view === "overview";
@@ -519,13 +529,15 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                         ? [...MERGING_SHORTCUTS, ["?", "Shortcuts"]]
                         : agentAccounts
                           ? [...AGENT_ACCOUNT_SHORTCUTS, ["?", "all shortcuts"]]
-                          : [
-                              ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
-                              ["g i", "Issues"],
-                              ["g q", "Questions"],
-                              ["g m", "Merge queue"],
-                              ["?", "Shortcuts"],
-                            ]
+                          : settingsOverview
+                            ? [...SETTINGS_OVERVIEW_SHORTCUTS, ["?", "all shortcuts"]]
+                            : [
+                                ...(overview ? OVERVIEW_ROW_SHORTCUTS : []),
+                                ["g i", "Issues"],
+                                ["g q", "Questions"],
+                                ["g m", "Merge queue"],
+                                ["?", "Shortcuts"],
+                              ]
                 }
               />
             </div>
@@ -538,6 +550,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               issues={issueList}
               merging={merging}
               agentAccounts={agentAccounts}
+              settingsOverview={settingsOverview}
             />
           )}
         </div>

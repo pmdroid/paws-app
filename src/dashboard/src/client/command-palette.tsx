@@ -15,7 +15,7 @@ import { NAVIGATION, PAGES } from "./navigation";
 import { issueSearchText } from "./issue-filter";
 import { routePath, type Route } from "./route";
 import {
-  USER_SETTINGS_PAGES,
+  userSettingsPages,
   workspacePages,
   settingsAreEditable,
   settingsPageRoute,
@@ -45,7 +45,7 @@ const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map
 }));
 
 function settingsItems(needle: string): PaletteItem[] {
-  return [...USER_SETTINGS_PAGES, ...(settingsAreEditable() ? workspacePages() : [])]
+  return [...userSettingsPages(), ...(settingsAreEditable() ? workspacePages() : [])]
     .map((page) => {
       const route = settingsPageRoute(page.id);
       const title = `${PAGES[route.view].title} · ${page.name}`;

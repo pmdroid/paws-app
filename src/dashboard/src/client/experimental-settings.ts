@@ -183,7 +183,6 @@ export function createExperimentalSettings() {
       request<Flags>(engine!, "/api/settings/experimental")
         .then((data) => {
           flags = data;
-          if (!admin) return;
           setExperimentShown("mcpServers", data.mcpServers === true);
           setExperimentShown("slackAgent", data.slackAgent === true);
         })

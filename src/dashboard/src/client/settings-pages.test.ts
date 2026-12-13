@@ -10,11 +10,13 @@ import {
   WORKSPACE_PAGES,
   renderSettingsPage,
   searchSettings,
+  ownSettingsPages,
   setExperimentShown,
   setSettingsAdmin,
   settingsQuery,
   settingsRedirect,
   settingsSearchPath,
+  shownSettingsPage,
 } from "./settings-pages";
 import { createSkillSettings, type SkillListing } from "./skills";
 import { unmountReactRoots } from "./react-roots";
@@ -70,10 +72,10 @@ test("settings search matches page names, descriptions and control labels withou
   ]);
   expect(searchSettings("tailnet").map((match) => match.id)).toEqual(["runner-vms"]);
   expect(searchSettings("no such control")).toEqual([]);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
+  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 2);
   expect(searchSettings("allowed tools")).toEqual([]);
   setExperimentShown("mcpServers", true);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length);
+  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
   expect(searchSettings("allowed tools").map((match) => match.id)).toEqual(["mcp-servers"]);
   setExperimentShown("mcpServers", false);
   setSettingsAdmin(false);
@@ -118,6 +120,7 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
 
 test("every Settings and Workspace page shows its title and description with no tab bar", () => {
   setSettingsAdmin(true);
+  setExperimentShown("slackAgent", true);
   for (const page of SETTINGS_PAGES) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
@@ -127,6 +130,35 @@ test("every Settings and Workspace page shows its title and description with no 
       page.description,
     );
   }
+  setExperimentShown("slackAgent", false);
+});
+
+test("the Settings overview exists only while the Slack agent switch is on", () => {
+  for (const admin of [true, false]) {
+    setSettingsAdmin(admin);
+    setExperimentShown("slackAgent", false);
+    expect(shownSettingsPage({ view: "settings" })).toBe("account");
+    expect(shownSettingsPage({ view: "settings", page: "overview" })).toBe("account");
+    expect(renderSettingsPage("overview")).toContain("<h1>Your account</h1>");
+    expect(settingsRedirect("/settings/overview")).toBe("/settings/account");
+    expect(ownSettingsPages().map((page) => page.id)).not.toContain("overview");
+    expect(searchSettings("overview")).toEqual([]);
+    expect(searchSettings("more workspace settings")).toEqual([]);
+    expect(
+      render({ route: { view: "settings" }, phase: "ready", error: null, engineUrl: ENGINE }).title,
+    ).toBe("Paws status · Your account");
+
+    setExperimentShown("slackAgent", true);
+    expect(shownSettingsPage({ view: "settings" })).toBe("overview");
+    expect(shownSettingsPage({ view: "settings", page: "account" })).toBe("account");
+    expect(renderSettingsPage("overview")).toContain('<div id="settings-overview"></div>');
+    expect(settingsRedirect("/settings/overview")).toBeNull();
+    expect(ownSettingsPages()[0]?.id).toBe("overview");
+    expect(searchSettings("overview").map((match) => match.id)).toEqual(["overview"]);
+    expect(shownSettingsPage({ view: "workspace" })).toBe(admin ? "agents" : "account");
+  }
+  setExperimentShown("slackAgent", false);
+  setSettingsAdmin(true);
 });
 
 test("a member can open Repositories and lands on Your account for admin pages", () => {

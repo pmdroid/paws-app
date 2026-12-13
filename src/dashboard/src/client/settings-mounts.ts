@@ -12,6 +12,7 @@ import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
 import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
+import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
 import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
@@ -43,10 +44,13 @@ export function createSettingsMounts(paint: () => void) {
   const mcpServerSettings = createMcpServerSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
+  const overview = createSettingsOverview();
 
   return {
     mount(engine: string) {
       mountRepositorySettings(engine);
+      const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
+      if (overviewRoot) overview.mount(overviewRoot, engine);
       const settingsRoot = document.querySelector<HTMLElement>("#agent-settings");
       if (settingsRoot) settings.mount(settingsRoot, engine);
       const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
