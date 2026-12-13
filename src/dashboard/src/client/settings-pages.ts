@@ -202,6 +202,7 @@ export const WORKSPACE_PAGES = [
       "Continue linked pull requests",
       "Move waiting work to a free runner",
       "MCP servers",
+      "Slack agent and connections",
       "Runner image",
       "Standalone VMs",
     ],
@@ -215,26 +216,47 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-let mcpServersOn = false;
-const HIDDEN_MCP = WORKSPACE_PAGES.filter((page) => page.id !== "mcp-servers");
+type Experiment = "mcpServers" | "slackAgent";
+const experimentsShown: Record<Experiment, boolean> = { mcpServers: false, slackAgent: false };
+/**
+ * Workspace pages that exist only while their experimental switch is on. A page behind
+ * `slackAgent` is also closed to direct links; MCP servers keeps its earlier behaviour.
+ */
+const PAGE_EXPERIMENT: Partial<Record<string, Experiment>> = { "mcp-servers": "mcpServers" };
+const pageShown = (page: string | null | undefined) => {
+  const experiment = PAGE_EXPERIMENT[page ?? ""];
+  return experiment === undefined || experimentsShown[experiment];
+};
+const closedToLinks = (page: string | null | undefined) =>
+  PAGE_EXPERIMENT[page ?? ""] === "slackAgent" && !experimentsShown.slackAgent;
+let shownWorkspacePages: readonly (typeof WORKSPACE_PAGES)[number][] = WORKSPACE_PAGES.filter(
+  (page) => pageShown(page.id),
+);
 const pageListeners = new Set<() => void>();
 
-/** Workspace pages in the menu: MCP servers only while its experimental switch is on. */
+/** Workspace pages in the menu: a page behind an experimental switch only while it is on. */
 export function workspacePages(): readonly (typeof WORKSPACE_PAGES)[number][] {
-  return mcpServersOn ? WORKSPACE_PAGES : HIDDEN_MCP;
+  return shownWorkspacePages;
 }
 
-export function setMcpServersShown(on: boolean): void {
-  if (mcpServersOn === on) return;
-  mcpServersOn = on;
+export function setExperimentShown(experiment: Experiment, on: boolean): void {
+  if (experimentsShown[experiment] === on) return;
+  experimentsShown[experiment] = on;
+  shownWorkspacePages = WORKSPACE_PAGES.filter((page) => pageShown(page.id));
   for (const listener of [...pageListeners]) listener();
 }
 
-/** Reads the MCP servers switch so the menu shows its page; admins only. */
-export async function loadMcpServersShown(): Promise<void> {
+export function experimentShown(experiment: Experiment): boolean {
+  return experimentsShown[experiment];
+}
+
+/** Reads the experimental switches so the menu shows their pages; admins only. */
+export async function loadExperimentsShown(): Promise<void> {
   const response = await fetch("/api/settings/experimental", { cache: "no-store" });
   if (!response.ok) throw new Error(`Experimental settings failed (${response.status}).`);
-  setMcpServersShown(((await response.json()) as { mcpServers?: boolean }).mcpServers === true);
+  const flags = (await response.json()) as { mcpServers?: boolean; slackAgent?: boolean };
+  setExperimentShown("mcpServers", flags.mcpServers === true);
+  setExperimentShown("slackAgent", flags.slackAgent === true);
 }
 
 export function onWorkspacePagesChange(listener: () => void): () => void {
@@ -290,6 +312,7 @@ export function settingsPageRoute(page: SettingsPage): Route {
 export function shownSettingsPage(route: Route): SettingsPage | null {
   if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
+  if (closedToLinks(route.page)) return settingsAdmin ? "agents" : "account";
   if (settingsAdmin) return route.page ?? "agents";
   return route.page && memberPage(route.page) ? route.page : "account";
 }
@@ -344,7 +367,13 @@ export function agentAccountsHeader(add = ""): string {
 }
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
-  const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
+  const page = closedToLinks(requested)
+    ? settingsAdmin
+      ? "agents"
+      : "account"
+    : settingsAdmin || memberCanOpen(requested)
+      ? requested
+      : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "merging")
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;

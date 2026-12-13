@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { setMcpServersShown, settingsAreEditable } from "./settings-pages";
+import { setExperimentShown, settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Flags = {
@@ -10,6 +10,7 @@ type Flags = {
   linkedPullRequests: boolean;
   moveStoredSessions: boolean;
   mcpServers?: boolean;
+  slackAgent?: boolean;
 };
 type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Note = { text: string; failed: boolean };
@@ -118,7 +119,18 @@ export function createExperimentalSettings() {
             on: flags.mcpServers === true,
             save: async (on: boolean) => {
               const done = await flag("mcpServers", "MCP servers")(on);
-              setMcpServersShown(flags!.mcpServers === true);
+              setExperimentShown("mcpServers", flags!.mcpServers === true);
+              return done;
+            },
+          },
+          {
+            id: "slack-agent",
+            label: "Slack agent and connections",
+            hint: "Admins can set up the Slack agent and its connections. Slack replies stay on your runners until a workspace verifies and selects its API agent, and no connection is turned on for you. Turning this off stops unfinished Slack agent work and keeps its settings.",
+            on: flags.slackAgent === true,
+            save: async (on: boolean) => {
+              const done = await flag("slackAgent", "Slack agent and connections")(on);
+              setExperimentShown("slackAgent", flags!.slackAgent === true);
               return done;
             },
           },
@@ -171,7 +183,9 @@ export function createExperimentalSettings() {
       request<Flags>(engine!, "/api/settings/experimental")
         .then((data) => {
           flags = data;
-          if (admin) setMcpServersShown(data.mcpServers === true);
+          if (!admin) return;
+          setExperimentShown("mcpServers", data.mcpServers === true);
+          setExperimentShown("slackAgent", data.slackAgent === true);
         })
         .catch((error: unknown) => fail(error, "flags")),
       request<{ offProviders?: string[] }>(engine!, "/api/settings/vm-sizes")

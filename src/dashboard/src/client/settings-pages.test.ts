@@ -10,7 +10,7 @@ import {
   WORKSPACE_PAGES,
   renderSettingsPage,
   searchSettings,
-  setMcpServersShown,
+  setExperimentShown,
   setSettingsAdmin,
   settingsQuery,
   settingsRedirect,
@@ -72,10 +72,10 @@ test("settings search matches page names, descriptions and control labels withou
   expect(searchSettings("no such control")).toEqual([]);
   expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
   expect(searchSettings("allowed tools")).toEqual([]);
-  setMcpServersShown(true);
+  setExperimentShown("mcpServers", true);
   expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length);
   expect(searchSettings("allowed tools").map((match) => match.id)).toEqual(["mcp-servers"]);
-  setMcpServersShown(false);
+  setExperimentShown("mcpServers", false);
   setSettingsAdmin(false);
   expect(searchSettings("lane")).toEqual([]);
   expect(searchSettings("setup token").map((match) => match.id)).toEqual(["agent-accounts"]);

@@ -1768,6 +1768,7 @@ async function verifyDashboard() {
       linkedPullRequests: false,
       moveStoredSessions: false,
       mcpServers: false,
+      slackAgent: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
@@ -1778,7 +1779,7 @@ async function verifyDashboard() {
     await expect(admin.locator("#split-settings ~ *")).toHaveCount(0);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(7);
+    await expect(switches).toHaveCount(8);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     for (const [name, done] of [
       ["Planning sessions", "Planning sessions setting saved."],
@@ -1801,6 +1802,16 @@ async function verifyDashboard() {
     );
     if (width > 390)
       await expect(workspaceMenu.getByRole("link", { name: "MCP servers" })).toHaveCount(1);
+    await admin.getByRole("switch", { name: "Slack agent and connections", exact: true }).check();
+    await expect(admin.locator("#experimental-settings")).toContainText(
+      "Slack agent and connections setting saved.",
+    );
+    expect(experimental).toMatchObject({ slackAgent: true, mcpServers: true });
+    await admin.getByRole("switch", { name: "Slack agent and connections", exact: true }).uncheck();
+    await expect(admin.locator("#experimental-settings")).toContainText(
+      "Slack agent and connections setting saved.",
+    );
+    expect(experimental).toMatchObject({ slackAgent: false, mcpServers: true });
     const tool = (name: string, hint: object) => ({ name, description: "", ...hint });
     const mcpServer = {
       ...{ id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", enabled: true },
@@ -1868,8 +1879,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = splitMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(5);
-    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(5);
+    await expect(memberSwitches).toHaveCount(6);
+    await expect(memberSwitches.and(splitMember.locator(":disabled"))).toHaveCount(6);
     await expect(splitMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
