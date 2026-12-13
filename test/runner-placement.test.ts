@@ -1433,6 +1433,98 @@ test("a moved run whose restoring runner is busy goes to another runner at once"
   }
 });
 
+async function fullPin() {
+  const placed = await placeItem();
+  const run = await insertRun(placed.db, { itemId: "item", now: placed.now(), status: "active" });
+  await setCurrentRun(placed.db, "item", run.id);
+  const other = await insertRun(placed.db, { itemId: "item", now: placed.now(), status: "active" });
+  await insertRunnerWork(placed.db, {
+    runId: other.id,
+    runnerId: "second",
+    workspaceId: placed.workspaceId,
+    commandId: "busy",
+    leaseUntil: placed.now() + 60 * 60_000,
+  });
+  const asked: string[] = [];
+  const restore = (_q: Q, runnerId: string) =>
+    syncSteps(() => {
+      asked.push(runnerId);
+      return runnerId === "own" ? { sameVersion: true } : null;
+    });
+  const free = () =>
+    seed(placed.db, (q) => q.orm.delete(q.t.runnerWork).where(eq(q.t.runnerWork.runId, other.id)));
+  return { ...placed, run, asked, free, pinned: { pinnedRunnerId: "second", restore } };
+}
+
+test("a pinned turn leaves its full runner for a free one after the session grace period", async () => {
+  const placed = await fullPin();
+  try {
+    const { pinned } = placed;
+    for (let waited = 0; waited < SESSION_GRACE_MS; waited += 30_000) {
+      expect(await placed.ids(pinned)).toEqual(["second"]);
+      await placed.tick(30_000);
+    }
+    expect(placed.asked).toEqual([]);
+    expect(await placed.ids({ ...pinned, role: "reviewer" })).toEqual(["second"]);
+    expect(await placed.ids({ ...pinned, checks: true })).toEqual(["second"]);
+    expect(await placed.ids({ ...pinned, reserved: new Map([["own", 99]]) })).toEqual(["second"]);
+    await placed.tick(SESSION_GRACE_MS);
+    expect(await placed.ids({ ...pinned, reserved: new Map([["own", 99]]) })).toEqual(["second"]);
+    const rejected: PlacementRefusal[] = [];
+    expect(await placed.ids({ ...pinned, onRejected: (r) => rejected.push(r) })).toEqual(["own"]);
+    expect(placed.asked).toContain("own");
+    expect(rejected).toContainEqual(
+      expect.objectContaining({ runnerId: "second", code: "no_free_capacity" }),
+    );
+    const profile = { agent: "codex" as const, model: "implementation-model" };
+    await placed.placement.candidates({
+      itemId: "item",
+      profile,
+      role: "implementer",
+      purpose: "work",
+      ...pinned,
+    });
+    await placed.db.transaction(function* (q) {
+      return yield* placed.placement.startedSteps(q, {
+        account: yield* boundAccountSteps(q, "own"),
+        commandId: "command-own",
+        runnerId: "own",
+        itemId: "item",
+        runId: placed.run.id,
+        profile,
+        role: "implementer",
+        purpose: "work",
+        startedAt: placed.now(),
+      });
+    });
+    let usage: unknown;
+    await seed(placed.db, async (q) => {
+      usage = await q.orm
+        .select({ reason: q.t.runnerExecutionUsage.placementReason })
+        .from(q.t.runnerExecutionUsage)
+        .where(eq(q.t.runnerExecutionUsage.commandId, "command-own"));
+    });
+    expect(usage).toEqual([{ reason: "session_restore" }]);
+  } finally {
+    await placed.close();
+  }
+});
+
+test("a pinned turn starts on its runner when a slot frees within the grace period", async () => {
+  const placed = await fullPin();
+  try {
+    expect(await placed.ids(placed.pinned)).toEqual(["second"]);
+    await placed.tick(SESSION_GRACE_MS / 2);
+    await placed.free();
+    expect(await placed.ids(placed.pinned)).toEqual(["second"]);
+    await placed.tick(SESSION_GRACE_MS);
+    expect(await placed.ids(placed.pinned)).toEqual(["second"]);
+    expect(placed.asked).toEqual([]);
+  } finally {
+    await placed.close();
+  }
+});
+
 test("two items admitted to the same runner at once both start there", async () => {
   const placed = await placeItem();
   try {
