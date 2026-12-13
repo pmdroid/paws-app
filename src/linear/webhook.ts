@@ -19,6 +19,9 @@ const readBody = createBodyReader({ slots: 16 });
 
 export const TIMESTAMP_WINDOW_MS = 60_000;
 
+/** How long one instance holds an unhandled event it is delivering. */
+const DELIVERY_LEASE_MS = 2 * 60_000;
+
 export type SignatureCheck =
   | { ok: true }
   | {
@@ -130,23 +133,45 @@ export async function handleLinearWebhook(
   if (deps.intake?.accepts(event)) {
     if (committed.inserted) deps.intake.arrive(event);
     else if (!committed.handled) deps.intake.wake();
-  } else if (committed.inserted || !committed.handled) schedule(deps, event);
+  } else if (committed.inserted || !committed.handled) await schedule(deps, event);
   return Response.json({ ok: true, duplicate: !committed.inserted });
 }
 
-function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): void {
+/**
+ * Without `onEvent` (a web process) the committed row waits for a worker to deliver it.
+ * Otherwise this lease the row before the response, so a worker replaying unhandled rows
+ * cannot deliver it too, and delivery starts once the response is on its way.
+ */
+async function schedule(deps: LinearWebhookDeps, event: AcceptedLinearEvent): Promise<void> {
   if (deps.onEvent === undefined) return;
   const pending = flightsFor(deps.store);
   if (pending.has(event.dedupeKey)) return;
   pending.add(event.dedupeKey);
+  const owner = `webhook:${crypto.randomUUID()}`;
+  const now = deps.now?.() ?? Date.now();
+  let claimed = false;
+  try {
+    claimed =
+      (await deps.store.claim(event.dedupeKey, { owner, now, leaseMs: DELIVERY_LEASE_MS })) !==
+      null;
+  } catch (error) {
+    journalCaught(error, "webhook.schedule.claim", null);
+  }
+  if (!claimed) {
+    pending.delete(event.dedupeKey);
+    return;
+  }
   void Promise.resolve()
     .then(() => deps.onEvent!(event))
     .then(() => deps.store.markHandled(event.dedupeKey))
     .catch((error: unknown) => {
       journalCaught(error, "webhook.schedule.then", null);
     })
-    .finally(() => {
+    .finally(async () => {
       pending.delete(event.dedupeKey);
+      await deps.store.release(event.dedupeKey, owner).catch((error: unknown) => {
+        journalCaught(error, "webhook.schedule.release", null);
+      });
     });
 }
 

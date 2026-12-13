@@ -24,8 +24,16 @@ export function intakePollMs(store: Db): number {
   return idleBackstopMs(store, INTAKE_POLL_MS);
 }
 
-export function wakeIntakeOnInsert(store: Db, queue: IntakeQueue): () => Promise<void> {
-  const wake = () => queue.wake();
+/** `also` runs on every insert too, such as the replay of events the queue does not take. */
+export function wakeIntakeOnInsert(
+  store: Db,
+  queue: IntakeQueue,
+  also?: () => void,
+): () => Promise<void> {
+  const wake = () => {
+    queue.wake();
+    also?.();
+  };
   return listenForNotify(store, "paws_inbox_ready", wake, "linear.intake", wake);
 }
 

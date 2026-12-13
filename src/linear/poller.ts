@@ -50,6 +50,8 @@ const INITIAL_LOOKBACK_MS = 60 * 60 * 1000;
 const OVERLAP_MS = 5_000;
 const MISSED_DELIVERY_GRACE_MS = 60_000;
 const WEBHOOK_SKIP_MS = 15 * 60_000;
+/** How long one instance holds an unhandled event it is delivering. */
+const DELIVERY_LEASE_MS = 2 * 60_000;
 const EMPTY_SIGHTING: IntakeSighting = {
   sessions: [],
   issues: [],
@@ -109,6 +111,11 @@ export type CatchUpPoller = {
   noteWake(): void;
   pollNow(): Promise<void>;
   pollDue(): Promise<void>;
+  /**
+   * Deliver unhandled events the intake queue does not take (stops, comments, issue changes),
+   * such as those a web process only recorded. Each one is leased, so one instance delivers it.
+   */
+  replayUnhandled(): Promise<void>;
   budget(): LinearRateBudget | null;
   settled: Promise<void>;
 };
@@ -167,6 +174,7 @@ export function startCatchUpPoller(options: {
   let latestBudget: LinearRateBudget | null = null;
   let cycleStartedMs: number | null = null;
   let sessionWebhooksBroken = false;
+  const leaseOwner = `poller:${crypto.randomUUID()}`;
 
   function pollOnce(): Promise<void> {
     if (control.stopped) return Promise.resolve();
@@ -187,11 +195,31 @@ export function startCatchUpPoller(options: {
     return active;
   }
 
-  async function pollBody(): Promise<void> {
-    for (const event of await options.store.listUnhandled()) {
-      if (options.intake?.accepts(event)) continue;
-      await deliverOrSkip(event);
+  let replaying: Promise<void> | null = null;
+  let replayAgain = false;
+  function replayUnhandled(): Promise<void> {
+    if (control.stopped) return Promise.resolve();
+    if (replaying) {
+      replayAgain = true;
+      return replaying;
     }
+    replaying = (async () => {
+      do {
+        replayAgain = false;
+        for (const event of await options.store.listUnhandled()) {
+          if (control.stopped) return;
+          if (options.intake?.accepts(event)) continue;
+          await deliverOrSkip(event);
+        }
+      } while (replayAgain && !control.stopped);
+    })().finally(() => {
+      replaying = null;
+    });
+    return replaying;
+  }
+
+  async function pollBody(): Promise<void> {
+    await replayUnhandled();
     const saved = await options.store.getCursor(CATCH_UP_CURSOR);
     const since = saved === null ? now() - INITIAL_LOOKBACK_MS : Math.max(0, saved - OVERLAP_MS);
     cycleStartedMs ??= now();
@@ -343,13 +371,21 @@ export function startCatchUpPoller(options: {
     const inFlight = flightsFor(options.store);
     if (inFlight.has(event.dedupeKey)) return;
     inFlight.add(event.dedupeKey);
+    // Another instance may be delivering the same row: the lease lets only one of them.
+    const claimed =
+      (await options.store.claim(event.dedupeKey, {
+        owner: leaseOwner,
+        now: now(),
+        leaseMs: DELIVERY_LEASE_MS,
+      })) !== null;
     try {
-      await deliver(event);
+      if (claimed) await deliver(event);
     } catch (error) {
       if (error instanceof LinearRateLimitError || control.stopped) throw error;
       journalCaught(error, "poller.deliverOrSkip.deliver", null);
     } finally {
       inFlight.delete(event.dedupeKey);
+      if (claimed) await options.store.release(event.dedupeKey, leaseOwner);
     }
   }
 
@@ -472,6 +508,7 @@ export function startCatchUpPoller(options: {
     },
     pollNow: pollOnce,
     pollDue,
+    replayUnhandled,
     budget: () => latestBudget,
     settled,
   };
