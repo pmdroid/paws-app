@@ -181,9 +181,8 @@ function slots(size: number) {
   const waiting: (() => void)[] = [];
   return {
     async take(signal: AbortSignal): Promise<() => void> {
-      while (busy >= size) {
+      for (let full = busy >= size; full; full = busy >= size)
         await untilAborted(new Promise<void>((resolve) => waiting.push(resolve)), signal);
-      }
       if (signal.aborted) throw new Cancelled();
       busy++;
       let released = false;
@@ -191,7 +190,7 @@ function slots(size: number) {
         if (released) return;
         released = true;
         busy--;
-        waiting.shift()?.();
+        for (const wake of waiting.splice(0)) wake();
       };
     },
   };
