@@ -104,6 +104,7 @@ const MODULES = [
   "mcp-servers",
   "connections",
   "slack-model",
+  "shared-storage",
 ] as const;
 
 type ModuleName = (typeof MODULES)[number];
@@ -331,6 +332,7 @@ const ALLOWED: Record<ModuleName | "root", readonly (ModuleName | "root")[]> = {
     "webhook-body",
   ],
   "runner-repository-commands": ["journal", "db", "runner-protocol", "workspace", "webhook-body"],
+  "shared-storage": ["config", "credentials", "run-files", "runner-transcript-config"],
   "runner-transcript-config": [
     "config",
     "journal",

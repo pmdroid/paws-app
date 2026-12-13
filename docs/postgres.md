@@ -34,6 +34,39 @@ base64 < ~/.paws/secrets/.envelope-key
 
 Keep that value secret and available to every Paws instance using the database. Paws copies existing encrypted secret files into the external database when it first opens them, then moves the matching files aside as described above. Check secret storage and decryption under Prerequisites on Workspace › Integrations before moving the service.
 
+## Shared storage
+
+Set `PAWS_STORAGE=shared` on hosted web and worker processes (`PAWS_ROLE=web` or `worker`) that may start on an empty disk, and on a single `PAWS_ROLE=all` process that should follow the same rules. Without it, every role keeps the local mode and reads its key and files from `PAWS_HOME`; a web or worker process logs a note about this at startup. Set `PAWS_SECRET_KEY` in the process environment itself. In shared mode every process needs the same settings:
+
+```sh
+PAWS_DATABASE_URL=postgres://paws:password@db.example.com:5432/paws
+PAWS_SECRET_KEY=<base64 of the 32-byte envelope key>
+PAWS_S3_BUCKET=paws-acme
+PAWS_S3_ENDPOINT=https://s3.example.com
+PAWS_S3_REGION=us-east-1
+PAWS_S3_ACCESS_KEY_ID=<access key id>
+PAWS_S3_SECRET_ACCESS_KEY=<secret access key>
+```
+
+You can save the S3 settings in Settings › Storage instead, from an instance on the same database. Before a shared process accepts work, it checks that:
+
+- `PAWS_DATABASE_URL` names a Postgres server. Paws does not open PGlite in shared mode.
+- `PAWS_SECRET_KEY` is set and decrypts the secrets in the database. Paws does not create or read `~/.paws/secrets/.envelope-key` in shared mode. The first shared start saves a key check secret, and every later start must decrypt it.
+- It can write, read and delete a test object in the bucket, and `PAWS_SECRET_KEY` opens the key check object under `paws/shared/`.
+
+If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`.
+
+### Moving a single-host install to shared storage
+
+1. On the host that wrote the secrets, read the existing key with `base64 < ~/.paws/secrets/.envelope-key` and keep the value. A new key cannot decrypt the secrets already in the database, and Paws refuses to start with one.
+2. Move the database to a Postgres server, set `PAWS_DATABASE_URL`, and start that host once so it copies its secret files into the database.
+3. On every instance, set `PAWS_SECRET_KEY` to the value from step 1, along with the `PAWS_S3_*` settings, in the service environment file at mode `0600`.
+4. Start one instance and wait for it to report ready, then start the others.
+
+### Restarting or replacing an instance
+
+Stop the instance. Start it again, or start a replacement on an empty disk, with the same `PAWS_DATABASE_URL`, `PAWS_SECRET_KEY` and S3 settings. Never generate a new `PAWS_SECRET_KEY` for a deployment that already has secrets: each stored secret and shared object stays encrypted with the key that wrote it. If startup reports that `PAWS_SECRET_KEY` does not decrypt the secrets, copy the key from a running instance's environment or your secret manager. Do not reset the database.
+
 Paws ignores a `~/.paws/paws.db` from an earlier release and leaves it in place: see [Moving to Postgres](database-reset.md).
 
 ## A database from an older Paws

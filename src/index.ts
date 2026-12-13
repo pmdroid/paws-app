@@ -105,6 +105,7 @@ import {
   ensureLayout,
   LINEAR_WORKSPACE_REQUIRED,
   databaseUrlOf,
+  roleOf,
   importLegacyGitHubApp,
   loadRuntime,
   startupSettings,
@@ -521,6 +522,16 @@ import {
   runRunnerTranscriptStorageCli,
 } from "./runner-transcript-config";
 import {
+  localStorageNote,
+  openSharedObjects,
+  requireSharedObjects,
+  requireSharedSettings,
+  SharedStorageError,
+  storageModeOf,
+  verifySharedKey,
+  type SharedObjects,
+} from "./shared-storage";
+import {
   createRemoteAgentRunner,
   createConversationTurns,
   createSlackReplies,
@@ -553,6 +564,7 @@ export type PawsProcess = {
   catchUp: () => Promise<void>;
   ready: Promise<void>;
   stop: () => Promise<void>;
+  sharedObjects: SharedObjects | null;
 };
 
 export type StartOptions = {
@@ -636,6 +648,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
   const { databaseUrl } = startup.settings;
+  const storageMode = storageModeOf(envSource);
+  if (storageMode === "shared") requireSharedSettings(envSource, databaseUrl);
+  else {
+    const note = localStorageNote(roleOf(envSource));
+    if (note !== null) journal(note);
+  }
   const paths = pawsPaths(startup.settings.env.home);
   ensureLayout(paths);
   useGitTempDirectory(paths.tmpDir);
@@ -645,6 +663,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     databaseUrl,
     paths.secretsDir,
     true,
+    storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
   let runtime = await importLegacyGitHubApp(paths.home, envSource)
     .then(() => loadSecretRuntime(envSource, paths))
@@ -679,6 +698,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  const sharedObjects = await Promise.try(async () => {
+    if (storageMode === "local")
+      return s3 === null ? null : openSharedObjects(paths.home, paths.secretsDir);
+    const objects = requireSharedObjects(paths.home, paths.secretsDir);
+    await objects.check();
+    return objects;
+  }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
@@ -3235,6 +3264,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     server,
     ready,
+    sharedObjects,
     catchUp: async () => {
       await running.catchUp();
     },
@@ -3606,11 +3636,16 @@ async function withDatabaseSecrets(
   url: string | null,
   secretsDir: string,
   service = false,
+  verify?: () => Promise<void>,
 ): Promise<PawsStore> {
   try {
     const secrets = await useDatabaseSecrets(opened.store, secretsDir, {
       files: url === null ? [SETUP_TOKEN_FILE] : [],
       ...(service ? { deleteRetired: { now: Date.now() } } : {}),
+    });
+    await verify?.().catch(async (error: unknown) => {
+      await secrets.close();
+      throw error;
     });
     await migrateAgentCredentials(opened.store, secretsDir);
     await moveCredentialGrants(opened.store, secretsDir);
@@ -3756,7 +3791,8 @@ if (import.meta.main || compiled()) {
       });
     });
   const paws = await starting.catch((error: unknown) => {
-    if (!(error instanceof UnknownDatabaseError)) throw error;
+    if (!(error instanceof UnknownDatabaseError || error instanceof SharedStorageError))
+      throw error;
     console.error(error.message);
     process.exit(1);
   });

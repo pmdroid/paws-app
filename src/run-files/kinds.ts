@@ -9,6 +9,7 @@ export const S3_OBJECT_PREFIXES = {
   closeoutEvidence: "paws/closeout-evidence",
   skills: "paws/skills",
   runnerFiles: "paws/runner-files",
+  shared: "paws/shared",
 } as const;
 
 export const RUN_FILE_KINDS = {

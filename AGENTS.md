@@ -119,6 +119,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/scheduler`                                          | Job scheduling and admission                                          |
 | `src/server`                                             | HTTP server, route composition and GitHub connection flows            |
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
+| `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
 | `src/slack-model`                                        | Slack agent model provider: settings, sealed key and connection check |

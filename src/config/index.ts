@@ -77,6 +77,7 @@ export {
   LINEAR_WORKSPACE_REQUIRED,
   loadRuntime,
   maxAwakeMsFrom,
+  roleOf,
   startupSettings,
 } from "./runtime";
 export type { PawsRole, RuntimeConfig } from "./runtime";

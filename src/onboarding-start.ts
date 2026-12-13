@@ -96,6 +96,9 @@ export async function startBrowserOnboarding(
     get store() {
       return active?.store ?? db;
     },
+    get sharedObjects() {
+      return active?.sharedObjects ?? null;
+    },
     ready: Promise.resolve(),
     catchUp: async () => {
       await active?.catchUp();
