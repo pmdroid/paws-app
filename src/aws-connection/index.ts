@@ -9,3 +9,13 @@ export {
   type AwsSessions,
 } from "./sessions";
 export { default as AWS_ROLE_TEMPLATE } from "./role-template.json";
+export {
+  AwsQueryError,
+  awsToolSource,
+  openAwsCloudWatchTools,
+  sdkCloudWatchApi,
+  type AwsToolBinding,
+  type CloudWatchApi,
+  type LogCountRequest,
+  type MetricRequest,
+} from "./tools";

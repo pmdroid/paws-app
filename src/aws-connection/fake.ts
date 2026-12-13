@@ -1,7 +1,14 @@
 import type { AwsApi, AwsSessionCredentials } from "./api";
+import type { CloudWatchApi } from "./tools";
 
 export type FakeAwsCall = {
-  operation: "sts:AssumeRole" | "sts:GetCallerIdentity";
+  operation:
+    | "sts:AssumeRole"
+    | "sts:GetCallerIdentity"
+    | "cloudwatch:GetMetricData"
+    | "logs:StartQuery"
+    | "logs:GetQueryResults"
+    | "logs:StopQuery";
   region: string;
   accessKeyId: string | null;
 };
@@ -23,7 +30,15 @@ export function fakeAwsApi(account: {
   const calls: FakeAwsCall[] = [];
   const issued: AwsSessionCredentials[] = [];
   const names = new Map<string, string>();
-  const state = { answerAs: null as string | null, sessionSeconds: 900 };
+  const state = {
+    answerAs: null as string | null,
+    sessionSeconds: 900,
+    runningPolls: 0,
+    onPoll: (_poll: number) => {},
+    rows: [] as { field: string; value: string }[][],
+    points: { timestamps: [] as number[], values: [] as number[] },
+    queries: [] as { queryId: string; logGroup: string; query: string }[],
+  };
 
   /** Throws as AWS does for an unknown or expired session; a test's work calls this. */
   function check(credentials: AwsSessionCredentials) {
@@ -64,5 +79,38 @@ export function fakeAwsApi(account: {
     },
   };
 
-  return { api, calls, issued, state, check };
+  const record = (
+    operation: FakeAwsCall["operation"],
+    session: { region: string; credentials: AwsSessionCredentials },
+  ) => {
+    calls.push({ operation, region: session.region, accessKeyId: session.credentials.accessKeyId });
+  };
+  let polls = 0;
+  const cloudwatch: CloudWatchApi = {
+    async getMetricData(input) {
+      record("cloudwatch:GetMetricData", input.session);
+      check(input.session.credentials);
+      return state.points;
+    },
+    async startQuery(input) {
+      record("logs:StartQuery", input.session);
+      check(input.session.credentials);
+      const queryId = `query-${state.queries.length + 1}`;
+      state.queries.push({ queryId, logGroup: input.logGroup, query: input.query });
+      return queryId;
+    },
+    async getQueryResults(input) {
+      record("logs:GetQueryResults", input.session);
+      state.onPoll(++polls);
+      check(input.session.credentials);
+      if (polls <= state.runningPolls) return { status: "Running", rows: [] };
+      return { status: "Complete", rows: state.rows };
+    },
+    async stopQuery(input) {
+      record("logs:StopQuery", input.session);
+      check(input.session.credentials);
+    },
+  };
+
+  return { api, cloudwatch, calls, issued, state, check };
 }

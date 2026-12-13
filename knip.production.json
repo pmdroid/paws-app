@@ -7,6 +7,7 @@
   "src/aws-connection/fake.ts": "PAS-3688 follow-up: AWS settings connect route",
   "src/aws-connection/index.ts": "PAS-3688 follow-up: AWS settings connect route",
   "src/aws-connection/sessions.ts": "PAS-3688 follow-up: AWS settings connect route",
+  "src/aws-connection/tools.ts": "PAS-3688 follow-up: AWS settings connect route",
   "src/closeout-spec/evaluate/index.ts": "no issue yet",
   "src/closeout-spec/policy/index.ts": "no issue yet",
   "src/closeout-spec/run/index.ts": "no issue yet",

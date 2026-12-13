@@ -32,6 +32,8 @@
     "@agentclientprotocol/sdk": "1.8.0",
     "@ai-sdk/anthropic": "4.0.120",
     "@ai-sdk/openai": "4.0.134",
+    "@aws-sdk/client-cloudwatch": "3.1189.0",
+    "@aws-sdk/client-cloudwatch-logs": "3.1189.0",
     "@aws-sdk/client-sts": "3.1189.0",
     "@electric-sql/pglite": "0.5.15",
     "@grpc/grpc-js": "1.14.7",
