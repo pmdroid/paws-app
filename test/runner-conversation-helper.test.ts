@@ -242,9 +242,13 @@ test(
   "a conversation helper stops at its lifetime, keeps the session and says it timed out",
   () =>
     withFixture(async (fixture) => {
-      const { published } = await converse(fixture, command(CONVERSATION_RESULT_MARGIN_MS + 500), {
-        steps: [chunk("Still reading the acme checkout."), { type: "hang" }],
-      });
+      const { published } = await converse(
+        fixture,
+        command(CONVERSATION_RESULT_MARGIN_MS + 5_000),
+        {
+          steps: [chunk("Still reading the acme checkout."), { type: "hang" }],
+        },
+      );
 
       expect(published.timedOut).toBe(true);
       expect(published.stopReason).toBe("timeout");
@@ -260,10 +264,14 @@ test(
   "a conversation helper's lifetime covers agent startup and session loading",
   () =>
     withFixture(async (fixture) => {
-      const { published } = await converse(fixture, command(CONVERSATION_RESULT_MARGIN_MS + 500), {
-        hangInitialize: true,
-        steps: [{ type: "end" }],
-      });
+      const { published } = await converse(
+        fixture,
+        command(CONVERSATION_RESULT_MARGIN_MS + 5_000),
+        {
+          hangInitialize: true,
+          steps: [{ type: "end" }],
+        },
+      );
 
       expect(published.timedOut).toBe(true);
       expect(published.stopReason).toBe("timeout");
