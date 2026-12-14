@@ -269,7 +269,7 @@ export function postStatusLine(
 }
 
 export function* postSteps(
-  state: ProgressPostState,
+  state: Pick<ProgressPostState, "jobCurrentSteps" | "now">,
   q: Q,
   item: WorkItemRecord,
   kind: ActivityKind,
@@ -317,7 +317,7 @@ export function* postSteps(
 }
 
 export function* canReportProgressSteps(
-  state: ProgressPostState,
+  state: Pick<ProgressPostState, "jobCurrentSteps">,
   q: Q,
   itemId: string,
   whileQueued = false,
