@@ -107,6 +107,8 @@ export function* runRunnerSteps(
     !(yield* slotMovedFromSteps(q, input.itemId, input.runId, row.runnerId))
   )
     return { preferRunnerId: row.runnerId };
+  if (input.continuesSession && input.sessionRunnerId !== undefined && row.kind === "check")
+    return { pinnedRunnerId: input.sessionRunnerId };
   const backToSession =
     input.continuesSession &&
     input.sessionRunnerId !== undefined &&

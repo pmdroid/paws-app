@@ -410,7 +410,10 @@ export function createRemoteAgentRunner(options: {
     const offered: string[] = [];
     const untils: number[] = [];
     const selected = await place(itemId, placement, rejected, offered, untils);
-    if (selected) return { ...selected, offered };
+    if (selected) {
+      toldUnfit.delete(itemId);
+      return { ...selected, offered };
+    }
     const details: string[] = [];
     for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
       const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
@@ -644,57 +647,65 @@ export function createRemoteAgentRunner(options: {
   function unassignedSteps(q: Q, excludeRunId = "") {
     return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
   }
-  const toldUnfit = new Set<string>();
-  function testPlacement(placement: WorkPlacement): WorkPlacement {
-    if (!placement.testNeed) return placement;
-    const { pinnedRunnerId: _pinned, ...unpinned } = placement;
-    return unpinned;
-  }
-  async function testFit<T extends { id: string }>(
+  const toldUnfit = new Map<string, string>();
+  async function testFit(
     itemId: string,
-    candidates: readonly T[],
     placement: WorkPlacement,
-    rejected: PlacementRefusal[],
-  ): Promise<readonly T[]> {
+    held: ReadonlyMap<string, number>,
+  ): Promise<{ placement: WorkPlacement; unfit: PlacementRefusal[] } | null> {
     const need = await placement.testNeed!().catch((error: unknown) => {
       journalCaught(error, "runner-backend.place.testNeed", itemId);
       return null;
     });
-    if (!need || !candidates.length) return candidates;
+    if (!need || !options.placement) return null;
+    const { pinnedRunnerId: _pinned, ...unpinned } = placement;
+    const probe = await options.placement.candidates({
+      ...unpinned,
+      session: undefined,
+      skipAdmission: true,
+      reserved: held,
+    });
+    if (!probe.length) return null;
     const sized = await Promise.all(
-      candidates.map(async (runner) => ({
-        runner,
+      probe.map(async (runner) => ({
+        id: runner.id,
         capacity: await store.run((q) => runnerTestCapacitySteps(q, runner.id)),
       })),
     );
-    const fitting = sized.filter(
-      ({ capacity }) => need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb,
-    );
-    if (fitting.length) {
-      for (const { runner, capacity } of sized)
-        if (!fitting.some((fit) => fit.runner === runner))
-          rejected.push({
-            runnerId: runner.id,
-            code: "other",
-            detail: `test capacity ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
-          });
-      return fitting.map(({ runner }) => runner);
+    const fits = (capacity: { cpus: number; memoryGb: number }) =>
+      need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
+    const signature = `${need.checks.join(", ")} ${need.cpus}/${need.memoryGb}`;
+    if (!sized.some(({ capacity }) => fits(capacity))) {
+      if (toldUnfit.get(itemId) !== signature) {
+        toldUnfit.set(itemId, signature);
+        const largest = sized
+          .map(({ capacity }) => capacity)
+          .reduce((best, next) =>
+            next.cpus > best.cpus || (next.cpus === best.cpus && next.memoryGb > best.memoryGb)
+              ? next
+              : best,
+          );
+        journal(
+          `item ${itemId} Closeout check ${need.checks.join(", ")} needs ${need.cpus} CPUs / ${need.memoryGb} GB but the largest runner test capacity is ${largest.cpus} CPUs / ${largest.memoryGb} GB; running the checks where they are`,
+        );
+      }
+      return null;
     }
-    const key = `${itemId}:${need.checks.join(",")}`;
-    if (!toldUnfit.has(key)) {
-      toldUnfit.add(key);
-      const largest = sized.reduce((best, next) =>
-        next.capacity.cpus > best.capacity.cpus ||
-        (next.capacity.cpus === best.capacity.cpus &&
-          next.capacity.memoryGb > best.capacity.memoryGb)
-          ? next
-          : best,
-      ).capacity;
-      journal(
-        `item ${itemId} Closeout check ${need.checks.join(", ")} needs ${need.cpus} CPUs / ${need.memoryGb} GB but the largest runner test capacity is ${largest.cpus} CPUs / ${largest.memoryGb} GB; running the checks where they are`,
-      );
-    }
-    return candidates;
+    toldUnfit.delete(itemId);
+    const unfit = sized
+      .filter(({ capacity }) => !fits(capacity))
+      .map(({ id, capacity }) => ({
+        runnerId: id,
+        code: "other" as const,
+        detail: `test capacity ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
+      }));
+    if (
+      !unfit.length ||
+      (placement.pinnedRunnerId &&
+        !unfit.some((runner) => runner.runnerId === placement.pinnedRunnerId))
+    )
+      return null;
+    return { placement: { ...unpinned, skipAdmission: true }, unfit };
   }
   async function place(
     itemId: string,
@@ -705,12 +716,14 @@ export function createRemoteAgentRunner(options: {
   ) {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
     if (!item?.currentRunId) throw new Error("Remote task has no current run");
-    const { pinnedRunnerId: pinnedForTests, ...unpinned } = placement;
-    const asked = testPlacement(placement);
+    const moved = placement.testNeed
+      ? await testFit(itemId, placement, await unassigned(item.currentRunId))
+      : null;
+    if (moved) placement = moved.placement;
     let candidates: readonly { id: string; workspaceId: string; account?: PlacementAccount }[] =
       options.placement
         ? await options.placement.candidates({
-            ...asked,
+            ...placement,
             reserved: await unassigned(item.currentRunId),
             onRejected: (refusal) => {
               if (!isInRunnerScope(refusal.eligibilityReason)) return;
@@ -719,11 +732,11 @@ export function createRemoteAgentRunner(options: {
             },
           })
         : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
-    if (placement.testNeed) {
-      const fit = await testFit(itemId, candidates, placement, rejected);
-      if (fit !== candidates && !fit.some((runner) => runner.id === pinnedForTests))
-        placement = unpinned;
-      candidates = fit;
+    if (moved) {
+      rejected.push(...moved.unfit);
+      candidates = candidates.filter(
+        (runner) => !moved.unfit.some((unfit) => unfit.runnerId === runner.id),
+      );
     }
     const pinnedOnline = Boolean(
       placement.purpose !== "prepare" &&
@@ -824,7 +837,7 @@ export function createRemoteAgentRunner(options: {
           refuse(taken);
           continue;
         }
-        return { ...runner, runId: item.currentRunId };
+        return { ...runner, runId: item.currentRunId, testMoved: Boolean(moved) };
       } catch (error) {
         journalCaught(error, "runner-backend.place.getTaskMode", itemId);
         refuse({
@@ -1918,7 +1931,10 @@ export function createRemoteAgentRunner(options: {
               if (options.placement) {
                 const admitted = (
                   await options.placement.candidates({
-                    ...testPlacement(placementRequest),
+                    ...placementRequest,
+                    ...("testMoved" in selected && selected.testMoved
+                      ? { pinnedRunnerId: undefined, skipAdmission: true }
+                      : {}),
                     // Session grace chooses the initial runner. Recheck the selected runner's
                     // authority without starting a new grace wait during preparation.
                     session: undefined,

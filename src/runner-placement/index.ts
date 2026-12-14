@@ -127,6 +127,7 @@ export type PlacementRequest = {
   ) => Steps<{ sameVersion: boolean } | null>;
   /** Slots the caller holds per runner for runs it placed but has not assigned yet. */
   reserved?: ReadonlyMap<string, number>;
+  skipAdmission?: boolean;
   /** Reports policy and ranking rejections for this selection, without credentials. */
   onRejected?: (refusal: PlacementRefusal) => void;
   signal?: AbortSignal;

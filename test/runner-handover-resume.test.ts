@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { PawsShutdown, RunnerCapacityWait } from "../src/core";
+import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
@@ -26,6 +26,7 @@ import {
   bindLinearSessionTask,
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
+  enqueueJob,
   getWorkItem,
   getRun,
   insertRun,
@@ -43,7 +44,7 @@ import { askSteps } from "../src/loop";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { createRunnerPlacement } from "../src/runner-placement";
+import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
@@ -1045,6 +1046,54 @@ test("a checks command on a runner too small for the test check waits for and ru
     expect(command).toMatchObject({ type: "checks", runId: record.runId });
     await context.submit(command as RunCommand, runners.b, {});
     expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await setHost(db, runners.a, null);
+    await setHost(db, runners.b, null);
+  }
+});
+
+test("a checks command moved for test capacity leaves the scheduler slot and the session pin on its runner", async () => {
+  const { db, runners } = context;
+  try {
+    const { record, checks } = await sizedChecks({ a: 4, b: 16 });
+    const jobId = await enqueueJob(db, {
+      queue: JOB_KIND.resume,
+      payload: { itemId: record.id, admissionRunnerId: runners.a },
+      runAt: 0,
+      now: 0,
+    });
+    await db.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.schedulerAdmission).values({
+          itemId: record.id,
+          jobId,
+          projectKey: "p",
+          repositoryKey: "r",
+          paths: [],
+          hot: 0,
+          createdAt: 0,
+        }),
+      ),
+    );
+    const placed = checks();
+    const command = await Promise.race([nextChecks(runners.b), placed]);
+    expect(command).toMatchObject({ type: "checks", runId: record.runId });
+    await context.submit(command as RunCommand, runners.b, {});
+    expect(await placed).toMatchObject({ stopReason: "end_turn" });
+    const job = await db.run((q) =>
+      q.one(q.orm.select({ payload: q.t.job.payload }).from(q.t.job).where(eq(q.t.job.id, jobId))),
+    );
+    expect(job?.payload).toMatchObject({ admissionRunnerId: runners.a });
+    expect(
+      await db.run((q) =>
+        runRunnerSteps(q, {
+          itemId: record.id,
+          runId: record.runId,
+          continuesSession: true,
+          sessionRunnerId: runners.a,
+        }),
+      ),
+    ).toEqual({ pinnedRunnerId: runners.a });
   } finally {
     await setHost(db, runners.a, null);
     await setHost(db, runners.b, null);

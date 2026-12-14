@@ -7332,7 +7332,7 @@ export class Orchestrator {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const checks = ((await mainTestChecks(repo, changed)) ?? []).filter(
+      const checks = ((await mainTestChecks(repo, changed, input.base)) ?? []).filter(
         (check) => !skipped.includes(check.id),
       );
       tests.clear();
