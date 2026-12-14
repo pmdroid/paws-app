@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -19,6 +20,10 @@ fi
 
 export function defaultGitExec(bin = "/usr/bin/git"): GitExec {
   return async (args, options) => {
+    if (!existsSync(options.cwd)) {
+      const missing = `working folder ${options.cwd} is missing`;
+      throw new GitCommandError(args, missing, missing);
+    }
     if (options.signal) return controlledGit(bin, args, options);
     try {
       const { stdout, stderr } = await exec(bin, args, {
@@ -115,6 +120,15 @@ export async function git(
 export function redact(token: string, text: string): string {
   const scrubbed = token.length === 0 ? text : text.split(token).join("[redacted]");
   return scrubbed.replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "[redacted]");
+}
+
+export function isMissingWorkingFolder(error: unknown): boolean {
+  for (let current = error, depth = 0; depth < 4; depth += 1) {
+    if (!(current instanceof Error)) return false;
+    if (/working folder .+ is missing/.test(current.message)) return true;
+    current = current.cause;
+  }
+  return false;
 }
 
 export function gitFailureReason(token: string, error: unknown): string {

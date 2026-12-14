@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { defaultGitExec, gitEnv, withCredential } from "./git";
+import { defaultGitExec, gitEnv, isMissingWorkingFolder, withCredential } from "./git";
+import { GitCommandError } from "./types";
 import { useGitTempDirectory } from "./temp";
 
 const MARKERS = {
@@ -75,4 +76,19 @@ test("gitEnv keeps the git config variables and identity from its base", () => {
     GIT_AUTHOR_NAME: "Paws",
     GIT_TERMINAL_PROMPT: "0",
   });
+});
+
+test("git in a missing working folder names the folder and spawns nothing", async () => {
+  const bin = path.join(root, "git");
+  const marker = path.join(root, "spawned");
+  await writeFile(bin, `#!/bin/sh\ntouch '${marker}'\n`);
+  await chmod(bin, 0o700);
+  const missing = path.join(root, "gone");
+  const error = await defaultGitExec(bin)(["status"], { cwd: missing, env: gitEnv() }).catch(
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(GitCommandError);
+  expect((error as Error).message).toBe(`working folder ${missing} is missing`);
+  expect(isMissingWorkingFolder(error)).toBe(true);
+  expect(await Bun.file(marker).exists()).toBe(false);
 });
