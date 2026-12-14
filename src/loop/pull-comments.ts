@@ -187,16 +187,11 @@ export function trustedFeedbackAuthor(
   const login = typeof user.login === "string" ? user.login : null;
   const id = typeof user.id === "number" ? user.id : null;
   const bot = user.type === "Bot";
-  const name = login?.toLowerCase() ?? "";
-  if (bot && trust.bots.includes(name)) return false;
+  const slug = (login ?? "").toLowerCase().replace(/\[bot\]$/, "");
+  if (bot && trust.bots.some((ignored) => ignored.replace(/\[bot\]$/, "") === slug)) return false;
   const isLinked = id !== null && linked.some((member) => member.id === id);
   const permission = id === null ? null : (trust.permissions.get(id) ?? null);
-  if (
-    bot
-      ? trust.reviewApps.includes(name.replace(/\[bot\]$/, ""))
-      : isLinked && permission === "write"
-  )
-    return true;
+  if (bot ? trust.reviewApps.includes(slug) : isLinked && permission === "write") return true;
   journal(
     `item ${at.itemId} pull request #${at.pullNumber} dropped feedback from untrusted ${bot ? "bot" : "author"} ${login ?? "unknown"} (GitHub id ${id ?? "unknown"}, linked ${isLinked}, permission ${permission ?? "none"})`,
   );

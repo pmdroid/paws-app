@@ -828,6 +828,30 @@ describe("review apps still checking the head", () => {
     expect(f.reviewWaits.at(-1)).toBeNull();
   });
 
+  test("an app detected only from its earlier comments is waited for but not followed", async () => {
+    const f = await setup();
+    await f.conversation({ id: 1, author: "acme-lint[bot]", body: "Earlier note." });
+    const unlisted = {
+      ...FILTER,
+      ignoredComments: () => ({ bots: [], markers: [], reviewApps: [] }),
+    };
+    await f.send(
+      "issue_comment",
+      {
+        action: "created",
+        issue: { number: 7, pull_request: {} },
+        comment: { id: 2, body: "Nit.", user: reviewer("acme-lint[bot]") },
+      },
+      unlisted,
+    );
+    await f.conversation({ id: 3, author: "pascal", body: "Rename it." });
+    f.checkRuns.runs.h = [run("Acme Lint", "acme-lint", "in_progress")];
+    f.tick(PULL_COMMENT_SETTLE_MS);
+    expect(await handlePullComments(f.db, "eng-1", f.caps)).toBe("wait");
+    expect(f.reviewWaits.at(-1)).toEqual({ head: "h", names: ["Acme Lint"] });
+    expect((await pendingPullComments(f.db, "eng-1")).map((c) => c.commentId)).toEqual([1, 3]);
+  });
+
   test("a review check still running past the longest wait restarts with what arrived", async () => {
     const f = await setup();
     f.checkRuns.runs.h = [run("Acme Lint", "acme-lint", "in_progress")];

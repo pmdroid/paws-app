@@ -20,8 +20,18 @@ export async function readCollaboratorPermission(input: {
   installationId?: string;
   privateKeyPem?: string;
 }): Promise<RepositoryPermission> {
+  const signal = AbortSignal.timeout(PERMISSION_TIMEOUT_MS);
+  const deadline = new Promise<RepositoryPermission>((resolve) =>
+    signal.addEventListener("abort", () => resolve("unknown"), { once: true }),
+  );
+  return Promise.race([deadline, readPermission(input, signal)]);
+}
+
+async function readPermission(
+  input: Parameters<typeof readCollaboratorPermission>[0],
+  signal: AbortSignal,
+): Promise<RepositoryPermission> {
   try {
-    const signal = AbortSignal.timeout(PERMISSION_TIMEOUT_MS);
     const token = await acquireOperationToken(input, "merge");
     const response = await input.client.request({
       method: "GET",
