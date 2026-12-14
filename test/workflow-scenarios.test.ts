@@ -38,6 +38,7 @@ import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { createRunnerWork, RunnerTeardownPending, RunnerWorkFencedError } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { workspaceDispatchPg } from "./fake-workspace";
+import { linkReviewers, permissionCalls, reviewer } from "./linked-reviewers";
 import {
   EXECUTION_QUEUES,
   HOUR,
@@ -251,12 +252,18 @@ describe("combined recovery scenarios", () => {
             id: 42,
             state: "changes_requested",
             body: "Fix it",
-            author_association: "MEMBER",
-            user: { login: "lead" },
+            user: reviewer("lead"),
           },
         }),
       };
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now)).toBe(true);
+      await linkReviewers(w.db, id, ["lead"]);
+      const filter = {
+        appId: async () => null,
+        appLogin: () => null,
+        ignoredComments: () => ({ bots: [], markers: [] }),
+        ...permissionCalls(),
+      };
+      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(true);
       const reviews = async () =>
         (await pendingChangeRequests(w.db, id)).map((review) => review.reviewId);
       expect(await reviews()).toEqual([42]);
@@ -267,11 +274,11 @@ describe("combined recovery scenarios", () => {
 
       await w.crash();
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now)).toBe(false);
+      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
       await w.crash();
       w.advance(1_000);
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now)).toBe(false);
+      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
       expect(await reviews()).toEqual([42]);
       expect(await jobs()).toEqual(effects);
       expect((await liveExecution(w, id)).map((job) => job.id)).toEqual(merge);

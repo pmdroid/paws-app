@@ -45,6 +45,7 @@ import { handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -78,6 +79,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
   const { db, close } = await tempStore();
   closeStores.push(close);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal", "rev", "sterling"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -291,7 +293,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     send("issue_comment", {
       action: "created",
       issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" } },
-      comment: { id, body, author_association: "MEMBER", user: { login: author } },
+      comment: { id, body, author_association: "MEMBER", user: reviewer(author) },
     });
   const changesRequested = async (id: number, body: string) =>
     send("pull_request_review", {
@@ -302,7 +304,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
         body,
         commit_id: HEAD,
         author_association: "MEMBER",
-        user: { login: "pascal" },
+        user: reviewer("pascal"),
       },
       pull_request: await pull(),
     });
@@ -326,7 +328,8 @@ function FILTER(wait: PullFeedbackWait): PullCommentFilter {
   return {
     appId: async () => "42",
     appLogin: () => "paws-test[bot]",
-    ignoredComments: () => ({ bots: [], markers: [] }),
+    ignoredComments: () => ({ bots: [], markers: [], reviewApps: ["cursor", "codecov"] }),
+    repositoryPermission: async () => "write",
     commentWait: () => wait,
   };
 }

@@ -136,11 +136,17 @@ const NO_FILTER: PullCommentFilter = {
 
 export type FeedbackTrust = {
   bots: readonly string[];
+  markers: readonly string[];
   reviewApps: readonly string[];
   permissions: ReadonlyMap<number, RepositoryPermission>;
 };
 
-export const UNTRUSTED: FeedbackTrust = { bots: [], reviewApps: [], permissions: new Map() };
+export const UNTRUSTED: FeedbackTrust = {
+  bots: [],
+  markers: [],
+  reviewApps: [],
+  permissions: new Map(),
+};
 
 export async function prepareFeedbackTrust(
   name: string,
@@ -148,9 +154,12 @@ export async function prepareFeedbackTrust(
   filter: PullCommentFilter,
   members: () => Promise<readonly { id: number }[]>,
 ): Promise<FeedbackTrust> {
-  const { bots, reviewApps = [] } = await filter.ignoredComments(name);
+  const ignored = await filter.ignoredComments(name);
+  const bots = ignored.bots.map((bot) => bot.toLowerCase());
   const permissions = new Map<number, RepositoryPermission>();
-  const people = users.map(record).filter((user) => user.type !== "Bot");
+  const people = users
+    .map(record)
+    .filter((user) => user.type !== "Bot" && !bots.includes(String(user.login).toLowerCase()));
   const linked = people.length > 0 ? new Set((await members()).map(({ id }) => id)) : new Set();
   for (const { id, login } of people)
     if (
@@ -161,8 +170,9 @@ export async function prepareFeedbackTrust(
     )
       permissions.set(id, (await filter.repositoryPermission?.(name, login)) ?? "unknown");
   return {
-    bots: bots.map((bot) => bot.toLowerCase()),
-    reviewApps: reviewApps.map((app) => app.toLowerCase()),
+    bots,
+    markers: ignored.markers,
+    reviewApps: (ignored.reviewApps ?? []).map((app) => app.toLowerCase()),
     permissions,
   };
 }
@@ -204,10 +214,10 @@ export function* trustedFeedbackSteps(
   return trustedFeedbackAuthor(user, trust, linked, at);
 }
 
-async function commentRules(name: string, filter: PullCommentFilter) {
+async function commentRules(name: string, filter: PullCommentFilter, trust: FeedbackTrust) {
   const appId = await filter.appId(name);
   const appLogin = filter.appLogin(name)?.toLowerCase();
-  const { bots, markers } = await filter.ignoredComments(name);
+  const { bots, markers } = trust;
   return (comment: Record<string, unknown>, source: PullCommentRecord["source"]) => {
     if (
       source === "review" &&
@@ -258,9 +268,9 @@ export async function preparePullCommentSync(
   });
   if (batches.every(({ entries }) => entries.length === 0)) return null;
   const name = `${input.owner}/${input.repo}`;
-  const accept = await commentRules(name, filter);
   const users = batches.flatMap(({ entries }) => entries.map((entry) => record(entry).user));
   const trust = await prepareFeedbackTrust(name, users, filter, members);
+  const accept = await commentRules(name, filter, trust);
   const wait = filter.commentWait?.();
   const receivedAt = now();
   return function* (q) {
@@ -349,7 +359,8 @@ export async function prepareCommentDelivery(
     target = { owner, repo, branch };
   }
   if (options && !(await options.owned(target))) return null;
-  const accept = await commentRules(name, filter);
+  const trust = options?.trust ?? UNTRUSTED;
+  const accept = await commentRules(name, filter, trust);
   const accepted = accept(comment, source);
   if (!accepted) return null;
   const wait = options?.readWait ? options.readWait() : filter.commentWait?.();
@@ -363,7 +374,6 @@ export async function prepareCommentDelivery(
       const opened = yield* getItemPullRequestSteps(q, item.id);
       if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
     }
-    const trust = options?.trust ?? UNTRUSTED;
     if (!(yield* trustedFeedbackSteps(q, comment.user, trust, { itemId: item.id, pullNumber })))
       return NOT_RECORDED;
     return yield* recordAndReactSteps(

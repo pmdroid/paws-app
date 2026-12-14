@@ -46,6 +46,7 @@ import {
 } from "../../src/github";
 import {
   acceptGitHubDelivery,
+  repositoryCommentFilter,
   attachOrchestrator,
   closeClosedIssueTasks,
   repositoryAtPath,
@@ -54,6 +55,8 @@ import {
 } from "../../src/loop";
 import type { FakeResult, FakeScript, FakeStep } from "../../src/acp/testing/script";
 import { workspaceAdmission } from "../fake-workspace";
+import { linkReviewers } from "../linked-reviewers";
+import { parseRepositoryConfig } from "../../src/repository-config";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
@@ -227,6 +230,8 @@ function fixtureGitHub(input: {
     const { method, path } = request;
     const queued = await queue?.respond(request);
     if (queued) return queued;
+    if (method === "GET" && /\/collaborators\/[^/]+\/permission$/.test(path))
+      return { status: 200, body: { permission: "write", role_name: "write" } };
     if (method === "GET" && path.endsWith("/git/ref/heads/main"))
       return {
         status: 200,
@@ -517,6 +522,7 @@ export type ProofContext = {
   checkPolicyBlocks(): Promise<void>;
   dispatch(): Promise<void>;
   deliverGitHub(event: string, body: unknown): Promise<boolean>;
+  linkReviewers(logins: readonly string[]): Promise<void>;
   storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
@@ -808,6 +814,14 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       db,
       { deliveryId: `proof-${(deliveries += 1)}`, event: kind, payload: JSON.stringify(body) },
       Date.now(),
+      {
+        appId: async () => null,
+        appLogin: () => null,
+        ignoredComments: repositoryCommentFilter(
+          proof.readRepositoryConfig ?? (async () => parseRepositoryConfig("version: 1\n")),
+        ),
+        repositoryPermission: async () => "write",
+      },
     );
   const ciState = () =>
     JSON.stringify([
@@ -878,6 +892,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     dispatch: () => orchestrator.reconcileExecution(),
     deliverGitHub: deliver,
+    linkReviewers: async (logins) => linkReviewers(db, (await items())[0]!.id, logins),
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {

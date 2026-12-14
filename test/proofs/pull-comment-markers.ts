@@ -1,7 +1,9 @@
 import { JOB_KIND } from "../../src/core";
 import { listJobs, openItemIdForPullSteps } from "../../src/db";
 import { acceptGitHubDelivery, repositoryCommentFilter } from "../../src/loop";
+import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
@@ -11,7 +13,8 @@ const FEEDBACK = "Please explain why approval skipped the shelf count.";
 export default {
   ...mainMoved,
   covers: ["src/loop/pull-comments.ts", "src/loop/pull-reviews.ts"],
-  summary: "Paws skips untrusted feedback and marked status comments, then restarts for a member.",
+  summary:
+    "Paws skips unlinked authors, unlisted bots and marked status comments, then restarts for a linked member who can push.",
   mergeQueue: true,
   async run(proof) {
     const request = proof.github.client.request;
@@ -27,6 +30,22 @@ export default {
         (await proof.store.run((q) => openItemIdForPullSteps(q, "acme", "widgets", 1))) !== null,
     );
     if (!queued) throw new Error("The pull request never became ready for feedback");
+    await proof.linkReviewers(["reviewer"]);
+    const journal: string[] = [];
+    const restore = setJournalSink((line) => journal.push(line));
+    const permissions: string[] = [];
+    const filter = {
+      appId: async () => null,
+      appLogin: () => null,
+      ignoredComments: repositoryCommentFilter(async () =>
+        parseRepositoryConfig(`version: 1\nmerge:\n  ignore_comment_markers: ["${MARKER}"]\n`),
+      ),
+      repositoryPermission: async (_: string, login: string) => (
+        permissions.push(login),
+        "write" as const
+      ),
+      commentWait: () => ({ quietMs: 0, maxMs: 0 }),
+    };
     const send = (id: number, login: string, body: string, association: string, app?: number) =>
       acceptGitHubDelivery(
         proof.store,
@@ -39,7 +58,7 @@ export default {
             issue: { number: 1, pull_request: {} },
             comment: {
               id,
-              user: { login, type: login.endsWith("[bot]") ? "Bot" : "User" },
+              user: reviewer(login),
               author_association: association,
               body,
               performed_via_github_app: app === undefined ? null : { id: app },
@@ -47,14 +66,7 @@ export default {
           }),
         },
         Date.now(),
-        {
-          appId: async () => null,
-          appLogin: () => null,
-          ignoredComments: repositoryCommentFilter(async () =>
-            parseRepositoryConfig(`version: 1\nmerge:\n  ignore_comment_markers: ["${MARKER}"]\n`),
-          ),
-          commentWait: () => ({ quietMs: 0, maxMs: 0 }),
-        },
+        filter,
       );
     const hasCommentJob = async () =>
       (await listJobs(proof.store)).some((job) => job.queue === JOB_KIND.pullComments);
@@ -74,14 +86,16 @@ export default {
           review: {
             id: 26,
             state: "changes_requested",
-            author_association: "NONE",
-            user: { login: "visitor", type: "User" },
+            author_association: "OWNER",
+            user: reviewer("visitor"),
             body: "Untrusted review feedback.",
           },
         }),
       },
       Date.now(),
+      filter,
     );
+    restore();
     const jobs = await listJobs(proof.store);
     proof.expect(
       "The visitor's comment and changes request leave the item in the merge queue without feedback jobs",
@@ -89,12 +103,23 @@ export default {
         (job) => job.queue === JOB_KIND.pullComments || job.queue === JOB_KIND.pullReview,
       ) && (await proof.itemState()) === "merge_queue",
     );
+    proof.expect(
+      "Each dropped author is journaled, and only the linked member's permission is read",
+      journal.filter((line) => line.includes("untrusted author visitor (GitHub id")).length === 2 &&
+        journal.some((line) => line.includes("linked false, permission none")) &&
+        permissions.length === 0,
+      journal,
+    );
     await send(23, "reviewer", `> ${MARKER}\n> Approved\n\n${FEEDBACK}`, "MEMBER");
     const restarted =
       (await hasCommentJob()) &&
       (await proof.waitFor("the next turn receives the quote-reply", () =>
         proof.launches.slice(1).some(({ prompt }) => prompt.includes(FEEDBACK)),
       ));
-    proof.expect("The human quote-reply reaches the feedback turn", restarted);
+    proof.expect(
+      "The linked member's quote-reply reaches the feedback turn",
+      restarted && permissions.join() === "reviewer",
+      permissions,
+    );
   },
 } satisfies Proof;

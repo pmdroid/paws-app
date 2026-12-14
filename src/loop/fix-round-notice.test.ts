@@ -37,11 +37,13 @@ import { restart } from "./operations";
 import { recordReplyTargets } from "./review-replies";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
 async function setup() {
   const db = (await tempStore()).db;
   const clock = new FakeClock(1_000);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal", "kyoto", "someone"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -218,7 +220,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
             number: 7,
             pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" },
           },
-          comment: { id, body, author_association: "MEMBER", user: { login: "pascal" } },
+          comment: { id, body, author_association: "MEMBER", user: reviewer("pascal") },
         }),
       },
       clock.now(),
@@ -226,6 +228,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
         appId: async () => "42",
         appLogin: () => "paws-test[bot]",
         ignoredComments: () => ({ bots: [], markers: [] }),
+        repositoryPermission: async () => "write",
       },
     );
   await comment(6001, github.comments[0]!.body);
@@ -237,7 +240,12 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
 const FILTER = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredComments: () => ({ bots: ["linter[bot]"], markers: ["<!-- status -->"] }),
+  ignoredComments: () => ({
+    bots: ["linter[bot]"],
+    markers: ["<!-- status -->"],
+    reviewApps: ["ci", "linter"],
+  }),
+  repositoryPermission: async () => "write" as const,
 };
 
 async function inlineComment(
@@ -261,7 +269,7 @@ async function inlineComment(
           path: "src/rank.ts",
           line: 12,
           author_association: "MEMBER",
-          user: { login: input.author },
+          user: reviewer(input.author),
           ...(input.app === undefined ? {} : { performed_via_github_app: { id: input.app } }),
         },
         pull_request: { number: 7, head: { ref: branch, sha: "h", repo: { id: 11 } } },

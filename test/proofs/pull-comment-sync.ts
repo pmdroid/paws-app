@@ -2,6 +2,7 @@ import { openItemIdForPullSteps } from "../../src/db";
 import { createFakeReviewThreads } from "../../src/github";
 import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
@@ -45,7 +46,7 @@ export default {
     const ok = (body: unknown) => ({ status: 200, body });
     const comment = (id: number, login: string, body: string, association = "NONE") => ({
       id,
-      user: { login, type: login.endsWith("[bot]") ? "Bot" : "User" },
+      user: reviewer(login),
       body,
       author_association: association,
     });
@@ -89,6 +90,7 @@ export default {
       await proof.waitFor("the recorded PR waits on CI", async () =>
         Boolean(await proof.store.run((q) => openItemIdForPullSteps(q, "acme", "widgets", 1))),
       );
+      await proof.linkReviewers(["reviewer"]);
       await proof.answerInLinear("Please review the implementation again.");
       await proof.waitFor("the follow-up agent starts", () => proof.launches.length >= 2);
       const prompt = proof.launches[1]?.prompt ?? "";
@@ -112,7 +114,7 @@ export default {
       const comments = await proof.store.run((q) => q.all(q.orm.select().from(q.t.pullComment)));
       const ids = comments.map(({ commentId }) => commentId).sort();
       proof.expect(
-        "Only trusted feedback outside the ignore rules is recorded",
+        "Only linked members and listed review apps outside the ignore rules are recorded",
         ids.join() === "21,24,26",
         ids,
       );

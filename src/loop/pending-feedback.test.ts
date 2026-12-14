@@ -38,6 +38,7 @@ import { askSteps } from "./operations";
 import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -50,7 +51,9 @@ const FILTER: PullCommentFilter = {
   ignoredComments: () => ({
     bots: resolveRepositoryMergeSettings(undefined).ignoreCommentBots,
     markers: [],
+    reviewApps: ["cursor", "codecov"],
   }),
+  repositoryPermission: async () => "write",
 };
 
 const FINDINGS = "Closeout found: `src/rank.ts:30` sorts the wrong way round.";
@@ -60,6 +63,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
   const { db, close } = await tempStore();
   closeStores.push(close);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal", "rev", "sterling"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -128,7 +132,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
         path: "src/cache.ts",
         line: 40,
         author_association: "MEMBER",
-        user: { login: author },
+        user: reviewer(author),
       },
       pull_request: await pull(),
     });
@@ -139,7 +143,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
         state: "commented",
         body: null,
         author_association: "MEMBER",
-        user: { login: author },
+        user: reviewer(author),
       },
       pull_request: await pull(),
     });
@@ -148,7 +152,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
     send("issue_comment", {
       action: "created",
       issue: { number: 7, pull_request: { url: "https://api.github.com/repos/acme/one/pulls/7" } },
-      comment: { id, body, author_association: "MEMBER", user: { login: author } },
+      comment: { id, body, author_association: "MEMBER", user: reviewer(author) },
     });
   const sendBack = async (
     reason: "conflict" | "ci" | "findings",

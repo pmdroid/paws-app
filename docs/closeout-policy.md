@@ -171,7 +171,7 @@ merge:
 - `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
 - `parallel_files` lists exact paths, without globs, that the overlap check does not hold work for. Defaults to none.
 - `high_risk_paths` lists globs for high-risk files. Defaults to none.
-- `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose checks on the head Paws waits for before acting on review feedback. Defaults to none.
+- `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose reviews and comments Paws follows and whose checks on the head it waits for before acting on review feedback. A bot's login is its slug plus `[bot]`, so `acme-review` matches `acme-review[bot]`, in any case. Defaults to none, so no bot's feedback reaches the agent. A bot also in `ignore_comment_bots` is ignored.
 - `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.

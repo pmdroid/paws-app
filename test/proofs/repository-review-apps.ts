@@ -2,6 +2,7 @@ import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
 import { acceptGitHubDelivery } from "../../src/loop";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { reviewer } from "../linked-reviewers";
 import { ACME, type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
@@ -41,6 +42,7 @@ export default {
       proof.expect("Paws opened the pull request", false, await proof.itemState());
       return;
     }
+    await proof.linkReviewers(["human"]);
     await acceptGitHubDelivery(
       proof.store,
       {
@@ -52,8 +54,7 @@ export default {
           issue: { number: 1, pull_request: {} },
           comment: {
             id: 21,
-            author_association: "MEMBER",
-            user: { login: "human" },
+            user: reviewer("human"),
             body: "Please describe the units.",
           },
         }),
@@ -63,6 +64,7 @@ export default {
         appId: async () => null,
         appLogin: () => null,
         ignoredComments: () => ({ bots: [], markers: [] }),
+        repositoryPermission: async () => "write",
         commentWait: () => ({ quietMs: 0, maxMs: 0 }),
       },
     );
