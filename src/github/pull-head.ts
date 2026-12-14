@@ -232,13 +232,17 @@ export async function readBranchTip(input: HeadRead & { branch: string }): Promi
   return readRef({ ...input, ref: `refs/heads/${input.branch}` });
 }
 
+/** Each segment encoded, so a `#` or `?` in a branch name stays part of the path. */
+const refPath = (ref: string) =>
+  ref.slice("refs/".length).split("/").map(encodeURIComponent).join("/");
+
 export async function readRef(input: HeadRead & { ref: string }): Promise<string | null> {
   input.signal?.throwIfAborted();
   if (!input.ref.startsWith("refs/")) throw new Error(`${input.ref} is not a full ref name`);
   const token = await acquireOperationToken(input, "pr");
   const read = await input.client.request({
     method: "GET",
-    path: repoApiPath(input.owner, input.repo, `/git/ref/${input.ref.slice("refs/".length)}`),
+    path: repoApiPath(input.owner, input.repo, `/git/ref/${refPath(input.ref)}`),
     token,
     signal: input.signal,
   });
