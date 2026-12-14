@@ -34,8 +34,8 @@ const LINEAR_SECRET = "acme-linear-webhook-secret";
 const GITHUB_SECRET = "acme-github-webhook-secret";
 const HEAD = "a".repeat(40);
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 1, baseSha: "base" };
-const STRIPPED =
-  /^(LINEAR_|GITHUB_|PAWS_S3_|PAWS_SECRET_KEY$|PAWS_DATABASE_URL$|PAWS_STORAGE$|PAWS_ROLE$|PAWS_EXECUTION$|PAWS_PUBLIC_URL$)/;
+// Children see only these host variables; nothing else from the operator's shell or .env.
+const INHERITED = ["PATH", "TMPDIR", "LANG", "TZ"];
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 type Spawned = Bun.Subprocess<"ignore", "pipe", "pipe">;
@@ -48,9 +48,9 @@ afterEach(async () => {
 async function spawnPaws(role: "web" | "worker", shared: Record<string, string>): Promise<Paws> {
   const home = tempHome();
   const env: Record<string, string | undefined> = {};
-  for (const [name, value] of Object.entries(process.env))
-    if (!STRIPPED.test(name)) env[name] = value;
+  for (const name of INHERITED) if (process.env[name]) env[name] = process.env[name];
   Object.assign(env, shared, {
+    HOME: home,
     PAWS_HOME: home,
     PAWS_PORT: "0",
     PAWS_HOST: "127.0.0.1",
@@ -62,7 +62,7 @@ async function spawnPaws(role: "web" | "worker", shared: Record<string, string>)
     GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
   });
   const proc = Bun.spawn(
-    ["bun", "--preload", "./test/fixtures/external-fetch.ts", "src/index.ts"],
+    ["bun", "--no-env-file", "--preload", "./test/fixtures/external-fetch.ts", "src/index.ts"],
     {
       cwd: ROOT,
       env,
@@ -310,12 +310,8 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     PAWS_TEST_EXTERNAL_URL: external.url,
   };
 
-  const workers = [await spawnPaws("worker", shared), await spawnPaws("worker", shared)] as const;
-  const firstWeb = await spawnPaws("web", shared);
-  const [owner, survivor] = workers;
-
   const now = Date.now();
-  await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-1-session", now });
+  await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-session", now });
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",
     repo: "app",
@@ -323,26 +319,39 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   });
   branch = worktreeBranch((await getWorkItem(db, "acme-1"))!);
   const { run } = await beginImplementRun(db, "acme-1", now, checkpoint);
-  await claimRun(db, run.id, owner.instance);
   const artifactId = randomUUID();
   const writtenArtifact = await withSharedObjects(s3.env, (objects) =>
     linearArtifact(db, objects, artifactId),
   );
 
+  // No worker runs yet, so nothing web acknowledged can be finished before web is lost.
+  const firstWeb = await spawnPaws("web", shared);
   const delegation = await post(firstWeb, linearDelegation("acme-linear-1", Date.now()));
   const ci = await post(firstWeb, ciUpdate("acme-github-1"));
   await lose(firstWeb);
-  const queuedAtLoss = (await jobsOf(db, JOB_KIND.ciHistory)).length;
-  expect({ delegation, ci }).toEqual({
+  const atLoss = (await jobsOf(db, JOB_KIND.ciHistory)).map((job) => job.status);
+  expect({ delegation, ci, atLoss }).toEqual({
     delegation: { status: 200, body: { ok: true, duplicate: false } },
     ci: { status: 200, body: expect.objectContaining({ ok: true }) },
+    atLoss: ["pending"],
   });
 
+  const workers = [await spawnPaws("worker", shared), await spawnPaws("worker", shared)] as const;
+  const [owner, survivor] = workers;
+  await claimRun(db, run.id, owner.instance);
   const web = await spawnPaws("web", shared);
   const replayed = await post(web, linearDelegation("acme-linear-1", Date.now()));
   const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`);
   const served = sha256(new Uint8Array(await read.arrayBuffer()));
 
+  await waitFor(async () => (await jobsOf(db, JOB_KIND.ciHistory))[0]?.status === "done", {
+    what: "a worker to finish the CI history job web queued",
+    observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
+    timeoutMs: 60_000,
+  });
+  // Retros need a workspace row, which retires the env GitHub App the CI read uses, so the
+  // digest is written once CI history is done and before the run's worker is lost.
+  const writtenDigest = await withSharedObjects(s3.env, (objects) => retroDigest(db, objects));
   await lose(owner);
   await seed(db, (q) =>
     q.orm
@@ -354,22 +363,22 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     what: "a surviving worker to take over the killed worker's run",
     timeoutMs: 60_000,
   });
-  await waitFor(async () => (await jobsOf(db, JOB_KIND.ciHistory))[0]?.status === "done", {
-    what: "a worker to finish the CI history job web queued",
-    observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
-    timeoutMs: 60_000,
-  });
-
-  const writtenDigest = await withSharedObjects(s3.env, (objects) => retroDigest(db, objects));
   const digest = await withSharedObjects(s3.env, (objects) =>
     createRetroArtifacts({ store: db, objects: createSharedRetroArtifactObjects(objects) }).read(
       "retro-1",
       "digest",
     ),
   );
-  const resumes = (await jobsOf(db, JOB_KIND.resume)).filter(
-    (job) => (job.payload as { itemId?: string }).itemId === "acme-1",
-  );
+  // The survivor runs the takeover's resume; with no runner enrolled it ends in a transient retry.
+  const resumes = () =>
+    jobsOf(db, JOB_KIND.resume).then((jobs) =>
+      jobs.filter((job) => (job.payload as { reason?: string }).reason === "process_restart"),
+    );
+  await waitFor(async () => (await resumes()).some((job) => job.status === "done"), {
+    what: "the surviving worker to run the takeover's resume job",
+    observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
+    timeoutMs: 60_000,
+  });
   const inbox = await db.run((q) =>
     q.all(q.orm.select({ key: q.t.inboxEvent.dedupeKey }).from(q.t.inboxEvent)),
   );
@@ -403,13 +412,13 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   const evidence = {
     runOwner: (await runOwner(db, run.id)) === survivor.instance ? "survivor" : "other",
     recoveryAttempts: (await getWorkItem(db, "acme-1"))?.recoveryAttempts,
-    resumeJobs: resumes.length,
+    resume: (await resumes()).map((job) => ({ status: job.status, attempts: job.attempts })),
     replayedDelegation: replayed,
     inbox: inbox.map((row) => row.key),
     githubDeliveries: deliveries.map((row) => row.id),
     ciHistory: {
       jobs: (await jobsOf(db, JOB_KIND.ciHistory)).length,
-      queuedAtLoss,
+      statusAtLoss: atLoss[0],
       attempts: finished.attempts,
       runs: ciRuns,
     },
@@ -431,13 +440,13 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   expect(evidence).toEqual({
     runOwner: "survivor",
     recoveryAttempts: 1,
-    resumeJobs: 1,
+    resume: [{ status: "done", attempts: 1 }],
     replayedDelegation: { status: 200, body: { ok: true, duplicate: true } },
     inbox: ["session:acme-session:created"],
     githubDeliveries: ["acme-github-1"],
     ciHistory: {
       jobs: 1,
-      queuedAtLoss: 1,
+      statusAtLoss: "pending",
       attempts: 1,
       runs: [{ itemId: "acme-1", runId: 901, kind: "pull_request" }],
     },
