@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Steps } from "./db";
 import { ownerGoneSteps } from "./instances";
-import { parkLeasedJobSteps, type Job } from "./jobs";
+import { getJobSteps, parkLeasedJobSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
 
 export type RunnerTurnWait = {
@@ -213,6 +213,21 @@ export function* dueRunnerTurnWaitSteps(
   const owner = row?.owner ?? null;
   const ownerGone = owner !== null && (yield* ownerGoneSteps(q, self, now))(owner);
   return { wait, owner, ownerGone };
+}
+
+/** The claim on `job` is unexpired and it is still the wait for its run's open command. */
+export function* runnerTurnWaitClaimedSteps(q: Q, job: Job, now: number): Steps<boolean> {
+  const { runId } = (job.payload ?? {}) as { runId?: unknown };
+  if (typeof runId !== "string") return false;
+  const current = yield* getJobSteps(q, job.id);
+  if (
+    current?.status !== "running" ||
+    current.lockedBy !== job.lockedBy ||
+    current.activationId !== job.activationId ||
+    (current.lockedUntil ?? 0) <= now
+  )
+    return false;
+  return (yield* runnerTurnWaitSteps(q, runId))?.jobId === job.id;
 }
 
 /**

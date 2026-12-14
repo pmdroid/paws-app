@@ -137,7 +137,7 @@ import {
   sealForRunner,
   type RunnerAgentCredentialFiles,
   RUNNER_CHECKPOINT_LIMIT_MS,
-  RUNNER_QUESTION_EVENT_TYPES,
+  RUNNER_WAKE_EVENT_TYPES,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -1320,7 +1320,7 @@ export function createRunnerWork(options: {
           )) !== 1
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
-        if (RUNNER_QUESTION_EVENT_TYPES.includes(input.event.type))
+        if (RUNNER_WAKE_EVENT_TYPES.includes(input.event.type))
           woke = yield* wakeRunnerTurnWaitSteps(
             q,
             { runId: input.runId, generation: input.generation, commandId: command.id },

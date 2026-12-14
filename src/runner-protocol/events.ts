@@ -230,6 +230,11 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "tool",
 ];
 
+export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
+  ...RUNNER_QUESTION_EVENT_TYPES,
+  "checkpoint",
+];
+
 export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("artifact"),

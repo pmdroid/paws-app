@@ -2289,7 +2289,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         JOB_KIND.runnerTurn,
         runnerTurnWaitHandler(store, {
           instanceId: instance.id,
-          takeOver: () => takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role }),
+          takeOver: (only) =>
+            takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
