@@ -11,6 +11,7 @@ import {
   isNull,
   lte,
   max,
+  ne,
   notInArray,
   or,
   sql,
@@ -977,6 +978,20 @@ export function* runPlacementCommandSteps(q: Q, runId: string) {
       .leftJoin(command, eq(command.id, work.commandId))
       .where(eq(work.runId, runId)),
   );
+}
+
+export function* runCheckedAwaySteps(q: Q, runId: string, runnerId: string) {
+  const { runnerCommand: command } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: command.id })
+      .from(command)
+      .where(
+        and(eq(command.runId, runId), ne(command.runnerId, runnerId), eq(command.kind, "check")),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
 }
 
 /**

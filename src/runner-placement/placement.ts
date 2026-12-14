@@ -371,7 +371,13 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     input.signal?.throwIfAborted();
     const current = yield* scopeSteps(q, input);
     let admissionRunner: string | null | undefined = null;
-    if (!preview && input.purpose === "work" && input.role === "implementer" && input.itemId)
+    if (
+      !preview &&
+      !input.skipAdmission &&
+      input.purpose === "work" &&
+      input.role === "implementer" &&
+      input.itemId
+    )
       for (const row of yield* schedulerRunnerSlotsSteps(q, now()))
         if (row.itemId === input.itemId) {
           admissionRunner = row.runnerId;

@@ -709,13 +709,14 @@ const DEFAULT_TEST_RESOURCES: TestResources = { cpus: 4, memory_gb: 8 };
 export async function mainTestChecks(
   repo: string,
   changed?: readonly string[],
+  at?: string,
 ): Promise<{ id: string; resources: TestResources }[] | null> {
-  const policy = await mainPolicy(repo);
+  const policy = at ? await commitPolicy(repo, at) : await mainPolicy(repo);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&
     !("supported" in item) &&
-    item.select !== undefined &&
+    (item.select !== undefined || item.resources !== undefined || item.id === "test") &&
     item.gate === "beforePR" &&
     (changed === undefined ||
       !item.paths?.length ||
@@ -734,8 +735,17 @@ async function mainPolicy(
 > {
   const main = await trustedMirrorMain(repo);
   if (!main.ok) return null;
-  const loaded = await loadCommitPolicy({ repo, git: gitReader }, main.commit);
-  if (!loaded.ok) return null;
+  return commitPolicy(repo, main.commit);
+}
+
+async function commitPolicy(repo: string, commit: string) {
+  const loaded = await loadCommitPolicy({ repo, git: gitReader }, commit).catch(
+    (error: unknown) => {
+      journalCaught(error, "facade.commitPolicy.load", null);
+      return null;
+    },
+  );
+  if (!loaded?.ok) return null;
   return loaded.policy ?? undefined;
 }
 

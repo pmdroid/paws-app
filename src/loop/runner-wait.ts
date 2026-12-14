@@ -1,5 +1,10 @@
 import type { AgentProfiles } from "../config";
-import { answeredItemQuestionSteps, type Q, type RunnerAvailability } from "../db";
+import {
+  answeredItemQuestionSteps,
+  runnerTestCapacitySteps,
+  type Q,
+  type RunnerAvailability,
+} from "../db";
 
 /** A runner that has not reported for this long is offline, as in placement. */
 export const RUNNER_OFFLINE_MS = 60_000;
@@ -62,6 +67,21 @@ export function runnerWaitReason(runner: RunnerAvailability | null, now: number)
   if (runner.lastSeenAt === null || runner.lastSeenAt <= now - RUNNER_OFFLINE_MS)
     return `Waiting: runner ${runner.name} is offline. Start it again so it reconnects.`;
   return null;
+}
+
+export function* checksFitElsewhereSteps(
+  q: Q,
+  runnerId: string,
+  need: { cpus: number; memoryGb: number },
+  candidates: readonly { id: string }[],
+) {
+  function* fits(id: string) {
+    const capacity = yield* runnerTestCapacitySteps(q, id);
+    return need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
+  }
+  if (yield* fits(runnerId)) return false;
+  for (const { id } of candidates) if (id !== runnerId && (yield* fits(id))) return true;
+  return false;
 }
 
 export function movesToAnotherRunner(answer: string): boolean {

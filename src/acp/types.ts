@@ -136,6 +136,7 @@ export interface RunAgentOptions {
     attached?: boolean;
     hold(): Promise<void>;
   }) => Promise<void>;
+  testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
