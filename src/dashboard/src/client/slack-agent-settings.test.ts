@@ -9,16 +9,6 @@ const PROVIDERS = [
   { id: "anthropic", label: "Anthropic", endpoint: "https://a", privacy: "Anthropic terms." },
   { id: "openai", label: "OpenAI", endpoint: "https://o", privacy: "OpenAI terms." },
 ];
-const LIMITS = Object.fromEntries(
-  [
-    "timeoutMs",
-    "maxSteps",
-    "maxInputTokens",
-    "maxOutputTokens",
-    "requestsPerHour",
-    "tokensPerDay",
-  ].map((k) => [k, 6000]),
-);
 
 type Server = {
   revision: number;
@@ -34,7 +24,6 @@ type Server = {
 let server: Server;
 let calls: { method: string; path: string; body: Record<string, unknown> | null }[];
 let window: Window;
-const roots: HTMLElement[] = [];
 const realFetch = globalThis.fetch;
 const realConfirm = globalThis.confirm;
 const saved = new Map<string, unknown>();
@@ -42,27 +31,21 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 
 const stamp = () => `${server.revision}:${server.provider}:${server.model}:${server.key?.revision}`;
 function view(): SlackModelView {
-  const passed = server.check?.failure === null && server.checked === stamp();
+  const [c, passed] = [server.check, server.check?.failure === null && server.checked === stamp()];
   return {
     revision: server.revision,
     agent: server.agent,
     provider: server.provider,
     model: server.model,
     endpoint: null,
-    limits: LIMITS,
+    limits: { timeoutMs: 6000, requestsPerHour: 60 },
     privacy: { acknowledged: server.acknowledged, zeroDataRetention: false, terms: null },
     key: { saved: !!server.key, revision: server.key?.revision ?? null, savedAt: 1 },
     check: {
-      state: server.check?.failure
-        ? "failed"
-        : passed
-          ? "passed"
-          : server.check
-            ? "outdated"
-            : "never",
-      at: server.check?.at ?? null,
-      failure: server.check?.failure ?? null,
-      message: server.check?.failure ? "The provider is limiting requests." : null,
+      state: c?.failure ? "failed" : passed ? "passed" : c ? "outdated" : "never",
+      at: c?.at ?? null,
+      failure: c?.failure ?? null,
+      message: c?.failure ? "The provider is limiting requests." : null,
     },
     canActivate: passed,
     providers: PROVIDERS,
@@ -82,14 +65,9 @@ function handle(method: string, path: string, body: Record<string, unknown> | nu
     });
   }
   if (path === "/api/settings/slack-model/key") {
+    const revision = (server.key?.revision ?? 0) + 1;
     server.key =
-      method === "DELETE"
-        ? null
-        : {
-            value: String(body!.key),
-            provider: server.provider!,
-            revision: (server.key?.revision ?? 0) + 1,
-          };
+      method === "DELETE" ? null : { value: `${body!.key}`, provider: server.provider!, revision };
     if (method === "DELETE") server.agent = "runner";
   }
   if (path === "/api/settings/slack-model/check") {
@@ -112,17 +90,10 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
+  window.document.body.innerHTML = '<div id="page-chrome"></div>';
   globalThis.confirm = () => true;
-  server = {
-    revision: 0,
-    agent: "runner",
-    provider: null,
-    model: null,
-    acknowledged: false,
-    key: null,
-    checked: null,
-    check: null,
-  };
+  const empty = { provider: null, model: null, key: null, checked: null, check: null };
+  server = { ...empty, revision: 0, agent: "runner", acknowledged: false };
   calls = [];
   globalThis.fetch = (async (url: URL | string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -140,7 +111,6 @@ beforeEach(() => {
 afterEach(async () => {
   setSettingsAdmin(false);
   await unmountReactRoots();
-  for (const root of roots.splice(0)) root.remove();
   globalThis.fetch = realFetch;
   globalThis.confirm = realConfirm;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
@@ -154,23 +124,18 @@ async function until(ready: () => boolean) {
 
 async function mounted(reader = () => "admin@w1") {
   const root = window.document.createElement("div") as unknown as HTMLElement;
+  root.id = "slack-agent-settings";
   window.document.body.appendChild(root as never);
-  roots.push(root);
   const page = createSlackAgentSettings(reader);
   page.mount(root, ENGINE);
   await until(() => root.querySelector("#slack-agent-form") !== null);
-  const $ = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const $ = <T extends Element = HTMLElement>(selector: string) =>
+    window.document.querySelector(selector) as unknown as T;
   const idle = () => until(() => !root.hasAttribute("aria-busy"));
   const fire = (target: Element, type: string) =>
     target.dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }) as never);
-  const click = async (action: string) => {
-    $<HTMLButtonElement>(`[data-slack-agent="${action}"]`).click();
-    await idle();
-  };
-  const submit = async (form: string) => {
-    fire($(form), "submit");
-    await idle();
-  };
+  const click = (action: string) => ($(`[data-slack-agent="${action}"]`).click(), idle());
+  const submit = (form: string) => (fire($(form), "submit"), idle());
   const set = (selector: string, value: string) => {
     const field = $<HTMLInputElement>(selector);
     field.value = value;
@@ -183,17 +148,19 @@ async function mounted(reader = () => "admin@w1") {
     $<HTMLInputElement>('[name="privacyAcknowledged"]').checked = true;
     await submit("#slack-agent-form");
   };
-  const saveKey = async (key: string) => {
-    set("#slack-agent-key", key);
-    await submit("#slack-agent-key-form");
+  const saveKey = (key: string) => (set("#slack-agent-key", key), submit("#slack-agent-key-form"));
+  const press = (key: string, ctrlKey = false) => {
+    $("#slack-agent-model").focus();
+    const event = new window.KeyboardEvent("keydown", { key, ctrlKey, bubbles: true });
+    $("#slack-agent-model").dispatchEvent(event as never);
   };
-  return { root, page, $, click, submit, set, draft, saveKey, fire };
+  return { root, page, $, click, submit, set, draft, saveKey, fire, press };
 }
 
 const sent = (path: string) => calls.filter((call) => call.path === path && call.method !== "GET");
 
 test("first setup, replace, verify, activate and roll back send data only on Test connection", async () => {
-  const { root, $, click, draft, saveKey } = await mounted();
+  const { root, $, click, draft, saveKey, set } = await mounted();
   expect($("#slack-agent-backend").textContent).toContain("Runner");
   expect($<HTMLButtonElement>('[data-slack-agent="activate"]').disabled).toBe(true);
 
@@ -237,19 +204,29 @@ test("first setup, replace, verify, activate and roll back send data only on Tes
   server.revision += 1;
   await click("rollback");
   expect($('[role="alert"]').textContent).toBe("Changed in another tab.");
+  set("#slack-agent-model", "claude-opus-5-5");
   await click("rollback");
   expect(sent("/api/settings/slack-model/activation").at(-1)!.body!.agent).toBe("runner");
+  expect($<HTMLInputElement>("#slack-agent-model").value).toBe("claude-opus-5-5");
   expect($("#slack-agent-backend").textContent).toContain("Runner");
   expect(root.querySelector("[data-slack-agent=rollback]")).toBeNull();
   expect(sent("/api/settings/slack-model/check")).toHaveLength(2);
 });
 
 test("an edit invalidates the shown check until the draft is saved and tested again", async () => {
-  const { $, click, draft, saveKey, set, fire, submit } = await mounted();
+  const { $, click, draft, saveKey, set, press } = await mounted();
   await draft("anthropic", "claude-sonnet-5-5");
   await saveKey("sk-ant-good-key");
+  server.revision += 1;
+  await click("check");
+  expect($('[role="alert"]').textContent).toBe("Changed in another tab. Test again.");
   await click("check");
   expect($<HTMLButtonElement>('[data-slack-agent="activate"]').disabled).toBe(false);
+  set("#slack-agent-key", "sk-ant-typed");
+  expect($<HTMLButtonElement>("#slack-agent-test").disabled).toBe(true);
+  expect($<HTMLButtonElement>("#slack-agent-activate").disabled).toBe(true);
+  set("#slack-agent-key", "");
+  expect($<HTMLButtonElement>("#slack-agent-activate").disabled).toBe(false);
 
   set("#slack-agent-model", "claude-opus-5-5");
   expect($("#slack-agent-check").dataset.checkState).toBe("outdated");
@@ -257,13 +234,13 @@ test("an edit invalidates the shown check until the draft is saved and tested ag
   expect($<HTMLButtonElement>('[data-slack-agent="activate"]').disabled).toBe(true);
   expect($<HTMLInputElement>("#slack-agent-key").disabled).toBe(true);
   set("#slack-agent-model", "claude-sonnet-5-5");
-  await submit("#slack-agent-form");
-  expect($("#slack-agent-feedback").textContent).toBe("No changes to save.");
+  press("s", true);
+  await until(() => $("#slack-agent-feedback").textContent === "No changes to save.");
   expect(sent("/api/settings/slack-model")).toHaveLength(1);
   expect($<HTMLButtonElement>('[data-slack-agent="activate"]').disabled).toBe(false);
   set("#slack-agent-model", "claude-opus-5-5");
 
-  fire($("#slack-agent-form"), "reset");
+  press("Escape");
   await until(() => $("#slack-agent-feedback").textContent === "Changes discarded.");
   expect($<HTMLInputElement>("#slack-agent-model").value).toBe("claude-sonnet-5-5");
   expect($("#slack-agent-check").dataset.checkState).toBe("passed");

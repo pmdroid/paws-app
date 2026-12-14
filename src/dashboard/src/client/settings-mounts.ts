@@ -72,7 +72,7 @@ export function createSettingsMounts(paint: () => void) {
       const mcpRoot = document.querySelector<HTMLElement>("#mcp-server-settings");
       if (mcpRoot) mcpServerSettings.mount(mcpRoot, engine);
       const slackAgentRoot = document.querySelector<HTMLElement>("#slack-agent-settings");
-      if (slackAgentRoot) slackAgentSettings.mount(slackAgentRoot, engine);
+      slackAgentSettings.mount(slackAgentRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");
