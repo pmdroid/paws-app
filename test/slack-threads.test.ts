@@ -3344,42 +3344,19 @@ test("Slack's own stop ends the thread's answers and leaves its running issue ru
   expect(f.commands).toEqual([expect.objectContaining({ type: "stop", itemId: "item-1" })]);
 });
 
-test("Stop on a chat answer stops answering only, even after a rollback, and Stop on the work message still stops the task", async () => {
+test("a chat answer's Stop, identified by its button value alone, stops answering only, and the work message's Stop still stops the task", async () => {
   const { f, root } = await stoppableTask();
   await stateOf(f, "running");
   await writeExperimentalSettings(f.home, { slackAgent: true });
-  const [conversation] = await sqlRows<{ id: string }>(
-    f.db,
-    "SELECT id FROM slack_conversation WHERE thread_ts = ?",
-    [root.ts],
-  );
-  const answerTs = "1800000000.000900";
-  const row = (
-    id: string,
-    seq: number,
-    kind: string,
-    actor: string,
-    extra: string | null,
-    ts: string,
-  ) =>
-    sqlRun(
-      f.db,
-      `INSERT INTO slack_message (id, conversation_id, workspace_id, seq, kind, actor_kind,
-         slack_user_id, ts, request_id, reply_to, state, text, created_at, updated_at)
-       VALUES (?, ?, 'W1', ?, ?, ?, 'SMEMBER', ?, ?, ?, 'answered', 'x', 1, 1)`,
-      [id, conversation!.id, seq, kind, actor, ts, `slack-${extra ?? id}`, extra],
-    );
-  await row("chat-q", 9_001, "question", "slack_channel", null, "1800000000.000800");
-  await row("chat-a", 9_002, "answer", "paws", "chat-q", answerTs);
-  await row("chat-q2", 9_003, "question", "slack_channel", null, "1800000000.000810");
-  await row("chat-old", 9_004, "answer", "paws", "chat-q2", "1800000000.000950");
-  await f.click("SMEMBER", { ts: "1800000000.000950", threadTs: root.ts });
+  // No answer row records these messages: like an answer whose chat.stopStream response was lost.
+  const value = "chat:slack-chat-T0ONE-C0ONE-1800000000-000800";
+  await f.click("SMEMBER", { ts: "1800000000.000950", threadTs: root.ts }, { value });
   f.advance(60_000);
   await f.settle();
   expect(await taskStopJobs(f)).toEqual([]);
   expect(await itemState(f, "item-1")).toBe("running");
   const chat = { channelChat: true };
-  await f.click("SMEMBER", { ts: answerTs, threadTs: root.ts }, { chat });
+  await f.click("SMEMBER", { ts: "1800000000.000900", threadTs: root.ts }, { chat, value });
   f.advance(60_000);
   await f.settle();
   expect(await taskStopJobs(f)).toEqual([]);

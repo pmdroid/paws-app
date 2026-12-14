@@ -47,7 +47,6 @@ import {
   recordSlackQuestionSteps,
   recordSlackReplySteps,
   slackAnswerWithdrawnSteps,
-  slackChannelAnswerAtSteps,
   slackHistorySteps,
   slackQuestionSteps,
   workspaceMemberSteps,
@@ -197,6 +196,7 @@ function* taskScopeSteps(q: Q, message: SlackTaskPost): Steps<string[]> {
   return [...new Map(names.map((name) => [name.toLowerCase(), name])).values()];
 }
 const SLACK_STOP_ACTION = "paws_stop";
+const CHAT_STOP_PREFIX = "chat:";
 const taskStopKey = (itemId: string) => `slack.task-stop:${itemId}`;
 
 export type SlackTaskStop = (request: {
@@ -717,7 +717,8 @@ async function acceptSlackChat(
   rollout: number,
   at: number,
 ): Promise<boolean> {
-  const dedupeKey = `slack:${mention.teamId}:chat:${mention.channelId}:${mention.ts}`;
+  const dedupeKey = `slack:${mention.teamId}:message:${mention.channelId}:${mention.ts}`;
+  const eventKey = `slack:${mention.teamId}:${mention.eventId}`;
   let queued = false;
   const taken = await store.transaction(function* (q): Steps<boolean> {
     queued = false;
@@ -746,6 +747,8 @@ async function acceptSlackChat(
       bot,
     };
     if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return true;
+    if (!(yield* recordEventSteps(q, eventKey, { type: "SlackChannelChatSeen", dedupeKey }, at)))
+      return true;
     const question = slackMessageText(mention.text, { bot });
     if (STOP.test(question)) {
       yield* stopSlackChatSteps(q, place, mention.ts, at);
@@ -873,8 +876,9 @@ export async function acceptSlackInteraction(
 ): Promise<void> {
   const { teamId, channelId, messageTs, actionId, value, slackUserId } = interaction;
   const stopping = actionId === SLACK_STOP_ACTION;
+  const chatButton = stopping && value.startsWith(CHAT_STOP_PREFIX);
   const chatting = stopping && (await chatRollout(store, home, teamId, chat)) !== null;
-  if (chatting) {
+  if (chatting || chatButton) {
     const place = { teamId, channelId, threadTs: interaction.threadTs, slackUserId };
     await stopSlackChat(store, home, { appId: interaction.appId, place }, interaction.actionTs, at);
   }
@@ -902,11 +906,7 @@ export async function acceptSlackInteraction(
       interaction,
     };
     if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return false;
-    const chatOnly =
-      stopping &&
-      !!conversation &&
-      (yield* slackChannelAnswerAtSteps(q, conversation.id, messageTs));
-    const scope = chatOnly ? "conversation" : "thread";
+    const scope = chatButton ? "conversation" : "thread";
     const stopped =
       member && actionId === SLACK_STOP_ACTION
         ? yield* stopSteps(q, home, place, conversation.id, interaction.actionTs, at, scope)
@@ -2813,9 +2813,15 @@ export function createSlackThreads<Profile>(options: {
         store.run((q) => slackStreamingSteps(q, row, slackStreamId(next)));
       const chunks = slackStreamChunks(payload.text);
       const channel = payload.channelId;
+      const stillEligible = async () => {
+        if (payload.kind !== "chat") return true;
+        const fresh = await placeAudience(call, payload, context.signal).catch(() => null);
+        return fresh?.kind === "public" && fresh.botMember === true;
+      };
       const stillAllowed = async () =>
         (await context.isCurrent()) &&
         (await sourceCurrent()) &&
+        (await stillEligible()) &&
         (await store.transaction(function* (q) {
           if (!(yield* allowedSteps(q))) return false;
           return yield* disclosedSteps(q, audience, readers);
@@ -2877,7 +2883,11 @@ export function createSlackThreads<Profile>(options: {
         const rest = chunks.slice(state.sent).join("");
         if (rest && !(await stillAllowed())) return cut(state);
         const session_status = await store.run((q) => slackThreadStatusSteps(q, payload));
-        const close = { blocks: [stopActions()], session_status };
+        const value =
+          payload.kind === "chat"
+            ? `${CHAT_STOP_PREFIX}${chatRequestId({ ...payload, ts: payload.mentionTs })}`
+            : "stop";
+        const close = { blocks: [stopActions(value)], session_status };
         await write("chat.stopStream", { ...close, ...(rest ? { markdown_text: rest } : {}) });
         if (payload.kind === "reply") await store.transaction((q) => proposalsSteps(q, payload));
         return settle({ kind: "sent", ts: state.ts });
@@ -3030,11 +3040,11 @@ function section(text: string) {
   return { type: "section", text: { type: "mrkdwn", text: text.slice(0, 3_000) } };
 }
 
-function stopActions() {
+function stopActions(value = "stop") {
   const stop = {
     type: "button",
     action_id: SLACK_STOP_ACTION,
-    value: "stop",
+    value,
     text: { type: "plain_text", text: "Stop" },
   };
   return { type: "actions", elements: [stop] };

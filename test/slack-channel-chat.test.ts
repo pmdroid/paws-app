@@ -27,6 +27,7 @@ import {
   markSlackInstallationSteps,
   SLACK_THREAD_JOB,
   slackChatLane,
+  type SlackChannelChat,
   type SlackChannelChatLane,
 } from "../src/slack";
 import { slackChatRecords } from "../src/slack/chat";
@@ -77,6 +78,7 @@ async function fixture(
   let ts = 1_700_000_000;
   const hooks: { info?: () => Promise<unknown> } = {};
   const limited: string[] = [];
+  const lost: string[] = [];
   const slackFetch = async (url: string, init?: RequestInit) => {
     const method = url.replace("https://slack.com/api/", "");
     const body = Object.fromEntries(new URLSearchParams(String(init?.body)).entries());
@@ -99,6 +101,11 @@ async function fixture(
       return new Response("", { status: 429, headers: { "retry-after": "1" } });
     }
     posted.push({ method, body });
+    const dropped = lost.indexOf(method);
+    if (dropped >= 0) {
+      lost.splice(dropped, 1);
+      throw new Error("socket hang up");
+    }
     if (method === "conversations.open")
       return Response.json({ ok: true, channel: { id: `D${id}` } });
     return Response.json({ ok: true, ts: `${++ts}.${String(posted.length).padStart(6, "0")}` });
@@ -200,7 +207,7 @@ async function fixture(
   const model = setup.api ? await apiModel(db, home) : null;
   if (model) apiLane = slackChatLane({ chat: model.chat, settings: model.settings });
   let events = 0;
-  const chat = model
+  const chat: SlackChannelChat = model
     ? { channelChat: async (id: string) => (await model.settings.route(id)).agent === "api" }
     : { channelChat: setup.channelChat !== false };
   async function deliver(event: Record<string, unknown>, options: Record<string, unknown> = {}) {
@@ -293,6 +300,8 @@ async function fixture(
     messages,
     dropMessages,
     limited,
+    lost,
+    chat,
     advance: (ms: number) => (now += ms),
     restart: () => void (threads = start()),
   };
@@ -1145,4 +1154,52 @@ test("an answer's tool sources are rechecked on every delivery attempt, so a gra
   await f.settle();
   expect(f.answers()).toEqual([{ to: "SLEO", text: "<@SLEO> latency is flat" }]);
   expect(f.lane.checked.every((sources) => sources.join() === source)).toBe(true);
+});
+
+test("a message API chat admitted is a duplicate for the existing lane after a switch back, with or without the Slack agent", async () => {
+  const f = await fixture();
+  const asked = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(asked, { event_id: "EvSWITCH" });
+  await f.settle();
+  expect(f.answers()).toHaveLength(1);
+  f.chat.channelChat = false;
+  await f.deliver(asked, { event_id: "EvSWITCH" });
+  await f.settle();
+  await writeExperimentalSettings(f.home, { slackAgent: false });
+  await f.deliver(asked, { event_id: "EvSWITCH" });
+  await f.settle();
+  expect(f.answers()).toHaveLength(1);
+  expect(await f.signInTraces()).toEqual({ notices: 0, settings: 0, members: 0, runnerWaits: 0 });
+});
+
+test("a chat answer's Stop button names its question even when Slack's chat.stopStream response is lost", async () => {
+  const f = await fixture();
+  f.lost.push("chat.stopStream");
+  await f.deliver(f.mention("SMAYA", "checkout timeouts?"));
+  await f.settle();
+  const closed = f.posted.filter((post) => post.method === "chat.stopStream");
+  expect(closed).toHaveLength(1);
+  const [answer] = (await f.messages()).filter((row) => row.kind === "answer");
+  expect(answer!.ts).toBeNull();
+  const question = (await f.messages()).find((row) => row.id === answer!.reply_to)!;
+  expect(JSON.parse(String(closed[0]!.body.blocks))[0].elements[0].value).toBe(
+    `chat:${question.request_id}`,
+  );
+});
+
+test("a channel that turns Slack Connect mid-stream gets no more answer text, and the stream closes empty", async () => {
+  const f = await fixture();
+  f.lane.outcomes.push({ status: "answered", text: "x".repeat(3_500) });
+  f.hooks.info = async () => {
+    if (f.posted.some((post) => post.method === "chat.startStream"))
+      f.channels.C0ONE = { is_member: true, is_ext_shared: true };
+  };
+  await f.deliver(f.mention("SMAYA", "checkout timeouts?"));
+  await f.settle();
+  const writes = f.posted.filter((post) => /^chat\.\w+Stream$/.test(post.method));
+  expect(writes.map((post) => post.method)).toEqual(["chat.startStream", "chat.stopStream"]);
+  expect(writes[1]!.body.markdown_text).toBeUndefined();
+  expect(
+    (await f.messages()).filter((row) => row.kind === "answer").map((row) => row.state),
+  ).toEqual(["withheld"]);
 });
