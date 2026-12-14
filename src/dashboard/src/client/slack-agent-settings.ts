@@ -9,7 +9,13 @@ import {
   workspacePages,
 } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { saveBar, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import {
+  saveBar,
+  settingsChoice,
+  settingsFold,
+  settingsRow,
+  settingsSection,
+} from "./ui/design-markup";
 import { workspaceReader } from "./workspace";
 
 type Provider = { id: string; label: string; endpoint: string; privacy: string };
@@ -57,17 +63,18 @@ const disabled = (on: boolean) => (on ? " disabled" : "");
 function backendRow(data: SlackModelView): string {
   const api = data.effectiveAgent === "api";
   const waiting = data.agent === "api" && !api;
+  const label = data.providers.find((p) => p.id === data.provider)?.label ?? data.provider;
   const text = api
-    ? `API agent: ${esc(data.provider ?? "")} ${esc(data.model ?? "")}. Coding work still runs on your runners.`
+    ? `${esc(label ?? "")} ${esc(data.model ?? "")} answers. Coding work still runs on your runners.`
     : waiting
-      ? "Runner. The API agent was selected, but its check no longer matches the settings, so Slack replies stay on the runner until it passes again."
-      : "Runner. Slack replies run on your paired runners, as before.";
+      ? "The API agent was selected, but its check no longer matches the settings, so Slack chat stays on the runner until it passes again."
+      : "Slack chat runs on your paired runners, as before.";
   return settingsRow(
     {
       label: "Current backend",
       hint: "Which agent answers new Slack chat in the approved channel.",
     },
-    `<p id="slack-agent-backend" role="status"><strong>${api ? "API agent" : "Runner"}</strong> · ${text}</p>`,
+    `<p id="slack-agent-backend" role="status"><strong>${api ? "API agent" : "Runner"}.</strong> ${text}</p>`,
   );
 }
 
@@ -118,7 +125,21 @@ function modelSection(data: SlackModelView, view: SlackAgentState): string {
     ) +
     settingsRow(
       { label: "Data sent and billing", hint: terms },
-      `<label class="settings-inherit"><input type="checkbox" name="privacyAcknowledged"${data.privacy.acknowledged ? " checked" : ""}${disabled(busy)}><span>Slack questions, thread history and approved shared reads go to this provider, billed to the key's account.</span></label><label class="settings-inherit"><input type="checkbox" name="zeroDataRetention"${data.privacy.zeroDataRetention ? " checked" : ""}${disabled(busy)}><span>Require zero data retention</span></label>`,
+      settingsChoice({
+        kind: "checkbox",
+        name: "privacyAcknowledged",
+        label: "Send Slack chat to this provider",
+        hint: "Questions, thread history and approved shared reads go to the provider, billed to the key's account.",
+        defaultChecked: data.privacy.acknowledged,
+        disabled: busy,
+      }) +
+        settingsChoice({
+          kind: "checkbox",
+          name: "zeroDataRetention",
+          label: "Require zero data retention",
+          defaultChecked: data.privacy.zeroDataRetention,
+          disabled: busy,
+        }),
     ) +
     settingsFold(
       {
