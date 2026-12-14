@@ -61,7 +61,7 @@ const identity = (view: Connection) =>
   `${view.provider} · ${view.externalInstallationId ?? new URL(view.endpoint).host}`;
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const link = (page: "integrations" | "mcp-servers" | "experimental", label: string) =>
-  `<a class="btn" href="${esc(routeHref({ view: "workspace", page }))}">${label}</a>`;
+  `<div class="row"><a class="btn" href="${esc(routeHref({ view: "workspace", page }))}">${label}</a></div>`;
 const button = (action: string, label: string, kind = "") =>
   `<button class="btn${kind}" type="button" data-connections="${esc(action)}">${esc(label)}</button>`;
 const row = (label: string, hint: string, right: string, attrs = "") =>
@@ -105,7 +105,7 @@ export function createConnectionSettings(
     return row(
       reads([grant]),
       `${WHERE[grant.destination]} · ${view ? esc(identity(view)) : "connection gone"}`,
-      button(`revoke:${grant.id}`, "Remove rule"),
+      `<div class="row">${button(`revoke:${grant.id}`, "Remove rule")}</div>`,
       ` data-grant="${grant.id}"`,
     );
   };
