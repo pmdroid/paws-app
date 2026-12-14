@@ -28,6 +28,7 @@ type Slack = {
   bot: boolean;
   revision: number;
   hold?: Promise<unknown>;
+  down?: string[];
 };
 
 let server: Server;
@@ -64,6 +65,8 @@ function view(): SlackModelView {
 
 async function channel(method: string, body: Record<string, unknown> | null) {
   await slack.hold;
+  if (slack.down?.includes(method))
+    return Response.json({ error: "Slack could not be reached. Try again." }, { status: 502 });
   const installed = slack.installed ? { teamId: "T1" } : null;
   const current = () => slack.generation === 2;
   if (method === "PUT") {
@@ -164,7 +167,8 @@ async function mounted(reader = () => "admin@w1") {
   await until(() => root.querySelector("#slack-agent-form") !== null);
   const $ = <T extends Element = HTMLElement>(selector: string) =>
     window.document.querySelector(selector) as unknown as T;
-  const idle = () => until(() => !root.hasAttribute("aria-busy"));
+  const idle = () =>
+    until(() => !root.hasAttribute("aria-busy") && !root.querySelector("[aria-busy]"));
   const fire = (target: Element, type: string) =>
     target.dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }) as never);
   const click = (action: string) => ($(`[data-slack-agent="${action}"]`).click(), idle());
@@ -354,7 +358,9 @@ test("the model settings show before the channel read finishes", async () => {
   slack.hold = new Promise<void>((resolve) => (release = resolve));
   const { root, $ } = await mounted();
   expect(root.querySelector("#slack-agent-form")).not.toBeNull();
-  expect($("#slack-channel-install").textContent).toBe("Checking Slack…");
+  await until(() => $("#slack-agent-channel").hasAttribute("aria-busy"));
+  expect($("#slack-channel-install").textContent).toBe("Reading channel access…");
+  expect($<HTMLInputElement>("#slack-agent-model").disabled).toBe(false);
   release();
   await until(() => $("#slack-channel-id") !== null);
 });
@@ -398,7 +404,10 @@ test("with no channel bound an admin confirms one, and Slack's refusal keeps the
   slack.bot = false;
   const { $, set, submit } = await mounted();
   await until(() => $("#slack-channel-id") !== null);
-  expect($("#slack-channel-install").textContent).toBe("Connected to Slack team T1.");
+  expect($("#slack-channel-install").textContent).toBe(
+    "Paws has a saved installation for Slack team T1.",
+  );
+  expect($("#slack-channel-live").dataset.live).toBe("unknown");
   set("#slack-channel-id", "C0SUPPORT");
   await submit("#slack-agent-channel-form");
   expect($("#slack-channel-error").textContent).toBe("Invite the bot first.");
@@ -427,4 +436,37 @@ test("a binding from an earlier install asks for confirmation; no install links 
   await until(() => $("#slack-channel-id") !== null);
   expect($<HTMLInputElement>("#slack-channel-id").disabled).toBe(true);
   expect($('a[href$="/workspace/integrations"]').textContent).toBe("Connect Slack");
+});
+
+test("a channel ID typed before a provider change survives the repaint", async () => {
+  const { $, set, fire } = await mounted();
+  await until(() => $("#slack-channel-id") !== null);
+  set("#slack-channel-id", "C0TYPED");
+  set("#slack-agent-provider", "openai");
+  fire($("#slack-agent-provider"), "change");
+  expect($<HTMLInputElement>("#slack-channel-id").value).toBe("C0TYPED");
+});
+
+test("a failed live check shows the saved install apart from Slack's answer", async () => {
+  Object.assign(slack, { channel: "C0CHECKOUT", revision: 1, down: ["PUT"] });
+  const { $, click } = await mounted();
+  await until(() => $("#slack-channel-bot") !== null);
+  await click("channel-check");
+  expect($("#slack-channel-install").textContent).toContain("saved installation");
+  expect($("#slack-channel-live").dataset.live).toBe("failed");
+  expect($('a[href$="/workspace/integrations"]').textContent).toBe("Open Integrations");
+});
+
+test("a conflict whose refresh fails offers no confirmation until a read succeeds", async () => {
+  const { $, set, submit, click } = await mounted();
+  await until(() => $("#slack-channel-id") !== null);
+  Object.assign(slack, { installed: false, down: ["GET"] });
+  set("#slack-channel-id", "C0SUPPORT");
+  await submit("#slack-agent-channel-form");
+  expect($("#slack-channel-id")).toBeNull();
+  expect($("#slack-channel-install").textContent).toBe("Connect Slack first.");
+  slack.down = [];
+  await click("channel-reload");
+  expect($("#slack-channel-install").textContent).toBe("Slack isn't connected to this workspace.");
+  expect($<HTMLInputElement>("#slack-channel-id").disabled).toBe(true);
 });
