@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
 import { type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
@@ -56,8 +56,8 @@ export function* itemPhaseSourcesSteps(
         version: i.version,
         createdAt: i.createdAt,
         stateSince: sql<number | null>`(SELECT max(${e.at}) FROM ${e}
-          WHERE ${e.itemId} = ${i.id} AND ${e.toState} = ${i.state})`.mapWith((value) =>
-          value === null ? null : Number(value),
+          WHERE ${e.itemId} = ${i.id} AND ${e.toState} = ${i.state} AND ${e.fromState} <> ${e.toState})`.mapWith(
+          (value) => (value === null ? null : Number(value)),
         ),
         workspaceId: w.id,
       })
@@ -74,7 +74,11 @@ export function* itemPhaseSourcesSteps(
         and(
           inArray(jsonField(job.payload, "itemId"), ids),
           eq(job.status, "running"),
-          gt(job.lockedUntil, now),
+          or(isNull(job.lockedUntil), gt(job.lockedUntil, now)),
+          or(
+            inArray(job.queue, ["item.start", "run.resume", "run.reverify", "github.merge"]),
+            like(job.queue, "github.merge.%"),
+          ),
         ),
       ),
   );

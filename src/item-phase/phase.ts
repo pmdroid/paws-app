@@ -141,7 +141,8 @@ function queuedPhase(
   const held = hold && holdPhase(audience, hold);
   if (held) return held;
   const observed = sources.observations.find(
-    (row) => row.itemId === item.id && row.source === "placement",
+    (row) =>
+      row.itemId === item.id && row.source === "placement" && row.itemVersion === item.version,
   );
   if (observed) {
     const { vmDetail, ...rest } = observed.context as RunnerVerdictsMissing;
@@ -149,7 +150,7 @@ function queuedPhase(
     const text = runnerVerdictsMissingLine({ ...rest, ...detail });
     if (text)
       return {
-        code: observed.code,
+        code: observed.code.startsWith("vm_") ? "runner_wait" : observed.code,
         text,
         kind: "waiting",
         since: observed.startedAt,

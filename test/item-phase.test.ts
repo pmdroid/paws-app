@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { WORK_ITEM_STATES } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
@@ -84,7 +84,7 @@ test("each lifecycle state has its coarse phase and working states need a live j
   });
   await seed(db, (q) =>
     q.orm.insert(q.t.job).values({
-      queue: "start",
+      queue: "item.start",
       payload: { itemId: "running" },
       runAt: NOW,
       status: "running",
@@ -165,7 +165,7 @@ test("a missing verdict through admit stores a placement observation", async () 
   await admit(NOW);
   expect(await rows()).toMatchObject([{ source: "placement", code: "vm_intake", startedAt: NOW }]);
   expect(await phase("waiting")).toMatchObject({
-    code: "vm_intake",
+    code: "runner_wait",
     text: "Booting VM",
     since: iso(NOW),
   });
@@ -173,6 +173,16 @@ test("a missing verdict through admit stores a placement observation", async () 
   outcome = { missing: "vm_intake", vmDetail: "VM is starting" };
   await admit(NOW + 1_000);
   expect(await rows()).toMatchObject([{ startedAt: NOW, lastSignalAt: NOW + 1_000 }]);
+  const bump = (by: number) =>
+    seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ version: sql`${q.t.workItem.version} + ${by}` })
+        .where(eq(q.t.workItem.id, "waiting")),
+    );
+  await bump(1);
+  expect((await phase("waiting", linear))?.text).toBe("Waiting for a runner");
+  await bump(-1);
   outcome = { missing: "access_pending", access: "repository" };
   await admit(NOW + 2_000);
   await admit(NOW + 3_000);
