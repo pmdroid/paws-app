@@ -16,6 +16,7 @@ export type AwsSessions = {
     config: AwsConnectionConfig,
     work: (session: AwsSession) => Promise<T>,
     signal?: AbortSignal,
+    fresh?: boolean,
   ): Promise<T>;
   forget(connectionId: string): void;
 };
@@ -80,7 +81,8 @@ export function openAwsSessions(options: { api: AwsApi; now?: () => number }): A
   }
 
   return {
-    async use(key, config, work, signal) {
+    async use(key, config, work, signal, fresh) {
+      if (fresh === true) held.delete(cacheKey(key, config));
       try {
         return await work(await session(key, config, signal));
       } catch (error) {

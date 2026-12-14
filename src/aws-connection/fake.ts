@@ -1,4 +1,5 @@
 import type { AwsApi, AwsSessionCredentials } from "./api";
+import type { AwsSession } from "./sessions";
 import type { CloudWatchApi } from "./tools";
 
 export type FakeAwsCall = {
@@ -74,37 +75,31 @@ export function fakeAwsApi(account: {
     },
   };
 
-  const record = (
-    operation: FakeAwsCall["operation"],
-    session: { region: string; credentials: AwsSessionCredentials },
-  ) => {
-    calls.push({ operation, region: session.region, accessKeyId: session.credentials.accessKeyId });
+  const seen = (operation: FakeAwsCall["operation"], { region, credentials }: AwsSession) => {
+    calls.push({ operation, region, accessKeyId: credentials.accessKeyId });
+    check(credentials);
   };
   let polls = 0;
   const cloudwatch: CloudWatchApi = {
     async getMetricData(input) {
-      record("cloudwatch:GetMetricData", input.session);
-      check(input.session.credentials);
+      seen("cloudwatch:GetMetricData", input.session);
       return state.points;
     },
     async startQuery(input) {
-      record("logs:StartQuery", input.session);
-      check(input.session.credentials);
+      seen("logs:StartQuery", input.session);
       const queryId = `query-${state.queries.length + 1}`;
       state.queries.push({ queryId, logGroup: input.logGroup, query: input.query });
       state.onStart();
       return queryId;
     },
     async getQueryResults(input) {
-      record("logs:GetQueryResults", input.session);
       state.onPoll(++polls);
-      check(input.session.credentials);
+      seen("logs:GetQueryResults", input.session);
       if (polls <= state.runningPolls) return { status: "Running", rows: [] };
       return { status: "Complete", rows: state.rows };
     },
     async stopQuery(input) {
-      record("logs:StopQuery", input.session);
-      check(input.session.credentials);
+      seen("logs:StopQuery", input.session);
     },
   };
 

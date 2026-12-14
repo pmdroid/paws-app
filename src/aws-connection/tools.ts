@@ -107,9 +107,10 @@ export function sdkCloudWatchApi(): CloudWatchApi {
 export const AWS_PROVIDER = "aws";
 const MAX_METRIC_MINUTES = 7 * 24 * 60;
 const MAX_LOG_MINUTES = 24 * 60;
-const MAX_POINTS = 500;
+const MAX_POINTS = 100;
 const MAX_ROWS = 100;
 const QUERY_TIMEOUT_MS = 10_000;
+const START_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 5_000;
 const POLL_MS = 1_000;
 const STATS = ["Average", "Sum", "Minimum", "Maximum", "SampleCount", "p50", "p90", "p99"];
@@ -122,12 +123,8 @@ const FAILED = new Set(["Failed", "Cancelled", "Timeout", "Unknown"]);
 
 type Dimension = { name: string; value: string };
 type Range = { minutes: number };
-export type MetricRequest = Range & {
-  namespace: string;
-  metric: string;
+export type MetricRequest = Range & { namespace: string; metric: string; stat: string } & {
   dimensions?: Dimension[];
-} & {
-  stat: string;
   period: number;
 };
 export type LogCountRequest = Range & { logGroup: string; filter?: string; binMinutes: number };
@@ -198,17 +195,16 @@ export function openAwsCloudWatchTools(options: {
   const now = options.now ?? Date.now;
   const deadline = options.deadline ?? ((ms: number) => AbortSignal.timeout(ms));
 
-  const run = <T>(
-    binding: AwsToolBinding,
-    signal: AbortSignal,
-    work: (s: AwsSession) => Promise<T>,
-  ) => sessions.use(binding.key, binding.config, work, signal);
+  const run = <T>(b: AwsToolBinding, signal: AbortSignal, work: (s: AwsSession) => Promise<T>) =>
+    sessions.use(b.key, b.config, work, signal);
 
+  // StopQuery assumes the role again, so it never runs on the query's possibly stale session.
   async function stop(binding: AwsToolBinding, queryId: string): Promise<void> {
     const signal = AbortSignal.timeout(STOP_TIMEOUT_MS);
-    await run(binding, signal, (session) => api.stopQuery({ session, queryId, signal })).catch(
-      (error: unknown) => journalCaught(error, "aws-connection.stopQuery", null),
-    );
+    const work = (session: AwsSession) => api.stopQuery({ session, queryId, signal });
+    await sessions
+      .use(binding.key, binding.config, work, signal, true)
+      .catch((error: unknown) => journalCaught(error, "aws-connection.stopQuery", null));
   }
 
   return {
@@ -228,18 +224,18 @@ export function openAwsCloudWatchTools(options: {
       );
       if (found.status !== "Complete" && found.status !== "PartialData")
         throw new AwsQueryError(`The metric read ended as ${found.status}.`);
+      // Minute timestamps and 6 significant digits keep 100 points inside Slack's 8 KiB answer.
       const points = found.timestamps
-        .map((at, index) => ({ timestamp: new Date(at).toISOString(), value: found.values[index] }))
+        .map((at, index) => ({ at, value: found.values[index] }))
         .filter((point) => typeof point.value === "number" && Number.isFinite(point.value))
-        .toSorted((a, b) => a.timestamp.localeCompare(b.timestamp));
-      return {
-        namespace: input.namespace,
-        metric: input.metric,
-        stat: input.stat,
-        period: input.period,
-        points: points.slice(-MAX_POINTS),
-        truncated: points.length > MAX_POINTS || found.status === "PartialData",
-      };
+        .toSorted((a, b) => a.at - b.at)
+        .map(({ at, value }) => ({
+          timestamp: `${new Date(at).toISOString().slice(0, 16)}Z`,
+          value: Number((value as number).toPrecision(6)),
+        }));
+      const { namespace, metric, stat, period } = input;
+      const truncated = points.length > MAX_POINTS || found.status === "PartialData";
+      return { truncated, namespace, metric, stat, period, points: points.slice(-MAX_POINTS) };
     },
 
     async logCounts(binding: AwsToolBinding, input: LogCountRequest, signal: AbortSignal) {
@@ -251,10 +247,11 @@ export function openAwsCloudWatchTools(options: {
         signal.aborted
           ? new AwsQueryError("The log query was cancelled.")
           : new AwsQueryError(`The log query took longer than ${QUERY_TIMEOUT_MS / 1000} s.`);
-      // StartQuery runs on its own deadline, so a query AWS accepted always yields an ID to stop.
-      const own = AbortSignal.timeout(QUERY_TIMEOUT_MS);
-      const started = run(binding, own, (session) =>
-        api.startQuery({
+      // StartQuery outlives the caller's wait, so an accepted query yields an ID to stop.
+      const own = AbortSignal.timeout(START_TIMEOUT_MS);
+      const started = run(binding, own, async (session) => {
+        if (watch.aborted) throw ended(); // A caller already gone never starts a query.
+        return api.startQuery({
           session,
           logGroup: input.logGroup,
           query,
@@ -262,8 +259,8 @@ export function openAwsCloudWatchTools(options: {
           end,
           limit: MAX_ROWS,
           signal: own,
-        }),
-      );
+        });
+      });
       const queryId = await untilAborted(started, watch).catch((error: unknown) => {
         if (!watch.aborted) throw error;
         void started.then((id) => stop(binding, id)).catch(() => undefined);
@@ -289,8 +286,8 @@ export function openAwsCloudWatchTools(options: {
             return {
               logGroup: input.logGroup,
               minutes: input.minutes,
-              bins: bins.toSorted((a, b) => (a.bin ?? "").localeCompare(b.bin ?? "")),
               truncated: result.rows.length > MAX_ROWS,
+              bins: bins.toSorted((a, b) => (a.bin ?? "").localeCompare(b.bin ?? "")),
             };
           }
           await sleep(options.pollMs ?? POLL_MS, watch);
@@ -394,11 +391,8 @@ export function awsToolSource(options: {
     async tools(context) {
       if (context.destination.kind !== "slack_channel") return [];
       if (!(await options.enabled().catch(() => false))) return [];
-      const origins = new Set(
-        (await options.bindings(context.workspaceId)).map((entry) =>
-          approvedOrigin(entry.endpoint),
-        ),
-      );
+      const found = await options.bindings(context.workspaceId);
+      const origins = new Set(found.map((entry) => approvedOrigin(entry.endpoint)));
       return [...origins].flatMap((origin) => offered(context, origin));
     },
   };

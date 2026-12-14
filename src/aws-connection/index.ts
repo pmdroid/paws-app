@@ -16,6 +16,4 @@ export {
   sdkCloudWatchApi,
   type AwsToolBinding,
   type CloudWatchApi,
-  type LogCountRequest,
-  type MetricRequest,
 } from "./tools";

@@ -58,7 +58,7 @@ test("requests outside the configured groups, namespaces and caps are refused be
   for (const bad of [
     { ...metric, namespace: "AWS/EC2", minutes: 60 },
     { ...metric, minutes: MAX_MINUTES_PLUS_ONE },
-    { ...metric, period: 60, minutes: 501 },
+    { ...metric, period: 60, minutes: 101 },
     { ...metric, stat: "IQM", minutes: 60 },
     { ...metric, dimensions: [{ name: "LB", value: 'x" | fields @message' }], minutes: 60 },
   ])
@@ -90,6 +90,12 @@ test("a metric aggregate and a log count read only the pinned resource and retur
   expect((await read()).truncated).toBe(true);
   w.aws.state.points.status = "Forbidden";
   await expect(read()).rejects.toThrow("Forbidden");
+  const stamps = Array.from({ length: 100 }, (_, i) => at - i * 300_000);
+  Object.assign(w.aws.state.points, { status: "Complete", timestamps: stamps });
+  w.aws.state.points.values = stamps.map((_, i) => -123456.789012345 - i);
+  const full = await w.tools.metricAggregate(w.binding, { ...metric, minutes: 500 }, signal);
+  expect(full.points).toHaveLength(100);
+  expect(Buffer.byteLength(JSON.stringify(full))).toBeLessThan(8192);
 
   w.aws.state.runningPolls = 1;
   const bin = "2026-12-13 00:55:00.000";
@@ -137,13 +143,20 @@ test("a query aborted after StartQuery calls StopQuery with renewed credentials"
   expect(w.ops("logs:StopQuery")).toEqual(["ASIAFAKE2"]);
 });
 
-test("a caller who aborts while StartQuery is in flight still gets the query stopped", async () => {
+test("a caller who aborts during StartQuery gets it stopped, and one gone before never starts it", async () => {
   const w = world();
   const caller = new AbortController();
   w.aws.state.onStart = () => caller.abort();
   await expect(w.tools.logCounts(w.binding, counts, caller.signal)).rejects.toThrow("cancelled");
   await waitFor(() => w.ops("logs:StopQuery").length === 1, { what: "StopQuery" });
+  // The first session is still valid, yet StopQuery runs on a newly assumed one.
+  expect(w.ops("logs:StopQuery")).toEqual(["ASIAFAKE2"]);
   expect(w.ops("logs:GetQueryResults")).toEqual([]);
+  // A caller already gone when the session arrives never starts a query.
+  await expect(w.tools.logCounts(w.binding, counts, caller.signal)).rejects.toThrow("cancelled");
+  w.aws.state.runningPolls = 1;
+  await w.tools.logCounts(w.binding, counts, new AbortController().signal);
+  expect(w.aws.state.queries.map((query) => query.queryId)).toEqual(["query-1", "query-2"]);
 });
 
 test("a query past its deadline calls StopQuery with renewed credentials", async () => {
@@ -207,13 +220,8 @@ test("the tools are offered only to Slack channel chat while the slackAgent expe
     origin: "",
     accessToken: "x",
   } as const;
-  await expect(
-    offered[1]!.invoke({
-      args: counts,
-      resource: `log-group:${LOG_GROUP}`,
-      credential,
-      signal: new AbortController().signal,
-    }),
-  ).rejects.toThrow("No AWS connection");
+  const { signal } = new AbortController();
+  const call = offered[1]!.invoke({ args: counts, resource: "", credential, signal });
+  await expect(call).rejects.toThrow("No AWS connection");
   expect(w.aws.calls).toEqual([]);
 });
