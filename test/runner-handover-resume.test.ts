@@ -1041,9 +1041,9 @@ test("a checks command on a runner too small for the test check waits for and ru
     expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
     await endRun(db, other.runId);
     const placed = checks();
-    const command = await nextChecks(runners.b);
+    const command = await Promise.race([nextChecks(runners.b), placed]);
     expect(command).toMatchObject({ type: "checks", runId: record.runId });
-    await context.submit(command, runners.b, {});
+    await context.submit(command as RunCommand, runners.b, {});
     expect(await placed).toMatchObject({ stopReason: "end_turn" });
   } finally {
     await setHost(db, runners.a, null);

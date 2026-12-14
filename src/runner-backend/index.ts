@@ -645,6 +645,11 @@ export function createRemoteAgentRunner(options: {
     return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
   }
   const toldUnfit = new Set<string>();
+  function testPlacement(placement: WorkPlacement): WorkPlacement {
+    if (!placement.testNeed) return placement;
+    const { pinnedRunnerId: _pinned, ...unpinned } = placement;
+    return unpinned;
+  }
   async function testFit<T extends { id: string }>(
     itemId: string,
     candidates: readonly T[],
@@ -701,7 +706,7 @@ export function createRemoteAgentRunner(options: {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
     if (!item?.currentRunId) throw new Error("Remote task has no current run");
     const { pinnedRunnerId: pinnedForTests, ...unpinned } = placement;
-    const asked = placement.testNeed && pinnedForTests ? unpinned : placement;
+    const asked = testPlacement(placement);
     let candidates: readonly { id: string; workspaceId: string; account?: PlacementAccount }[] =
       options.placement
         ? await options.placement.candidates({
@@ -1913,7 +1918,7 @@ export function createRemoteAgentRunner(options: {
               if (options.placement) {
                 const admitted = (
                   await options.placement.candidates({
-                    ...placementRequest,
+                    ...testPlacement(placementRequest),
                     // Session grace chooses the initial runner. Recheck the selected runner's
                     // authority without starting a new grace wait during preparation.
                     session: undefined,
