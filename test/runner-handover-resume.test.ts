@@ -41,6 +41,7 @@ import {
   type Q,
 } from "../src/db";
 import { askSteps } from "../src/loop";
+import { checksFitElsewhereSteps } from "../src/loop/runner-wait";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -1036,7 +1037,11 @@ test("a checks command on a runner too small for the test check waits for and ru
     await db.run((q) =>
       q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
     );
-    expect(await checks()).toBeInstanceOf(RunnerCapacityWait);
+    const waited = await checks();
+    expect(waited).toBeInstanceOf(RunnerCapacityWait);
+    expect((waited as RunnerCapacityWait).runnerIds).toEqual(
+      expect.arrayContaining([runners.a, runners.b]),
+    );
     expect(await context.next(runners.a, 1)).toBeNull();
     await context.submit(onB, runners.b, { candidateSha: context.base });
     expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
@@ -1085,16 +1090,33 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
       q.one(q.orm.select({ payload: q.t.job.payload }).from(q.t.job).where(eq(q.t.job.id, jobId))),
     );
     expect(job?.payload).toMatchObject({ admissionRunnerId: runners.a });
-    expect(
-      await db.run((q) =>
+    const pin = () =>
+      db.run((q) =>
         runRunnerSteps(q, {
           itemId: record.id,
           runId: record.runId,
           continuesSession: true,
           sessionRunnerId: runners.a,
         }),
-      ),
-    ).toEqual({ pinnedRunnerId: runners.a });
+      );
+    expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
+    const id = (command as RunCommand).id;
+    await db.run(function* (q) {
+      const { runnerCommand: c, runnerWork: w } = q.t;
+      const check = yield* q.one(q.orm.select().from(c).where(eq(c.id, id)));
+      yield* q.exec(
+        q.orm
+          .insert(c)
+          .values({ ...check!, ordinal: undefined, id: `${id}-review`, kind: "review" }),
+      );
+      yield* q.exec(
+        q.orm
+          .update(w)
+          .set({ commandId: `${id}-review` })
+          .where(eq(w.runId, record.runId)),
+      );
+    });
+    expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
   } finally {
     await db.run(function* (q) {
       yield* q.exec(
@@ -1140,6 +1162,24 @@ test("when no runner fits the test check, the checks run where they are and the 
     ]);
   } finally {
     restore();
+    await setHost(db, runners.a, null);
+    await setHost(db, runners.b, null);
+  }
+});
+
+test("Closeout stops waiting on an unavailable runner too small for the test check only when another fits", async () => {
+  const { db, runners } = context;
+  const fit = () =>
+    db.run((q) => checksFitElsewhereSteps(q, runners.a, { cpus: 4, memoryGb: 8 }, Date.now()));
+  try {
+    await setHost(db, runners.a, 4);
+    await setHost(db, runners.b, 16);
+    expect(await fit()).toBe(true);
+    await setHost(db, runners.b, 5);
+    expect(await fit()).toBe(false);
+    await setHost(db, runners.a, 16);
+    expect(await fit()).toBe(false);
+  } finally {
     await setHost(db, runners.a, null);
     await setHost(db, runners.b, null);
   }

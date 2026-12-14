@@ -307,6 +307,9 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
   expect(await mainTestChecks(policy)).toEqual([check]);
   expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check]);
   expect(await mainTestChecks(policy, ["README.md"])).toEqual([]);
+  const head = execFileSync("git", ["-C", policy, "rev-parse", "HEAD"]).toString().trim();
+  expect(await mainTestChecks(policy, undefined, head)).toEqual([check]);
+  expect(await mainTestChecks(policy, undefined, "0".repeat(40))).toBeNull();
 });
 
 test.each([
