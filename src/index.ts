@@ -287,6 +287,8 @@ import {
   usePublicationRepositories,
   type GitHubBinding,
   type GitHubTokenProvider,
+  cachedRepositoryPermission,
+  readCollaboratorPermission,
 } from "./github";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { recoverRunnerWorkStall } from "./runner-work";
@@ -3437,7 +3439,15 @@ function pullCommentFilter(
   readRepositoryConfig: RepositoryConfigReader,
 ): PullCommentFilter {
   const logins = new Map<string, string | null>();
+  const permissions = cachedRepositoryPermission();
   return {
+    repositoryPermission: (repository, login) =>
+      permissions(repository, login, async () => {
+        const binding = repositoryBinding(repository);
+        const github = binding && githubBinding(authProvider(runtime, binding, "read", resolveApp));
+        if (!binding || !github) return "unknown";
+        return readCollaboratorPermission({ ...github, ...binding, login });
+      }),
     async appId(repository) {
       try {
         return (await resolveApp(repository)).appId;

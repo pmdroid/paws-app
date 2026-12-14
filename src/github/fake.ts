@@ -92,6 +92,7 @@ export type FakeReviewThread = {
   line?: number | null;
   comments: {
     author?: string | null;
+    authorId?: number;
     authorAssociation?: string;
     bot?: boolean;
     body: string;
@@ -132,6 +133,7 @@ export function createFakeReviewThreads(
         author: comment.author
           ? {
               login: comment.author,
+              ...(comment.authorId === undefined ? {} : { id: comment.authorId }),
               type: comment.bot === undefined ? undefined : comment.bot ? "Bot" : "User",
             }
           : null,

@@ -21,7 +21,11 @@ import {
 } from "../db";
 import type { ReviewThread } from "../github";
 import { askSteps, restartSteps } from "./operations";
-import { trustedFeedbackAssociations } from "./pull-comments";
+import {
+  prepareFeedbackTrust,
+  trustedFeedbackAuthor,
+  type PullCommentFilter,
+} from "./pull-comments";
 
 /** Marks a comment Paws posted as a review reply, so it never comes back as a new comment. */
 export const REVIEW_REPLY_MARKER = "<!-- paws-review-reply -->";
@@ -50,13 +54,23 @@ export function withoutPawsComments(
   });
 }
 
-export function withoutUntrustedComments(threads: readonly ReviewThread[]): ReviewThread[] {
+export async function withoutUntrustedComments(
+  threads: readonly ReviewThread[],
+  repository: string,
+  filter: PullCommentFilter,
+  linked: readonly { id: number }[],
+  at: { itemId: string; pullNumber: number },
+): Promise<ReviewThread[]> {
+  const user = (comment: ReviewThread["comments"][number]) => ({
+    login: comment.author,
+    id: comment.authorId,
+    type: comment.bot ? "Bot" : "User",
+  });
+  const users = threads.flatMap((thread) => thread.comments.map(user));
+  const trust = await prepareFeedbackTrust(repository, users, filter, async () => linked);
   return threads.flatMap((thread) => {
-    const comments = thread.comments.filter(
-      (comment) =>
-        comment.bot === true ||
-        (comment.authorAssociation !== undefined &&
-          trustedFeedbackAssociations.has(comment.authorAssociation)),
+    const comments = thread.comments.filter((comment) =>
+      trustedFeedbackAuthor(user(comment), trust, linked, at),
     );
     return comments.length === 0 ? [] : [{ ...thread, comments }];
   });

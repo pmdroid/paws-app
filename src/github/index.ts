@@ -109,6 +109,11 @@ export { readPullReview } from "./review";
 export type { PullReview } from "./review";
 export { readReviewThreads } from "./review-threads";
 export {
+  cachedRepositoryPermission,
+  readCollaboratorPermission,
+  type RepositoryPermission,
+} from "./collaborator-permission";
+export {
   commentOnPullRequest,
   createFakeReviewReplies,
   editPullRequestComment,

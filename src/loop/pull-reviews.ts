@@ -30,7 +30,12 @@ import type { LeaveMergeQueueResult, ReviewThread } from "../github";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps } from "./fix-round-notice";
 import { askSteps, restartSteps } from "./operations";
-import { commentDigest, trustedFeedbackAuthor } from "./pull-comments";
+import {
+  commentDigest,
+  trustedFeedbackSteps,
+  UNTRUSTED,
+  type FeedbackTrust,
+} from "./pull-comments";
 import {
   currentPullCiSteps,
   pullCiAskedSteps,
@@ -64,6 +69,7 @@ export function* recordReviewDeliverySteps(
   body: unknown,
   now: number,
   wait?: PullFeedbackWait,
+  trust: FeedbackTrust | null = UNTRUSTED,
 ): Steps<{ recorded: boolean; enqueued: boolean }> {
   const none = { recorded: false, enqueued: false };
   if (event !== "pull_request_review") return none;
@@ -73,7 +79,6 @@ export function* recordReviewDeliverySteps(
   const head = record(pull.head);
   const state = typeof review.state === "string" ? review.state.toLowerCase() : "";
   if (payload.action !== "submitted" || state !== "changes_requested") return none;
-  if (!trustedFeedbackAuthor(review)) return none;
   const reviewId = review.id;
   const pullNumber = pull.number;
   const branch = head.ref;
@@ -97,6 +102,8 @@ export function* recordReviewDeliverySteps(
   if (item === null) return none;
   const opened = yield* getItemPullRequestSteps(q, item.id);
   if (opened !== null && opened.pullNumber !== pullNumber) return none;
+  const at = { itemId: item.id, pullNumber };
+  if (!(yield* trustedFeedbackSteps(q, review.user, trust ?? UNTRUSTED, at))) return none;
   const receipt = yield* recordPullReviewSteps(
     q,
     {

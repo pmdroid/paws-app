@@ -4,6 +4,7 @@ import {
   fixRoundsSteps,
   getItemPullRequestSteps,
   getWorkItemSteps,
+  itemWorkspaceGitHubMembersSteps,
   pendingChangeRequestsSteps,
   pendingPullCiFailuresSteps,
   pendingPullCommentsSteps,
@@ -21,8 +22,8 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
-import { readRecentPullFeedback, type ReviewThread } from "../github";
-import { journalCaught } from "../journal";
+import { readRecentPullFeedback, type RepositoryPermission, type ReviewThread } from "../github";
+import { journal, journalCaught } from "../journal";
 import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { REBASE_CONFLICT_INSTRUCTION, rebaseBudgetForSteps } from "../merge";
 import { feedbackSeenSteps } from "./feedback-seen";
@@ -99,11 +100,16 @@ export type PullCommentFilter = {
   appLogin(repository: string): string | null;
   /** Bot logins and literal markers that identify status comments on owner/repo. */
   ignoredComments(repository: string): IgnoredPullComments | Promise<IgnoredPullComments>;
+  repositoryPermission?(repository: string, login: string): Promise<RepositoryPermission>;
   /** How long comments and reviews are collected before one restart; the defaults when missing. */
   commentWait?(): PullFeedbackWait;
 };
 
-type IgnoredPullComments = { bots: readonly string[]; markers: readonly string[] };
+type IgnoredPullComments = {
+  bots: readonly string[];
+  markers: readonly string[];
+  reviewApps?: readonly string[];
+};
 
 export function repositoryCommentFilter(
   read: RepositoryConfigReader,
@@ -117,6 +123,7 @@ export function repositoryCommentFilter(
     return {
       bots: merge.ignoreCommentBots.map((login) => login.toLowerCase()),
       markers: merge.ignoreCommentMarkers,
+      reviewApps: merge.reviewApps,
     };
   };
 }
@@ -127,18 +134,74 @@ const NO_FILTER: PullCommentFilter = {
   ignoredComments: () => ({ bots: [], markers: [] }),
 };
 
-export const trustedFeedbackAssociations: ReadonlySet<string> = new Set([
-  "OWNER",
-  "MEMBER",
-  "COLLABORATOR",
-]);
+export type FeedbackTrust = {
+  bots: readonly string[];
+  reviewApps: readonly string[];
+  permissions: ReadonlyMap<number, RepositoryPermission>;
+};
 
-export function trustedFeedbackAuthor(entry: Record<string, unknown>): boolean {
-  return (
-    (typeof entry.author_association === "string" &&
-      trustedFeedbackAssociations.has(entry.author_association)) ||
-    record(entry.user).type === "Bot"
+export const UNTRUSTED: FeedbackTrust = { bots: [], reviewApps: [], permissions: new Map() };
+
+export async function prepareFeedbackTrust(
+  name: string,
+  users: readonly unknown[],
+  filter: PullCommentFilter,
+  members: () => Promise<readonly { id: number }[]>,
+): Promise<FeedbackTrust> {
+  const { bots, reviewApps = [] } = await filter.ignoredComments(name);
+  const permissions = new Map<number, RepositoryPermission>();
+  const people = users.map(record).filter((user) => user.type !== "Bot");
+  const linked = people.length > 0 ? new Set((await members()).map(({ id }) => id)) : new Set();
+  for (const { id, login } of people)
+    if (
+      typeof id === "number" &&
+      typeof login === "string" &&
+      linked.has(id) &&
+      !permissions.has(id)
+    )
+      permissions.set(id, (await filter.repositoryPermission?.(name, login)) ?? "unknown");
+  return {
+    bots: bots.map((bot) => bot.toLowerCase()),
+    reviewApps: reviewApps.map((app) => app.toLowerCase()),
+    permissions,
+  };
+}
+
+export function trustedFeedbackAuthor(
+  value: unknown,
+  trust: FeedbackTrust,
+  linked: readonly { id: number }[],
+  at: { itemId: string; pullNumber: number },
+): boolean {
+  const user = record(value);
+  const login = typeof user.login === "string" ? user.login : null;
+  const id = typeof user.id === "number" ? user.id : null;
+  const bot = user.type === "Bot";
+  const name = login?.toLowerCase() ?? "";
+  if (bot && trust.bots.includes(name)) return false;
+  const isLinked = id !== null && linked.some((member) => member.id === id);
+  const permission = id === null ? null : (trust.permissions.get(id) ?? null);
+  if (
+    bot
+      ? trust.reviewApps.includes(name.replace(/\[bot\]$/, ""))
+      : isLinked && permission === "write"
+  )
+    return true;
+  journal(
+    `item ${at.itemId} pull request #${at.pullNumber} dropped feedback from untrusted ${bot ? "bot" : "author"} ${login ?? "unknown"} (GitHub id ${id ?? "unknown"}, linked ${isLinked}, permission ${permission ?? "none"})`,
   );
+  return false;
+}
+
+export function* trustedFeedbackSteps(
+  q: Q,
+  user: unknown,
+  trust: FeedbackTrust,
+  at: { itemId: string; pullNumber: number },
+): Steps<boolean> {
+  const linked =
+    record(user).type === "Bot" ? [] : yield* itemWorkspaceGitHubMembersSteps(q, at.itemId);
+  return trustedFeedbackAuthor(user, trust, linked, at);
 }
 
 async function commentRules(name: string, filter: PullCommentFilter) {
@@ -146,7 +209,6 @@ async function commentRules(name: string, filter: PullCommentFilter) {
   const appLogin = filter.appLogin(name)?.toLowerCase();
   const { bots, markers } = await filter.ignoredComments(name);
   return (comment: Record<string, unknown>, source: PullCommentRecord["source"]) => {
-    if (!trustedFeedbackAuthor(comment)) return null;
     if (
       source === "review" &&
       (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
@@ -188,13 +250,17 @@ export async function preparePullCommentSync(
   input: Parameters<typeof readRecentPullFeedback>[0],
   filter: PullCommentFilter,
   now: () => number,
+  members: () => Promise<readonly { id: number }[]>,
 ): Promise<((q: Q) => Steps<boolean>) | null> {
   const batches = await readRecentPullFeedback(input).catch((error: unknown) => {
     journalCaught(error, "pull-comments.syncPullComments", item.id);
     return [];
   });
   if (batches.every(({ entries }) => entries.length === 0)) return null;
-  const accept = await commentRules(`${input.owner}/${input.repo}`, filter);
+  const name = `${input.owner}/${input.repo}`;
+  const accept = await commentRules(name, filter);
+  const users = batches.flatMap(({ entries }) => entries.map((entry) => record(entry).user));
+  const trust = await prepareFeedbackTrust(name, users, filter, members);
   const wait = filter.commentWait?.();
   const receivedAt = now();
   return function* (q) {
@@ -203,10 +269,12 @@ export async function preparePullCommentSync(
     const pull = yield* getItemPullRequestSteps(q, item.id);
     if (pull?.pullNumber !== input.number) return false;
     let added = false;
+    const linked = yield* itemWorkspaceGitHubMembersSteps(q, item.id);
+    const at = { itemId: item.id, pullNumber: input.number };
     for (const { source, entries } of batches) {
       for (const entry of entries) {
         const accepted = accept(record(entry), source);
-        if (!accepted) continue;
+        if (!accepted || !trustedFeedbackAuthor(record(entry).user, trust, linked, at)) continue;
         const receipt = yield* recordAndReactSteps(
           q,
           { ...accepted, itemId: item.id, pullNumber: input.number, receivedAt },
@@ -234,6 +302,7 @@ export async function prepareCommentDelivery(
   options?: {
     owned(target: CommentTarget): Promise<boolean>;
     readWait?: () => PullFeedbackWait | undefined;
+    trust?: FeedbackTrust | null;
   },
 ): Promise<((q: Q) => Steps<CommentReceipt>) | null> {
   const payload = record(body);
@@ -294,6 +363,9 @@ export async function prepareCommentDelivery(
       const opened = yield* getItemPullRequestSteps(q, item.id);
       if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
     }
+    const trust = options?.trust ?? UNTRUSTED;
+    if (!(yield* trustedFeedbackSteps(q, comment.user, trust, { itemId: item.id, pullNumber })))
+      return NOT_RECORDED;
     return yield* recordAndReactSteps(
       q,
       { ...accepted, itemId: item.id, pullNumber, receivedAt: now },
