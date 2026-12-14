@@ -56,30 +56,52 @@ test("instructions stay under 8 KiB and keep the latest round's findings when tr
   expect(roomy).toContain("src/app.ts:0 ");
 });
 
-test("Codex gets the instructions as its review prompt, with the range in place of --base", () => {
+test("Codex reviews with codex exec, the output schema and a prompt naming the range", () => {
   const instructions = reviewInstructions({ brief });
-  const argv = reviewArgv({ agent: "codex", ...common, instructions });
-  expect(argv.slice(0, 3)).toEqual(["codex", "exec", "review"]);
+  const argv = reviewArgv({ agent: "codex", ...common, effort: "high", instructions });
+  const prompt = `Review the code changes from base commit ${base} to head commit ${head}. Run \`git diff ${base}..${head}\` to inspect them. Provide prioritized, actionable findings.`;
+  expect(argv).toEqual([
+    "codex",
+    "exec",
+    "--model",
+    "review-model",
+    "-c",
+    "model_reasoning_effort=high",
+    "--json",
+    "--output-schema",
+    "/tmp/s.json",
+    `${prompt}\n\n${instructions}`,
+  ]);
+  expect(argv).not.toContain("review");
   expect(argv).not.toContain("--base");
-  const prompt = argv.at(-1)!;
-  expect(prompt).toStartWith(
-    `Review the code changes from base commit ${base} to head commit ${head}.`,
-  );
-  expect(prompt).toContain(`git diff ${base}..${head}`);
-  expect(prompt).toEndWith(instructions);
-  expect(argv.at(-2)).toBe("/tmp/s.json");
+  expect(argv.at(-1)).toContain(base);
+  expect(argv.at(-1)).toContain(head);
+  expect(argv.at(-1)).toContain(REVIEW_COMMAND_RULE);
 
   expect(reviewArgv({ agent: "codex", ...common })).toEqual([
     "codex",
     "exec",
-    "review",
-    "--base",
-    base,
     "--model",
     "review-model",
     "--json",
     "--output-schema",
     "/tmp/s.json",
+    prompt,
+  ]);
+
+  expect(
+    reaskArgv({ agent: "codex", ...common, session: "thread-1", prompt: "Return the findings." }),
+  ).toEqual([
+    "codex",
+    "exec",
+    "resume",
+    "thread-1",
+    "--model",
+    "review-model",
+    "--json",
+    "--output-schema",
+    "/tmp/s.json",
+    "Return the findings.",
   ]);
 });
 

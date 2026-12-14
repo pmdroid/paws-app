@@ -111,7 +111,7 @@ describe("runReviewCommand runs the agent's review command", () => {
     extra: { base?: string; instructions?: string } = {},
   ) => runReviewCommand(runner, { agent, model, base: BASE, head: HEAD, cwd, ...extra });
 
-  test("Codex runs codex exec review --base with the findings schema and returns its findings", async () => {
+  test("Codex runs codex exec with the findings schema and returns its findings", async () => {
     const schemas: unknown[] = [];
     const runner = createFakeReviewCommandRunner(
       [ok(codexEvents("thread-codex", JSON.stringify([finding("P1", "The constant changed.")])))],
@@ -122,19 +122,17 @@ describe("runReviewCommand runs the agent's review command", () => {
     const outcome = await review(runner, "codex", "gpt-5-codex");
     expect(runner.calls).toHaveLength(1);
     const call = runner.calls[0]!;
-    const schemaPath = call.argv.at(-1)!;
-    expect(call.argv).toEqual([
+    const schemaPath = call.argv.at(-2)!;
+    expect(call.argv.slice(0, -1)).toEqual([
       "codex",
       "exec",
-      "review",
-      "--base",
-      BASE,
       "--model",
       "gpt-5-codex",
       "--json",
       "--output-schema",
       schemaPath,
     ]);
+    expect(call.argv.at(-1)).toContain(`git diff ${BASE}..${HEAD}`);
     expect(schemas[0]).toEqual(findingsJsonSchema());
     expect(JSON.stringify(schemas[0])).toContain("P1: a reachable defect in changed code");
     expect(path.dirname(schemaPath).startsWith(cwd)).toBe(false);
@@ -431,9 +429,6 @@ describe("review command argv", () => {
     expect(review("codex", "high")).toEqual([
       "codex",
       "exec",
-      "review",
-      "--base",
-      base,
       "--model",
       "m",
       "-c",
@@ -441,6 +436,7 @@ describe("review command argv", () => {
       "--json",
       "--output-schema",
       "/tmp/schema.json",
+      review("codex").at(-1)!,
     ]);
     expect(reask("codex", "low")).toEqual([
       "codex",

@@ -145,15 +145,13 @@ export function reviewArgv(input: {
     return [
       input.command ?? "codex",
       "exec",
-      "review",
-      ...(instructions ? [] : ["--base", input.base]),
       "--model",
       input.model,
       ...codexEffortArgs(input.effort),
       "--json",
       "--output-schema",
       input.schemaPath,
-      ...(instructions ? [codexReviewPrompt(input.base, input.head, instructions)] : []),
+      codexReviewPrompt(input.base, input.head, instructions),
     ];
   }
   return [
@@ -173,11 +171,10 @@ export function reviewArgv(input: {
   ];
 }
 
-function codexReviewPrompt(base: string, head: string, instructions: string): string {
+function codexReviewPrompt(base: string, head: string, instructions?: string): string {
   return [
     `Review the code changes from base commit ${base} to head commit ${head}. Run \`git diff ${base}..${head}\` to inspect them. Provide prioritized, actionable findings.`,
-    "",
-    instructions,
+    ...(instructions ? ["", instructions] : []),
   ].join("\n");
 }
 
