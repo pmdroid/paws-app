@@ -64,18 +64,19 @@ export type JobContext = {
 
 export type JobHandler = (job: Job, context: JobContext) => Promise<void> | void;
 
-type JobSlot = { release(): Disposable };
+type JobSlot = { release(): () => Promise<void> };
 
 const jobSlots = new AsyncLocalStorage<JobSlot>();
 
-const HELD: Disposable = { [Symbol.dispose]() {} };
+const HELD = async (): Promise<void> => {};
 
+/** Frees the job's general slot during `work`, then waits for a free slot before continuing. */
 export async function whileJobSlotReleased<T>(work: () => Promise<T>): Promise<T> {
-  const released = jobSlots.getStore()?.release() ?? HELD;
+  const reacquire = jobSlots.getStore()?.release() ?? HELD;
   try {
     return await work();
   } finally {
-    released[Symbol.dispose]();
+    await reacquire();
   }
 }
 
@@ -139,6 +140,7 @@ export class JobLoop {
   private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakers = new Set<() => void>();
   private anyInFlight = 0;
+  private readonly slotWaiters: (() => void)[] = [];
   private controlInFlight = 0;
   private readyGeneration = 0;
   private polling = false;
@@ -350,21 +352,36 @@ export class JobLoop {
     const state = { lane, held: true, ended: false };
     const slot = {
       state,
-      release: (): Disposable => {
+      release: (): (() => Promise<void>) => {
         if (lane !== "any" || !state.held || state.ended) return HELD;
         state.held = false;
-        this.anyInFlight -= 1;
-        this.wake();
-        return {
-          [Symbol.dispose]: () => {
-            if (state.held || state.ended) return;
-            state.held = true;
-            this.anyInFlight += 1;
-          },
-        };
+        this.freeSlot();
+        return () =>
+          new Promise<void>((resolve) => {
+            this.slotWaiters.push(() => {
+              state.held = true;
+              resolve();
+            });
+            this.grantSlots();
+          });
       },
     };
     return slot;
+  }
+
+  /** A turn taking its slot back goes before new claims, and only when a slot is free. */
+  private grantSlots(): void {
+    const concurrency = this.options.concurrency ?? 1;
+    while (this.slotWaiters.length > 0 && this.anyInFlight < concurrency) {
+      this.anyInFlight += 1;
+      this.slotWaiters.shift()!();
+    }
+  }
+
+  private freeSlot(): void {
+    this.anyInFlight -= 1;
+    this.grantSlots();
+    this.wake();
   }
 
   /** One query renews every live lease. A lease it missed goes through its job's own renewal. */
@@ -500,9 +517,11 @@ export class JobLoop {
       .finally(() => {
         this.inflight.delete(finished);
         state.ended = true;
-        if (lane === "control") this.controlInFlight -= 1;
-        else if (state.held) this.anyInFlight -= 1;
-        this.wake();
+        if (lane === "control") {
+          this.controlInFlight -= 1;
+          this.wake();
+        } else if (state.held) this.freeSlot();
+        else this.wake();
       })
       .catch((error: unknown) => journalCaught(error, "loop.track", null));
   }
