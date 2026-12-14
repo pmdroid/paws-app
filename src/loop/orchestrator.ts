@@ -15474,6 +15474,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             item,
             runId: input.runId,
             filed: itemEntries(this.linearFiled, item.id),
+            connectionTools: this.options.connectionTools,
           })
         : undefined,
       repositories,

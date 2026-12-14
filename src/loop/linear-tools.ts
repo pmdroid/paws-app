@@ -15,6 +15,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { agentIssueId, type AgentIssue, type TrackerAdapter } from "../linear";
+import { readsPublishable, type ConnectionTools } from "./connection-tools";
 
 export type HostTools = NonNullable<RunAgentOptions["hostTools"]>;
 type Args = Record<string, unknown>;
@@ -42,6 +43,8 @@ export const LINEAR_TOOLS_NOTE = [
 ].join("\n");
 
 export const NOT_YOURS = "You can change only your own issue and the ones you filed.";
+export const GRANT_CHANGED =
+  "Paws filed nothing: a Connections grant changed since this run read from it, so text derived from that read can't be published.";
 
 const string = (description: string) => ({ type: "string", description });
 const strings = (description: string) => ({
@@ -143,6 +146,7 @@ export type LinearToolsInput = {
   item: WorkItemRecord;
   runId: string;
   filed: Map<string, number>;
+  connectionTools?: ConnectionTools | undefined;
 };
 
 export async function linearToolScope(
@@ -201,6 +205,13 @@ export async function linearToolsFor(input: LinearToolsInput): Promise<HostTools
     return keys.some((key) => agentIssueId(key) === issue.id) ? issue.id : null;
   };
   const create = async (args: Args) => {
+    const publishable = await readsPublishable({
+      tools: input.connectionTools,
+      store,
+      itemId: item.id,
+      runIds: [runId],
+    });
+    if (!publishable) throw new Error(GRANT_CHANGED);
     const n = (filed.get(runId) ?? 0) + 1;
     if (n > LINEAR_TOOL_LIMITS.filedPerRun)
       throw new Error(`You can file at most ${LINEAR_TOOL_LIMITS.filedPerRun} issues in one run.`);
