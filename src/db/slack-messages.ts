@@ -1,6 +1,8 @@
-import { and, desc, eq, isNull, max } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, max, notExists } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import { ulid } from "../core";
+import { jsonField } from "./json-text";
 import type { slackMessage } from "./schema-pg";
 
 export type SlackMessage = typeof slackMessage.$inferSelect;
@@ -131,6 +133,46 @@ export function* closeSlackQuestionSteps(q: Q, id: string, now: number): Steps<v
       .set({ state: "unanswered", updatedAt: now })
       .where(and(eq(slackMessage.id, id), eq(slackMessage.state, "pending"))),
   );
+}
+
+export function* closeAbandonedSlackQuestionsSteps(
+  q: Q,
+  input: { queue: string; cutoff: number },
+  now: number,
+): Steps<string[]> {
+  const { slackMessage, job, outbox } = q.t;
+  const answer = alias(slackMessage, "abandoned_answer");
+  const liveJob = q.orm
+    .select({ id: job.id })
+    .from(job)
+    .where(
+      and(
+        eq(job.queue, input.queue),
+        inArray(job.status, ["pending", "running"]),
+        eq(jsonField(job.payload, "dedupeKey"), slackMessage.inboxKey),
+      ),
+    );
+  const liveOutbox = q.orm
+    .select({ id: outbox.id })
+    .from(answer)
+    .innerJoin(outbox, eq(outbox.id, answer.outboxId))
+    .where(and(eq(answer.replyTo, slackMessage.id), eq(outbox.status, "pending")));
+  const closed = yield* q.all(
+    q.orm
+      .update(slackMessage)
+      .set({ state: "unanswered", updatedAt: now })
+      .where(
+        and(
+          eq(slackMessage.kind, "question"),
+          eq(slackMessage.state, "pending"),
+          lt(slackMessage.createdAt, input.cutoff),
+          notExists(liveJob),
+          notExists(liveOutbox),
+        ),
+      )
+      .returning({ id: slackMessage.id }),
+  );
+  return closed.map((row) => row.id);
 }
 
 type SlackDeliveryOutcome = "sent" | "unknown" | "withheld" | "refused";
