@@ -1,6 +1,6 @@
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { ulid } from "../core";
-import { type Q, type Steps } from "./db";
+import { type Db, type Q, type Steps } from "./db";
 import type { RunnerVerdictsMissing } from "./runner-verdicts";
 
 export type ItemPhaseObservation = {
@@ -138,4 +138,78 @@ export function* savePlacementObservationsSteps(
       volatile: ["vmDetail"],
       now,
     });
+}
+
+export function* advanceItemPhaseObservationSteps(
+  q: Q,
+  input: { itemId: string; operationId: string; code: string; context: Record<string, unknown> },
+  now: number,
+): Steps<void> {
+  const { itemPhaseObservation: o } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(o)
+      .set({ code: input.code, context: input.context, startedAt: now, lastSignalAt: now })
+      .where(and(eq(o.itemId, input.itemId), eq(o.operationId, input.operationId))),
+  );
+}
+
+export type ItemPhaseOperationInput = {
+  itemId: string;
+  operationId: string;
+  source: string;
+  code: string;
+  runId: string;
+  now: () => number;
+};
+
+export function itemPhaseOperation(store: Db, input: ItemPhaseOperationInput) {
+  const { itemId, source, runId, now } = input;
+  let operationId = input.operationId;
+  return {
+    begin: (context: Record<string, unknown> = {}, code = input.code) =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o, workItem } = q.t;
+        const item = yield* q.one(
+          q.orm.select({ version: workItem.version }).from(workItem).where(eq(workItem.id, itemId)),
+        );
+        if (!item) return;
+        const current = yield* q.all(
+          q.orm
+            .select({ operationId: o.operationId, code: o.code, itemVersion: o.itemVersion })
+            .from(o)
+            .where(and(eq(o.itemId, itemId), eq(o.source, source))),
+        );
+        const same = current.find((row) => row.code === code && row.itemVersion === item.version);
+        if (same) {
+          operationId = same.operationId;
+          return;
+        }
+        if (current.length)
+          yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
+        const at = now();
+        yield* q.exec(
+          q.orm.insert(o).values({
+            itemId,
+            operationId,
+            source,
+            code,
+            itemVersion: item.version,
+            runId,
+            context,
+            startedAt: at,
+            lastSignalAt: at,
+          }),
+        );
+      }),
+    advance: (code: string, context: Record<string, unknown> = {}) =>
+      store.transaction((q) =>
+        advanceItemPhaseObservationSteps(q, { itemId, operationId, code, context }, now()),
+      ),
+    end: () =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
+      }),
+  };
 }
