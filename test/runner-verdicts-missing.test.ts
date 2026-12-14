@@ -42,7 +42,13 @@ const SOURCES: [RunnerVerdictsMissing, string][] = [
   [{ missing: "workspace_missing" }, "This issue has no linked workspace."],
   [{ missing: "team_missing" }, "The issue’s team isn’t linked to the workspace."],
   [{ missing: "owner_missing" }, "The issue owner isn’t linked to a workspace member."],
-  [{ missing: "access_pending" }, "Waiting for access"],
+  [{ missing: "access_pending", access: "repository" }, "Waiting for repository access"],
+  [{ missing: "access_pending", access: "workspace" }, "Waiting for workspace access"],
+  [{ missing: "access_pending", access: "repository", denied: true }, "Repository access required"],
+  [
+    { missing: "access_pending", access: "workspace", denied: true },
+    "Active workspace membership required",
+  ],
   [{ missing: "authority_changed" }, "Rechecking who can run this issue"],
   [{ missing: "unreported" }, "Runner eligibility has not been reported for this item"],
 ];
@@ -117,4 +123,38 @@ test("placement names the missing link instead of returning null", async () => {
   expect(await outcome("no-owner")).toEqual({ missing: "owner_missing" });
 
   expect(await outcome("absent")).toEqual({ missing: "discard" });
+});
+
+test("placement names the failed access check and an explicit denial", async () => {
+  const db = await database();
+  const { pair, queue, userId } = await workspaceWithRunners(db);
+  await pair("agentbox", 1, [REPOSITORY]);
+  const outcome = (itemId: string) =>
+    db.run((q) => itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now: NOW }));
+
+  await queue("outside");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItemRepository)
+      .set({ repo: "elsewhere" })
+      .where(eq(q.t.workItemRepository.itemId, "outside")),
+  );
+  const outside = await outcome("outside");
+  expect(outside).toEqual({ missing: "access_pending", access: "repository" });
+  expect(runnerVerdictsMissingLine(outside as RunnerVerdictsMissing)).toBe(
+    "Waiting for repository access",
+  );
+
+  await queue("revoked");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workspaceMember)
+      .set({ revokedAt: NOW })
+      .where(eq(q.t.workspaceMember.userId, userId)),
+  );
+  const revoked = await outcome("revoked");
+  expect(revoked).toEqual({ missing: "access_pending", access: "workspace", denied: true });
+  expect(runnerVerdictsMissingLine(revoked as RunnerVerdictsMissing)).toBe(
+    "Active workspace membership required",
+  );
 });
