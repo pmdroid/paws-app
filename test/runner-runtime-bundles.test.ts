@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createServer } from "node:https";
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
-import { RunnerRequestError } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
+import { openRunnerDaemon, RunnerRequestError } from "../src/runner-daemon";
+import {
+  createRunnerKey,
+  initializeRunnerAuthority,
+  startRunnerListener,
+} from "../src/runner-identity";
 import { runnerFailureStatus, type RunnerCommand, type RunnerResult } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
 import { createFakeRunFileObjects, RunFileStorageError } from "../src/run-files";
@@ -16,6 +21,7 @@ import * as ws from "../src/workspace";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { serverIdentity } from "./local/runner-daemon";
 import { waitFor } from "./wait-for";
 
 const linuxUser =
@@ -101,8 +107,84 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     return { workspaceId, runnerId, runId: run.id, itemId: item.id };
   }
 
+  /**
+   * The runner daemon's own HTTPS client, enrolled against a listener that serves Paws' bundle
+   * route. `wire` makes the listener answer the next finishes with 404, as a Paws instance
+   * without the route would, or drop the receipt after storing it, as a lost response would.
+   */
+  async function httpsBundles(
+    runnerId: string,
+    order: string[],
+    wire: { finish404: number; loseFinish: number },
+  ) {
+    const authority = await initializeRunnerAuthority(join(root, "wire-issuer"));
+    const server = await serverIdentity(join(root, "wire-server"));
+    const route = bundles.createRunBundlesHttp(bundleStore);
+    const peers = new Set<string>();
+    const identity = { runnerId: "runner-wire", workspaceId: "workspace-wire" };
+    const enrollment = createServer(server, async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const issued = await authority.issue(JSON.parse(Buffer.concat(chunks).toString()).csr);
+      peers.add(issued.fingerprint);
+      const publicKeyPem = generateKeyPairSync("ed25519")
+        .publicKey.export({ type: "spki", format: "pem" })
+        .toString();
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          ...{ ...identity, status: "approved", certificate: issued.pem },
+          ...{ authority: authority.certificate, signingKeys: [{ keyId: "k", publicKeyPem }] },
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => enrollment.listen(0, "127.0.0.1", resolve));
+    const listener = await startRunnerListener({
+      tls: { ...server, ca: authority.certificate },
+      authorize: (peer) => peers.has(peer.fingerprint),
+      async fetch(request) {
+        const finish = new URL(request.url).pathname.endsWith("/bundles/finish");
+        if (finish && wire.finish404 > 0) {
+          wire.finish404--;
+          order.push("finish 404");
+          return Response.json({ error: "Not found" }, { status: 404 });
+        }
+        const response =
+          (await route(request, runnerId)) ?? Response.json({ error: "?" }, { status: 404 });
+        if (!finish || !response.ok) return response;
+        const receipt = (await response.clone().json()) as { kind: string; sequence: number };
+        order.push(`ready ${receipt.kind} ${receipt.sequence}`);
+        if (wire.loseFinish <= 0) return response;
+        wire.loseFinish--;
+        return Response.json({ error: "Bad gateway" }, { status: 502 });
+      },
+    });
+    const address = enrollment.address();
+    if (!address || typeof address === "string") throw new Error("Enrollment has no port");
+    const daemon = openRunnerDaemon({
+      root: join(root, "wire-daemon"),
+      controlPlaneUrl: `https://localhost:${address.port}`,
+      runnerApiUrl: `https://localhost:${listener.port}`,
+      serverCa: server.cert,
+    });
+    stopped.push(async () => {
+      daemon.close();
+      await listener.stop();
+      await new Promise((resolve) => enrollment.close(resolve));
+    });
+    await daemon.enroll("bundle-wire", "t".repeat(43));
+    return daemon;
+  }
+
   async function fixture(
-    options: { coordinator?: Coordinator; checkpoints?: number; bigFile?: boolean } = {},
+    options: {
+      coordinator?: Coordinator;
+      checkpoints?: number;
+      bigFile?: boolean;
+      /** Send bundles through the runner daemon's HTTPS client to Paws' bundle route. */
+      https?: boolean;
+      account?: { accountId: string; bindingId: string };
+    } = {},
   ) {
     const base = await enrolled();
     const source = join(root, "source");
@@ -156,7 +238,8 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
         prompt: "Fix",
       };
       await work.assign(command);
-      return command;
+      // The runner sees the account Paws bound; the store needs no binding row for this proof.
+      return options.account ? { ...command, account: options.account } : command;
     };
     const command = await assignFor(1);
     const spool = {
@@ -188,6 +271,9 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     const errors: string[] = [];
     const faults = { dropChunkAt: -1, loseFinish: false, crashBeforePush: false, crashed: false };
     const hang = () => new Promise<never>(() => {});
+    const wire = { finish404: 0, loseFinish: 0 };
+    let alive = true;
+    const transport = options.https ? await httpsBundles(base.runnerId, order, wire) : undefined;
     const coordinator = options.coordinator ?? "bundles";
     const access = (token: string) => ({ runnerId: base.runnerId, runId: base.runId, token });
     const asRunner = async <T>(operation: () => Promise<T>) => {
@@ -246,7 +332,7 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
             return { alreadyAdmitted: false };
           },
           async stop() {},
-          alive: () => true,
+          alive: () => alive,
         },
         daemon: {
           status: () => paired,
@@ -314,8 +400,9 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
             await gate();
             return { uri: "transcript" };
           },
-          async uploadBundle(_runId, chunk, token) {
+          async uploadBundle(runId, chunk, token) {
             await gate();
+            if (transport) return transport.uploadBundle(runId, chunk, token);
             if (coordinator === "absent") throw new RunnerRequestError(404);
             if (chunk.offset === faults.dropChunkAt) {
               faults.dropChunkAt = -1;
@@ -325,8 +412,9 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
             order.push(`chunk ${chunk.kind} ${chunk.sequence} ${chunk.offset}`);
             return receipt;
           },
-          async finishBundle(_runId, finish, token) {
+          async finishBundle(runId, finish, token) {
             await gate();
+            if (transport) return transport.finishBundle(runId, finish, token);
             if (coordinator === "absent") throw new RunnerRequestError(404);
             const receipt = await asRunner(() => bundleStore.finish(access(token), finish));
             order.push(`ready ${finish.kind} ${finish.sequence}`);
@@ -370,7 +458,11 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
       posted,
       errors,
       faults,
+      wire,
       tick,
+      stall() {
+        alive = false;
+      },
       assignFor,
       finish() {
         const path = join(directory, "result.json");
@@ -444,6 +536,46 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     expect(ready).toBeGreaterThanOrEqual(0);
     expect(f.order.indexOf("push refs/heads/paws/fixture")).toBeGreaterThan(ready);
     expect(f.order.filter((line) => line === "ready candidate 0").length).toBe(3);
+  }, 60_000);
+
+  test("over HTTPS, a 404 finish after Paws took the chunks and a lost receipt both hold the push", async () => {
+    const account = { accountId: "account-1", bindingId: "binding-1" };
+    const f = await fixture({ https: true, account });
+    f.wire.finish404 = 1;
+    f.wire.loseFinish = 1;
+    f.finish();
+    await until(f, () => f.posted.length > 0);
+
+    const push = f.order.indexOf("push refs/heads/paws/fixture");
+    expect(f.order.indexOf("finish 404")).toBeGreaterThanOrEqual(0);
+    expect(f.order.slice(0, push).filter((line) => line === "ready candidate 0")).toHaveLength(2);
+    expect(f.order.filter((line) => line.startsWith("push refs/heads/"))).toHaveLength(1);
+    const [receipt, ...others] = await f.receipts();
+    expect(others).toEqual([]);
+    expect(receipt).toMatchObject({ status: "ready", candidateSha: f.candidateSha });
+    const { candidateSha: _sha, ...outcome } = f.posted[0]!;
+    expect(outcome.account).toEqual(account);
+    expect(receipt!.outcome).toEqual(outcome);
+    expect(f.remoteBranch()).toBe(f.candidateSha);
+  }, 60_000);
+
+  test("a stalled worker's pending checkpoint reaches Paws before the failure result pushes it", async () => {
+    const f = await fixture({ checkpoints: 1 });
+    f.stall();
+    await f.restart();
+    await until(f, () => f.posted.length > 0);
+
+    const [checkpoint] = f.checkpointShas;
+    expect(f.posted[0]).toMatchObject({
+      failureReason: "worker_stalled",
+      candidateSha: checkpoint,
+    });
+    const ready = f.order.findIndex((line) => line.startsWith("ready checkpoint "));
+    expect(ready).toBeGreaterThanOrEqual(0);
+    expect(f.order.indexOf("push refs/heads/paws/fixture")).toBeGreaterThan(ready);
+    expect(await f.receipts()).toEqual([
+      expect.objectContaining({ kind: "checkpoint", status: "ready", candidateSha: checkpoint }),
+    ]);
   }, 60_000);
 
   test("checkpoints reach Paws with increasing sequences before their events and pushes", async () => {
