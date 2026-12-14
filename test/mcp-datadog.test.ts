@@ -27,6 +27,7 @@ import { openToolRegistry } from "../src/tool-registry";
 import { tempHome } from "./helpers";
 import { sqlRun, tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
+import { waitFor } from "./wait-for";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -76,6 +77,8 @@ function fakeDatadog() {
   const tokens = new Map<string, { host: string; mode: Mode }>();
   const calls: Record<string, unknown>[] = [];
   const hosts: string[] = [];
+  // Tests set this to hold Datadog's metric answer until they release it.
+  const metricGate: { held?: Promise<void> } = {};
   const fetch = async (url: string | URL, init?: RequestInit) => {
     const request = new Request(String(url), init);
     const host = new URL(request.url).host;
@@ -98,6 +101,7 @@ function fakeDatadog() {
     server.setRequestHandler(CallToolRequestSchema, async (call) => {
       calls.push({ tool: call.params.name, ...call.params.arguments });
       if (call.params.name === "get_datadog_metric") {
+        await metricGate.held;
         const { from, to } = call.params.arguments ?? {};
         const invalid = typeof from !== "string" || typeof to !== "string";
         const denied = known.mode === "no_metrics";
@@ -125,7 +129,7 @@ function fakeDatadog() {
     await server.connect(transport);
     return transport.handleRequest(request);
   };
-  return { fetch, tokens, calls, hosts };
+  return { fetch, tokens, calls, hosts, metricGate };
 }
 
 async function setup() {
@@ -681,4 +685,67 @@ test("a bound metric tool refuses after the admin changes the approved service",
   });
   expect(answer.isError).toBe(true);
   expect(s.datadog.calls.filter((call) => call.tool === "get_datadog_metric")).toHaveLength(0);
+});
+
+async function boundMetricTool() {
+  const s = await setup();
+  await s.save("ddsat_metrics");
+  await approveChannel(s);
+  await s.grants.grant(s.w1, {
+    connectionId: (await s.binding()).connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.summarize_metric",
+    resource: "checkout@prod/trace.http.request.hits",
+    modelProvider: "anthropic",
+  });
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const bound = await s.registry.bind(inChannel(s.w1));
+  const metricCalls = () => s.datadog.calls.filter((call) => call.tool === "get_datadog_metric");
+  const summarize = () =>
+    bound.call("datadog_summarize_metric", { metric: "trace.http.request.hits" });
+  return { s, summarize, metricCalls };
+}
+
+test("a bound metric tool sends nothing after MCP servers are switched off", async () => {
+  const { s, summarize, metricCalls } = await boundMetricTool();
+  await writeExperimentalSettings(s.home, { mcpServers: false, slackAgent: true });
+  expect((await summarize()).isError).toBe(true);
+  expect(metricCalls()).toHaveLength(0);
+});
+
+test("a metric answer is withheld when the approved scope changes while Datadog answers", async () => {
+  const { s, summarize, metricCalls } = await boundMetricTool();
+  let release!: () => void;
+  s.datadog.metricGate.held = new Promise<void>((resolve) => (release = resolve));
+  const pending = summarize();
+  await waitFor(() => metricCalls().length === 1);
+  await s.save(undefined, { env: "staging" });
+  release();
+  const answer = await pending;
+  expect(answer.isError).toBe(true);
+  expect(answer.text).not.toContain("summaries");
+});
+
+test("the longest accepted metric name still fits a grant resource", async () => {
+  const { s, metricCalls } = await boundMetricTool();
+  const [service, env, metric] = ["s".repeat(60), "e".repeat(60), `m${"x".repeat(77)}`];
+  const grant = s.grants.grant(s.w1, {
+    connectionId: (await s.binding()).connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.summarize_metric",
+    resource: `${service}@${env}/${metric}`,
+    modelProvider: "anthropic",
+  });
+  await expect(grant).resolves.toBeDefined();
+  const bound = await s.registry.bind(inChannel(s.w1));
+  const tooLong = await bound.call("datadog_summarize_metric", { metric: `${metric}x` });
+  expect(tooLong).toEqual({
+    text: "The arguments don't match the tool's schema.",
+    isError: true,
+  });
+  expect(metricCalls()).toHaveLength(0);
 });

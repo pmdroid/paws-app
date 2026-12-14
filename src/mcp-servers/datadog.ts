@@ -58,7 +58,9 @@ export const DATADOG_PROVIDER = "datadog";
 export const DATADOG_FEDERATED = "aws-workload-identity";
 const TOOL = "search_datadog_monitors";
 const METRIC_TOOL = "get_datadog_metric";
-const METRIC_NAME = /^[A-Za-z][A-Za-z0-9_.]{0,149}$/;
+// 78 characters, so `<service>@<env>/<metric>` fits the 200-character grant resource
+// even with 60-character service and env tags.
+const METRIC_NAME = /^[A-Za-z][A-Za-z0-9_.]{0,77}$/;
 const TAG_VALUE = /^[a-z0-9][a-z0-9_./-]{0,59}$/;
 const DAY = 86_400_000;
 const FAILURES = {
@@ -476,10 +478,11 @@ export function datadogStatus(
 }
 
 export function datadogToolSource(options: DatadogOptions): ToolSource {
+  const enabled = () => (options.enabled ?? (async () => true))().catch(() => false);
   return {
     id: DATADOG_PROVIDER,
     async tools(context) {
-      if (!(await (options.enabled ?? (async () => true))().catch(() => false))) return [];
+      if (!(await enabled())) return [];
       const owner = shared(context.workspaceId);
       const binding = await readDatadogBinding(options.store, context.workspaceId);
       const view = await options.connections
@@ -523,24 +526,31 @@ export function datadogToolSource(options: DatadogOptions): ToolSource {
         fields: "service env metric hours summaries withheld points min max avg last".split(" "),
         async invoke({ args, resource, credential }) {
           if (resource !== metricResource(args)) throw new Error("Not an approved metric.");
-          // The admin may have changed the approved scope since this turn bound its tools.
-          const current = await readDatadogBinding(options.store, context.workspaceId);
-          const latest = await options.connections
-            .get(owner, binding.connectionId)
-            .catch(() => null);
-          if (
-            current?.revision !== binding.revision ||
-            current.connectionId !== binding.connectionId ||
-            resourceOf(current) !== resourceOf(binding) ||
-            datadogProblem(current, latest) !== null
-          )
-            throw new Error("The approved Datadog scope changed.");
+          // The admin may switch MCP servers off or change the approved scope after this
+          // turn bound its tools, or while Datadog is answering: check before and after.
+          const stillApproved = async () => {
+            const current = await readDatadogBinding(options.store, context.workspaceId);
+            const latest = await options.connections
+              .get(owner, binding.connectionId)
+              .catch(() => null);
+            if (
+              !(await enabled()) ||
+              current?.revision !== binding.revision ||
+              current.connectionId !== binding.connectionId ||
+              resourceOf(current) !== resourceOf(binding) ||
+              datadogProblem(current, latest) !== null
+            )
+              throw new Error("The approved Datadog scope changed.");
+          };
+          await stillApproved();
           const hours = typeof args.hours === "number" ? args.hours : 1;
-          return summarizeDatadogMetric(current, credential, {
+          const answer = await summarizeDatadogMetric(binding, credential, {
             metric: String(args.metric),
             hours,
             ...(options.connection && { connection: options.connection }),
           });
+          await stillApproved();
+          return answer;
         },
       };
       return [search, summary];
