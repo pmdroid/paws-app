@@ -1,12 +1,14 @@
 import { loadSettings, resolveAgentProfiles, type AgentProfiles } from "../config";
 import type { RepositoryBinding } from "../core";
 import {
+  afterCommit,
   getLinearSessionSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
+  releaseIssueVmSteps,
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceUserIdForLinearUserSteps,
@@ -16,7 +18,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { issueVmAllowanceSteps } from "../issue-vm";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { LinearIntakeRefusedError } from "../linear";
 import type { RepositoryConfig } from "../repository-config";
 import { itemOwnerScopeSteps } from "../runner-placement";
@@ -199,7 +201,12 @@ export function* itemRunnersSteps(
 ): Steps<ItemRunnerVerdicts | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || !config) return null;
-  if (item.brief?.issueVmIntake && !(yield* ownerRunnerInsteadSteps(state, q, itemId))) return null;
+  if (
+    item.brief?.issueVmIntake &&
+    !(yield* issueVmsOffReleaseSteps(state, q, item)) &&
+    !(yield* ownerRunnerInsteadSteps(state, q, itemId))
+  )
+    return null;
   const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
   if (!profile) return null;
   const verdicts = yield* itemRunners(
@@ -228,6 +235,25 @@ export function* itemRunnersSteps(
   const member = yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId);
   const text = `No runner can take this issue: ${member?.name ?? "Its owner"} has no runner and issue VMs are off.`;
   return { ...verdicts, issueVmsOff: true, runnerHold: { text } };
+}
+
+function* issueVmsOffReleaseSteps(
+  state: IssueVmPlacementState,
+  q: Q,
+  item: WorkItemRecord,
+): Steps<boolean> {
+  if (state.options.issueVm && state.options.issueVmProvidersAvailable?.() !== false) {
+    const scope = yield* itemOwnerScopeSteps(q, item.id);
+    if (!scope) return false;
+    const owner = { workspaceId: scope.workspaceId, memberUserId: scope.ownerUserId };
+    if ((yield* issueVmAllowanceSteps(q, { ...owner, at: state.now() })) !== 0) return false;
+  }
+  const vm = yield* latestItemIssueVmSteps(q, item.id);
+  if (!hasLiveIssueVm(vm)) return true;
+  if (item.state !== "queued") return false;
+  if (!(yield* releaseIssueVmSteps(q, { id: vm!.id, now: state.now() }))) return false;
+  afterCommit(q, () => journal(`issue_vm_released vm=${vm!.id} item=${item.id}`));
+  return true;
 }
 
 export function* ownerHasRunnerSteps(
