@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { connectionStatus, createConnectionSettings } from "./connection-settings";
+import { createConnectionSettings } from "./connection-settings";
 import { unmountReactRoots } from "./react-roots";
 import { setExperimentShown, setSettingsAdmin } from "./settings-pages";
 
@@ -14,74 +14,33 @@ let confirmAnswer: boolean;
 const sentry = {
   id: "01SENTRY",
   provider: "sentry",
-  identityKind: "app_installation" as const,
+  identityKind: "provider_key",
   externalInstallationId: "inst-1",
+  endpoint: "https://sentry.io",
   state: "active",
-  health: "ok" as "ok" | "unknown" | "failing",
+  health: "ok",
   failure: null as string | null,
-  expiresAt: null,
 };
-const expired = { ...sentry, id: "01EXPIRED", provider: "datadog", state: "expired" };
 const grant = {
   id: "01GRANT",
   connectionId: sentry.id,
-  provider: "sentry",
-  destination: "slack_channel",
-  channelId: "C0ONE",
+  destination: "planning",
   operation: "sentry.list_issues",
   resource: "project-1",
-  modelProvider: "anthropic",
 };
-const preview = (allowed: unknown[]) => [
-  {
-    destination: "slack_channel",
-    modelProvider: "anthropic",
-    limits: { calls: 8, answerBytes: 8192 },
-    closed: null,
-    allowed,
-  },
-  {
-    destination: "planning",
-    modelProvider: "runner",
-    limits: { calls: 32, answerBytes: 16384 },
-    closed: null,
-    allowed: [],
-  },
-  {
-    destination: "code",
-    modelProvider: "runner",
-    limits: { calls: 64, answerBytes: 16384 },
-    closed: null,
-    allowed: [],
-  },
-];
-const access = (grants: unknown[]) => ({
-  channel: { teamId: "T0ONE", channelId: "C0ONE" },
-  slackModel: { provider: "anthropic", model: "claude", agent: "api" },
-  connections: [sentry, expired],
+const access = (grants: (typeof grant)[]) => ({
+  connections: [
+    sentry,
+    { ...sentry, id: "01OLD", state: "expired" },
+    { ...sentry, id: "01GONE", state: "disconnected" },
+    { ...sentry, id: "01BAD", health: "failing", failure: "Refused." },
+  ],
   grants,
-  preview: preview(grants.length ? [{ ...grant, grantId: grant.id }] : []),
+  preview: [
+    { destination: "planning", available: grants, waiting: [] },
+    { destination: "code", available: [], waiting: grants },
+  ],
 });
-const installations = [
-  {
-    source: "linear",
-    status: "active",
-    detail: null,
-    organization: { id: "org", name: "Acme" },
-    account: { type: "linear_app", id: "app" },
-    manage: "/workspace/integrations",
-    connection: null,
-  },
-  {
-    source: "github",
-    status: "missing",
-    detail: "Install the GitHub App in Integrations.",
-    organization: null,
-    account: { type: "github_app_installation", id: null },
-    manage: "/workspace/integrations",
-    connection: null,
-  },
-];
 
 beforeEach(() => {
   window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/connections" });
@@ -91,15 +50,10 @@ beforeEach(() => {
       name === "window"
         ? window
         : name === "confirm"
-          ? (text: string) => {
-              confirmations.push(text);
-              return confirmAnswer;
-            }
+          ? (text: string) => confirmations.push(text) > 0 && confirmAnswer
           : (window as unknown as Record<string, unknown>)[name];
   }
-  calls = [];
-  confirmations = [];
-  confirmAnswer = false;
+  [calls, confirmations, confirmAnswer] = [[], [], false];
   setSettingsAdmin(true);
   setExperimentShown("slackAgent", true);
 });
@@ -108,8 +62,8 @@ afterEach(async () => {
   await unmountReactRoots();
   setExperimentShown("slackAgent", false);
   setExperimentShown("mcpServers", false);
+  setSettingsAdmin(true);
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
-  saved.clear();
   await window.happyDOM.close();
 });
 
@@ -117,24 +71,11 @@ async function until(ready: () => boolean) {
   while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function mounted(grants: unknown[] = [grant]) {
-  let current = access(grants);
+async function mounted() {
+  let current = access([grant]);
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createConnectionSettings(() => async (method, path, body) => {
     calls.push({ method, path, ...(body === undefined ? {} : { body }) });
-    if (path === "/api/settings/connections") return { installations };
-    if (path === "/api/settings/mcp-servers")
-      return {
-        servers: [
-          {
-            id: "grafana",
-            name: "Grafana",
-            enabled: true,
-            allowedTools: ["a", "b"],
-            slackChannel: true,
-          },
-        ],
-      };
     if (method === "DELETE" && path.startsWith("/api/settings/connections/access/"))
       current = access([]);
     if (method === "POST" && path === "/api/settings/connections/access") current = access([grant]);
@@ -144,117 +85,82 @@ async function mounted(grants: unknown[] = [grant]) {
   return root;
 }
 
-const click = (root: HTMLElement, selector: string) =>
-  root.querySelector<HTMLElement>(selector)!.dispatchEvent(new Event("click", { bubbles: true }));
+const text = (root: HTMLElement, selector: string) =>
+  root.querySelector(selector)?.textContent ?? "";
+const click = (root: HTMLElement, action: string) =>
+  root
+    .querySelector<HTMLElement>(`[data-connections="${action}"]`)!
+    .dispatchEvent(new Event("click", { bubbles: true }));
 
-test("an admin sees installs, connections, rules and the channel preview, with only Paws reads", async () => {
+test("an admin sees connections, rules and what each destination receives", async () => {
   const root = await mounted();
-  expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual([
-    "GET /api/settings/connections",
-    "GET /api/settings/connections/access",
-  ]);
-  expect(root.querySelector('[data-installation-status="linear"]')?.textContent).toBe("Installed");
-  expect(root.querySelector('[data-installation-status="github"]')?.textContent).toBe(
-    "Not installed",
-  );
-  expect(root.querySelector('[data-connections="use:linear"]')).not.toBeNull();
-  expect(root.querySelector('[data-connections="use:github"]')).toBeNull();
-  expect(root.querySelector(`[data-connection-status="${sentry.id}"]`)?.textContent).toBe(
+  expect(calls).toEqual([{ method: "GET", path: "/api/settings/connections/access" }]);
+  expect(text(root, `[data-connection-status="${sentry.id}"]`)).toBe(
     "Active · last read passed · 1 access rule",
   );
-  expect(root.querySelector(`[data-connection-status="${expired.id}"]`)?.textContent).toContain(
-    "Expired",
-  );
-  expect(root.querySelector(`[data-connections-catalog="${sentry.id}"]`)).not.toBeNull();
-  expect(root.querySelector(`[data-connections-test="${sentry.id}"]`)).not.toBeNull();
-  expect(root.querySelector(`[data-connections="disconnect:${sentry.id}"]`)).not.toBeNull();
-  const channel = root.querySelector('[data-preview="slack_channel"]')!.textContent!;
-  expect(channel).toContain("Everyone in channel C0ONE");
-  expect(channel).toContain("sentry.list_issues on project-1");
-  expect(root.querySelector('[data-preview="planning"]')?.textContent).toContain("Nothing");
-  expect(root.querySelector("[data-mcp-prerequisite]")?.textContent).toContain(
-    "MCP servers are off",
-  );
-  const destination = root.querySelector<HTMLSelectElement>("#connections-destination")!;
-  expect([...destination.options].map((option) => option.value)).toEqual([
-    "slack_channel",
-    "planning",
-    "code",
-  ]);
-  const choices = root.querySelector<HTMLSelectElement>("#connections-connection")!;
-  expect([...choices.options].map((option) => option.value)).toEqual(["", sentry.id]);
+  expect(text(root, '[data-connection-status="01OLD"]')).toContain("Expired");
+  expect(text(root, '[data-connection-status="01GONE"]')).toContain("Disconnected");
+  expect(text(root, '[data-connection="01BAD"]')).toContain("Next: Refused.");
+  expect(root.querySelector('[data-connections="disconnect:01GONE"]')).toBeNull();
+  expect(text(root, "[data-providers]")).toContain("isn't available yet");
+  expect(text(root, `[data-grant="${grant.id}"]`)).toContain("Planning sessions · sentry · inst-1");
+  expect(text(root, '[data-preview="slack"]')).toContain("doesn't use connection reads yet");
+  expect(text(root, '[data-preview="planning"]')).toContain("sentry.list_issues on project-1");
+  expect(text(root, '[data-preview="code"]')).toContain("not offered until");
+  expect(text(root, "[data-mcp-prerequisite]")).toContain("MCP servers are off");
+  const options = (id: string) =>
+    [...root.querySelector<HTMLSelectElement>(`#connections-${id}`)!.options].map((o) => o.value);
+  expect(options("destination")).toEqual(["planning", "code"]);
+  expect(options("connection")).toEqual(["", sentry.id, "01BAD"]);
 });
 
-test("disconnecting asks a specific question and does nothing when declined", async () => {
+test("disconnecting names the credential and does nothing when declined", async () => {
   const root = await mounted();
-  click(root, `[data-connections="disconnect:${sentry.id}"]`);
-  expect(confirmations).toHaveLength(1);
-  expect(confirmations[0]).toContain("shared sentry credential for the whole workspace");
-  expect(confirmations[0]).toContain("1 access rule stops");
+  click(root, `disconnect:${sentry.id}`);
+  expect(confirmations[0]).toBe(
+    "Disconnect sentry · inst-1 for the whole workspace? Paws deletes the stored credential. Reconnecting needs a new one. Its 1 access rule stop allowing reads at once.",
+  );
   expect(calls.some((call) => call.method === "DELETE")).toBe(false);
   confirmAnswer = true;
-  click(root, `[data-connections="disconnect:${sentry.id}"]`);
+  click(root, `disconnect:${sentry.id}`);
   await until(() => calls.some((call) => call.method === "DELETE"));
   expect(calls.find((call) => call.method === "DELETE")?.path).toBe(
     `/api/settings/connections/${sentry.id}`,
   );
 });
 
-test("removing a rule empties the preview, and adding one sends the channel's model", async () => {
+test("legacy MCP exposure is stated while the MCP switch is on", async () => {
+  setExperimentShown("mcpServers", true);
   const root = await mounted();
-  click(root, `[data-connections="revoke:${grant.id}"]`);
+  expect(text(root, "[data-mcp-exposure]")).toContain("without an access rule");
+});
+
+test("removing a rule shows what remains, and adding one sends only the rule", async () => {
+  const root = await mounted();
+  click(root, `revoke:${grant.id}`);
   await until(() => root.querySelector("[data-grants-empty]") !== null);
-  expect(root.querySelector('[data-preview="slack_channel"]')?.textContent).toContain("Nothing");
-  const set = (id: string, value: string) => {
-    const field = root.querySelector<HTMLInputElement>(`#${id}`)!;
-    field.value = value;
-  };
-  set("connections-connection", sentry.id);
-  set("connections-operation", "sentry.list_issues");
-  set("connections-resource", "project-1");
+  expect(text(root, '[data-preview="planning"]')).toContain("Nothing");
+  const set = (id: string, value: string) =>
+    (root.querySelector<HTMLInputElement>(`#connections-${id}`)!.value = value);
+  set("destination", "code");
+  set("connection", sentry.id);
+  set("operation", "sentry.list_issues");
+  set("resource", "project-1");
   root
     .querySelector("#connections-form")!
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await until(() => root.querySelector(`[data-grant="${grant.id}"]`) !== null);
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({
     connectionId: sentry.id,
-    destination: "slack_channel",
+    destination: "code",
     operation: "sentry.list_issues",
     resource: "project-1",
-    modelProvider: "anthropic",
   });
 });
 
-test("legacy MCP servers show what they expose while the MCP switch is on", async () => {
-  setExperimentShown("mcpServers", true);
-  const root = await mounted([]);
-  await until(() => root.querySelector('[data-mcp-exposure="grafana"]') !== null);
-  expect(root.querySelector('[data-mcp-exposure="grafana"]')?.textContent).toBe(
-    "Legacy: 2 tools offered to every agent run and the Slack channel",
-  );
-  expect(root.querySelector("[data-grants-empty]")).not.toBeNull();
-});
-
-test("a member gets an empty page and Paws is never asked", async () => {
+test("a member gets an empty page and Paws is never asked", () => {
   setSettingsAdmin(false);
   const root = window.document.createElement("div") as unknown as HTMLElement;
-  createConnectionSettings(() => async (method, path) => {
-    calls.push({ method, path });
-    return {};
-  }).mount(root, "http://127.0.0.1:8787");
-  expect(root.textContent).toBe("");
-  expect(root.querySelector("button, a, input, select")).toBeNull();
-  expect(calls).toEqual([]);
-  setSettingsAdmin(true);
-});
-
-test("each failure state names its next step", () => {
-  const view = { ...sentry, health: "unknown" as const };
-  expect(connectionStatus({ ...view, state: "disconnected" }).label).toBe("Disconnected");
-  expect(connectionStatus({ ...view, state: "expired" }).next).toBe("Refresh or reconnect it");
-  expect(connectionStatus({ ...view, state: "unverified" }).label).toBe("Not verified");
-  expect(
-    connectionStatus({ ...view, health: "failing", failure: "The provider refused it." }),
-  ).toEqual({ label: "Failed", next: "The provider refused it." });
-  expect(connectionStatus(view)).toEqual({ label: "Active", next: null });
+  createConnectionSettings(() => async () => calls.push({ method: "", path: "" })).mount(root, "x");
+  expect([root.textContent, calls.length]).toEqual(["", 0]);
 });
