@@ -110,11 +110,11 @@ function iso(at: number | null | undefined): string | null {
   return at === null || at === undefined ? null : new Date(at).toISOString();
 }
 
-function names(audience: PhaseAudience, names: ReadonlyMap<string, string>) {
+function visibleRunnerName(audience: PhaseAudience, known: ReadonlyMap<string, string>) {
   return (runnerId: string | null | undefined): string | null => {
     if (!runnerId || audience.kind !== "dashboard") return null;
     if (audience.runnerNames !== "all" && !audience.runnerNames.has(runnerId)) return null;
-    return names.get(runnerId) ?? null;
+    return known.get(runnerId) ?? null;
   };
 }
 
@@ -361,7 +361,7 @@ function draftFor(
 ): Draft {
   const state = facts.item.state;
   const entered = facts.entry?.at ?? (state === "planning" ? facts.item.createdAt : null);
-  const runnerName = names(audience, runnerNames);
+  const runnerName = visibleRunnerName(audience, runnerNames);
   const inactive = INACTIVE[state];
   if (inactive) return { code: inactive[0], text: inactive[1], kind: "inactive", since: entered };
   if (state === "failed")
