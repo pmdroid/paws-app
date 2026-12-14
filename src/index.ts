@@ -542,6 +542,7 @@ import {
   createLocalRunBundleObjects,
   createS3RunBundleObjects,
   loadRunBundleKey,
+  publishStoredBundle,
   RUN_BUNDLE_KEY_FILE,
 } from "./runner-bundles";
 import {
@@ -573,6 +574,8 @@ import {
   createFindingGroupHelper,
   fetchRunnerCandidate,
   type GitHubCommits,
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
   remoteCommandsGoneSteps,
   storedSessionMoveSteps,
 } from "./runner-backend";
@@ -2308,6 +2311,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           instanceId: instance.id,
           takeOver: (only) =>
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
+        }),
+      );
+      created.jobs.register(
+        PUBLICATION_RECOVERY_JOB,
+        publicationRecoveryHandler(store, async (stored, branch) => {
+          const bundles = (await runnerReady)?.runBundles;
+          const receipt = await bundles?.receipt(stored.id, stored.workspaceId);
+          if (!bundles || !receipt) throw new Error("The stored candidate bundle is unavailable.");
+          const [owner = "", repo = ""] = receipt.repository.split("/");
+          const remoteUrl = githubHttpsUrl(owner, repo);
+          const repository = { owner, repo, remoteUrl };
+          const github = githubBinding(authProvider(runtime, repository, "write", resolveApp));
+          if (!github) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
+          const { client, tokenProvider } = github;
+          const expected = receipt.expectedHead;
+          const publish = { bundles, client, tokenProvider, ref: branch, expected };
+          await publishStoredBundle(receipt, publish);
         }),
       );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {

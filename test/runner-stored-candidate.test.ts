@@ -3,8 +3,8 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { EMPTY_CLOSEOUT_POLICY, writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
@@ -26,7 +26,14 @@ import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import type { GitHubClient } from "../src/github";
-import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
+import {
+  createRemoteAgentRunner,
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
+  type GitHubCommits,
+} from "../src/runner-backend";
+import { createRunBundles } from "../src/runner-bundles";
+import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -50,7 +57,19 @@ afterAll(() => {
   });
 });
 
-test("with mirrors off a runner run starts from the stored candidate and never clones a mirror", async () => {
+test(
+  "with mirrors off a runner run starts from the stored candidate and never clones a mirror",
+  () => storedCandidateRun(false),
+  60_000,
+);
+
+test(
+  "a runner lost after sealing its candidate is published from its bundle without a second turn",
+  () => storedCandidateRun(true),
+  60_000,
+);
+
+async function storedCandidateRun(lose: boolean) {
   const root = mkdtempSync(join(tmpdir(), "paws-stored-candidate-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -200,6 +219,10 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
+  const bundles = createRunBundles({
+    ...{ db, work, objects: createFakeRunFileObjects(), key: randomBytes(32) },
+  });
+  const published: (string | null)[] = [];
   const identifiers = ["ENG-1"];
   const placement = createRunnerPlacement({ store: db });
   const backend = createRemoteAgentRunner({
@@ -229,6 +252,13 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     })),
   );
   const jobs = new JobLoop(db, clock, { concurrency: 2, pollMs: 5 });
+  jobs.register(
+    PUBLICATION_RECOVERY_JOB,
+    publicationRecoveryHandler(db, async (stored) => {
+      published.push(stored.expectedHead);
+      pushed = true;
+    }),
+  );
   const outbox = new OutboxDispatcher(db, clock);
   const orchestrator = attachOrchestrator({
     store: db,
@@ -265,10 +295,12 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const started = new Set<string>();
   const sim = { stopped: false };
   const handled = new Set<string>();
+  let vanished = false;
+  const runs: string[] = [];
   const runner = (async () => {
     while (!sim.stopped) {
-      await work.heartbeat(runnerId, 8);
-      for (const envelope of await work.commands(runnerId)) {
+      if (!vanished) await work.heartbeat(runnerId, 8);
+      for (const envelope of vanished ? [] : await work.commands(runnerId)) {
         const command = JSON.parse(
           Buffer.from(envelope.payload, "base64url").toString(),
         ) as RunnerCommand;
@@ -290,13 +322,38 @@ test("with mirrors off a runner run starts from the stored candidate and never c
             (await listWorkItems(db)).find((item) => item.currentRunId === command.runId)!
               .linearIdentifier,
           );
-          pushed = true;
+          runs.push(command.id);
+          pushed = !lose;
           const { token } = await work.issueGrant({
             runnerId,
             runId: command.runId,
             commandId: command.id,
             generation: command.generation,
           });
+          if (lose) {
+            const access = { runnerId, runId: command.runId, token };
+            const file = join(root, "candidate.bundle");
+            await git(["-C", source, "bundle", "create", "-q", file, `${main}..HEAD`]);
+            const bytes = readFileSync(file);
+            const sha256 = createHash("sha256").update(bytes).digest("hex");
+            const at = { generation: command.generation, kind: "candidate" as const, sequence: 0 };
+            const data = bytes.toString("base64");
+            await bundles.upload(access, { ...at, offset: 0, sha256, data });
+            await bundles.finish(access, {
+              ...{ ...at, sizeBytes: bytes.length, sha256, baseSha: main, candidateSha: candidate },
+              ...{ expectedHead: null, outcome: receipt(command) },
+            });
+            vanished = true;
+            clock.advance(Date.now() + 1_000 - clock.now());
+            await db.run(function* (q) {
+              yield* runnerRow(q, runnerId, { lastSeenAt: 0 });
+              const { runnerWork: w } = q.t;
+              yield* q.exec(
+                q.orm.update(w).set({ leaseUntil: 0 }).where(eq(w.runId, command.runId)),
+              );
+            });
+            continue;
+          }
           await results.submit({
             runnerId,
             runId: command.runId,
@@ -379,6 +436,8 @@ test("with mirrors off a runner run starts from the stored candidate and never c
       await Bun.sleep(10);
     expect(await checkpoint(), detail).toMatchObject({ baseSha: main, wipCommit: candidate });
     expect(existsSync(join(root, "repos"))).toBe(false);
+    expect(runs).toHaveLength(1);
+    expect(published).toEqual(lose ? [null] : []);
   } finally {
     controller.abort();
     await orchestrator.shutdown().catch(() => undefined);
@@ -388,7 +447,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     await close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 60_000);
+}
 
 function receipt(command: RunnerCommand) {
   return {

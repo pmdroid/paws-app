@@ -9,6 +9,7 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
+import * as recovery from "../src/runner-backend/publication-recovery";
 import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
@@ -414,7 +415,22 @@ describe("run bundles", () => {
         ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
       });
-    return { base, candidate, remote, publish, calls, wrong, client, reads: () => reads };
+    const pushed: recovery.PublishReceipt = async (r, ref) => {
+      await publish(ref, r.expectedHead, (await b.receipt(r.id, r.workspaceId))!);
+    };
+    return {
+      base,
+      candidate,
+      remote,
+      publish,
+      pushed,
+      calls,
+      wrong,
+      client,
+      access,
+      receipt,
+      ...{ reads: () => reads },
+    };
   }
 
   test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
@@ -470,5 +486,86 @@ describe("run bundles", () => {
     expect(await s.publish("fix#123", s.base)).toEqual({ ref: "fix#123", head: s.candidate });
     expect(sh(s.remote, "git rev-parse 'fix#123'")).toBe(s.candidate);
     expect(s.calls).toContain("GET /repos/fixture/repository/git/ref/heads/fix%23123");
+  });
+
+  async function lost(s: Awaited<ReturnType<typeof storedCandidate>>) {
+    const { runId, commandId: id } = s.access;
+    const lostWork = { id, runId, generation: 1 };
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ branchName: "paws/item" })
+        .where(eq(q.t.workItem.currentRunId, runId)),
+    );
+    const scheduled = () =>
+      db.transaction((q) => recovery.recoverLostPublicationSteps(q, lostWork, clock));
+    expect(await scheduled()).toBe(true);
+    expect(await scheduled()).toBe(true);
+    const jobs = await db.run((q) =>
+      q.all(
+        q.orm.select().from(q.t.job).where(eq(q.t.job.queue, recovery.PUBLICATION_RECOVERY_JOB)),
+      ),
+    );
+    expect(jobs.map((job) => job.payload)).toEqual([{ receiptId: s.receipt.id }]);
+    const results = () =>
+      db.run((q) =>
+        q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, runId))),
+      );
+    return { job: jobs[0] as unknown as store.Job, results, runId };
+  }
+
+  test("a replacement publishes a lost runner's sealed candidate once, without another turn", async () => {
+    const s = await storedCandidate("recover");
+    const { job, results, runId } = await lost(s);
+    const assignment = await db.run((q) => store.runnerWorkAssignmentSteps(q, runId));
+    expect(assignment?.endedAt).not.toBeNull();
+    const handle = recovery.publicationRecoveryHandler(db, s.pushed, now);
+    await handle(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
+    await handle(job);
+    expect(s.reads()).toBe(1);
+    const recorded = await results();
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ generation: 1, commandId: s.access.commandId });
+    expect(recorded[0]!.payload).toMatchObject({
+      candidateSha: s.candidate,
+      stopReason: "end_turn",
+    });
+  });
+
+  test("a recovery retries outages and never overwrites a moved branch or publishes stale work", async () => {
+    const s = await storedCandidate("guards");
+    const { job, results, runId } = await lost(s);
+    const outage = recovery.publicationRecoveryHandler(db, async () => {
+      throw new Error("GitHub is unavailable");
+    });
+    await expect(outage(job)).rejects.toThrow("GitHub is unavailable");
+
+    sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    const theirs = sh(s.remote, "git rev-parse paws/item");
+    await recovery.publicationRecoveryHandler(db, s.pushed)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(theirs);
+    expect(await results()).toHaveLength(0);
+
+    const pushes: string[] = [];
+    const counted = recovery.publicationRecoveryHandler(db, async (_r, branch) => {
+      pushes.push(branch);
+    });
+    await seed(db, (q) =>
+      q.orm.update(q.t.runnerWork).set({ generation: 2 }).where(eq(q.t.runnerWork.runId, runId)),
+    );
+    await counted(job);
+    await seed(db, (q) =>
+      q.orm.update(q.t.runnerWork).set({ generation: 1 }).where(eq(q.t.runnerWork.runId, runId)),
+    );
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "cancelled" })
+        .where(eq(q.t.workItem.currentRunId, runId)),
+    );
+    await counted(job);
+    expect(pushes).toEqual([]);
+    expect(await results()).toHaveLength(0);
   });
 });

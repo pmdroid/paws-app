@@ -173,6 +173,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
+import { awaitRecoveredPublication, recoverLostPublicationSteps } from "./publication-recovery";
 import {
   accountLimits,
   busyRunners,
@@ -2378,6 +2379,21 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           };
+          const publishedAfterLoss = async (scheduled?: boolean) => {
+            if (!storedCandidates || assigned.type !== "run") return null;
+            scheduled ??= await owned((q) => recoverLostPublicationSteps(q, assigned, now()));
+            if (!scheduled) return null;
+            using published = waker.watch(assigned.runId);
+            const wait = () => whileJobSlotReleased(() => published.wait(runCheckMs, signal));
+            const result = await awaitRecoveredPublication(store, assigned, wait);
+            if (!result?.candidateSha) return null;
+            const candidate = { itemId, sha: result.candidateSha, branch: scoped.item.branchName };
+            await owned((q) => recordItemCandidateSteps(q, { ...candidate, recordedAt: now() }));
+            command = undefined;
+            await emit({ type: "prompt_complete", stopReason: result.stopReason });
+            const { usage: _usage, ...run } = scrub(result);
+            return { ...run, transcriptPath: transcript };
+          };
           const releasedBelowMinimum = async () => {
             const version = await store.run((q) => runnerHostVersionSteps(q, selected.id));
             if (
@@ -2445,6 +2461,8 @@ export function createRemoteAgentRunner(options: {
                   );
                 });
                 if (!recovered?.retryable || isChecks) throw error;
+                const published = await publishedAfterLoss();
+                if (published) return published;
                 throw await lostRun("the runner no longer reports the command");
               }
               const interrupted = await owned(function* (q) {
@@ -2461,6 +2479,8 @@ export function createRemoteAgentRunner(options: {
               });
               if (!interrupted?.retryable) throw error;
               if (isChecks) throw error;
+              const published = await publishedAfterLoss();
+              if (published) return published;
               if (await heartbeatLost())
                 throw new RetryableRunnerError(
                   selected.id,
@@ -3019,9 +3039,11 @@ export function createRemoteAgentRunner(options: {
               if (unconfirmed || now() - heardAt >= hungRunMs) {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
-                const { recovered, hangs } = await owned(function* (q) {
+                const { recovered, hangs, publication } = await owned(function* (q) {
                   yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
                   return {
+                    publication:
+                      !!storedCandidates && (yield* recoverLostPublicationSteps(q, assigned, at)),
                     hangs:
                       !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
@@ -3045,6 +3067,8 @@ export function createRemoteAgentRunner(options: {
                   throw new AgentHungError(selected.id, hangs.runIds, hangs.count, minutes);
                 }
                 if (!recovered?.retryable) throw new Error(RUN_LOST_MESSAGE);
+                const published = await publishedAfterLoss(publication);
+                if (published) return published;
                 throw await lostRun(
                   unconfirmed
                     ? `no runner event for ${minutes} minutes and the runner does not confirm the command`
@@ -3071,6 +3095,8 @@ export function createRemoteAgentRunner(options: {
                 );
               });
               if (!lost?.retryable) throw new Error("The runner stopped sending heartbeats.");
+              const published = await publishedAfterLoss();
+              if (published) return published;
               throw new RetryableRunnerError(
                 selected.id,
                 "The runner stopped sending heartbeats.",
@@ -3610,6 +3636,7 @@ export {
 } from "./start-commit";
 
 export { remoteCommandsGoneSteps } from "./released";
+export { PUBLICATION_RECOVERY_JOB, publicationRecoveryHandler } from "./publication-recovery";
 export { storedSessionMoveSteps } from "./session-restore";
 
 export { createRemoteCheckpoint } from "./checkpoint";
