@@ -425,7 +425,7 @@ import {
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { mcpToolSource } from "./mcp-servers";
+import { datadogToolSource, mcpToolSource } from "./mcp-servers";
 import { openToolGrants } from "./tool-grants";
 import { openToolRegistry } from "./tool-registry";
 import {
@@ -3445,15 +3445,12 @@ function taskConnectionTools(
   const enabled = async () => (await readSlackAgentGate(home)).enabled;
   const connections = homeConnections(home, store);
   const grants = openToolGrants({ db: store, connections, enabled });
-  const source = mcpToolSource({
-    store,
-    connections,
-    enabled: () => readCustomMcpConnections(home),
-  });
-  return {
-    grants,
-    registry: openToolRegistry({ grants, connections, sources: [source], enabled }),
-  };
+  const mcpEnabled = () => readCustomMcpConnections(home);
+  const sources = [
+    mcpToolSource({ store, connections, enabled: mcpEnabled }),
+    datadogToolSource({ store, connections, enabled: mcpEnabled }),
+  ];
+  return { grants, registry: openToolRegistry({ grants, connections, sources, enabled }) };
 }
 
 function ownerCap(home: string): number | null {

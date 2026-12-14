@@ -100,6 +100,12 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/mcp-servers/:id/connection/test", "canonical", "src/settings", {
     sample: "/api/settings/mcp-servers/sentry/connection/test",
   }),
+  api("GET PUT", "/api/settings/datadog", "canonical", "src/settings", {
+    sample: "/api/settings/datadog",
+  }),
+  api("POST", "/api/settings/datadog/test", "canonical", "src/settings", {
+    sample: "/api/settings/datadog/test",
+  }),
   api("GET", "/api/settings/connections", "canonical", "src/settings", {
     sample: "/api/settings/connections",
   }),
