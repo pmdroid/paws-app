@@ -490,7 +490,7 @@ test("admission includes teardown occupancy that placement still considers full"
   expect(await pass()).toEqual(["next"]);
 });
 
-test("an enabled but unavailable placement scope stays queued while disabled checks allow legacy dispatch", async () => {
+test("unreported runner eligibility stays queued while disabled checks allow legacy dispatch", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
   await pair("agentbox", 1, [REPOSITORY]);
@@ -498,7 +498,9 @@ test("an enabled but unavailable placement scope stays queued while disabled che
   const options = { now: NOW, admission: workspaceAdmission(db) };
   expect(await dispatch(db, { ...options, itemRunners: () => syncSteps(() => null) })).toEqual([]);
   expect((await getWorkItem(db, "unknown"))?.state).toBe("queued");
-  expect((await listItemHolds(db))[0]?.blockers[0]).toContain("placement scope");
+  expect((await listItemHolds(db))[0]?.blockers[0]).toBe(
+    "Runner eligibility has not been reported for this item",
+  );
   expect(await dispatch(db, options)).toEqual(["unknown"]);
 });
 

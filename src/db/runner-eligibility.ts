@@ -48,6 +48,8 @@ export function* itemOwnerScopeRowSteps(q: Q, itemId: string) {
         teamId: s.teamId,
         ownerUserId: i.ownerUserId,
         delegationId: i.delegationId,
+        sessionId: s.sessionId,
+        organizationId: s.organizationId,
       })
       .from(i)
       .leftJoin(s, eq(s.sessionId, i.sessionKey))

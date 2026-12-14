@@ -29,7 +29,9 @@ import {
   type ItemRunnerVerdict,
   runnerPausePeriodSteps,
   unboundSignedInAccountsSteps,
+  runnerVerdictsOnly,
   type ItemRunnerVerdicts,
+  type ItemRunnerVerdictsOutcome,
   type PlacementRefusalCode,
   type Db,
   type Q,
@@ -53,6 +55,7 @@ import {
   eligibleRefusalCode,
   eligibleRunnersSteps,
   isInRunnerScope,
+  itemOwnerScopeOutcomeSteps,
   itemOwnerScopeSteps,
 } from "./eligible";
 import type { EligibleRunner, PlacementAccount, PlacementPurpose } from "./index";
@@ -431,8 +434,8 @@ function* canBindOnResumeSteps(
 }
 
 function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChecks = {}) {
-  const scope = yield* itemOwnerScopeSteps(q, input.itemId);
-  if (!scope) return null;
+  const scope = yield* itemOwnerScopeOutcomeSteps(q, input.itemId);
+  if ("missing" in scope) return scope;
   const binding = (yield* getWorkItemRepositorySteps(q, input.itemId)) ?? input.repository;
   const repository = binding ? `${binding.owner}/${binding.repo}` : null;
   const eligible = yield* eligibleRunnersSteps(q, {
@@ -551,8 +554,18 @@ export function* itemRunnerVerdictsSteps(
   input: ItemRunnerProfile,
   checks: SignInChecks = {},
 ): Steps<ItemRunnerVerdicts | null> {
+  return runnerVerdictsOnly(yield* itemRunnerVerdictsOutcomeSteps(q, store, input, checks));
+}
+
+/** Like `itemRunnerVerdictsSteps`, but says why there are no verdicts instead of null. */
+export function* itemRunnerVerdictsOutcomeSteps(
+  q: Q,
+  store: Db,
+  input: ItemRunnerProfile,
+  checks: SignInChecks = {},
+): Steps<ItemRunnerVerdictsOutcome> {
   const found = yield* runnerVerdictsSteps(q, input, checks);
-  if (!found) return null;
+  if ("missing" in found) return found;
   const { repository, precomputed } = found;
   let order: string[];
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
@@ -586,7 +599,7 @@ export function* itemRunnerVerdictsSteps(
     if (prefer)
       order = [...order.filter((id) => id === prefer), ...order.filter((id) => id !== prefer)];
   } catch (error) {
-    if (error instanceof PlacementUnavailableError) return null;
+    if (error instanceof PlacementUnavailableError) return error.missing;
     throw error;
   }
   const pin = pinnedRunnerId

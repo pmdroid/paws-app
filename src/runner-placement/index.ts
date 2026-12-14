@@ -79,8 +79,10 @@ export {
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
   itemOwnerRunnerSetupNeedSteps,
+  itemOwnerScopeOutcomeSteps,
   itemOwnerScopeSteps,
   itemRepositoryRunnerSteps,
+  type ItemOwnerScope,
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";
@@ -186,6 +188,7 @@ export {
 export { createRunnerPlacementBrowser } from "./browser";
 export {
   itemRunnerAccountSteps,
+  itemRunnerVerdictsOutcomeSteps,
   itemRunnerVerdictsSteps,
   MODEL_PROBE_FAILURE_STREAK,
   modelProbeFailuresSteps,

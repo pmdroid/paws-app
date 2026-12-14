@@ -408,6 +408,7 @@ import {
   createRunnerPlacementBrowser,
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
+  itemRunnerVerdictsOutcomeSteps,
   itemRunnerVerdictsSteps,
   ownRunnerFreeSteps,
   createRunnerHostRefusals,
@@ -2512,7 +2513,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 now: number,
                 repository?: { owner: string; repo: string },
               ) =>
-                itemRunnerVerdictsSteps(
+                itemRunnerVerdictsOutcomeSteps(
                   q,
                   store,
                   { itemId, ...profile, now, repository },

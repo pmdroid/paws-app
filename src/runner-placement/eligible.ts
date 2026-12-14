@@ -23,6 +23,7 @@ import {
   workspaceUserIdForLinearUserSteps,
   type PlacementRefusalCode,
   type Q,
+  type RunnerVerdictsMissing,
   type Steps,
 } from "../db";
 import {
@@ -189,13 +190,27 @@ export function* runnerSetupNeedSteps(
 
 /** The workspace, team and owner of a work item, or null when one is unknown. */
 export function* itemOwnerScopeSteps(q: Q, itemId: string) {
+  const found = yield* itemOwnerScopeOutcomeSteps(q, itemId);
+  return "missing" in found ? null : found;
+}
+
+export type ItemOwnerScope = { workspaceId: string; teamId: string; ownerUserId: string };
+
+/** The item's owner scope, or which link is missing when it can't be resolved. */
+export function* itemOwnerScopeOutcomeSteps(
+  q: Q,
+  itemId: string,
+): Steps<ItemOwnerScope | RunnerVerdictsMissing> {
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
-  if (!scope?.workspaceId || !scope.teamId) return null;
+  if (!scope) return { missing: "discard" };
+  if (!scope.sessionId) return { missing: "session_missing" };
+  if (!scope.workspaceId) return { missing: "workspace_missing" };
+  if (!scope.teamId) return { missing: "team_missing" };
   const delegator = yield* delegatedLinearUserIdSteps(q, itemId);
   const ownerUserId =
     scope.ownerUserId ??
     (delegator ? yield* workspaceUserIdForLinearUserSteps(q, delegator) : null);
-  if (!ownerUserId) return null;
+  if (!ownerUserId) return { missing: "owner_missing" };
   return { workspaceId: scope.workspaceId, teamId: scope.teamId, ownerUserId };
 }
 

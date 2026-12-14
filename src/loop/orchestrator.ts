@@ -121,7 +121,12 @@ import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
 import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
 import { readTurnSummary, transcriptOffset } from "./turn-summary";
-import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
+import {
+  runnerVerdictsOnly,
+  type ItemRunnerVerdicts,
+  type ItemRunnerVerdictsOutcome,
+  type RunnerHostRefusal,
+} from "../db";
 import { canReportProgressSteps as canReportSessionProgressSteps } from "./activity-policy";
 import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
@@ -1216,7 +1221,7 @@ export type OrchestratorOptions = {
     profile: { agent: string; model?: string | null; role?: ProfileRole },
     now: number,
     repository?: RepositoryBinding,
-  ) => Steps<ItemRunnerVerdicts | null>;
+  ) => Steps<ItemRunnerVerdictsOutcome | null>;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   intakePlacement?: Pick<RunnerPlacement, "previewSteps">;
   issueVmProvidersAvailable?: () => boolean;
@@ -4078,7 +4083,7 @@ export class Orchestrator {
       if (profile && itemRunners) {
         for (const agent of ["claude", "codex", "grok", "opencode"]) {
           if (agent === profile.agent) continue;
-          const verdicts = yield* itemRunners(q, item.id, { agent }, now);
+          const verdicts = runnerVerdictsOnly(yield* itemRunners(q, item.id, { agent }, now));
           if (
             verdicts?.runners.some(
               (runner) =>
@@ -7659,8 +7664,10 @@ export class Orchestrator {
     const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
     const [codes, reasons, untils]: [string[], string[], number[]] = [[], [], []];
     for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
-      const verdicts = await this.store.run((q) =>
-        itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
+      const verdicts = runnerVerdictsOnly(
+        await this.store.run((q) =>
+          itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
+        ),
       );
       if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
       const alternatives = missingModelOptions(verdicts.runners);
@@ -7829,7 +7836,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const bigger = runnerId === undefined ? null : yield* largerRunnerIdsSteps(q, runnerId);
     const verdicts =
       bigger && bigger.length > 0 && itemRunners
-        ? yield* itemRunners(q, itemId, profile, now)
+        ? runnerVerdictsOnly(yield* itemRunners(q, itemId, profile, now))
         : null;
     const larger =
       verdicts?.runners.some(

@@ -47,6 +47,7 @@ import {
   type Db,
   type PlacementRefusalCode,
   type Q,
+  type RunnerVerdictsMissing,
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
@@ -116,7 +117,14 @@ const CPU_SATURATED_PERCENT = 85;
 const CPU_REPORT_MAX_AGE_MS = 2 * 60_000;
 
 /** Placement authority cannot currently authorize this task. */
-export class PlacementUnavailableError extends Error {}
+export class PlacementUnavailableError extends Error {
+  constructor(
+    message: string,
+    readonly missing: RunnerVerdictsMissing = { missing: "unreported" },
+  ) {
+    super(message);
+  }
+}
 
 type SessionWait = { runnerId: string; since: number; seen: number };
 // Admission previews and execution must observe the same session grace period.
@@ -172,26 +180,40 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
   function* scopeSteps(q: Q, input: PlacementRequest) {
     const item = input.itemId ? yield* getWorkItemSteps(q, input.itemId) : null;
     if (input.itemId && (!item || item.cancelRequested))
-      throw new PlacementUnavailableError("Runner task is unavailable");
+      throw new PlacementUnavailableError("Runner task is unavailable", { missing: "discard" });
     const sessionId = input.sessionId ?? item?.sessionKey ?? null;
     const session = sessionId ? yield* getLinearSessionSteps(q, sessionId) : null;
-    if (
-      !session ||
-      (session.stoppedAt !== null && !(input.findingGroups && input.purpose === "helper")) ||
-      !session.organizationId ||
-      (yield* getLinearSessionAccessSteps(q, session.sessionId)) !== "allowed"
-    )
-      throw new PlacementUnavailableError("Runner session authority is unavailable");
+    const unavailable = (missing: RunnerVerdictsMissing) =>
+      new PlacementUnavailableError("Runner session authority is unavailable", missing);
+    if (!session) throw unavailable({ missing: "session_missing" });
+    if (session.stoppedAt !== null && !(input.findingGroups && input.purpose === "helper"))
+      throw unavailable({ missing: "discard" });
+    if (!session.organizationId) throw unavailable({ missing: "workspace_missing" });
+    const access = yield* getLinearSessionAccessSteps(q, session.sessionId);
+    if (access !== "allowed")
+      throw unavailable({
+        missing: "access_pending",
+        access: "workspace",
+        ...(access === "unknown" ? {} : { denied: true as const }),
+      });
     if (input.sessionId && item && item.sessionKey !== input.sessionId)
-      throw new PlacementUnavailableError("Runner task session changed");
+      throw new PlacementUnavailableError("Runner task session changed", {
+        missing: "authority_changed",
+      });
     const found = yield* workspaceForOrganizationSteps(q, session.organizationId);
-    if (!found) throw new PlacementUnavailableError("Runner workspace is unavailable");
+    if (!found)
+      throw new PlacementUnavailableError("Runner workspace is unavailable", {
+        missing: "workspace_missing",
+      });
     const workspace = { id: found.id };
     const repository =
       (item ? yield* getWorkItemRepositorySteps(q, item.id) : null) ?? input.repository ?? null;
     const issueId =
       item?.linearIssueId ?? session.issueId ?? (input.findingGroups ? session.sessionId : null);
-    if (!issueId) throw new PlacementUnavailableError("Runner issue authority is unavailable");
+    if (!issueId)
+      throw new PlacementUnavailableError("Runner issue authority is unavailable", {
+        missing: "issue_missing",
+      });
     const placement = item ? { ownerUserId: yield* itemOwnerUserIdSteps(q, item.id) } : null;
     const ownership = item
       ? yield* delegatedLinearUserIdSteps(q, item.id)
@@ -258,7 +280,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
   /** Who the work belongs to and where, for `eligibleRunners`. Throws when nobody may run it. */
   function* eligibilitySteps(q: Q, current: Scope) {
     const teamId = (yield* linearSessionInstallationSteps(q, current.session.sessionId))?.teamId;
-    if (!teamId) throw new PlacementUnavailableError("Runner issue team is unavailable");
+    if (!teamId)
+      throw new PlacementUnavailableError("Runner issue team is unavailable", {
+        missing: "team_missing",
+      });
     const repository = current.repository
       ? `${current.repository.owner}/${current.repository.repo}`.toLowerCase()
       : null;
@@ -268,15 +293,24 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         repository,
       )
     )
-      throw new PlacementUnavailableError("Runner repository is outside workspace access");
+      throw new PlacementUnavailableError("Runner repository is outside workspace access", {
+        missing: "access_pending",
+        access: "repository",
+        denied: true,
+      });
     const requester = current.ownership
       ? yield* workspaceUserIdForLinearUserSteps(q, current.ownership)
       : null;
-    if (
-      !requester ||
-      !workspaceMemberUsable(yield* workspaceMemberSteps(q, current.workspace.id, requester))
-    )
-      throw new PlacementUnavailableError("Runner requester is not an active workspace member");
+    if (!requester)
+      throw new PlacementUnavailableError("Runner requester is not an active workspace member", {
+        missing: "owner_missing",
+      });
+    if (!workspaceMemberUsable(yield* workspaceMemberSteps(q, current.workspace.id, requester)))
+      throw new PlacementUnavailableError("Runner requester is not an active workspace member", {
+        missing: "access_pending",
+        access: "workspace",
+        denied: true,
+      });
     return {
       workspaceId: current.workspace.id,
       teamId,
@@ -398,7 +432,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         ? yield* linearSessionInstallationSteps(q, current.session.sessionId)
         : null;
     if (input.findingGroups && !groupingSession?.teamId)
-      throw new PlacementUnavailableError("Runner issue team is unavailable");
+      throw new PlacementUnavailableError("Runner issue team is unavailable", {
+        missing: "team_missing",
+      });
     const scopes: {
       workspaceId: string;
       teamId: string;

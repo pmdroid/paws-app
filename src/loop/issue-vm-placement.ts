@@ -10,7 +10,10 @@ import {
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceUserIdForLinearUserSteps,
+  runnerVerdictsMissing,
+  runnerVerdictsOnly,
   type ItemRunnerVerdicts,
+  type ItemRunnerVerdictsOutcome,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -201,25 +204,32 @@ export function* itemRunnersSteps(
   itemRunners: NonNullable<Options["itemRunners"]>,
   config: Settings | null,
   modelVerdicts: Map<string, ItemRunnerVerdicts>,
-): Steps<ItemRunnerVerdicts | null> {
+): Steps<ItemRunnerVerdictsOutcome> {
   const item = yield* getWorkItemSteps(q, itemId);
-  if (!item || !config) return null;
+  if (!item || item.cancelRequested) return { missing: "discard" };
+  if (!config) return { missing: "settings_unavailable" };
   if (
     item.brief?.issueVmIntake &&
     !(yield* issueVmsOffSteps(state, q, itemId)) &&
     !(yield* ownerRunnerInsteadSteps(state, q, itemId))
   )
-    return null;
+    return { missing: "vm_intake" };
   const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
-  if (!profile) return null;
-  const verdicts = yield* itemRunners(
+  if (!profile)
+    return state.repositoryAdmissions.get(itemId)?.version === item.version ||
+      item.state !== "queued"
+      ? { missing: "profile_missing" }
+      : { missing: "admission_pending", read: "repository" };
+  const outcome = yield* itemRunners(
     q,
     itemId,
     profile,
     state.now(),
     state.repositoryAdmissions.get(itemId)?.repository ?? undefined,
   );
-  if (profile.model && verdicts) {
+  const verdicts = runnerVerdictsOnly(outcome);
+  if (!verdicts) return runnerVerdictsMissing(outcome)!;
+  if (profile.model) {
     const status = yield* itemQuestionStatusSteps(
       q,
       item.id,
@@ -229,7 +239,7 @@ export function* itemRunnersSteps(
     if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
       modelVerdicts.set(itemId, verdicts);
   }
-  if (!verdicts || !state.options.issueVm) return verdicts;
+  if (!state.options.issueVm) return verdicts;
   const scope = yield* itemOwnerScopeSteps(q, itemId);
   if (!scope) return verdicts;
   const vmOwner = { workspaceId: scope.workspaceId, memberUserId: scope.ownerUserId };
