@@ -34,6 +34,14 @@ PAWS_EVIDENCE_DIR=/absolute/fresh/evidence bun --no-env-file scripts/verify-proo
 Omit names and `--changed` to run every scenario. Each runs in a fresh disposable environment with real storage and Git, fake providers and scripted agent subprocesses. Inspect every retained `proof-<name>.json` assertion and its `.md` companion, as well as the command exit code.
 Run `bun run bench:closeout [--base <ref>] [--samples 5]` to measure dispatch to Closeout acceptance and merge and write both reports to `PAWS_EVIDENCE_DIR`.
 
+For a change to web or worker roles, run ownership, shared storage or webhook intake, run the process-loss proof:
+
+```sh
+PAWS_EVIDENCE_DIR=/absolute/fresh/evidence TMPDIR=/tmp bun test test/process-loss.test.ts
+```
+
+It starts two workers and a web process, each on its own empty home, against one PGlite server, a fake S3 bucket and a fake GitHub that every external request is routed to (`test/fixtures/external-fetch.ts`). Web acknowledges a Linear delegation and a GitHub check suite and is killed with its home deleted; a replacement web takes over, then the worker owning the run is killed the same way. It writes `process-loss.json` with the run's owner, recovery attempts, resume jobs, inbox and delivery rows, the CI history job and its runs, GitHub call counts, file hashes, web claims and leftover homes. Failure signals: a `waitFor` timeout naming the takeover or the CI history job (its last row is printed), or an evidence difference such as `runOwner: "other"`, two resume jobs, `duplicate: false` on the replayed delegation, a CI read counted twice, a 404 for the Linear artifact, or a job locked by a web instance.
+
 For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `current-run-startup.ts`, `linear-session-stop.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
 
 ## Agent accounts and usage limits
