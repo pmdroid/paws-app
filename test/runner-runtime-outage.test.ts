@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -124,6 +125,7 @@ async function fixture(
       alive: () => !finished,
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, live) {
         reachable();

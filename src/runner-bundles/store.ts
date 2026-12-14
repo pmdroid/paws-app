@@ -29,6 +29,7 @@ import {
 import type { RunnerWork } from "../runner-work";
 
 export const RUN_BUNDLE_RESERVATION_MS = 10 * 60 * 1000;
+const READ_AHEAD = 8;
 
 export class RunBundleRefusedError extends Error {}
 export class RunBundleConflictError extends Error {}
@@ -84,8 +85,18 @@ export function createRunBundles(options: {
   }
   async function* chunks(row: RunBundleRow) {
     const digest = createHash("sha256");
-    for (let offset = 0; offset < row.storedBytes; offset += RUN_BUNDLE_CHUNK_BYTES) {
-      const bytes = await readChunk(row, offset);
+    const pending: Promise<Buffer>[] = [];
+    let next = 0;
+    const fill = () => {
+      while (pending.length < READ_AHEAD && next < row.storedBytes) {
+        const read = readChunk(row, next);
+        next += RUN_BUNDLE_CHUNK_BYTES;
+        read.catch(() => undefined);
+        pending.push(read);
+      }
+    };
+    for (fill(); pending.length; fill()) {
+      const bytes = await pending.shift()!;
       digest.update(bytes);
       yield bytes;
     }

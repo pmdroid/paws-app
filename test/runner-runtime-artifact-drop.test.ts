@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -116,6 +117,7 @@ async function deliverRejected(rejection: RunnerRequestError) {
       alive: () => true,
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };

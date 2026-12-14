@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -120,6 +121,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         alive: () => true,
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat() {
           return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };

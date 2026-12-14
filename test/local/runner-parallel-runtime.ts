@@ -1,3 +1,4 @@
+import { acceptedBundles } from "../run-bundle-fake";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,6 +71,7 @@ export async function probeParallelRuntime(root: string) {
         },
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat() {
           return {

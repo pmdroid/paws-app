@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,6 +65,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const heartbeats: (readonly RunnerInstalledRuntime[] | undefined)[] = [];
     let posted = 0;
     const daemon = {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills?: unknown, runtimes?: readonly RunnerInstalledRuntime[]) {
         heartbeats.push(runtimes);

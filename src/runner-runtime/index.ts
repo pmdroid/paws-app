@@ -69,6 +69,7 @@ import {
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
+  RUN_BUNDLE_CHUNK_BYTES,
   filesystemAlmostFull,
   type GitHubReadFailure,
   type RunnerRepositoryCommand,
@@ -219,6 +220,7 @@ type Active = {
   /** Checkpoints Paws asked for before a stop, and how many the worker was sent. */
   checkpoints?: { asked: number; sent: number };
   checkpointSha?: string;
+  handoff?: { sha256: string; offset: number; sealed: boolean };
   /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
   githubRead?: {
@@ -270,6 +272,8 @@ export async function openRunnerRuntime(options: {
     | "uploadArtifact"
     | "uploadTranscript"
     | "finishTranscript"
+    | "uploadBundle"
+    | "finishBundle"
   > &
     Partial<
       Pick<
@@ -633,6 +637,51 @@ export async function openRunnerRuntime(options: {
       const renewed = await grant(entry);
       return await remote(() => request(renewed));
     }
+  }
+  async function handOffCandidate(entry: Active, result: RunnerResult, bundle: Buffer) {
+    const command = entry.execution.command;
+    if (command.type !== "run" || !result.candidateSha) throw new Error("Unsafe candidate handoff");
+    const { runId } = command;
+    const at = { generation: command.generation, kind: "candidate" as const, sequence: 0 };
+    const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+    const sha256 = digest(bundle);
+    if (entry.handoff?.sha256 !== sha256) entry.handoff = { sha256, offset: 0, sealed: false };
+    const handoff = entry.handoff;
+    if (handoff.sealed) return;
+    const send = async <T>(request: (token: string) => Promise<T>) => {
+      try {
+        return await withGrant(entry, request);
+      } catch (error) {
+        if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
+        throw new RemoteFailure("Paws does not accept run bundles yet", { cause: error });
+      } finally {
+        check(entry);
+      }
+    };
+    while (handoff.offset < bundle.length) {
+      const offset = handoff.offset;
+      const part = bundle.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
+      const data = Buffer.from(part).toString("base64");
+      const chunk = { ...at, offset, sha256: digest(part), data };
+      handoff.offset = (
+        await send((token) => options.daemon.uploadBundle(runId, chunk, token))
+      ).offset;
+    }
+    const {
+      candidateSha,
+      reviewText: _r,
+      pushFailure: _p,
+      missingObjects: _m,
+      ...outcome
+    } = result;
+    const account = command.account ?? result.account;
+    const finish = {
+      ...{ ...at, sizeBytes: bundle.length, sha256, baseSha: command.repository.baseSha },
+      ...{ candidateSha, expectedHead: null, outcome: { ...outcome, ...(account && { account }) } },
+    };
+    await send((token) => options.daemon.finishBundle(runId, finish, token));
+    handoff.sealed = true;
+    journalLine(`candidate handed off item=${command.itemId} run=${runId} sha=${candidateSha}`);
   }
   function workerFile(
     id: string,
@@ -2170,6 +2219,8 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
       if ((entry.pushAt ?? 0) > monotonic()) return;
+      const bundle = readRunnerResultFile(options.results, entry.execution.id, "candidate.bundle");
+      await handOffCandidate(entry, result, bundle);
       const credential = await withGrant(entry, (token) =>
         options.daemon.repositoryCredential(
           entry.execution.command.runId,
@@ -2186,7 +2237,7 @@ export async function openRunnerRuntime(options: {
         result.candidateSha = await repositories.publish(
           entry.execution.command,
           {
-            bundle: readRunnerResultFile(options.results, entry.execution.id, "candidate.bundle"),
+            bundle,
             sha: result.candidateSha,
             branch: credential.branch,
             rebase: true,

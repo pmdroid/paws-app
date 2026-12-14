@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import {
   chmodSync,
@@ -186,6 +187,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         alive: () => true,
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, live) {
           const named = live?.some(
