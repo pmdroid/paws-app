@@ -190,12 +190,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       throw unavailable({ missing: "discard" });
     if (!session.organizationId) throw unavailable({ missing: "workspace_missing" });
     const access = yield* getLinearSessionAccessSteps(q, session.sessionId);
-    if (access !== "allowed")
-      throw unavailable({
-        missing: "access_pending",
-        access: "workspace",
-        ...(access === "unknown" ? {} : { denied: true as const }),
-      });
+    if (access === "team_removed") throw unavailable({ missing: "team_missing" });
+    if (access !== "allowed") throw unavailable({ missing: "access_pending", access: "workspace" });
     if (input.sessionId && item && item.sessionKey !== input.sessionId)
       throw new PlacementUnavailableError("Runner task session changed", {
         missing: "authority_changed",
