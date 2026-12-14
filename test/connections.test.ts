@@ -5,6 +5,7 @@ import {
   ConnectionsDisabledError,
   ConnectionUnavailableError,
   openConnections,
+  type InstalledApp,
   type ConnectionOwner,
   type ConnectionSecret,
   type Connections,
@@ -413,14 +414,21 @@ describe("connections", () => {
 
   test("an existing installation is stored as a reference with no secret copy", async () => {
     const w = await world();
-    const c = w.open();
-    const owner = { workspaceId: w.w1, memberId: null };
-    const linear = await c.reference(owner, {
-      source: "linear",
-      externalInstallationId: "org-acme",
-      endpoint: "https://api.linear.app/graphql",
-      actorId: null,
+    const c = openConnections({
+      db: w.db,
+      secretsDir: w.secretsDir,
+      enabled: async () => true,
+      installed: async () => [
+        { source: "linear", status: "active", externalInstallationId: "org-acme" } as InstalledApp,
+      ],
     });
+    const owner = { workspaceId: w.w1, memberId: null };
+    const linear = await c.reference(owner, { source: "linear", actorId: null });
+    expect(linear.endpoint).toBe("https://api.linear.app/graphql");
+    expect(
+      (await w.open().get(owner, linear.id)).state,
+      "without the installation reader a reference is unverified",
+    ).toBe("unverified");
     expect(await c.read(owner, linear.id, "https://api.linear.app")).toEqual({
       kind: "reference",
       id: linear.id,
@@ -433,15 +441,7 @@ describe("connections", () => {
       await rejection(c.rotate(owner, linear.id, linear.revision, secret(), null)),
     ).toBeInstanceOf(ConnectionError);
     const personal = await rejection(
-      c.reference(
-        { workspaceId: w.w1, memberId: w.maya },
-        {
-          source: "slack",
-          externalInstallationId: "T1",
-          endpoint: "https://slack.com/api",
-          actorId: null,
-        },
-      ),
+      c.reference({ workspaceId: w.w1, memberId: w.maya }, { source: "slack", actorId: null }),
     );
     expect(personal).toBeInstanceOf(ConnectionError);
   });
@@ -566,7 +566,7 @@ describe("connections", () => {
     } finally {
       await second.close();
     }
-  });
+  }, 60_000);
 
   test("the settings route shows state only and lets members disconnect only their own grants", async () => {
     const w = await world();

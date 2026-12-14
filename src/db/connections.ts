@@ -1,5 +1,5 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { Q } from "./db";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { Q, Steps } from "./db";
 import type { connection as connectionTable } from "./schema-pg";
 
 export type ConnectionRow = typeof connectionTable.$inferSelect;
@@ -149,4 +149,154 @@ export function* putConnectionSecretSteps(
 export function* deleteConnectionSecretSteps(q: Q, id: string) {
   const { connectionSecret } = q.t;
   yield* q.exec(q.orm.delete(connectionSecret).where(eq(connectionSecret.connectionId, id)));
+}
+
+export type LinearAppEvidence = {
+  organizationId: string;
+  oauthClientId: string;
+  appUserId: string;
+};
+
+export type LinearInstallationFacts = {
+  organizationId: string;
+  organizationName: string;
+  here: LinearAppEvidence | null;
+  elsewhere: boolean;
+  personLogin: boolean;
+  revoked: boolean;
+  allPublicTeams: boolean | null;
+  teams: { id: string; allowed: boolean }[];
+};
+
+export type GithubInstallationFacts = {
+  installationId: string | null;
+  verified: boolean;
+  repositories: string[];
+  connectedBy: string | null;
+};
+
+function* appEvidenceSteps(q: Q, organizationId: string | null) {
+  const { linearSession: s } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        organizationId: s.organizationId,
+        oauthClientId: s.oauthClientId,
+        appUserId: s.appUserId,
+      })
+      .from(s)
+      .where(
+        and(
+          organizationId === null ? undefined : eq(s.organizationId, organizationId),
+          ne(s.organizationId, ""),
+          ne(s.oauthClientId, ""),
+          ne(s.appUserId, ""),
+        ),
+      )
+      .orderBy(desc(sql`coalesce(${s.installationObservedAt}, 0)`), desc(s.sessionId))
+      .limit(1),
+  );
+  return row === undefined ? null : (row as LinearAppEvidence);
+}
+
+export function* linearInstallationFactsSteps(
+  q: Q,
+  workspaceId: string,
+): Steps<LinearInstallationFacts | null> {
+  const {
+    workspace: w,
+    workspaceUser: u,
+    linearAppRevocation: r,
+    linearInstallationPermission: p,
+    linearTeamAccess: t,
+  } = q.t;
+  const found = yield* q.one(
+    q.orm
+      .select({ organizationId: w.linearOrganizationId, name: w.name })
+      .from(w)
+      .where(eq(w.id, workspaceId)),
+  );
+  if (found === undefined) return null;
+  const here = yield* appEvidenceSteps(q, found.organizationId);
+  const elsewhere = here === null && (yield* appEvidenceSteps(q, null)) !== null;
+  const person =
+    here === null
+      ? undefined
+      : yield* q.one(
+          q.orm.select({ id: u.id }).from(u).where(eq(u.linearUserId, here.appUserId)).limit(1),
+        );
+  const revocation = yield* q.one(
+    q.orm
+      .select({ one: sql`1` })
+      .from(r)
+      .where(and(eq(r.organizationId, found.organizationId), isNull(r.restoredAfter)))
+      .limit(1),
+  );
+  const permission =
+    here === null
+      ? undefined
+      : yield* q.one(
+          q.orm
+            .select({ allPublicTeams: p.allPublicTeams })
+            .from(p)
+            .where(
+              and(
+                eq(p.organizationId, here.organizationId),
+                eq(p.oauthClientId, here.oauthClientId),
+                eq(p.appUserId, here.appUserId),
+              ),
+            ),
+        );
+  const teams =
+    here === null
+      ? []
+      : yield* q.all(
+          q.orm
+            .select({ id: t.teamId, allowed: t.allowed })
+            .from(t)
+            .where(
+              and(
+                eq(t.organizationId, here.organizationId),
+                eq(t.oauthClientId, here.oauthClientId),
+                eq(t.appUserId, here.appUserId),
+              ),
+            )
+            .orderBy(asc(t.teamId)),
+        );
+  return {
+    organizationId: found.organizationId,
+    organizationName: found.name,
+    here,
+    elsewhere,
+    personLogin: person !== undefined,
+    revoked: revocation !== undefined,
+    allPublicTeams: permission === undefined ? null : permission.allPublicTeams === 1,
+    teams: teams.map((row) => ({ id: row.id, allowed: row.allowed === 1 })),
+  };
+}
+
+export function* githubInstallationFactsSteps(
+  q: Q,
+  workspaceId: string,
+): Steps<GithubInstallationFacts | null> {
+  const { workspaceGithubConnection: c, workspaceUser: u } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        installationId: c.installationId,
+        secretId: c.secretId,
+        repositories: c.repositories,
+        actor: u.name,
+      })
+      .from(c)
+      .leftJoin(u, eq(u.id, c.actorId))
+      .where(eq(c.workspaceId, workspaceId)),
+  );
+  if (row === undefined) return null;
+  return {
+    installationId: row.installationId,
+    verified: row.secretId !== null,
+    repositories: JSON.parse(row.repositories) as string[],
+    connectedBy: row.actor ?? null,
+  };
 }
