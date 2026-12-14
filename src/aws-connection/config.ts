@@ -41,13 +41,13 @@ function pinned(values: unknown, pattern: RegExp, what: string): string[] {
   return [...new Set(values as string[])].toSorted();
 }
 
-/** The account, role, region, external ID and pinned resources one AWS connection may use. */
-export function checkConfig(input: unknown): AwsConnectionConfig {
-  const value = (typeof input === "object" && input !== null ? input : {}) as Record<
-    string,
-    unknown
-  >;
-  const { roleArn, externalId, accountId, region } = value;
+export type AwsRole = Pick<AwsConnectionConfig, "roleArn" | "externalId" | "accountId" | "region">;
+
+const record = (input: unknown) =>
+  (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+
+export function checkRole(input: unknown): AwsRole {
+  const { roleArn, externalId, accountId, region } = record(input);
   if (typeof roleArn !== "string" || !ROLE_ARN.test(roleArn))
     throw new AwsConnectionError("The role ARN is not an IAM role ARN.");
   if (typeof accountId !== "string" || !ACCOUNT.test(accountId))
@@ -58,9 +58,15 @@ export function checkConfig(input: unknown): AwsConnectionConfig {
     throw new AwsConnectionError("The region is not a commercial AWS region.");
   if (typeof externalId !== "string" || !EXTERNAL_ID.test(externalId))
     throw new AwsConnectionError("The external ID is not one Paws issued.");
+  return { roleArn, externalId, accountId, region };
+}
+
+export function checkConfig(input: unknown): AwsConnectionConfig {
+  const value = record(input);
+  const role = checkRole(value);
   const logGroups = pinned(value.logGroups, LOG_GROUP, "log group");
   const namespaces = pinned(value.namespaces, NAMESPACE, "namespace");
   if (!logGroups.length && !namespaces.length)
     throw new AwsConnectionError("Name at least one log group or metric namespace.");
-  return { roleArn, externalId, accountId, region, logGroups, namespaces };
+  return { ...role, logGroups, namespaces };
 }

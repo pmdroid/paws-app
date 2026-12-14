@@ -1,17 +1,23 @@
 import { readCustomMcpConnections } from "../config";
+import { AwsConnectionError } from "../aws-connection";
 import { ConnectionError, approvedOrigin } from "../connections";
+import { DatadogFederationError } from "../datadog-federation";
 import {
+  DATADOG_FEDERATED,
   DATADOG_PROVIDER,
   McpServerError,
-  datadogOrigin,
+  bindingOrigin,
   datadogStatus,
   parseDatadogSetup,
   readDatadogBinding,
   testDatadogRead,
   writeDatadogBinding,
+  type DatadogFederatedSearch,
 } from "../mcp-servers";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
+import { AWS_PROVIDER } from "./aws-connection";
+import { FEDERATION_SETUP, datadogFederatedSearch, federationConfig } from "./datadog-federation";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 import {
   MCP_SERVERS_SETTINGS_PATH,
@@ -21,7 +27,10 @@ import {
 
 export const DATADOG_SETTINGS_PATH = "/api/settings/datadog";
 
-type DatadogSettingsOptions = McpServersSettingsOptions & { now?: () => number };
+type DatadogSettingsOptions = McpServersSettingsOptions & {
+  now?: () => number;
+  federated?: DatadogFederatedSearch;
+};
 
 export const isMcpSettingsPath = (path: string) =>
   path.startsWith(MCP_SERVERS_SETTINGS_PATH) || path.startsWith(DATADOG_SETTINGS_PATH);
@@ -57,10 +66,15 @@ export async function handleDatadogSettingsRequest(
   const owner = { workspaceId, memberId: null };
   const actorId = options.userId ?? null;
   const audit = (subject: string) => options.audit("settings.datadog", subject);
+  const federated = options.federated ?? datadogFederatedSearch({ db: store, connections });
   const view = async () => {
     const binding = await readDatadogBinding(store, workspaceId);
     const held = await connections.get(owner, binding?.connectionId ?? "").catch(() => null);
-    return json(datadogStatus(binding, held, now()));
+    const aws = (await connections.list(owner)).filter(
+      (entry) => entry.provider === AWS_PROVIDER && entry.state === "active",
+    );
+    const federation = { awsConnectionIds: aws.map((entry) => entry.id), setup: FEDERATION_SETUP };
+    return json({ ...datadogStatus(binding, held, now()), federation });
   };
 
   if (request.method === "GET") return view();
@@ -73,7 +87,8 @@ export async function handleDatadogSettingsRequest(
       let outcome = "ran but was not recorded";
       try {
         outcome =
-          (await testDatadogRead({ ...options, connections, workspaceId })).failure ?? "passed";
+          (await testDatadogRead({ ...options, connections, workspaceId, federated })).failure ??
+          "passed";
       } finally {
         await audit(`Datadog read test: ${outcome}`);
       }
@@ -81,21 +96,39 @@ export async function handleDatadogSettingsRequest(
     }
     const body = await readJson(request).catch(() => null);
     if (!isRecord(body)) return json({ error: "Expected a JSON object of at most 128 KiB" }, 400);
+    const viaAws = body.auth === "federation";
+    if (viaAws && body.accessToken !== undefined)
+      throw new McpServerError("AWS federation stores no Datadog token. Leave accessToken out.");
     const setup = parseDatadogSetup(body, now());
-    const origin = datadogOrigin(setup.site);
+    const config = viaAws
+      ? await federationConfig(store, connections, workspaceId, {
+          site: setup.site,
+          orgUuid: body.orgUuid,
+          serviceAccount: body.serviceAccount,
+          awsConnectionId: body.awsConnectionId,
+        })
+      : null;
+    const federation = config && {
+      orgUuid: config.orgUuid,
+      serviceAccount: config.serviceAccount,
+      awsConnectionId: String(body.awsConnectionId),
+    };
+    const origin = bindingOrigin({ site: setup.site, ...(federation && { federation }) });
+    const secret = federation
+      ? { accessToken: DATADOG_FEDERATED, refreshToken: null, expiresAt: null }
+      : setup.secret && { ...setup.secret, refreshToken: null };
     const held = await connections.get(owner, current?.connectionId ?? "").catch(() => null);
     const live = held !== null && held.state !== "revoked" && held.state !== "disconnected";
     const sameSite = live && approvedOrigin(held.endpoint) === origin;
     let connectionId: string;
-    if (setup.secret === null) {
-      if (!sameSite)
+    if (secret === null) {
+      if (!sameSite || current?.federation)
         throw new McpServerError("Save a service access token created for this Datadog site.");
       connectionId = held.id;
     } else if (live) {
       const moved = sameSite
         ? held
         : await connections.moveEndpoint(owner, held.id, held.revision, origin, actorId);
-      const secret = { ...setup.secret, refreshToken: null };
       connectionId = (await connections.rotate(owner, moved.id, moved.revision, secret, actorId))
         .id;
     } else
@@ -104,25 +137,38 @@ export async function handleDatadogSettingsRequest(
           provider: DATADOG_PROVIDER,
           identityKind: "provider_key",
           endpoint: origin,
-          secret: { ...setup.secret, refreshToken: null },
+          secret,
           actorId,
         })
       ).id;
     const base = current?.revision ?? 0;
     const { site, service, env } = setup;
-    const next = { site, service, env, connectionId, revision: base + 1, readTest: null };
+    const next = {
+      site,
+      service,
+      env,
+      connectionId,
+      revision: base + 1,
+      readTest: null,
+      ...(federation && { federation }),
+    };
     const written = await writeDatadogBinding(store, workspaceId, base, next);
-    if (!written && !live && setup.secret !== null)
+    if (!written && !live && secret !== null)
       await connections
         .disconnect(owner, connectionId, actorId)
         .catch((error: unknown) => journalCaught(error, "settings.datadog", null));
     if (!written) return json({ error: "The Datadog setup changed. Reload and try again." }, 409);
     await audit(
-      `Saved Datadog ${site} for ${service}@${env}${setup.secret === null ? "" : " with a new token"}`,
+      `Saved Datadog ${site} for ${service}@${env}${federation ? " through AWS federation" : setup.secret === null ? "" : " with a new token"}`,
     );
     return view();
   } catch (error) {
-    if (error instanceof McpServerError) return json({ error: error.message }, 400);
+    if (
+      error instanceof McpServerError ||
+      error instanceof DatadogFederationError ||
+      error instanceof AwsConnectionError
+    )
+      return json({ error: error.message }, 400);
     if (error instanceof ConnectionError) return json({ error: error.message }, error.status);
     throw error;
   }

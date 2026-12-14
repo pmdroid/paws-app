@@ -1,5 +1,6 @@
 export default [
   "aws-connection",
+  "datadog-federation",
   "connections",
   "slack-model",
   "alerts",

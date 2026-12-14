@@ -51,6 +51,7 @@ export {
   handleMcpOrDatadogSettingsRequest,
   isMcpSettingsPath,
 } from "./datadog";
+export { datadogFederatedSearch, forgetDatadogTokens } from "./datadog-federation";
 export {
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
