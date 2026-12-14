@@ -41,6 +41,13 @@ import {
   listSlackFollowUpsSteps,
   takeSettingSteps,
   updateSettingSteps,
+  closeSlackQuestionSteps,
+  correctSlackMessageSteps,
+  recordSlackAnswerSteps,
+  recordSlackQuestionSteps,
+  slackAnswerWithdrawnSteps,
+  slackHistorySteps,
+  slackQuestionSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   type Db,
@@ -49,6 +56,7 @@ import {
   type Q,
   type SlackFollowUp,
   type SlackFollowUpTrigger,
+  type SlackMessage,
   type SlackSendOutcome,
   type Steps,
 } from "../db";
@@ -128,7 +136,12 @@ import {
   takeSlackChatSlotSteps,
   type SlackChannelActor,
 } from "./actor";
-import type { SlackInteraction, SlackMention, SlackSessionStop } from "./webhook";
+import type {
+  SlackInteraction,
+  SlackMention,
+  SlackMessageChange,
+  SlackSessionStop,
+} from "./webhook";
 import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
 import { slackChatAnswer, slackChatPrompt } from "./chat";
@@ -288,6 +301,12 @@ export type SlackChannelChatLane = {
 };
 
 export type SlackChannelChat = { channelChat?: boolean };
+
+// "queued": an answer is on its way, or another job owns it. "refused": no answer will come.
+// "retry": nothing was answered this time, but another attempt may answer.
+type ChatTurnEnd = "queued" | "refused" | "retry";
+// Lane outcomes that another attempt would not change.
+const CHAT_DEFINITE = new Set(["refused", "stopped"]);
 
 const sourceId = (ref: SlackSourceRef) => `${ref.repository.toLowerCase()}@${ref.commit}`;
 
@@ -696,13 +715,18 @@ async function acceptSlackChat(
       bot,
     };
     if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return true;
-    if (STOP.test(slackMessageText(mention.text, { bot }))) {
+    const question = slackMessageText(mention.text, { bot });
+    if (STOP.test(question)) {
       yield* stopSlackChatSteps(q, place, mention.ts, at);
       return true;
     }
     if (yield* slackChatStoppedSteps(q, place, mention.ts)) return true;
+    if (yield* slackQuestionSteps(q, chatRequestId(mention))) return true;
     if (!(yield* takeSlackChatSlotSteps(q, actor, at))) return true;
     if (mentioned) yield* acceptSlackChatThreadSteps(q, actor, threadTs, at);
+    const appId = mention.appId ?? install.appId ?? null;
+    if (!(yield* recordChatQuestionSteps(q, place, appId, mention, question, dedupeKey, at)))
+      return true;
     const job = { queue: SLACK_THREAD_JOB, jobKey: dedupeKey, payload: { dedupeKey }, now: at };
     queued = (yield* enqueueJobOnceSteps(q, job)).inserted;
     return true;
@@ -710,6 +734,34 @@ async function acceptSlackChat(
   if (queued) emitJobReady(store);
   return taken;
 }
+
+function* recordChatQuestionSteps(
+  q: Q,
+  place: Place,
+  appId: string | null,
+  mention: SlackMention,
+  question: string,
+  inboxKey: string,
+  at: number,
+): Steps<boolean> {
+  const { slackUserId, eventId } = mention;
+  const thread = { ...threadOf(place), appId, slackUserId, eventId };
+  const conversation = yield* recordSlackConversationSteps(q, thread, at);
+  const asked = {
+    conversationId: conversation.id,
+    workspaceId: place.workspaceId,
+    slackUserId,
+    ts: mention.ts,
+    eventId,
+    inboxKey,
+    requestId: chatRequestId(mention),
+    text: question,
+  };
+  return (yield* recordSlackQuestionSteps(q, asked, at)) !== null;
+}
+
+const chatRequestId = (mention: Pick<SlackMention, "teamId" | "channelId" | "ts">) =>
+  `slack-chat-${mention.teamId}-${mention.channelId}-${mention.ts.replace(".", "-")}`;
 
 async function stopSlackChat(
   store: Db,
@@ -751,6 +803,33 @@ export async function acceptSlackSessionStop(
     const event = { type: "SlackSessionStop", workspaceId, generation, stop };
     if (!(yield* recordEventSteps(q, `slack:${teamId}:${stop.eventId}`, event, at))) return;
     yield* stopSteps(q, home, place, conversation.id, stop.eventTs, at, "conversation");
+  });
+}
+
+// Corrections apply even while the slackAgent switch is off: they only touch messages Paws
+// already tracks, and a missed edit or delete would otherwise reach later prompts once the
+// switch is back on, because Slack does not redeliver an event Paws answered with 200.
+export async function acceptSlackMessageChange(
+  store: Db,
+  home: string,
+  input: SlackMessageChange,
+  at = Date.now(),
+): Promise<void> {
+  await store.transaction(function* (q) {
+    const install = yield* installationSteps(q, home, input.teamId);
+    if (!install || (input.appId && install.appId && input.appId !== install.appId)) return;
+    const { workspaceId, generation } = install;
+    const { teamId, channelId, threadTs, ts } = input;
+    const thread = { workspaceId, teamId, channelId, threadTs, installGeneration: generation };
+    const conversation = yield* slackConversationSteps(q, thread);
+    if (!conversation) return;
+    const event = { type: "SlackMessageChange", workspaceId, generation, change: input };
+    if (!(yield* recordEventSteps(q, `slack:${teamId}:change:${input.eventId}`, event, at))) return;
+    const change =
+      input.change.kind === "edited"
+        ? { ...input.change, text: slackMessageText(input.change.text, { bot: install.botUserId }) }
+        : input.change;
+    yield* correctSlackMessageSteps(q, { conversationId: conversation.id, ts, change }, at);
   });
 }
 
@@ -1242,6 +1321,7 @@ export function createSlackThreads<Profile>(options: {
     };
     if (chatEvent.actor && chatEvent.rollout !== undefined && chatEvent.bot)
       return chat(
+        job,
         { actor: chatEvent.actor, rollout: chatEvent.rollout, mention, bot: chatEvent.bot },
         dedupeKey!,
         context,
@@ -1308,48 +1388,99 @@ export function createSlackThreads<Profile>(options: {
   }
 
   async function chat(
+    job: Job,
     input: { actor: SlackChannelActor; rollout: number; mention: SlackMention; bot: string },
     dedupeKey: string,
     context: Parameters<typeof handle>[1],
   ): Promise<void> {
-    const { actor, rollout, mention, bot } = input;
-    const { workspaceId, teamId, channelId, slackUserId, generation } = actor;
+    const requestId = chatRequestId(input.mention);
+    const asked = await store.transaction(function* (q) {
+      const found = yield* slackQuestionSteps(q, requestId);
+      if (found) return found;
+      // A chat job queued before question records existed has none: record it now, so the
+      // job still answers and its question is tracked like any other.
+      const { actor, mention, bot } = input;
+      const install = yield* installationSteps(q, home, actor.teamId);
+      if (install?.workspaceId !== actor.workspaceId || install.generation !== actor.generation)
+        return null;
+      const place: Place = { ...actor, threadTs: mention.threadTs };
+      const appId = mention.appId ?? install.appId ?? null;
+      const question = slackMessageText(mention.text, { bot });
+      yield* recordChatQuestionSteps(q, place, appId, mention, question, dedupeKey, now());
+      return yield* slackQuestionSteps(q, requestId);
+    });
+    if (!asked) {
+      journal(`slack ${dedupeKey}: no answer (no admitted question)`);
+      return;
+    }
+    // Close the question only when this job ends without an answer for good: a definite
+    // refusal, or a transient failure on the last attempt. A transient failure with attempts
+    // left rethrows so the job runs again while the question stays pending.
+    const last = job.attempts >= job.maxAttempts;
+    let ended: ChatTurnEnd | "failed" = "failed";
+    try {
+      ended = await chatTurn(input, asked, dedupeKey, context);
+    } finally {
+      if (ended === "refused" || (ended !== "queued" && last))
+        await store.transaction(function* (q) {
+          if (yield* context.isCurrentSteps(q)) yield* closeSlackQuestionSteps(q, asked.id, now());
+        });
+    }
+    if (ended === "retry" && !last)
+      throw new Error("The channel chat answer was not produced; retrying.");
+  }
+
+  async function chatTurn(
+    input: { actor: SlackChannelActor; rollout: number; mention: SlackMention; bot: string },
+    asked: SlackMessage,
+    dedupeKey: string,
+    context: Parameters<typeof handle>[1],
+  ): Promise<ChatTurnEnd> {
+    const { actor, rollout, mention } = input;
+    const { workspaceId, teamId, channelId, slackUserId } = actor;
     const place: Place = { ...actor, threadTs: mention.threadTs };
     const lane = options.channelReplies?.() ?? null;
     if (!lane) {
       journal(`slack ${dedupeKey}: no answer (channel chat is off)`);
-      return;
+      return "refused";
     }
     const allowed = () => store.run((q) => chatAllowedSteps(q, home, actor, place, mention.ts));
-    if (!(await slackAgentRevisionCurrent(home, rollout)) || !(await allowed())) return;
+    if (!(await slackAgentRevisionCurrent(home, rollout)) || !(await allowed())) return "refused";
     const call = await slackFor(workspaceId);
-    if (!(await slackHuman(call, place, context.signal))) return;
+    if (!(await slackHuman(call, place, context.signal))) return "refused";
     const audience = await slackChannelAudience(call, place, context.signal);
-    if (audience.kind !== "public" || audience.botMember !== true) return;
+    if (audience.kind !== "public" || audience.botMember !== true) return "refused";
     const replyKey = `slack:chat:${teamId}:${channelId}:${mention.ts}`;
-    const sent = await store.run(function* (q) {
-      if (yield* slackOutboxExistsSteps(q, replyKey)) return null;
-      return yield* slackThreadContextSteps(q, { ...place, generation });
+    const history = await store.run(function* (q) {
+      if (yield* slackOutboxExistsSteps(q, replyKey)) return "queued" as const;
+      const current = yield* slackQuestionSteps(q, asked.requestId);
+      if (current?.state !== "pending" || current.deletedAt !== null) return null;
+      const earlier = yield* slackHistorySteps(q, current.conversationId, current.seq);
+      return { earlier, question: current.text };
     });
-    const question = slackMessageText(mention.text, { bot });
-    if (!sent || !question) return;
-    const prompt = slackChatPrompt(sent, slackUserId, mention.ts, question);
+    if (history === "queued") return "queued";
+    if (!history?.question) return "refused";
+    const { question } = history;
+    const prompt = slackChatPrompt(history.earlier, slackUserId, mention.ts, question);
     const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
-    const requestId = `slack-chat-${teamId}-${channelId}-${mention.ts.replace(".", "-")}`;
     const signal = context.signal;
+    const { requestId } = asked;
     const outcome = await lane
       .reply({ workspaceId, actor, requestId, prompt, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
     if (!answer) {
       journal(`slack ${dedupeKey}: no answer (${outcome.status})`);
-      return;
+      const definite = !signal.aborted && CHAT_DEFINITE.has(outcome.status);
+      return definite ? "refused" : "retry";
     }
-    if (!(await slackAgentRevisionCurrent(home, rollout))) return;
-    await store.transaction(function* (q) {
-      if (!(yield* context.isCurrentSteps(q))) return;
-      if (!(yield* chatAllowedSteps(q, home, actor, place, mention.ts))) return;
-      if (yield* slackOutboxExistsSteps(q, replyKey)) return;
+    if (!(await slackAgentRevisionCurrent(home, rollout))) return "refused";
+    return store.transaction(function* (q): Steps<ChatTurnEnd> {
+      if (!(yield* context.isCurrentSteps(q))) return "queued";
+      if (!(yield* chatAllowedSteps(q, home, actor, place, mention.ts))) return "refused";
+      if (yield* slackOutboxExistsSteps(q, replyKey)) return "queued";
+      const current = yield* slackQuestionSteps(q, requestId);
+      if (current?.state !== "pending" || current.deletedAt !== null) return "refused";
       const text = `<@${slackUserId}> ${answer}`;
       const payload: Payload = {
         ...place,
@@ -1366,7 +1497,10 @@ export function createSlackThreads<Profile>(options: {
         idempotencyKey: replyKey,
         payload,
       };
-      yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
+      const outboxId = yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
+      const invalidatedAt = current.text === question ? null : now();
+      yield* recordSlackAnswerSteps(q, current, { outboxId, text, invalidatedAt }, now());
+      return "queued";
     });
   }
 
@@ -2369,7 +2503,7 @@ export function createSlackThreads<Profile>(options: {
     const payload = message;
     const settle = (outcome: SlackSendOutcome) => {
       if ("note" in outcome) journal(`slack outbox ${row.id}: ${outcome.kind}; ${outcome.note}`);
-      return store.run((q) => settleSlackOutboxSteps(q, row, outcome, now()));
+      return store.transaction((q) => settleSlackOutboxSteps(q, row, outcome, now()));
     };
     const resume =
       payload.kind === "reply" || payload.kind === "chat"
@@ -2445,7 +2579,10 @@ export function createSlackThreads<Profile>(options: {
     }
     function* allowedSteps(q: Q): Steps<boolean> {
       if (payload.kind === "chat")
-        return yield* chatAllowedSteps(q, home, payload.actor, payload, payload.mentionTs);
+        return (
+          !(yield* slackAnswerWithdrawnSteps(q, row.id)) &&
+          (yield* chatAllowedSteps(q, home, payload.actor, payload, payload.mentionTs))
+        );
       if (payload.kind === "task" && !(yield* taskAllowedSteps(q, payload, row.id))) return false;
       if (payload.kind === "status" && !(yield* statusAllowedSteps(q, payload))) return false;
       if (payload.kind === "reply" && payload.followUp && now() > payload.followUp.expiresAt)

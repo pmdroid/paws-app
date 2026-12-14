@@ -196,6 +196,7 @@ export * from "./visual-review-rows";
 export * from "./github-oauth";
 export * from "./slack-threads";
 export * from "./slack-notes";
+export * from "./slack-messages";
 export * from "./slack-follow-ups";
 export * from "./runner-health-reads";
 export * from "./member-vm-delete";

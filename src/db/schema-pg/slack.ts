@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { bigint, check, index, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { jsonb } from "./types";
 import { workItem } from "./items";
+import { inboxEvent, outbox } from "./outbox";
 
 export const slackConversation = pgTable(
   "slack_conversation",
@@ -32,6 +33,58 @@ export const slackConversation = pgTable(
       table.threadTs,
       table.installGeneration,
     ),
+  ],
+);
+
+export const slackMessage = pgTable(
+  "slack_message",
+  {
+    id: text().primaryKey(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => slackConversation.id),
+    workspaceId: text("workspace_id").notNull(),
+    seq: bigint({ mode: "number" }).notNull(),
+    kind: text().notNull(),
+    actorKind: text("actor_kind").notNull(),
+    slackUserId: text("slack_user_id"),
+    ts: text(),
+    eventId: text("event_id"),
+    inboxKey: text("inbox_key").references(() => inboxEvent.dedupeKey, { onDelete: "set null" }),
+    outboxId: bigint("outbox_id", { mode: "number" }).references(() => outbox.id, {
+      onDelete: "set null",
+    }),
+    requestId: text("request_id").notNull(),
+    replyTo: text("reply_to"),
+    state: text().notNull(),
+    text: text().notNull(),
+    editedTs: text("edited_ts"),
+    invalidatedAt: bigint("invalidated_at", { mode: "number" }),
+    deletedAt: bigint("deleted_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    check("slack_message_kind", sql`kind IN ('question', 'answer', 'follow_up')`),
+    check(
+      "slack_message_actor",
+      sql`actor_kind IN ('slack_channel', 'member', 'paws', 'schedule')`,
+    ),
+    check(
+      "slack_message_state",
+      sql`state IN ('pending', 'answered', 'unanswered', 'stopped', 'delivering', 'confirmed', 'failed', 'withheld', 'uncertain')`,
+    ),
+    unique("slack_message_seq").on(table.conversationId, table.seq),
+    unique("slack_message_request").on(table.kind, table.requestId),
+    uniqueIndex("slack_message_ts")
+      .on(table.conversationId, table.ts)
+      .where(sql`ts IS NOT NULL`),
+    uniqueIndex("slack_message_event")
+      .on(table.conversationId, table.eventId)
+      .where(sql`event_id IS NOT NULL`),
+    index("slack_message_outbox")
+      .on(table.outboxId)
+      .where(sql`outbox_id IS NOT NULL`),
   ],
 );
 

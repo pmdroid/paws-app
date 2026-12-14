@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, isNotNull, isNull, like, lt, max, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { jsonField } from "./json-text";
+import { settleSlackMessagesSteps } from "./slack-messages";
 import { getLinearSessionSteps } from "./linear-sessions";
 import { readSettingSteps } from "./settings";
 import { workspaceForOrganizationSteps } from "./workspace";
@@ -231,7 +232,7 @@ export function* settleSlackOutboxSteps(
   now: number,
 ): Steps<void> {
   const sent = outcome.kind === "sent";
-  yield* q.exec(
+  const settled = yield* q.all(
     q.orm
       .update(q.t.outbox)
       .set({
@@ -242,8 +243,10 @@ export function* settleSlackOutboxSteps(
         lockedBy: null,
         lockedUntil: null,
       })
-      .where(held(q, row)),
+      .where(held(q, row))
+      .returning({ id: q.t.outbox.id }),
   );
+  if (settled.length) yield* settleSlackMessagesSteps(q, row.id, outcome, now);
 }
 
 export const slackIssueKey = (issueId: string) => `slack.issue:${issueId}`;

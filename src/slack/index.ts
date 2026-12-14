@@ -18,6 +18,7 @@ export type { SlackChannelActor } from "./actor";
 export {
   acceptSlackInteraction,
   acceptSlackMention,
+  acceptSlackMessageChange,
   acceptSlackSessionStop,
   createSlackLinkPage,
   createSlackThreads,
