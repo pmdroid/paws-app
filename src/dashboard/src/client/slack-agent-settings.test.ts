@@ -46,7 +46,6 @@ function view(): SlackModelView {
   return {
     revision: server.revision,
     agent: server.agent,
-    effectiveAgent: server.agent === "api" && passed ? "api" : "runner",
     provider: server.provider,
     model: server.model,
     endpoint: null,
@@ -227,9 +226,14 @@ test("first setup, replace, verify, activate and roll back send data only on Tes
   expect(window.document.activeElement?.id).toBe("slack-agent-activate");
   expect($("#slack-agent-check").dataset.checkState).toBe("passed");
 
-  await click("activate");
+  $<HTMLButtonElement>("#slack-agent-activate").click();
+  const controls = [...root.querySelectorAll<HTMLButtonElement>("button, input, select")];
+  expect(controls.every((control) => control.disabled)).toBe(true);
+  await until(() => !root.hasAttribute("aria-busy"));
   expect(sent("/api/settings/slack-model/activation").at(-1)!.body!.agent).toBe("api");
-  expect($("#slack-agent-backend").textContent).toContain("API agent");
+  expect($("#slack-agent-backend").textContent).toBe(
+    "Selected backend: API agent (Anthropic claude-sonnet-5-5).",
+  );
   server.revision += 1;
   await click("rollback");
   expect($('[role="alert"]').textContent).toBe("Changed in another tab.");
@@ -277,6 +281,7 @@ test("clearing the key and changing the provider keep the runner and other setti
   fire($("#slack-agent-provider"), "change");
   expect($<HTMLInputElement>("#slack-agent-model").value).toBe("");
   expect($<HTMLInputElement>('[name="privacyAcknowledged"]').checked).toBe(false);
+  expect($("#slack-agent-key-state").textContent).toContain("No key for this provider");
   fire($("#slack-agent-form"), "reset");
   await click("clear-key");
   expect(sent("/api/settings/slack-model/key").at(-1)!.method).toBe("DELETE");
