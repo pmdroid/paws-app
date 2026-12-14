@@ -134,6 +134,7 @@ import {
   runnerCommandAccount,
   sealForRunner,
   type RunnerAgentCredentialFiles,
+  RUNNER_CHECKPOINT_LIMIT_MS,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -170,6 +171,9 @@ export class RunnerTeardownPending extends Error {
 }
 
 const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;
+
+/** Before a command expires: the runner's stop checkpoint and the polling and delivery after it. */
+export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
 type RepositoryPackages = { packages: string[]; error?: string };
 type ReadRepositoryVm = (repository: string) => Promise<RepositoryPackages>;
@@ -581,7 +585,7 @@ export function createRunnerWork(options: {
       runId: command.runId,
       commandId: command.id,
       generation: command.generation,
-      deadline: deadline ?? command.expiresAt,
+      deadline: deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       wakeAt: command.expiresAt,
       now: at,
     });

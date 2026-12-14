@@ -109,7 +109,12 @@ import {
   type RunAgentResult,
 } from "../acp";
 import { answerPolicyRequest } from "./closeout-policy";
-import { RunnerTeardownPending, RunnerWorkFencedError, type RunnerWork } from "../runner-work";
+import {
+  RunnerTeardownPending,
+  RunnerWorkFencedError,
+  STOP_CHECKPOINT_WINDOW_MS,
+  type RunnerWork,
+} from "../runner-work";
 import type { RunnerResults } from "../runner-results";
 import type { RunnerHealth } from "../runner-health";
 import type { RunnerArtifactStore } from "../runner-artifacts";
@@ -139,11 +144,7 @@ import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
-import {
-  createRemoteCheckpoint,
-  recordRunnerCheckpoint,
-  STOP_CHECKPOINT_WINDOW_MS,
-} from "./checkpoint";
+import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
 import {
   CheckpointLookupFailed,
   ensureStartOnRemote,

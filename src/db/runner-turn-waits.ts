@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Steps } from "./db";
+import { parkLeasedJobSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
 
 export type RunnerTurnWait = {
@@ -167,4 +168,27 @@ export function* runnerTurnWaitSteps(q: Q, runId: string): Steps<RunnerTurnWait 
       .where(and(openWaits(q, runId), isNull(w.endedAt))),
   );
   return row ? { ...row, resultReady: row.resultReady === 1 } : null;
+}
+
+/**
+ * Holds a claimed wait whose command is still outstanding: it parks again `recheckMs` later, so it
+ * stays parked rather than due. Returns false for a wait that no longer matches the run's open
+ * command; the job loop then completes it.
+ */
+export function* holdRunnerTurnWaitSteps(
+  q: Q,
+  job: Job,
+  now: number,
+  recheckMs: number,
+): Steps<boolean> {
+  const { runId } = (job.payload ?? {}) as { runId?: unknown };
+  if (typeof runId !== "string") return false;
+  const wait = yield* runnerTurnWaitSteps(q, runId);
+  if (wait?.jobId !== job.id) return false;
+  return yield* parkLeasedJobSteps(q, job, {
+    runAt: now + recheckMs,
+    payload: job.payload,
+    attempts: 0,
+    now,
+  });
 }

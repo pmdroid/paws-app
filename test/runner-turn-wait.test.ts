@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   enqueueJob,
+  JobLoop,
   leasedRunnerWorkCommandSteps,
   listJobs,
   loseActiveItemRunsSteps,
@@ -18,6 +20,11 @@ import {
   type Db,
 } from "../src/db";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
+import {
+  RUNNER_TURN_WAIT_RECHECK_MS,
+  runnerTurnWaitHandler,
+  STOP_CHECKPOINT_WINDOW_MS,
+} from "../src/runner-work";
 import { runnerWorkFixture } from "./runner-work-fixture";
 
 const waits = async (db: Db) =>
@@ -214,6 +221,75 @@ test("a replacement generation supersedes the stale wait and retries never lower
       generation: 2,
       consumedSequence: 7,
     });
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a dispatch without a deadline keeps the stop checkpoint window before expiry", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { command } = await f.admit(1);
+    expect(await f.db.run((q) => runnerTurnWaitSteps(q, f.run.id))).toMatchObject({
+      commandId: command.id,
+      deadline: command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+      wakeAt: command.expiresAt,
+    });
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("the consumed cursor never moves backwards and still moves forwards", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    await f.admit(1);
+    const consumed = async () =>
+      (await f.db.run((q) => runnerTurnWaitSteps(q, f.run.id)))?.consumedSequence;
+    await f.db.run((q) => setRunnerWorkCursorSteps(q, f.run.id, 1, 6));
+    expect(await consumed()).toBe(6);
+    await f.db.run((q) => setRunnerWorkCursorSteps(q, f.run.id, 1, 2));
+    await f.db.run((q) => setRunnerWorkConsumedSequenceSteps(q, f.run.id, 1, 4));
+    expect(await consumed()).toBe(6);
+    await f.db.run((q) => setRunnerWorkCursorSteps(q, f.run.id, 1, 9));
+    expect(await consumed()).toBe(9);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a due wait parks again while its command is outstanding and completes once it is not", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { command } = await f.admit(1);
+    const clock = { now: () => f.clock.at, mono: () => f.clock.at };
+    const jobs = new JobLoop(f.db, clock);
+    jobs.register(JOB_KIND.runnerTurn, runnerTurnWaitHandler(f.db, clock.now));
+    const wait = async () => (await listJobs(f.db)).filter((j) => j.queue === JOB_KIND.runnerTurn);
+
+    f.clock.at = command.expiresAt + 1;
+    expect((await jobs.tick())?.queue).toBe(JOB_KIND.runnerTurn);
+    expect(await wait()).toEqual([
+      expect.objectContaining({
+        status: "pending",
+        runAt: f.clock.at + RUNNER_TURN_WAIT_RECHECK_MS,
+      }),
+    ]);
+    expect(await f.db.run((q) => runnerTurnWaitSteps(q, f.run.id))).toMatchObject({
+      commandId: command.id,
+    });
+
+    await f.db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerWork)
+          .set({ endedAt: f.clock.at })
+          .where(eq(q.t.runnerWork.runId, f.run.id)),
+      ),
+    );
+    f.clock.at += RUNNER_TURN_WAIT_RECHECK_MS;
+    expect((await jobs.tick())?.queue).toBe(JOB_KIND.runnerTurn);
+    expect((await wait()).map((j) => j.status)).toEqual(["done"]);
   } finally {
     await f.close();
   }
