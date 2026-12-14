@@ -14,6 +14,7 @@ export {
   type RunBundles,
 } from "./store";
 export { createRunBundlesHttp } from "./http";
+export { publishStoredBundle, type StoredBundlePublication } from "./publish";
 
 export type RunBundleObjects = RunFileObjects;
 export const RUN_BUNDLE_KEY_FILE = RUN_FILE_KINDS.run_bundle.keyFile;

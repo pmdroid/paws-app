@@ -157,6 +157,7 @@ async function finishOpenedSession(
         issueId: item.linearIssueId,
         kind: "response",
         body: line ? `${session.body}\n\n${line}` : session.body,
+        ...(session.readRunIds ? { readRunIds: session.readRunIds } : {}),
       },
       now: deps.now(),
     });

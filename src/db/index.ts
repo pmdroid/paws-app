@@ -27,7 +27,7 @@ export * from "./health";
 export * from "./loop";
 export * from "./instances";
 export * from "./loops";
-export { createRunWaker, idleBackstopMs, listenForNotify } from "./notify";
+export { createRunWaker, idleBackstopMs, listenForNotify, wakeRunWatches } from "./notify";
 export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
 export * from "./repositories";
 export * from "./linked-pulls";

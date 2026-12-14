@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,6 +93,7 @@ for (const failure of ["hung", "rejected"] as const)
         },
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, reported, reports) {
           heartbeats++;

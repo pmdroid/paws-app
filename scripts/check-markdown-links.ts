@@ -1,6 +1,6 @@
 /**
  * Check the repository's documentation:
- * - local markdown links resolve, in README.md, the root guides, docs/ and src/dashboard/README.md
+ * - local markdown links resolve, in README.md, AGENTS.md, CHANGELOG.md and docs/
  * - every doc under docs/ is linked from another checkable document
  * - inline code paths such as `src/loop` name a file or directory that exists
  *

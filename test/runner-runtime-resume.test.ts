@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +66,7 @@ test("a worker that dies without a result is resumed at most twice", async () =>
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };
@@ -199,6 +201,7 @@ test("a cancel during a crashed worker's resume confirms termination only after 
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, _live, ended) {
         terminations.push(ended ?? []);

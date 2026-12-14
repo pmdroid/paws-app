@@ -30,15 +30,15 @@ export function activeLabel(ms: number): string {
 }
 
 export function doingTimeLine(
-  item: Pick<StatusItem, "doing" | "activeMs">,
+  item: Pick<StatusItem, "doing" | "activeMs" | "currentPhase">,
   now: number,
 ): string | null {
   if (!item.doing || item.activeMs === undefined) return null;
   return [activeLabel(item.activeMs), ...waitingPart(item, now)].join(" · ");
 }
 
-function waitingPart(item: Pick<StatusItem, "doing">, now: number): string[] {
-  const doing = item.doing;
+function waitingPart(item: Pick<StatusItem, "doing" | "currentPhase">, now: number): string[] {
+  const doing = item.currentPhase ? undefined : item.doing;
   const since = doing?.since ? Date.parse(doing.since) : NaN;
   return doing && doing.kind !== "running" && !Number.isNaN(since)
     ? [`waiting ${hoursLabel(Math.max(0, now - since))}`]
@@ -69,7 +69,7 @@ export function stageTimeLine(times: StatusStageTimes): string {
 }
 
 export function issueTimeLine(
-  item: Pick<StatusItem, "doing" | "activeMs" | "stageTimes">,
+  item: Pick<StatusItem, "doing" | "activeMs" | "stageTimes" | "currentPhase">,
   now: number,
 ): string | null {
   const stages = item.stageTimes ? stageTimeLine(item.stageTimes) : "";
@@ -78,12 +78,13 @@ export function issueTimeLine(
 }
 
 export function itemTimingDetail(
-  item: Pick<StatusItem, "doing" | "state" | "activeMs" | "stateTimes">,
+  item: Pick<StatusItem, "doing" | "state" | "activeMs" | "stateTimes" | "currentPhase">,
   now: number,
 ): string | null {
   const line = doingTimeLine(item, now);
   if (line === null) return itemAgeLine(item);
-  const label = doingLabel(item) ?? (item.doing?.stalled ? "No live work" : null);
+  const label =
+    item.currentPhase?.text ?? doingLabel(item) ?? (item.doing?.stalled ? "No live work" : null);
   const detail = label === null ? line : `${label} · ${line}`;
   return detail;
 }

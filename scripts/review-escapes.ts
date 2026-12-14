@@ -11,7 +11,7 @@
  * squash and merge commits on the local branch instead, for a machine without
  * `gh`. Blame always runs on the local clone, so fetch `main` first.
  *
- * Confirmed cases live in evals/review-escapes.jsonl; see docs/closeout.md.
+ * Confirmed cases live in evals/review-escapes.jsonl.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

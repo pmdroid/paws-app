@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -157,6 +158,7 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
     },
     onFinishedRuns: (runIds) => named.push(runIds),
     daemon: {
+      ...acceptedBundles(),
       status: () => ({
         phase: "paired" as const,
         runnerId: "runner",

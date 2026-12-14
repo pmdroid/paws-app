@@ -4,6 +4,7 @@
     "src/index.ts!",
     "src/runner-cli/main.ts!",
     "src/dashboard/src/client/main.ts!",
+    "src/dashboard/src/client/transcript.tsx!",
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/boundaries/*.ts",
@@ -14,14 +15,12 @@
   ],
   "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],
-  "ignoreBinaries": ["rulecheck"],
   "ignoreDependencies": [
     "@agentclientprotocol/claude-agent-acp",
     "@agentclientprotocol/codex-acp",
     "@xai-official/grok",
     "@opencode/cli",
-    "@tailwindcss/cli",
-    "@pmdroid/rulecheck"
+    "@tailwindcss/cli"
   ],
   "ignoreExportsUsedInFile": true
 }

@@ -69,6 +69,8 @@ export type RecoveryOptions = {
   role?: InstanceRole;
   offlineBudgetMs?: number;
   beforeClaim?: () => Promise<void>;
+  /** Takes over only this run, and only while `guard` holds in the claiming transaction. */
+  only?: { runId: string; guard: (q: Q) => Steps<boolean> };
 };
 
 /**
@@ -119,17 +121,19 @@ async function recoverItems(
   await store.transaction((q) =>
     shiftRunnerLeasesForDowntimeSteps(q, now, options.offlineBudgetMs, instanceId),
   );
-  const candidates = await store.transaction((q) =>
-    recoveryCandidatesSteps(q, now, instanceId, unowned),
-  );
+  const { only } = options;
+  const candidates = (
+    await store.transaction((q) => recoveryCandidatesSteps(q, now, instanceId, unowned))
+  ).filter((candidate) => only === undefined || candidate.item.currentRunId === only.runId);
   await options.beforeClaim?.();
   const pass = recoveryPass(now);
   const decisions: StartupDecision[] = [];
   const taken: RecoveryCandidate[] = [];
   for (const candidate of candidates) {
-    const recovered = await store.transaction((q) =>
-      recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake),
-    );
+    const recovered = await store.transaction(function* (q) {
+      if (only && !(yield* only.guard(q))) return null;
+      return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
+    });
     if (recovered === null) continue;
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);

@@ -75,6 +75,7 @@ export async function deliverLinearOutbox(
   workspaceDetail?: () => LinearSessionDetail,
   publicUrl?: string,
   now = Date.now(),
+  publishable?: () => Promise<boolean>,
 ): Promise<void> {
   context?.signal.throwIfAborted();
   const fence = context?.isCurrentSteps;
@@ -234,8 +235,18 @@ export async function deliverLinearOutbox(
         sessionAwaitsFinishSteps(q, orderingKey ?? "", message.generation ?? 0, message.id),
       ));
     const shown = held ? { ...payload, kind: "thought" } : payload;
+    // A body from runs with Connections reads posts only while they still pass; the tracker asks
+    // again through isCurrent after its reconciliation lookup, just before it creates the activity.
+    if (publishable && !(await publishable())) return;
+    const gated = publishable
+      ? {
+          ...options,
+          isCurrent: async () =>
+            (!options.isCurrent || (await options.isCurrent())) && (await publishable()),
+        }
+      : options;
     const mirrored = store ? await mirrorToSlack(store, message, payload) : false;
-    if (mirrored) return postActivity(message, slackRouted(message, shown), tracker, options);
+    if (mirrored) return postActivity(message, slackRouted(message, shown), tracker, gated);
     if (terminal && store && publicUrl && Array.isArray(payload["proof"])) {
       const proof = await store.run((q) =>
         evidenceMarkdownSteps(
@@ -248,7 +259,7 @@ export async function deliverLinearOutbox(
       const body = readString(shown, "body");
       if (body && proof.length) shown.body = proofParagraph(body, proof);
     }
-    return postActivity(message, shown, tracker, options);
+    return postActivity(message, shown, tracker, gated);
   }
   if (message.op === "linear.evidence") {
     if (!store) throw new Error("Evidence delivery needs the database");

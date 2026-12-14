@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -150,6 +151,7 @@ async function fixture(
       alive: () => true,
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };

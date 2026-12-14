@@ -778,15 +778,18 @@ export function mergeQueueOf(full: FullStatus): MergeQueueResponse {
     project: full.project,
     entries: full.mergeQueue,
     history: full.mergeHistory ?? [],
-    issues: full.items.map(({ id, title, owner, project, pr, branch, mergePhase }) => ({
-      id,
-      title,
-      owner,
-      project,
-      pr,
-      branch,
-      ...(mergePhase ? { mergePhase } : {}),
-    })),
+    issues: full.items.map(
+      ({ id, title, owner, project, pr, branch, mergePhase, currentPhase }) => ({
+        id,
+        title,
+        owner,
+        project,
+        pr,
+        branch,
+        ...(mergePhase ? { mergePhase } : {}),
+        ...(currentPhase ? { currentPhase } : {}),
+      }),
+    ),
     pushOutages: full.pushOutages ?? [],
   };
 }

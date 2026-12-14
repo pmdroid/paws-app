@@ -1112,7 +1112,7 @@ export function reviewCommandEnv(
 
 /**
  * A reviewer turn as the agent's own review command of `base..HEAD`, run in the run's checkout
- * with the runner's login: `codex exec review --base` or Claude `/code-review`. The command's
+ * with the runner's login: `codex exec --output-schema` or Claude `/code-review`. The command's
  * read-only review is the sandbox. The parsed findings are the review text.
  */
 async function reviewCommandTurn(input: {
@@ -2394,7 +2394,7 @@ export async function executeRunnerCommand(
                 type: "progress",
                 text:
                   agentName === "codex"
-                    ? `Running codex exec review of ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`
+                    ? `Running a Codex review of ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`
                     : `Running Claude /code-review ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`,
               });
               return reviewCommandTurn({

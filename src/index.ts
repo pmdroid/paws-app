@@ -60,6 +60,9 @@ import {
   SLACK_STATUS_EVERY_MS,
   SLACK_STATUS_JOB,
   SLACK_THREAD_JOB,
+  enqueueSlackQuestionSweep,
+  SLACK_QUESTION_SWEEP_JOB,
+  sweepAbandonedSlackQuestions,
   slackReplyAllowedSteps,
   slackSigningSecret,
 } from "./slack";
@@ -2299,8 +2302,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     async prepare(created) {
       // A crashed instance's runs move to a live one without waiting for a restart.
-      // Until a turn resumes from its stored wait, a due wait whose command is outstanding parks again.
-      created.jobs.register(JOB_KIND.runnerTurn, runnerTurnWaitHandler(store));
+      created.jobs.register(
+        JOB_KIND.runnerTurn,
+        runnerTurnWaitHandler(store, {
+          instanceId: instance.id,
+          takeOver: (only) =>
+            takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
+        }),
+      );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
@@ -2443,6 +2452,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: SLACK_STATUS_EVERY_MS,
         now: Date.now(),
       });
+      created.jobs.register(SLACK_QUESTION_SWEEP_JOB, async () => {
+        const closed = await sweepAbandonedSlackQuestions(store, Date.now());
+        if (closed.length) journal(`slack: closed ${closed.length} abandoned chat question(s)`);
+      });
+      await enqueueSlackQuestionSweep(store, Date.now());
       const conversations = placeOnRunner
         ? runnerReady.then((coordinator) =>
             coordinator

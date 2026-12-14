@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -188,6 +189,7 @@ async function fixture(
         alive: () => true,
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat() {
           return {

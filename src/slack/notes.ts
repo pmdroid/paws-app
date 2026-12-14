@@ -1,4 +1,5 @@
 import {
+  unconfirmedSlackRepliesSteps,
   workspaceMemberSteps,
   type Q,
   type SlackNote,
@@ -94,9 +95,20 @@ export function* readableSlackNotesSteps(
     userId: string;
     notes: readonly SlackNote[];
     shareable: ReadonlySet<string>;
+    // With the Slack agent on, a note waits until Slack confirms the reply that wrote it.
+    // Notes whose reply has no record were written before replies were recorded and stay.
+    confirmed?: boolean;
   },
 ): Steps<SlackNote[]> {
-  const { workspaceId, userId, notes, shareable } = input;
+  const { workspaceId, userId, shareable } = input;
+  let { notes } = input;
+  if (notes.length && input.confirmed) {
+    const held = yield* unconfirmedSlackRepliesSteps(
+      q,
+      notes.map((note) => note.requestId),
+    );
+    notes = notes.filter((note) => !held.has(note.requestId));
+  }
   if (!notes.length) return [];
   const member = yield* workspaceMemberSteps(q, workspaceId, userId);
   const teams = new Set(member?.teamIds ?? []);

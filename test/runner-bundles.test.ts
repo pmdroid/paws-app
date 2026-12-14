@@ -4,16 +4,18 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
+import { BranchMovedError, type GitHubClient } from "../src/github";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
-import { createFakeRunFileObjects, RunFileStorageError } from "../src/run-files";
+import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const remoteUrl = "https://github.com/fixture/repository.git";
@@ -232,6 +234,102 @@ describe("run bundles", () => {
     expect(await put(b, at(next, "checkpoint", 0, 2), MARKER)).toMatchObject({ generation: 2 });
   });
 
+  test("seals a 512 MiB bundle at 500 ms per read past the grant, and a retry joins the read-back", async () => {
+    const access = await start("slow");
+    const to = at(access, "checkpoint");
+    const part = randomBytes(CHUNK);
+    const size = 1024 * CHUNK;
+    let reads = 0,
+      finished = 0,
+      inFlight = 0,
+      most = 0,
+      release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = async (name: string) => {
+      const [id, offset] = name.split("/").slice(-2) as [string, string];
+      reads += 1;
+      most = Math.max(most, ++inFlight);
+      if (reads > 900) await held;
+      if (++finished % 8 === 0) clock += 500; // Eight GETs of 500 ms in flight.
+      inFlight -= 1;
+      const binding = { runId: id, generation: 1, offset: Number(offset), sha256: "" };
+      return sealRunFileChunk(key, binding, part);
+    };
+    let authorized = 0;
+    const counted: RunnerWork = {
+      ...work,
+      *authorizeSteps(q, input) {
+        const result = yield* work.authorizeSteps(q, input);
+        authorized += 1;
+        return result;
+      },
+    };
+    const b = bundles.createRunBundles({
+      db,
+      work: counted,
+      objects: { ...objects, read },
+      key,
+      now,
+    });
+    await b.upload(access, chunk(to, 0, part));
+    await seed(db, (q) => q.orm.update(q.t.runBundle).set({ sizeBytes: size, storedBytes: size }));
+    const digest = createHash("sha256");
+    for (let n = 0; n < 1024; n++) digest.update(part);
+    const done = { ...finishOf(to, part), sizeBytes: size, sha256: digest.digest("hex") };
+    const started = clock;
+
+    const first = b.finish(access, done);
+    await waitFor(() => reads > 900);
+    const retried = b.finish(access, done);
+    await waitFor(() => authorized === 4); // Two uploads, the finish and its retry.
+    release();
+    const receipt = await first;
+    expect(await retried).toEqual(receipt);
+    expect(receipt).toMatchObject({ sizeBytes: size, sha256: done.sha256, generation: 1 });
+    expect({ reads, most }).toEqual({ reads: 1024, most: 8 });
+    expect(clock - started).toBeGreaterThanOrEqual(64_000);
+    await expect(b.upload(access, chunk(to, 0, part))).rejects.toThrow();
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(receipt);
+  });
+
+  test("a generation superseded during the read-back cannot seal", async () => {
+    const access = await start("superseded");
+    let release = () => {},
+      reads = 0;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = async (name: string) => {
+      reads += 1;
+      await held;
+      return objects.read(name);
+    };
+    const b = bundles.createRunBundles({ db, work, objects: { ...objects, read }, key, now });
+    const to = at(access, "checkpoint");
+    for (const [offset, part] of parts(big)) await b.upload(access, chunk(to, offset, part));
+    const sealing = b.finish(access, finishOf(to, big));
+    sealing.catch(() => {});
+    await waitFor(() => reads === 3);
+    await work.finish(access.runId, 1);
+    await assign(access.runId, access.itemId, access.runnerId, 2);
+    release();
+    await expect(sealing).rejects.toThrow();
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toBeNull();
+  });
+
+  test("latest orders ready bundles by generation and sequence, not by when they sealed", async () => {
+    const access = await start("latest");
+    const b = bundles.createRunBundles({ db, work, objects, key, now });
+    const later = await put(b, at(access, "checkpoint", 1), MARKER);
+    clock += 1_000;
+    await put(b, at(access, "checkpoint", 0), big.subarray(0, 99));
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(later);
+    expect(await b.latest(access.itemId, workspaces[1]!, "checkpoint")).toBeNull();
+    expect(await b.latest(access.itemId, workspaces[0]!, "candidate")).toBeNull();
+    await work.finish(access.runId, 1);
+    const next = await assign(access.runId, access.itemId, access.runnerId, 2);
+    const second = await put(b, at(next, "checkpoint", 0, 2), MARKER);
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(second);
+  });
+
   test("cancellation and prunes reclaim partial uploads but keep the live candidate and checkpoint", async () => {
     const access = await start("cancel");
     let landed = async () => {};
@@ -272,5 +370,105 @@ describe("run bundles", () => {
     await b.prune();
     expect(objects.objects.size).toBe(0);
     expect(await rows()).toBe(0);
+  });
+
+  async function storedCandidate(name: string, branch = "paws/item") {
+    sh(root, `git init -q -b main ${name} && cd ${name} && git commit -q --allow-empty -m base`);
+    const origin = join(root, name);
+    const base = sh(origin, "git rev-parse main");
+    // The candidate sits on a newer main the receipt's base doesn't contain.
+    sh(origin, `git commit -q --allow-empty -m newer && git switch -q -c '${branch}'`);
+    const candidate = sh(
+      origin,
+      "echo c > f && git add f && git commit -q -m c && git rev-parse HEAD",
+    );
+    sh(origin, "git bundle create -q ../b.bundle main..HEAD");
+    const remote = join(root, `${name}-remote`);
+    sh(
+      root,
+      `git init -q --bare ${remote} && git -C ${origin} push -q ${remote} main 'main~1:refs/heads/${branch}'`,
+    );
+    const access = await start(name);
+    const to = at(access, "candidate");
+    const bytes = readFileSync(join(root, "b.bundle"));
+    const b = bundles.createRunBundles({ db, work, objects, key });
+    for (const [offset, part] of parts(bytes)) await b.upload(access, chunk(to, offset, part));
+    const sealed = { baseSha: base, candidateSha: candidate, expectedHead: base };
+    const receipt = await b.finish(access, { ...finishOf(to, bytes), ...sealed });
+    const wrong = { ...receipt, candidateSha: sh(remote, "git rev-parse main") };
+    let reads = 0;
+    const read: bundles.RunBundles["read"] = (r) => (reads++, b.read(r));
+    const calls: string[] = [];
+    const client: GitHubClient = {
+      async request({ method, path }) {
+        calls.push(`${method} ${path}`);
+        const ref = decodeURIComponent(path.replace("/repos/fixture/repository/git/ref/", "refs/"));
+        const tip = sh(remote, `git rev-parse --verify -q ${ref} || true`);
+        return tip
+          ? { status: 200, body: { object: { sha: tip, type: "commit" } } }
+          : { status: 404, body: {} };
+      },
+    };
+    const publish = (ref: string, expected: string | null, r = receipt) =>
+      bundles.publishStoredBundle(r, {
+        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
+        tokenProvider: { mode: "token", tokenFor: async () => "token" },
+      });
+    return { base, candidate, remote, publish, calls, wrong, client, reads: () => reads };
+  }
+
+  test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
+    const s = await storedCandidate("publish");
+    const mismatched = s.publish("paws/item", s.base, s.wrong);
+    await expect(mismatched).rejects.toThrow("does not carry its receipt's candidate");
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    expect(await s.publish("paws/item", s.base)).toEqual({ ref: "paws/item", head: s.candidate });
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
+    expect(sh(s.remote, "git show paws/item:f")).toBe("c");
+    expect(s.reads()).toBe(2);
+
+    s.calls.length = 0;
+    expect(await s.publish("paws/item", s.base)).toEqual({ ref: "paws/item", head: s.candidate });
+    expect(s.reads()).toBe(2);
+    expect(s.calls).toEqual(["GET /repos/fixture/repository/git/ref/heads/paws/item"]);
+  });
+
+  test("refuses a branch that moved past the expected tip and pushes a hidden ref", async () => {
+    const s = await storedCandidate("moved");
+    sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    const theirs = sh(s.remote, "git rev-parse paws/item");
+    const error = await s.publish("paws/item", s.base).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BranchMovedError);
+    expect((error as BranchMovedError).tip).toBe(theirs);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(theirs);
+    expect(s.reads()).toBe(0);
+
+    const hidden = "refs/paws/checkpoints/paws/item";
+    expect(await s.publish(hidden, null)).toEqual({ ref: hidden, head: s.candidate });
+    expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.candidate);
+    await expect(s.publish("refs/heads/main", s.base)).rejects.toThrow("hidden Paws ref");
+  });
+
+  test("an absent hidden ref is leased as absent, and a branch name may carry a #", async () => {
+    const s = await storedCandidate("lease", "fix#123");
+    const hidden = "refs/paws/checkpoints/lease";
+    let created = false;
+    const { request } = s.client;
+    s.client.request = async (call) => {
+      const read = await request(call);
+      // Another publisher creates the ref at an ancestor right after this one saw it absent.
+      if (!created && call.path.endsWith("/checkpoints/lease")) {
+        created = true;
+        sh(s.remote, `git update-ref ${hidden} ${s.base}`);
+      }
+      return read;
+    };
+    const error = await s.publish(hidden, null).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BranchMovedError);
+    expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.base);
+
+    expect(await s.publish("fix#123", s.base)).toEqual({ ref: "fix#123", head: s.candidate });
+    expect(sh(s.remote, "git rev-parse 'fix#123'")).toBe(s.candidate);
+    expect(s.calls).toContain("GET /repos/fixture/repository/git/ref/heads/fix%23123");
   });
 });

@@ -6,15 +6,6 @@ import type { linkAsk as linkAskTable } from "./schema-pg";
 /** What a link ask wants a signed-in person to decide on the item page. */
 export type LinkAskKind = "bypass" | "screenshots" | "risk" | "question" | "rounds" | "rule";
 
-export const LINK_ASK_KINDS: readonly LinkAskKind[] = [
-  "bypass",
-  "screenshots",
-  "risk",
-  "question",
-  "rounds",
-  "rule",
-];
-
 /**
  * `approve` bypasses, accepts or approves (on `rule`, the break of a rule set to
  * `onFail: approve`, with a reason); `changes` sends the item back with a note;

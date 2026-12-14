@@ -39,6 +39,11 @@ export { slackInstallationFactsSteps, type SlackInstallationFacts } from "./inst
 export { slackHandoffSteps, slackTaskUpdateSteps } from "./delivery";
 export type { SlackAlertPost, SlackTaskUpdateKind } from "./delivery";
 export { SLACK_STATUS_EVERY_MS, SLACK_STATUS_JOB } from "./status";
+export {
+  enqueueSlackQuestionSweep,
+  SLACK_QUESTION_SWEEP_JOB,
+  sweepAbandonedSlackQuestions,
+} from "./pending-questions";
 export { createSlackChannelAccess } from "./notebook-access";
 export { slackNotebookTools } from "./notebook";
 export { slackMcpTools } from "./mcp-tools";

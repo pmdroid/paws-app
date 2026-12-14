@@ -84,6 +84,8 @@ export {
   RECALL_LIMITS,
   REMEMBER_LIMITS,
   RunnerEventSchema,
+  RUNNER_QUESTION_EVENT_TYPES,
+  RUNNER_WAKE_EVENT_TYPES,
   RunnerPlanStepSchema,
   RunnerRememberOperationsSchema,
   parseRecallRequest,
@@ -136,6 +138,9 @@ export {
   RUN_BUNDLE_MAX_BYTES,
   RunBundleChunkSchema,
   RunBundleFinishSchema,
+  RunBundleReceiptSchema,
+  type RunBundleChunk,
+  type RunBundleFinish,
   type RunBundleKind,
 } from "./bundles";
 

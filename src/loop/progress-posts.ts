@@ -41,6 +41,8 @@ export type ActivityKind = "thought" | "action" | "response" | "error";
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
   deduplicateThought?: boolean;
   proof?: readonly string[];
+  /** Runs whose Connections reads this body may carry; delivery rechecks them before each post. */
+  readRunIds?: readonly string[];
 };
 
 export type KeepaliveOperation = {

@@ -9,9 +9,9 @@ This review runs only when the candidate changes a high-risk path. It runs besid
 
 ## Rules
 
-### Secrets stay in `~/.paws/secrets`
+### Secret storage
 
-- Secrets are read and written through `src/credentials` (`readSecretFile`, `writeSecretFile`), under `~/.paws/secrets` with directory mode `0700`. A new secret file elsewhere, a wider mode, or a secret stored in SQLite, `config.toml`, or the repository is a finding.
+- Use `src/credentials` for encrypted secrets in Postgres and local files under `~/.paws/secrets` with directory mode `0700`. Flag a new secret file elsewhere, wider permissions, plaintext secrets in Postgres, or secrets stored in SQLite, `config.toml`, or the repository.
 - A secret never reaches a log, journal entry, error message, HTTP response, Linear activity, pull request body, or Closeout output. Command output that can carry one goes through `scrubText` with `credentialSecrets()`.
 - The agent environment comes from the allowlist in `src/acp/env.ts` (`ALLOWED_AGENT_ENV`). Adding a variable that holds a token, key, or password, or passing `process.env` through to an agent, hook, or Closeout command, is a finding. Short-lived tokens the agent needs reach it through a tool or credential helper, not the environment.
 
@@ -29,7 +29,7 @@ This review runs only when the candidate changes a high-risk path. It runs besid
 
 ### SQL built from input
 
-- Values reach SQLite only as bound parameters. A query string built with template literals or concatenation from a request, webhook body, Linear or GitHub data, branch name, or agent output is a finding. Interpolated identifiers come from a fixed list in code.
+- Bind query values as parameters in Postgres (including PGlite) and in the runner’s SQLite stores. A query string built with template literals or concatenation from a request, webhook body, Linear or GitHub data, branch name, or agent output is a finding. Interpolated identifiers come from a fixed list in code.
 
 ### Paths stay inside the worktree
 
