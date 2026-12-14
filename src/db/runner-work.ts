@@ -11,6 +11,7 @@ import {
   isNull,
   lte,
   max,
+  ne,
   notInArray,
   or,
   sql,
@@ -973,14 +974,14 @@ export function* runPlacementCommandSteps(q: Q, runId: string) {
   );
 }
 
-export function* runCheckedOnRunnerSteps(q: Q, runId: string, runnerId: string) {
+export function* runCheckedAwaySteps(q: Q, runId: string, runnerId: string) {
   const { runnerCommand: command } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: command.id })
       .from(command)
       .where(
-        and(eq(command.runId, runId), eq(command.runnerId, runnerId), eq(command.kind, "check")),
+        and(eq(command.runId, runId), ne(command.runnerId, runnerId), eq(command.kind, "check")),
       )
       .limit(1),
   );

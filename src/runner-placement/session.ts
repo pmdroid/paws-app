@@ -8,7 +8,7 @@ import {
   workspaceRunnerIdsSteps,
   itemSessionResultsSteps,
   runPlacementCommandSteps,
-  runCheckedOnRunnerSteps,
+  runCheckedAwaySteps,
   inMergeQueueSteps,
   listWorkItemEventRowsSteps,
   restartedFromMergeQueueSteps,
@@ -113,7 +113,8 @@ export function* runRunnerSteps(
     input.sessionRunnerId !== undefined &&
     input.sessionRunnerId !== row.runnerId &&
     (row.kind === "check" ||
-      (row.kind === "review" && (yield* runCheckedOnRunnerSteps(q, input.runId, row.runnerId))))
+      (row.kind === "review" &&
+        (yield* runCheckedAwaySteps(q, input.runId, input.sessionRunnerId))))
   )
     return { pinnedRunnerId: input.sessionRunnerId };
   const backToSession =
