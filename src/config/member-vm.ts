@@ -23,13 +23,6 @@ const LEGACY_SIZE_KEYS = {
   instabox: ["cpu", "memory_gb"],
 };
 
-/** An exe.dev pool name: letters, digits, `-` and `_`, as `pool list` shows it. */
-const POOL = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/;
-
-export function isMemberVmPool(value: unknown): value is string {
-  return typeof value === "string" && POOL.test(value);
-}
-
 export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown): void {
   if (key === "provider") {
     if (!(MEMBER_VM_PROVIDERS as readonly unknown[]).includes(value))

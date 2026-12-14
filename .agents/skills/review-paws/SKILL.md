@@ -16,7 +16,7 @@ Check these rules when the change touches them:
 - `transition()` in `src/core` stays pure, and no second state machine appears.
 - Tests use the fakes exported by each module and never call Linear, GitHub, ACP, or Closeout.
 - Added lines carry no code comments.
-- Database helpers stay synchronous with short transactions, and external adapters stay asynchronous.
+- Database helpers and external adapters stay asynchronous. Keep transactions short.
 
 ## Invariants to check in changed code
 

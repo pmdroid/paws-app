@@ -65,8 +65,6 @@ export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
-  DEFAULT_MAX_ATTEMPTS,
-  DEFAULT_POLL_MS,
   retryBackoffMs,
 } from "./backoff";
 export {

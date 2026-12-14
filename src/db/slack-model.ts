@@ -161,8 +161,3 @@ export function* finishSlackModelUsageSteps(
       .where(and(eq(u.requestId, requestId), eq(u.attempt, attempt), eq(u.status, "running"))),
   );
 }
-
-export function* slackModelUsageSteps(q: Q, requestId: string) {
-  const { slackModelUsage: u } = q.t;
-  return yield* q.all(q.orm.select().from(u).where(eq(u.requestId, requestId)).orderBy(u.attempt));
-}
