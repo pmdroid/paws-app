@@ -25,23 +25,38 @@ type RunWatch = Disposable & {
   wake(): void;
 };
 
+type LocalWaker = { orm: Db["orm"]; nudge(runId: string): boolean };
+
+const localWakers = new Set<LocalWaker>();
+
+export function wakeRunWatches(store: Db, runId: string): boolean {
+  let woke = false;
+  for (const waker of localWakers) if (waker.orm === store.orm && waker.nudge(runId)) woke = true;
+  return woke;
+}
+
 export function createRunWaker(store: Db, fallbackMs: number) {
   const watches = new Map<string, Set<{ pending: boolean; resolve?: () => void }>>();
   let stop: (() => Promise<void>) | null = null;
   const nudge = (runId?: string) => {
+    let woke = false;
     for (const [id, set] of watches)
       if (runId === undefined || runId === id)
         for (const watch of set) {
           watch.pending = true;
           watch.resolve?.();
+          woke = true;
         }
+    return woke;
   };
+  const local: LocalWaker = { orm: store.orm, nudge };
   return {
     backstopMs: listenClient(store) === null ? fallbackMs : RUN_BACKSTOP_MS,
     watch(runId: string): RunWatch {
       const watch: { pending: boolean; resolve?: () => void } = { pending: false };
       const set = watches.get(runId) ?? new Set();
       watches.set(runId, set.add(watch));
+      localWakers.add(local);
       stop ??= listenForNotify(store, "paws_runner_run", nudge, "runner-run.wake", () => nudge());
       return {
         async wait(ms, signal) {
@@ -68,6 +83,7 @@ export function createRunWaker(store: Db, fallbackMs: number) {
         [Symbol.dispose]() {
           set.delete(watch);
           if (set.size === 0) watches.delete(runId);
+          if (watches.size === 0) localWakers.delete(local);
           if (watches.size > 0 || stop === null) return;
           void stop();
           stop = null;

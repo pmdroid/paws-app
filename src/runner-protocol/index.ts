@@ -84,6 +84,8 @@ export {
   RECALL_LIMITS,
   REMEMBER_LIMITS,
   RunnerEventSchema,
+  RUNNER_QUESTION_EVENT_TYPES,
+  RUNNER_WAKE_EVENT_TYPES,
   RunnerPlanStepSchema,
   RunnerRememberOperationsSchema,
   parseRecallRequest,

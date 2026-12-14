@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { trackHostOperation } from "../host-operation";
 import { journalCaught, journalItemId } from "../journal";
 import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, type Clock } from "../core";
@@ -63,6 +64,22 @@ export type JobContext = {
 
 export type JobHandler = (job: Job, context: JobContext) => Promise<void> | void;
 
+type JobSlot = { release(): () => Promise<void> };
+
+const jobSlots = new AsyncLocalStorage<JobSlot>();
+
+const HELD = async (): Promise<void> => {};
+
+/** Frees the job's general slot during `work`, then waits for a free slot before continuing. */
+export async function whileJobSlotReleased<T>(work: () => Promise<T>): Promise<T> {
+  const reacquire = jobSlots.getStore()?.release() ?? HELD;
+  try {
+    return await work();
+  } finally {
+    await reacquire();
+  }
+}
+
 const EXECUTION_QUEUES: readonly string[] = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify];
 
 function isControlQueue(queue: string): boolean {
@@ -123,6 +140,7 @@ export class JobLoop {
   private readonly settlements = new Map<number, () => Promise<void>>();
   private readonly wakers = new Set<() => void>();
   private anyInFlight = 0;
+  private readonly slotWaiters: (() => void)[] = [];
   private controlInFlight = 0;
   private readyGeneration = 0;
   private polling = false;
@@ -314,9 +332,10 @@ export class JobLoop {
     if (job === null) return null;
     this.options.observe?.("job.wait", { queue: job.queue }, now - job.runAt);
     const claimed = job;
+    const slot = this.slot(lane);
     const started = (done: Promise<void>) => {
       if (notesClaim) this.lastClaimAt = this.clock.now();
-      this.track(done, lane);
+      this.track(done, slot);
       return { job: claimed, done };
     };
     const handler = this.handlers.get(job.queue);
@@ -326,7 +345,43 @@ export class JobLoop {
       if (cancelled) journal(`job ${job.id} ${job.queue} cancelled: ${reason}`);
       return started(Promise.resolve());
     }
-    return started(this.execute(job, handler));
+    return started(jobSlots.run(slot, () => this.execute(job, handler)));
+  }
+
+  private slot(lane: "any" | "control") {
+    const state = { lane, held: true, ended: false };
+    const slot = {
+      state,
+      release: (): (() => Promise<void>) => {
+        if (lane !== "any" || !state.held || state.ended) return HELD;
+        state.held = false;
+        this.freeSlot();
+        return () =>
+          new Promise<void>((resolve) => {
+            this.slotWaiters.push(() => {
+              state.held = true;
+              resolve();
+            });
+            this.grantSlots();
+          });
+      },
+    };
+    return slot;
+  }
+
+  /** A turn taking its slot back goes before new claims, and only when a slot is free. */
+  private grantSlots(): void {
+    const concurrency = this.options.concurrency ?? 1;
+    while (this.slotWaiters.length > 0 && this.anyInFlight < concurrency) {
+      this.anyInFlight += 1;
+      this.slotWaiters.shift()!();
+    }
+  }
+
+  private freeSlot(): void {
+    this.anyInFlight -= 1;
+    this.grantSlots();
+    this.wake();
   }
 
   /** One query renews every live lease. A lease it missed goes through its job's own renewal. */
@@ -448,7 +503,9 @@ export class JobLoop {
     await finished;
   }
 
-  private track(done: Promise<void>, lane: "any" | "control"): void {
+  private track(done: Promise<void>, slot: ReturnType<JobLoop["slot"]>): void {
+    const { state } = slot;
+    const lane = state.lane;
     if (lane === "any") this.anyInFlight += 1;
     else this.controlInFlight += 1;
     const finished = done.then(
@@ -459,9 +516,12 @@ export class JobLoop {
     void finished
       .finally(() => {
         this.inflight.delete(finished);
-        if (lane === "any") this.anyInFlight -= 1;
-        else this.controlInFlight -= 1;
-        this.wake();
+        state.ended = true;
+        if (lane === "control") {
+          this.controlInFlight -= 1;
+          this.wake();
+        } else if (state.held) this.freeSlot();
+        else this.wake();
       })
       .catch((error: unknown) => journalCaught(error, "loop.track", null));
   }

@@ -1,7 +1,8 @@
 import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Steps } from "./db";
-import { parkLeasedJobSteps, type Job } from "./jobs";
+import { ownerGoneSteps } from "./instances";
+import { getJobSteps, parkLeasedJobSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
 
 export type RunnerTurnWait = {
@@ -138,6 +139,31 @@ function* closeWaitsSteps(
   return rows.length;
 }
 
+export function* wakeRunnerTurnWaitSteps(
+  q: Q,
+  key: { runId: string; generation: number; commandId: string },
+  at: number,
+): Steps<boolean> {
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(job)
+      .set({
+        runAt: sql`CASE WHEN ${job.status} = 'running' THEN GREATEST(${job.runAt} + 1, ${at})
+          ELSE LEAST(${job.runAt}, ${at}) END`,
+      })
+      .where(
+        and(
+          openWaits(q, key.runId),
+          eq(job.jobKey, runnerTurnWaitKey(key.runId, key.generation)),
+          eq(jsonField(job.payload, "commandId"), key.commandId),
+        ),
+      )
+      .returning({ status: job.status }),
+  );
+  return rows.some((row) => row.status === "pending");
+}
+
 export function* runnerTurnWaitSteps(q: Q, runId: string): Steps<RunnerTurnWait | null> {
   const { job, runnerWork: w, runnerResult: r } = q.t;
   const generation = sql<number>`(${jsonField(job.payload, "generation")})::bigint`;
@@ -168,6 +194,40 @@ export function* runnerTurnWaitSteps(q: Q, runId: string): Steps<RunnerTurnWait 
       .where(and(openWaits(q, runId), isNull(w.endedAt))),
   );
   return row ? { ...row, resultReady: row.resultReady === 1 } : null;
+}
+
+export function* dueRunnerTurnWaitSteps(
+  q: Q,
+  job: Job,
+  self: string | undefined,
+  now: number,
+): Steps<{ wait: RunnerTurnWait; owner: string | null; ownerGone: boolean } | null> {
+  const { runId } = (job.payload ?? {}) as { runId?: unknown };
+  if (typeof runId !== "string") return null;
+  const wait = yield* runnerTurnWaitSteps(q, runId);
+  if (wait?.jobId !== job.id) return null;
+  const { run } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ owner: run.ownerInstance }).from(run).where(eq(run.id, runId)),
+  );
+  const owner = row?.owner ?? null;
+  const ownerGone = owner !== null && (yield* ownerGoneSteps(q, self, now))(owner);
+  return { wait, owner, ownerGone };
+}
+
+/** The claim on `job` is unexpired and it is still the wait for its run's open command. */
+export function* runnerTurnWaitClaimedSteps(q: Q, job: Job, now: number): Steps<boolean> {
+  const { runId } = (job.payload ?? {}) as { runId?: unknown };
+  if (typeof runId !== "string") return false;
+  const current = yield* getJobSteps(q, job.id);
+  if (
+    current?.status !== "running" ||
+    current.lockedBy !== job.lockedBy ||
+    current.activationId !== job.activationId ||
+    (current.lockedUntil ?? 0) <= now
+  )
+    return false;
+  return (yield* runnerTurnWaitSteps(q, runId))?.jobId === job.id;
 }
 
 /**

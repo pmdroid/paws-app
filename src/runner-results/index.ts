@@ -28,6 +28,7 @@ import {
 import {
   RUNNER_RESULT_BODY_LIMIT,
   RunnerResultSchema,
+  RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
   withRejectedFields,
   type RunnerResult,
@@ -52,16 +53,7 @@ function followUpsSupported(version: string | null): boolean {
   return major > 0 || minor > 1 || (minor === 1 && patch >= 12);
 }
 
-const QUESTION_TYPES: readonly string[] = [
-  "question",
-  "artifact",
-  "closeout_policy",
-  "ci_rerun",
-  "test_permit",
-  "remember",
-  "recall",
-  "tool",
-];
+const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
 
 export function createRunnerResults(options: {
   store: Db;
