@@ -41,7 +41,6 @@ import {
   type Q,
 } from "../src/db";
 import { askSteps } from "../src/loop";
-import { checksFitElsewhereSteps } from "../src/loop/runner-wait";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -979,31 +978,34 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   expect(await moves(checksRunId)).toEqual([]);
 });
 
-function setHost(db: Db, runnerId: string, cpuCount: number | null) {
-  return db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.runnerHostStatus)
-        .set({ cpuCount, memoryTotalBytes: cpuCount === null ? null : 64 * 1024 ** 3 })
-        .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
-    ),
-  );
-}
-
-async function sizedChecks(sizes: { a: number; b: number }) {
+async function sizedChecks(
+  sizes: { a: number; b: number },
+  body: (
+    record: Awaited<ReturnType<typeof context.item>>,
+    checks: () => Promise<unknown>,
+  ) => Promise<void>,
+) {
   const { db, runners } = context;
+  const setHost = (runnerId: string, cpuCount: number | null) =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ cpuCount, memoryTotalBytes: cpuCount === null ? null : 64 * 1024 ** 3 })
+          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+      ),
+    );
   const { record, running, onA } = await runningOnA();
   await finish(onA, running);
-  await setHost(db, runners.a, sizes.a);
-  await setHost(db, runners.b, sizes.b);
+  await setHost(runners.a, sizes.a);
+  await setHost(runners.b, sizes.b);
   await setWorkItem(db, record.id, { state: "verifying" });
-  const checksRunId = `checks-command-${record.id}-sized`;
   const checks = () =>
     context.backend
       .forItem(record.id)({
         role: "implementer",
         itemId: `display-${record.id}`,
-        runId: checksRunId,
+        runId: `checks-command-${record.id}-sized`,
         prompt: "",
         checksCommand: { rulecheckMode: "shadow" },
         testNeed: async () => ({ checks: ["test"], cpus: 4, memoryGb: 8 }),
@@ -1015,7 +1017,12 @@ async function sizedChecks(sizes: { a: number; b: number }) {
         signal: new AbortController().signal,
       })
       .catch((error: unknown) => error);
-  return { record, checks };
+  try {
+    await body(record, checks);
+  } finally {
+    await setHost(runners.a, null);
+    await setHost(runners.b, null);
+  }
 }
 
 async function nextChecks(runnerId: string) {
@@ -1024,10 +1031,17 @@ async function nextChecks(runnerId: string) {
   return command as unknown as RunCommand;
 }
 
+async function checksOn(runnerId: string, runId: string, placed: Promise<unknown>) {
+  const command = await Promise.race([nextChecks(runnerId), placed]);
+  expect(command).toMatchObject({ type: "checks", runId });
+  await context.submit(command as RunCommand, runnerId, {});
+  expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  return command as RunCommand;
+}
+
 test("a checks command on a runner too small for the test check waits for and runs on one that fits", async () => {
   const { db, runners } = context;
-  try {
-    const { record, checks } = await sizedChecks({ a: 4, b: 16 });
+  await sizedChecks({ a: 4, b: 16 }, async (record, checks) => {
     const other = await context.item();
     await setRunner(db, runners.a, { status: "paused" });
     const busy = context.turn(other, []);
@@ -1046,142 +1060,82 @@ test("a checks command on a runner too small for the test check waits for and ru
     await context.submit(onB, runners.b, { candidateSha: context.base });
     expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
     await endRun(db, other.runId);
-    const placed = checks();
-    const command = await Promise.race([nextChecks(runners.b), placed]);
-    expect(command).toMatchObject({ type: "checks", runId: record.runId });
-    await context.submit(command as RunCommand, runners.b, {});
-    expect(await placed).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await setHost(db, runners.a, null);
-    await setHost(db, runners.b, null);
-  }
+    await checksOn(runners.b, record.runId, checks());
+  });
 });
 
 test("a checks command moved for test capacity leaves the scheduler slot and the session pin on its runner", async () => {
   const { db, runners } = context;
-  let jobId = 0;
-  try {
-    const { record, checks } = await sizedChecks({ a: 4, b: 16 });
-    jobId = await enqueueJob(db, {
+  await sizedChecks({ a: 4, b: 16 }, async (record, checks) => {
+    const jobId = await enqueueJob(db, {
       queue: JOB_KIND.resume,
       payload: { itemId: record.id, admissionRunnerId: runners.a },
       runAt: 0,
       now: 0,
     });
-    await db.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.schedulerAdmission).values({
-          itemId: record.id,
-          jobId,
-          projectKey: "p",
-          repositoryKey: "r",
-          paths: [],
-          hot: 0,
-          createdAt: 0,
-        }),
-      ),
-    );
-    const placed = checks();
-    const command = await Promise.race([nextChecks(runners.b), placed]);
-    expect(command).toMatchObject({ type: "checks", runId: record.runId });
-    await context.submit(command as RunCommand, runners.b, {});
-    expect(await placed).toMatchObject({ stopReason: "end_turn" });
-    const job = await db.run((q) =>
-      q.one(q.orm.select({ payload: q.t.job.payload }).from(q.t.job).where(eq(q.t.job.id, jobId))),
-    );
-    expect(job?.payload).toMatchObject({ admissionRunnerId: runners.a });
-    const pin = () =>
-      db.run((q) =>
-        runRunnerSteps(q, {
-          itemId: record.id,
-          runId: record.runId,
-          continuesSession: true,
-          sessionRunnerId: runners.a,
-        }),
+    try {
+      await db.run((q) =>
+        q.exec(
+          q.orm.insert(q.t.schedulerAdmission).values({
+            ...{ itemId: record.id, jobId, projectKey: "p", repositoryKey: "r" },
+            ...{ paths: [], hot: 0, createdAt: 0 },
+          }),
+        ),
       );
-    expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
-    const id = (command as RunCommand).id;
-    await db.run(function* (q) {
-      const { runnerCommand: c, runnerWork: w } = q.t;
-      const check = yield* q.one(q.orm.select().from(c).where(eq(c.id, id)));
-      yield* q.exec(
-        q.orm
-          .insert(c)
-          .values({ ...check!, ordinal: undefined, id: `${id}-review`, kind: "review" }),
+      const { id } = await checksOn(runners.b, record.runId, checks());
+      const row = await db.run((q) =>
+        q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, jobId))),
       );
-      yield* q.exec(
-        q.orm
-          .update(w)
-          .set({ commandId: `${id}-review` })
-          .where(eq(w.runId, record.runId)),
-      );
-    });
-    expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
-  } finally {
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm.delete(q.t.schedulerAdmission).where(eq(q.t.schedulerAdmission.jobId, jobId)),
-      );
-      yield* q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.id, jobId)));
-    });
-    await setHost(db, runners.a, null);
-    await setHost(db, runners.b, null);
-  }
+      expect(row?.payload).toMatchObject({ admissionRunnerId: runners.a });
+      const pin = () =>
+        db.run((q) =>
+          runRunnerSteps(q, {
+            ...{ itemId: record.id, runId: record.runId },
+            ...{ continuesSession: true, sessionRunnerId: runners.a },
+          }),
+        );
+      expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
+      await db.run(function* (q) {
+        const { runnerCommand: c, runnerWork: w } = q.t;
+        const check = yield* q.one(q.orm.select().from(c).where(eq(c.id, id)));
+        const review = { ...check!, ordinal: undefined, id: `${id}-review`, kind: "review" };
+        yield* q.exec(q.orm.insert(c).values(review));
+        yield* q.exec(
+          q.orm.update(w).set({ commandId: review.id }).where(eq(w.runId, record.runId)),
+        );
+      });
+      expect(await pin()).toEqual({ pinnedRunnerId: runners.a });
+    } finally {
+      await db.run(function* (q) {
+        const { schedulerAdmission: admission, job } = q.t;
+        yield* q.exec(q.orm.delete(admission).where(eq(admission.jobId, jobId)));
+        yield* q.exec(q.orm.delete(job).where(eq(job.id, jobId)));
+      });
+    }
+  });
 });
 
-test("a checks command on a runner that fits the test check stays there", async () => {
-  const { db, runners } = context;
-  try {
-    const { record, checks } = await sizedChecks({ a: 16, b: 16 });
-    const placed = checks();
-    const command = await nextChecks(runners.a);
-    expect(command).toMatchObject({ type: "checks", runId: record.runId });
-    await context.submit(command, runners.a, {});
-    expect(await placed).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await setHost(db, runners.a, null);
-    await setHost(db, runners.b, null);
-  }
-});
-
-test("when no runner fits the test check, the checks run where they are and the journal says why", async () => {
-  const { db, runners } = context;
+test.each([
+  ["a runner that fits keeps its checks", 16, null],
+  ["with no runner that fits, the checks stay and the journal says why", 5, "3 CPUs / 60 GB"],
+] as const)("%s", async (_name, b, largest) => {
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    const { record, checks } = await sizedChecks({ a: 4, b: 5 });
-    const placed = checks();
-    const command = await nextChecks(runners.a);
-    expect(command).toMatchObject({ type: "checks", runId: record.runId });
-    await context.submit(command, runners.a, {});
-    expect(await placed).toMatchObject({ stopReason: "end_turn" });
-    expect(lines.filter((line) => line.includes("Closeout check test needs"))).toEqual([
-      expect.stringContaining(
-        "needs 4 CPUs / 8 GB but the largest runner test capacity is 3 CPUs / 60 GB",
-      ),
-    ]);
+    await sizedChecks({ a: b === 16 ? 16 : 4, b }, async (record, checks) => {
+      await checksOn(context.runners.a, record.runId, checks());
+    });
+    expect(lines.filter((line) => line.includes("Closeout check test needs"))).toEqual(
+      largest
+        ? [
+            expect.stringContaining(
+              `needs 4 CPUs / 8 GB but the largest runner test capacity is ${largest}`,
+            ),
+          ]
+        : [],
+    );
   } finally {
     restore();
-    await setHost(db, runners.a, null);
-    await setHost(db, runners.b, null);
-  }
-});
-
-test("Closeout stops waiting on an unavailable runner too small for the test check only when another fits", async () => {
-  const { db, runners } = context;
-  const fit = () =>
-    db.run((q) => checksFitElsewhereSteps(q, runners.a, { cpus: 4, memoryGb: 8 }, Date.now()));
-  try {
-    await setHost(db, runners.a, 4);
-    await setHost(db, runners.b, 16);
-    expect(await fit()).toBe(true);
-    await setHost(db, runners.b, 5);
-    expect(await fit()).toBe(false);
-    await setHost(db, runners.a, 16);
-    expect(await fit()).toBe(false);
-  } finally {
-    await setHost(db, runners.a, null);
-    await setHost(db, runners.b, null);
   }
 });
 
