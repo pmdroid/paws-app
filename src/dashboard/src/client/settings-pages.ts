@@ -168,7 +168,16 @@ export const WORKSPACE_PAGES = [
     name: "Connections",
     description:
       "Shared service identities, which data each destination can receive, and revoking it.",
-    sections: ["Connected services", "Access rules", "Who can receive what"],
+    sections: [
+      "Installed apps",
+      "Connected services",
+      "Add a shared service",
+      "Access rules",
+      "Disclosure limits",
+      "Who can receive what",
+      "MCP servers",
+      "Recent access decisions",
+    ],
   },
   {
     id: "mcp-servers",
