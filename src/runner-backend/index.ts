@@ -173,11 +173,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import {
-  awaitRecoveredPublication,
-  recoverLostPublicationSteps,
-  recoveringPublicationSteps,
-} from "./publication-recovery";
+import { awaitRecoveredPublication, recoverLostPublicationSteps } from "./publication-recovery";
 import {
   accountLimits,
   busyRunners,
@@ -874,14 +870,9 @@ export function createRemoteAgentRunner(options: {
   ) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
-    const leased = await store.run((q) =>
+    const row = await store.run((q) =>
       leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now())),
     );
-    const recovering =
-      !leased && type === "run"
-        ? await store.run((q) => recoveringPublicationSteps(q, runId))
-        : null;
-    const row = leased ?? recovering;
     if (!row) return undefined;
     const command = JSON.parse(
       Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
@@ -911,9 +902,7 @@ export function createRemoteAgentRunner(options: {
         }))
       )
         throw new RunnerCapacityWait([row.runnerId]);
-      const current = recovering
-        ? yield* recoveringPublicationSteps(q, runId)
-        : yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()));
+      const current = yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()));
       if (current?.generation === row.generation && !stale) return true;
       if (current?.generation === row.generation)
         yield* work.enqueueSteps(q, {
@@ -949,7 +938,6 @@ export function createRemoteAgentRunner(options: {
           ? wait.deadline
           : command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
-      recovering: recovering !== null,
     };
   }
   const checkpointBeforeStop = createRemoteCheckpoint(options);
@@ -2392,25 +2380,13 @@ export function createRemoteAgentRunner(options: {
             );
           };
           const publishedAfterLoss = async (scheduled?: boolean) => {
-            if (assigned.type !== "run") return null;
+            if (!storedCandidates || assigned.type !== "run") return null;
             scheduled ??= await owned((q) => recoverLostPublicationSteps(q, assigned, now()));
             if (!scheduled) return null;
             using published = waker.watch(assigned.runId);
             const wait = () => whileJobSlotReleased(() => published.wait(runCheckMs, signal));
             const result = await awaitRecoveredPublication(store, assigned, wait);
             if (!result?.candidateSha) return null;
-            if (!storedCandidates) {
-              if (!input.networkGit) return null;
-              await options.fetchCandidate({
-                ...{ itemId, ...itemCandidate(assigned.repository), baseSha: baseSha! },
-                ...(mainSha ? { mainSha } : {}),
-                ...{ candidateSha: result.candidateSha, branch: scoped.item.branchName },
-                ...{ remoteUrl: assigned.repository.remoteUrl, networkGit: input.networkGit },
-                signal,
-              });
-              if ((await candidateHead(assigned.repository)) !== result.candidateSha)
-                throw new Error("Fetched runner candidate HEAD does not match");
-            }
             const candidate = { itemId, sha: result.candidateSha, branch: scoped.item.branchName };
             await owned((q) => recordItemCandidateSteps(q, { ...candidate, recordedAt: now() }));
             command = undefined;
@@ -2457,11 +2433,6 @@ export function createRemoteAgentRunner(options: {
               return FENCED;
             }
           };
-          if (attached?.recovering) {
-            const published = await publishedAfterLoss(true);
-            if (published) return published;
-            throw await lostRun("the runner was lost before it published its candidate");
-          }
           using watch = waker.watch(assigned.runId);
           // One pass always runs once the deadline is reached, so a result stored before it is read.
           for (let pastDeadline = false; !pastDeadline;) {
@@ -3069,11 +3040,10 @@ export function createRemoteAgentRunner(options: {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, publication } = await owned(function* (q) {
-                  const scheduled = yield* recoverLostPublicationSteps(q, assigned, at);
-                  if (!scheduled)
-                    yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
+                  yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
                   return {
-                    publication: scheduled,
+                    publication:
+                      !!storedCandidates && (yield* recoverLostPublicationSteps(q, assigned, at)),
                     hangs:
                       !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
@@ -3669,6 +3639,7 @@ export { remoteCommandsGoneSteps } from "./released";
 export {
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,
+  recoverLostPublicationSteps,
   type PublishReceipt,
   type RunScope,
 } from "./publication-recovery";

@@ -1,14 +1,7 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
-import { enqueueJobOnceSteps } from "./jobs";
-import { runBundleSteps } from "./run-bundles";
-import {
-  closeRunnerTurnWaitSteps,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveringSql,
-  publicationRecoveryJobKey,
-} from "./runner-turn-waits";
+import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
@@ -163,42 +156,6 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
   );
 }
 
-export function* lostRunnerWorkCommandSteps(q: Q, runId: string) {
-  const { runnerWork: w, runnerCommand: c } = q.t;
-  return yield* q.one(
-    q.orm
-      .select({
-        runnerId: w.runnerId,
-        workspaceId: w.workspaceId,
-        envelope: jsonText(c.envelope),
-        cursor: w.consumedSequence,
-        generation: w.generation,
-      })
-      .from(w)
-      .innerJoin(c, eq(c.id, w.commandId))
-      .where(and(eq(w.runId, runId), publicationRecoveringSql(q))),
-  );
-}
-
-export function* scheduleLostPublicationSteps(
-  q: Q,
-  work: { id: string; runId: string; generation: number },
-  at: number,
-): Steps<boolean> {
-  const address = { runId: work.runId, generation: work.generation };
-  const receipt = yield* runBundleSteps(q, { ...address, kind: "candidate", sequence: 0 });
-  if (receipt?.status !== "ready" || receipt.commandId !== work.id || !receipt.outcome)
-    return false;
-  yield* endLostRunnerWorkSteps(q, work.runId, work.generation, at, true);
-  yield* enqueueJobOnceSteps(q, {
-    queue: PUBLICATION_RECOVERY_JOB,
-    jobKey: publicationRecoveryJobKey(work.runId, work.generation),
-    payload: { receiptId: receipt.id },
-    now: at,
-  });
-  return true;
-}
-
 export function* runnerWorkGenerationSteps(q: Q, runId: string): Steps<number | null> {
   const { runnerWork: work } = q.t;
   const row = yield* q.one(
@@ -261,13 +218,7 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
   );
 }
 
-export function* endLostRunnerWorkSteps(
-  q: Q,
-  runId: string,
-  generation: number,
-  at: number,
-  keepWait = false,
-) {
+export function* endLostRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
   const { runnerWork: work, runnerWorkGrant: grant } = q.t;
   yield* q.exec(
     q.orm
@@ -275,8 +226,7 @@ export function* endLostRunnerWorkSteps(
       .set({ endedAt: at, lostAt: at })
       .where(and(eq(work.runId, runId), eq(work.generation, generation), isNull(work.endedAt))),
   );
-  if (!keepWait)
-    yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
+  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
 }
 
