@@ -294,7 +294,7 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
               token: "fixture-token",
               expiresAt: now + 3_600_000,
               remoteUrl: repository.remoteUrl,
-              branch: access === "write" ? "paws/fixture" : null,
+              branch: level === "write" ? "paws/fixture" : null,
             };
           },
           async renewCertificate() {
