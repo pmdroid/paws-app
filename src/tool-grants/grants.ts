@@ -94,7 +94,7 @@ const TRANSPORT_ONLY = new Set(["slack"]);
 
 export function readOperation(provider: string, operation: string): boolean {
   const verb = operation.startsWith(`${provider}.`) ? operation.slice(provider.length + 1) : "";
-  return /^(get|list|search|read)(_[a-z0-9]+){0,4}$/.test(verb);
+  return /^(get|list|search|read|summarize)(_[a-z0-9]+){0,4}$/.test(verb);
 }
 
 const OPERATION = /^[a-z0-9_]{1,40}\.[a-z0-9_]{1,60}$/;

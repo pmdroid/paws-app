@@ -58,13 +58,14 @@ const MONITORS = [
   monitor(4, ["service:checkout", "service:payments", "env:prod"]),
   monitor(5, []),
 ];
+// Hosted Datadog MCP sends samples as a comma-separated `values` string inside <JSON_DATA>.
 const series = (tags: string[] | string, ...values: number[]) => ({
   metric: "trace.http.request.hits",
   ...(typeof tags === "string" ? { scope: tags } : { tag_set: tags }),
-  pointlist: values.map((value, index) => [index * 60_000, value]),
+  values: values.join(","),
 });
 const SERIES = [
-  series("env:prod,service:checkout", 10, 30, 20),
+  { ...series("env:prod,service:checkout"), values: "10, null,30,20" },
   series(["service:checkout", "env:staging"], 999),
   series(["service:payments", "env:prod"], 777),
   series([], 555),
@@ -97,12 +98,15 @@ function fakeDatadog() {
     server.setRequestHandler(CallToolRequestSchema, async (call) => {
       calls.push({ tool: call.params.name, ...call.params.arguments });
       if (call.params.name === "get_datadog_metric") {
+        const { from, to } = call.params.arguments ?? {};
+        const invalid = typeof from !== "string" || typeof to !== "string";
         const denied = known.mode === "no_metrics";
-        const text = denied ? "Missing permission: timeseries_query" : { series: SERIES };
-        return {
-          content: [{ type: "text", text: typeof text === "string" ? text : JSON.stringify(text) }],
-          isError: denied,
-        };
+        const text = invalid
+          ? "Invalid arguments: from and to must be strings"
+          : denied
+            ? "Missing permission: timeseries_query"
+            : `<METADATA>queried 1 metric</METADATA>\n<JSON_DATA>\n${JSON.stringify([{ series: SERIES }])}\n</JSON_DATA>`;
+        return { content: [{ type: "text", text }], isError: invalid || denied };
       }
       const text =
         known.mode === "missing_permission"
@@ -584,7 +588,7 @@ test("metric summaries return only aggregates for the approved service and env, 
     destination: "slack_channel",
     teamId: "T1",
     channelId: "C1",
-    operation: "datadog.get_metric_summary",
+    operation: "datadog.summarize_metric",
     resource: "checkout@prod/trace.http.request.hits",
     modelProvider: "anthropic",
   });
@@ -592,9 +596,9 @@ test("metric summaries return only aggregates for the approved service and env, 
   const bound = await s.registry.bind(inChannel(s.w1));
   expect(bound.definitions.map((entry) => entry.name)).toEqual([
     "datadog_search_monitors",
-    "datadog_get_metric_summary",
+    "datadog_summarize_metric",
   ]);
-  const answer = await bound.call("datadog_get_metric_summary", {
+  const answer = await bound.call("datadog_summarize_metric", {
     metric: "trace.http.request.hits",
     hours: 2,
   });
@@ -607,18 +611,19 @@ test("metric summaries return only aggregates for the approved service and env, 
     withheld: 4,
   });
   const metricCalls = () => s.datadog.calls.filter((call) => call.tool === "get_datadog_metric");
-  const [sent] = metricCalls() as [{ queries: string[]; from: number; to: number }];
-  expect(sent.queries).toEqual([
-    "avg:trace.http.request.hits{service:checkout,env:prod} by {service,env}",
-  ]);
-  expect(sent.to - sent.from).toBe(7200);
+  const [sent] = metricCalls() as [{ queries: string[]; from: string; to: string }];
+  expect(sent).toMatchObject({
+    queries: ["avg:trace.http.request.hits{service:checkout,env:prod} by {service,env}"],
+    from: "now-2h",
+    to: "now",
+  });
 
   for (const args of [
     { metric: "system.cpu.user" },
     { metric: "trace.http.request.hits", env: "staging" },
     { metric: "trace.*{env:staging}" },
   ]) {
-    const refused = await bound.call("datadog_get_metric_summary", args);
+    const refused = await bound.call("datadog_summarize_metric", args);
     expect(refused.isError).toBe(true);
   }
   expect(metricCalls()).toHaveLength(1);
@@ -627,7 +632,7 @@ test("metric summaries return only aggregates for the approved service and env, 
   expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
   const unpermitted = await (
     await s.registry.bind(inChannel(s.w1))
-  ).call("datadog_get_metric_summary", { metric: "trace.http.request.hits" });
+  ).call("datadog_summarize_metric", { metric: "trace.http.request.hits" });
   expect(unpermitted).toEqual({ text: "Paws could not read that.", isError: true });
   expect(metricCalls()).toHaveLength(2);
 });
@@ -642,11 +647,38 @@ test("a federated setup offers no metric summary tool", async () => {
     destination: "slack_channel",
     teamId: "T1",
     channelId: "C1",
-    operation: "datadog.get_metric_summary",
+    operation: "datadog.summarize_metric",
     resource: "checkout@prod/trace.http.request.hits",
     modelProvider: "anthropic",
   });
   expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
   const bound = await s.registry.bind(inChannel(s.w1));
   expect(bound.definitions.map((entry) => entry.name)).toEqual(["datadog_search_monitors"]);
+});
+
+test("a bound metric tool refuses after the admin changes the approved service", async () => {
+  const s = await setup();
+  await s.save("ddsat_metrics");
+  await approveChannel(s);
+  const { connectionId } = await s.binding();
+  await s.grants.grant(s.w1, {
+    connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.summarize_metric",
+    resource: "checkout@prod/trace.http.request.hits",
+    modelProvider: "anthropic",
+  });
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const bound = await s.registry.bind(inChannel(s.w1));
+  await s.save(undefined, { service: "payments" });
+  expect((await s.binding()).connectionId).toBe(connectionId);
+  // The new scope passes its own read test, so only the stale bound scope is wrong.
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const answer = await bound.call("datadog_summarize_metric", {
+    metric: "trace.http.request.hits",
+  });
+  expect(answer.isError).toBe(true);
+  expect(s.datadog.calls.filter((call) => call.tool === "get_datadog_metric")).toHaveLength(0);
 });

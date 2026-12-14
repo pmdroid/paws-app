@@ -52,7 +52,6 @@ type DatadogOptions = {
   connection?: McpConnection;
   federated?: DatadogFederatedSearch;
   enabled?: () => Promise<boolean>;
-  now?: () => number;
 };
 
 export const DATADOG_PROVIDER = "datadog";
@@ -60,7 +59,6 @@ export const DATADOG_FEDERATED = "aws-workload-identity";
 const TOOL = "search_datadog_monitors";
 const METRIC_TOOL = "get_datadog_metric";
 const METRIC_NAME = /^[A-Za-z][A-Za-z0-9_.]{0,149}$/;
-const HOUR = 3_600_000;
 const TAG_VALUE = /^[a-z0-9][a-z0-9_./-]{0,59}$/;
 const DAY = 86_400_000;
 const FAILURES = {
@@ -340,8 +338,9 @@ export async function testDatadogRead(
 }
 
 function tagsOf(series: Record<string, unknown>): string[] {
-  const raw = Array.isArray(series.tag_set)
-    ? series.tag_set
+  const listed = series.tag_set ?? series.group_tags ?? series.tags;
+  const raw = Array.isArray(listed)
+    ? listed
     : typeof series.scope === "string"
       ? series.scope.split(",")
       : [];
@@ -361,11 +360,47 @@ function inScope(series: Record<string, unknown>, scope: Scope): boolean {
   );
 }
 
-function aggregate(series: Record<string, unknown>) {
-  const points = Array.isArray(series.pointlist) ? series.pointlist : [];
-  const values = points
-    .map((point) => (Array.isArray(point) ? point[1] : null))
+const SAMPLES = ["pointlist", "values"];
+
+/** Reads samples from `pointlist` pairs or a `values` list, which hosted MCP sends comma-separated. */
+function samples(series: Record<string, unknown>): number[] {
+  const raw = Array.isArray(series.pointlist)
+    ? series.pointlist.map((point: unknown) => (Array.isArray(point) ? point[1] : null))
+    : typeof series.values === "string"
+      ? series.values.split(",").map((value) => value.trim())
+      : Array.isArray(series.values)
+        ? series.values
+        : [];
+  return raw
+    .map((value: unknown) =>
+      typeof value === "string" && value !== "" && value !== "null" ? Number(value) : value,
+    )
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+}
+
+/** Parses each text part as JSON, or the JSON inside hosted MCP's `<JSON_DATA>` wrapper. */
+function jsonParts(texts: string[]): unknown[] {
+  return texts.flatMap((text) => {
+    const whole = parseObject(text);
+    if (whole !== null) return [whole];
+    const wrapped = [...text.matchAll(/<JSON_DATA>([\s\S]*?)<\/JSON_DATA>/g)];
+    return wrapped.map((match) => parseObject(match[1]!.trim())).filter((found) => found !== null);
+  });
+}
+
+/** Collects objects that carry samples, without descending into them. */
+function seriesIn(value: unknown, depth = 0, found: Record<string, unknown>[] = []) {
+  if (depth > 5 || typeof value !== "object" || value === null) return found;
+  if (!Array.isArray(value) && SAMPLES.some((key) => key in value)) {
+    found.push(value as Record<string, unknown>);
+    return found;
+  }
+  for (const child of Object.values(value)) seriesIn(child, depth + 1, found);
+  return found;
+}
+
+function aggregate(series: Record<string, unknown>) {
+  const values = samples(series);
   if (values.length === 0) return { points: 0, min: null, max: null, avg: null, last: null };
   const sum = values.reduce((total, value) => total + value, 0);
   return {
@@ -380,14 +415,13 @@ function aggregate(series: Record<string, unknown>) {
 async function summarizeDatadogMetric(
   binding: DatadogBinding,
   credential: ConnectionCredential,
-  input: { metric: string; hours: number; now: number; connection?: McpConnection },
+  input: { metric: string; hours: number; connection?: McpConnection },
 ) {
   if (binding.federation !== undefined)
     throw readError("unavailable", "Metric summaries need the service access token setup.");
   if (!METRIC_NAME.test(input.metric)) throw readError("unchecked", "Name one metric.");
   const query = `avg:${input.metric}{service:${binding.service},env:${binding.env}} by {service,env}`;
-  const to = Math.floor(input.now / 1000);
-  const from = to - Math.floor((input.hours * HOUR) / 1000);
+  const [from, to] = [`now-${input.hours}h`, "now"];
   const connection = input.connection ?? {};
   let answer: Record<string, unknown>;
   try {
@@ -405,16 +439,13 @@ async function summarizeDatadogMetric(
       throw readError("forbidden", FAILURES.metrics_forbidden);
     throw readError("unavailable", "Datadog answered the metric read with an error.");
   }
-  const list = texts
-    .map((text) => parseObject(text) as Record<string, unknown> | null)
-    .map((parsed) => (Array.isArray(parsed) ? parsed : (parsed?.series ?? parsed?.data)))
-    .find(Array.isArray) as Record<string, unknown>[] | undefined;
-  if (list === undefined) throw readError("unchecked", FAILURES.unchecked);
+  const parsed = jsonParts(texts);
+  if (parsed.length === 0) throw readError("unchecked", FAILURES.unchecked);
   const summaries = [];
   let withheld = 0;
-  for (const series of list) {
-    if (typeof series !== "object" || series === null || !inScope(series, binding)) withheld++;
-    else summaries.push(aggregate(series));
+  for (const series of seriesIn(parsed)) {
+    if (inScope(series, binding)) summaries.push(aggregate(series));
+    else withheld++;
   }
   const { service, env } = binding;
   return { service, env, metric: input.metric, hours: input.hours, summaries, withheld };
@@ -476,7 +507,7 @@ export function datadogToolSource(options: DatadogOptions): ToolSource {
           ? `${resourceOf(binding)}/${args.metric}`
           : null;
       const summary: RegistryTool = {
-        operation: "datadog.get_metric_summary",
+        operation: "datadog.summarize_metric",
         description: `Summarize one admin-approved Datadog metric for ${resourceOf(binding)}: min, max, avg and last over the past hours. Name the metric of an approved resource <service>@<env>/<metric>.`,
         inputSchema: {
           type: "object",
@@ -492,12 +523,22 @@ export function datadogToolSource(options: DatadogOptions): ToolSource {
         fields: "service env metric hours summaries withheld points min max avg last".split(" "),
         async invoke({ args, resource, credential }) {
           if (resource !== metricResource(args)) throw new Error("Not an approved metric.");
+          // The admin may have changed the approved scope since this turn bound its tools.
+          const current = await readDatadogBinding(options.store, context.workspaceId);
+          const latest = await options.connections
+            .get(owner, binding.connectionId)
+            .catch(() => null);
+          if (
+            current?.revision !== binding.revision ||
+            current.connectionId !== binding.connectionId ||
+            resourceOf(current) !== resourceOf(binding) ||
+            datadogProblem(current, latest) !== null
+          )
+            throw new Error("The approved Datadog scope changed.");
           const hours = typeof args.hours === "number" ? args.hours : 1;
-          const now = (options.now ?? Date.now)();
-          return summarizeDatadogMetric(binding, credential, {
+          return summarizeDatadogMetric(current, credential, {
             metric: String(args.metric),
             hours,
-            now,
             ...(options.connection && { connection: options.connection }),
           });
         },
