@@ -204,7 +204,7 @@ export {
   pushOutageProbeDelayMs,
 } from "./transport";
 export { PUBLICATION_STAGING_FAILURE, usePublicationRepositories } from "./publication";
-export { useGitTempDirectory } from "./temp";
+export { gitTempDirectory, useGitTempDirectory } from "./temp";
 
 export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
 export { deleteHiddenRef } from "./hidden-ref";

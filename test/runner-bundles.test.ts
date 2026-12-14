@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
+import { BranchMovedError, type GitHubClient } from "../src/github";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
@@ -272,5 +273,78 @@ describe("run bundles", () => {
     await b.prune();
     expect(objects.objects.size).toBe(0);
     expect(await rows()).toBe(0);
+  });
+
+  async function storedCandidate(name: string) {
+    sh(root, `git init -q -b main ${name} && cd ${name} && git commit -q --allow-empty -m base`);
+    const origin = join(root, name);
+    const base = sh(origin, "git switch -q -c paws/item && git rev-parse main");
+    const candidate = sh(
+      origin,
+      "echo c > f && git add f && git commit -q -m c && git rev-parse HEAD",
+    );
+    sh(origin, "git bundle create -q ../b.bundle main..HEAD");
+    const remote = join(root, `${name}-remote`);
+    sh(
+      root,
+      `git init -q --bare ${remote} && git -C ${origin} push -q ${remote} main main:paws/item`,
+    );
+    const access = await start(name);
+    const to = at(access, "candidate");
+    const bytes = readFileSync(join(root, "b.bundle"));
+    const b = bundles.createRunBundles({ db, work, objects, key });
+    for (const [offset, part] of parts(bytes)) await b.upload(access, chunk(to, offset, part));
+    const sealed = { baseSha: base, candidateSha: candidate, expectedHead: base };
+    const receipt = await b.finish(access, { ...finishOf(to, bytes), ...sealed });
+    let reads = 0;
+    const read: bundles.RunBundles["read"] = (r) => (reads++, b.read(r));
+    const calls: string[] = [];
+    const client: GitHubClient = {
+      async request({ method, path }) {
+        calls.push(`${method} ${path}`);
+        const ref = path.replace("/repos/fixture/repository/git/ref/", "refs/");
+        const tip = sh(remote, `git rev-parse --verify -q ${ref} || true`);
+        return tip
+          ? { status: 200, body: { object: { sha: tip, type: "commit" } } }
+          : { status: 404, body: {} };
+      },
+    };
+    const publish = (ref: string, expected: string | null) =>
+      bundles.publishStoredBundle(receipt, {
+        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
+        tokenProvider: { mode: "token", tokenFor: async () => "token" },
+      });
+    return { base, candidate, remote, publish, calls, reads: () => reads };
+  }
+
+  test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
+    const s = await storedCandidate("publish");
+    expect(await s.publish("paws/item", s.base)).toEqual({
+      ...{ ref: "paws/item", head: s.candidate, pushed: true },
+    });
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
+    expect(sh(s.remote, "git show paws/item:f")).toBe("c");
+    expect(s.reads()).toBe(1);
+
+    s.calls.length = 0;
+    expect(await s.publish("paws/item", s.base)).toMatchObject({ pushed: false });
+    expect(s.reads()).toBe(1);
+    expect(s.calls).toEqual(["GET /repos/fixture/repository/git/ref/heads/paws/item"]);
+  });
+
+  test("refuses a branch that moved past the expected tip and pushes a hidden ref", async () => {
+    const s = await storedCandidate("moved");
+    sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    const theirs = sh(s.remote, "git rev-parse paws/item");
+    const error = await s.publish("paws/item", s.base).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BranchMovedError);
+    expect((error as BranchMovedError).tip).toBe(theirs);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(theirs);
+    expect(s.reads()).toBe(0);
+
+    const hidden = "refs/paws/checkpoints/paws/item";
+    expect(await s.publish(hidden, null)).toMatchObject({ ref: hidden, pushed: true });
+    expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.candidate);
+    await expect(s.publish("refs/heads/main", s.base)).rejects.toThrow("hidden Paws ref");
   });
 });
