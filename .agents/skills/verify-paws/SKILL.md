@@ -34,6 +34,14 @@ PAWS_EVIDENCE_DIR=/absolute/fresh/evidence bun --no-env-file scripts/verify-proo
 Omit names and `--changed` to run every scenario. Each runs in a fresh disposable environment with real storage and Git, fake providers and scripted agent subprocesses. Inspect every retained `proof-<name>.json` assertion and its `.md` companion, as well as the command exit code.
 Run `bun run bench:closeout [--base <ref>] [--samples 5]` to measure dispatch to Closeout acceptance and merge and write both reports to `PAWS_EVIDENCE_DIR`.
 
+For a change to web or worker roles, run ownership, shared storage or webhook intake, run the process-loss proof:
+
+```sh
+PAWS_EVIDENCE_DIR=/absolute/fresh/evidence TMPDIR=/tmp bun --no-env-file test test/process-loss.test.ts
+```
+
+Each Paws process it starts runs with `--no-env-file`, an empty home and only `PATH`, `TMPDIR`, `LANG` and `TZ` from your shell, against one PGlite server, a fake S3 bucket and a fake GitHub that every external request is routed to (`test/fixtures/external-fetch.ts`). Web acknowledges a Linear delegation and a GitHub check suite while no worker runs, so the CI history job is still `pending` when web is killed and its home deleted. A live placeholder instance owns the run until the owner worker is up, so no startup recovery resumes it. Two workers and a replacement web then start; after the CI job finishes, the worker owning the run is killed the same way and the survivor must take the run over and run a resume created after the kill. It always uses its own PGlite server, even when `PAWS_TEST_DATABASE_URL` is set. It writes `process-loss.json` with the run's owner, recovery attempts, resume jobs, inbox and delivery rows, the CI history job and its runs, GitHub call counts, file hashes and leftover homes. Failure signals: a `waitFor` timeout naming the takeover, the resume job or the CI history job (their last rows are printed), or an evidence difference such as `runOwner: "other"`, a resume before the kill, a second or unfinished resume, `duplicate: false` on the replayed delegation, a CI read counted twice or a 404 for the Linear artifact. It enrolls no runner and no Linear workspace, so it does not show an agent turn resuming or improvement delivery.
+
 For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `current-run-startup.ts`, `linear-session-stop.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
 
 ## Agent accounts and usage limits
