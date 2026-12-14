@@ -525,6 +525,7 @@ export function createRemoteAgentRunner(options: {
         limit.runnerId,
         readyRunners,
       );
+    if (placement.checks) throw new RunnerCapacityWait(busy, undefined, placementReasons);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
         `No available paired runner can access this Linear task repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
@@ -873,7 +874,7 @@ export function createRemoteAgentRunner(options: {
         const isChecks = input.checksCommand !== undefined;
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        if (!move.from && !input.prepareOnly && input.role === "implementer") {
+        if (!move.from && !isChecks && !input.prepareOnly && input.role === "implementer") {
           const left = await store.run((q) => handedOverFromSteps(q, itemId, runId));
           if (left) Object.assign(move, left);
         }
