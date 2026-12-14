@@ -193,7 +193,7 @@ export type {
 } from "./types";
 export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
-export { defaultGitExec } from "./git";
+export { defaultGitExec, isMissingWorkingFolder } from "./git";
 export {
   PUSH_OUTAGE_PROBE_MS,
   PushOutageError,

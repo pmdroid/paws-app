@@ -160,8 +160,8 @@ export class ClosedPullAtHeadError extends NothingToPublishError {
 export class GitCommandError extends Error {
   readonly args: string[];
   readonly stderr: string;
-  constructor(args: string[], stderr: string) {
-    super(`git ${args.join(" ")} failed`);
+  constructor(args: string[], stderr: string, message = `git ${args.join(" ")} failed`) {
+    super(message);
     this.name = "GitCommandError";
     this.args = args;
     this.stderr = stderr;
