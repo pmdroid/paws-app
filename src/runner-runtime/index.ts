@@ -101,6 +101,36 @@ export {
 } from "./runtimes";
 
 class RemoteFailure extends Error {}
+/** Bundles Paws holds a ready receipt for, by `kind:sequence`, and those it took a chunk of. */
+type BundleState = {
+  receipts: Set<string>;
+  started: Set<string>;
+  refusals: number;
+  unsupported?: boolean;
+};
+type BundleHandoff = {
+  kind: RunBundleKind;
+  sequence: number;
+  file: "candidate.bundle" | `checkpoint-${string}.bundle`;
+  candidateSha: string;
+  expectedHead: string | null;
+  outcome: RunBundleOutcome | null;
+};
+/** Consecutive 404s on a bundle Paws already took chunks of before the runner stops waiting. */
+const BUNDLE_ROLLBACK_404S = 5;
+/** The result a bundle's receipt records: what `sendResult()` posts, without the candidate. */
+function bundleOutcome(command: Execution["command"], result: RunnerResult): RunBundleOutcome {
+  const {
+    candidateSha: _candidate,
+    reviewText: _review,
+    pushFailure: _push,
+    missingObjects: _missing,
+    ...outcome
+  } = result;
+  return "account" in command && command.account
+    ? { ...outcome, account: command.account }
+    : outcome;
+}
 class GitHubFailure extends RemoteFailure {}
 const GITHUB_UNAVAILABLE = "GitHub git operation failed";
 const snapshotEnv = (home: string) => ({
@@ -224,8 +254,7 @@ type Active = {
   checkpointSha?: string;
   /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
-  bundleReceipts?: Set<string>;
-  bundlesUnsupported?: boolean;
+  bundles?: BundleState;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -331,6 +360,8 @@ export async function openRunnerRuntime(options: {
   let closed = false;
   const resultDeliveries = new Map<string, Promise<void>>();
   const resultRetries = new Map<string, { tries: number; at: number; message: string }>();
+  /** Bundles a stored failure result hands to Paws before pushing its checkpoint. */
+  const resultBundles = new Map<string, BundleState>();
   const broker =
     options.broker ??
     createDirectWorkerSupervisor({
@@ -1085,8 +1116,42 @@ export async function openRunnerRuntime(options: {
           const { candidateSha: _dropped, ...withoutCandidate } = result;
           publishedResult = withoutCandidate;
         }
-        if (bundle !== undefined) {
+        const checkpoint = journal
+          .pending(execution.id)
+          .findLast(({ event }) => event.type === "checkpoint" && event.sha === sha);
+        if (bundle !== undefined && !checkpoint) {
+          journalCaught(
+            new Error("The stopped run's checkpoint has no pending delivery"),
+            "runner-runtime.sendResult.checkpointSequence",
+            command.itemId,
+            "posting failure result without candidateSha",
+          );
+          const { candidateSha: _dropped, ...withoutCandidate } = result;
+          publishedResult = withoutCandidate;
+        } else if (bundle !== undefined && checkpoint) {
+          // The checkpoint reaches Paws before GitHub, as on the delivery path.
           publishing = true;
+          let bundles = resultBundles.get(execution.id);
+          if (!bundles) {
+            bundles = { receipts: new Set(), started: new Set(), refusals: 0 };
+            resultBundles.set(execution.id, bundles);
+          }
+          await sendBundle(
+            execution,
+            bundles,
+            request,
+            () => {
+              if (closed) throw new RemoteFailure("Runner stopping");
+            },
+            {
+              kind: "checkpoint",
+              sequence: checkpoint.sequence,
+              file: `checkpoint-${sha}.bundle`,
+              candidateSha: sha,
+              expectedHead: null,
+              outcome: null,
+            },
+          );
           const { branch, token: writeToken } = await request((sent) =>
             options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
           );
@@ -1115,11 +1180,13 @@ export async function openRunnerRuntime(options: {
       journal.resultAccepted(execution.id);
       journal.phase(execution.id, pending.failure ? "interrupted" : "complete");
       resultRetries.delete(execution.id);
+      resultBundles.delete(execution.id);
     } catch (error) {
       if (closed) return;
       const refused = (granting || publishing || posting) && fencedRefusal(error);
       if (refused) {
         journal.resultRejected(execution.id);
+        resultBundles.delete(execution.id);
         journal.phase(execution.id, "interrupted");
         resultRetries.delete(execution.id);
         report(
@@ -1132,6 +1199,7 @@ export async function openRunnerRuntime(options: {
       } else if ((granting || publishing || posting) && permanentRefusal(error)) {
         const reason = `HTTP ${error.status}${error.reason ? `: ${error.reason}` : ""}`;
         journal.resultUndeliverable(execution.id, reason);
+        resultBundles.delete(execution.id);
         journal.phase(execution.id, "interrupted");
         resultRetries.delete(execution.id);
         report(
@@ -2000,24 +2068,28 @@ export async function openRunnerRuntime(options: {
       entry.followUps = followUp.sequence;
     }
   }
-  async function handOffBundle(
-    entry: Active,
-    bundle: {
-      kind: RunBundleKind;
-      sequence: number;
-      file: "candidate.bundle" | `checkpoint-${string}.bundle`;
-      candidateSha: string;
-      expectedHead: string | null;
-      outcome: RunBundleOutcome | null;
-    },
+  function handOffBundle(entry: Active, bundle: BundleHandoff): Promise<boolean> {
+    return sendBundle(
+      entry.execution,
+      (entry.bundles ??= { receipts: new Set(), started: new Set(), refusals: 0 }),
+      (operation) => withGrant(entry, operation),
+      () => check(entry),
+      bundle,
+    );
+  }
+  async function sendBundle(
+    execution: Execution,
+    state: BundleState,
+    request: <T>(operation: (token: string) => Promise<T>) => Promise<T>,
+    current: () => void,
+    bundle: BundleHandoff,
   ): Promise<boolean> {
-    const command = entry.execution.command;
+    const { command } = execution;
     const { uploadBundle, finishBundle } = options.daemon;
-    if (command.type !== "run" || !uploadBundle || !finishBundle || entry.bundlesUnsupported)
-      return false;
+    if (command.type !== "run" || !uploadBundle || !finishBundle || state.unsupported) return false;
     const receiptKey = `${bundle.kind}:${bundle.sequence}`;
-    if (entry.bundleReceipts?.has(receiptKey)) return true;
-    const bytes = readRunnerResultFile(options.results, entry.execution.id, bundle.file);
+    if (state.receipts.has(receiptKey)) return true;
+    const bytes = readRunnerResultFile(options.results, execution.id, bundle.file);
     const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
     const address = {
       generation: command.generation,
@@ -2026,12 +2098,14 @@ export async function openRunnerRuntime(options: {
     };
     try {
       for (let offset = 0; offset < bytes.length; offset += RUN_BUNDLE_CHUNK_BYTES) {
-        check(entry);
+        current();
         const data = bytes.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
         const chunk = { ...address, offset, sha256: digest(data), data: data.toString("base64") };
-        await withGrant(entry, (token) => uploadBundle(command.runId, chunk, token));
+        await request((token) => uploadBundle(command.runId, chunk, token));
+        state.started.add(receiptKey);
+        state.refusals = 0;
       }
-      check(entry);
+      current();
       const finish = {
         ...address,
         sizeBytes: bytes.length,
@@ -2041,20 +2115,26 @@ export async function openRunnerRuntime(options: {
         expectedHead: bundle.expectedHead,
         outcome: bundle.outcome,
       };
-      await withGrant(entry, (token) => finishBundle(command.runId, finish, token));
+      await request((token) => finishBundle(command.runId, finish, token));
     } catch (error) {
       if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
+      // Once Paws took a chunk of this bundle, a 404 is an older instance of a rolling deploy:
+      // retry, and give up on the handoff only when Paws keeps answering 404 (a rollback).
+      if (state.started.has(receiptKey) && ++state.refusals < BUNDLE_ROLLBACK_404S)
+        throw new RemoteFailure(`Paws lost the bundle route mid-upload: ${error.message}`, {
+          cause: error,
+        });
       journalCaught(
         error,
         "runner-runtime.handOffBundle.unsupported",
         command.itemId,
         "Paws has no bundle storage; publishing without the handoff",
       );
-      entry.bundlesUnsupported = true;
+      state.unsupported = true;
       return false;
     }
-    check(entry);
-    (entry.bundleReceipts ??= new Set()).add(receiptKey);
+    current();
+    state.receipts.add(receiptKey);
     return true;
   }
   async function publishCheckpoint(entry: Active, sha: string) {
@@ -2242,20 +2322,13 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
       if ((entry.pushAt ?? 0) > monotonic()) return;
-      const {
-        candidateSha: _candidate,
-        reviewText: _review,
-        pushFailure: _push,
-        missingObjects: _missing,
-        ...outcome
-      } = publication.result;
       await handOffBundle(entry, {
         kind: "candidate",
         sequence: 0,
         file: "candidate.bundle",
         candidateSha: result.candidateSha,
         expectedHead: publication.lease ?? null,
-        outcome,
+        outcome: bundleOutcome(entry.execution.command, result),
       });
       const credential = await withGrant(entry, (token) =>
         options.daemon.repositoryCredential(
