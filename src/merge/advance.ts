@@ -102,6 +102,7 @@ export type MergePublication = MergePull & {
   worktree: string;
   /** The candidate ref that names the head in the mirror; `HEAD` of the worktree when unset. */
   ref?: string;
+  storedCandidate?: boolean;
   branchKey: string;
   branch?: string;
   summary: string;
@@ -359,6 +360,7 @@ export async function advanceMerge(
     },
     worktree: published.worktree,
     ...(published.ref ? { ref: published.ref } : {}),
+    ...(published.storedCandidate ? { storedCandidate: true } : {}),
     issue: item.linearIdentifier,
     branchKey: published.branchKey,
     ...(published.branch ? { branch: published.branch } : {}),
@@ -405,7 +407,7 @@ export async function advanceMerge(
     rebase: async (facts) => {
       const rebased =
         mergeSettings.mainMoved === "ci" && caps.mirrorsOff?.()
-          ? await updateOnGitHub(item, caps, lane, facts, published.signal)
+          ? await updateOnGitHub(store, item, caps, lane, facts, published.signal)
           : await rebaseOnRunner(item, caps, lane, facts, published.signal);
       if (rebased.rebased)
         await store.run((q) =>
@@ -813,6 +815,7 @@ async function returnForPolicy(
 }
 
 async function updateOnGitHub(
+  store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
   lane: SerialMergeInput,
@@ -825,14 +828,24 @@ async function updateOnGitHub(
     signal,
   ).catch((error: unknown) => {
     if (signal.aborted) throw error;
-    return { refused: error instanceof Error ? error.message : String(error) };
+    return { refused: error instanceof Error ? error.message : String(error), moved: undefined };
   });
   signal.throwIfAborted();
   if (!("refused" in updated)) return updated;
   journal(
     `item ${item.linearIdentifier} rebases without GitHub's update-branch: ${updated.refused}`,
   );
-  return rebaseOnRunner(item, caps, lane, pull, signal);
+  const moved = updated.moved;
+  if (moved)
+    await store.run((q) =>
+      recordItemCandidateSteps(q, {
+        itemId: item.id,
+        sha: moved,
+        branch: pull.branch,
+        recordedAt: caps.now(),
+      }),
+    );
+  return rebaseOnRunner(item, caps, moved ? { ...lane, expectedHead: moved } : lane, pull, signal);
 }
 
 async function rebaseOnRunner(

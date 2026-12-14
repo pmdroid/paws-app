@@ -9588,6 +9588,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       head: published.head,
       worktree,
       ...(ref === "HEAD" ? {} : { ref }),
+      ...(storedCandidate ? { storedCandidate: true } : {}),
       branchKey: taskBranchKey(item),
       ...linkedBranch(item),
       summary,

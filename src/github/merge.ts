@@ -10,7 +10,10 @@ import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { defaultGitExec, git, gitEnv, gitFailureReason, redact, withCredential } from "./git";
 import { repositoryGet } from "./compare";
 import { comparedOverlap, mainOverlap, readUpToDateRule } from "./overlap";
+import { publicationRemote } from "./publication";
 import { pushDenial, pushWithLease } from "./push";
+import { compareOnGitHub, readMainOnGitHub, sameRangePatchesOnGitHub } from "./merge-reads";
+import { readBranchTip } from "./pull-head";
 import { gitTempDirectory } from "./temp";
 import { pushOutageCause } from "./transport";
 import { readPullMergeable } from "./pull-mergeable";
@@ -37,6 +40,7 @@ export type SerialMergeInput = {
    * so its S is its candidate ref in the bare mirror.
    */
   ref?: string;
+  storedCandidate?: boolean;
   expectedHead?: string;
   publishedAt?: (head: string) => number | null | Promise<number | null>;
   issue: string;
@@ -123,17 +127,9 @@ export async function readPullFacts(input: SerialMergeInput): Promise<PullFactsR
   const token = await operationToken(input, "merge");
   input.onCredential?.("merge", token);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
-  await fetchMain(input.worktree, url, token, gitExec, input.sleep);
-  const base = await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
-  const head = await git(input.worktree, ["rev-parse", ref], gitExec);
-  const containsMain = await git(
-    input.worktree,
-    ["merge-base", "--is-ancestor", UPSTREAM_MAIN_REF, ref],
-    gitExec,
-  ).then(
-    () => true,
-    () => false,
-  );
+  const { base, head, containsMain } = input.storedCandidate
+    ? await storedHeads(input, ref)
+    : await mirrorHeads(input, ref, url, token, gitExec);
   const readiness = await waitForMergeReadiness({
     ...input,
     head,
@@ -146,6 +142,33 @@ export async function readPullFacts(input: SerialMergeInput): Promise<PullFactsR
       ? await readOverlap(input, token, gitExec, { main: base, head })
       : undefined;
   return { kind: "facts", branch, head, base, containsMain, ...overlap, readiness, review };
+}
+
+async function storedHeads(input: SerialMergeInput, ref: string) {
+  if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error(`${ref} is not a stored candidate commit`);
+  const base = await readMainOnGitHub(input);
+  return { base, head: ref, containsMain: (await compareOnGitHub(input, base, ref)).contains };
+}
+
+async function mirrorHeads(
+  input: SerialMergeInput,
+  ref: string,
+  url: string,
+  token: string,
+  gitExec: GitExec,
+) {
+  await fetchMain(input.worktree, url, token, gitExec, input.sleep);
+  const base = await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
+  const head = await git(input.worktree, ["rev-parse", ref], gitExec);
+  const containsMain = await git(
+    input.worktree,
+    ["merge-base", "--is-ancestor", UPSTREAM_MAIN_REF, ref],
+    gitExec,
+  ).then(
+    () => true,
+    () => false,
+  );
+  return { base, head, containsMain };
 }
 
 /**
@@ -199,9 +222,11 @@ export async function rebaseOntoMain(input: SerialMergeInput): Promise<RebaseRes
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   const gitExec = input.gitExec ?? defaultGitExec();
-  const pushed = input.ref
-    ? await rebaseInCheckout(input, input.ref, url, branch, gitExec)
-    : await pushRebased(input, url, branch, gitExec);
+  const pushed = input.storedCandidate
+    ? await rebaseInClone(input, input.ref ?? "", url, branch, gitExec)
+    : input.ref
+      ? await rebaseInCheckout(input, input.ref, url, branch, gitExec)
+      : await pushRebased(input, url, branch, gitExec);
   if (!pushed.ok) return { rebased: false, result: pushed.result };
   return { rebased: true, branch, base: pushed.base, head: pushed.head };
 }
@@ -220,6 +245,7 @@ export async function adoptRunnerRebase(
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
+  if (input.storedCandidate) return adoptOnGitHub(input, branch, heads, signal);
   const gitExec = input.gitExec ?? defaultGitExec();
   const run = async (args: string[]) =>
     (await gitExec(args, { cwd: input.worktree, env: gitEnv(), signal })).stdout.trim();
@@ -262,6 +288,33 @@ export async function adoptRunnerRebase(
   return { rebased: true, branch, base: onto, head: heads.rebased };
 }
 
+async function adoptOnGitHub(
+  input: SerialMergeInput,
+  branch: string,
+  heads: { head: string; base: string; rebased: string; ontoFetchedMain?: boolean },
+  signal: AbortSignal,
+): Promise<RebaseResult | { refused: string }> {
+  const read = { ...input, signal };
+  const tip = await readBranchTip({ ...read, branch });
+  if (tip !== heads.rebased)
+    return { refused: `the branch is at ${tip?.slice(0, 7) ?? "no commit"}` };
+  const descends = (await compareOnGitHub(read, heads.base, heads.rebased)).contains;
+  signal.throwIfAborted();
+  if (!descends) return { refused: `it does not descend from main ${heads.base.slice(0, 7)}` };
+  const oldBase = (await compareOnGitHub(read, heads.base, heads.head)).mergeBase;
+  const onto = heads.ontoFetchedMain
+    ? (await compareOnGitHub(read, await readMainOnGitHub(read), heads.rebased)).mergeBase
+    : heads.base;
+  const same = await sameRangePatchesOnGitHub(
+    read,
+    { from: oldBase, to: heads.head },
+    { from: onto, to: heads.rebased },
+  );
+  signal.throwIfAborted();
+  if (!same) return { refused: "its patch-id differs from the accepted head's" };
+  return { rebased: true, branch, base: onto, head: heads.rebased };
+}
+
 const pullBranchQuery = `query PullRequestBranch($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
@@ -301,7 +354,7 @@ export async function updateBranchOnGitHub(
   input: SerialMergeInput,
   heads: { head: string; base: string },
   signal: AbortSignal,
-): Promise<RebaseResult | { refused: string }> {
+): Promise<RebaseResult | { refused: string; moved?: string }> {
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
@@ -357,7 +410,15 @@ export async function updateBranchOnGitHub(
     rebased = (await readHead())?.head ?? heads.head;
   }
   if (rebased === heads.head) return { refused: "GitHub did not move the branch" };
-  return adoptRunnerRebase(input, { ...heads, rebased, ontoFetchedMain: true }, signal);
+  const adopted = await adoptRunnerRebase(
+    input,
+    { ...heads, rebased, ontoFetchedMain: true },
+    signal,
+  ).catch((error: unknown) => {
+    signal.throwIfAborted();
+    return { refused: error instanceof Error ? error.message : String(error) };
+  });
+  return "refused" in adopted ? { ...adopted, moved: rebased } : adopted;
 }
 
 async function patchId(
@@ -416,8 +477,11 @@ export async function squashPull(
   const gitExec = input.gitExec ?? defaultGitExec();
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   const ready = async (): Promise<SerialMergeResult | null> => {
-    await fetchMain(input.worktree, url, token, gitExec, input.sleep);
-    const baseNow = await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
+    const baseNow = input.storedCandidate
+      ? await readMainOnGitHub(input)
+      : await fetchMain(input.worktree, url, token, gitExec, input.sleep).then(() =>
+          git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec),
+        );
     if (baseNow !== expected.base)
       return {
         merged: false,
@@ -599,6 +663,10 @@ async function behindMain(
   url: string,
 ): Promise<string | null> {
   try {
+    if (input.storedCandidate) {
+      const main = await readMainOnGitHub(input);
+      return (await compareOnGitHub(input, main, input.ref ?? "")).contains ? null : main;
+    }
     await fetchMain(input.worktree, url, token, gitExec, input.sleep);
     const contains = await git(
       input.worktree,
@@ -673,16 +741,77 @@ async function rebaseInCheckout(
   }
 }
 
+const CLONE_REBASE_MS = 10 * 60_000;
+const CLONE_ISOLATION = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ATTR_NOSYSTEM: "1",
+  GIT_ALLOW_PROTOCOL: "https:file",
+  GIT_NO_REPLACE_OBJECTS: "1",
+};
+
+async function rebaseInClone(
+  input: SerialMergeInput,
+  ref: string,
+  url: string,
+  branch: string,
+  gitExec: GitExec,
+): Promise<Awaited<ReturnType<typeof pushRebased>>> {
+  publicationRemote(url);
+  const dir = await gitTempDirectory("paws-rebase-");
+  const tree = path.join(dir, "tree");
+  const deadline = AbortSignal.timeout(CLONE_REBASE_MS);
+  try {
+    const ident = /^(.*) <(.*)> /.exec(await git(dir, ["var", "GIT_COMMITTER_IDENT"], gitExec));
+    const committer: Record<string, string> = ident
+      ? { GIT_COMMITTER_NAME: ident[1]!, GIT_COMMITTER_EMAIL: ident[2]! }
+      : {};
+    const token = await operationToken(input, "push");
+    return await withCredential(token, gitExec, async (helper) => {
+      const bounded: GitExec = (args, options) =>
+        gitExec([...helper.argsPrefix, ...args], {
+          ...options,
+          env: { ...helper.env, ...options.env, ...CLONE_ISOLATION },
+          signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+        });
+      const fetch = (args: string[], cwd: string) =>
+        bounded(args, { cwd, env: {} }).catch((error: unknown) => {
+          throw new Error(`fetch failed: ${gitFailureReason(token, error)}`, { cause: error });
+        });
+      await fetch(["clone", "--filter=blob:none", "--no-checkout", url, tree], dir);
+      const present = await git(tree, ["cat-file", "-e", `${ref}^{commit}`], bounded).then(
+        () => true,
+        () => false,
+      );
+      if (!present) await fetch(["fetch", "--filter=blob:none", url, ref], tree);
+      await git(tree, ["checkout", "-q", "--detach", ref], bounded);
+      await fetch(
+        ["fetch", "--filter=blob:none", url, `+refs/heads/main:${UPSTREAM_MAIN_REF}`],
+        tree,
+      );
+      const commitEnv = { ...committer, ...input.commitEnv };
+      const checkout: SerialMergeInput = { ...input, worktree: tree, commitEnv };
+      delete checkout.ref;
+      delete checkout.storedCandidate;
+      return await pushRebased(checkout, url, branch, bounded, { mainFetched: true });
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function pushRebased(
   input: SerialMergeInput,
   url: string,
   branch: string,
   gitExec: GitExec,
+  fetched: { mainFetched?: boolean } = {},
 ): Promise<{ ok: true; base: string; head: string } | { ok: false; result: SerialMergeResult }> {
   const minted = await operationToken(input, "push");
   input.onCredential?.("push", minted);
   try {
-    await fetchMain(input.worktree, url, minted, gitExec, input.sleep);
+    if (!fetched.mainFetched) await fetchMain(input.worktree, url, minted, gitExec, input.sleep);
     const base = await git(input.worktree, ["rev-parse", UPSTREAM_MAIN_REF], gitExec);
     const before = await git(input.worktree, ["rev-parse", "HEAD"], gitExec);
     const commitExec: GitExec = input.commitEnv

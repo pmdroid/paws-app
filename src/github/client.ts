@@ -128,7 +128,7 @@ async function requestText(
   accept: "text" | "diff" | "zip",
 ): Promise<GitHubResponse> {
   const read = (from: Response) =>
-    accept === "zip" ? from.arrayBuffer().then((buffer) => new Uint8Array(buffer)) : from.text();
+    accept === "text" ? from.text() : from.arrayBuffer().then((buffer) => new Uint8Array(buffer));
   const response = await fetchImpl(url, {
     method: "GET",
     headers: {
