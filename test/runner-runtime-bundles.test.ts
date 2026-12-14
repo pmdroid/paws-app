@@ -409,10 +409,14 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
   }
 
   async function until(f: { tick: () => Promise<void> }, done: () => boolean | Promise<boolean>) {
-    await waitFor(async () => {
-      await f.tick();
-      return done();
-    });
+    // Delivery retries back off 1 s, 2 s, 4 s on the real clock; the deadline only guards a hang.
+    await waitFor(
+      async () => {
+        await f.tick();
+        return done();
+      },
+      { timeoutMs: 45_000 },
+    );
   }
 
   test("a dropped chunk, a lost receipt and a crash before the push replay into one receipt", async () => {
@@ -455,6 +459,9 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     expect(ready).toBeGreaterThanOrEqual(0);
     expect(f.order.indexOf("push refs/heads/paws/fixture")).toBeGreaterThan(ready);
     expect(f.order.filter((line) => line === "ready candidate 0").length).toBe(3);
+    // The replay after the lost receipt asks for it again without resending the chunks.
+    const replay = f.order.indexOf("ready candidate 0", ready + 1);
+    expect(f.order.slice(ready + 1, replay).some((line) => line.startsWith("chunk"))).toBe(false);
   }, 60_000);
 
   test("a stalled worker's pending checkpoint reaches Paws before the failure result pushes it", async () => {

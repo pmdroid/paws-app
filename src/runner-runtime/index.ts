@@ -2049,6 +2049,8 @@ export async function openRunnerRuntime(options: {
       entry.followUps = followUp.sequence;
     }
   }
+  /** Bundles whose every chunk Paws acknowledged, by run, generation, kind and sequence. */
+  const uploadedBundles = new Set<string>();
   async function handOffBundle(entry: Active, bundle: BundleHandoff) {
     const receipts = (entry.bundleReceipts ??= new Set());
     const receiptKey = `${bundle.kind}:${bundle.sequence}`;
@@ -2085,13 +2087,20 @@ export async function openRunnerRuntime(options: {
       kind: bundle.kind,
       sequence: bundle.sequence,
     };
+    const uploadKey = `${command.runId}:${command.generation}:${bundle.kind}:${bundle.sequence}`;
     try {
-      for (let offset = 0; offset < bytes.length; offset += RUN_BUNDLE_CHUNK_BYTES) {
+      // After a lost finish response, ask for the receipt again without resending every chunk.
+      for (
+        let offset = uploadedBundles.has(uploadKey) ? bytes.length : 0;
+        offset < bytes.length;
+        offset += RUN_BUNDLE_CHUNK_BYTES
+      ) {
         current();
         const data = bytes.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
         const chunk = { ...address, offset, sha256: digest(data), data: data.toString("base64") };
         await request((token) => uploadBundle(command.runId, chunk, token));
       }
+      uploadedBundles.add(uploadKey);
       current();
       const finish = {
         ...address,
@@ -2103,6 +2112,7 @@ export async function openRunnerRuntime(options: {
         outcome: bundle.outcome,
       };
       await request((token) => finishBundle(command.runId, finish, token));
+      uploadedBundles.delete(uploadKey);
     } catch (error) {
       if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
       throw new RemoteFailure(`Paws has no bundle route yet: ${error.message}`, { cause: error });
