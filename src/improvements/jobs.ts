@@ -3,7 +3,7 @@ import type { ImprovementDeliveryLinear } from "./delivery";
 import { IMPROVEMENT_OUTCOME_LIMITS, syncImprovementOutcomes } from "./outcomes";
 import type { IssueReader } from "./outcomes";
 
-export const IMPROVEMENT_JOB = {
+const IMPROVEMENT_JOB = {
   delivery: "improvements.delivery",
   outcomes: "improvements.outcomes.sync",
 } as const;

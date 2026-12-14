@@ -10,18 +10,20 @@ import {
   startLoops,
   type Db,
 } from "../src/db";
-import {
-  improvementCommentUuid,
-  improvementIssueUuid,
-  IMPROVEMENT_JOB,
-  improvementJobs,
-} from "../src/improvements";
+import { improvementCommentUuid, improvementIssueUuid, improvementJobs } from "../src/improvements";
 import { createFakeImprovementLinear } from "../src/linear";
 import { accept, END, worldPg } from "./improvement-fixtures";
 import { waitFor } from "./wait-for";
 
 const MINUTE = 60_000;
-const QUEUES = [IMPROVEMENT_JOB.delivery, IMPROVEMENT_JOB.outcomes];
+const [DELIVERY, OUTCOMES] = improvementJobs({
+  store: null as unknown as Db,
+  owner: "names",
+  linearFor: async () => null,
+  sourceUrl: () => "",
+}).map((job) => job.queue) as [string, string];
+const IMPROVEMENT_JOB = { delivery: DELIVERY, outcomes: OUTCOMES };
+const QUEUES = [DELIVERY, OUTCOMES];
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of open.splice(0)) await close();

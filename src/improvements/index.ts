@@ -25,7 +25,7 @@ export {
   improvementIssueMarker,
   improvementIssueUuid,
 } from "./delivery";
-export { IMPROVEMENT_JOB, improvementJobs } from "./jobs";
+export { improvementJobs } from "./jobs";
 export { createImprovementsHttp, IMPROVEMENTS_PATH, type RetroEvidenceReader } from "./http";
 export {
   delegateImprovement,
