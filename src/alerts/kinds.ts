@@ -13,6 +13,7 @@ export const ALERT_KINDS = [
   { id: "idle_capacity", label: "Runner slots are idle" },
   { id: "intake_backlog", label: "Linear intake is backed up" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
+  { id: "issue_vm_provider_refused", label: "A VM provider refused to create issue VMs" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },
   { id: "merge_stalled", label: "Merge queue is stalled" },
   { id: "orphaned_blocker", label: "A blocker has no active Paws item" },

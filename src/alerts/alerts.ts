@@ -11,6 +11,7 @@ import {
   failureOccurrencesSteps,
   firstWorkspaceIdSteps,
   inboxBacklogSteps,
+  activeIssueVmProviderHoldsSteps,
   listIssueVmOversizeSteps,
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
@@ -881,9 +882,13 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const oversize = await db.run(function* (q) {
+  const { oversize, holds } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    return id === null ? [] : yield* listIssueVmOversizeSteps(q, id);
+    if (id === null) return { oversize: [], holds: [] };
+    return {
+      oversize: yield* listIssueVmOversizeSteps(q, id),
+      holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
+    };
   });
   const failures = await db.run((q) =>
     closeoutTestFailuresSteps(q, now - SHARED_FAILURE_WINDOW_MS),
@@ -964,6 +969,13 @@ export async function readAlerts(
       severity: "critical",
       title: `${repository} asks for a larger issue VM than any available`,
       detail: `Requested ${vcpus} vCPU / ${memoryGb} GB / ${diskGb ?? 0} GB disk; the largest available is ${largest}. Its items wait until .agents/paws.yaml asks for less or a larger provider is added.`,
+      since,
+    })),
+    ...holds.map(({ provider, status, message, since, until }): Alert => ({
+      id: `issue_vm_provider_refused:${provider}`,
+      severity: "critical",
+      title: `${provider} refused to create issue VMs with HTTP ${status}`,
+      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait for runners.`,
       since,
     })),
     ...sharedCheckFailures(failures, passes, now, fixes),

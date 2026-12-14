@@ -1,9 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { alertKind, readAlerts } from "../src/alerts";
 import {
   bindWorkItemRepository,
   getWorkItemSteps,
+  hasLiveIssueVm,
+  holdIssueVmProviderSteps,
   issueVmsInUseSteps,
+  latestItemIssueVmSteps,
   listItemHolds,
   listIssueVmOversizeSteps,
   saveIssueVmSpendSettingsSteps,
@@ -652,4 +656,164 @@ test("InstaBox holds after a plan refusal and a fitting compute request clears t
   const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
   expect(interval?.hourlyUsd).toBeCloseTo(0.0428, 8);
   expect(await oversize(db)).toEqual([]);
+});
+
+test.each([402, 500])(
+  "a boat create refused with HTTP %i holds the provider only for a refusal",
+  async (status) => {
+    const db = await world();
+    const driver = createFakeIssueVmDriver();
+    const drivers = { boat: driver };
+    const start = Date.UTC(2026, 11, 14, 2);
+    let clock = start;
+    const sweep = createIssueVmSweep(db, { drivers, now: () => clock });
+    const place = () =>
+      db.transaction((q) =>
+        issueVmPlacementSteps(q, {
+          workspaceId: "ws",
+          memberUserId: "owner",
+          itemId: "PAS-1",
+          providers: ["boat"],
+          now: clock,
+        }),
+      );
+    const creates = () => driver.calls.filter(({ op }) => op === "create").length;
+    const refuse = () =>
+      driver.aroundNext("create", async () => {
+        throw new ProvisioningError(
+          "createVm",
+          "unknown",
+          `boat createVm failed with HTTP ${status} (unknown).`,
+          status,
+          "payment_required: Add a payment method",
+        );
+      });
+    const created = { wait: "Waiting for its issue VM to be created" };
+    const refused = async (at: number) =>
+      (await readAlerts(db, at, undefined, undefined, "ws")).filter(
+        ({ id }) => alertKind(id) === "issue_vm_provider_refused",
+      );
+
+    expect(await place()).toEqual(created);
+    refuse();
+    await sweep();
+    expect(creates()).toBe(1);
+    expect((await vms(db))[0]).toMatchObject({ state: "failed", deletedAt: expect.any(Number) });
+
+    clock += 20_000;
+    if (status === 500) {
+      expect(await place()).toEqual(created);
+      await sweep();
+      expect(creates()).toBe(2);
+      expect(await refused(clock)).toEqual([]);
+      return;
+    }
+    for (const minutes of [0, 10, 29]) {
+      clock = start + 20_000 + minutes * 60_000;
+      expect(await place()).toBeNull();
+      await sweep();
+    }
+    expect(creates()).toBe(1);
+    expect(await vms(db)).toHaveLength(1);
+    expect(await refused(clock)).toEqual([
+      {
+        id: "issue_vm_provider_refused:boat",
+        severity: "critical",
+        title: "boat refused to create issue VMs with HTTP 402",
+        detail:
+          "boat said: payment_required: Add a payment method. Paws creates no boat VMs until Mon 14 Dec 02:30 UTC, and items wait for runners.",
+        since: start,
+      },
+    ]);
+
+    clock = start + 30 * 60_000;
+    expect(await place()).toEqual(created);
+    await sweep();
+    expect(creates()).toBe(2);
+    expect(await refused(clock)).toEqual([]);
+  },
+);
+
+test("a refused create leaves no live VM, so the item can use a runner", async () => {
+  const db = await world();
+  const driver = createFakeIssueVmDriver();
+  const clock = Date.UTC(2026, 11, 14, 2);
+  const sweep = createIssueVmSweep(db, { drivers: { boat: driver }, now: () => clock });
+  const input = {
+    workspaceId: "ws",
+    memberUserId: "owner",
+    itemId: "PAS-1",
+    providers: ["boat" as const],
+    now: clock,
+  };
+  await db.transaction((q) => issueVmPlacementSteps(q, input));
+  driver.aroundNext("create", async () => {
+    throw new ProvisioningError("createVm", "unauthorized", "boat createVm failed", 401, "bad key");
+  });
+  await sweep();
+  await sweep();
+  expect(driver.calls.map(({ op }) => op)).toEqual(["create"]);
+  const latest = await db.run((q) => latestItemIssueVmSteps(q, "PAS-1"));
+  expect(latest).toMatchObject({ state: "failed", deletedAt: clock });
+  expect(hasLiveIssueVm(latest)).toBe(false);
+  expect(
+    await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
+  ).toBeNull();
+});
+
+test.each(["instabox plan", "boat closeInbound"] as const)(
+  "a %s refusal holds the provider only when creating the VM was refused",
+  async (refusal) => {
+    const db = await world();
+    await member(db);
+    const options = {
+      ...cloud(),
+      instaBox: createFakeInstaBox({ refuseIdlePause: true }),
+      boat: createFakeBoat({
+        closeInbound: () => {
+          throw new ProvisioningError("closeInbound", "unauthorized", "no network.write", 403);
+        },
+      }),
+    };
+    const provider = refusal === "instabox plan" ? "instabox" : "boat";
+    const drivers = { [provider]: createIssueVmDrivers(db, undefined, options)[provider]! };
+    await tick(db, drivers);
+    await createIssueVmSweep(db, { drivers })();
+    expect(await vms(db)).toEqual([expect.objectContaining({ state: "failed" })]);
+    const held = (await readAlerts(db, Date.now(), undefined, undefined, "ws")).filter(
+      ({ id }) => alertKind(id) === "issue_vm_provider_refused",
+    );
+    if (provider === "boat") {
+      expect(options.boat.calls.map(({ operation }) => operation)).toContain("closeInbound");
+      expect(held).toEqual([]);
+      return;
+    }
+    expect(held).toEqual([
+      expect.objectContaining({
+        id: "issue_vm_provider_refused:instabox",
+        title: "instabox refused to create issue VMs with HTTP 403",
+        detail: expect.stringContaining("spec_not_allowed: always on is not part of this plan"),
+      }),
+    ]);
+    expect(await tick(db, drivers)).toEqual(["PAS-1"]);
+  },
+);
+
+test("a held InstaBox records no oversize for a request only InstaBox fits", async () => {
+  const db = await world();
+  await member(db);
+  const drivers = { boat: createFakeIssueVmDriver(), instabox: createFakeIssueVmDriver() };
+  const until = Date.now() + 60_000;
+  const held = {
+    workspaceId: "ws",
+    provider: "instabox",
+    status: 402,
+    message: "",
+    since: 0,
+    until,
+  };
+  await db.run((q) => holdIssueVmProviderSteps(q, held));
+  expect(await tick(db, drivers, repository(32, 64))).toEqual(["PAS-1"]);
+  expect(await oversize(db)).toEqual([]);
+  expect(await vms(db)).toEqual([]);
 });

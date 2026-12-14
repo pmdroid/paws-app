@@ -148,3 +148,18 @@ export const issueVmOversize = pgTable(
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.repository] })],
 );
+
+export const issueVmProviderHold = pgTable(
+  "issue_vm_provider_hold",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    provider: text().notNull(),
+    status: integer().notNull(),
+    message: text().notNull(),
+    since: bigint({ mode: "number" }).notNull(),
+    until: bigint({ mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],
+);

@@ -1,6 +1,7 @@
 import { configFromSections, issueVmSettings } from "../config";
 import {
   activeIssueVmGrantLimitSteps,
+  activeIssueVmProviderHoldsSteps,
   issueVmsInUseSteps,
   readSettingSectionsSteps,
   type IssueVmProvider,
@@ -11,12 +12,28 @@ import { issueVmSpendCheckSteps, type IssueVmSpendCheck } from "./spend";
 export type IssueVmAdmission =
   | { ok: true }
   | { ok: false; reason: "member_limit" | "workspace_limit"; limit: number; inUse: number }
+  | { ok: false; reason: "provider_hold"; message: string }
   | Exclude<IssueVmSpendCheck, { ok: true }>;
+
+export const ISSUE_VM_PROVIDER_HOLD_MS = 30 * 60_000;
+export const ISSUE_VM_REFUSED_STATUSES = [401, 402, 403];
+
+export function* heldIssueVmProvidersSteps(q: Q, workspaceId: string, at: number) {
+  return (yield* activeIssueVmProviderHoldsSteps(q, workspaceId, at)).map(
+    ({ provider }) => provider,
+  );
+}
 
 export function* issueVmAdmissionSteps(
   q: Q,
   input: { workspaceId: string; memberUserId: string; provider: IssueVmProvider; at: number },
 ) {
+  if ((yield* heldIssueVmProvidersSteps(q, input.workspaceId, input.at)).includes(input.provider))
+    return {
+      ok: false,
+      reason: "provider_hold",
+      message: `${input.provider} refused to create issue VMs`,
+    } satisfies IssueVmAdmission as IssueVmAdmission;
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const settings = issueVmSettings(configFromSections(sections).issueVm);
   const granted = yield* activeIssueVmGrantLimitSteps(q, input);
