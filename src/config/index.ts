@@ -169,7 +169,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
+export { loadRunnerControl, loadRunnerRoles, loadRunnerUrl } from "./runner-control";
 
 export { EXE_DEV_TOKEN_FILE, exeDevTokenPath, exeDevTokenStatus, readExeDevToken } from "./exe-dev";
 export type { ExeDevTokenStatus } from "./exe-dev";

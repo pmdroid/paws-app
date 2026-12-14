@@ -127,6 +127,7 @@ import {
   experimentalSettings,
   resolveTimeLimits,
   loadRunnerRoles,
+  loadRunnerUrl,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -510,6 +511,7 @@ import {
   type RunnerServices,
 } from "./runner-coordinator";
 import { createRunnerSessionMoves } from "./runner-control";
+import { memberVmRunnerControl } from "./member-vm-control";
 import { cacheRepositoryCredentials } from "./runner-repository-access";
 import { rebaseCommitTitle, rebaseOnRunner } from "./runner-repository-commands";
 import {
@@ -1651,6 +1653,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings());
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
+  const memberVmControl = memberVmRunnerControl({
+    store,
+    dispatchRoot: runnerConfig === null ? (runnerDispatch?.root ?? null) : null,
+    listener: () => runnerHttp,
+  });
   const provisionMemberVm = createMemberVmProvisioning({
     readToken: exeDevToken,
     sizes: memberVmSizes,
@@ -1673,29 +1680,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
     },
     publicUrl: runtime.publicUrl,
-    runnerUrl: runnerConfig?.url ?? null,
+    runnerUrl: loadRunnerUrl(envSource, startup.settings.env),
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
       await runnerReady;
-      const coordinator = runnerHttp;
-      if (!coordinator) return null;
-      return {
-        port: coordinator.port,
-        serverVersion: coordinator.control.serverVersion(),
-        mintEnrollment: async (member, input) =>
-          coordinator.control.createEnrollment(
-            {
-              workspaceId: member.workspaceId,
-              userId: member.userId,
-              role:
-                (await store.run((q) => workspaceMemberSteps(q, member.workspaceId, member.userId)))
-                  ?.role ?? "member",
-              authenticatedAt: Date.now(),
-              teamIds: [],
-            },
-            input,
-          ),
-      };
+      return memberVmControl();
     },
   });
   // A delegated parent runs each sub-issue in its own Linear session.

@@ -14,7 +14,7 @@ import {
 import { providerFor, type MemberVmProvisioning, type MintEnrollment } from "./job";
 
 export type MemberVmRunnerControl = {
-  port: number;
+  port?: number;
   serverVersion: string | null;
   mintEnrollment: MintEnrollment;
 };
@@ -63,6 +63,10 @@ export function createMemberVmProvisioning(
         ...vm,
         bootstrap: source.bootstrap,
       };
+    if (!source.runnerUrl && control.port === undefined)
+      throw new Error(
+        "Create VM needs PAWS_RUNNER_URL on a worker that runs without the runner listener.",
+      );
     const runnerVersion = control.serverVersion ?? (await source.latestRelease());
     if (runnerVersion === null)
       throw new Error(
@@ -72,7 +76,7 @@ export function createMemberVmProvisioning(
     if (installer === null)
       throw new Error("Create VM needs deploy/linux/install.sh next to Paws.");
     const runnerApi = new URL(source.runnerUrl ?? source.publicUrl);
-    if (!source.runnerUrl) runnerApi.port = String(control.port);
+    if (!source.runnerUrl && control.port !== undefined) runnerApi.port = String(control.port);
     const bootstrap = createExeDevBootstrap({
       exeDev: provider,
       runnerVersion,

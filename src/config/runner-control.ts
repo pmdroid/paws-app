@@ -36,6 +36,10 @@ export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
   };
 }
 
+export function loadRunnerUrl(source: EnvSource, env: PawsEnv): string | null {
+  return loadRunnerControl(source, env)?.url ?? null;
+}
+
 function runnerIdentityRoot(home: string): string {
   return join(home, "secrets", "runner-identity");
 }
