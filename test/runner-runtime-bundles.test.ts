@@ -481,3 +481,52 @@ test.skipIf(!linuxUser).each(["cancel", "checkpoint"] as const)(
   },
   120_000,
 );
+
+test.skipIf(!linuxUser)(
+  "a stop checkpoint releases an interval push waiting for a slow upload",
+  async () => {
+    const f = await fixture();
+    try {
+      f.hold(new Promise<void>(() => {}));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      f.checkpoint(f.laterSha, "later.bundle");
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.log).toHaveLength(2);
+      // The first upload never settles, yet the waiting push goes out once a stop is asked.
+      f.stop("checkpoint");
+      await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
+      expect(f.log.at(-2)).toBe("checkpoint push");
+      expect(f.checkpointRef()).toBe(f.laterSha);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!linuxUser)(
+  "a turn that ends normally posts its result only after the checkpoint upload",
+  async () => {
+    const f = await fixture();
+    try {
+      let release!: () => void;
+      f.hold(new Promise<void>((resolve) => (release = resolve)));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      f.finish();
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.posted).toEqual([]);
+      release();
+      await f.until(() => f.posted.length > 0);
+      const sealed = f.log.findIndex((entry) => /^checkpoint \d+ finish$/.test(entry));
+      expect(sealed).toBeGreaterThan(0);
+      expect(sealed).toBeLessThan(f.log.indexOf("result"));
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);

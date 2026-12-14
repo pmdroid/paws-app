@@ -225,6 +225,8 @@ type Active = {
   checkpointsPublished?: number;
   /** The one checkpoint bundle upload in flight; the next interval push waits for it. */
   checkpointUpload?: Promise<void>;
+  /** Releases a push waiting for that upload when a stop or handover arrives. */
+  checkpointWait?: () => void;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -2043,7 +2045,7 @@ export async function openRunnerRuntime(options: {
   async function publishCheckpoint(entry: Active, sha: string) {
     const command = entry.execution.command;
     if (command.type !== "run") throw new Error("Only a run can publish a checkpoint");
-    if (!checkpointStopping(entry)) await entry.checkpointUpload;
+    await checkpointUploaded(entry);
     const credential = await withGrant(entry, (token) =>
       options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
     );
@@ -2075,6 +2077,17 @@ export async function openRunnerRuntime(options: {
     });
     return bundle;
   }
+  /** Waits for the upload in flight, unless the run is stopping or starts to stop meanwhile. */
+  async function checkpointUploaded(entry: Active) {
+    const upload = entry.checkpointUpload;
+    if (!upload || checkpointStopping(entry)) return;
+    const stop = new Promise<void>((resolve) => {
+      entry.checkpointWait = resolve;
+      entry.abort.signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    await Promise.race([upload, stop]);
+    entry.checkpointWait = undefined;
+  }
   /** A stop or handover keeps the pushed checkpoint on GitHub and never waits for its upload. */
   function checkpointStopping(entry: Active) {
     return (
@@ -2095,10 +2108,12 @@ export async function openRunnerRuntime(options: {
     const { runId } = command;
     const at = { generation: command.generation, kind: "checkpoint" as const, sequence };
     const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-    const send = <T>(request: (token: string) => Promise<T>) => {
-      if (checkpointStopping(entry)) throw new Error("Runner is stopping the run");
-      return withGrant(entry, request);
-    };
+    // Checked inside the callback, so a renewal or retry cannot start a request after a stop.
+    const send = <T>(request: (token: string) => Promise<T>) =>
+      withGrant(entry, (token) => {
+        if (checkpointStopping(entry)) throw new Error("Runner is stopping the run");
+        return request(token);
+      });
     const upload = (async () => {
       for (let offset = 0; offset < bundle.length;) {
         const part = bundle.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
@@ -2235,6 +2250,8 @@ export async function openRunnerRuntime(options: {
     collectRuntimes(entry);
     check(entry);
     await deliver(entry);
+    // The result ends the assignment and its grants, so a normal end lets the upload finish first.
+    if (entry.checkpointUpload && !checkpointStopping(entry)) return;
     const publication =
       journal.publication(entry.execution.id) ??
       (await journal.beginPublication(entry.execution.id, {
@@ -2414,6 +2431,7 @@ export async function openRunnerRuntime(options: {
         if (entry?.execution.command.type === "run" && !entry.abort.signal.aborted) {
           entry.handover ??= { sent: 0 };
           entry.handover.pending = command.expiresAt;
+          entry.checkpointWait?.();
         } else
           report(new Error(`Runner has no running session of run ${command.runId} to hand over`));
       }
@@ -2425,6 +2443,7 @@ export async function openRunnerRuntime(options: {
       ) {
         entry.checkpoints ??= { asked: 0, sent: 0 };
         entry.checkpoints.asked++;
+        entry.checkpointWait?.();
       }
       await options.daemon.acknowledgeCommand(command.id);
     }
