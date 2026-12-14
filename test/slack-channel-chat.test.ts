@@ -543,6 +543,9 @@ const records = (request: LaneRequest) =>
     .split("Thread records:\n")[1]!
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, string>);
+// bigint columns read back as numbers on PGlite and as strings on Postgres.
+const tombstoned = (row: Record<string, string | number | null>) =>
+  row.text === "" && Number(row.deleted_at) > 0;
 const requestOf = (f: Fixture, user: string, nth = 0) =>
   f.lane.requests.filter((request) => request.actor.slackUserId === user)[nth]!;
 
@@ -690,10 +693,7 @@ test("editing or deleting a tracked message corrects the thread without a reply,
   await f.deliver(deleted(maya.ts));
   await f.deliver(f.reply("SJESS", "what did Maya ask?", maya.ts));
   await f.settle();
-  expect(thread(await f.messages(), maya.ts)[0]).toMatchObject({
-    text: "",
-    deleted_at: expect.any(Number),
-  });
+  expect(tombstoned(thread(await f.messages(), maya.ts)[0]!)).toBe(true);
   expect(records(requestOf(f, "SJESS"))).toEqual([
     expect.objectContaining({ kind: "current", speaker: "<@SJESS>" }),
   ]);
@@ -703,10 +703,7 @@ test("editing or deleting a tracked message corrects the thread without a reply,
   // not redeliver it, and its text must not reach history once the switch is back on.
   await writeExperimentalSettings(f.home, { slackAgent: false });
   await f.deliver(deleted(leo.ts));
-  expect(thread(await f.messages(), leo.ts)[0]).toMatchObject({
-    text: "",
-    deleted_at: expect.any(Number),
-  });
+  expect(tombstoned(thread(await f.messages(), leo.ts)[0]!)).toBe(true);
   expect(f.lane.requests).toHaveLength(asked + 1);
 });
 
