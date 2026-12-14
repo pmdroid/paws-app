@@ -146,3 +146,20 @@ export function* itemPhaseSourcesSteps(
     observations: yield* itemPhaseObservationsSteps(q, ids),
   };
 }
+
+export function* itemWorkspaceIdsSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<Map<string, string | null>> {
+  if (itemIds.length === 0) return new Map();
+  const { workItem: i, linearSession: s, workspace: w } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: i.id, workspaceId: w.id })
+      .from(i)
+      .leftJoin(s, eq(s.sessionId, i.sessionKey))
+      .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
+      .where(inArray(i.id, [...itemIds])),
+  );
+  return new Map(rows.map((row) => [row.id, row.workspaceId]));
+}

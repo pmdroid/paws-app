@@ -157,10 +157,12 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
   ]);
   expect(queue.entries[1]?.detail).toBe("Starts when #1 merges");
   expect(queue.entries[1]?.after).toEqual({ itemId: "ENG-1", files: [] });
+  const noActivity = expect.objectContaining({ code: "no_activity", kind: "unknown" });
   expect(queue.issues).toEqual([
     {
       id: "ENG-2",
       mergePhase: "queued",
+      currentPhase: noActivity,
       title: "Title ENG-2",
       owner: null,
       ownerId: null,
@@ -171,6 +173,7 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
     {
       id: "ENG-1",
       mergePhase: "queued",
+      currentPhase: noActivity,
       title: "Title ENG-1",
       owner: null,
       ownerId: null,

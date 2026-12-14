@@ -31,8 +31,10 @@ import type {
   OverviewIssue,
   OverviewQuestion,
   OverviewResponse,
+  StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { currentPhasesFor } from "./phases";
 import {
   blockersFrom,
   closeoutState,
@@ -138,9 +140,10 @@ export async function readOverview(
     firstQuestion,
     storedRuns,
   };
+  const phases = await currentPhasesFor(store, shown, options.sessionIds, nowMs);
   const intake = await readIntake(store, options);
   const issues: OverviewIssue[] = [];
-  for (const record of shown) issues.push(overviewIssue(record, context));
+  for (const record of shown) issues.push(overviewIssue(record, context, phases.get(record.id)));
   return {
     source: "live",
     generatedAt,
@@ -225,7 +228,11 @@ type IssueContext = {
   storedRuns: ReadonlyMap<string, readonly StoredRun[]>;
 };
 
-function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewIssue {
+function overviewIssue(
+  record: WorkItemRecord,
+  context: IssueContext,
+  currentPhase: StatusCurrentPhase | undefined,
+): OverviewIssue {
   const { reads, nowMs } = context;
   const id = publicId(record);
   const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
@@ -276,6 +283,7 @@ function overviewIssue(record: WorkItemRecord, context: IssueContext): OverviewI
     ...held,
     ...history,
     ...doing,
+    ...(currentPhase ? { currentPhase } : {}),
     ...(last
       ? {
           visualReviews: [
