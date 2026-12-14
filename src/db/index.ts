@@ -116,6 +116,8 @@ export * from "./github-attribution";
 export * from "./browser-installation";
 export * from "./queue-wait";
 export * from "./item-hold";
+export * from "./item-phase-observations";
+export * from "./item-phase-sources";
 export * from "./startup-pause";
 export * from "./check-hold";
 export * from "./item-activity";

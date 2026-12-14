@@ -52,6 +52,7 @@ import {
   requeueUnplacedRunsSteps,
   runnerCapacityWait,
   saveItemHoldsSteps,
+  savePlacementObservationsSteps,
   listStartupPausesSteps,
   saveQueuePositionsSteps,
   savePinnedSlotsSteps,
@@ -72,6 +73,7 @@ import {
   runnerVerdictsMissingLine,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
+  type RunnerVerdictsMissing,
   type ItemRunnerVerdictsOutcome,
   type QueueWaitingFor,
   type ReadinessInputs,
@@ -1408,13 +1410,18 @@ async function admit(
         !vmWaits.has(item.id),
     );
     const runnerReminders = new Map<string, string>();
+    const missingVerdicts = new Map<string, RunnerVerdictsMissing>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
       const planning = planningWaits.get(itemId);
       if (planning) return planning;
       if ((yield* openRunner(itemId)) !== null) return null;
       const outcome = yield* outcomeFor(itemId);
       let verdicts = runnerVerdictsOnly(outcome);
-      if (!verdicts) return runnerVerdictsMissingLine(runnerVerdictsMissing(outcome)!);
+      if (!verdicts) {
+        const missing = runnerVerdictsMissing(outcome)!;
+        missingVerdicts.set(itemId, missing);
+        return runnerVerdictsMissingLine(missing);
+      }
       if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
       const hold = verdicts.runnerHold;
       if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
@@ -1572,6 +1579,17 @@ async function admit(
         change.held ? `item ${name} held: ${holdLine(change.held)}` : `item ${name} no longer held`,
       );
     }
+    const placements = new Map<string, { verdict: RunnerVerdictsMissing; itemVersion: number }>();
+    for (const hold of holds) {
+      const verdict = missingVerdicts.get(hold.itemId);
+      if (
+        hold.reason === "slot" &&
+        verdict &&
+        hold.blockers[0] === runnerVerdictsMissingLine(verdict)
+      )
+        placements.set(hold.itemId, { verdict, itemVersion: byId.get(hold.itemId)?.version ?? 0 });
+    }
+    yield* savePlacementObservationsSteps(q, placements, now);
     const waits = yield* itemWaitsSteps(
       q,
       items.map((item) => (admitted.includes(item.id) ? { ...item, liveJob: 1 } : item)),
