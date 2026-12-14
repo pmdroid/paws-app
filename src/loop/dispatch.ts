@@ -394,7 +394,7 @@ async function fileSubIssues(
     ));
   const recorded = await store.transaction(function* (q) {
     const saved = yield* recordPlanFiledSteps(q, questionId, filed, Date.now());
-    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, Date.now());
+    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, sessionId, Date.now());
     return saved;
   });
   await plans?.completed(proposal.itemId);
@@ -452,8 +452,9 @@ async function withheldProposal(
   const questionId = readString(payload, "questionId");
   const asked = questionId ? await store.run((q) => getQuestionSteps(q, questionId)) : null;
   if (!asked || (asked.kind !== "plan-approval" && asked.kind !== "split")) return {};
-  if (await publishable(asked.itemId)) return {};
   const options = asked.kind === "plan-approval" ? [] : [SPLIT_REJECT];
+  if (asked.body === PROPOSAL_WITHHELD) return { body: PROPOSAL_WITHHELD, options };
+  if (await publishable(asked.itemId)) return {};
   await store.transaction(function* (q) {
     if (asked.kind === "plan-approval") yield* markProposalWithheldSteps(q, asked.id);
     else yield* withholdSplitSteps(q, asked.id);
@@ -494,7 +495,7 @@ async function filePlanProject(
         );
   await store.transaction(function* (q) {
     yield* recordPlanFiledSteps(q, questionId, filed.issues, Date.now());
-    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, Date.now());
+    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, sessionId, Date.now());
   });
   await plans?.completed(proposal.itemId);
   const first =

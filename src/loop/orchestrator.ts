@@ -11719,7 +11719,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !passed.has(blocker.runId) &&
         (yield* connectionReadsSteps(q, blocker.id, [blocker.runId])).length > 0;
       const result = blocker.checkpoint ? JSON.parse(blocker.checkpoint)?.resultBody : null;
-      if (!withheld && blocker.runId !== null) included.push(blocker.runId);
+      if (!withheld && blocker.runId !== null && typeof result === "string" && result.trim())
+        included.push(blocker.runId);
       results.push(
         `${blocker.identifier}: ${withheld ? HANDOFF_WITHHELD : typeof result === "string" && result.trim() ? result : "Completed."}`,
       );

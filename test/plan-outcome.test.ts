@@ -23,6 +23,7 @@ import {
   planDecision,
   type AgentLaunch,
 } from "../src/loop";
+import { planFilingHeldSteps } from "../src/loop/plan-steps";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
@@ -557,6 +558,19 @@ test("a proposal question delivered after revocation shows no draft and can't be
     const stored = (await getQuestion(db, (row!.payload as { questionId: string }).questionId))!;
     expect(stored.body).toContain("Paws withheld this proposal");
     expect(stored.options).toEqual([]);
+    const restored = { publishable: async () => true, completed: async () => {} };
+    const [retry] = (await listOutbox(db)).filter((entry) => entry.id === row!.id);
+    await deliverLinearOutbox(
+      retry!,
+      tracker,
+      async () => {},
+      undefined,
+      db,
+      ...([undefined, undefined, undefined, 0, undefined] as const),
+      restored,
+    );
+    expect(tracker.questions.at(-1)?.body).toContain("Paws withheld this proposal");
+    expect(await db.run((q) => planFilingHeldSteps(q, itemId, "session", stored.id))).toBe(true);
     await reply("create", "Create 3 sub-issues");
     await outbox.idle();
     expect(tracker.subIssueRequests).toEqual([]);
