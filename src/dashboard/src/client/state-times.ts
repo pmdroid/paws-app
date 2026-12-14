@@ -111,11 +111,6 @@ export function itemAgeLine(item: Pick<StatusItem, "stateTimes">): string | null
   ].join(" · ");
 }
 
-export function itemAge(item: Pick<StatusItem, "stateTimes">): string {
-  const line = itemAgeLine(item);
-  return line ? `<span class="muted item-age" data-item-age>${esc(line)}</span>` : "";
-}
-
 /**
  * The issue page's time bar: one segment per state the item spent time in, sized by that time
  * and labelled with its minutes, then the same as a list. The current state counts up to now.

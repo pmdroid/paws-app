@@ -129,7 +129,6 @@ items:
       - "src/github/jwt.ts"
       - "src/github/token.ts"
       - "src/github/webhook.ts"
-      - "src/linear/authorize.ts"
       - "src/linear/oauth.ts"
       - "src/linear/webhook.ts"
       - "src/onboarding/**"

@@ -70,14 +70,13 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 - [Security and runner access](docs/security-considerations.md).
 - [Release notes](CHANGELOG.md).
 
-Paws can restart while work is running. Runners retain their results until it returns. To deploy a new commit, update the installed checkout and restart the service:
+Paws can restart while work is running. Runners retain their results until it returns. For a package installation, use the [package upgrade instructions](#install-the-control-plane-from-the-package). For a source installation, stop the process and run these commands in your checkout.
 
 ```sh
-cd ~/.local/share/paws/app
 git fetch && git checkout <commit>
 bun install --frozen-lockfile
 bun run build:dashboard
-systemctl --user restart paws.service
+bun run paws
 ```
 
 The dashboard shows issues, runs, questions, evidence, runners and settings. Use it to answer questions, manage access and follow pull requests through verification and merging.

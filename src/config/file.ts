@@ -48,12 +48,6 @@ export type AgentsConfig = {
   implementer: ImplementerName;
 };
 
-export function defaultAgents(): AgentsConfig {
-  return {
-    implementer: "claude",
-  };
-}
-
 export function isImplementer(value: string): value is ImplementerName {
   return (IMPLEMENTERS as readonly string[]).includes(value);
 }

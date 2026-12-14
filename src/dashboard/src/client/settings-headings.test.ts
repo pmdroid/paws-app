@@ -19,6 +19,7 @@ import { settingsPageShown } from "./settings-loads";
 import { SETTINGS_PAGES, renderSettingsPage, setExperimentShown } from "./settings-pages";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
+import { createSlackAgentSettings } from "./slack-agent-settings";
 import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
@@ -105,6 +106,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
   "mcp-server-settings": () => createMcpServerSettings(),
+  "slack-agent-settings": () => createSlackAgentSettings(),
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,

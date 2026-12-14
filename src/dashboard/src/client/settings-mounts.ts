@@ -14,6 +14,7 @@ import { createQueueSettings } from "./queue-settings";
 import { createRunnerVmKeys } from "./runner-vm-keys";
 import { createSettingsOverview } from "./settings-overview";
 import { createSkillSettings } from "./skills";
+import { createSlackAgentSettings } from "./slack-agent-settings";
 import { createSplitSettings } from "./split-settings";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
@@ -42,6 +43,7 @@ export function createSettingsMounts(paint: () => void) {
   const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
   const mcpServerSettings = createMcpServerSettings();
+  const slackAgentSettings = createSlackAgentSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
@@ -69,6 +71,8 @@ export function createSettingsMounts(paint: () => void) {
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       const mcpRoot = document.querySelector<HTMLElement>("#mcp-server-settings");
       if (mcpRoot) mcpServerSettings.mount(mcpRoot, engine);
+      const slackAgentRoot = document.querySelector<HTMLElement>("#slack-agent-settings");
+      slackAgentSettings.mount(slackAgentRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");

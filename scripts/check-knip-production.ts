@@ -40,9 +40,9 @@ export function checkKnipProduction(root: string): KnipProductionResult {
 if (import.meta.main) {
   const { unused, stale } = checkKnipProduction(process.cwd());
   for (const path of unused)
-    console.error(`Only tests use ${path}: wire it into production or remove it.`);
+    console.error(`No production entry point reaches ${path}. Check its callers or remove it.`);
   for (const path of stale)
     console.error(`${path} is no longer unused: remove it from knip.production.json.`);
   if (unused.length > 0 || stale.length > 0) process.exit(1);
-  console.log("No production file is used only by tests.");
+  console.log("Production entry point coverage matches knip.production.json.");
 }
