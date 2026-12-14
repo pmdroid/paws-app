@@ -1020,14 +1020,15 @@ async function admit(
       if (verdicts?.pinnedRunnerId !== hold.runnerId || (yield* openRunner(item.id)) !== null)
         continue;
       const previous = yield* runnerSlotMoveSteps(q, item.id);
-      if (previous && now - previous.movedAt < SLOT_MOVE_EVERY_MS) continue;
+      const recent = previous !== null && now - previous.movedAt < SLOT_MOVE_EVERY_MS;
+      if (recent && !options.storedSessionMove) continue;
       const move = { runId, fromRunnerId: hold.runnerId, movedAt: now };
       yield* saveRunnerSlotMoveSteps(q, item.id, move);
       answers.delete(item.id);
       const to = yield* openRunner(item.id);
       const target = to ? (yield* verdictsFor(item.id))?.runners.find((r) => r.id === to) : null;
       const stored =
-        early && target
+        (early || recent) && target
           ? {
               itemId: item.id,
               runId,
