@@ -172,7 +172,7 @@ function channelSection(card: ChannelCard | undefined): string {
   const integrations = routeHref({ view: "workspace", page: "integrations" });
   const install = settingsRow(
     { label: "Slack installation", hint: "Connect, reconnect or revoke Slack in Integrations." },
-    `<p id="slack-agent-install" role="status">${card.installed ? `Installed in Slack team ${esc(card.installed.teamId)}.` : "Slack isn't connected to this workspace."}</p><div class="row"><a class="btn" data-variant="ghost" href="${integrations}">Open Integrations</a></div>`,
+    `<p id="slack-agent-install" role="status">${card.installed ? `Installed in Slack team <span class="font-mono">${esc(card.installed.teamId)}</span>.` : "Slack isn't connected to this workspace."}</p><div class="row"><a class="btn" data-variant="ghost" href="${integrations}">Open Integrations</a></div>`,
   );
   const { channel, installed } = card;
   if (channel?.current) {
@@ -187,7 +187,7 @@ function channelSection(card: ChannelCard | undefined): string {
           : ["unknown", "Not checked with Slack yet."];
     return `${head}${install}${settingsRow(
       { label: "Approved channel", hint: "Approved by an admin for this Slack installation." },
-      `<p id="slack-agent-channel-state" data-channel-state="approved" role="status">${esc(channel.channelId)} is approved (revision ${channel.revision}).</p>`,
+      `<p id="slack-agent-channel-state" data-channel-state="approved" role="status"><span class="font-mono">${esc(channel.channelId)}</span> is approved (revision ${channel.revision}).</p>`,
     )}${settingsRow(
       {
         label: "Paws bot",
@@ -199,7 +199,7 @@ function channelSection(card: ChannelCard | undefined): string {
   if (!installed)
     return `${head}${install}<p id="slack-agent-channel-state" data-channel-state="none">Connect Slack before approving a channel.</p>`;
   const state = channel
-    ? `${esc(channel.channelId)} was approved for an earlier Slack installation. Confirm it again or choose another channel.`
+    ? `<span class="font-mono">${esc(channel.channelId)}</span> was approved for an earlier Slack installation. Confirm it again or choose another channel.`
     : "No channel is approved. Invite the Paws bot to an internal public channel in Slack, then confirm the channel ID.";
   return `${head}${install}<form id="slack-agent-channel-form" novalidate>${settingsRow(
     {
