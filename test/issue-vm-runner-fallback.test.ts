@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { AgentProfiles } from "../src/config";
-import { insertIssueVmSteps, latestItemIssueVmSteps, syncSteps, type Q } from "../src/db";
+import {
+  getWorkItem,
+  insertIssueVmSteps,
+  latestItemIssueVmSteps,
+  syncSteps,
+  type Q,
+} from "../src/db";
+import { canCreateIssueVmSteps } from "../src/issue-vm";
 import { itemRunnersSteps, type IssueVmPlacementState } from "../src/loop/issue-vm-placement";
+import { helperRunner, type RunnerWaitState } from "../src/loop/runner-waits";
 import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -11,19 +19,27 @@ import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { seedSettings } from "./saved-settings";
 
+const hostOnly = (q: Q, owner: { workspaceId: string; memberUserId: string; at: number }) =>
+  canCreateIssueVmSteps(q, { ...owner, providers: ["host"] });
 const cases = [
   { name: "no issue VM provider is available", providers: false, perMember: null, admitted: true },
   { name: "the owner's allowance is 0", providers: true, perMember: 0, admitted: true },
+  { name: "its workspace has no VM host", providers: true, perMember: null, admitted: true },
   { name: "issue VMs are on", providers: true, perMember: null, admitted: false },
+  { name: "the runner is full", providers: false, perMember: null, admitted: false, full: true },
 ];
 
-for (const { name, providers, perMember, admitted } of cases)
+for (const { name, providers, perMember, admitted, full = false } of cases)
   for (const liveVm of [false, true])
     test(`an issue-VM intake item when ${name}${liveVm ? ", holding a live VM" : ""}`, async () => {
       const { db, close } = await tempStore();
       try {
-        const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-        await pair("hetzner-01", 3, null);
+        const { pair, queue, pass, workspace, userId } = await workspaceWithRunners(db);
+        await pair("hetzner-01", full ? 1 : 3, null);
+        if (full) {
+          await queue("busy");
+          expect(await pass()).toEqual(["busy"]);
+        }
         await queue("item");
         await seed(db, (q) =>
           q.orm
@@ -47,7 +63,11 @@ for (const { name, providers, perMember, admitted } of cases)
         };
         const state = {
           store: db,
-          options: { issueVm, issueVmProvidersAvailable: () => providers },
+          options: {
+            issueVm,
+            issueVmProvidersAvailable: () => providers,
+            ...(name === "its workspace has no VM host" ? { issueVmsOn: hostOnly } : {}),
+          },
           repositoryAdmissions: new Map(),
           now: () => NOW,
           admissionProfilesSteps: () =>
@@ -71,3 +91,42 @@ for (const { name, providers, perMember, admitted } of cases)
         await close();
       }
     });
+
+for (const providers of [false, true])
+  test(`classification of an issue-VM intake item ${providers ? "waits for its VM" : "runs on a runner when issue VMs are off"}`, async () => {
+    const { db, close } = await tempStore();
+    try {
+      const { queue } = await workspaceWithRunners(db);
+      await queue("item");
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ brief: { issueVmIntake: true } })
+          .where(eq(q.t.workItem.id, "item")),
+      );
+      const sessions: string[] = [];
+      const state = {
+        store: db,
+        options: {
+          issueVm: () => syncSteps(() => null),
+          issueVmProvidersAvailable: () => providers,
+          remoteExecution: {
+            agentForSession: (sessionId: string) => async () => {
+              sessions.push(sessionId);
+            },
+          },
+        },
+        now: () => NOW,
+      } as unknown as RunnerWaitState;
+      const item = (await getWorkItem(db, "item"))!;
+      const run = helperRunner(state, item, "classify")!;
+      const result = run({} as never).then(
+        () => "ran",
+        (error: Error) => error.message,
+      );
+      expect(await result).toBe(providers ? "Waiting for its issue VM to be created" : "ran");
+      expect(sessions).toEqual(providers ? [] : ["session-item"]);
+    } finally {
+      await close();
+    }
+  });

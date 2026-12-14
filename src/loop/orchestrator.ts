@@ -1223,6 +1223,10 @@ export type OrchestratorOptions = {
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   intakePlacement?: Pick<RunnerPlacement, "previewSteps">;
   issueVmProvidersAvailable?: () => boolean;
+  issueVmsOn?: (
+    q: Q,
+    owner: { workspaceId: string; memberUserId: string; at: number },
+  ) => Steps<boolean>;
   issueVm?: (
     q: Q,
     itemId: string,
