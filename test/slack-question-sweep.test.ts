@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  correctSlackMessageSteps,
   enqueueJobOnceSteps,
   enqueueOutboxOnceSteps,
   insertInboxEvent,
@@ -11,7 +12,7 @@ import {
   type Db,
 } from "../src/db";
 import { SLACK_THREAD_JOB, sweepAbandonedSlackQuestions } from "../src/slack";
-import { tempStore } from "./pglite";
+import { sqlRun, tempStore } from "./pglite";
 
 const HOUR = 60 * 60_000;
 const cleanup: (() => unknown)[] = [];
@@ -116,4 +117,27 @@ test("two concurrent sweeps close a question once", async () => {
   ]);
   expect(sweeps.flat()).toEqual([lost.id]);
   expect(await state(db, lost.requestId)).toBe("unanswered");
+});
+
+test("an edit keeps a channel chat question whole and clips a member question to the legacy limit", async () => {
+  const db = await store();
+  const start = Date.now();
+  const chat = await ask(db, "1700000000.000100", start);
+  const member = await ask(db, "1700000001.000100", start);
+  await sqlRun(db, "UPDATE slack_message SET actor_kind = 'member' WHERE id = ?", [member.id]);
+  const text = "ü".repeat(8_001);
+  for (const asked of [chat, member]) {
+    const change = {
+      kind: "edited" as const,
+      slackUserId: "U1",
+      text,
+      editedTs: "1700000005.000000",
+    };
+    const input = { conversationId: asked.conversationId, ts: asked.ts!, change };
+    await db.transaction((q) => correctSlackMessageSteps(q, input, start + 1));
+  }
+  const length = async (requestId: string) =>
+    (await db.run((q) => slackQuestionSteps(q, requestId)))!.text.length;
+  expect(await length(chat.requestId)).toBe(8_001);
+  expect(await length(member.requestId)).toBe(8_000);
 });

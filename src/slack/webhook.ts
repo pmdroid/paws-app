@@ -179,7 +179,7 @@ function slackMention(payload: unknown): SlackMention | null | undefined {
     eventId,
     channelId: channel!,
     slackUserId: user!,
-    text: text.slice(0, 8000),
+    text,
     ts: ts!,
     threadTs: threadTs!,
     externallyShared: direct ? false : payload.is_ext_shared_channel !== false,
@@ -219,7 +219,7 @@ function slackMessageChange(payload: unknown): SlackMessageChange | null | undef
   const user = message?.user;
   if (!message || !at || !threadTs || !editedTs || typeof message.text !== "string") return null;
   if (message.bot_id !== undefined || typeof user !== "string" || !ID.test(user)) return null;
-  const text = message.text.slice(0, 8000);
+  const { text } = message;
   return {
     ...head,
     threadTs,

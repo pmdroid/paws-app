@@ -150,7 +150,7 @@ test("migrating copies sent channel-chat answers for the approved binding into s
       { conversation_id: legacyId, request_id: "slack-chat-T1-C1-1700000021-000100" },
     ]);
     const legacyHistory = await migrated.store.run((q) => slackHistorySteps(q, legacyId, 1));
-    expect(legacyHistory.answers.map(({ text }) => text)).toEqual([
+    expect(legacyHistory.filter((row) => row.kind === "answer").map(({ text }) => text)).toEqual([
       "<@U3> answer 1700000021.000100",
     ]);
     const tables = await sqlRows(
@@ -160,12 +160,14 @@ test("migrating copies sent channel-chat answers for the approved binding into s
     expect(tables).toEqual([]);
     const history = await migrated.store.run((q) => slackHistorySteps(q, "conv-1", 1));
     expect(
-      history.questions.map(({ slackUserId, ts, text, state }) => ({
-        slackUserId,
-        ts,
-        text,
-        state,
-      })),
+      history
+        .filter((row) => row.kind === "question")
+        .map(({ slackUserId, ts, text, state }) => ({
+          slackUserId,
+          ts,
+          text,
+          state,
+        })),
     ).toEqual([
       {
         slackUserId: "U1",
@@ -180,14 +182,18 @@ test("migrating copies sent channel-chat answers for the approved binding into s
         state: "answered",
       },
     ]);
-    expect(history.answers.map(({ replyTo, ts, text }) => ({ replyTo, ts, text }))).toEqual([
+    expect(
+      history
+        .filter((row) => row.kind === "answer")
+        .map(({ replyTo, ts, text }) => ({ replyTo, ts, text })),
+    ).toEqual([
       {
-        replyTo: history.questions[0]!.id,
+        replyTo: history.filter((row) => row.kind === "question")[0]!.id,
         ts: "1700000001.900100",
         text: "<@U1> answer 1700000001.000100",
       },
       {
-        replyTo: history.questions[1]!.id,
+        replyTo: history.filter((row) => row.kind === "question")[1]!.id,
         ts: "1700000002.900100",
         text: "<@U2> answer 1700000002.000100",
       },

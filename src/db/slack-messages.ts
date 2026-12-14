@@ -31,7 +31,9 @@ function* nextSeqSteps(q: Q, conversationId: string): Steps<number> {
 
 function* insertSteps(
   q: Q,
-  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt">,
+  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt" | "sources"> & {
+    sources?: string[];
+  },
 ): Steps<SlackMessage | null> {
   const { slackMessage } = q.t;
   const seq = yield* nextSeqSteps(q, values.conversationId);
@@ -75,7 +77,7 @@ export function* recordSlackQuestionSteps(
 export function* recordSlackAnswerSteps(
   q: Q,
   question: SlackMessage,
-  answer: { outboxId: number; text: string; invalidatedAt: number | null },
+  answer: { outboxId: number; text: string; invalidatedAt: number | null; sources?: string[] },
   now: number,
 ): Steps<SlackMessage | null> {
   const { conversationId, workspaceId, slackUserId, requestId } = question;
@@ -329,13 +331,13 @@ export function* unconfirmedSlackRepliesSteps(
   return new Set(rows.filter((row) => !shareable(row)).map((row) => row.requestId));
 }
 
-export type SlackHistory = { questions: SlackMessage[]; answers: SlackMessage[] };
-
+// The conversation's records accepted before the question at beforeSeq, oldest first. A
+// question's seq is its turn's cutoff, so a retry or a delayed job reads the same window.
 export function* slackHistorySteps(
   q: Q,
   conversationId: string,
   beforeSeq: number,
-): Steps<SlackHistory> {
+): Steps<SlackMessage[]> {
   const { slackMessage } = q.t;
   // Member questions, their answers and scheduled follow-ups are private to the member's
   // permissions: channel chat never reads them, and they never take its history rows.
@@ -346,6 +348,7 @@ export function* slackHistorySteps(
     .where(and(eq(asker.kind, "question"), eq(asker.actorKind, "slack_channel")));
   const where = and(
     eq(slackMessage.conversationId, conversationId),
+    lt(slackMessage.seq, beforeSeq),
     isNull(slackMessage.deletedAt),
     or(
       and(eq(slackMessage.kind, "question"), eq(slackMessage.actorKind, "slack_channel")),
@@ -360,18 +363,12 @@ export function* slackHistorySteps(
       .orderBy(desc(slackMessage.seq))
       .limit(HISTORY_ROWS),
   );
-  const rows = latest.reverse();
-  const questions = rows.filter((row) => row.kind === "question" && row.seq < beforeSeq);
-  const asked = new Set(questions.map((question) => question.id));
-  const answers = rows.filter(
-    (row) =>
-      row.kind === "answer" &&
-      row.state === "confirmed" &&
-      row.invalidatedAt === null &&
-      asked.has(row.replyTo ?? ""),
-  );
-  return { questions, answers };
+  return latest.reverse();
 }
+
+// Channel chat keeps a question's whole text; the older member paths keep their limit.
+const editedText = (message: SlackMessage, text: string) =>
+  message.actorKind === "slack_channel" ? text : text.slice(0, 8_000);
 
 export function* correctSlackMessageSteps(
   q: Q,
@@ -401,7 +398,7 @@ export function* correctSlackMessageSteps(
       .update(slackMessage)
       .set(
         change.kind === "edited"
-          ? { text: change.text, editedTs: change.editedTs, updatedAt: now }
+          ? { text: editedText(message, change.text), editedTs: change.editedTs, updatedAt: now }
           : { text: "", deletedAt: now, updatedAt: now },
       )
       .where(eq(slackMessage.id, message.id)),

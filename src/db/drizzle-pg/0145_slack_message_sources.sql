@@ -1,0 +1,1 @@
+ALTER TABLE "slack_message" ADD COLUMN "sources" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -145,7 +145,8 @@ import type {
 } from "./webhook";
 import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
-import { slackChatAnswer, slackChatPrompt } from "./chat";
+import { slackChatAnswer, slackChatPrompt, slackChatRecords } from "./chat";
+import type { SlackChatSnapshot } from "./chat";
 import {
   addressesSomeoneElse,
   mentionsSlackBot,
@@ -297,8 +298,11 @@ export type SlackChannelChatLane = {
     actor: SlackChannelActor;
     requestId: string;
     prompt: string;
+    // The typed snapshot behind prompt, for a lane that serializes it itself.
+    snapshot: SlackChatSnapshot;
     signal: AbortSignal;
-  }): Promise<{ status: string; text?: string }>;
+    // Sources (repository, Linear issue, connection) the answer derives from.
+  }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
 };
 
 export type SlackChannelChat = { channelChat?: boolean };
@@ -372,6 +376,7 @@ const NOTICES = {
 };
 const UNANSWERED_WINDOW_MS = 10 * 60_000;
 const HANDOFF_CHARS = 16_000;
+const LEGACY_TEXT_CHARS = 8_000;
 
 const tsValue = (ts: string) => BigInt(ts.replace(".", ""));
 const threadOf = (place: Place) => ({ ...place, installGeneration: place.generation });
@@ -978,6 +983,8 @@ export async function acceptSlackMention(
   const { direct } = mention;
   const rollout = direct ? null : await chatRollout(home, chat);
   if (rollout !== null && (await acceptSlackChat(store, home, mention, rollout, at))) return;
+  // Channel chat keeps the whole message; the older paths keep their limit.
+  mention = { ...mention, text: mention.text.slice(0, LEGACY_TEXT_CHARS) };
   if (direct && linkCode(mention.text)) return acceptSlackDirect(store, home, mention, at);
   const agent = (await readSlackAgentGate(home)).enabled;
   const dedupeKey = direct
@@ -1455,19 +1462,20 @@ export function createSlackThreads<Profile>(options: {
     const history = await store.run(function* (q) {
       if (yield* slackOutboxExistsSteps(q, replyKey)) return "queued" as const;
       const current = yield* slackQuestionSteps(q, asked.requestId);
-      if (current?.state !== "pending" || current.deletedAt !== null) return null;
+      if (current?.state !== "pending" || current.deletedAt !== null || !current.ts) return null;
       const earlier = yield* slackHistorySteps(q, current.conversationId, current.seq);
-      return { earlier, question: current.text };
+      return { earlier, current };
     });
     if (history === "queued") return "queued";
-    if (!history?.question) return "refused";
-    const { question } = history;
-    const prompt = slackChatPrompt(history.earlier, slackUserId, mention.ts, question);
+    if (!history?.current.text) return "refused";
+    const question = history.current.text;
+    const snapshot = slackChatRecords(history.earlier, history.current, slackUserId);
+    const prompt = slackChatPrompt(snapshot);
     const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
     const signal = context.signal;
     const { requestId } = asked;
     const outcome = await lane
-      .reply({ workspaceId, actor, requestId, prompt, signal })
+      .reply({ workspaceId, actor, requestId, prompt, snapshot, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
     if (!answer) {
@@ -1500,7 +1508,9 @@ export function createSlackThreads<Profile>(options: {
       };
       const outboxId = yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
       const invalidatedAt = current.text === question ? null : now();
-      yield* recordSlackAnswerSteps(q, current, { outboxId, text, invalidatedAt }, now());
+      const derived = [...new Set(outcome.sources ?? [])].toSorted();
+      const answered = { outboxId, text, invalidatedAt, sources: derived };
+      yield* recordSlackAnswerSteps(q, current, answered, now());
       return "queued";
     });
   }
