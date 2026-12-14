@@ -223,6 +223,8 @@ type Active = {
   handoff?: { sha256: string; offset: number; sealed: boolean };
   /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
+  /** The one checkpoint bundle upload in flight; the next interval push waits for it. */
+  checkpointUpload?: Promise<void>;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -1956,13 +1958,15 @@ export async function openRunnerRuntime(options: {
           };
         }
       }
+      let checkpoint: { sha: string; bundle: Buffer } | undefined;
       if (
         delivery.event.type === "checkpoint" &&
         delivery.event.sha &&
         delivery.event.dropped === undefined
       ) {
         try {
-          await publishCheckpoint(entry, delivery.event.sha);
+          const sha = delivery.event.sha;
+          checkpoint = { sha, bundle: await publishCheckpoint(entry, sha) };
         } catch (error) {
           // A control-plane outage retries the delivery; a refused push only goes unrecorded.
           if (
@@ -1999,6 +2003,8 @@ export async function openRunnerRuntime(options: {
       check(entry);
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
+      // The checkpoint is on GitHub and reported; its bundle reaches Paws after, off this path.
+      if (checkpoint) uploadCheckpoint(entry, delivery.sequence, checkpoint.sha, checkpoint.bundle);
     }
     if (entry.execution.command.type === "checks") return;
     const answers = await withGrant(entry, (token) =>
@@ -2037,20 +2043,22 @@ export async function openRunnerRuntime(options: {
   async function publishCheckpoint(entry: Active, sha: string) {
     const command = entry.execution.command;
     if (command.type !== "run") throw new Error("Only a run can publish a checkpoint");
+    if (!checkpointStopping(entry)) await entry.checkpointUpload;
     const credential = await withGrant(entry, (token) =>
       options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
     );
     check(entry);
     if (!credential.branch) throw new Error("Runner publication branch is missing");
     entry.publicationBranch = credential.branch;
+    const bundle = readRunnerResultFile(
+      options.results,
+      entry.execution.id,
+      `checkpoint-${sha}.bundle`,
+    );
     await repositories.publish(
       command,
       {
-        bundle: readRunnerResultFile(
-          options.results,
-          entry.execution.id,
-          `checkpoint-${sha}.bundle`,
-        ),
+        bundle,
         sha,
         branch: credential.branch,
         ref: checkpointRef(credential.branch),
@@ -2065,6 +2073,57 @@ export async function openRunnerRuntime(options: {
       requestId: runnerCheckpointPublishedId(entry.checkpointsPublished),
       answer: sha,
     });
+    return bundle;
+  }
+  /** A stop or handover keeps the pushed checkpoint on GitHub and never waits for its upload. */
+  function checkpointStopping(entry: Active) {
+    return (
+      closed ||
+      entry.abort.signal.aborted ||
+      entry.handover !== undefined ||
+      (entry.checkpoints?.asked ?? 0) > 0
+    );
+  }
+  /**
+   * Uploads a pushed checkpoint's bundle under its journal sequence, which only increases for a
+   * generation, so an earlier ready receipt is never replaced. A failure is journaled: the
+   * checkpoint stays on GitHub, just without a receipt.
+   */
+  function uploadCheckpoint(entry: Active, sequence: number, sha: string, bundle: Buffer) {
+    const command = entry.execution.command;
+    if (command.type !== "run" || checkpointStopping(entry)) return;
+    const { runId } = command;
+    const at = { generation: command.generation, kind: "checkpoint" as const, sequence };
+    const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+    const send = <T>(request: (token: string) => Promise<T>) => {
+      if (checkpointStopping(entry)) throw new Error("Runner is stopping the run");
+      return withGrant(entry, request);
+    };
+    const upload = (async () => {
+      for (let offset = 0; offset < bundle.length;) {
+        const part = bundle.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
+        const data = Buffer.from(part).toString("base64");
+        const chunk = { ...at, offset, sha256: digest(part), data };
+        const next = (await send((token) => options.daemon.uploadBundle(runId, chunk, token)))
+          .offset;
+        if (next <= offset) throw new Error("Paws did not advance the checkpoint upload");
+        offset = next;
+      }
+      const finish = {
+        ...{ ...at, sizeBytes: bundle.length, sha256: digest(bundle) },
+        ...{ baseSha: command.repository.baseSha, candidateSha: sha },
+        ...{ expectedHead: null, outcome: null },
+      };
+      const receipt = await send((token) => options.daemon.finishBundle(runId, finish, token));
+      journalLine(
+        `checkpoint handed off item=${command.itemId} run=${runId} sequence=${sequence} sha=${sha} receipt=${receipt.id}`,
+      );
+    })()
+      .catch((error) => journalCaught(error, "runner-runtime.uploadCheckpoint", command.itemId))
+      .finally(() => {
+        if (entry.checkpointUpload === upload) entry.checkpointUpload = undefined;
+      });
+    entry.checkpointUpload = upload;
   }
   async function resumeIfCrashed(entry: Active): Promise<boolean> {
     const id = entry.execution.id;
