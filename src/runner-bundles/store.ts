@@ -4,6 +4,7 @@ import {
   deleteRunBundleSteps,
   discardStaleRunBundlesSteps,
   insertRunBundleSteps,
+  latestReadyRunBundleSteps,
   reclaimableRunBundlesSteps,
   runBundleSteps,
   updateRunBundleSteps,
@@ -30,6 +31,7 @@ import type { RunnerWork } from "../runner-work";
 
 export const RUN_BUNDLE_RESERVATION_MS = 10 * 60 * 1000;
 const READ_AHEAD = 8;
+const VERIFIED_KEPT = 256;
 
 export class RunBundleRefusedError extends Error {}
 export class RunBundleConflictError extends Error {}
@@ -83,6 +85,7 @@ export function createRunBundles(options: {
       unavailable();
     }
   }
+  /** Reads up to READ_AHEAD chunks ahead; each read is handled at once, so none goes unhandled. */
   async function* chunks(row: RunBundleRow) {
     const digest = createHash("sha256");
     const pending: Promise<Buffer>[] = [];
@@ -101,6 +104,25 @@ export function createRunBundles(options: {
       yield bytes;
     }
     return digest.digest("hex");
+  }
+  // One read-back per stored bundle: a finish retried while it runs, or before its seal commits,
+  // reuses it instead of a new scan. A failed read-back is dropped; the most recent digests stay.
+  const verifying = new Map<string, Promise<string>>();
+  function verify(row: RunBundleRow) {
+    const at = `${row.id}:${row.storedBytes}`;
+    let digest = verifying.get(at);
+    if (!digest) {
+      digest = (async () => {
+        const read = chunks(row);
+        let next = await read.next();
+        while (!next.done) next = await read.next();
+        return next.value;
+      })();
+      digest.catch(() => verifying.delete(at));
+      verifying.set(at, digest);
+      if (verifying.size > VERIFIED_KEPT) verifying.delete(verifying.keys().next().value!);
+    }
+    return digest;
   }
 
   function* rowForSteps(q: Q, access: RunBundleAccess, address: RunBundleAddress, create = false) {
@@ -175,8 +197,7 @@ export function createRunBundles(options: {
       const finish = RunBundleFinishSchema.safeParse(raw).data ?? refused();
       const { generation, kind, sequence, sizeBytes, ...sealed } = finish;
       const address = { runId: access.runId, generation, kind, sequence };
-      const check = function* (q: Q) {
-        const row = yield* rowForSteps(q, access, address);
+      const settled = (row: RunBundleRow) => {
         if (finish.outcome && finish.outcome.commandId !== row.commandId) refused();
         if (row.status === "ready") {
           const same = Object.entries({ sizeBytes, ...sealed }).every(([field, value]) =>
@@ -187,14 +208,18 @@ export function createRunBundles(options: {
         if (row.storedBytes !== sizeBytes || row.sizeBytes !== row.storedBytes) refused();
         return row;
       };
-      const initial = await db.transaction(check);
+      const initial = await db.transaction(function* (q) {
+        return settled(yield* rowForSteps(q, access, address));
+      });
       if (initial.status === "ready") return receiptOf(initial);
-      const read = chunks(initial);
-      let next = await read.next();
-      while (!next.done) next = await read.next();
-      if (next.value !== finish.sha256) conflict();
+      if ((await verify(initial)) !== finish.sha256) conflict();
+      // The grant authorized this finish above and may expire during a slow read-back; sealing
+      // needs only that the command and generation are still current.
       return db.transaction(function* (q) {
-        const row = yield* check(q);
+        const { command } = yield* work.currentSteps(q, access.runId, generation);
+        const stored = yield* runBundleSteps(q, address, true);
+        if (!stored || stored.status === "discarded" || stored.commandId !== command.id) refused();
+        const row = settled(stored);
         if (row.status === "ready") return receiptOf(row);
         const ready = { ...sealed, status: "ready" as const, readyAt: now() };
         yield* updateRunBundleSteps(q, row.id, ready);
@@ -205,6 +230,16 @@ export function createRunBundles(options: {
     async receipt(id: string, workspaceId: string): Promise<RunBundleReceipt | null> {
       const row = await db.run((q) => runBundleSteps(q, { id }));
       return row?.status === "ready" && row.workspaceId === workspaceId ? receiptOf(row) : null;
+    },
+
+    /** The item's latest ready bundle of a kind, by generation and then sequence. */
+    async latest(
+      itemId: string,
+      workspaceId: string,
+      kind: RunBundleRow["kind"],
+    ): Promise<RunBundleReceipt | null> {
+      const row = await db.run((q) => latestReadyRunBundleSteps(q, { itemId, kind }));
+      return row?.workspaceId === workspaceId ? receiptOf(row) : null;
     },
 
     async *read(receipt: Pick<RunBundleReceipt, "id" | "workspaceId">) {

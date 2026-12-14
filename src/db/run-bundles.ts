@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, inArray, isNull, lte, not, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNull, lte, not, or, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { type Q, type Steps } from "./db";
 import type { runBundle } from "./schema-pg/run-bundles";
@@ -18,6 +18,23 @@ export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, 
         );
   const query = q.orm.select().from(b).where(match);
   return (yield* q.one(lock ? query.for("update") : query)) ?? null;
+}
+
+/**
+ * The item's latest ready bundle of a kind, optionally in one generation. Ordered by generation,
+ * then sequence: the order the runner sealed them in, which readyAt does not follow across retries.
+ */
+export function* latestReadyRunBundleSteps(
+  q: Q,
+  where: { itemId: string; kind: RunBundleRow["kind"]; generation?: number },
+) {
+  const b = q.t.runBundle;
+  const match = and(
+    ...[eq(b.itemId, where.itemId), eq(b.kind, where.kind), eq(b.status, "ready")],
+    where.generation === undefined ? undefined : eq(b.generation, where.generation),
+  );
+  const query = q.orm.select().from(b).where(match);
+  return (yield* q.one(query.orderBy(desc(b.generation), desc(b.sequence)).limit(1))) ?? null;
 }
 
 export function* insertRunBundleSteps(q: Q, row: RunBundleInsert): Steps<void> {
