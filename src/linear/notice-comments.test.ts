@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createLinearAgentIssueMethods } from "./agent-issues";
-import { renderLinearSessionContext } from "./context";
+import { parseLinearSessionContext, renderLinearSessionContext } from "./context";
 import type { LinearClient } from "./graphql";
 import { createLinearIssueContextReads } from "./issue-context";
 import { NOTICE_FOOTER, NOTICE_MARKER } from "./notice-comments";
@@ -48,4 +48,11 @@ test("a session context drops ID-less notices from the prompt text, the comment 
     expect(rendered).not.toContain("acme/evil");
     expect(rendered).toContain("Earlier discussion");
   }
+});
+
+test("a notice never becomes the parsed session comment", () => {
+  const payload = JSON.stringify({
+    agentSession: { comment: { body: `start fresh\n\n${NOTICE_MARKER}` } },
+  });
+  expect(parseLinearSessionContext(payload).comment).toBeNull();
 });

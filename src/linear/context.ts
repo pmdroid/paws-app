@@ -17,7 +17,7 @@ export function parseLinearSessionContext(payload: string): LinearSessionContext
   return {
     promptContext: readString(root, "promptContext"),
     issue: session["issue"] ?? null,
-    comment: session["comment"] ?? null,
+    comment: isNoticeComment(session["comment"]) ? null : (session["comment"] ?? null),
     previousComments: Array.isArray(root["previousComments"]) ? root["previousComments"] : [],
     guidance: Array.isArray(root["guidance"]) ? root["guidance"] : [],
   };
