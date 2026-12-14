@@ -34,6 +34,7 @@ import {
   recordRunHangSteps,
   itemStartedRunnerWorkSteps,
   leasedRunnerWorkCommandSteps,
+  runnerTurnWaitSteps,
   onlineMemberRunnersSteps,
   runnerHostVersionSteps,
   runnerLastSeenSteps,
@@ -108,7 +109,12 @@ import {
   type RunAgentResult,
 } from "../acp";
 import { answerPolicyRequest } from "./closeout-policy";
-import { RunnerTeardownPending, RunnerWorkFencedError, type RunnerWork } from "../runner-work";
+import {
+  RunnerTeardownPending,
+  RunnerWorkFencedError,
+  STOP_CHECKPOINT_WINDOW_MS,
+  type RunnerWork,
+} from "../runner-work";
 import type { RunnerResults } from "../runner-results";
 import type { RunnerHealth } from "../runner-health";
 import type { RunnerArtifactStore } from "../runner-artifacts";
@@ -138,11 +144,7 @@ import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
 import type { RunnerHelpers } from "../runner-helpers";
-import {
-  createRemoteCheckpoint,
-  recordRunnerCheckpoint,
-  STOP_CHECKPOINT_WINDOW_MS,
-} from "./checkpoint";
+import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
 import {
   CheckpointLookupFailed,
   ensureStartOnRemote,
@@ -834,6 +836,7 @@ export function createRemoteAgentRunner(options: {
       return false;
     });
     if (!acquired) return undefined;
+    const wait = await store.run((q) => runnerTurnWaitSteps(q, runId));
     return {
       selected: {
         id: row.runnerId,
@@ -847,7 +850,10 @@ export function createRemoteAgentRunner(options: {
       // A response task without a repository has no commit.
       baseSha: command.repository?.baseSha,
       mainSha: command.type === "task" ? undefined : command.repository.mainSha,
-      deadline: command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+      deadline:
+        wait?.generation === row.generation
+          ? wait.deadline
+          : command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
     };
   }
@@ -2124,6 +2130,7 @@ export function createRemoteAgentRunner(options: {
                           startedAt: issuedAt,
                         });
                     },
+                    deadline,
                   );
                   if (onDispatch && input.role === "implementer" && !isChecks)
                     yield* onDispatch(

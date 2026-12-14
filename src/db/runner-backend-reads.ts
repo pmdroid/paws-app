@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
+import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
@@ -212,7 +213,7 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
   yield* q.exec(
     q.orm
       .update(work)
-      .set({ consumedSequence: cursor })
+      .set({ consumedSequence: sql`greatest(${work.consumedSequence}, ${cursor})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation))),
   );
 }
@@ -225,6 +226,7 @@ export function* endLostRunnerWorkSteps(q: Q, runId: string, generation: number,
       .set({ endedAt: at, lostAt: at })
       .where(and(eq(work.runId, runId), eq(work.generation, generation), isNull(work.endedAt))),
   );
+  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
 }
 

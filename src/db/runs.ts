@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import type { Checkpoint, RunKind, RunStatus, GitCommitPolicy } from "../core";
 import type { Q, Steps, Db } from "./db";
 import { jsonText } from "./json-text";
+import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
 
 export type StoredRun = {
   id: string;
@@ -149,6 +150,8 @@ export async function claimRun(store: Db, runId: string, ownerInstance: string):
 
 export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
   yield* q.exec(q.orm.update(q.t.run).set({ status, updatedAt: now }).where(eq(q.t.run.id, id)));
+  if (status === "ended" || status === "lost")
+    yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
 }
 
 export async function markRun(
@@ -171,6 +174,7 @@ export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Step
       .set({ endedAt: now })
       .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
   );
+  yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
 }
 
@@ -291,12 +295,14 @@ export function* listWaitingProfileRunsSteps(q: Q, now: number): Steps<StoredRun
 
 export function* loseActiveItemRunsSteps(q: Q, itemId: string, now: number) {
   const { run } = q.t;
-  yield* q.exec(
+  const lost = yield* q.all(
     q.orm
       .update(run)
       .set({ status: "lost", updatedAt: now })
-      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"]))),
+      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"])))
+      .returning({ id: run.id }),
   );
+  for (const { id } of lost) yield* closeRunnerTurnWaitsForRunSteps(q, id, "Run lost", now);
 }
 
 export type AnsweredRunQuestion = {

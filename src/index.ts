@@ -519,6 +519,7 @@ import {
   RUNNER_EVENT_KEY_FILE,
   RUNNER_EVENT_PRUNE_EVERY_MS,
   RUNNER_EVENT_PRUNE_JOB,
+  runnerTurnWaitHandler,
 } from "./runner-work";
 import {
   encryptRunnerTranscripts,
@@ -2284,6 +2285,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     async prepare(created) {
       // A crashed instance's runs move to a live one without waiting for a restart.
+      // Until a turn resumes from its stored wait, a due wait whose command is outstanding parks again.
+      created.jobs.register(JOB_KIND.runnerTurn, runnerTurnWaitHandler(store));
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
