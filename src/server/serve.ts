@@ -32,6 +32,7 @@ import {
 import {
   acceptSlackInteraction,
   acceptSlackMention,
+  acceptSlackMessageChange,
   acceptSlackSessionStop,
   createSlackAuth,
   slackCaller,
@@ -1649,6 +1650,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store ? (mention) => acceptSlackMention(store, home, mention) : undefined,
       store ? (interaction) => acceptSlackInteraction(store, home, interaction) : undefined,
       store ? (stop) => acceptSlackSessionStop(store, home, stop) : undefined,
+      store ? (change) => acceptSlackMessageChange(store, home, change) : undefined,
     );
   }
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {

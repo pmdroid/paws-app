@@ -37,6 +37,18 @@ export type SlackSessionStop = {
   eventTs: string;
 };
 
+export type SlackMessageChange = {
+  teamId: string;
+  appId: string | null;
+  eventId: string;
+  channelId: string;
+  threadTs: string;
+  ts: string;
+  change:
+    | { kind: "edited"; slackUserId: string; text: string; editedTs: string }
+    | { kind: "deleted" };
+};
+
 export type SlackInteraction = {
   teamId: string;
   appId: string;
@@ -57,6 +69,7 @@ export async function handleSlackWebhook(
   onMention?: (mention: SlackMention) => Promise<unknown>,
   onInteraction?: (interaction: SlackInteraction) => Promise<unknown>,
   onSessionStopped?: (stop: SlackSessionStop) => Promise<unknown>,
+  onMessageChanged?: (change: SlackMessageChange) => Promise<unknown>,
 ): Promise<Response> {
   if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
   const signature = request.headers.get("x-slack-signature");
@@ -105,6 +118,11 @@ export async function handleSlackWebhook(
   const revocation = onRevoked && slackRevocation(payload);
   if (revocation !== undefined) {
     if (revocation) await onRevoked!(revocation);
+    return new Response("ok", { status: 200 });
+  }
+  const change = slackMessageChange(payload);
+  if (change !== undefined) {
+    if (change && onMessageChanged) await onMessageChanged(change);
     return new Response("ok", { status: 200 });
   }
   const mention = onMention && slackMention(payload);
@@ -167,6 +185,46 @@ function slackMention(payload: unknown): SlackMention | null | undefined {
     externallyShared: direct ? false : payload.is_ext_shared_channel !== false,
     ...(direct ? { direct } : {}),
     ...(reply ? { mentioned: false as const } : {}),
+  };
+}
+
+function slackMessageChange(payload: unknown): SlackMessageChange | null | undefined {
+  if (!isRecord(payload) || payload.type !== "event_callback" || !isRecord(payload.event)) return;
+  const event = payload.event;
+  if (event.type !== "message") return;
+  if (event.subtype !== "message_changed" && event.subtype !== "message_deleted") return;
+  const { team_id: teamId, event_id: eventId, api_app_id: appId } = payload;
+  const channel = event.channel;
+  if (![teamId, channel].every((id) => typeof id === "string" && ID.test(id))) return null;
+  if (typeof eventId !== "string" || !/^Ev[A-Z0-9]{4,40}$/.test(eventId)) return null;
+  const head = {
+    teamId: teamId as string,
+    appId: typeof appId === "string" ? appId : null,
+    eventId,
+    channelId: channel as string,
+  };
+  const previous = isRecord(event.previous_message) ? event.previous_message : {};
+  const ts = (value: unknown) => (typeof value === "string" && TS.test(value) ? value : null);
+  if (event.subtype === "message_deleted") {
+    const deleted = ts(event.deleted_ts);
+    const threadTs = ts(previous.thread_ts) ?? deleted;
+    if (!deleted || !threadTs) return null;
+    return { ...head, threadTs, ts: deleted, change: { kind: "deleted" } };
+  }
+  const message = isRecord(event.message) ? event.message : null;
+  const edited = message && isRecord(message.edited) ? message.edited : null;
+  const at = ts(message?.ts);
+  const threadTs = ts(message?.thread_ts) ?? at;
+  const editedTs = ts(edited?.ts);
+  const user = message?.user;
+  if (!message || !at || !threadTs || !editedTs || typeof message.text !== "string") return null;
+  if (message.bot_id !== undefined || typeof user !== "string" || !ID.test(user)) return null;
+  const text = message.text.slice(0, 8000);
+  return {
+    ...head,
+    threadTs,
+    ts: at,
+    change: { kind: "edited", slackUserId: user, text, editedTs },
   };
 }
 

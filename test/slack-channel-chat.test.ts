@@ -17,6 +17,7 @@ import {
 import {
   acceptSlackInteraction,
   acceptSlackMention,
+  acceptSlackMessageChange,
   acceptSlackSessionStop,
   createSlackChannelApproval,
   createSlackThreads,
@@ -50,12 +51,13 @@ async function fixture(
   const settings = await useSettingsStore(home, sectionSettings(db));
   cleanup.push(() => settings.release());
   if (setup.slackAgent !== false) await writeExperimentalSettings(home, { slackAgent: true });
-  const now = Date.now();
+  let now = Date.now();
   const clock = { now: () => now, mono: () => now };
   const unshared = { is_shared: false, is_ext_shared: false, is_org_shared: false };
   const channels: Record<string, Record<string, unknown>> = { C0ONE: { is_member: true } };
   const posted: { method: string; body: Record<string, unknown> }[] = [];
   const hooks: { info?: () => Promise<unknown> } = {};
+  const limited: string[] = [];
   const slackFetch = async (url: string, init?: RequestInit) => {
     const method = url.replace("https://slack.com/api/", "");
     const body = Object.fromEntries(new URLSearchParams(String(init?.body)).entries());
@@ -72,6 +74,11 @@ async function fixture(
       if (extra) return Response.json({ ok: true, channel: { ...info, ...unshared, ...extra } });
       return Response.json({ ok: false, error: "channel_not_found" });
     }
+    const throttled = limited.indexOf(method);
+    if (throttled >= 0) {
+      limited.splice(throttled, 1);
+      return new Response("", { status: 429, headers: { "retry-after": "1" } });
+    }
     posted.push({ method, body });
     if (method === "conversations.open")
       return Response.json({ ok: true, channel: { id: `D${id}` } });
@@ -81,25 +88,30 @@ async function fixture(
     requests: [] as LaneRequest[],
     releases: [] as (() => void)[],
     hold: false,
+    outcomes: [] as { status: string }[],
     async reply(request: LaneRequest) {
       lane.requests.push(request);
       if (lane.hold) await new Promise<void>((resolve) => lane.releases.push(resolve));
+      const scripted = lane.outcomes.shift();
+      if (scripted) return scripted;
       const current = JSON.parse(request.prompt.split("\n").at(-1)!) as { text: string };
       return { status: "answered", text: `answer to ${current.text} <!channel>` };
     },
   };
   let runnerWaits = 0;
-  const threads = createSlackThreads({
-    store: db,
-    home,
-    env: {},
-    origin: "https://paws.example",
-    fetch: slackFetch,
-    now: () => now,
-    replies: async () => (runnerWaits++, null),
-    profile: () => ({ agent: "codex" as const, model: null }),
-    channelReplies: () => lane,
-  });
+  const start = () =>
+    createSlackThreads({
+      store: db,
+      home,
+      env: {},
+      origin: "https://paws.example",
+      fetch: slackFetch,
+      now: () => now,
+      replies: async () => (runnerWaits++, null),
+      profile: () => ({ agent: "codex" as const, model: null }),
+      channelReplies: () => lane,
+    });
+  let threads = start();
   const jobs = new JobLoop(db, clock, { backoffBaseMs: 10 });
   jobs.register(SLACK_THREAD_JOB, (job, context) => threads.handle(job, context));
   const outbox = new OutboxDispatcher(db, clock, { backoffBaseMs: 10 });
@@ -188,6 +200,7 @@ async function fixture(
       (mention) => acceptSlackMention(db, home, mention, now, chat),
       (interaction) => acceptSlackInteraction(db, home, interaction, now, chat),
       (stop) => acceptSlackSessionStop(db, home, stop, now, chat),
+      (change) => acceptSlackMessageChange(db, home, change, now),
     );
   }
   const mention = (user: string, text: string, extra: Record<string, unknown> = {}) => ({
@@ -222,6 +235,13 @@ async function fixture(
     members: (await sqlRows(db, "SELECT user_id FROM workspace_member")).length - 2,
     runnerWaits,
   });
+  const messages = () =>
+    sqlRows<Record<string, string | null>>(
+      db,
+      "SELECT * FROM slack_message ORDER BY conversation_id, seq",
+    );
+  // Simulates a chat job queued by a build that recorded no slack_message rows.
+  const dropMessages = () => sqlRows(db, "DELETE FROM slack_message");
   const reinstall = () => db.transaction((q) => markSlackInstallationSteps(q, "W1", Date.now()));
   return {
     db,
@@ -240,6 +260,11 @@ async function fixture(
     reinstall,
     hooks,
     approval,
+    messages,
+    dropMessages,
+    limited,
+    advance: (ms: number) => (now += ms),
+    restart: () => void (threads = start()),
   };
 }
 
@@ -337,6 +362,10 @@ test("a sender's stop withholds only their own answer", async () => {
   expect(f.answers()).toEqual([
     { to: "SLEO", text: "<@SLEO> answer to another question @channel" },
   ]);
+  const states = (await f.messages()).map((row) => [row.slack_user_id, row.kind, row.state]);
+  expect(states).toContainEqual(["SMAYA", "question", "unanswered"]);
+  expect(states).not.toContainEqual(["SMAYA", "answer", "confirmed"]);
+  expect(states).toContainEqual(["SLEO", "answer", "confirmed"]);
 });
 
 test("Slack Connect, other teams, forged apps, bots, a removed bot and archived or private channels get no answer", async () => {
@@ -507,4 +536,312 @@ test("revoking the approved channel withholds a pending answer, and a later appr
   expect((await f.approval("ua", "PUT", "C0ONE")).body.channel).toMatchObject({ revision: 3 });
   await f.flush();
   expect(f.answers()).toEqual([]);
+});
+
+const records = (request: LaneRequest) =>
+  request.prompt
+    .split("Thread records:\n")[1]!
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, string>);
+const requestOf = (f: Fixture, user: string, nth = 0) =>
+  f.lane.requests.filter((request) => request.actor.slackUserId === user)[nth]!;
+
+test("a queued answer leaves its question pending with no generated text until Slack confirms it", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "compare checkout timeouts");
+  await f.deliver(maya);
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "pending"],
+    ["answer", "delivering"],
+  ]);
+  await f.deliver(f.reply("SLEO", "did latency rise too?", maya.ts));
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect(records(requestOf(f, "SLEO"))).toEqual([
+    { kind: "pending", id: maya.ts, speaker: "<@SMAYA>", text: "compare checkout timeouts" },
+    expect.objectContaining({ kind: "current", speaker: "<@SLEO>" }),
+  ]);
+  expect(requestOf(f, "SLEO").prompt).not.toContain("answer to");
+
+  await f.flush();
+  const stored = await f.messages();
+  expect(stored.map((row) => [row.kind, row.actor_kind, row.slack_user_id, row.state])).toEqual([
+    ["question", "slack_channel", "SMAYA", "answered"],
+    ["answer", "paws", "SMAYA", "confirmed"],
+    ["question", "slack_channel", "SLEO", "answered"],
+    ["answer", "paws", "SLEO", "confirmed"],
+  ]);
+  expect(stored.every((row) => /^\d+\.\d{6}$/.test(row.ts!))).toBe(true);
+});
+
+test("answers sort by Slack post time and keep their question id when the later question finishes first", async () => {
+  const f = await fixture();
+  f.lane.hold = true;
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  const leo = f.mention("SLEO", "latency?", { thread_ts: maya.ts });
+  await f.deliver(maya);
+  await f.deliver(leo);
+  const turns = [f.jobs.tick([SLACK_THREAD_JOB]), f.jobs.tick([SLACK_THREAD_JOB])];
+  await waitFor(() => f.lane.requests.length === 2);
+  const release = (user: string) => f.lane.releases[f.lane.requests.indexOf(requestOf(f, user))]!();
+  release("SLEO");
+  const answered = async () => (await f.messages()).filter((row) => row.kind === "answer").length;
+  await waitFor(async () => (await answered()) === 1);
+  await f.flush();
+  release("SMAYA");
+  await Promise.all(turns);
+  await f.flush();
+  f.lane.hold = false;
+  await f.deliver(f.reply("SJESS", "compare both results", maya.ts));
+  await f.settle();
+  expect(records(requestOf(f, "SJESS"))).toEqual([
+    { kind: "question", id: maya.ts, speaker: "<@SMAYA>", text: "checkout timeouts?" },
+    { kind: "question", id: leo.ts, speaker: "<@SLEO>", text: "latency?" },
+    expect.objectContaining({
+      kind: "answer",
+      replyTo: leo.ts,
+      text: expect.stringMatching(/^<@SLEO>/),
+    }),
+    expect.objectContaining({
+      kind: "answer",
+      replyTo: maya.ts,
+      text: expect.stringMatching(/^<@SMAYA>/),
+    }),
+    expect.objectContaining({ kind: "current", speaker: "<@SJESS>" }),
+  ]);
+});
+
+test("a replayed mention, a delayed older event, a 429 across a restart and a stream retry leave one reply per question", async () => {
+  const f = await fixture();
+  const leo = f.mention("SLEO", "first written, delivered late");
+  const maya = f.mention("SMAYA", "second written", { thread_ts: leo.ts });
+  await f.deliver(f.mention("SLEO", "open the thread", { ts: leo.ts }));
+  await f.deliver(maya);
+  await f.deliver(maya);
+  await f.deliver({ ...maya, type: "message" });
+  await f.deliver(maya, { event_id: "Ev000002" });
+  const older = f.reply("SLEO", "an older follow-up that arrives last", leo.ts);
+  older.ts = `${Number(maya.ts.split(".")[0]) - 1}.000500`;
+  await f.deliver(older);
+  f.limited.push("chat.stopStream", "chat.startStream");
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  await f.flush();
+  f.restart();
+  f.advance(2_000);
+  await f.flush();
+  f.advance(2_000);
+  await f.flush();
+  await f.settle();
+  expect(f.limited).toEqual([]);
+  const stored = await f.messages();
+  const questions = stored.filter((row) => row.kind === "question");
+  const answers = stored.filter((row) => row.kind === "answer");
+  expect(questions).toHaveLength(3);
+  expect(questions.every((row) => row.state === "answered")).toBe(true);
+  expect(answers.map((row) => row.reply_to).sort()).toEqual(questions.map((row) => row.id).sort());
+  expect(answers.every((row) => row.state === "confirmed")).toBe(true);
+  const starts = f.posted.filter((post) => post.method === "chat.startStream");
+  expect(starts).toHaveLength(3);
+  expect(new Set(answers.map((row) => row.ts)).size).toBe(3);
+  expect(f.lane.requests).toHaveLength(3);
+});
+
+test("editing or deleting a tracked message corrects the thread without a reply, and nothing crosses into another thread, channel or DM", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  const leo = f.mention("SLEO", "an unrelated thread");
+  await f.deliver(maya);
+  await f.deliver(leo);
+  await f.settle();
+  const before = await f.messages();
+  const asked = f.lane.requests.length;
+  const changed = (text: string, user: string, at: number) => ({
+    type: "message",
+    subtype: "message_changed",
+    channel: "C0ONE",
+    message: { user, text, ts: maya.ts, edited: { user, ts: `${at}.000000` } },
+  });
+  const deleted = (ts: string, channel = "C0ONE") => ({
+    type: "message",
+    subtype: "message_deleted",
+    channel,
+    deleted_ts: ts,
+    previous_message: { ts },
+  });
+  const later = Number(maya.ts.split(".")[0]);
+  await f.deliver(changed(`<@${BOT}> checkout timeouts in the EU?`, "SMAYA", later + 50));
+  await f.deliver(changed(`<@${BOT}> an older edit`, "SMAYA", later + 10));
+  await f.deliver(changed("a stranger rewriting it", "SLEO", later + 90));
+  await f.deliver(deleted(leo.ts, "C0TWO"));
+  await f.deliver(deleted(leo.ts, "DSLEO"));
+  await f.settle();
+  expect(f.lane.requests).toHaveLength(asked);
+  const thread = (rows: typeof before, ts: string) =>
+    rows.filter(
+      (row) => row.conversation_id === rows.find((other) => other.ts === ts)!.conversation_id,
+    );
+  const after = await f.messages();
+  expect(thread(after, maya.ts).map((row) => [row.text, row.invalidated_at !== null])).toEqual([
+    ["checkout timeouts in the EU?", false],
+    [thread(before, maya.ts)[1]!.text, true],
+  ]);
+  expect(thread(after, leo.ts)).toEqual(thread(before, leo.ts));
+
+  await f.deliver(deleted(maya.ts));
+  await f.deliver(f.reply("SJESS", "what did Maya ask?", maya.ts));
+  await f.settle();
+  expect(thread(await f.messages(), maya.ts)[0]).toMatchObject({
+    text: "",
+    deleted_at: expect.any(Number),
+  });
+  expect(records(requestOf(f, "SJESS"))).toEqual([
+    expect.objectContaining({ kind: "current", speaker: "<@SJESS>" }),
+  ]);
+  expect(f.lane.requests).toHaveLength(asked + 1);
+
+  // A delete seen while the switch is off still tombstones the tracked message: Slack does
+  // not redeliver it, and its text must not reach history once the switch is back on.
+  await writeExperimentalSettings(f.home, { slackAgent: false });
+  await f.deliver(deleted(leo.ts));
+  expect(thread(await f.messages(), leo.ts)[0]).toMatchObject({
+    text: "",
+    deleted_at: expect.any(Number),
+  });
+  expect(f.lane.requests).toHaveLength(asked + 1);
+});
+
+test("an edit while the answer is generated withholds the stale answer and keeps it out of later history", async () => {
+  const f = await fixture();
+  f.lane.hold = true;
+  const maya = f.mention("SMAYA", "what is X?");
+  await f.deliver(maya);
+  const turn = f.jobs.tick([SLACK_THREAD_JOB]);
+  await waitFor(() => f.lane.requests.length === 1);
+  const edited = { user: "SMAYA", ts: `${Number(maya.ts.split(".")[0]) + 5}.000000` };
+  const message = { user: "SMAYA", text: `<@${BOT}> what is Y?`, ts: maya.ts, edited };
+  await f.deliver({ type: "message", subtype: "message_changed", channel: "C0ONE", message });
+  f.lane.releases[0]!();
+  await turn;
+  await f.flush();
+  const [question, answer] = await f.messages();
+  expect([question!.text, question!.state, answer!.state, answer!.invalidated_at !== null]).toEqual(
+    ["what is Y?", "unanswered", "withheld", true],
+  );
+  expect(f.answers()).toEqual([]);
+  f.lane.hold = false;
+  await f.deliver(f.reply("SLEO", "and?", maya.ts));
+  await f.settle();
+  expect(records(requestOf(f, "SLEO")).map((record) => record.kind)).toEqual([
+    "question",
+    "current",
+  ]);
+});
+
+test("a timed-out answer keeps its question pending for the retry, and a refusal closes it", async () => {
+  const f = await fixture();
+  f.lane.outcomes.push({ status: "timed_out" });
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(maya);
+  await f.settle();
+  expect(f.lane.requests).toHaveLength(1);
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "pending"],
+  ]);
+  f.advance(60_000);
+  await f.settle();
+  expect(f.lane.requests).toHaveLength(2);
+  expect(f.answers()).toEqual([
+    { to: "SMAYA", text: "<@SMAYA> answer to checkout timeouts? @channel" },
+  ]);
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "answered"],
+    ["answer", "confirmed"],
+  ]);
+
+  f.lane.outcomes.push({ status: "refused" });
+  await f.deliver(f.reply("SLEO", "and latency?", maya.ts));
+  await f.settle();
+  f.advance(60_000);
+  await f.settle();
+  expect(f.lane.requests).toHaveLength(3);
+  expect((await f.messages()).at(-1)).toMatchObject({ kind: "question", state: "unanswered" });
+});
+
+test("a question deleted after its answer is queued never gets the reply", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(maya);
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect((await f.messages()).map((row) => row.state)).toEqual(["pending", "delivering"]);
+  await f.deliver({
+    type: "message",
+    subtype: "message_deleted",
+    channel: "C0ONE",
+    deleted_ts: maya.ts,
+    previous_message: { ts: maya.ts },
+  });
+  await f.settle();
+  expect(f.answers()).toEqual([]);
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "pending"],
+    ["answer", "withheld"],
+  ]);
+});
+
+test("deleting Paws's answer leaves its question unanswered in later history", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(maya);
+  await f.settle();
+  const [, answer] = await f.messages();
+  expect(answer).toMatchObject({ kind: "answer", state: "confirmed" });
+  await f.deliver({
+    type: "message",
+    subtype: "message_deleted",
+    channel: "C0ONE",
+    deleted_ts: answer!.ts,
+    previous_message: { ts: answer!.ts, thread_ts: maya.ts },
+  });
+  await f.deliver(f.reply("SLEO", "what did Paws say?", maya.ts));
+  await f.settle();
+  const [question] = await f.messages();
+  expect(question).toMatchObject({ state: "unanswered" });
+  expect(records(requestOf(f, "SLEO")).map((record) => record.kind)).toEqual([
+    "question",
+    "current",
+  ]);
+  expect(requestOf(f, "SLEO").prompt).not.toContain("answer to");
+});
+
+test("an edit after the answer is queued withholds it instead of posting it under the new question", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "what is X?");
+  await f.deliver(maya);
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect((await f.messages()).map((row) => row.state)).toEqual(["pending", "delivering"]);
+  const edited = { user: "SMAYA", ts: `${Number(maya.ts.split(".")[0]) + 5}.000000` };
+  const message = { user: "SMAYA", text: `<@${BOT}> what is Y?`, ts: maya.ts, edited };
+  await f.deliver({ type: "message", subtype: "message_changed", channel: "C0ONE", message });
+  await f.settle();
+  expect(f.answers()).toEqual([]);
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "unanswered"],
+    ["answer", "withheld"],
+  ]);
+});
+
+test("a chat job queued before question records existed still answers and records its question", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(maya);
+  await f.dropMessages();
+  expect(await f.messages()).toEqual([]);
+  await f.settle();
+  expect(f.answers()).toEqual([
+    { to: "SMAYA", text: "<@SMAYA> answer to checkout timeouts? @channel" },
+  ]);
+  expect((await f.messages()).map((row) => [row.kind, row.state, row.text])).toEqual([
+    ["question", "answered", "checkout timeouts?"],
+    ["answer", "confirmed", expect.any(String)],
+  ]);
 });
