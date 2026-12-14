@@ -8,12 +8,13 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
-import { createFakeRunFileObjects, RunFileStorageError } from "../src/run-files";
+import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const remoteUrl = "https://github.com/fixture/repository.git";
@@ -230,6 +231,102 @@ describe("run bundles", () => {
     const next = await assign(access.runId, access.itemId, access.runnerId, 2);
     await expect(b.finish(renewed, finishOf(at(renewed, "checkpoint"), MARKER))).rejects.toThrow();
     expect(await put(b, at(next, "checkpoint", 0, 2), MARKER)).toMatchObject({ generation: 2 });
+  });
+
+  test("seals a 512 MiB bundle at 500 ms per read past the grant, and a retry joins the read-back", async () => {
+    const access = await start("slow");
+    const to = at(access, "checkpoint");
+    const part = randomBytes(CHUNK);
+    const size = 1024 * CHUNK;
+    let reads = 0,
+      finished = 0,
+      inFlight = 0,
+      most = 0,
+      release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = async (name: string) => {
+      const [id, offset] = name.split("/").slice(-2) as [string, string];
+      reads += 1;
+      most = Math.max(most, ++inFlight);
+      if (reads > 900) await held;
+      if (++finished % 8 === 0) clock += 500; // Eight GETs of 500 ms in flight.
+      inFlight -= 1;
+      const binding = { runId: id, generation: 1, offset: Number(offset), sha256: "" };
+      return sealRunFileChunk(key, binding, part);
+    };
+    let authorized = 0;
+    const counted: RunnerWork = {
+      ...work,
+      *authorizeSteps(q, input) {
+        const result = yield* work.authorizeSteps(q, input);
+        authorized += 1;
+        return result;
+      },
+    };
+    const b = bundles.createRunBundles({
+      db,
+      work: counted,
+      objects: { ...objects, read },
+      key,
+      now,
+    });
+    await b.upload(access, chunk(to, 0, part));
+    await seed(db, (q) => q.orm.update(q.t.runBundle).set({ sizeBytes: size, storedBytes: size }));
+    const digest = createHash("sha256");
+    for (let n = 0; n < 1024; n++) digest.update(part);
+    const done = { ...finishOf(to, part), sizeBytes: size, sha256: digest.digest("hex") };
+    const started = clock;
+
+    const first = b.finish(access, done);
+    await waitFor(() => reads > 900);
+    const retried = b.finish(access, done);
+    await waitFor(() => authorized === 4); // Two uploads, the finish and its retry.
+    release();
+    const receipt = await first;
+    expect(await retried).toEqual(receipt);
+    expect(receipt).toMatchObject({ sizeBytes: size, sha256: done.sha256, generation: 1 });
+    expect({ reads, most }).toEqual({ reads: 1024, most: 8 });
+    expect(clock - started).toBeGreaterThanOrEqual(64_000);
+    await expect(b.upload(access, chunk(to, 0, part))).rejects.toThrow();
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(receipt);
+  });
+
+  test("a generation superseded during the read-back cannot seal", async () => {
+    const access = await start("superseded");
+    let release = () => {},
+      reads = 0;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const read = async (name: string) => {
+      reads += 1;
+      await held;
+      return objects.read(name);
+    };
+    const b = bundles.createRunBundles({ db, work, objects: { ...objects, read }, key, now });
+    const to = at(access, "checkpoint");
+    for (const [offset, part] of parts(big)) await b.upload(access, chunk(to, offset, part));
+    const sealing = b.finish(access, finishOf(to, big));
+    sealing.catch(() => {});
+    await waitFor(() => reads === 3);
+    await work.finish(access.runId, 1);
+    await assign(access.runId, access.itemId, access.runnerId, 2);
+    release();
+    await expect(sealing).rejects.toThrow();
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toBeNull();
+  });
+
+  test("latest orders ready bundles by generation and sequence, not by when they sealed", async () => {
+    const access = await start("latest");
+    const b = bundles.createRunBundles({ db, work, objects, key, now });
+    const later = await put(b, at(access, "checkpoint", 1), MARKER);
+    clock += 1_000;
+    await put(b, at(access, "checkpoint", 0), big.subarray(0, 99));
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(later);
+    expect(await b.latest(access.itemId, workspaces[1]!, "checkpoint")).toBeNull();
+    expect(await b.latest(access.itemId, workspaces[0]!, "candidate")).toBeNull();
+    await work.finish(access.runId, 1);
+    const next = await assign(access.runId, access.itemId, access.runnerId, 2);
+    const second = await put(b, at(next, "checkpoint", 0, 2), MARKER);
+    expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(second);
   });
 
   test("cancellation and prunes reclaim partial uploads but keep the live candidate and checkpoint", async () => {
