@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
@@ -153,6 +153,33 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
             AND ${r.commandId} = ${w.commandId}))`,
         ),
       ),
+  );
+}
+
+export function* lostRunnerWorkCommandSteps(q: Q, runId: string) {
+  const { runnerWork: w, runnerCommand: c } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({
+        runnerId: w.runnerId,
+        workspaceId: w.workspaceId,
+        envelope: jsonText(c.envelope),
+        cursor: w.consumedSequence,
+        generation: w.generation,
+      })
+      .from(w)
+      .innerJoin(c, eq(c.id, w.commandId))
+      .where(and(eq(w.runId, runId), isNotNull(w.lostAt), isNull(w.teardownConfirmedAt))),
+  );
+}
+
+export function* settleLostRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
+  const { runnerWork: w } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(w)
+      .set({ teardownConfirmedAt: at })
+      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNotNull(w.lostAt))),
   );
 }
 

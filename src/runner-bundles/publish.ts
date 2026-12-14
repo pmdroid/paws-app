@@ -26,6 +26,10 @@ export type StoredBundlePublication = {
   expected: string | null;
   remoteUrl?: string;
   gitExec?: GitExec;
+  beforePush?: (candidate: {
+    git: (args: string[]) => Promise<string>;
+    commits: string[];
+  }) => Promise<void>;
 };
 
 export async function publishStoredBundle(
@@ -73,6 +77,12 @@ export async function publishStoredBundle(
     if (!heads.split("\n").some((line) => line.split(" ")[0] === head))
       throw new Error("Run bundle does not carry its receipt's candidate");
     await local(["update-ref", STORED_BUNDLE, `${head}^{commit}`]);
+    if (input.beforePush) {
+      const git = async (args: string[]) => (await local(args)).stdout;
+      const bases = [receipt.baseSha, ...(await prerequisites(bundle))].map((sha) => `^${sha}`);
+      const commits = (await git(["rev-list", head, ...bases])).split("\n").filter(Boolean);
+      await input.beforePush({ git, commits });
+    }
     if (!hidden) {
       const access = { tokenProvider: input.tokenProvider, remoteUrl, gitExec };
       const push = { worktree: repository, ref: STORED_BUNDLE, expected: input.expected };

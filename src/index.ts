@@ -2315,7 +2315,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
       created.jobs.register(
         PUBLICATION_RECOVERY_JOB,
-        publicationRecoveryHandler(store, async (stored, branch) => {
+        publicationRecoveryHandler(store, async (stored, push) => {
           const bundles = (await runnerReady)?.runBundles;
           const receipt = await bundles?.receipt(stored.id, stored.workspaceId);
           if (!bundles || !receipt) throw new Error("The stored candidate bundle is unavailable.");
@@ -2325,9 +2325,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const github = githubBinding(authProvider(runtime, repository, "write", resolveApp));
           if (!github) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
           const { client, tokenProvider } = github;
-          const expected = receipt.expectedHead;
-          const publish = { bundles, client, tokenProvider, ref: branch, expected };
-          await publishStoredBundle(receipt, publish);
+          await publishStoredBundle(receipt, { bundles, client, tokenProvider, ...push });
         }),
       );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {

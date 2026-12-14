@@ -410,13 +410,19 @@ describe("run bundles", () => {
           : { status: 404, body: {} };
       },
     };
-    const publish = (ref: string, expected: string | null, r = receipt) =>
+    const publish = (
+      ref: string,
+      expected: string | null,
+      r = receipt,
+      beforePush?: bundles.StoredBundlePublication["beforePush"],
+    ) =>
       bundles.publishStoredBundle(r, {
-        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
+        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
       });
-    const pushed: recovery.PublishReceipt = async (r, ref) => {
-      await publish(ref, r.expectedHead, (await b.receipt(r.id, r.workspaceId))!);
+    const pushed: recovery.PublishReceipt = async (r, p) => {
+      const stored = (await b.receipt(r.id, r.workspaceId))!;
+      await publish(p.ref, p.expected, stored, p.beforePush);
     };
     return {
       base,
@@ -533,6 +539,22 @@ describe("run bundles", () => {
     });
   });
 
+  test("a replacement worker attaches to a pending publication once, then lets the run move on", async () => {
+    const s = await storedCandidate("attach");
+    const { job, runId } = await lost(s);
+    const attachable = () => db.run((q) => recovery.recoveringPublicationSteps(q, runId));
+    expect((await attachable())?.generation).toBe(1);
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, job.id))),
+    );
+    expect((await attachable())?.generation).toBe(1);
+    const lostWork = { id: s.access.commandId, runId, generation: 1 };
+    const result = await recovery.awaitRecoveredPublication(db, lostWork, async () => {}, now);
+    expect(result?.candidateSha).toBe(s.candidate);
+    expect(await attachable()).toBeNull();
+  });
+
   test("a recovery retries outages and never overwrites a moved branch or publishes stale work", async () => {
     const s = await storedCandidate("guards");
     const { job, results, runId } = await lost(s);
@@ -548,8 +570,8 @@ describe("run bundles", () => {
     expect(await results()).toHaveLength(0);
 
     const pushes: string[] = [];
-    const counted = recovery.publicationRecoveryHandler(db, async (_r, branch) => {
-      pushes.push(branch);
+    const counted = recovery.publicationRecoveryHandler(db, async (_r, p) => {
+      pushes.push(p.ref);
     });
     await seed(db, (q) =>
       q.orm.update(q.t.runnerWork).set({ generation: 2 }).where(eq(q.t.runnerWork.runId, runId)),
@@ -566,6 +588,53 @@ describe("run bundles", () => {
     );
     await counted(job);
     expect(pushes).toEqual([]);
+    expect(await results()).toHaveLength(0);
+  });
+
+  test("a receipt without an expected head publishes over the branch at the turn's base", async () => {
+    const s = await storedCandidate("unchanged");
+    const { job, results } = await lost(s);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runBundle)
+        .set({ expectedHead: null })
+        .where(eq(q.t.runBundle.id, s.receipt.id)),
+    );
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
+    expect(await results()).toHaveLength(1);
+  });
+
+  test("a recovery applies the command's history checks and re-checks authority before the push", async () => {
+    const s = await storedCandidate("history");
+    const { job, results, runId } = await lost(s);
+    const stale = recovery.publicationRecoveryHandler(db, async (r, p) => {
+      await seed(db, (q) =>
+        q.orm.update(q.t.runnerWork).set({ generation: 2 }).where(eq(q.t.runnerWork.runId, runId)),
+      );
+      await s.pushed(r, p);
+    });
+    await stale(job);
+    await seed(db, (q) =>
+      q.orm.update(q.t.runnerWork).set({ generation: 1 }).where(eq(q.t.runnerWork.runId, runId)),
+    );
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+
+    const envelope = (await db.run((q) =>
+      store.runnerCommandEnvelopeSteps(q, s.access.commandId),
+    ))!;
+    const signed = JSON.parse(envelope) as { payload: string };
+    const command = JSON.parse(Buffer.from(signed.payload, "base64url").toString("utf8"));
+    command.inputFiles = [{ path: "f" }];
+    signed.payload = Buffer.from(JSON.stringify(command)).toString("base64url");
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runnerCommand)
+        .set({ envelope: signed })
+        .where(eq(q.t.runnerCommand.id, s.access.commandId)),
+    );
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
 });
