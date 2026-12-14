@@ -91,6 +91,7 @@ import {
   type Steps,
   RUNNER_FULL,
   createRunWaker,
+  whileJobSlotReleased,
 } from "../db";
 import {
   ArtifactRejectedError,
@@ -2986,7 +2987,9 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
               );
             }
-            await watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal);
+            await whileJobSlotReleased(() =>
+              watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal),
+            );
           }
           if (!complete) {
             const released = await releasedBelowMinimum();

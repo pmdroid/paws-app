@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { trackHostOperation } from "../host-operation";
 import { journalCaught, journalItemId } from "../journal";
 import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, type Clock } from "../core";
@@ -62,6 +63,21 @@ export type JobContext = {
 };
 
 export type JobHandler = (job: Job, context: JobContext) => Promise<void> | void;
+
+type JobSlot = { release(): Disposable };
+
+const jobSlots = new AsyncLocalStorage<JobSlot>();
+
+const HELD: Disposable = { [Symbol.dispose]() {} };
+
+export async function whileJobSlotReleased<T>(work: () => Promise<T>): Promise<T> {
+  const released = jobSlots.getStore()?.release() ?? HELD;
+  try {
+    return await work();
+  } finally {
+    released[Symbol.dispose]();
+  }
+}
 
 const EXECUTION_QUEUES: readonly string[] = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify];
 
@@ -314,9 +330,10 @@ export class JobLoop {
     if (job === null) return null;
     this.options.observe?.("job.wait", { queue: job.queue }, now - job.runAt);
     const claimed = job;
+    const slot = this.slot(lane);
     const started = (done: Promise<void>) => {
       if (notesClaim) this.lastClaimAt = this.clock.now();
-      this.track(done, lane);
+      this.track(done, slot);
       return { job: claimed, done };
     };
     const handler = this.handlers.get(job.queue);
@@ -326,7 +343,28 @@ export class JobLoop {
       if (cancelled) journal(`job ${job.id} ${job.queue} cancelled: ${reason}`);
       return started(Promise.resolve());
     }
-    return started(this.execute(job, handler));
+    return started(jobSlots.run(slot, () => this.execute(job, handler)));
+  }
+
+  private slot(lane: "any" | "control") {
+    const state = { lane, held: true, ended: false };
+    const slot = {
+      state,
+      release: (): Disposable => {
+        if (lane !== "any" || !state.held || state.ended) return HELD;
+        state.held = false;
+        this.anyInFlight -= 1;
+        this.wake();
+        return {
+          [Symbol.dispose]: () => {
+            if (state.held || state.ended) return;
+            state.held = true;
+            this.anyInFlight += 1;
+          },
+        };
+      },
+    };
+    return slot;
   }
 
   /** One query renews every live lease. A lease it missed goes through its job's own renewal. */
@@ -448,7 +486,9 @@ export class JobLoop {
     await finished;
   }
 
-  private track(done: Promise<void>, lane: "any" | "control"): void {
+  private track(done: Promise<void>, slot: ReturnType<JobLoop["slot"]>): void {
+    const { state } = slot;
+    const lane = state.lane;
     if (lane === "any") this.anyInFlight += 1;
     else this.controlInFlight += 1;
     const finished = done.then(
@@ -459,8 +499,9 @@ export class JobLoop {
     void finished
       .finally(() => {
         this.inflight.delete(finished);
-        if (lane === "any") this.anyInFlight -= 1;
-        else this.controlInFlight -= 1;
+        state.ended = true;
+        if (lane === "control") this.controlInFlight -= 1;
+        else if (state.held) this.anyInFlight -= 1;
         this.wake();
       })
       .catch((error: unknown) => journalCaught(error, "loop.track", null));
