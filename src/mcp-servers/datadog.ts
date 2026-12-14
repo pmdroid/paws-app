@@ -7,7 +7,7 @@ import {
   type ConnectionView,
 } from "../connections";
 import { readSetting, updateSetting, type Db } from "../db";
-import type { ToolSource } from "../tool-registry";
+import type { RegistryTool, ToolSource } from "../tool-registry";
 import { McpServerError, type McpServer } from "./settings";
 import { fetchMcpCatalog, mcpFailure, withClient, type McpConnection } from "./tools";
 
@@ -52,11 +52,15 @@ type DatadogOptions = {
   connection?: McpConnection;
   federated?: DatadogFederatedSearch;
   enabled?: () => Promise<boolean>;
+  now?: () => number;
 };
 
 export const DATADOG_PROVIDER = "datadog";
 export const DATADOG_FEDERATED = "aws-workload-identity";
 const TOOL = "search_datadog_monitors";
+const METRIC_TOOL = "get_datadog_metric";
+const METRIC_NAME = /^[A-Za-z][A-Za-z0-9_.]{0,149}$/;
+const HOUR = 3_600_000;
 const TAG_VALUE = /^[a-z0-9][a-z0-9_./-]{0,59}$/;
 const DAY = 86_400_000;
 const FAILURES = {
@@ -67,6 +71,8 @@ const FAILURES = {
   rate_limited: "Datadog is limiting requests (429). Try again in a minute.",
   out_of_scope:
     "Datadog returned monitors, but none carry the approved service and env tags. Check the tag values saved here.",
+  metrics_forbidden:
+    "Datadog denied the metric read. Give the service account Metrics Read (timeseries_query), and include that scope in its token.",
   unchecked:
     "Datadog's answer was not structured data Paws can check against the approved service and environment, so Paws withheld it.",
 };
@@ -333,6 +339,87 @@ export async function testDatadogRead(
   return test;
 }
 
+function tagsOf(series: Record<string, unknown>): string[] {
+  const raw = Array.isArray(series.tag_set)
+    ? series.tag_set
+    : typeof series.scope === "string"
+      ? series.scope.split(",")
+      : [];
+  return raw.map((tag) => String(tag).trim().toLowerCase());
+}
+
+/** Keeps the one group whose service and env tags are exactly the approved scope. */
+function inScope(series: Record<string, unknown>, scope: Scope): boolean {
+  const tags = tagsOf(series);
+  const values = (key: string) => tags.filter((tag) => tag.startsWith(`${key}:`));
+  const [services, envs] = [values("service"), values("env")];
+  return (
+    services.length === 1 &&
+    envs.length === 1 &&
+    services[0] === `service:${scope.service}` &&
+    envs[0] === `env:${scope.env}`
+  );
+}
+
+function aggregate(series: Record<string, unknown>) {
+  const points = Array.isArray(series.pointlist) ? series.pointlist : [];
+  const values = points
+    .map((point) => (Array.isArray(point) ? point[1] : null))
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (values.length === 0) return { points: 0, min: null, max: null, avg: null, last: null };
+  const sum = values.reduce((total, value) => total + value, 0);
+  return {
+    points: values.length,
+    min: Math.min(...values),
+    max: Math.max(...values),
+    avg: sum / values.length,
+    last: values.at(-1)!,
+  };
+}
+
+async function summarizeDatadogMetric(
+  binding: DatadogBinding,
+  credential: ConnectionCredential,
+  input: { metric: string; hours: number; now: number; connection?: McpConnection },
+) {
+  if (binding.federation !== undefined)
+    throw readError("unavailable", "Metric summaries need the service access token setup.");
+  if (!METRIC_NAME.test(input.metric)) throw readError("unchecked", "Name one metric.");
+  const query = `avg:${input.metric}{service:${binding.service},env:${binding.env}} by {service,env}`;
+  const to = Math.floor(input.now / 1000);
+  const from = to - Math.floor((input.hours * HOUR) / 1000);
+  const connection = input.connection ?? {};
+  let answer: Record<string, unknown>;
+  try {
+    answer = await withClient(server(binding.site), headers(credential), connection, (client) =>
+      client.callTool({ name: METRIC_TOOL, arguments: { queries: [query], from, to } }),
+    );
+  } catch (error) {
+    const read = classify(binding.site, error, connection.timeoutMs);
+    throw read.failure === "forbidden" ? readError("forbidden", FAILURES.metrics_forbidden) : read;
+  }
+  const parts = Array.isArray(answer.content) ? (answer.content as { text?: unknown }[]) : [];
+  const texts = parts.map((part) => (typeof part.text === "string" ? part.text : ""));
+  if (answer.isError === true) {
+    if (/permission|forbidden|not authori[sz]ed/i.test(texts.join(" ")))
+      throw readError("forbidden", FAILURES.metrics_forbidden);
+    throw readError("unavailable", "Datadog answered the metric read with an error.");
+  }
+  const list = texts
+    .map((text) => parseObject(text) as Record<string, unknown> | null)
+    .map((parsed) => (Array.isArray(parsed) ? parsed : (parsed?.series ?? parsed?.data)))
+    .find(Array.isArray) as Record<string, unknown>[] | undefined;
+  if (list === undefined) throw readError("unchecked", FAILURES.unchecked);
+  const summaries = [];
+  let withheld = 0;
+  for (const series of list) {
+    if (typeof series !== "object" || series === null || !inScope(series, binding)) withheld++;
+    else summaries.push(aggregate(series));
+  }
+  const { service, env } = binding;
+  return { service, env, metric: input.metric, hours: input.hours, summaries, withheld };
+}
+
 export function datadogStatus(
   binding: DatadogBinding | null,
   view: ConnectionView | null,
@@ -368,23 +455,54 @@ export function datadogToolSource(options: DatadogOptions): ToolSource {
         .get(owner, binding?.connectionId ?? "")
         .catch(() => null);
       if (binding === null || datadogProblem(binding, view) !== null) return [];
-      return [
-        {
-          operation: "datadog.search_monitors",
-          description: `Search Datadog monitors for ${resourceOf(binding)}. Returns each monitor's id, name, status, type and priority.`,
-          inputSchema: { type: "object", properties: {}, additionalProperties: false },
-          resource: () => resourceOf(binding),
-          origin: bindingOrigin(binding),
-          fields: "service env monitors withheld id name status type priority".split(" "),
-          async invoke({ resource, credential }) {
-            if (resource !== resourceOf(binding)) throw new Error("Not the approved scope.");
-            return searchMonitors(binding, credential, {
-              ...options,
-              workspaceId: context.workspaceId,
-            });
-          },
+      const search = {
+        operation: "datadog.search_monitors",
+        description: `Search Datadog monitors for ${resourceOf(binding)}. Returns each monitor's id, name, status, type and priority.`,
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        resource: () => resourceOf(binding),
+        origin: bindingOrigin(binding),
+        fields: "service env monitors withheld id name status type priority".split(" "),
+        async invoke({ resource, credential }) {
+          if (resource !== resourceOf(binding)) throw new Error("Not the approved scope.");
+          return searchMonitors(binding, credential, {
+            ...options,
+            workspaceId: context.workspaceId,
+          });
         },
-      ];
+      } satisfies RegistryTool;
+      if (binding.federation !== undefined) return [search];
+      const metricResource = (args: Record<string, unknown>) =>
+        typeof args.metric === "string" && METRIC_NAME.test(args.metric)
+          ? `${resourceOf(binding)}/${args.metric}`
+          : null;
+      const summary: RegistryTool = {
+        operation: "datadog.get_metric_summary",
+        description: `Summarize one admin-approved Datadog metric for ${resourceOf(binding)}: min, max, avg and last over the past hours. Name the metric of an approved resource <service>@<env>/<metric>.`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            metric: { type: "string", pattern: METRIC_NAME.source },
+            hours: { type: "integer", minimum: 1, maximum: 24 },
+          },
+          required: ["metric"],
+          additionalProperties: false,
+        },
+        resource: metricResource,
+        origin: bindingOrigin(binding),
+        fields: "service env metric hours summaries withheld points min max avg last".split(" "),
+        async invoke({ args, resource, credential }) {
+          if (resource !== metricResource(args)) throw new Error("Not an approved metric.");
+          const hours = typeof args.hours === "number" ? args.hours : 1;
+          const now = (options.now ?? Date.now)();
+          return summarizeDatadogMetric(binding, credential, {
+            metric: String(args.metric),
+            hours,
+            now,
+            ...(options.connection && { connection: options.connection }),
+          });
+        },
+      };
+      return [search, summary];
     },
   };
 }

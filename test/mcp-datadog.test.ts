@@ -58,6 +58,18 @@ const MONITORS = [
   monitor(4, ["service:checkout", "service:payments", "env:prod"]),
   monitor(5, []),
 ];
+const series = (tags: string[] | string, ...values: number[]) => ({
+  metric: "trace.http.request.hits",
+  ...(typeof tags === "string" ? { scope: tags } : { tag_set: tags }),
+  pointlist: values.map((value, index) => [index * 60_000, value]),
+});
+const SERIES = [
+  series("env:prod,service:checkout", 10, 30, 20),
+  series(["service:checkout", "env:staging"], 999),
+  series(["service:payments", "env:prod"], 777),
+  series([], 555),
+  series("service:checkout,service:payments,env:prod", 444),
+];
 
 function fakeDatadog() {
   const tokens = new Map<string, { host: string; mode: Mode }>();
@@ -78,11 +90,20 @@ function fakeDatadog() {
       tools: [
         tool("search_datadog_monitors", known.mode === "unannotated" ? undefined : true),
         tool("search_datadog_logs", true),
+        tool("get_datadog_metric", true),
         tool("delete_monitor"),
       ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (call) => {
       calls.push({ tool: call.params.name, ...call.params.arguments });
+      if (call.params.name === "get_datadog_metric") {
+        const denied = known.mode === "no_metrics";
+        const text = denied ? "Missing permission: timeseries_query" : { series: SERIES };
+        return {
+          content: [{ type: "text", text: typeof text === "string" ? text : JSON.stringify(text) }],
+          isError: denied,
+        };
+      }
       const text =
         known.mode === "missing_permission"
           ? "Missing permission: monitors_read"
@@ -551,4 +572,81 @@ test("the same unauthorized resource is denied under a service token and under A
   await denied();
   expect(monitorReads(s)).toHaveLength(restReads);
   expect(s.datadog.calls).toHaveLength(mcpCalls);
+});
+
+test("metric summaries return only aggregates for the approved service and env, and refuse an unapproved metric", async () => {
+  const s = await setup();
+  await s.save("ddsat_metrics");
+  await approveChannel(s);
+  const { connectionId } = await s.binding();
+  await s.grants.grant(s.w1, {
+    connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.get_metric_summary",
+    resource: "checkout@prod/trace.http.request.hits",
+    modelProvider: "anthropic",
+  });
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const bound = await s.registry.bind(inChannel(s.w1));
+  expect(bound.definitions.map((entry) => entry.name)).toEqual([
+    "datadog_search_monitors",
+    "datadog_get_metric_summary",
+  ]);
+  const answer = await bound.call("datadog_get_metric_summary", {
+    metric: "trace.http.request.hits",
+    hours: 2,
+  });
+  expect(JSON.parse(answer.text)).toEqual({
+    service: "checkout",
+    env: "prod",
+    metric: "trace.http.request.hits",
+    hours: 2,
+    summaries: [{ points: 3, min: 10, max: 30, avg: 20, last: 20 }],
+    withheld: 4,
+  });
+  const metricCalls = () => s.datadog.calls.filter((call) => call.tool === "get_datadog_metric");
+  const [sent] = metricCalls() as [{ queries: string[]; from: number; to: number }];
+  expect(sent.queries).toEqual([
+    "avg:trace.http.request.hits{service:checkout,env:prod} by {service,env}",
+  ]);
+  expect(sent.to - sent.from).toBe(7200);
+
+  for (const args of [
+    { metric: "system.cpu.user" },
+    { metric: "trace.http.request.hits", env: "staging" },
+    { metric: "trace.*{env:staging}" },
+  ]) {
+    const refused = await bound.call("datadog_get_metric_summary", args);
+    expect(refused.isError).toBe(true);
+  }
+  expect(metricCalls()).toHaveLength(1);
+
+  await s.save("ddsat_no_metrics", {}, "mcp.datadoghq.com", "no_metrics");
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const unpermitted = await (
+    await s.registry.bind(inChannel(s.w1))
+  ).call("datadog_get_metric_summary", { metric: "trace.http.request.hits" });
+  expect(unpermitted).toEqual({ text: "Paws could not read that.", isError: true });
+  expect(metricCalls()).toHaveLength(2);
+});
+
+test("a federated setup offers no metric summary tool", async () => {
+  const s = await setup();
+  await s.federate(await s.connectAws());
+  await s.map(SERVICE_ACCOUNT);
+  await approveChannel(s);
+  await s.grants.grant(s.w1, {
+    connectionId: (await s.binding()).connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.get_metric_summary",
+    resource: "checkout@prod/trace.http.request.hits",
+    modelProvider: "anthropic",
+  });
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const bound = await s.registry.bind(inChannel(s.w1));
+  expect(bound.definitions.map((entry) => entry.name)).toEqual(["datadog_search_monitors"]);
 });
