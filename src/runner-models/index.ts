@@ -300,19 +300,20 @@ export function createRunnerModels(
     const fresh = (row: NonNullable<typeof header>, interval: number) =>
       row.updatedAt > now() - interval &&
       (row.agentVersion === null || version === null || row.agentVersion === version);
-    if (!header || !fresh(header, refreshMs)) {
-      const last = yield* lastAgentModelProbeAtSteps(q, source, "");
-      if (!last || last <= now() - retryMs) return "";
-    }
     const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
-    if (!ids.length) return undefined;
     const eligible = new Set<string>();
     for (const { agent, model } of yield* modelsInUse()) {
-      if (agent === source.agent && model)
+      if (agent === source.agent && model && concrete(model))
         eligible.add(
           catalogModelId(model, catalog?.models ?? []) ?? resolveModelFamily(model, ids),
         );
     }
+    const lacking = [...eligible].some((model) => !ids.includes(model));
+    if (!header || !fresh(header, refreshMs) || lacking) {
+      const last = yield* lastAgentModelProbeAtSteps(q, source, "");
+      if (!last || last <= now() - retryMs) return "";
+    }
+    if (!ids.length) return undefined;
     for (const model of ids) {
       if (!eligible.has(model)) continue;
       const row = rows.find((entry) => entry.model === model);
