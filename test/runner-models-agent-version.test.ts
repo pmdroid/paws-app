@@ -21,7 +21,8 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.1-sol"]) {
+async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gpt-6.1-sol"]) {
+  let ids = initial;
   const { db, close } = await tempStore();
   closers.push(close);
   let now = Date.now();
@@ -103,6 +104,9 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
     (await sqlRows<{ model: string }>(db, "SELECT model FROM agent_model_probe")).length;
   return {
     probes,
+    offer(next: string[]) {
+      ids = next;
+    },
     pick(model: string) {
       configured = model;
     },
@@ -168,11 +172,11 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", ids = ["gpt-6.
       await models.refresh();
     },
     refresh: () => models.refresh(),
-    refusal: () =>
+    refusal: (model: string | null = null) =>
       db.run((q) =>
         resolveRunnerAccountSteps(q, { id: runnerId }, workspace, {
           agent,
-          model: null,
+          model,
           purpose: "work",
           at: now,
         }),
@@ -285,4 +289,34 @@ test("three failed probes in a row journal once and name the last error until a 
   expect(await runner.stored()).toEqual([{ model: "", agent_version: "2.1.1" }]);
   expect(await refusal()).not.toContain("probes failed");
   expect(failing()).toHaveLength(1);
+});
+
+test("a list lacking a model in use is probed again ten minutes after the last header probe", async () => {
+  const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-5.6-luna"]);
+  runner.pick("gpt-6.2-sol");
+  await runner.probeAnswered();
+  expect(JSON.stringify(await runner.refusal("gpt-6.2-sol"))).toContain(
+    "codex doesn't offer gpt-6.2-sol",
+  );
+  await runner.later(9 * 60_000);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(1);
+
+  runner.offer(["gpt-6-luna", "gpt-6.2-sol"]);
+  await runner.later(60_000);
+  await runner.probeAnswered();
+  await runner.probeAnswered("gpt-6.2-sol");
+  expect(await runner.refusal("gpt-6.2-sol")).not.toHaveProperty("reason");
+});
+
+test("a list with every model in use is not probed again before six hours", async () => {
+  const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-6.2-sol"]);
+  runner.pick("sol");
+  await runner.probeAnswered();
+  await runner.probeAnswered("gpt-6.2-sol");
+  await runner.later(hours - 60_000);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(2);
+  await runner.later(60_000);
+  await runner.probeAnswered();
 });
