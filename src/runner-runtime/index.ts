@@ -2015,8 +2015,8 @@ export async function openRunnerRuntime(options: {
     const { uploadBundle, finishBundle } = options.daemon;
     if (command.type !== "run" || !uploadBundle || !finishBundle || entry.bundlesUnsupported)
       return false;
-    const key = `${bundle.kind}:${bundle.sequence}`;
-    if (entry.bundleReceipts?.has(key)) return true;
+    const receiptKey = `${bundle.kind}:${bundle.sequence}`;
+    if (entry.bundleReceipts?.has(receiptKey)) return true;
     const bytes = readRunnerResultFile(options.results, entry.execution.id, bundle.file);
     const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
     const address = {
@@ -2054,7 +2054,7 @@ export async function openRunnerRuntime(options: {
       return false;
     }
     check(entry);
-    (entry.bundleReceipts ??= new Set()).add(key);
+    (entry.bundleReceipts ??= new Set()).add(receiptKey);
     return true;
   }
   async function publishCheckpoint(entry: Active, sha: string) {

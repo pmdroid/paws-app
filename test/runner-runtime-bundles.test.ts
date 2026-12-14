@@ -55,7 +55,7 @@ type Coordinator = "bundles" | "absent";
 
 describe.skipIf(!linuxUser)("runner bundle handoff", () => {
   let root: string, db: store.Db, close: () => Promise<void>, work: RunnerWork;
-  let objects: ReturnType<typeof createFakeRunFileObjects>, store_: bundles.RunBundles;
+  let objects: ReturnType<typeof createFakeRunFileObjects>, bundleStore: bundles.RunBundles;
   const stopped: (() => Promise<void>)[] = [];
   const privateKey = generateKeyPairSync("ed25519").privateKey;
   beforeEach(async () => {
@@ -63,7 +63,7 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     root = tempHome();
     work = createRunnerWork({ store: db, keyId: "k", privateKey, eventKey: Buffer.alloc(32, 7) });
     objects = createFakeRunFileObjects();
-    store_ = bundles.createRunBundles({ db, work, objects, key: randomBytes(32) });
+    bundleStore = bundles.createRunBundles({ db, work, objects, key: randomBytes(32) });
   }, 60_000);
   afterEach(async () => {
     for (const stop of stopped.splice(0)) await stop();
@@ -321,14 +321,14 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
               faults.dropChunkAt = -1;
               throw new Error("connection reset");
             }
-            const receipt = await asRunner(() => store_.upload(access(token), chunk));
+            const receipt = await asRunner(() => bundleStore.upload(access(token), chunk));
             order.push(`chunk ${chunk.kind} ${chunk.sequence} ${chunk.offset}`);
             return receipt;
           },
           async finishBundle(_runId, finish, token) {
             await gate();
             if (coordinator === "absent") throw new RunnerRequestError(404);
-            const receipt = await asRunner(() => store_.finish(access(token), finish));
+            const receipt = await asRunner(() => bundleStore.finish(access(token), finish));
             order.push(`ready ${finish.kind} ${finish.sequence}`);
             if (faults.loseFinish) {
               faults.loseFinish = false;
@@ -438,7 +438,7 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     });
     expect(f.posted[0]).toMatchObject({ ...METADATA, candidateSha: f.candidateSha });
     expect(f.remoteBranch()).toBe(f.candidateSha);
-    const stored = Buffer.concat(await Array.fromAsync(store_.read(receipt!)));
+    const stored = Buffer.concat(await Array.fromAsync(bundleStore.read(receipt!)));
     expect(stored.length).toBe(receipt!.sizeBytes);
     const ready = f.order.indexOf("ready candidate 0");
     expect(ready).toBeGreaterThanOrEqual(0);
@@ -484,9 +484,14 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
     const bytes = Buffer.from("newer checkpoint");
     const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
     const address = { generation: 2, kind: "candidate" as const, sequence: 0 };
-    await store_.upload(newer, { ...address, offset: 0, sha256, data: bytes.toString("base64") });
+    await bundleStore.upload(newer, {
+      ...address,
+      offset: 0,
+      sha256,
+      data: bytes.toString("base64"),
+    });
     const outcome = { ...METADATA, executionId: "01J00000000000000000000000", commandId: next.id };
-    const before = await store_.finish(newer, {
+    const before = await bundleStore.finish(newer, {
       ...{ ...address, sizeBytes: bytes.length, sha256, baseSha: f.baseSha },
       ...{ candidateSha: "b".repeat(40), expectedHead: null, outcome },
     });
