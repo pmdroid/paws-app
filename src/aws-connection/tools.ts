@@ -13,54 +13,33 @@ import type { RegistryTool, ToolSource } from "../tool-registry";
 import { AwsConnectionError, type AwsConnectionConfig } from "./config";
 import type { AwsSession, AwsSessionKey, AwsSessions } from "./sessions";
 
+type Call = { session: AwsSession; signal: AbortSignal };
+type Window = { start: number; end: number; dimensions: Dimension[] };
+
 export type CloudWatchApi = {
-  getMetricData(input: {
-    session: AwsSession;
-    namespace: string;
-    metric: string;
-    dimensions: Dimension[];
-    stat: string;
-    period: number;
-    start: number;
-    end: number;
-    maxDatapoints: number;
-    signal: AbortSignal;
-  }): Promise<{ timestamps: number[]; values: number[] }>;
-  startQuery(input: {
-    session: AwsSession;
-    logGroup: string;
-    query: string;
-    start: number;
-    end: number;
-    limit: number;
-    signal: AbortSignal;
-  }): Promise<string>;
-  getQueryResults(input: {
-    session: AwsSession;
-    queryId: string;
-    signal: AbortSignal;
-  }): Promise<{ status: string; rows: { field: string; value: string }[][] }>;
-  stopQuery(input: { session: AwsSession; queryId: string; signal: AbortSignal }): Promise<void>;
+  getMetricData(
+    input: Call & Window & Omit<MetricRequest, "minutes"> & { maxDatapoints: number },
+  ): Promise<{ status: string; timestamps: number[]; values: number[] }>;
+  startQuery(
+    input: Call & Omit<Window, "dimensions"> & { logGroup: string; query: string; limit: number },
+  ): Promise<string>;
+  getQueryResults(
+    input: Call & { queryId: string },
+  ): Promise<{ status: string; rows: { field: string; value: string }[][] }>;
+  stopQuery(input: Call & { queryId: string }): Promise<void>;
 };
 
-const sdkCredentials = ({ credentials }: AwsSession) => ({
-  accessKeyId: credentials.accessKeyId,
-  secretAccessKey: credentials.secretAccessKey,
-  sessionToken: credentials.sessionToken,
-  expiration: new Date(credentials.expiresAt),
+const sdkConfig = ({ region, credentials }: AwsSession) => ({
+  region,
+  credentials: { ...credentials, expiration: new Date(credentials.expiresAt) },
 });
 
-const logs = (session: AwsSession) =>
-  new CloudWatchLogsClient({ region: session.region, credentials: sdkCredentials(session) });
+const logs = (session: AwsSession) => new CloudWatchLogsClient(sdkConfig(session));
 
 export function sdkCloudWatchApi(): CloudWatchApi {
   return {
     async getMetricData(input) {
-      const { session } = input;
-      const client = new CloudWatchClient({
-        region: session.region,
-        credentials: sdkCredentials(session),
-      });
+      const client = new CloudWatchClient(sdkConfig(input.session));
       const Dimensions = input.dimensions.map(({ name, value }) => ({ Name: name, Value: value }));
       const out = await client.send(
         new GetMetricDataCommand({
@@ -84,6 +63,8 @@ export function sdkCloudWatchApi(): CloudWatchApi {
       );
       const found = out.MetricDataResults?.[0];
       return {
+        // A next page means CloudWatch returned only part of the series.
+        status: out.NextToken ? "PartialData" : (found?.StatusCode ?? "Complete"),
         timestamps: (found?.Timestamps ?? []).map((at) => at.getTime()),
         values: found?.Values ?? [],
       };
@@ -140,19 +121,29 @@ const FILTER = /^[A-Za-z0-9 _.:@=+-]{0,100}$/;
 const FAILED = new Set(["Failed", "Cancelled", "Timeout", "Unknown"]);
 
 type Dimension = { name: string; value: string };
-export type MetricRequest = { namespace: string; metric: string; dimensions?: Dimension[] } & {
+type Range = { minutes: number };
+export type MetricRequest = Range & {
+  namespace: string;
+  metric: string;
+  dimensions?: Dimension[];
+} & {
   stat: string;
   period: number;
-  minutes: number;
 };
-export type LogCountRequest = { logGroup: string; filter?: string; binMinutes: number } & {
-  minutes: number;
-};
+export type LogCountRequest = Range & { logGroup: string; filter?: string; binMinutes: number };
 
 export type AwsToolBinding = { key: AwsSessionKey; endpoint: string; config: AwsConnectionConfig };
 
 export class AwsQueryError extends AwsConnectionError {
   override name = "AwsQueryError";
+}
+
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    if (signal.aborted) reject(signal.reason);
+    void work.then(resolve, reject);
+  });
 }
 
 const whole = (value: unknown, max: number) =>
@@ -183,7 +174,8 @@ function checkLogs(config: AwsConnectionConfig, input: LogCountRequest): void {
   if (!BIN_MINUTES.includes(input.binMinutes)) throw new AwsQueryError("That bin isn't offered.");
   if (!whole(input.minutes, MAX_LOG_MINUTES))
     throw new AwsQueryError(`Ask for at most ${MAX_LOG_MINUTES} minutes.`);
-  if (Math.ceil(input.minutes / input.binMinutes) > MAX_ROWS)
+  // A range that doesn't start on a bin boundary touches one more bin at its edges.
+  if (Math.ceil(input.minutes / input.binMinutes) + 1 > MAX_ROWS)
     throw new AwsQueryError(`That range has more than ${MAX_ROWS} bins.`);
 }
 
@@ -206,37 +198,36 @@ export function openAwsCloudWatchTools(options: {
   const now = options.now ?? Date.now;
   const deadline = options.deadline ?? ((ms: number) => AbortSignal.timeout(ms));
 
+  const run = <T>(
+    binding: AwsToolBinding,
+    signal: AbortSignal,
+    work: (s: AwsSession) => Promise<T>,
+  ) => sessions.use(binding.key, binding.config, work, signal);
+
   async function stop(binding: AwsToolBinding, queryId: string): Promise<void> {
     const signal = AbortSignal.timeout(STOP_TIMEOUT_MS);
-    await sessions
-      .use(
-        binding.key,
-        binding.config,
-        (session) => api.stopQuery({ session, queryId, signal }),
-        signal,
-      )
-      .catch((error: unknown) => journalCaught(error, "aws-connection.stopQuery", null));
+    await run(binding, signal, (session) => api.stopQuery({ session, queryId, signal })).catch(
+      (error: unknown) => journalCaught(error, "aws-connection.stopQuery", null),
+    );
   }
 
   return {
     async metricAggregate(binding: AwsToolBinding, input: MetricRequest, signal: AbortSignal) {
       checkMetric(binding.config, input);
       const end = now();
-      const found = await sessions.use(
-        binding.key,
-        binding.config,
-        (session) =>
-          api.getMetricData({
-            ...input,
-            session,
-            dimensions: input.dimensions ?? [],
-            start: end - input.minutes * 60_000,
-            end,
-            maxDatapoints: MAX_POINTS,
-            signal,
-          }),
-        signal,
+      const found = await run(binding, signal, (session) =>
+        api.getMetricData({
+          ...input,
+          session,
+          dimensions: input.dimensions ?? [],
+          start: end - input.minutes * 60_000,
+          end,
+          maxDatapoints: MAX_POINTS,
+          signal,
+        }),
       );
+      if (found.status !== "Complete" && found.status !== "PartialData")
+        throw new AwsQueryError(`The metric read ended as ${found.status}.`);
       const points = found.timestamps
         .map((at, index) => ({ timestamp: new Date(at).toISOString(), value: found.values[index] }))
         .filter((point) => typeof point.value === "number" && Number.isFinite(point.value))
@@ -247,43 +238,43 @@ export function openAwsCloudWatchTools(options: {
         stat: input.stat,
         period: input.period,
         points: points.slice(-MAX_POINTS),
-        truncated: points.length > MAX_POINTS,
+        truncated: points.length > MAX_POINTS || found.status === "PartialData",
       };
     },
 
     async logCounts(binding: AwsToolBinding, input: LogCountRequest, signal: AbortSignal) {
       checkLogs(binding.config, input);
-      const { key, config } = binding;
       const watch = AbortSignal.any([signal, deadline(QUERY_TIMEOUT_MS)]);
       const end = now();
       const { query, bin } = countQuery(input);
-      const queryId = await sessions.use(
-        key,
-        config,
-        (session) =>
-          api.startQuery({
-            session,
-            logGroup: input.logGroup,
-            query,
-            start: end - input.minutes * 60_000,
-            end,
-            limit: MAX_ROWS,
-            signal: watch,
-          }),
-        watch,
+      const ended = () =>
+        signal.aborted
+          ? new AwsQueryError("The log query was cancelled.")
+          : new AwsQueryError(`The log query took longer than ${QUERY_TIMEOUT_MS / 1000} s.`);
+      // StartQuery runs on its own deadline, so a query AWS accepted always yields an ID to stop.
+      const own = AbortSignal.timeout(QUERY_TIMEOUT_MS);
+      const started = run(binding, own, (session) =>
+        api.startQuery({
+          session,
+          logGroup: input.logGroup,
+          query,
+          start: end - input.minutes * 60_000,
+          end,
+          limit: MAX_ROWS,
+          signal: own,
+        }),
       );
+      const queryId = await untilAborted(started, watch).catch((error: unknown) => {
+        if (!watch.aborted) throw error;
+        void started.then((id) => stop(binding, id)).catch(() => undefined);
+        throw ended();
+      });
       let settled = false;
       try {
         for (;;) {
-          if (watch.aborted)
-            throw signal.aborted
-              ? new AwsQueryError("The log query was cancelled.")
-              : new AwsQueryError(`The log query took longer than ${QUERY_TIMEOUT_MS / 1000} s.`);
-          const result = await sessions.use(
-            key,
-            config,
-            (session) => api.getQueryResults({ session, queryId, signal: watch }),
-            watch,
+          if (watch.aborted) throw ended();
+          const result = await run(binding, watch, (session) =>
+            api.getQueryResults({ session, queryId, signal: watch }),
           );
           if (FAILED.has(result.status)) {
             settled = true;
@@ -312,17 +303,9 @@ export function openAwsCloudWatchTools(options: {
 }
 
 const LOG_FIELDS = ["logGroup", "minutes", "bins", "bin", "count", "truncated"];
-const METRIC_FIELDS = [
-  "namespace",
-  "metric",
-  "stat",
-  "period",
-  "points",
-  "timestamp",
-  "value",
-  "truncated",
-];
+const METRIC_FIELDS = "namespace metric stat period points timestamp value truncated".split(" ");
 
+/** Slack channel chat binds its tools through PAS-3681, which registers this source. */
 export function awsToolSource(options: {
   enabled: () => Promise<boolean>;
   bindings: (workspaceId: string) => Promise<AwsToolBinding[]>;
@@ -340,7 +323,6 @@ export function awsToolSource(options: {
   }
 
   function offered(context: ToolContext, origin: string): RegistryTool[] {
-    const text = (value: unknown) => (typeof value === "string" ? value : null);
     return [
       {
         operation: "aws.get_metric_statistics",
@@ -371,7 +353,7 @@ export function awsToolSource(options: {
           required: ["namespace", "metric", "stat", "period", "minutes"],
           additionalProperties: false,
         },
-        resource: (args) => text(args.namespace),
+        resource: (args) => (typeof args.namespace === "string" ? args.namespace : null),
         origin,
         fields: METRIC_FIELDS,
         async invoke({ args, credential, signal }) {
@@ -382,7 +364,7 @@ export function awsToolSource(options: {
       {
         operation: "aws.search_log_counts",
         description:
-          "Counts events in one approved CloudWatch log group per time bin over the last minutes, optionally only those whose message contains a short text. Returns counts only, never log lines.",
+          "Counts events in one approved CloudWatch log group (approved as log-group:<name>; pass the name) per time bin over the last minutes, optionally only those whose message contains a short text. Returns counts only, never log lines.",
         inputSchema: {
           type: "object",
           properties: {
@@ -394,7 +376,9 @@ export function awsToolSource(options: {
           required: ["logGroup", "binMinutes", "minutes"],
           additionalProperties: false,
         },
-        resource: (args) => text(args.logGroup),
+        // Grant resources start with a letter or digit, and log group names often start with "/".
+        resource: (args) =>
+          typeof args.logGroup === "string" ? `log-group:${args.logGroup}` : null,
         origin,
         fields: LOG_FIELDS,
         async invoke({ args, credential, signal }) {

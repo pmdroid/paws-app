@@ -10,6 +10,7 @@ import {
   type AwsToolBinding,
 } from "../src/aws-connection";
 import type { ToolContext } from "../src/tool-grants";
+import { waitFor } from "./wait-for";
 
 const ACCOUNT = "222233334444";
 const ROLE = `arn:aws:iam::${ACCOUNT}:role/PawsCloudWatchRead`;
@@ -59,11 +60,7 @@ test("requests outside the configured groups, namespaces and caps are refused be
     { ...metric, minutes: MAX_MINUTES_PLUS_ONE },
     { ...metric, period: 60, minutes: 501 },
     { ...metric, stat: "IQM", minutes: 60 },
-    {
-      ...metric,
-      dimensions: [{ name: "LoadBalancer", value: 'x" | fields @message' }],
-      minutes: 60,
-    },
+    { ...metric, dimensions: [{ name: "LB", value: 'x" | fields @message' }], minutes: 60 },
   ])
     await expect(w.tools.metricAggregate(w.binding, bad, signal)).rejects.toThrow(AwsQueryError);
   for (const bad of [
@@ -71,7 +68,7 @@ test("requests outside the configured groups, namespaces and caps are refused be
     { ...counts, logGroup: "*" },
     { ...counts, filter: '" | fields @message' },
     { ...counts, minutes: 24 * 60 + 1 },
-    { ...counts, binMinutes: 1, minutes: 101 },
+    { ...counts, binMinutes: 1, minutes: 100 },
   ])
     await expect(w.tools.logCounts(w.binding, bad, signal)).rejects.toThrow(AwsQueryError);
   expect(w.aws.calls).toEqual([]);
@@ -81,19 +78,29 @@ test("a metric aggregate and a log count read only the pinned resource and retur
   const w = world();
   const signal = new AbortController().signal;
   const at = w.clock.at;
-  w.aws.state.points = { timestamps: [at - 60_000, at - 120_000], values: [0.4, 0.2] };
-  const read = await w.tools.metricAggregate(w.binding, { ...metric, minutes: 60 }, signal);
-  expect(read.points.map((point) => point.value)).toEqual([0.2, 0.4]);
+  Object.assign(w.aws.state.points, {
+    timestamps: [at - 60_000, at - 120_000],
+    values: [0.4, 0.2],
+  });
+  const read = () => w.tools.metricAggregate(w.binding, { ...metric, minutes: 60 }, signal);
+  const first = await read();
+  expect(first.points.map((point) => point.value)).toEqual([0.2, 0.4]);
+  expect(first.truncated).toBe(false);
+  w.aws.state.points.status = "PartialData";
+  expect((await read()).truncated).toBe(true);
+  w.aws.state.points.status = "Forbidden";
+  await expect(read()).rejects.toThrow("Forbidden");
 
   w.aws.state.runningPolls = 1;
+  const bin = "2026-12-13 00:55:00.000";
   w.aws.state.rows = [
     [
-      { field: "bin(5m)", value: "2026-12-13 00:55:00.000" },
+      { field: "bin(5m)", value: bin },
       { field: "count", value: "7" },
     ],
   ];
   const found = await w.tools.logCounts(w.binding, counts, signal);
-  expect(found.bins).toEqual([{ bin: "2026-12-13 00:55:00.000", count: 7 }]);
+  expect(found.bins).toEqual([{ bin, count: 7 }]);
   expect(w.aws.state.queries).toEqual([
     {
       queryId: "query-1",
@@ -128,6 +135,15 @@ test("a query aborted after StartQuery calls StopQuery with renewed credentials"
   await expect(w.tools.logCounts(w.binding, counts, caller.signal)).rejects.toThrow();
   expect(w.ops("logs:StartQuery")).toEqual(["ASIAFAKE1"]);
   expect(w.ops("logs:StopQuery")).toEqual(["ASIAFAKE2"]);
+});
+
+test("a caller who aborts while StartQuery is in flight still gets the query stopped", async () => {
+  const w = world();
+  const caller = new AbortController();
+  w.aws.state.onStart = () => caller.abort();
+  await expect(w.tools.logCounts(w.binding, counts, caller.signal)).rejects.toThrow("cancelled");
+  await waitFor(() => w.ops("logs:StopQuery").length === 1, { what: "StopQuery" });
+  expect(w.ops("logs:GetQueryResults")).toEqual([]);
 });
 
 test("a query past its deadline calls StopQuery with renewed credentials", async () => {
@@ -179,6 +195,10 @@ test("the tools are offered only to Slack channel chat while the slackAgent expe
   expect(await source.tools({ ...channel("w1"), destination: { kind: "planning" } })).toEqual([]);
   expect(await source.tools({ ...channel("w1"), destination: { kind: "slack_dm" } })).toEqual([]);
   expect(await source.tools(channel("w2"))).toEqual([]);
+  expect(offered.map((tool) => tool.resource({ ...metric, ...counts }))).toEqual([
+    NAMESPACE,
+    `log-group:${LOG_GROUP}`,
+  ]);
 
   const credential = {
     kind: "secret",
@@ -190,7 +210,7 @@ test("the tools are offered only to Slack channel chat while the slackAgent expe
   await expect(
     offered[1]!.invoke({
       args: counts,
-      resource: LOG_GROUP,
+      resource: `log-group:${LOG_GROUP}`,
       credential,
       signal: new AbortController().signal,
     }),

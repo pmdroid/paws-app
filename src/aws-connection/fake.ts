@@ -2,13 +2,7 @@ import type { AwsApi, AwsSessionCredentials } from "./api";
 import type { CloudWatchApi } from "./tools";
 
 export type FakeAwsCall = {
-  operation:
-    | "sts:AssumeRole"
-    | "sts:GetCallerIdentity"
-    | "cloudwatch:GetMetricData"
-    | "logs:StartQuery"
-    | "logs:GetQueryResults"
-    | "logs:StopQuery";
+  operation: `${"sts" | "cloudwatch" | "logs"}:${string}`;
   region: string;
   accessKeyId: string | null;
 };
@@ -35,8 +29,9 @@ export function fakeAwsApi(account: {
     sessionSeconds: 900,
     runningPolls: 0,
     onPoll: (_poll: number) => {},
+    onStart: () => {},
     rows: [] as { field: string; value: string }[][],
-    points: { timestamps: [] as number[], values: [] as number[] },
+    points: { status: "Complete", timestamps: [] as number[], values: [] as number[] },
     queries: [] as { queryId: string; logGroup: string; query: string }[],
   };
 
@@ -97,6 +92,7 @@ export function fakeAwsApi(account: {
       check(input.session.credentials);
       const queryId = `query-${state.queries.length + 1}`;
       state.queries.push({ queryId, logGroup: input.logGroup, query: input.query });
+      state.onStart();
       return queryId;
     },
     async getQueryResults(input) {
