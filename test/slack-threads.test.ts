@@ -46,6 +46,7 @@ import {
   slackNotebookTools,
   slackReplyAllowedSteps,
   slackTaskUpdateSteps,
+  type SlackChannelChat,
 } from "../src/slack";
 import { notebookChanges, readNotebook } from "../src/notebook";
 import {
@@ -473,6 +474,7 @@ async function fixture(
     message: { ts: string; threadTs: string },
     options: { team?: string; app?: string; signature?: string; at?: number; value?: string } & {
       action?: string;
+      chat?: SlackChannelChat;
     } = {},
   ) {
     const container = { type: "message", message_ts: message.ts, channel_id: "C0ONE" };
@@ -504,7 +506,7 @@ async function fixture(
     };
     const request = new Request(`${ORIGIN}/webhooks/slack`, { method: "POST", headers, body: raw });
     return handleSlackWebhook(request, "secret", now, undefined, undefined, (interaction) =>
-      acceptSlackInteraction(db, home, interaction, now),
+      acceptSlackInteraction(db, home, interaction, now, options.chat),
     );
   }
   const mention = (user: string, text: string, extra: Record<string, unknown> = {}) => ({
@@ -3336,6 +3338,34 @@ test("Slack's own stop ends the thread's answers and leaves its running issue ru
   expect(f.commands).toEqual([]);
   expect(await itemState(f, "item-1")).toBe("running");
   await f.deliver(f.mention("SMEMBER", "stop", { thread_ts: root.ts }));
+  f.advance(60_000);
+  await f.settle();
+  expect(await itemState(f, "item-1")).toBe("cancelled");
+  expect(f.commands).toEqual([expect.objectContaining({ type: "stop", itemId: "item-1" })]);
+});
+
+test("a chat answer's Stop, identified by its button value alone, stops answering only, and the work message's Stop still stops the task", async () => {
+  const { f, root } = await stoppableTask();
+  await stateOf(f, "running");
+  await writeExperimentalSettings(f.home, { slackAgent: true });
+  // No answer row records these messages: like an answer whose chat.stopStream response was lost.
+  const value = "chat:slack-chat-T0ONE-C0ONE-1800000000-000800";
+  await f.click("SMEMBER", { ts: "1800000000.000950", threadTs: root.ts }, { value });
+  f.advance(60_000);
+  await f.settle();
+  expect(await taskStopJobs(f)).toEqual([]);
+  expect(await itemState(f, "item-1")).toBe("running");
+  const chat = { channelChat: true };
+  await f.click("SMEMBER", { ts: "1800000000.000900", threadTs: root.ts }, { chat, value });
+  f.advance(60_000);
+  await f.settle();
+  expect(await taskStopJobs(f)).toEqual([]);
+  expect(f.commands).toEqual([]);
+  expect(await itemState(f, "item-1")).toBe("running");
+  expect(f.notice()).toBe(
+    "Stopped answering in this thread. ENG-1 keeps running. Reply stop ENG-1 to stop it.",
+  );
+  await f.click("SMEMBER", { ts: "1800000000.000500", threadTs: root.ts }, { chat });
   f.advance(60_000);
   await f.settle();
   expect(await itemState(f, "item-1")).toBe("cancelled");

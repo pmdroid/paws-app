@@ -32,6 +32,7 @@ import {
 import {
   acceptSlackInteraction,
   acceptSlackMention,
+  type SlackChannelChat,
   acceptSlackMessageChange,
   acceptSlackSessionStop,
   createSlackAuth,
@@ -548,6 +549,13 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
     await Promise.allSettled([...requests]);
   };
   return server;
+}
+
+function chat(store: Db, home: string): SlackChannelChat {
+  return {
+    channelChat: async (workspaceId) =>
+      (await homeSlackModel(home, store).route(workspaceId)).agent === "api",
+  };
 }
 
 function publicRequest(request: Request): Request {
@@ -1647,9 +1655,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         : secrets.slackSigningSecret,
       Date.now(),
       store ? createSlackRevocation({ store, home }) : undefined,
-      store ? (mention) => acceptSlackMention(store, home, mention) : undefined,
-      store ? (interaction) => acceptSlackInteraction(store, home, interaction) : undefined,
-      store ? (stop) => acceptSlackSessionStop(store, home, stop) : undefined,
+      store
+        ? (mention) => acceptSlackMention(store, home, mention, Date.now(), chat(store, home))
+        : undefined,
+      store
+        ? (interaction) =>
+            acceptSlackInteraction(store, home, interaction, Date.now(), chat(store, home))
+        : undefined,
+      store
+        ? (stop) => acceptSlackSessionStop(store, home, stop, Date.now(), chat(store, home))
+        : undefined,
       store ? (change) => acceptSlackMessageChange(store, home, change) : undefined,
     );
   }

@@ -13,4 +13,7 @@ export default [
   "questions",
   "notebook",
   "mcp-servers",
+  "slack-model",
+  "tool-registry",
+  "tool-grants",
 ];

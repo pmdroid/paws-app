@@ -26,7 +26,8 @@ export {
   directGateSteps,
   slackReplyAllowedSteps,
 } from "./threads";
-export type { SlackChannelChatLane } from "./threads";
+export type { SlackChannelChat, SlackChannelChatLane } from "./threads";
+export { slackChatLane, type SlackChatLaneTools } from "./chat-lane";
 export type { SlackToolProvider } from "./tools";
 export {
   slackLinearTools,
