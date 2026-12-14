@@ -12,3 +12,4 @@ export {
   type InstallRuntimesOptions,
   type RuntimeInstallResult,
 } from "./install";
+export { keepRuntimePathInLoginShells } from "./login-profile";
