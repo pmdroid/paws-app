@@ -297,6 +297,17 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
       "    select:",
       "      runner: bun",
       "    resources: { cpus: 1.5, memory_gb: 2 }",
+      "  - id: suite",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "test"]',
+      "    timeoutSeconds: 60",
+      "    resources: { cpus: 4, memory_gb: 10 }",
+      "  - id: lint",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "run", "lint"]',
+      "    timeoutSeconds: 60",
       "",
     ].join("\n"),
   );
@@ -304,11 +315,12 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const check = { id: "test", resources: { cpus: 1.5, memory_gb: 2 } };
-  expect(await mainTestChecks(policy)).toEqual([check]);
-  expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check]);
-  expect(await mainTestChecks(policy, ["README.md"])).toEqual([]);
+  const suite = { id: "suite", resources: { cpus: 4, memory_gb: 10 } };
+  expect(await mainTestChecks(policy)).toEqual([check, suite]);
+  expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check, suite]);
+  expect(await mainTestChecks(policy, ["README.md"])).toEqual([suite]);
   const head = execFileSync("git", ["-C", policy, "rev-parse", "HEAD"]).toString().trim();
-  expect(await mainTestChecks(policy, undefined, head)).toEqual([check]);
+  expect(await mainTestChecks(policy, undefined, head)).toEqual([check, suite]);
   expect(await mainTestChecks(policy, undefined, "0".repeat(40))).toBeNull();
 });
 
