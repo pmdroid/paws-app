@@ -1541,8 +1541,9 @@ export function createSlackThreads<Profile>(options: {
       };
       const outboxId = yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
       const invalidatedAt = current.text === question ? null : now();
-      const sources = [...new Set([...snapshot.sources, ...(outcome.sources ?? [])])].toSorted();
-      yield* recordSlackAnswerSteps(q, current, { outboxId, text, invalidatedAt, sources }, now());
+      const inherited = [...new Set([...snapshot.sources, ...(outcome.sources ?? [])])].toSorted();
+      const answered = { outboxId, text, invalidatedAt, sources: inherited };
+      yield* recordSlackAnswerSteps(q, current, answered, now());
       return "queued";
     });
   }
