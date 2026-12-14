@@ -264,7 +264,7 @@ test("a due wait parks again while its command is outstanding and completes once
     const { command } = await f.admit(1);
     const clock = { now: () => f.clock.at, mono: () => f.clock.at };
     const jobs = new JobLoop(f.db, clock);
-    jobs.register(JOB_KIND.runnerTurn, runnerTurnWaitHandler(f.db, clock.now));
+    jobs.register(JOB_KIND.runnerTurn, runnerTurnWaitHandler(f.db, { now: clock.now }));
     const wait = async () => (await listJobs(f.db)).filter((j) => j.queue === JOB_KIND.runnerTurn);
 
     f.clock.at = command.expiresAt + 1;

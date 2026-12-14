@@ -32,6 +32,7 @@ import {
   getWorkItemSteps,
   insertRunnerCommandSteps,
   parkRunnerTurnWaitSteps,
+  wakeRunnerTurnWaitSteps,
   insertRunnerEventSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
@@ -136,6 +137,7 @@ import {
   sealForRunner,
   type RunnerAgentCredentialFiles,
   RUNNER_CHECKPOINT_LIMIT_MS,
+  RUNNER_QUESTION_EVENT_TYPES,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -1279,7 +1281,8 @@ export function createRunnerWork(options: {
       const event = JSON.stringify(RunnerEventSchema.parse(withoutJournalTime(input.event)));
       if (!Number.isSafeInteger(input.sequence) || input.sequence < 1)
         throw new Error("Event sequence is invalid.");
-      return store.transaction(function* (q) {
+      let woke = false;
+      const receipt = await store.transaction(function* (q) {
         const at = now();
         const key = {
           runId: input.runId,
@@ -1317,8 +1320,16 @@ export function createRunnerWork(options: {
           )) !== 1
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
+        if (RUNNER_QUESTION_EVENT_TYPES.includes(input.event.type))
+          woke = yield* wakeRunnerTurnWaitSteps(
+            q,
+            { runId: input.runId, generation: input.generation, commandId: command.id },
+            at,
+          );
         return { duplicate: false };
       });
+      if (woke) emitJobReady(store);
+      return receipt;
     },
     openEvent(row: StoredRunnerEvent): Promise<RunnerEvent> {
       return store.run((q) => openEventSteps(q, row));

@@ -219,6 +219,17 @@ export function withoutJournalTime<T>(value: T): T {
   return rest as T;
 }
 
+export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
+  "question",
+  "artifact",
+  "closeout_policy",
+  "ci_rerun",
+  "test_permit",
+  "remember",
+  "recall",
+  "tool",
+];
+
 export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("artifact"),
