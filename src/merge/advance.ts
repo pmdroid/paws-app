@@ -404,7 +404,7 @@ export async function advanceMerge(
     rebase: async (facts) => {
       const rebased =
         mergeSettings.mainMoved === "ci" && caps.mirrorsOff?.()
-          ? await updateOnGitHub(item, caps, lane, facts, published.signal)
+          ? await updateOnGitHub(store, item, caps, lane, facts, published.signal)
           : await rebaseOnRunner(item, caps, lane, facts, published.signal);
       if (rebased.rebased)
         await store.run((q) =>
@@ -812,6 +812,7 @@ async function returnForPolicy(
 }
 
 async function updateOnGitHub(
+  store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
   lane: SerialMergeInput,
@@ -831,13 +832,17 @@ async function updateOnGitHub(
   journal(
     `item ${item.linearIdentifier} rebases without GitHub's update-branch: ${updated.refused}`,
   );
-  return rebaseOnRunner(
-    item,
-    caps,
-    updated.moved ? { ...lane, expectedHead: updated.moved } : lane,
-    pull,
-    signal,
-  );
+  const moved = updated.moved;
+  if (moved)
+    await store.run((q) =>
+      recordItemCandidateSteps(q, {
+        itemId: item.id,
+        sha: moved,
+        branch: pull.branch,
+        recordedAt: caps.now(),
+      }),
+    );
+  return rebaseOnRunner(item, caps, moved ? { ...lane, expectedHead: moved } : lane, pull, signal);
 }
 
 async function rebaseOnRunner(

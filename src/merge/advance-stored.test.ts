@@ -80,12 +80,7 @@ test("the control-plane rebase of a stored candidate records the pushed head in 
 });
 
 test("with mirrors off and no mirror folder, update-branch, adoption and merge read GitHub", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), {
-    storedCandidates: true,
-    mirror: true,
-    githubMirrors: false,
-    settings: { mainMoved: "ci" },
-  }));
+  const h = (harness = await mirrorsOff());
   const item = await h.addItem("ENG-1");
   const main = await h.moveMain("side.txt", "side\n");
   h.state.runnerRebase = async () => {
@@ -138,29 +133,10 @@ test("with mirrors on, the runner's rebase is adopted and merged in the mirror",
 });
 
 test("with mirrors off, a head GitHub made with a different patch is refused", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), {
-    storedCandidates: true,
-    mirror: true,
-    githubMirrors: false,
-    settings: { mainMoved: "ci" },
-  }));
+  const h = (harness = await mirrorsOff());
   await h.addItem("ENG-1");
   await h.moveMain("side.txt", "side\n");
-  h.state.updateBranch = async () => {
-    const clone = path.join(h.root, "github-other");
-    await h.git(h.root, "clone", "-q", h.bare, clone);
-    const as = ["-c", "user.email=gh@example.com", "-c", "user.name=GitHub"];
-    await h.git(clone, "checkout", "-q", "main");
-    await Bun.write(path.join(clone, "ENG-1.txt"), "something else\n");
-    await h.git(clone, "add", ".");
-    await h.git(clone, ...as, "commit", "-qm", "ENG-1 change");
-    await h.git(clone, "push", "-qf", "origin", "HEAD:refs/heads/paws/ENG-1");
-    const headRefOid = await h.git(clone, "rev-parse", "HEAD");
-    return {
-      status: 200,
-      body: { data: { updatePullRequestBranch: { pullRequest: { headRefOid } } } },
-    };
-  };
+  h.state.updateBranch = async () => (await githubCommits(h, ["something else\n"])).answer;
   h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -172,31 +148,14 @@ test("with mirrors off, a head GitHub made with a different patch is refused", a
 });
 
 test("with mirrors off, a head GitHub made in a different number of commits with the same patch is adopted", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), {
-    storedCandidates: true,
-    mirror: true,
-    githubMirrors: false,
-    settings: { mainMoved: "ci" },
-  }));
+  const h = (harness = await mirrorsOff());
   await h.addItem("ENG-1");
   const main = await h.moveMain("side.txt", "side\n");
   let headRefOid = "";
   h.state.updateBranch = async () => {
-    const clone = path.join(h.root, "github-split");
-    await h.git(h.root, "clone", "-q", h.bare, clone);
-    const as = ["-c", "user.email=gh@example.com", "-c", "user.name=GitHub"];
-    await h.git(clone, "checkout", "-q", "main");
-    for (const content of ["draft\n", "ENG-1\n"]) {
-      await Bun.write(path.join(clone, "ENG-1.txt"), content);
-      await h.git(clone, "add", ".");
-      await h.git(clone, ...as, "commit", "-qm", "ENG-1 change");
-    }
-    await h.git(clone, "push", "-qf", "origin", "HEAD:refs/heads/paws/ENG-1");
-    headRefOid = await h.git(clone, "rev-parse", "HEAD");
-    return {
-      status: 200,
-      body: { data: { updatePullRequestBranch: { pullRequest: { headRefOid } } } },
-    };
+    const made = await githubCommits(h, ["draft\n", "ENG-1\n"]);
+    headRefOid = made.head;
+    return made.answer;
   };
   h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
   h.state.ci = pendingCi;
@@ -209,28 +168,61 @@ test("with mirrors off, a head GitHub made in a different number of commits with
   expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
 });
 
-test("with mirrors off, a branch GitHub moved but could not diff is rebased over its new head", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), {
-    storedCandidates: true,
-    mirror: true,
-    githubMirrors: false,
-    settings: { mainMoved: "ci" },
-  }));
+test("with mirrors off, a branch GitHub moved but could not diff is reverified at its new head on retry", async () => {
+  const h = (harness = await mirrorsOff());
   const item = await h.addItem("ENG-1");
-  const main = await h.moveMain("side.txt", "side\n");
+  await h.moveMain("side.txt", "side\n");
   h.state.compareDiffStatus = 502;
   h.state.runnerRebase = async () => ({ outcome: "failed", reason: "no eligible runner" });
   h.state.ci = pendingCi;
+  h.state.beforeGit = (args) => {
+    if (args.includes("clone")) throw new Error("clone timed out");
+  };
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
-  const step = await h.pass("ENG-1").finally(restore);
+  await h.pass("ENG-1").catch((error: unknown) => error);
+  restore();
   expect(h.state.branchUpdates).toEqual([{ id: "ENG-1", expectedHead: item.accepted }]);
   expect(lines.filter((line) => line.includes("without GitHub's update-branch"))).toEqual([
     expect.stringContaining("GitHub could not diff"),
   ]);
-  const head = await h.remoteHead("ENG-1");
-  expect(head).not.toBe(item.accepted);
-  expect(step).toMatchObject({ kind: "wait", reason: "ci", base: main, head });
-  expect((await getItemCandidate(h.db, "ENG-1"))?.sha).toBe(head);
+  const moved = await h.remoteHead("ENG-1");
+  expect(moved).not.toBe(item.accepted);
+  expect((await getItemCandidate(h.db, "ENG-1"))?.sha).toBe(moved);
+
+  h.state.beforeGit = () => {};
+  lines.length = 0;
+  const again = setJournalSink((line) => lines.push(line));
+  expect(await h.pass("ENG-1").finally(again)).toEqual({ kind: "returned" });
+  expect(lines).toEqual([expect.stringContaining("merge_queue --reverify_requested--> verifying")]);
+  expect(await h.remoteHead("ENG-1")).toBe(moved);
   expect(h.state.gitCwds.filter((cwd) => cwd.startsWith(h.mirror!))).toEqual([]);
 });
+
+async function mirrorsOff() {
+  return mergeHarnessPg(await tempStore(), {
+    storedCandidates: true,
+    mirror: true,
+    githubMirrors: false,
+    settings: { mainMoved: "ci" },
+  });
+}
+
+async function githubCommits(h: MergeHarness, contents: string[]) {
+  const clone = path.join(h.root, "github-rebase");
+  await h.git(h.root, "clone", "-q", h.bare, clone);
+  const as = ["-c", "user.email=gh@example.com", "-c", "user.name=GitHub"];
+  await h.git(clone, "checkout", "-q", "main");
+  for (const content of contents) {
+    await Bun.write(path.join(clone, "ENG-1.txt"), content);
+    await h.git(clone, "add", ".");
+    await h.git(clone, ...as, "commit", "-qm", "ENG-1 change");
+  }
+  await h.git(clone, "push", "-qf", "origin", "HEAD:refs/heads/paws/ENG-1");
+  const head = await h.git(clone, "rev-parse", "HEAD");
+  const pullRequest = { headRefOid: head };
+  return {
+    head,
+    answer: { status: 200, body: { data: { updatePullRequestBranch: { pullRequest } } } },
+  };
+}
