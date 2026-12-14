@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
@@ -206,6 +207,7 @@ async function fixture(
         alive: () => true,
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, live) {
           await gate();

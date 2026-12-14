@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -78,6 +79,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return {
@@ -218,6 +220,7 @@ for (const failure of ["hung", "rejected"] as const)
         },
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, live, terminated) {
           reports.push([...(live ?? [])]);
@@ -359,6 +362,7 @@ test("command rejections are reported once", async () => {
       async stop() {},
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return { leases: [], fenced: [] };
@@ -464,6 +468,7 @@ test("lowering concurrency or falling below the minimum version holds back new w
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       belowMinimum: () => behind,
       async heartbeat() {
@@ -598,6 +603,7 @@ test("an execution an older release ended is confirmed only after the broker sto
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, live, terminated) {
         reports.push([...(live ?? [])]);
@@ -765,6 +771,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
         },
       },
       daemon: {
+        ...acceptedBundles(),
         status: () => paired,
         async heartbeat(_skills, _runtimes, _agents, live, terminated) {
           if (link === "timeout") throw new Error("control plane timed out");

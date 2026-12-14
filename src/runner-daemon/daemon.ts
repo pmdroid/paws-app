@@ -50,6 +50,11 @@ import {
   RunnerCommandSchema,
   RunnerRepositoryNameSchema,
   RunnerArtifactChunkSchema,
+  RunBundleChunkSchema,
+  RunBundleFinishSchema,
+  RunBundleReceiptSchema,
+  type RunBundleChunk,
+  type RunBundleFinish,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   RunnerHostMetricsSchema,
@@ -1315,6 +1320,43 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             grantToken,
           ),
         );
+    },
+    async uploadBundle(runId: string, chunk: RunBundleChunk, grantToken: string) {
+      identifier.parse(runId);
+      const body = RunBundleChunkSchema.parse(chunk);
+      RunnerGrantTokenSchema.parse(grantToken);
+      const receipt = z
+        .strictObject({ offset: z.number().int().positive(), duplicate: z.boolean() })
+        .parse(
+          await authenticated(
+            `/v1/runs/${encodeURIComponent(runId)}/bundles/chunks`,
+            "POST",
+            body,
+            grantToken,
+          ),
+        );
+      if (receipt.offset !== body.offset + Buffer.from(body.data, "base64").byteLength)
+        throw new Error("Run bundle receipt offset is invalid.");
+      return receipt;
+    },
+    async finishBundle(runId: string, finish: RunBundleFinish, grantToken: string) {
+      identifier.parse(runId);
+      const body = RunBundleFinishSchema.parse(finish);
+      RunnerGrantTokenSchema.parse(grantToken);
+      const receipt = RunBundleReceiptSchema.parse(
+        await authenticated(
+          `/v1/runs/${encodeURIComponent(runId)}/bundles/finish`,
+          "POST",
+          body,
+          grantToken,
+          55_000,
+        ),
+      );
+      const { id: _, ...sealed } = receipt;
+      const { generation, kind, sequence, sizeBytes, sha256, candidateSha } = body;
+      if (!Bun.deepEquals(sealed, { generation, kind, sequence, sizeBytes, sha256, candidateSha }))
+        throw new Error("Run bundle receipt is invalid.");
+      return receipt;
     },
     async uploadTranscript(runId: string, chunk: RunnerTranscriptChunk, grantToken: string) {
       identifier.parse(runId);

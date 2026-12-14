@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -195,6 +196,7 @@ async function fixture(input: {
       },
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat() {
         return { leases: [{ runId: "run", generation: 1, expiresAt: wall + 60_000 }], fenced: [] };

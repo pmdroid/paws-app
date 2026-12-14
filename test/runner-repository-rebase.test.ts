@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -374,6 +375,7 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       alive: () => false,
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       heartbeat: async () => ({ leases: [], fenced: [] }),
       pollCommands: async () => ({ commands: pending, rejected: [], deniedRepositories: [] }),

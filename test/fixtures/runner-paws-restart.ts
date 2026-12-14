@@ -1,3 +1,4 @@
+import { acceptedBundles } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import { migratedHome } from "../helpers";
@@ -360,6 +361,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
     alive: (id) => !finished.has(id) && !stopped.has(id),
   },
   daemon: {
+    ...acceptedBundles(),
     status: () => paired,
     async heartbeat(skills, runtimes, agents, live) {
       reachable();

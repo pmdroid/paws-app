@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -59,6 +60,7 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
   const starts: string[] = [];
   const stops: string[] = [];
   const daemon: Parameters<typeof openRunnerRuntime>[0]["daemon"] = {
+    ...acceptedBundles(),
     status: () => paired,
     async heartbeat() {
       return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };

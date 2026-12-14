@@ -1,3 +1,4 @@
+import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -250,6 +251,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       alive: () => !finished && stops === 0,
     },
     daemon: {
+      ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, live, terminated) {
         return remote("/v1/heartbeat", () =>
