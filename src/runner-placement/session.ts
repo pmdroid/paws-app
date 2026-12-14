@@ -8,6 +8,7 @@ import {
   workspaceRunnerIdsSteps,
   itemSessionResultsSteps,
   runPlacementCommandSteps,
+  runCheckedOnRunnerSteps,
   inMergeQueueSteps,
   listWorkItemEventRowsSteps,
   restartedFromMergeQueueSteps,
@@ -107,7 +108,13 @@ export function* runRunnerSteps(
     !(yield* slotMovedFromSteps(q, input.itemId, input.runId, row.runnerId))
   )
     return { preferRunnerId: row.runnerId };
-  if (input.continuesSession && input.sessionRunnerId !== undefined && row.kind === "check")
+  if (
+    input.continuesSession &&
+    input.sessionRunnerId !== undefined &&
+    input.sessionRunnerId !== row.runnerId &&
+    (row.kind === "check" ||
+      (row.kind === "review" && (yield* runCheckedOnRunnerSteps(q, input.runId, row.runnerId))))
+  )
     return { pinnedRunnerId: input.sessionRunnerId };
   const backToSession =
     input.continuesSession &&

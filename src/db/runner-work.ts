@@ -973,6 +973,20 @@ export function* runPlacementCommandSteps(q: Q, runId: string) {
   );
 }
 
+export function* runCheckedOnRunnerSteps(q: Q, runId: string, runnerId: string) {
+  const { runnerCommand: command } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: command.id })
+      .from(command)
+      .where(
+        and(eq(command.runId, runId), eq(command.runnerId, runnerId), eq(command.kind, "check")),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
 /**
  * Deletes up to `limit` acknowledged commands of work that ended before `cutoff`, and returns how
  * many it deleted. It keeps the work's current command, the latest run command of each
