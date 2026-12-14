@@ -7180,6 +7180,7 @@ export class Orchestrator {
           checkpoint: false,
           closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
           testLane: lane.wait,
+          testNeed: lane.need,
           onEvent: () => {
             const activity = this.checksActivity.get(item.id);
             if (activity) activity.since = this.now();
@@ -7305,6 +7306,7 @@ export class Orchestrator {
     signal: AbortSignal | undefined,
   ): {
     wait: NonNullable<RunAgentOptions["testLane"]>;
+    need: NonNullable<RunAgentOptions["testNeed"]>;
     release(): Promise<void>;
     finished(id: string): Promise<void>;
     failed: unknown;
@@ -7346,6 +7348,7 @@ export class Orchestrator {
     };
     const lane = {
       failed: undefined as unknown,
+      need: async () => ((await testIds()) ? { checks: [...tests], ...need } : null),
       finished: async (id: string) => {
         endWait(this.now(), [id]);
         if (!tests.delete(id) || tests.size > 0) return;

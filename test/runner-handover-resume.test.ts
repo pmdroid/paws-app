@@ -15,6 +15,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
+import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import {
   bindAgentAccount,
@@ -974,6 +975,118 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   await context.submit(command as unknown as RunCommand, runners.a, {});
   expect(await placed).toMatchObject({ stopReason: "end_turn" });
   expect(await moves(checksRunId)).toEqual([]);
+});
+
+function setHost(db: Db, runnerId: string, cpuCount: number | null) {
+  return db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.runnerHostStatus)
+        .set({ cpuCount, memoryTotalBytes: cpuCount === null ? null : 64 * 1024 ** 3 })
+        .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+    ),
+  );
+}
+
+async function sizedChecks(sizes: { a: number; b: number }) {
+  const { db, runners } = context;
+  const { record, running, onA } = await runningOnA();
+  await finish(onA, running);
+  await setHost(db, runners.a, sizes.a);
+  await setHost(db, runners.b, sizes.b);
+  await setWorkItem(db, record.id, { state: "verifying" });
+  const checksRunId = `checks-command-${record.id}-sized`;
+  const checks = () =>
+    context.backend
+      .forItem(record.id)({
+        role: "implementer",
+        itemId: `display-${record.id}`,
+        runId: checksRunId,
+        prompt: "",
+        checksCommand: { rulecheckMode: "shadow" },
+        testNeed: async () => ({ checks: ["test"], cpus: 4, memoryGb: 8 }),
+        checkpoint: false,
+        mainSha: context.base,
+        worktreePath: join(context.root, "workspace"),
+        pawsRoot: context.root,
+        networkGit: async () => "",
+        signal: new AbortController().signal,
+      })
+      .catch((error: unknown) => error);
+  return { record, checks };
+}
+
+async function nextChecks(runnerId: string) {
+  let command = await context.next(runnerId);
+  while (command?.type !== "checks") command = await context.next(runnerId);
+  return command as unknown as RunCommand;
+}
+
+test("a checks command on a runner too small for the test check waits for and runs on one that fits", async () => {
+  const { db, runners } = context;
+  try {
+    const { record, checks } = await sizedChecks({ a: 4, b: 16 });
+    const other = await context.item();
+    await setRunner(db, runners.a, { status: "paused" });
+    const busy = context.turn(other, []);
+    let onB = await context.next(runners.b);
+    while (onB?.type !== "run" || onB.runId !== other.runId) onB = await context.next(runners.b);
+    await setRunner(db, runners.a, { status: "active" });
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
+    );
+    expect(await checks()).toBeInstanceOf(RunnerCapacityWait);
+    expect(await context.next(runners.a, 1)).toBeNull();
+    await context.submit(onB, runners.b, { candidateSha: context.base });
+    expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
+    await endRun(db, other.runId);
+    const placed = checks();
+    const command = await nextChecks(runners.b);
+    expect(command).toMatchObject({ type: "checks", runId: record.runId });
+    await context.submit(command, runners.b, {});
+    expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await setHost(db, runners.a, null);
+    await setHost(db, runners.b, null);
+  }
+});
+
+test("a checks command on a runner that fits the test check stays there", async () => {
+  const { db, runners } = context;
+  try {
+    const { record, checks } = await sizedChecks({ a: 16, b: 16 });
+    const placed = checks();
+    const command = await nextChecks(runners.a);
+    expect(command).toMatchObject({ type: "checks", runId: record.runId });
+    await context.submit(command, runners.a, {});
+    expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await setHost(db, runners.a, null);
+    await setHost(db, runners.b, null);
+  }
+});
+
+test("when no runner fits the test check, the checks run where they are and the journal says why", async () => {
+  const { db, runners } = context;
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const { record, checks } = await sizedChecks({ a: 4, b: 5 });
+    const placed = checks();
+    const command = await nextChecks(runners.a);
+    expect(command).toMatchObject({ type: "checks", runId: record.runId });
+    await context.submit(command, runners.a, {});
+    expect(await placed).toMatchObject({ stopReason: "end_turn" });
+    expect(lines.filter((line) => line.includes("Closeout check test needs"))).toEqual([
+      expect.stringContaining(
+        "needs 4 CPUs / 8 GB but the largest runner test capacity is 3 CPUs / 60 GB",
+      ),
+    ]);
+  } finally {
+    restore();
+    await setHost(db, runners.a, null);
+    await setHost(db, runners.b, null);
+  }
 });
 
 /** Move to another runner on `runnerId`'s card, as the dashboard posts it. */

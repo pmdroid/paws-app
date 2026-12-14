@@ -27,6 +27,7 @@ import {
   getRunSteps,
   releaseTestPermit,
   takeTestPermitSteps,
+  runnerTestCapacitySteps,
   markRunSteps,
   applyWorkItemEventSteps,
   finishRunnerWorkSteps,
@@ -280,7 +281,10 @@ function reviewContext(
   };
 }
 
-type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & { checks?: boolean };
+type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & {
+  checks?: boolean;
+  testNeed?: RunAgentOptions["testNeed"];
+};
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
 
 function commandAccount(account: PlacementAccount | undefined) {
@@ -640,6 +644,53 @@ export function createRemoteAgentRunner(options: {
   function unassignedSteps(q: Q, excludeRunId = "") {
     return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
   }
+  const toldUnfit = new Set<string>();
+  async function testFit<T extends { id: string }>(
+    itemId: string,
+    candidates: readonly T[],
+    placement: WorkPlacement,
+    rejected: PlacementRefusal[],
+  ): Promise<readonly T[]> {
+    const need = await placement.testNeed!().catch((error: unknown) => {
+      journalCaught(error, "runner-backend.place.testNeed", itemId);
+      return null;
+    });
+    if (!need || !candidates.length) return candidates;
+    const sized = await Promise.all(
+      candidates.map(async (runner) => ({
+        runner,
+        capacity: await store.run((q) => runnerTestCapacitySteps(q, runner.id)),
+      })),
+    );
+    const fitting = sized.filter(
+      ({ capacity }) => need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb,
+    );
+    if (fitting.length) {
+      for (const { runner, capacity } of sized)
+        if (!fitting.some((fit) => fit.runner === runner))
+          rejected.push({
+            runnerId: runner.id,
+            code: "other",
+            detail: `test capacity ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
+          });
+      return fitting.map(({ runner }) => runner);
+    }
+    const key = `${itemId}:${need.checks.join(",")}`;
+    if (!toldUnfit.has(key)) {
+      toldUnfit.add(key);
+      const largest = sized.reduce((best, next) =>
+        next.capacity.cpus > best.capacity.cpus ||
+        (next.capacity.cpus === best.capacity.cpus &&
+          next.capacity.memoryGb > best.capacity.memoryGb)
+          ? next
+          : best,
+      ).capacity;
+      journal(
+        `item ${itemId} Closeout check ${need.checks.join(", ")} needs ${need.cpus} CPUs / ${need.memoryGb} GB but the largest runner test capacity is ${largest.cpus} CPUs / ${largest.memoryGb} GB; running the checks where they are`,
+      );
+    }
+    return candidates;
+  }
   async function place(
     itemId: string,
     placement: WorkPlacement,
@@ -649,10 +700,12 @@ export function createRemoteAgentRunner(options: {
   ) {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
     if (!item?.currentRunId) throw new Error("Remote task has no current run");
+    const { pinnedRunnerId: pinnedForTests, ...unpinned } = placement;
+    const asked = placement.testNeed && pinnedForTests ? unpinned : placement;
     let candidates: readonly { id: string; workspaceId: string; account?: PlacementAccount }[] =
       options.placement
         ? await options.placement.candidates({
-            ...placement,
+            ...asked,
             reserved: await unassigned(item.currentRunId),
             onRejected: (refusal) => {
               if (!isInRunnerScope(refusal.eligibilityReason)) return;
@@ -661,6 +714,12 @@ export function createRemoteAgentRunner(options: {
             },
           })
         : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
+    if (placement.testNeed) {
+      const fit = await testFit(itemId, candidates, placement, rejected);
+      if (fit !== candidates && !fit.some((runner) => runner.id === pinnedForTests))
+        placement = unpinned;
+      candidates = fit;
+    }
     const pinnedOnline = Boolean(
       placement.purpose !== "prepare" &&
       placement.pinnedRunnerId &&
@@ -961,6 +1020,7 @@ export function createRemoteAgentRunner(options: {
         const placementRequest: WorkPlacement = {
           itemId,
           checks: isChecks,
+          ...(isChecks && input.testNeed ? { testNeed: input.testNeed } : {}),
           ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
