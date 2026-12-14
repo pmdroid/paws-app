@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ulid } from "../core";
 import {
   deleteRunBundleSteps,
+  discardIdleRunBundleUploadsSteps,
   discardStaleRunBundlesSteps,
   discardSupersededRunBundlesSteps,
   insertRunBundleSteps,
@@ -9,6 +10,7 @@ import {
   lockRunBundleUsageSteps,
   reclaimableRunBundlesSteps,
   runBundleSteps,
+  touchRunBundleSteps,
   updateRunBundleSteps,
   type Db,
   type Q,
@@ -37,7 +39,11 @@ import type { RunnerWork } from "../runner-work";
 
 /** An upload unfinished this long is discarded even while its run is live. */
 export const RUN_BUNDLE_PARTIAL_UPLOAD_MS = 24 * 60 * 60 * 1000;
-/** How long a reserved chunk's object write may still land after its bundle is discarded. */
+/**
+ * How long a reserved chunk's object write may still land, or a reader may wait between chunks,
+ * before a discarded bundle's objects are deleted. An upload idle this long no longer counts
+ * against its run's limits once the run reaches them.
+ */
 export const RUN_BUNDLE_RESERVATION_MS = 10 * 60 * 1000;
 
 export class RunBundleRefusedError extends Error {}
@@ -143,6 +149,31 @@ export function createRunBundles(options: {
   }
 
   /**
+   * Locks the run and returns its usage once `fits` accepts it. Past a limit, the run's idle
+   * uploads other than `keepId` are discarded first, so abandoned ones stop holding its room.
+   */
+  function* roomSteps(
+    q: Q,
+    runId: string,
+    fits: (usage: { bundles: number; bytes: number }) => boolean,
+    keepId?: string,
+  ) {
+    let usage = yield* lockRunBundleUsageSteps(q, runId);
+    if (fits(usage)) return usage;
+    const at = now();
+    const idle = yield* discardIdleRunBundleUploadsSteps(
+      q,
+      runId,
+      at - RUN_BUNDLE_RESERVATION_MS,
+      at,
+      keepId,
+    );
+    if (idle) usage = yield* lockRunBundleUsageSteps(q, runId);
+    if (!fits(usage)) limited();
+    return usage;
+  }
+
+  /**
    * Authorizes the grant for the live generation and returns the bundle it addresses. With
    * `create`, the run is locked first and a new bundle counts against the run's limits.
    */
@@ -154,10 +185,10 @@ export function createRunBundles(options: {
     if (command.type !== "run") refused();
     const identity = yield* work.identitySteps(q, access.runnerId);
     if (identity.workspaceId !== command.workspaceId) refused();
-    const usage = create ? yield* lockRunBundleUsageSteps(q, address.runId) : null;
+    if (create) yield* lockRunBundleUsageSteps(q, address.runId);
     let row = yield* runBundleSteps(q, address, true);
-    if (!row && usage) {
-      if (usage.bundles >= limits.bundles) limited();
+    if (!row && create) {
+      yield* roomSteps(q, address.runId, (usage) => usage.bundles < limits.bundles);
       yield* insertRunBundleSteps(q, {
         id: ulid(),
         workspaceId: command.workspaceId,
@@ -172,15 +203,30 @@ export function createRunBundles(options: {
       row = yield* runBundleSteps(q, address, true);
     }
     if (!row || row.status === "discarded" || row.commandId !== command.id) refused();
-    return { row, usage };
+    return row;
   }
 
   async function* chunks(row: RunBundleRow) {
     for (let offset = 0; offset < row.storedBytes; offset += RUN_BUNDLE_CHUNK_BYTES) {
+      // Each chunk keeps a prune off the bundle's objects for another reservation window.
+      await db.run((q) => touchRunBundleSteps(q, row.id, now()));
       const bytes = await readChunk(row, offset);
       if (bytes.length !== Math.min(RUN_BUNDLE_CHUNK_BYTES, row.storedBytes - offset))
         unavailable();
       yield bytes;
+    }
+  }
+
+  /**
+   * Deletes a chunk written for a bundle a prune already reclaimed: no prune would find it again.
+   * A bundle still on record keeps the chunk for its own prune.
+   */
+  async function dropOrphan(row: RunBundleRow, offset: number) {
+    try {
+      if (await db.run((q) => runBundleSteps(q, { id: row.id }))) return;
+      await objects.delete(objectKey(row, offset));
+    } catch (error) {
+      journalCaught(error, "runner-bundles.upload.orphan", null);
     }
   }
 
@@ -203,12 +249,17 @@ export function createRunBundles(options: {
       const { generation, kind, sequence } = chunk;
       const address = { runId: access.runId, generation, kind, sequence };
       const reserved = await db.transaction(function* (q) {
-        const { row, usage } = yield* rowForSteps(q, access, address, true);
+        const row = yield* rowForSteps(q, access, address, true);
         if (chunk.offset < row.storedBytes) return { row, stored: true };
         if (row.status !== "uploading") conflict();
         // A chunk reserved by an interrupted or concurrent write may be written again.
         if (row.storedBytes !== chunk.offset) refused();
-        if (usage!.bytes - row.sizeBytes + end > limits.bytes) limited();
+        yield* roomSteps(
+          q,
+          access.runId,
+          (usage) => usage.bytes - row.sizeBytes + end <= limits.bytes,
+          row.id,
+        );
         yield* updateRunBundleSteps(q, row.id, { sizeBytes: end, reservedAt: now() });
         return { row, stored: false };
       });
@@ -226,14 +277,22 @@ export function createRunBundles(options: {
         unavailable();
       }
       // Re-authorize: a bundle discarded meanwhile keeps the write reserved for the prune.
-      const raced = await db.transaction(function* (q) {
-        const { row } = yield* rowForSteps(q, access, address);
-        // A concurrent request for the same chunk stored it first.
-        if (row.storedBytes >= end) return row;
-        if (row.sizeBytes !== end || row.storedBytes !== chunk.offset) refused();
-        yield* updateRunBundleSteps(q, row.id, { storedBytes: end });
-        return null;
-      });
+      const reservedId = reserved.row.id;
+      const raced = await db
+        .transaction(function* (q) {
+          const row = yield* rowForSteps(q, access, address);
+          // A prune reclaimed the reserved bundle and a new one took its address.
+          if (row.id !== reservedId) refused();
+          // A concurrent request for the same chunk stored it first.
+          if (row.storedBytes >= end) return row;
+          if (row.sizeBytes !== end || row.storedBytes !== chunk.offset) refused();
+          yield* updateRunBundleSteps(q, row.id, { storedBytes: end });
+          return null;
+        })
+        .catch(async (error: unknown) => {
+          await dropOrphan(reserved.row, chunk.offset);
+          throw error;
+        });
       if (raced) {
         if (!(await readChunk(raced, chunk.offset)).equals(bytes)) conflict();
         return { offset: end, duplicate: true };
@@ -248,7 +307,7 @@ export function createRunBundles(options: {
       const { generation, kind, sequence } = finish;
       const address = { runId: access.runId, generation, kind, sequence };
       const check = function* (q: Q) {
-        const { row } = yield* rowForSteps(q, access, address);
+        const row = yield* rowForSteps(q, access, address);
         if (finish.outcome && finish.outcome.commandId !== row.commandId) refused();
         if (row.status === "ready") {
           if (!sameFinish(row, finish)) conflict();
@@ -277,7 +336,7 @@ export function createRunBundles(options: {
           readyAt: now(),
         };
         yield* updateRunBundleSteps(q, row.id, ready);
-        yield* discardSupersededRunBundlesSteps(q, { ...row, readyAt: ready.readyAt });
+        yield* discardSupersededRunBundlesSteps(q, row, ready.readyAt);
         return receiptOf({ ...row, ...ready });
       });
     },
@@ -311,7 +370,7 @@ export function createRunBundles(options: {
     async prune(): Promise<number> {
       const at = now();
       const discarded = await db.transaction((q) =>
-        discardStaleRunBundlesSteps(q, at - RUN_BUNDLE_PARTIAL_UPLOAD_MS),
+        discardStaleRunBundlesSteps(q, at - RUN_BUNDLE_PARTIAL_UPLOAD_MS, at),
       );
       for (let after = ""; ;) {
         const batch = await db.run((q) =>

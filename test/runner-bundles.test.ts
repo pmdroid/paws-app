@@ -276,10 +276,11 @@ describe("run bundles", () => {
   const bundleCount = async () =>
     (await db.run((q) => q.all(q.orm.select({ id: q.t.runBundle.id }).from(q.t.runBundle)))).length;
   /**
-   * Objects that run `after` once a write lands, fail a write while `fail()` is true, or fail a
-   * delete for names `failDelete` accepts.
+   * Objects that run `before` ahead of a write and `after` once it lands, fail a write while
+   * `fail()` is true, or fail a delete for names `failDelete` accepts.
    */
   function objectsWith(hooks: {
+    before?: () => Promise<void>;
     after?: () => Promise<void>;
     fail?: () => boolean;
     failDelete?: (name: string) => boolean;
@@ -287,6 +288,9 @@ describe("run bundles", () => {
     return {
       async write(name, bytes) {
         if (hooks.fail?.()) throw new Error("bucket unavailable");
+        const before = hooks.before;
+        hooks.before = undefined;
+        await before?.();
         await objects.write(name, bytes);
         const after = hooks.after;
         hooks.after = undefined;
@@ -491,6 +495,8 @@ describe("run bundles", () => {
     expect(await collect(bundles.read(checkpoint))).toEqual(MARKER);
     await setItemState("merged", run.itemId);
     expect(await bundles.prune()).toBe(2);
+    clock += RUN_BUNDLE_RESERVATION_MS + 1;
+    await bundles.prune();
     expect(objects.objects.size).toBe(0);
     expect(await bundleCount()).toBe(0);
   });
@@ -586,11 +592,107 @@ describe("run bundles", () => {
     broken = stuck.id;
     await setItemState("cancelled", run.itemId);
     expect(await bundles.prune()).toBe(2);
+    clock += RUN_BUNDLE_RESERVATION_MS + 1;
+    await bundles.prune();
     expect(await bundleCount()).toBe(1);
     expect(objects.objects.size).toBe(1);
     broken = "";
     await bundles.prune();
     expect(await bundleCount()).toBe(0);
     expect(objects.objects.size).toBe(0);
+  });
+
+  test("a late finish of an older bundle never discards a newer one", async () => {
+    const run = await startRun("ranking");
+    const access = await assign(run, await enroll("a"), 1);
+    const bundles = createRunBundles({ db, work, objects, key, now });
+    await bundles.upload(access, chunk(access, "candidate", 1, 0, MARKER));
+    clock += 1;
+    const newer = await store(bundles, access, "candidate", 2, MARKER.subarray(2));
+    clock += 1;
+    const older = await bundles.finish(access, finishFor(access, "candidate", 1, MARKER));
+    expect(older.readyAt).toBeGreaterThan(newer.readyAt);
+    expect(await bundles.latest(run.itemId, "candidate")).toEqual(newer);
+    expect(await bundles.receipt(newer.id, workspaces[0]!)).toEqual(newer);
+    expect(await bundles.receipt(older.id, workspaces[0]!)).toBeNull();
+    expect(await collect(bundles.read(newer))).toEqual(MARKER.subarray(2));
+  });
+
+  test("an abandoned upload stops counting against the run's bundle limit", async () => {
+    const run = await startRun("abandoned");
+    const access = await assign(run, await enroll("a"), 1);
+    const bundles = createRunBundles({
+      db,
+      work,
+      objects,
+      key,
+      now,
+      limits: { bundles: 2, bytes: 4 * RUN_BUNDLE_CHUNK_BYTES },
+    });
+    await bundles.upload(access, chunk(access, "checkpoint", 0, 0, MARKER));
+    await bundles.upload(access, chunk(access, "checkpoint", 1, 0, MARKER));
+    const next = chunk(access, "candidate", 0, 0, MARKER);
+    await expect(bundles.upload(access, next)).rejects.toThrow(RunBundleLimitError);
+
+    // The first upload reserved nothing for longer than the reservation window.
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runBundle)
+        .set({ reservedAt: clock - RUN_BUNDLE_RESERVATION_MS - 1 })
+        .where(eq(q.t.runBundle.sequence, 0)),
+    );
+    expect(await bundles.upload(access, next)).toMatchObject({ duplicate: false });
+    await expect(
+      bundles.finish(access, finishFor(access, "checkpoint", 0, MARKER)),
+    ).rejects.toThrow();
+    expect(await bundles.finish(access, finishFor(access, "checkpoint", 1, MARKER))).toMatchObject({
+      sequence: 1,
+    });
+    expect(await bundleCount()).toBe(3);
+  });
+
+  test("a prune keeps the objects of a bundle a reader is still streaming", async () => {
+    const run = await startRun("streaming");
+    const access = await assign(run, await enroll("a"), 1);
+    const bundles = createRunBundles({ db, work, objects, key, now });
+    const old = await store(bundles, access, "checkpoint", 0, big);
+    const reading = bundles.read(old)[Symbol.asyncIterator]();
+    const first = await reading.next();
+    clock += 1;
+    await store(bundles, access, "checkpoint", 1, MARKER);
+    expect(await bundles.receipt(old.id, workspaces[0]!)).toBeNull();
+    await bundles.prune();
+    const rest: Uint8Array[] = [first.value as Uint8Array];
+    for (let part = await reading.next(); !part.done; part = await reading.next())
+      rest.push(part.value);
+    expect(Buffer.concat(rest)).toEqual(big);
+
+    clock += RUN_BUNDLE_RESERVATION_MS + 1;
+    await bundles.prune();
+    expect(await bundleCount()).toBe(1);
+    expect(objects.objects.size).toBe(1);
+  });
+
+  test("a chunk written after a prune reclaimed its bundle is refused and deleted", async () => {
+    const run = await startRun("reclaimed");
+    const access = await assign(run, await enroll("a"), 1);
+    const hooks: { before?: () => Promise<void> } = {};
+    const bundles = createRunBundles({ db, work, objects: objectsWith(hooks), key, now });
+    const body = chunk(access, "candidate", 0, 0, MARKER);
+    // While the first write is in flight, a prune reclaims its bundle and a retry takes the
+    // address with a new bundle.
+    hooks.before = async () => {
+      await seed(db, (q) =>
+        q.orm.update(q.t.runBundle).set({ status: "discarded", reservedAt: 0 }),
+      );
+      await bundles.prune();
+      expect(await bundleCount()).toBe(0);
+      expect(await bundles.upload(access, body)).toMatchObject({ duplicate: false });
+    };
+    await expect(bundles.upload(access, body)).rejects.toThrow();
+    expect(objects.objects.size).toBe(1);
+    expect(await bundleCount()).toBe(1);
+    const receipt = await bundles.finish(access, finishFor(access, "candidate", 0, MARKER));
+    expect(await collect(bundles.read(receipt))).toEqual(MARKER);
   });
 });
