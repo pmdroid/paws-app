@@ -1009,6 +1009,13 @@
       "when": 1797227812312,
       "tag": "0143_slack_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797239032781,
+      "tag": "0144_backfill_slack_channel_chat",
+      "breakpoints": true
     }
   ]
 }
