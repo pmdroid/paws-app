@@ -90,7 +90,13 @@ export {
   type AcpConversationEntry,
   type AcpPromptLifecycle,
 } from "./lifecycle";
-export { accountAgentEnv, accountHomeEnv, isBlockedEnv, minimalAgentEnv } from "./env";
+export {
+  accountAgentEnv,
+  accountHomeEnv,
+  isBlockedEnv,
+  minimalAgentEnv,
+  RUNTIME_BASH_ENV_FILE,
+} from "./env";
 export { executeItem } from "./executor";
 export {
   readGoogleAiPlanCredential,
