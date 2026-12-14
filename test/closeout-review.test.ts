@@ -436,7 +436,7 @@ describe("review command argv", () => {
       "--json",
       "--output-schema",
       "/tmp/schema.json",
-      review("codex").at(-1),
+      review("codex").at(-1)!,
     ]);
     expect(reask("codex", "low")).toEqual([
       "codex",
