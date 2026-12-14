@@ -1,4 +1,6 @@
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
+import type { StatusCurrentPhase } from "../contract";
+import { phaseFullTime, phaseLine, phaseTiming } from "./current-phase";
 import { doingLabel } from "./doing";
 import { itemLabel, queueLine, waitReason } from "./format";
 import { renderIntakeAlerts } from "./intake";
@@ -242,7 +244,8 @@ function overviewRow(
 ) {
   const href = item ? routeHref({ view: "issues", id }) : need!.href;
   const title = item?.title ?? need!.title;
-  const detail = need?.reason ?? statusDetail(item!);
+  const phase = item?.currentPhase;
+  const detail = phase ? phaseLine(phase, now) : (need?.reason ?? statusDetail(item!));
   const since =
     item?.state === "merged" ? mergedAt(item) : (item?.doing?.since ?? item?.stateTimes?.since);
   const active = !need && item?.state === "running" ? item.activeMs : undefined;
@@ -272,8 +275,11 @@ function overviewRow(
       <a className="overview-title" href={href} tabIndex={-1} title={title}>
         {title}
       </a>
-      <span className={need ? "overview-detail overview-wait" : "overview-detail"} title={detail}>
-        {detail}
+      <span
+        className={`overview-detail${phase ? " phase-cell" : ""}${need ? " overview-wait" : ""}`}
+        title={detail}
+      >
+        {phase ? <PhaseCell phase={phase} generatedAt={now} /> : detail}
       </span>
       <span className="overview-action">
         {need && (
@@ -296,3 +302,30 @@ function overviewRow(
 
 const EMPTY_PAGES = "Questions, the merge queue and findings fill as work moves through Paws.";
 export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
+
+function PhaseCell({ phase, generatedAt }: { phase: StatusCurrentPhase; generatedAt: string }) {
+  const { start, elapsed, lastUpdate } = phaseTiming(phase, generatedAt);
+  return (
+    <>
+      <span className="phase-text">{phase.text}</span>
+      <span className="phase-time">
+        {phase.since === null ? (
+          start
+        ) : (
+          <time dateTime={phase.since} title={phaseFullTime(phase.since)}>
+            {start}
+          </time>
+        )}
+        {elapsed && ` · ${elapsed}`}
+        {lastUpdate && phase.lastSignalAt && (
+          <>
+            {" · "}
+            <time dateTime={phase.lastSignalAt} title={phaseFullTime(phase.lastSignalAt)}>
+              {lastUpdate}
+            </time>
+          </>
+        )}
+      </span>
+    </>
+  );
+}

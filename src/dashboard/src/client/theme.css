@@ -2204,7 +2204,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   min-width: 640px;
 }
 .issue-columns {
-  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(72px, 140px) 72px minmax(96px, 270px) 48px;
+  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(72px, 140px) 72px minmax(96px, 360px) 48px;
 }
 .issue-row {
   color: var(--g9);
@@ -2246,6 +2246,26 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 .issue-detail.issue-wait {
   color: var(--wait);
+}
+.issue-detail.phase-cell,
+.overview-detail.phase-cell {
+  display: flex;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.phase-cell .phase-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phase-cell .phase-time {
+  flex: none;
+  margin-inline-start: auto;
+}
+.phase-time {
+  color: var(--g7);
+  font-variant-numeric: tabular-nums;
 }
 .issue-more {
   grid-column: 3 / -1;
@@ -2585,7 +2605,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   color: var(--wait);
 }
 .overview-grid {
-  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 24%) 56px 52px;
+  grid-template-columns: 16px 72px minmax(0, 1fr) minmax(0, 36%) 56px 52px;
 }
 .overview-grid > :is(a, span) {
   overflow: hidden;
@@ -2631,6 +2651,13 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   }
   .overview-detail {
     grid-area: 2 / 2 / 3 / 4;
+  }
+  .overview-detail.phase-cell {
+    flex-wrap: wrap;
+    column-gap: var(--s-2);
+  }
+  .overview-detail.phase-cell .phase-time {
+    margin-inline-start: 0;
   }
   .overview-age {
     grid-column: 4;

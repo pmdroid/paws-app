@@ -2,6 +2,7 @@ import { detailGlyph } from "./issue-detail";
 import type {
   ItemState,
   StatusCiWait,
+  StatusCurrentPhase,
   StatusItem,
   StatusItemEvent,
   StatusRun,
@@ -18,6 +19,7 @@ type JourneyRun = Pick<StatusRun, "usagePause">;
 import { ciMinutes } from "./github-ci";
 import { doingLabel } from "./doing";
 import { esc, utcClock } from "./format";
+import { phaseActivityHtml, phaseTimeHtml } from "./current-phase";
 
 export type JourneyStepId =
   | "queued"
@@ -332,6 +334,7 @@ export function journeyStepper(
     generatedAt?: string;
     merged?: boolean;
     showActivity?: boolean;
+    phase?: StatusCurrentPhase | undefined;
   } = {},
 ): string {
   const events = notes.timeline ?? [];
@@ -387,11 +390,16 @@ export function journeyStepper(
     const detail = details[id].filter(Boolean).join(" · ");
     return `<li class="run-step${index > current ? " wait" : here ? " bg-[var(--g1)]" : ""}"${here ? ' aria-current="step"' : ""}${id === "ci" && (failed || here) ? ` data-ci-step="${failed ? "failed" : "waiting"}"` : ""}><span class="issue-step-label"><span aria-hidden="true">${detailGlyph(glyph)}</span>${names[index]}</span><span class="issue-step-detail" title="${esc(detail)}">${esc(detail)}</span></li>`;
   }).join("");
+  const { phase } = notes;
   const activity =
-    notes.showActivity === false
-      ? ""
-      : `<p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>`;
-  return `<section class="journey"${activity ? ' aria-labelledby="journey-now"' : ""}>
+    phase && generatedAt
+      ? notes.showActivity === false
+        ? `<p class="journey-activity muted" data-current-phase="${esc(phase.kind)}"><span class="phase-time">${phaseTimeHtml(phase, generatedAt, "line")}</span></p>`
+        : phaseActivityHtml(phase, generatedAt)
+      : notes.showActivity === false
+        ? ""
+        : `<p class="journey-activity"><b id="journey-now">${esc(value.headline)}${/[.!?]$/.test(value.headline) ? "" : "."}</b> <span>${esc(value.reason)}</span></p>`;
+  return `<section class="journey"${activity.includes('id="journey-now"') ? ' aria-labelledby="journey-now"' : ""}>
     ${activity}
     <ol class="journey-stepper" aria-label="Issue progress">${marks}</ol></section>`;
 }

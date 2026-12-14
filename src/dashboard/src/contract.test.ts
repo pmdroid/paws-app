@@ -1,6 +1,18 @@
-import { fullStatusFixture, issueList, issueResource } from "../test/fixtures";
+import {
+  fullStatusFixture,
+  issueList,
+  issueResource,
+  mergeQueueOf,
+  overviewOf,
+} from "../test/fixtures";
 import { describe, expect, test } from "bun:test";
-import { parseIssueDetailResponse, parseIssueListResponse } from "./contract";
+import {
+  parseIssueDetailResponse,
+  parseIssueListResponse,
+  parseMergeQueueResponse,
+  parseOverviewResponse,
+  type StatusCurrentPhase,
+} from "./contract";
 
 describe("issue resource contract", () => {
   test("rejects a body that is missing the source", () => {
@@ -69,4 +81,59 @@ test("the issue detail reads the merge phase and waiting checks", () => {
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.response.issue.mergePhase).toBe("ci");
   expect(parsed.response.mergeQueue[0]?.ciWait).toEqual(entry.ciWait);
+});
+
+describe("current phase", () => {
+  const phase: StatusCurrentPhase = {
+    code: "closeout.test_slot_wait",
+    text: "Waiting for a test slot on hetzner-01",
+    kind: "waiting",
+    since: "2026-10-09T21:24:00.000Z",
+    lastSignalAt: null,
+  };
+  const withPhase = (value: unknown) => {
+    const full = fullStatusFixture();
+    (full.items[0] as { currentPhase?: unknown }).currentPhase = value;
+    return full;
+  };
+  const readAll = (value: unknown) => {
+    const full = withPhase(value);
+    const id = full.items[0]!.id;
+    const json = <T>(body: T): T => JSON.parse(JSON.stringify(body));
+    const list = parseIssueListResponse(json(issueList(full)));
+    const detail = parseIssueDetailResponse(json(issueResource(full, id)));
+    const overview = parseOverviewResponse(json(overviewOf(full)));
+    const merge = parseMergeQueueResponse(json(mergeQueueOf(full)));
+    if (!list.ok || !detail.ok || !overview.ok || !merge.ok) throw new Error("parse failed");
+    return [
+      list.response.issues.find((row) => row.id === id)?.currentPhase,
+      detail.response.issue.currentPhase,
+      overview.response.issues.find((row) => row.id === id)?.currentPhase,
+      merge.response.issues.find((row) => row.id === id)?.currentPhase,
+    ];
+  };
+
+  test("round-trips through the list, detail, Overview and merge queue parsers", () => {
+    expect(readAll(phase)).toEqual([phase, phase, phase, phase]);
+    const later = { ...phase, code: "runner.new_step", since: null, lastSignalAt: phase.since };
+    expect(readAll(later)).toEqual([later, later, later, later]);
+  });
+
+  test("omits the field for old providers and drops a malformed phase without failing", () => {
+    expect(readAll(undefined)).toEqual([undefined, undefined, undefined, undefined]);
+    for (const bad of [
+      { ...phase, kind: "stalled" },
+      { ...phase, since: "not a date" },
+      { ...phase, lastSignalAt: 5 },
+      { ...phase, text: " " },
+      { ...phase, code: "x".repeat(81) },
+      "waiting",
+    ])
+      expect(readAll(bad)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  test("keeps fields outside the public shape out of the parsed phase", () => {
+    const [row] = readAll({ ...phase, holder: "PAS-9", runnerId: "secret" });
+    expect(Object.keys(row!).sort()).toEqual(["code", "kind", "lastSignalAt", "since", "text"]);
+  });
 });
