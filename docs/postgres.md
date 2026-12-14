@@ -135,12 +135,12 @@ You can replace a web process at any time; runs continue on the workers and runn
 
 ## A database from an older Paws
 
-Paws ships one migration, `0000_baseline`. Before it applies migrations, Paws reads the migration history the database recorded. When that history names a migration Paws does not ship, Paws refuses to start, prints one line and exits with status 1:
+At startup, Paws compares the recorded migration hashes with the migrations it ships, starting with `0000_baseline`. If all recorded hashes match, Paws applies any pending migrations. An unknown hash stops startup with status 1. If none of the unknown migrations is newer than the baseline, Paws prints this message.
 
 ```text
 This database was created by an older Paws. Reset it to start this version.
 ```
 
-When the unknown migration is newer than the baseline, the line is `This database was created by a newer Paws. Start that version or reset it.` A refused start changes nothing in the database. The Prerequisites checks report the same message in the `database` check.
+If any unknown migration is newer than the baseline, Paws prints `This database was created by a newer Paws. Start that version or reset it.` A refused start changes nothing in the database. The Prerequisites checks report the same message in the `database` check.
 
-There is no upgrade path. To reset, stop Paws and start it on an empty database: move `~/.paws/pglite` aside, or drop and create the database at `PAWS_DATABASE_URL`. Then set up again as after [Moving to Postgres](database-reset.md#what-to-set-up-again).
+For a database from a newer release, use the Paws version that created it. Paws cannot upgrade a database with an unrecognized pre-baseline history. To start fresh, stop Paws and back up the database. Move `~/.paws/pglite` aside or point `PAWS_DATABASE_URL` at an empty database. Restart Paws and repeat the setup steps in [Moving to Postgres](database-reset.md#what-to-set-up-again).
