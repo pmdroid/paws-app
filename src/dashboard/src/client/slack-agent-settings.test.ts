@@ -22,6 +22,13 @@ type Server = {
 };
 
 let server: Server;
+type Slack = {
+  installed: boolean;
+  generation: number;
+  binding: { channelId: string; generation: number; revision: number } | null;
+  members: Set<string>;
+};
+let slack: Slack;
 let calls: { method: string; path: string; body: Record<string, unknown> | null }[];
 let window: Window;
 const realFetch = globalThis.fetch;
@@ -50,6 +57,31 @@ function view(): SlackModelView {
     canActivate: passed,
     providers: PROVIDERS,
   };
+}
+
+const channelView = () => ({
+  installed: slack.installed ? { teamId: "T1" } : null,
+  channel: slack.binding && {
+    teamId: "T1",
+    channelId: slack.binding.channelId,
+    revision: slack.binding.revision,
+    current: slack.installed && slack.binding.generation === slack.generation,
+  },
+});
+
+function handleChannel(method: string, channelId: unknown) {
+  if (method === "GET") return Response.json(channelView());
+  const id = String(channelId);
+  if (!slack.members.has(id))
+    return Response.json({ error: "Invite the Paws bot to it first." }, { status: 422 });
+  const b = slack.binding;
+  if (b?.generation !== slack.generation || b.channelId !== id)
+    slack.binding = {
+      channelId: id,
+      generation: slack.generation,
+      revision: (b?.revision ?? 0) + 1,
+    };
+  return Response.json(channelView());
 }
 
 function handle(method: string, path: string, body: Record<string, unknown> | null): unknown {
@@ -95,6 +127,7 @@ beforeEach(() => {
   const empty = { provider: null, model: null, key: null, checked: null, check: null };
   server = { ...empty, revision: 0, agent: "runner", acknowledged: false };
   calls = [];
+  slack = { installed: true, generation: 1, binding: null, members: new Set(["C0BOT"]) };
   globalThis.fetch = (async (url: URL | string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const path = new URL(String(url)).pathname;
@@ -102,6 +135,7 @@ beforeEach(() => {
     calls.push({ method, path, body });
     if (body && "expectedRevision" in body && body.expectedRevision !== server.revision)
       return Response.json({ error: "Changed in another tab." }, { status: 409 });
+    if (path === "/api/workspaces/slack/channel") return handleChannel(method, body?.channelId);
     if (body?.model === "bad id")
       return Response.json({ error: "Unknown model ID." }, { status: 400 });
     return Response.json(handle(method, path, body));
@@ -157,6 +191,7 @@ async function mounted(reader = () => "admin@w1") {
   return { root, page, $, click, submit, set, draft, saveKey, fire, press };
 }
 
+const CHANNEL = "/api/workspaces/slack/channel";
 const sent = (path: string) => calls.filter((call) => call.path === path && call.method !== "GET");
 
 test("first setup, replace, verify, activate and roll back send data only on Test connection", async () => {
@@ -274,7 +309,7 @@ test("clearing the key and changing the provider keep the runner and other setti
   expect($<HTMLSelectElement>("#slack-agent-provider").value).toBe("openai");
   expect($<HTMLInputElement>('[name="privacyAcknowledged"]').checked).toBe(true);
   await draft("openai", "gpt-5");
-  const touched = new Set(calls.map((call) => call.path));
+  const touched = new Set(calls.filter((c) => c.method !== "GET").map((c) => c.path));
   expect(touched).toEqual(new Set(["/api/settings/slack-model", "/api/settings/slack-model/key"]));
   expect($("#slack-agent-backend").textContent).toContain("Runner");
 });
@@ -288,5 +323,64 @@ test("a workspace or role change clears the form and the key field", async () =>
   await until(() => root.querySelector("#slack-agent-form") !== null);
   expect($<HTMLInputElement>("#slack-agent-key").value).toBe("");
   setSettingsAdmin(false);
+  expect(root.textContent).toBe("Only workspace admins can see this page.");
+});
+
+test("no binding: an admin confirms an eligible channel and Slack refuses one without the bot", async () => {
+  const { root, $, set, submit } = await mounted();
+  expect($("#slack-agent-install").textContent).toBe("Installed in Slack team T1.");
+  expect($("#slack-agent-channel-state").dataset.channelState).toBe("none");
+  set("#slack-agent-model", "draft-in-progress");
+  set("#slack-agent-channel-id", "C0NOBOT");
+  await submit("#slack-agent-channel-form");
+  expect($('[role="alert"]').textContent).toBe("Invite the Paws bot to it first.");
+  expect(slack.binding).toBeNull();
+  set("#slack-agent-channel-id", "C0BOT");
+  await submit("#slack-agent-channel-form");
+  expect(sent(CHANNEL).at(-1)!.body).toEqual({ channelId: "C0BOT" });
+  expect($("#slack-agent-channel-state").textContent).toBe("C0BOT is approved (revision 1).");
+  expect($("#slack-agent-bot").dataset.botState).toBe("present");
+  expect(root.querySelector("#slack-agent-channel-form")).toBeNull();
+  expect($<HTMLInputElement>("#slack-agent-model").value).toBe("draft-in-progress");
+  expect(sent("/api/settings/slack-model")).toHaveLength(0);
+});
+
+test("an existing channel shows without approval and a check finds the bot removed", async () => {
+  slack.binding = { channelId: "C0BOT", generation: 1, revision: 4 };
+  const { root, $, click } = await mounted();
+  expect($("#slack-agent-channel-state").textContent).toBe("C0BOT is approved (revision 4).");
+  expect($("#slack-agent-bot").dataset.botState).toBe("unknown");
+  expect(root.querySelector("#slack-agent-channel-form")).toBeNull();
+  expect(sent(CHANNEL)).toHaveLength(0);
+  await click("bot");
+  expect($("#slack-agent-bot").dataset.botState).toBe("present");
+  slack.members.clear();
+  await click("bot");
+  expect($("#slack-agent-bot").dataset.botState).toBe("absent");
+  expect(slack.binding.revision).toBe(4);
+  slack.binding = null;
+  await click("bot");
+  expect($('[role="alert"]').textContent).toBe("The channel changed in another tab.");
+  expect($("#slack-agent-channel-state").dataset.channelState).toBe("none");
+  expect(sent(CHANNEL)).toHaveLength(2);
+});
+
+test("a channel from an earlier install or no install offers no approval as current", async () => {
+  slack.binding = { channelId: "C0BOT", generation: 0, revision: 2 };
+  const { root, page, $ } = await mounted();
+  expect($("#slack-agent-channel-state").dataset.channelState).toBe("stale");
+  expect($<HTMLInputElement>("#slack-agent-channel-id").value).toBe("C0BOT");
+  slack.installed = false;
+  page.mount(null, ENGINE);
+  page.mount(root, ENGINE);
+  await until(() => root.querySelector("#slack-agent-install") !== null);
+  expect($("#slack-agent-install").textContent).toBe("Slack isn't connected to this workspace.");
+  expect(root.querySelector("#slack-agent-channel-form")).toBeNull();
+});
+
+test("a member sees no channel card or confirm control", async () => {
+  const { root } = await mounted();
+  setSettingsAdmin(false);
+  expect(root.querySelector("#slack-agent-channel-form, #slack-agent-install")).toBeNull();
   expect(root.textContent).toBe("Only workspace admins can see this page.");
 });
