@@ -154,7 +154,7 @@ export async function sessionProgress(
 }
 
 export function* sessionProgressSteps(
-  state: SessionActivityState,
+  state: Pick<SessionActivityState, "tracker" | "now">,
   q: Q,
   item: WorkItemRecord,
   mode: TaskMode = "code",

@@ -122,11 +122,7 @@ import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
 import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
 import { readTurnSummary, transcriptOffset } from "./turn-summary";
 import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
-import {
-  AFTER_PULL_REQUEST_RESPONSE,
-  CLOSEOUT_KEEPALIVE_PREFIX,
-  canReportProgressSteps as canReportSessionProgressSteps,
-} from "./activity-policy";
+import { canReportProgressSteps as canReportSessionProgressSteps } from "./activity-policy";
 import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
 import { createHash, randomUUID } from "node:crypto";
@@ -158,10 +154,22 @@ import {
   startPost,
   startupFailure,
   workMark,
-  type Deferred,
   type SessionActivityState,
 } from "./session-activity";
 import { takeLinkedPull } from "./linked-pull";
+import {
+  canReportProgressSteps,
+  flushPosts,
+  post as postActivity,
+  postKeepalive,
+  postPreparingSteps,
+  postStatusLine,
+  postSteps,
+  postWhileReporting,
+  queuePost,
+  startKeepalive,
+  type ProgressPostState,
+} from "./progress-posts";
 import {
   RUNNER_REPOSITORY_REASON,
   RUNNER_REPOSITORY_RETRY,
@@ -840,7 +848,7 @@ import {
   withDecisions,
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
-import { StatusLines, statusLineSteps, type StatusWait } from "./status-lines";
+import { StatusLines } from "./status-lines";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -943,12 +951,7 @@ import {
 } from "./agents";
 import { deliverLinearOutbox } from "./dispatch";
 import { durableConversation } from "./conversation";
-import {
-  CLOSEOUT_KEEPALIVE_MS,
-  closeoutKeepaliveLine,
-  runningCloseoutSteps,
-  type LinearSessionProgress,
-} from "./session-progress";
+import { type LinearSessionProgress } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
 import { recordLinearSessionEventSteps, sessionTaskKey } from "./linear-routing";
 import { stoppedBeforeAcknowledgementSteps } from "./linear-administration";
@@ -1333,7 +1336,7 @@ export class Orchestrator {
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
   private readonly statusLines = new StatusLines(
     () => this.now(),
-    (itemId, wait, since) => this.postStatusLine(itemId, wait, since),
+    (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
   );
   private readonly intakeReads = new Map<
     string,
@@ -2950,7 +2953,8 @@ export class Orchestrator {
         now: () => this.now(),
         session: (item) => this.activitySession(item),
         voice: {
-          thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
+          thought: (q, item, body, key) =>
+            postSteps(this.progressPostState(), q, item, "thought", body, key),
           flush: () => this.flush(),
         },
         readPull: (item, pullNumber) => this.readItemPull(item, pullNumber, context.signal),
@@ -5105,7 +5109,8 @@ export class Orchestrator {
     const activity = createAcpActivityReporter(
       (update, origin) => {
         if (!controller.signal.aborted && update.kind !== "elicitation")
-          void this.postWhileReporting(
+          void postWhileReporting(
+            this.progressPostState(),
             item,
             update.kind,
             update.body,
@@ -5117,9 +5122,10 @@ export class Orchestrator {
         if (!controller.signal.aborted) this.reportPlan(item, sessionProgress, steps);
       },
     );
+    const posts = this.progressPostState();
     const keepAlive = setInterval(() => {
       const progress = live.progress;
-      void this.postKeepalive(item, `${run.id}:keep:${this.now()}`, function* (q) {
+      void postKeepalive(posts, item, `${run.id}:keep:${this.now()}`, function* (q) {
         return [
           sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : undefined,
           sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
@@ -5366,7 +5372,8 @@ export class Orchestrator {
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
-    const stopKeepalive = this.startKeepalive(item, live, sessionProgress, run.id);
+    const posts = this.progressPostState();
+    const stopKeepalive = startKeepalive(posts, item, live, sessionProgress, run.id);
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
     let liveText = "";
@@ -5379,7 +5386,8 @@ export class Orchestrator {
       const body = `${details.action} ${details.parameter}`;
       if (body === liveText) return;
       liveText = body;
-      void this.postWhileReporting(
+      void postWhileReporting(
+        this.progressPostState(),
         item,
         "action",
         body,
@@ -5390,7 +5398,8 @@ export class Orchestrator {
     const activity = createAcpActivityReporter(
       (update, origin) => {
         if (controller.signal.aborted || update.kind === "elicitation") return;
-        void this.postWhileReporting(
+        void postWhileReporting(
+          this.progressPostState(),
           item,
           update.kind,
           update.body,
@@ -6935,7 +6944,8 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (body: string) => {
       if (deps.signal?.aborted) return;
-      void this.postWhileReporting(
+      void postWhileReporting(
+        this.progressPostState(),
         item,
         "thought",
         body,
@@ -7047,7 +7057,9 @@ export class Orchestrator {
       headSha: head,
     };
     const stopKeepalive =
-      live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
+      live && !live.refreshCloseout
+        ? startKeepalive(this.progressPostState(), item, live, sessionProgress, key)
+        : null;
     try {
       let rulecheck: GateResult["rulecheck"];
       const recordedReport =
@@ -8185,7 +8197,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (latest?.version !== version) return false;
     const sessionId = this.activitySession(latest);
     const thought =
-      input.rulecheckThought && sessionId && (yield* this.canReportProgressSteps(q, itemId))
+      input.rulecheckThought &&
+      sessionId &&
+      (yield* canReportProgressSteps(this.progressPostState(), q, itemId))
         ? input.rulecheckThought
         : undefined;
     const restarted = yield* restartWithFeedbackSteps(q, latest, {
@@ -10082,7 +10096,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           this.readMergePolicy(),
         ),
       voice: {
-        thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
+        thought: (q, item, body, key) =>
+          postSteps(this.progressPostState(), q, item, "thought", body, key),
         status: (q, item, body, _key, reason) =>
           this.statusAfterPullRequestSteps(q, item, body, reason),
         afterPullRequest: (item, body, key) => this.postAfterPullRequest(item, body, key),
@@ -10129,7 +10144,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<number | undefined> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
-    return yield* this.postSteps(q, item, "response", body, key, details, "ordered");
+    const state = this.progressPostState();
+    return yield* postSteps(state, q, item, "response", body, key, details, "ordered");
   }
 
   /** `[queue] start_timeout_hours`, read on every dispatch. Missing or unreadable means 24. */
@@ -11900,7 +11916,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return;
     }
     if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-      yield* this.postSteps(q, item, "thought", wait.noRunner, wait.reminderKey, {
+      const state = this.progressPostState();
+      yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
         deduplicateThought: false,
       });
       this.waitFaces.set(wait.itemId, face);
@@ -12753,7 +12770,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
       post: async (text, origin, visible) => {
-        if (!(await this.store.run((q) => this.canReportProgressSteps(q, item.id))))
+        const posts = this.progressPostState();
+        if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
           throw new Error("Progress updates are closed for this run");
         const allowed = visible ? { posted: true as const } : this.updates.take(item.id);
         if (allowed.posted) {
@@ -12791,251 +12809,38 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private post(
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: string,
-    key: Deferred<string>,
-    details: Deferred<ActivityDetails> = {},
-    delivery?: "critical" | "ordered",
-  ): Promise<number | undefined> {
-    const jobCurrentSteps = (q: Q) => this.jobCurrentSteps(q, item.id);
-    const postSteps = (q: Q, resolved: ActivityDetails) =>
-      this.postSteps(q, item, kind, body, key, resolved, delivery);
-    return this.queuePost(item.id, function* (q) {
-      if (!(yield* jobCurrentSteps(q))) return undefined;
-      return yield* postSteps(q, yield* deferredSteps(q, details));
-    });
-  }
-
-  private async postWhileReporting(
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: Deferred<string>,
-    key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
-    allowed?: () => void,
-  ): Promise<boolean> {
-    return (
-      (await this.queuePost(item.id, (q) =>
-        this.postWhileReportingSteps(q, item, kind, body, key, details, allowed),
-      )) === true
-    );
-  }
-
-  private *postWhileReportingSteps(
-    q: Q,
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: Deferred<string>,
-    key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action">,
-    allowed?: () => void,
-  ): Steps<boolean> {
-    const idempotencyKey = yield* deferredSteps(q, key);
-    if (!(yield* this.canReportProgressSteps(q, item.id))) return false;
-    allowed?.();
-    yield* this.postSteps(q, item, kind, yield* deferredSteps(q, body), idempotencyKey, details);
-    return true;
+  private post(...args: PostArgs): Promise<number | undefined> {
+    return postActivity(this.progressPostState(), ...args);
   }
 
   private queuePost<T>(itemId: string, body: (q: Q) => Steps<T>): Promise<T | undefined> {
-    return new Promise((resolve) => {
-      this.posts.push(async () => {
-        try {
-          resolve(await this.store.transaction(body));
-        } catch (error) {
-          journalCaught(error, "orchestrator.post", itemId, undefined, this.options.journal);
-          resolve(undefined);
-        }
-      });
-      this.posting ??= this.drainPosts();
-    });
-  }
-
-  private async drainPosts(): Promise<void> {
-    await Promise.resolve();
-    for (let next = this.posts.shift(); next; next = this.posts.shift()) await next();
-    this.posting = null;
+    return queuePost(this.progressPostState(), itemId, body);
   }
 
   flushPosts(): Promise<void> {
-    return this.posting ?? Promise.resolve();
+    return flushPosts(this.progressPostState());
+  }
+
+  private progressPostState(): ProgressPostState {
+    return {
+      store: this.store,
+      options: this.options,
+      posts: this.posts,
+      posting: {
+        get: () => this.posting,
+        set: (posting) => {
+          this.posting = posting;
+        },
+      },
+      now: () => this.now(),
+      flush: () => this.flush(),
+      jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
+      tracker: () => this.tracker,
+    };
   }
 
   private async refreshCloseout(itemId: string): Promise<void> {
     await [...this.live.values()].find((live) => live.itemId === itemId)?.refreshCloseout?.();
-  }
-
-  private startKeepalive(
-    item: WorkItemRecord,
-    live: LiveOperation,
-    sessionProgress: LinearSessionProgress | null,
-    key: string,
-  ): () => void {
-    let timer: ReturnType<typeof setInterval>;
-    let active = "";
-    const checkKey = (check: { id: string; attempt: number; startedAt: number } | null) =>
-      check ? JSON.stringify([check.id, check.attempt, check.startedAt]) : "";
-    const schedule = () => {
-      clearInterval(timer);
-      timer = setInterval(
-        () => {
-          if (live.controller.signal.aborted) return;
-          const expected = active;
-          const now = this.now();
-          const progress = live.progress;
-          const postKey = expected
-            ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}:${now}`
-            : `${key}:keep:${now}`;
-          void this.postKeepalive(item, postKey, function* (q) {
-            if (expected) {
-              const check = yield* runningCloseoutSteps(q, item.id);
-              return check &&
-                checkKey(check) === expected &&
-                now - check.startedAt >= CLOSEOUT_KEEPALIVE_MS
-                ? [closeoutKeepaliveLine(check, now)]
-                : [];
-            }
-            return [
-              sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
-              sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-              `Working on ${item.linearIdentifier}.`,
-            ];
-          })
-            .then((allowed) => (allowed ? this.flush() : undefined))
-            .catch((error: unknown) => journalCaught(error, "orchestrator.keepalive", item.id));
-        },
-        active ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS,
-      );
-      timer.unref?.();
-    };
-    live.refreshCloseout = async () => {
-      if (!live.sessionId) return;
-      const session = (q: Q) => sessionProgressSteps(this.sessionActivityState(), q, item);
-      await this.queuePost(item.id, function* (q) {
-        const next = checkKey(yield* runningCloseoutSteps(q, item.id));
-        if (!live.refreshCloseout || live.controller.signal.aborted || next === active) return;
-        active = next;
-        schedule();
-        const progress = yield* session(q);
-        if (progress) yield* progress.refreshCloseout(q);
-      });
-    };
-    schedule();
-    return () => {
-      clearInterval(timer);
-      delete live.refreshCloseout;
-    };
-  }
-
-  /**
-   * The ephemeral keepalive. The outbox does not store a line that repeats the session's last
-   * thought, so the next line is tried, and the session still hears from Paws in time.
-   */
-  private async postKeepalive(
-    item: WorkItemRecord,
-    key: string,
-    lines: Deferred<readonly (string | null | undefined)[]>,
-  ): Promise<boolean> {
-    return (
-      (await this.queuePost(item.id, (q) => this.postKeepaliveSteps(q, item, key, lines))) === true
-    );
-  }
-
-  private *postKeepaliveSteps(
-    q: Q,
-    item: WorkItemRecord,
-    key: string,
-    deferredLines: Deferred<readonly (string | null | undefined)[]>,
-  ): Steps<boolean> {
-    const closeout = key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
-    if (!(yield* this.canReportProgressSteps(q, item.id, false, closeout))) return false;
-    const lines = yield* deferredSteps(q, deferredLines);
-    const tried = new Set<string>();
-    for (const line of lines) {
-      if (!line?.trim() || tried.has(line)) continue;
-      const idempotencyKey = tried.size === 0 ? key : `${key}:${tried.size}`;
-      tried.add(line);
-      const id = yield* this.postSteps(
-        q,
-        item,
-        "thought",
-        line,
-        idempotencyKey,
-        { ephemeral: true },
-        "critical",
-      );
-      if (id === undefined || (yield* getOutboxSteps(q, id))?.idempotencyKey === idempotencyKey)
-        break;
-    }
-    return true;
-  }
-
-  private postStatusLine(itemId: string, wait: StatusWait, since: number): Promise<boolean> {
-    const now = this.now();
-    const post = (q: Q, item: WorkItemRecord, body: string, key: string) =>
-      this.postSteps(q, item, "response", body, key, {}, "ordered");
-    return this.queuePost(itemId, function* (q) {
-      const line = yield* statusLineSteps(q, itemId, wait, since, now);
-      const item = yield* getWorkItemSteps(q, itemId);
-      if (typeof line !== "object" || !item) return line;
-      return (yield* post(q, item, line.body, line.key)) === undefined ? "skip" : "posted";
-    })
-      .then(async (line) => {
-        if (line === "posted") await this.flush();
-        return line !== "end";
-      })
-      .catch((error: unknown) => {
-        journalCaught(error, "orchestrator.statusLine", itemId, undefined, this.options.journal);
-        return true;
-      });
-  }
-
-  private *postSteps(
-    q: Q,
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: string,
-    postKey: Deferred<string>,
-    details: ActivityDetails = {},
-    delivery?: "critical" | "ordered",
-  ): Steps<number | undefined> {
-    const key = yield* deferredSteps(q, postKey);
-    if (!(yield* this.jobCurrentSteps(q, item.id))) return;
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (current === null || current.state === "cancelled") return;
-    const sessionId = this.activitySession(current);
-    if (sessionId === null || body.trim() === "") return;
-    const closeout =
-      kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
-    if (
-      !(yield* this.canReportProgressSteps(
-        q,
-        item.id,
-        key === `${item.id}:repository` ||
-          key.startsWith("paused-runner:") ||
-          key.startsWith(`${item.id}:policy-read:`),
-        closeout,
-      )) &&
-      (kind === "thought" ||
-        kind === "action" ||
-        (yield* hasPublishedPullRequestSteps(q, sessionId))) &&
-      !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
-      !(kind === "thought" && key.startsWith("pull-request-opened:"))
-    )
-      return;
-    const { deduplicateThought, ...activity } = details;
-    return yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: sessionId,
-      idempotencyKey: key,
-      delivery,
-      deduplicateThought,
-      payload: { ...activity, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
-      now: this.now(),
-    });
   }
 
   private async readItemPullCi(
@@ -13073,28 +12878,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         undefined,
         this.options.journal,
       ),
-    );
-  }
-
-  private *canReportProgressSteps(
-    q: Q,
-    itemId: string,
-    whileQueued = false,
-    closeoutKeepalive = false,
-  ): Steps<boolean> {
-    if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (item === null || item.cancelRequested) return false;
-    if (
-      !["running", "verifying", "merge_queue"].includes(item.state) &&
-      !(whileQueued && item.state === "queued")
-    )
-      return false;
-    const sessionId = this.activitySession(item);
-    return (
-      sessionId === null ||
-      ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-        (closeoutKeepalive || !(yield* hasPublishedPullRequestSteps(q, sessionId))))
     );
   }
 
@@ -13152,7 +12935,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private remoteAgentForItem(itemId: string) {
     const postPreparing = (q: Q, runId: string, runnerName: string) =>
-      this.postPreparingSteps(q, itemId, runId, runnerName);
+      postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
     const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
@@ -13189,25 +12972,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.assertJobCurrent(itemId);
       return result;
     };
-  }
-
-  private *postPreparingSteps(
-    q: Q,
-    itemId: string,
-    runId: string,
-    runnerName: string,
-  ): Steps<void> {
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (item?.currentRunId !== runId) return;
-    yield* this.postSteps(
-      q,
-      item,
-      "thought",
-      `Preparing the checkout and runtimes on ${runnerName}.`,
-      `preparing:${itemId}:${runId}`,
-      { deduplicateThought: false },
-      "ordered",
-    );
   }
 
   private async mergeTurnTaken(itemId: string): Promise<boolean> {
@@ -14531,7 +14295,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async postEvidence(item: WorkItemRecord, verdict: GateResult): Promise<void> {
     const link = this.options.evidence && evidenceSectionUrl(this.options.evidence.publicUrl, item);
     if (!link || !verdict.head) return;
-    if (!(await this.store.run((q) => this.canReportProgressSteps(q, item.id))))
+    const posts = this.progressPostState();
+    if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
       return await this.attachEvidence(item, verdict.head);
     const checkIds = (verdict.decision?.items ?? [])
       .filter((check) => check.kind === "evidence")
@@ -14976,7 +14741,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const checkIds = [...new Set(outdated.map((review) => review.checkId))];
     const now = this.now();
     const post = (q: Q, current: WorkItemRecord, body: string, key: string) =>
-      this.postSteps(q, current, "thought", body, key);
+      postSteps(this.progressPostState(), q, current, "thought", body, key);
     const resumed = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.cancelRequested) return false;
@@ -16791,14 +16556,7 @@ type LiveOperation = {
   finish(): void;
 };
 
-type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
-  deduplicateThought?: boolean;
-  proof?: readonly string[];
-};
-
-function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
-  return typeof value === "function" ? yield* (value as (q: Q) => Steps<T>)(q) : value;
-}
+type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 
 function withAcceptedBranch(text: string, item: WorkItemRecord): string {
   const sentence = /[.!?]$/.test(text) ? text : `${text}.`;
