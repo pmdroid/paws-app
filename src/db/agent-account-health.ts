@@ -57,7 +57,6 @@ export type AccountObservationOutcome = "applied" | "stale" | "duplicate" | "rem
 export const ACCOUNT_RECHECK_BASE_MS = 15 * 60_000;
 export const ACCOUNT_RECHECK_MAX_MS = 4 * 60 * 60_000;
 export const ACCOUNT_RESET_SLACK_MS = 60_000;
-export const ACCOUNT_MODEL_RECHECK_MS = 6 * 60 * 60_000;
 const GOOGLE_AI_PLAN_RECHECK_MS = 24 * 60 * 60_000;
 
 export function accountRecheckDelay(scopeId: string, failures: number): number {
@@ -170,15 +169,13 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
     const nextCheckAt =
       state === "auth_required"
         ? null
-        : state === "unsupported_model"
-          ? observation.observedAt + ACCOUNT_MODEL_RECHECK_MS
-          : resetsAt !== null
-            ? resetsAt + ACCOUNT_RESET_SLACK_MS
-            : state === "exhausted" && binding.signInMethod === "google-ai-plan"
-              ? observation.observedAt + GOOGLE_AI_PLAN_RECHECK_MS
-              : failure
-                ? observation.observedAt + accountRecheckDelay(scopeId, failures)
-                : observation.observedAt;
+        : resetsAt !== null
+          ? resetsAt + ACCOUNT_RESET_SLACK_MS
+          : state === "exhausted" && binding.signInMethod === "google-ai-plan"
+            ? observation.observedAt + GOOGLE_AI_PLAN_RECHECK_MS
+            : failure
+              ? observation.observedAt + accountRecheckDelay(scopeId, failures)
+              : observation.observedAt;
     const update = {
       scope,
       state,
@@ -362,7 +359,11 @@ export function* resumeAccountHealthNowSteps(
           accountId === undefined
             ? and(exhausted, gt(health.nextCheckAt, now))
             : and(
-                or(exhausted, and(eq(health.kind, "auth"), eq(health.state, "auth_required"))),
+                or(
+                  exhausted,
+                  and(eq(health.kind, "auth"), eq(health.state, "auth_required")),
+                  and(eq(health.kind, "model"), eq(health.state, "unsupported_model")),
+                ),
                 or(isNull(health.nextCheckAt), gt(health.nextCheckAt, now)),
                 or(
                   eq(health.scopeId, accountId),
