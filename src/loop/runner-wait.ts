@@ -1,8 +1,6 @@
 import type { AgentProfiles } from "../config";
 import {
   answeredItemQuestionSteps,
-  getRunnerSteps,
-  onlineMemberRunnersSteps,
   runnerTestCapacitySteps,
   type Q,
   type RunnerAvailability,
@@ -75,15 +73,14 @@ export function* checksFitElsewhereSteps(
   q: Q,
   runnerId: string,
   need: { cpus: number; memoryGb: number },
-  now: number,
+  candidates: readonly { id: string }[],
 ) {
-  const fits = (capacity: { cpus: number; memoryGb: number }) =>
-    need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
-  const workspaceId = (yield* getRunnerSteps(q, runnerId))?.workspaceId;
-  if (fits(yield* runnerTestCapacitySteps(q, runnerId))) return false;
-  for (const runner of yield* onlineMemberRunnersSteps(q, now - RUNNER_OFFLINE_MS))
-    if (runner.workspaceId === workspaceId && fits(yield* runnerTestCapacitySteps(q, runner.id)))
-      return true;
+  function* fits(id: string) {
+    const capacity = yield* runnerTestCapacitySteps(q, id);
+    return need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
+  }
+  if (yield* fits(runnerId)) return false;
+  for (const { id } of candidates) if (id !== runnerId && (yield* fits(id))) return true;
   return false;
 }
 

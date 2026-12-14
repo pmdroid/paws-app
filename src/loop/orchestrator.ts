@@ -7468,8 +7468,17 @@ export class Orchestrator {
         const runner = await runRunnerAvailability(this.store, runId);
         if (runner) runnerName = runner.name;
         const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
+        const preview = this.options.intakePlacement?.previewSteps;
         return need &&
-          (await this.store.run((q) => checksFitElsewhereSteps(q, runner.id, need, this.now())))
+          preview &&
+          (await this.store.run(function* (q) {
+            const candidates = yield* preview(q, {
+              itemId: item.id,
+              role: "implementer",
+              purpose: "work",
+            });
+            return yield* checksFitElsewhereSteps(q, runner.id, need, candidates);
+          }))
           ? null
           : runner;
       },

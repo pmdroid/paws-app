@@ -434,11 +434,7 @@ export function createRemoteAgentRunner(options: {
       ...new Set([
         ...busyRunners(rejected),
         ...rejected
-          .filter(
-            ({ runnerId, detail }) =>
-              detail.startsWith(`${TEST_UNFIT} `) &&
-              (!placement.pinnedRunnerId || runnerId === placement.pinnedRunnerId),
-          )
+          .filter(({ detail }) => detail.startsWith(`${TEST_UNFIT} `))
           .map(({ runnerId }) => runnerId),
       ]),
     ];
@@ -690,16 +686,14 @@ export function createRemoteAgentRunner(options: {
     const signature = `${need.checks.join(", ")} ${need.cpus}/${need.memoryGb} v${version}`;
     if (!sized.some(({ capacity }) => fits(capacity))) {
       if (toldUnfit.get(itemId) !== signature) {
+        toldUnfit.delete(itemId);
+        if (toldUnfit.size >= 256) toldUnfit.delete(toldUnfit.keys().next().value!);
         toldUnfit.set(itemId, signature);
-        const largest = sized
+        const [largest] = sized
           .map(({ capacity }) => capacity)
-          .reduce((best, next) =>
-            next.cpus > best.cpus || (next.cpus === best.cpus && next.memoryGb > best.memoryGb)
-              ? next
-              : best,
-          );
+          .sort((x, y) => y.cpus - x.cpus || y.memoryGb - x.memoryGb);
         journal(
-          `item ${itemId} Closeout check ${need.checks.join(", ")} needs ${need.cpus} CPUs / ${need.memoryGb} GB but the largest runner test capacity is ${largest.cpus} CPUs / ${largest.memoryGb} GB; running the checks where they are`,
+          `item ${itemId} Closeout check ${need.checks.join(", ")} needs ${need.cpus} CPUs / ${need.memoryGb} GB but the largest runner test capacity is ${largest!.cpus} CPUs / ${largest!.memoryGb} GB; running the checks where they are`,
         );
       }
       return null;
