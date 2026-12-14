@@ -30,6 +30,7 @@ import {
   type FakeCheckRun,
   type FakeReviewThread,
   type GitHubClient,
+  cachedRepositoryPermission,
 } from "../github";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";
@@ -48,6 +49,7 @@ import { readReviewChecks } from "./review-checks";
 import { worktreeBranch } from "./sources";
 import { pullCommentOutcome, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, permissionCalls, reviewer } from "../../test/linked-reviewers";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -101,7 +103,9 @@ const FILTER: PullCommentFilter = {
       repository === "acme/one"
         ? ["<!-- add-pr-comment:todo-count -->", "<!-- deploy-security-proof -->"]
         : [],
+    reviewApps: ["cursor", "acme-lint", "acme-review", "Linear-Code", "github-actions"],
   }),
+  repositoryPermission: async () => "write",
 };
 
 function setState(db: Db, state: WorkItemState) {
@@ -114,6 +118,7 @@ async function setup(threads = THREADS) {
   const { db, close } = await tempStore();
   closeStores.push(close);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal", "rev", "status-service", "reviewer"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -185,7 +190,7 @@ async function setup(threads = THREADS) {
     noteReviewWait: (wait) => reviewWaits.push(wait),
   };
   let delivery = 0;
-  const send = (event: string, payload: Record<string, unknown>) =>
+  const send = (event: string, payload: Record<string, unknown>, filter = FILTER) =>
     acceptGitHubDelivery(
       db,
       {
@@ -197,7 +202,7 @@ async function setup(threads = THREADS) {
         }),
       },
       clock,
-      FILTER,
+      filter,
     );
   const pull = async (headRepository = 11) => ({
     number: 7,
@@ -226,7 +231,7 @@ async function setup(threads = THREADS) {
         path: input.path ?? "src/rank.ts",
         line: 12,
         author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
-        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
+        user: reviewer(input.author),
       },
       pull_request: await pull(input.headRepository),
     });
@@ -237,7 +242,7 @@ async function setup(threads = THREADS) {
         state: "commented",
         body: null,
         author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
-        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
+        user: reviewer(input.author),
       },
       pull_request: await pull(input.headRepository),
     });
@@ -256,7 +261,7 @@ async function setup(threads = THREADS) {
         id: input.id,
         body: input.body,
         author_association: input.author.endsWith("[bot]") ? "NONE" : "MEMBER",
-        user: { login: input.author, type: input.author.endsWith("[bot]") ? "Bot" : "User" },
+        user: reviewer(input.author),
         ...(input.app === undefined ? {} : { performed_via_github_app: { id: input.app } }),
       },
     });
@@ -485,55 +490,80 @@ describe("pull request comments restart the item", () => {
 });
 
 describe("comments that do not restart", () => {
-  test("untrusted conversation and inline comments create no feedback, jobs or outbox entries", async () => {
-    const { db, send, pull } = await setup();
+  test("strangers, unlinked owners and members, read-only members and unlisted bots record nothing", async () => {
+    const { db, send, pull, conversation } = await setup();
     const jobs = await listJobs(db);
     const outbox = await listOutbox(db);
-    const user = { login: "visitor", type: "User" };
-    const associations = [
-      "NONE",
-      "CONTRIBUTOR",
-      "FIRST_TIME_CONTRIBUTOR",
-      "FIRST_TIMER",
-      "MANNEQUIN",
-      "UNKNOWN",
-      undefined,
-    ];
-    for (const [index, author_association] of associations.entries()) {
-      await send("issue_comment", {
+    const permission = permissionCalls();
+    for (const [index, author_association] of ["OWNER", "MEMBER", "NONE"].entries())
+      await send(
+        "issue_comment",
+        {
+          action: "created",
+          issue: { number: 7, pull_request: {} },
+          comment: { id: index + 1, body: "Fix.", user: reviewer("visitor"), author_association },
+        },
+        { ...FILTER, ...permission },
+      );
+    expect(permission.calls).toEqual([]);
+    const readOnly = permissionCalls("read");
+    await send(
+      "pull_request_review_comment",
+      {
+        action: "created",
+        pull_request: await pull(),
+        comment: { id: 10, body: "Fix.", user: reviewer("rev") },
+      },
+      { ...FILTER, ...readOnly },
+    );
+    expect(readOnly.calls).toEqual([{ repository: "acme/one", login: "rev" }]);
+    await send(
+      "issue_comment",
+      {
         action: "created",
         issue: { number: 7, pull_request: {} },
-        comment: { id: index + 1, body: "Please fix this.", user, author_association },
-      });
-    }
-    await send("pull_request_review_comment", {
-      action: "created",
-      pull_request: await pull(),
-      comment: { id: 10, body: "Please fix this line.", user, author_association: "CONTRIBUTOR" },
-    });
+        comment: { id: 11, body: "Fix.", user: reviewer("pascal") },
+      },
+      { ...FILTER, repositoryPermission: async () => "unknown" },
+    );
+    await conversation({ id: 12, author: "stranger[bot]", body: "Bug: off by one." });
     expect(await pendingPullComments(db, "eng-1")).toEqual([]);
     expect(await listJobs(db)).toEqual(jobs);
     expect(await listOutbox(db)).toEqual(outbox);
   });
 
-  test("owners, members, collaborators and bots can leave feedback", async () => {
+  test("linked members who can push and listed review apps leave feedback, one permission read per login", async () => {
     const { db, send, conversation } = await setup();
-    for (const [index, author_association] of ["OWNER", "MEMBER", "COLLABORATOR"].entries()) {
-      await send("issue_comment", {
-        action: "created",
-        issue: { number: 7, pull_request: {} },
-        comment: {
-          id: index + 1,
-          body: "Please fix this.",
-          user: { login: "reviewer", type: "User" },
-          author_association,
+    const reads: string[] = [];
+    const cache = cachedRepositoryPermission();
+    const filter: PullCommentFilter = {
+      ...FILTER,
+      repositoryPermission: (repository, login) =>
+        cache(repository, login, async () => {
+          reads.push(login);
+          return "write";
+        }),
+    };
+    for (const [index, login] of ["reviewer", "reviewer", "Reviewer-Renamed"].entries())
+      await send(
+        "issue_comment",
+        {
+          action: "created",
+          issue: { number: 7, pull_request: {} },
+          comment: {
+            id: index + 1,
+            body: "Please fix this.",
+            user: { ...reviewer("reviewer"), login },
+            author_association: ["CONTRIBUTOR", "NONE", "MEMBER"][index],
+          },
         },
-      });
-    }
+        filter,
+      );
     await conversation({ id: 4, author: "cursor[bot]", body: "Bug: off by one." });
     expect((await pendingPullComments(db, "eng-1")).map(({ commentId }) => commentId)).toEqual([
       1, 2, 3, 4,
     ]);
+    expect(reads).toEqual(["reviewer", "Reviewer-Renamed"]);
   });
 
   test("the Paws App's own comments, edits, deletions and ignored bots record nothing", async () => {
@@ -634,7 +664,7 @@ describe("comments that do not restart", () => {
         id: 2,
         body: "Other pull request.",
         author_association: "MEMBER",
-        user: { login: "pascal" },
+        user: reviewer("pascal"),
       },
     });
     await send("issue_comment", {
@@ -644,7 +674,7 @@ describe("comments that do not restart", () => {
         id: 3,
         body: "Plain issue.",
         author_association: "MEMBER",
-        user: { login: "pascal" },
+        user: reviewer("pascal"),
       },
     });
     await setState(db, "merged");
@@ -671,7 +701,7 @@ describe("comments that do not restart", () => {
         path: "src/rank.ts",
         line: 12,
         author_association: "MEMBER",
-        user: { login: "pascal" },
+        user: reviewer("pascal"),
       },
       pull_request: await pull(),
     });
@@ -682,7 +712,7 @@ describe("comments that do not restart", () => {
         state: "changes_requested",
         body: "Fix.",
         author_association: "MEMBER",
-        user: { login: "pascal" },
+        user: reviewer("pascal"),
       },
       pull_request: await pull(),
     });
@@ -798,6 +828,30 @@ describe("review apps still checking the head", () => {
     expect(f.reviewWaits.at(-1)).toBeNull();
   });
 
+  test("an app detected only from its earlier comments is waited for but not followed", async () => {
+    const f = await setup();
+    await f.conversation({ id: 1, author: "acme-lint[bot]", body: "Earlier note." });
+    const unlisted = {
+      ...FILTER,
+      ignoredComments: () => ({ bots: [], markers: [], reviewApps: [] }),
+    };
+    await f.send(
+      "issue_comment",
+      {
+        action: "created",
+        issue: { number: 7, pull_request: {} },
+        comment: { id: 2, body: "Nit.", user: reviewer("acme-lint[bot]") },
+      },
+      unlisted,
+    );
+    await f.conversation({ id: 3, author: "pascal", body: "Rename it." });
+    f.checkRuns.runs.h = [run("Acme Lint", "acme-lint", "in_progress")];
+    f.tick(PULL_COMMENT_SETTLE_MS);
+    expect(await handlePullComments(f.db, "eng-1", f.caps)).toBe("wait");
+    expect(f.reviewWaits.at(-1)).toEqual({ head: "h", names: ["Acme Lint"] });
+    expect((await pendingPullComments(f.db, "eng-1")).map((c) => c.commentId)).toEqual([1, 3]);
+  });
+
   test("a review check still running past the longest wait restarts with what arrived", async () => {
     const f = await setup();
     f.checkRuns.runs.h = [run("Acme Lint", "acme-lint", "in_progress")];
@@ -821,7 +875,7 @@ describe("review apps still checking the head", () => {
         state: "changes_requested",
         body: "Fix the key.",
         author_association: "NONE",
-        user: { login: "acme-review[bot]", type: "Bot" },
+        user: reviewer("acme-review[bot]"),
       },
       pull_request: await f.pull(),
     });

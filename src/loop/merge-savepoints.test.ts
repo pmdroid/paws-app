@@ -17,6 +17,7 @@ import {
 import { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 import { countSavepoints } from "../../test/savepoints";
 
 const closeStores: (() => Promise<void>)[] = [];
@@ -82,6 +83,7 @@ test("queueing a verified merge takes no savepoint", async () => {
 test("a pull request comment delivery records the comment without a savepoint", async () => {
   const db = await openStore();
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -107,11 +109,17 @@ test("a pull request comment delivery records the comment without a savepoint", 
           id: 901,
           body: "Please rename this.",
           author_association: "MEMBER",
-          user: { login: "pascal" },
+          user: reviewer("pascal"),
         },
       }),
     },
     1_000,
+    {
+      appId: async () => null,
+      appLogin: () => null,
+      ignoredComments: () => ({ bots: [], markers: [] }),
+      repositoryPermission: async () => "write",
+    },
   );
   expect(accepted).toBe(true);
   expect(counted.count()).toBe(0);

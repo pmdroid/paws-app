@@ -26,6 +26,7 @@ import {
   markCloseoutAcceptedSteps,
   wakeCiWaitSteps,
   type Db,
+  itemWorkspaceGitHubMembersSteps,
 } from "../db";
 import {
   MERGE_CI_ASK_AFTER_MS,
@@ -36,7 +37,12 @@ import {
 import { deliveryBody, PULL_RUN_MISSING, SquashServerError, type GitHubDelivery } from "../github";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
-import { itemForPullSteps, prepareCommentDelivery, type PullCommentFilter } from "./pull-comments";
+import {
+  itemForPullSteps,
+  prepareCommentDelivery,
+  prepareFeedbackTrust,
+  type PullCommentFilter,
+} from "./pull-comments";
 import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
@@ -161,6 +167,7 @@ export async function acceptGitHubDelivery(
   // before taking the write lock; only synchronous database effects belong below.
   const isReview = delivery.event === "pull_request_review";
   const wait = isReview ? comments?.commentWait?.() : undefined;
+  const trust = comments ? await deliveryTrust(store, delivery.event, body, comments) : null;
   const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments, {
     owned: (target) =>
       store.run(function* (q) {
@@ -172,12 +179,13 @@ export async function acceptGitHubDelivery(
         return item !== null;
       }),
     readWait: isReview ? () => wait : undefined,
+    trust,
   });
   const pushed = outsidePushDelivery(delivery.event, body);
   const appLogin = pushed ? (comments?.appLogin(`${pushed.owner}/${pushed.repo}`) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
     if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
-    const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait);
+    const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait, trust);
     const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);
     const swept = moved ? yield* mainMovedSteps(q, { ...moved, now }) : false;
@@ -336,6 +344,31 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
 function waitsForRateLimit(payload: Record<string, unknown>, now: number): boolean {
   const wait = payloadRecord(payload.mergeWait);
   return wait.reason === "rate_limit" && typeof wait.until === "number" && now < wait.until;
+}
+
+async function deliveryTrust(store: Db, event: string, body: unknown, filter: PullCommentFilter) {
+  const payload = payloadRecord(body);
+  const repository = payloadRecord(payload.repository);
+  const owner = payloadRecord(repository.owner).login;
+  const repo = repository.name;
+  const user = payloadRecord(
+    event === "pull_request_review" ? payload.review : payload.comment,
+  ).user;
+  const pullNumber = payloadRecord(payload.issue).number;
+  const branch = payloadRecord(payloadRecord(payload.pull_request).head).ref;
+  if (typeof owner !== "string" || typeof repo !== "string" || user === undefined) return null;
+  const item = await store.run(function* (q) {
+    if (event === "issue_comment")
+      return typeof pullNumber === "number"
+        ? yield* itemForPullSteps(q, owner, repo, pullNumber)
+        : null;
+    if (event !== "pull_request_review" && event !== "pull_request_review_comment") return null;
+    return typeof branch === "string" ? yield* itemForBranchSteps(q, owner, repo, branch) : null;
+  });
+  if (item === null) return null;
+  return prepareFeedbackTrust(`${owner}/${repo}`, [user], filter, () =>
+    store.run((q) => itemWorkspaceGitHubMembersSteps(q, item.id)),
+  );
 }
 
 function payloadRecord(payload: unknown): Record<string, unknown> {

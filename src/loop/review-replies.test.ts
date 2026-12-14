@@ -47,6 +47,7 @@ import {
 } from "./review-replies";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
 const THREADS: FakeReviewThread[] = [
   {
@@ -83,7 +84,8 @@ const THREADS: FakeReviewThread[] = [
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
   appLogin: () => "paws-test[bot]",
-  ignoredComments: () => ({ bots: [], markers: [] }),
+  ignoredComments: () => ({ bots: [], markers: [], reviewApps: ["cursor"] }),
+  repositoryPermission: async () => "write",
 };
 
 const open: (() => Promise<void>)[] = [];
@@ -96,6 +98,7 @@ async function setup() {
   const { db, close } = await tempStore();
   open.push(close);
   await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+  await linkReviewers(db, "eng-1", ["pascal", "rev"]);
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -177,7 +180,7 @@ async function setup() {
         body: input.body,
         commit_id: "h",
         author_association: "MEMBER",
-        user: { login: input.author },
+        user: reviewer(input.author),
       },
       pull_request: await pull(),
     });
@@ -197,7 +200,7 @@ async function setup() {
         path: input.path,
         line: 12,
         author_association: "MEMBER",
-        user: { login: input.author },
+        user: reviewer(input.author),
       },
       pull_request: await pull(),
     });
@@ -209,7 +212,7 @@ async function setup() {
         id: input.id,
         body: input.body,
         author_association: "MEMBER",
-        user: { login: input.author },
+        user: reviewer(input.author),
       },
     });
   return {

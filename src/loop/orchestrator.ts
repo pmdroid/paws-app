@@ -638,6 +638,8 @@ import {
   isGitHubWorkspaceFault,
   readHeadCheckRuns,
   readReviewThreads,
+  cachedRepositoryPermission,
+  readCollaboratorPermission,
   readPullCi,
   trackReadinessReads,
   candidateCiResult,
@@ -1330,6 +1332,7 @@ export class Orchestrator {
   private tracker: TrackerAdapter | null;
   private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
+  private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly trustedMains = new Map<string, string>();
   private readonly linearFiled = new Map<string, Map<string, number>>();
   /** Temporary errors thrown while the agent was being prepared, before it started. */
@@ -3104,7 +3107,13 @@ export class Orchestrator {
           prNumber: pullNumber,
           ...this.gitHubCredentials(github),
         });
-        return withoutUntrustedComments(withoutPawsComments(threads, this.appLogin(repository)));
+        return withoutUntrustedComments(
+          withoutPawsComments(threads, this.appLogin(repository)),
+          `${repository.owner}/${repository.repo}`,
+          this.pullCommentFilter(item, repository, github),
+          await itemWorkspaceGitHubMembers(this.store, item.id),
+          { itemId: item.id, pullNumber },
+        );
       },
       pullHead: async (item, pullNumber) => {
         const repository = await this.repositoryForItem(item);
@@ -13590,15 +13599,36 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         number,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       },
+      this.pullCommentFilter(item, repository, github),
+      () => this.now(),
+      () => itemWorkspaceGitHubMembers(this.store, item.id),
+    );
+  }
+
+  private pullCommentFilter(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    github: GitHubBinding,
+  ): PullCommentFilter {
+    return (
       this.options.commentFilter ?? {
         appId: async () => github.appId,
         appLogin: (name) => this.options.appLogin?.(name) ?? null,
         ignoredComments: repositoryCommentFilter(() =>
           this.readRepositoryFile(item.id, repository),
         ),
+        repositoryPermission: (name, login) =>
+          this.collaboratorPermission(name, login, () =>
+            readCollaboratorPermission({
+              client: github.client,
+              owner: repository.owner,
+              repo: repository.repo,
+              login,
+              ...this.gitHubCredentials(github),
+            }),
+          ),
         commentWait: () => this.feedbackWait(),
-      },
-      () => this.now(),
+      }
     );
   }
 

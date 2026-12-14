@@ -19,8 +19,16 @@ import {
 } from "../db";
 import { githubDeliveryRows } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import { worktreeBranch } from "./sources";
+
+const FILTER = {
+  appId: async () => null,
+  appLogin: () => null,
+  ignoredComments: () => ({ bots: [], markers: [] }),
+  repositoryPermission: async () => "write" as const,
+};
 
 async function setup() {
   const { db, close } = await tempStore();
@@ -65,6 +73,7 @@ async function setup() {
     body: "Earlier feedback",
     receivedAt: 1,
   });
+  await linkReviewers(db, "first", ["reviewer"]);
   const branch = worktreeBranch((await getWorkItem(db, "first"))!);
   const delivery = (kind: string) => ({
     deliveryId: "delivery",
@@ -99,13 +108,13 @@ async function setup() {
         state: "changes_requested",
         body: "Fix it",
         author_association: "MEMBER",
-        user: { login: "reviewer" },
+        user: reviewer("reviewer"),
       },
       comment: {
         id: 43,
         body: "Fix it",
         author_association: "MEMBER",
-        user: { login: "reviewer" },
+        user: reviewer("reviewer"),
       },
     }),
   });
@@ -173,10 +182,10 @@ for (const [name, point, kind] of failures) {
     try {
       const before = await listJobs(db);
       const drop = await failAt(db, "injected failure", point!);
-      await rejects(acceptGitHubDelivery(db, delivery(kind!), 1_000), "injected failure");
+      await rejects(acceptGitHubDelivery(db, delivery(kind!), 1_000, FILTER), "injected failure");
       await expectUntouched(db, before);
       await drop();
-      expect(await acceptGitHubDelivery(db, delivery(kind!), 1_000)).toBe(true);
+      expect(await acceptGitHubDelivery(db, delivery(kind!), 1_000, FILTER)).toBe(true);
       expect(await githubDeliveryRows(db)).toHaveLength(1);
       expect(await pendingChangeRequests(db, "first")).toHaveLength(kind === "review" ? 2 : 1);
       expect(await pendingPullComments(db, "first")).toHaveLength(kind === "comment" ? 1 : 0);
@@ -193,7 +202,7 @@ for (const [name, point, kind] of failures) {
         (await listJobs(db)).filter((j) => j.queue === JOB_KIND.merge).map((j) => j.runAt),
       ).toEqual([1_000, 1_000]);
       const committed = await listJobs(db);
-      expect(await acceptGitHubDelivery(db, delivery(kind!), 2_000)).toBe(false);
+      expect(await acceptGitHubDelivery(db, delivery(kind!), 2_000, FILTER)).toBe(false);
       expect(await listJobs(db)).toEqual(committed);
     } finally {
       await close();
@@ -215,10 +224,12 @@ for (const kind of ["review", "comment", "main"]) {
             throw new Error("died before commit");
           }),
       } as Db;
-      await expect(acceptGitHubDelivery(dying, input, 1_000)).rejects.toThrow("died before commit");
+      await expect(acceptGitHubDelivery(dying, input, 1_000, FILTER)).rejects.toThrow(
+        "died before commit",
+      );
       await expectUntouched(db, before);
-      expect(await acceptGitHubDelivery(db, input, 1_000)).toBe(true);
-      expect(await acceptGitHubDelivery(db, input, 2_000)).toBe(false);
+      expect(await acceptGitHubDelivery(db, input, 1_000, FILTER)).toBe(true);
+      expect(await acceptGitHubDelivery(db, input, 2_000, FILTER)).toBe(false);
     } finally {
       await close();
     }
@@ -257,6 +268,10 @@ test("filter and identity refresh callbacks run outside the write transaction, n
       check("ignored");
       return { bots: [], markers: [] };
     },
+    repositoryPermission: async () => {
+      check("permission");
+      return "write" as const;
+    },
     commentWait: () => {
       check("wait");
       return { quietMs: 20, maxMs: 100 };
@@ -265,6 +280,7 @@ test("filter and identity refresh callbacks run outside the write transaction, n
   try {
     expect(await acceptGitHubDelivery(store, delivery("comment"), 1_000, filter)).toBe(true);
     expect(calls).toContain("identity refresh");
+    expect(calls).toContain("permission");
     expect((await listJobs(db)).find((j) => j.queue === JOB_KIND.pullComments)?.runAt).toBe(1_020);
     const before = [...calls];
     expect(await acceptGitHubDelivery(store, delivery("comment"), 2_000, filter)).toBe(false);

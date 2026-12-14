@@ -1,5 +1,6 @@
 import { createFakeReviewThreads } from "../../src/github";
 import { acceptGitHubDelivery } from "../../src/loop";
+import { githubUserId, reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
@@ -14,7 +15,8 @@ export default {
     "src/loop/orchestrator.ts",
     "src/loop/review-replies.ts",
   ],
-  summary: "A member requests changes and only trusted inline feedback reaches the next turn.",
+  summary:
+    "A linked member requests changes and only their inline feedback reaches the next turn, not an unlinked org member's.",
   mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")
@@ -32,8 +34,20 @@ export default {
         ]
       : mainMoved.agent(input),
   async run(proof) {
-    const visitor = { author: "visitor", authorAssociation: "NONE", bot: false, reviewId: 20 };
-    const member = { author: "reviewer", authorAssociation: "MEMBER", bot: false, reviewId: 21 };
+    const visitor = {
+      author: "visitor",
+      authorId: githubUserId("visitor"),
+      authorAssociation: "MEMBER",
+      bot: false,
+      reviewId: 20,
+    };
+    const member = {
+      author: "reviewer",
+      authorId: githubUserId("reviewer"),
+      authorAssociation: "CONTRIBUTOR",
+      bot: false,
+      reviewId: 21,
+    };
     const github = createFakeReviewThreads([
       {
         comments: [
@@ -60,6 +74,7 @@ export default {
     );
     if (!queued)
       throw new Error(`The pull request did not reach the merge queue: ${await proof.itemState()}`);
+    await proof.linkReviewers(["reviewer"]);
     await acceptGitHubDelivery(
       proof.store,
       {
@@ -72,8 +87,8 @@ export default {
           review: {
             id: 21,
             state: "changes_requested",
-            user: { login: "reviewer", type: "User" },
-            author_association: "MEMBER",
+            user: reviewer("reviewer"),
+            author_association: "CONTRIBUTOR",
           },
         }),
       },
@@ -82,6 +97,7 @@ export default {
         appId: async () => null,
         appLogin: () => null,
         ignoredComments: () => ({ bots: [], markers: [] }),
+        repositoryPermission: async () => "write",
         commentWait: () => ({ quietMs: 0, maxMs: 0 }),
       },
     );
