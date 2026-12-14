@@ -105,6 +105,31 @@ export function* slackQuestionSteps(q: Q, requestId: string): Steps<SlackMessage
   return row ?? null;
 }
 
+// True when the message at ts in this conversation is Paws' answer to a channel-chat question.
+export function* slackChannelAnswerAtSteps(
+  q: Q,
+  conversationId: string,
+  ts: string,
+): Steps<boolean> {
+  const { slackMessage } = q.t;
+  const asked = alias(slackMessage, "asked");
+  const row = yield* q.one(
+    q.orm
+      .select({ id: slackMessage.id })
+      .from(slackMessage)
+      .innerJoin(asked, eq(asked.id, slackMessage.replyTo))
+      .where(
+        and(
+          eq(slackMessage.conversationId, conversationId),
+          eq(slackMessage.kind, "answer"),
+          eq(slackMessage.ts, ts),
+          eq(asked.actorKind, "slack_channel"),
+        ),
+      ),
+  );
+  return row !== undefined;
+}
+
 // True when the question an answer replies to was edited or deleted in Slack after the
 // answer was generated: the answer no longer fits it, so the outbox row must not post it.
 // An outbox row without an answer row is not tracked.

@@ -46,6 +46,7 @@ import {
   slackNotebookTools,
   slackReplyAllowedSteps,
   slackTaskUpdateSteps,
+  type SlackChannelChat,
 } from "../src/slack";
 import { notebookChanges, readNotebook } from "../src/notebook";
 import {
@@ -473,6 +474,7 @@ async function fixture(
     message: { ts: string; threadTs: string },
     options: { team?: string; app?: string; signature?: string; at?: number; value?: string } & {
       action?: string;
+      chat?: SlackChannelChat;
     } = {},
   ) {
     const container = { type: "message", message_ts: message.ts, channel_id: "C0ONE" };
@@ -504,7 +506,7 @@ async function fixture(
     };
     const request = new Request(`${ORIGIN}/webhooks/slack`, { method: "POST", headers, body: raw });
     return handleSlackWebhook(request, "secret", now, undefined, undefined, (interaction) =>
-      acceptSlackInteraction(db, home, interaction, now),
+      acceptSlackInteraction(db, home, interaction, now, options.chat),
     );
   }
   const mention = (user: string, text: string, extra: Record<string, unknown> = {}) => ({
@@ -3336,6 +3338,51 @@ test("Slack's own stop ends the thread's answers and leaves its running issue ru
   expect(f.commands).toEqual([]);
   expect(await itemState(f, "item-1")).toBe("running");
   await f.deliver(f.mention("SMEMBER", "stop", { thread_ts: root.ts }));
+  f.advance(60_000);
+  await f.settle();
+  expect(await itemState(f, "item-1")).toBe("cancelled");
+  expect(f.commands).toEqual([expect.objectContaining({ type: "stop", itemId: "item-1" })]);
+});
+
+test("with channel chat on, Stop on a chat answer stops answering only, and Stop on the work message still stops the task", async () => {
+  const { f, root } = await stoppableTask();
+  await stateOf(f, "running");
+  await writeExperimentalSettings(f.home, { slackAgent: true });
+  const [conversation] = await sqlRows<{ id: string }>(
+    f.db,
+    "SELECT id FROM slack_conversation WHERE thread_ts = ?",
+    [root.ts],
+  );
+  const answerTs = "1800000000.000900";
+  const row = (id: string, seq: number, kind: string, actor: string, extra: string | null) =>
+    sqlRun(
+      f.db,
+      `INSERT INTO slack_message (id, conversation_id, workspace_id, seq, kind, actor_kind,
+         slack_user_id, ts, request_id, reply_to, state, text, created_at, updated_at)
+       VALUES (?, ?, 'W1', ?, ?, ?, 'SMEMBER', ?, 'slack-chat-q', ?, 'answered', 'x', 1, 1)`,
+      [
+        id,
+        conversation!.id,
+        seq,
+        kind,
+        actor,
+        kind === "answer" ? answerTs : "1800000000.000800",
+        extra,
+      ],
+    );
+  await row("chat-q", 9_001, "question", "slack_channel", null);
+  await row("chat-a", 9_002, "answer", "paws", "chat-q");
+  const chat = { channelChat: true };
+  await f.click("SMEMBER", { ts: answerTs, threadTs: root.ts }, { chat });
+  f.advance(60_000);
+  await f.settle();
+  expect(await taskStopJobs(f)).toEqual([]);
+  expect(f.commands).toEqual([]);
+  expect(await itemState(f, "item-1")).toBe("running");
+  expect(f.notice()).toBe(
+    "Stopped answering in this thread. ENG-1 keeps running. Reply stop ENG-1 to stop it.",
+  );
+  await f.click("SMEMBER", { ts: "1800000000.000500", threadTs: root.ts }, { chat });
   f.advance(60_000);
   await f.settle();
   expect(await itemState(f, "item-1")).toBe("cancelled");

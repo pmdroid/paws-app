@@ -47,6 +47,7 @@ import {
   recordSlackQuestionSteps,
   recordSlackReplySteps,
   slackAnswerWithdrawnSteps,
+  slackChannelAnswerAtSteps,
   slackHistorySteps,
   slackQuestionSteps,
   workspaceMemberSteps,
@@ -289,6 +290,8 @@ type Chat = Place & {
   mentionTs: string;
   question: string;
   text: string;
+  sources?: string[];
+  requestId?: string;
 };
 type Payload = Reply | Notice | Chat | SlackTaskPost | SlackStatusPost;
 
@@ -304,6 +307,14 @@ export type SlackChannelChatLane = {
     signal: AbortSignal;
     // Sources (repository, Linear issue, connection) the answer derives from.
   }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
+  // Whether the sources an answer derives from may still be published, checked on every
+  // delivery attempt. Without it, an answer with sources is never delivered.
+  current?(request: {
+    workspaceId: string;
+    actor: SlackChannelActor;
+    requestId: string;
+    sources: readonly string[];
+  }): Promise<boolean>;
 };
 
 export type SlackChannelChat = {
@@ -862,7 +873,8 @@ export async function acceptSlackInteraction(
 ): Promise<void> {
   const { teamId, channelId, messageTs, actionId, value, slackUserId } = interaction;
   const stopping = actionId === SLACK_STOP_ACTION;
-  if (stopping && (await chatRollout(store, home, teamId, chat)) !== null) {
+  const chatting = stopping && (await chatRollout(store, home, teamId, chat)) !== null;
+  if (chatting) {
     const place = { teamId, channelId, threadTs: interaction.threadTs, slackUserId };
     await stopSlackChat(store, home, { appId: interaction.appId, place }, interaction.actionTs, at);
   }
@@ -890,9 +902,14 @@ export async function acceptSlackInteraction(
       interaction,
     };
     if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return false;
+    const chatOnly =
+      chatting &&
+      !!conversation &&
+      (yield* slackChannelAnswerAtSteps(q, conversation.id, messageTs));
+    const scope = chatOnly ? "conversation" : "thread";
     const stopped =
       member && actionId === SLACK_STOP_ACTION
-        ? yield* stopSteps(q, home, place, conversation.id, interaction.actionTs, at)
+        ? yield* stopSteps(q, home, place, conversation.id, interaction.actionTs, at, scope)
         : false;
     if (gate?.kind !== "member" || !decision) return stopped === "task";
     const click = {
@@ -1507,6 +1524,7 @@ export function createSlackThreads<Profile>(options: {
       const current = yield* slackQuestionSteps(q, requestId);
       if (current?.state !== "pending" || current.deletedAt !== null) return "refused";
       const text = `<@${slackUserId}> ${answer}`;
+      const derived = [...new Set(outcome.sources ?? [])].toSorted();
       const payload: Payload = {
         ...place,
         kind: "chat",
@@ -1515,6 +1533,7 @@ export function createSlackThreads<Profile>(options: {
         mentionTs: mention.ts,
         question,
         text,
+        ...(derived.length ? { sources: derived, requestId } : {}),
       };
       const row = {
         target: "slack" as const,
@@ -1524,7 +1543,6 @@ export function createSlackThreads<Profile>(options: {
       };
       const outboxId = yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
       const invalidatedAt = current.text === question ? null : now();
-      const derived = [...new Set(outcome.sources ?? [])].toSorted();
       const answered = { outboxId, text, invalidatedAt, sources: derived };
       yield* recordSlackAnswerSteps(q, current, answered, now());
       return "queued";
@@ -2730,9 +2748,18 @@ export function createSlackThreads<Profile>(options: {
       }
       return true;
     }
+    const chatSourcesCurrent = async (chat: Chat) => {
+      const sources = chat.sources ?? [];
+      if (!sources.length) return true;
+      const check = options.channelReplies?.()?.current;
+      if (!check || !chat.requestId) return false;
+      const { workspaceId, actor, requestId } = chat;
+      return check({ workspaceId, actor, requestId, sources }).catch(() => false);
+    };
     const sourceCurrent = async () =>
       payload.kind === "chat"
-        ? slackAgentRevisionCurrent(home, payload.rollout)
+        ? (await slackAgentRevisionCurrent(home, payload.rollout)) &&
+          (await chatSourcesCurrent(payload))
         : payload.kind !== "reply" ||
           currentSources(payload, payload.userId, payload.sources ?? [], context.signal);
     const allowed = (await store.run(allowedSteps)) && (await sourceCurrent());

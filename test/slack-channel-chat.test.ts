@@ -108,6 +108,12 @@ async function fixture(
     releases: [] as (() => void)[],
     hold: false,
     outcomes: [] as { status: string; text?: string; sources?: string[] }[],
+    publishable: true,
+    checked: [] as readonly string[][],
+    async current(request: { sources: readonly string[] }) {
+      lane.checked = [...lane.checked, [...request.sources]];
+      return lane.publishable;
+    },
     async reply(request: LaneRequest) {
       lane.requests.push(request);
       if (lane.hold) await new Promise<void>((resolve) => lane.releases.push(resolve));
@@ -1112,4 +1118,31 @@ test("turning the switch off while the provider answers publishes nothing, and t
   expect(f.model!.transport.calls).toHaveLength(1);
   expect(f.lane.requests).toEqual([]);
   expect(f.posted.map((post) => post.method)).toContain("conversations.open");
+});
+
+test("an answer's tool sources are rechecked on every delivery attempt, so a grant revoked before a retry withholds it", async () => {
+  const f = await fixture();
+  const source = "tool:G1:K1:sentry.issues:proj:1";
+  f.lane.outcomes.push({ status: "answered", text: "3 timeouts", sources: [source] });
+  f.limited.push("chat.startStream");
+  await f.deliver(f.mention("SMAYA", "checkout timeouts?"));
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  await f.flush();
+  expect(f.answers()).toEqual([]);
+  expect(f.lane.checked.length).toBeGreaterThan(0);
+  f.lane.publishable = false;
+  f.advance(2_000);
+  await f.settle();
+  expect(f.limited).toEqual([]);
+  expect(f.answers()).toEqual([]);
+  expect(
+    (await f.messages()).filter((row) => row.kind === "answer").map((row) => row.state),
+  ).toEqual(["withheld"]);
+
+  f.lane.publishable = true;
+  f.lane.outcomes.push({ status: "answered", text: "latency is flat", sources: [source] });
+  await f.deliver(f.mention("SLEO", "and latency?"));
+  await f.settle();
+  expect(f.answers()).toEqual([{ to: "SLEO", text: "<@SLEO> latency is flat" }]);
+  expect(f.lane.checked.every((sources) => sources.join() === source)).toBe(true);
 });

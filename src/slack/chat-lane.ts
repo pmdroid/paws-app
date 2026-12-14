@@ -1,6 +1,7 @@
 import type { SlackChat, SlackChatTools, SlackModelSettings } from "../slack-model";
 import type { ToolContext, ToolDependency, ToolGrants } from "../tool-grants";
 import type { BoundTools, ToolRegistry } from "../tool-registry";
+import type { SlackChannelActor } from "./actor";
 import type { SlackChannelChatLane } from "./threads";
 
 export type SlackChatLaneTools = {
@@ -11,14 +12,46 @@ export type SlackChatLaneTools = {
 const sourceOf = ({ grantId, connectionId, operation, resource }: ToolDependency) =>
   `tool:${grantId}:${connectionId}:${operation}:${resource}`;
 
-function chatTools(bound: BoundTools): SlackChatTools | undefined {
+function dependencyOf(source: string): ToolDependency | null {
+  const [kind, grantId, connectionId, operation, ...rest] = source.split(":");
+  const resource = rest.join(":");
+  if (kind !== "tool" || !grantId || !connectionId || !operation || !resource) return null;
+  return { grantId, connectionId, operation, resource };
+}
+
+function contextOf(
+  workspaceId: string,
+  actor: SlackChannelActor,
+  modelProvider: string,
+  requestId: string,
+): ToolContext {
+  const { teamId, channelId, slackUserId, generation, policyRevision } = actor;
+  return {
+    workspaceId,
+    actor: { kind: "slack_channel", teamId, slackUserId },
+    destination: {
+      kind: "slack_channel",
+      teamId,
+      channelId,
+      external: false,
+      generation,
+      revision: policyRevision,
+    },
+    modelProvider,
+    requestId,
+  };
+}
+
+function chatTools(bound: BoundTools, routed: () => Promise<boolean>): SlackChatTools | undefined {
   if (!bound.definitions.length) return undefined;
   return {
     definitions: bound.definitions.map((definition) => ({
       ...definition,
     })) as SlackChatTools["definitions"],
-    call: (name, args, { toolCallId, signal }) =>
-      bound.call(name, args, { callId: toolCallId, signal }),
+    call: async (name, args, { toolCallId, signal }) => {
+      if (!(await routed())) throw new Error("The Slack model provider changed.");
+      return bound.call(name, args, { callId: toolCallId, signal });
+    },
   };
 }
 
@@ -28,27 +61,26 @@ export function slackChatLane(options: {
   tools?: SlackChatLaneTools;
 }): SlackChannelChatLane {
   const { chat, settings, tools } = options;
+  const provider = async (workspaceId: string) => {
+    const route = await settings.route(workspaceId);
+    return route.agent === "api" ? route.provider : null;
+  };
   return {
+    async current({ workspaceId, actor, requestId, sources }) {
+      const dependencies = sources.map(dependencyOf);
+      if (!tools || dependencies.some((dependency) => dependency === null)) return false;
+      const modelProvider = await provider(workspaceId);
+      if (!modelProvider) return false;
+      const context = contextOf(workspaceId, actor, modelProvider, requestId);
+      return tools.grants.recheck(context, dependencies as ToolDependency[], "publication");
+    },
     async reply({ workspaceId, actor, requestId, attempt, snapshot, signal }) {
       const route = await settings.route(workspaceId);
       if (route.agent !== "api") return { status: "refused" };
-      const { teamId, channelId, slackUserId, generation, policyRevision } = actor;
-      const context: ToolContext = {
-        workspaceId,
-        actor: { kind: "slack_channel", teamId, slackUserId },
-        destination: {
-          kind: "slack_channel",
-          teamId,
-          channelId,
-          external: false,
-          generation,
-          revision: policyRevision,
-        },
-        modelProvider: route.provider,
-        requestId,
-      };
+      const context = contextOf(workspaceId, actor, route.provider, requestId);
+      const routed = async () => (await provider(workspaceId)) === route.provider;
       const bound = tools ? await tools.registry.bind(context, { signal }) : null;
-      const adapted = bound ? chatTools(bound) : undefined;
+      const adapted = bound ? chatTools(bound, routed) : undefined;
       const outcome = await chat.answer({
         workspaceId,
         requestId,
@@ -70,6 +102,7 @@ export function slackChatLane(options: {
           resource,
         }),
       );
+      if (!(await routed())) return { status: "refused" };
       if (tools && !(await tools.grants.recheck(context, dependencies, "publication")))
         return { status: "refused" };
       const sources = [...new Set(dependencies.map(sourceOf))].toSorted();

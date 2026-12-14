@@ -41,6 +41,7 @@ function world(answer: (request: SlackChatRequest) => Promise<SlackChatOutcome>)
     calls: [] as unknown[],
     rechecks: [] as unknown[],
     publishable: true,
+    route: route as Record<string, unknown>,
   };
   const bound: BoundTools = {
     definitions: [{ name: "sentry_issues", description: "d", inputSchema: { type: "object" } }],
@@ -53,7 +54,7 @@ function world(answer: (request: SlackChatRequest) => Promise<SlackChatOutcome>)
   const chat: SlackChat = { answer };
   const lane = slackChatLane({
     chat,
-    settings: { route: async () => route as never },
+    settings: { route: async () => log.route as never },
     tools: {
       registry: {
         bind: async (context) => (log.binds.push(context), bound),
@@ -76,7 +77,7 @@ function world(answer: (request: SlackChatRequest) => Promise<SlackChatOutcome>)
       snapshot,
       signal: new AbortController().signal,
     } as Parameters<SlackChannelChatLane["reply"]>[0]);
-  return { log, ask };
+  return { log, ask, lane };
 }
 
 const answered = (text: string): SlackChatOutcome =>
@@ -146,4 +147,35 @@ test("failures map to stopped, a retry or a refusal, never to another backend", 
     const w = world(async () => failed(failure, retryable));
     expect({ failure, ...(await w.ask()) }).toEqual({ failure, status });
   }
+});
+
+test("each delivery attempt rechecks the answer's sources, and a revoked grant or unparsable source stops it", async () => {
+  const w = world(async () => answered("ok"));
+  const request = { workspaceId: "W1", actor, requestId: "R1" };
+  const sources = ["tool:G1:K1:sentry.issues:proj:1"];
+  expect(await w.lane.current!({ ...request, sources })).toBe(true);
+  expect(w.log.rechecks).toEqual([
+    { requestId: "R1", dependencies: [READ], surface: "publication" },
+  ]);
+  w.log.publishable = false;
+  expect(await w.lane.current!({ ...request, sources })).toBe(false);
+  w.log.publishable = true;
+  expect(await w.lane.current!({ ...request, sources: ["repo:x"] })).toBe(false);
+  w.log.route = { agent: "runner" };
+  expect(await w.lane.current!({ ...request, sources })).toBe(false);
+});
+
+test("a provider switch during the answer blocks further tool reads and refuses the answer", async () => {
+  let thrown: unknown = null;
+  const w = world(async (request) => {
+    w.log.route = { ...route, provider: "openai" };
+    const signal = new AbortController().signal;
+    await request.tools!.call("sentry_issues", {}, { toolCallId: "c1", signal }).catch((error) => {
+      thrown = error;
+    });
+    return answered("3 timeouts");
+  });
+  expect(await w.ask()).toEqual({ status: "refused" });
+  expect(thrown).toBeInstanceOf(Error);
+  expect(w.log.calls).toEqual([]);
 });
