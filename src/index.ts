@@ -542,7 +542,9 @@ import {
   createLocalRunBundleObjects,
   createS3RunBundleObjects,
   loadRunBundleKey,
+  publishStoredBundle,
   RUN_BUNDLE_KEY_FILE,
+  type RunBundles,
 } from "./runner-bundles";
 import {
   loadRunnerTranscriptStores,
@@ -574,6 +576,7 @@ import {
   fetchRunnerCandidate,
   type GitHubCommits,
   remoteCommandsGoneSteps,
+  type StoredCheckpoint,
   storedSessionMoveSteps,
 } from "./runner-backend";
 
@@ -1786,6 +1789,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       commit: (sha, signal) => readCommit({ ...read(), sha, signal }),
     };
   };
+  const storedCheckpoint =
+    (bundles: RunBundles) =>
+    async (itemId: string, workspaceId: string): Promise<StoredCheckpoint | null> => {
+      const receipt = await bundles.latest(itemId, workspaceId, "checkpoint");
+      if (!receipt) return null;
+      const [owner = "", repo = ""] = receipt.repository.split("/");
+      const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
+      return {
+        ...receipt,
+        async publish(ref, expected) {
+          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
+          if (!binding)
+            throw new Error(`The GitHub App installation does not cover ${owner}/${repo}.`);
+          return publishStoredBundle(receipt, { ...binding, bundles, ref, expected });
+        },
+      };
+    };
   const sourceRepository = installedSourceRepository();
   const deployLag = createDeployLagCheck(
     store,
@@ -1804,7 +1824,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               loadSettings(paths.home).agentSettings?.failoverContext ?? "note",
             checkpointBot: repositoryAccess?.checkpointBot,
             ...(!githubMirrorsOn(loadSettings(paths.home))
-              ? { storedCandidates: githubCommits }
+              ? {
+                  storedCandidates: githubCommits,
+                  ...(coordinator.runBundles && {
+                    storedCheckpoint: storedCheckpoint(coordinator.runBundles),
+                  }),
+                }
               : {}),
             placement,
             instanceId: instance.id,

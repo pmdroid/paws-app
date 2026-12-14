@@ -357,6 +357,7 @@ export function createRemoteAgentRunner(options: {
     repository: string,
   ) => Promise<NonNullable<Extract<RunnerCommand, { type: "run" }>["checkpointBot"]>>;
   storedCandidates?: (repository: { owner: string; repo: string }) => GitHubCommits;
+  storedCheckpoint?: (itemId: string, workspaceId: string) => Promise<StoredCheckpoint | null>;
   now?: () => number;
   mono?: () => number;
   pollIntervalMs?: number;
@@ -1405,6 +1406,22 @@ export function createRemoteAgentRunner(options: {
                 })
               : null;
             if (hidden === wip) return { sha: wip, branch };
+            const stored = branch
+              ? await options.storedCheckpoint?.(itemId, selected.workspaceId)
+              : null;
+            if (
+              stored &&
+              stored.candidateSha === wip &&
+              stored.baseSha === recorded &&
+              stored.repository === `${repository.owner}/${repository.repo}`
+            ) {
+              await check();
+              await stored.publish(checkpointRef(branch), hidden);
+              journal(
+                `item ${itemId}: restored checkpoint ${wip.slice(0, 7)} from its stored bundle over ${hidden ? `unrecorded ${hidden.slice(0, 7)}` : "a missing ref"}; later changes may be lost`,
+              );
+              return { sha: wip, branch };
+            }
             if (!tip)
               throw new Error(
                 `Paws could not restore the saved work at ${wip.slice(0, 7)} from ${branch}: GitHub does not hold it`,
@@ -3579,6 +3596,12 @@ export function createRemoteAgentRunner(options: {
   };
 }
 
+export type StoredCheckpoint = {
+  repository: string;
+  candidateSha: string;
+  baseSha: string;
+  publish(ref: string, expected: string | null): Promise<unknown>;
+};
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";
 export { createConsultations, type ConsultOutcome, type ConsultRequest } from "./consult";
