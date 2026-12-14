@@ -26,7 +26,6 @@ import {
   recordItemPullRequest,
   recordLinearInstallation,
   saveCheckpoint,
-  type Db,
 } from "../src/db";
 import { isTransient, setJournalSink } from "../src/core";
 import {
@@ -105,40 +104,6 @@ test("a head whose push keeps failing starts from the PR branch head and names t
   expect(result.wipCommit, result.detail).toBe(result.prHead);
   // The dispatched command carried the handoff, so the checkpoint no longer holds it.
   expect(result.pendingAfter, result.detail).toBeUndefined();
-});
-
-test("the starting commit is an observed start phase until the work is sent, then nothing remains", async () => {
-  const seen: { source: string; code: string; runnerId: unknown }[][] = [];
-  const rows = (db: Db) =>
-    db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            source: q.t.itemPhaseObservation.source,
-            code: q.t.itemPhaseObservation.code,
-            context: q.t.itemPhaseObservation.context,
-          })
-          .from(q.t.itemPhaseObservation),
-      ),
-    );
-  const result = await startScenario({
-    local: ["Lost one"],
-    push: "works",
-    async duringPush(db) {
-      seen.push(
-        (await rows(db)).map((row) => ({
-          source: row.source.split(":").slice(0, 2).join(":"),
-          code: row.code,
-          runnerId: (row.context as { runnerId?: unknown } | null)?.runnerId,
-        })),
-      );
-    },
-  });
-  expect(result.pushes, result.detail).toBe(1);
-  expect(seen, result.detail).toEqual([
-    [{ source: "start:implementer", code: "start_commit", runnerId: expect.any(String) }],
-  ]);
-  expect(result.observations, result.detail).toEqual([]);
 });
 
 test("an item branch never pushed to a repository whose default branch is master is still pushed", async () => {
@@ -474,7 +439,6 @@ async function startScenario(input: {
     stored?: { ancestry?: "fails-once" };
   };
   replaced?: "candidate" | "published" | "foreign" | "chosen";
-  duringPush?: (db: Db) => Promise<void>;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-start-commit-"));
   const source = join(root, "source");
@@ -579,7 +543,6 @@ async function startScenario(input: {
       throw new Error("fatal: unable to access GitHub: The requested URL returned error: 502");
     if (args.includes("push")) {
       pushes++;
-      if (pushes === 1) await input.duringPush?.(db);
       if (pushes === 1 && input.moveDuringPush) {
         await commit(worktree, "Concurrent commit");
         await adopt();
@@ -853,9 +816,7 @@ async function startScenario(input: {
         });
     }
     const stored = await getWorkItem(db, item.id);
-    const observations = await db.run((q) => q.all(q.orm.select().from(q.t.itemPhaseObservation)));
     return {
-      observations,
       error,
       base,
       head: storedMode

@@ -10,7 +10,6 @@ export type ItemActivityFacts = {
   liveRunner: string | null;
   pinnedRunner: string | null;
   liveJob: boolean;
-  claimedJob: boolean;
   ciWaitSince: number | null;
   slotWait: { since: number | null; runners: string[] } | null;
   usagePause: UsagePause | null;
@@ -81,7 +80,6 @@ export function* itemActivityFactsForItemsSteps(
   const facts = new Map<string, ItemActivityFacts>();
   for (const item of items) {
     let liveJob = false;
-    let claimedJob = false;
     let ciWaitSince: number | null = null;
     let slotWait: ItemActivityFacts["slotWait"] = null;
     for (const row of jobs) {
@@ -90,7 +88,6 @@ export function* itemActivityFactsForItemsSteps(
         awakeWait?: { kind?: string; worker?: string; attempt?: number; since?: number };
       };
       const claimed = row.status === "running" && (row.lockedUntil ?? 0) > now;
-      claimedJob ||= claimed;
       const wait = payload.awakeWait;
       const waits =
         claimed && wait?.worker === row.lockedBy && wait?.attempt === row.attempts
@@ -116,7 +113,6 @@ export function* itemActivityFactsForItemsSteps(
       liveRunner: live ? current.name : null,
       pinnedRunner: current?.name ?? null,
       liveJob,
-      claimedJob,
       ciWaitSince,
       slotWait,
       usagePause: item.currentRunId === null ? null : (pauses.get(item.currentRunId) ?? null),

@@ -86,9 +86,7 @@ import {
   RUNNER_RESERVATION_MS,
   runnerReservationHolder,
   unassignedRunnerReservationsSteps,
-  itemPhaseOperation,
   type Db,
-  type ItemPhaseOperation,
   type Q,
   type Steps,
   RUNNER_FULL,
@@ -201,7 +199,6 @@ import {
   SavedWorkRewritten,
   WORKSPACE_HOOK_LIMIT,
   systemClock,
-  ulid,
   type WorkspaceHook,
 } from "../core";
 import {
@@ -869,8 +866,7 @@ export function createRemoteAgentRunner(options: {
     handOverItem,
     runInProgress: (runId: string) => readers.has(runId),
     forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
-      const attemptWith = async (
-        startOperation: ItemPhaseOperation,
+      const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
         limit: UsageLimit | undefined,
@@ -1036,7 +1032,6 @@ export function createRemoteAgentRunner(options: {
                     )
                 : undefined,
             );
-        if (!attached && !input.prepareOnly) await startOperation.begin();
         const chosen = attached
           ? undefined
           : move.from
@@ -1053,15 +1048,8 @@ export function createRemoteAgentRunner(options: {
                 throw new Error(interruption.unidentified.join("; "), { cause: error });
               });
         const selected = attached?.selected ?? chosen!;
-        const clockPhase = attached || input.prepareOnly ? () => {} : clock;
-        const startSteps = { placement: "start_commit", start_commit: "prompt", prompt: "issue" };
-        const phase = async (name: "placement" | "start_commit" | "prompt" | "issue") => {
-          clockPhase(name);
-          const following = name === "issue" ? undefined : startSteps[name];
-          if (following) await startOperation.advance(following, { runnerId: selected.id });
-          else await startOperation.end();
-        };
-        await phase("placement");
+        const phase = attached || input.prepareOnly ? () => {} : clock;
+        phase("placement");
         const controller = new AbortController();
         const abort = () => controller.abort(input.signal?.reason);
         input.signal?.addEventListener("abort", abort, { once: true });
@@ -1150,7 +1138,7 @@ export function createRemoteAgentRunner(options: {
           if (transcriptBytes > 16_777_216) throw new Error("Remote transcript exceeds limit");
           appendFileSync(transcript, line, { mode: 0o600 });
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
-            clockPhase("first_tool_call");
+            phase("first_tool_call");
           await input.onEvent?.(event, origin);
         };
         try {
@@ -1576,7 +1564,7 @@ export function createRemoteAgentRunner(options: {
                 };
                 await owned((q) => recordItemCandidateSteps(q, candidate));
               }
-              await phase("start_commit");
+              phase("start_commit");
               // A run that leaves its pinned runner may continue its saved agent session there.
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
@@ -1825,7 +1813,7 @@ export function createRemoteAgentRunner(options: {
               const skillsInputId = promptInputs?.skillsInputId;
               const inputFiles = promptInputs?.inputFiles;
               const promptContext = promptInputs?.promptContext;
-              await phase("prompt");
+              phase("prompt");
               const generation =
                 ((await store.run((q) => runnerWorkGenerationSteps(q, selected.runId))) ?? 0) + 1;
               const issuedAt = now();
@@ -2161,7 +2149,7 @@ export function createRemoteAgentRunner(options: {
               }
               command = assigned;
               clearPlacementRace(store, itemId);
-              await phase("issue");
+              phase("issue");
               for (const notice of runtimeNotices)
                 await emit({ type: "progress", text: `${notice}\n` });
               // One start line names the runner, the repository and the runtimes it installs.
@@ -3439,26 +3427,6 @@ export function createRemoteAgentRunner(options: {
           } finally {
             await releaseClaim();
           }
-        }
-      };
-      const attempt = async (
-        input: RunAgentOptions,
-        ...rest: Parameters<typeof attemptWith> extends [unknown, unknown, ...infer R] ? R : never
-      ) => {
-        const startOperation = itemPhaseOperation(store, {
-          itemId,
-          operationId: ulid(),
-          source: `start:${input.checksCommand ? "checks" : input.role}:${input.runId}`,
-          code: "placement",
-          runId: input.runId,
-          now,
-        });
-        try {
-          return await attemptWith(startOperation, input, ...rest);
-        } finally {
-          await startOperation
-            .end()
-            .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
         }
       };
       return async (input: RunAgentOptions) => {
