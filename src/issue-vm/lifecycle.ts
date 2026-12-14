@@ -263,7 +263,8 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      if (set.state === "failed" && options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      if (set.state === "failed" && !refusal && options.onPhase)
+        yield* options.onPhase(q, vm.itemId, at);
       if (oversize) {
         const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
         if (binding) {
