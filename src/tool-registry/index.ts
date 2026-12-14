@@ -1,5 +1,4 @@
 export {
-  SURFACE_LIMITS,
   openToolRegistry,
   type BoundTools,
   type RegistryTool,

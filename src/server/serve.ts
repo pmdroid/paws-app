@@ -156,7 +156,7 @@ import {
   handleConnectionAccessRequest,
   handleConnectionsSettingsRequest,
   homeConnections,
-  homeToolGrants,
+  homeConnectionTools,
   SLACK_MODEL_SETTINGS_PATH,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
@@ -1204,38 +1204,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     );
   }
   if (
-    (path === CONNECTION_ACCESS_PATH || path.startsWith(`${CONNECTION_ACCESS_PATH}/`)) &&
-    secrets.agentSettings &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const home = secrets.agentSettings.home;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
-    const connections = homeConnections(home, store);
-    return (
-      (await handleConnectionAccessRequest(request, {
-        home,
-        db: store,
-        connections,
-        grants: homeToolGrants(home, store, connections),
-        slackModel: homeSlackModel(home, store),
-        workspaceId,
-        csrfToken,
-        audit: (action, subject) =>
-          auditWorkspaceAccess(store, {
-            workspaceId: principal?.workspaceId ?? null,
-            userId: principal?.userId ?? null,
-            action,
-            subject,
-            now: Date.now(),
-          }),
-        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
-        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-      })) ?? Response.json({ error: "Not found" }, { status: 404 })
-    );
-  }
-  if (
     (path === CONNECTIONS_SETTINGS_PATH || path.startsWith(`${CONNECTIONS_SETTINGS_PATH}/`)) &&
     secrets.agentSettings &&
     secrets.store
@@ -1243,6 +1211,32 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    const home = secrets.agentSettings.home;
+    const caller = {
+      ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    };
+    const audit = (action: string, subject: string) =>
+      auditWorkspaceAccess(store, {
+        workspaceId,
+        userId: principal?.userId ?? null,
+        action,
+        subject,
+        now: Date.now(),
+      });
+    const connections = homeConnections(home, store);
+    if (path.startsWith(CONNECTION_ACCESS_PATH))
+      return (
+        (await handleConnectionAccessRequest(request, {
+          home,
+          connections,
+          tools: homeConnectionTools(home, store, connections),
+          workspaceId,
+          csrfToken,
+          audit,
+          ...caller,
+        })) ?? Response.json({ error: "Not found" }, { status: 404 })
+      );
     return (
       (await handleConnectionsSettingsRequest(request, {
         connections: homeConnections(secrets.agentSettings.home, store),
