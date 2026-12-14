@@ -1384,6 +1384,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           "POST",
           body,
           grantToken,
+          // Paws reads the whole bundle back before it answers.
+          BUNDLE_FINISH_TIMEOUT_MS,
         ),
       );
       const { outcome: _outcome, ...sent } = body;
@@ -1884,6 +1886,7 @@ export class GitHubReadExpiryError extends Error {
 
 const GITHUB_READ_TTL_MS = 60 * 60_000;
 const GITHUB_READ_CLOCK_SKEW_MS = 30_000;
+const BUNDLE_FINISH_TIMEOUT_MS = 55_000;
 
 export function githubReadExpiryAllowed(expiresAt: number, now: number): boolean {
   return expiresAt > now && expiresAt <= now + GITHUB_READ_TTL_MS + GITHUB_READ_CLOCK_SKEW_MS;

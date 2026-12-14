@@ -49,6 +49,7 @@ function conflict(): never {
 function unavailable(): never {
   throw new RunFileStorageError("Run bundle storage is unavailable");
 }
+const CHUNKS_AHEAD = 8;
 const receiptOf = ({ status: _s, storedBytes: _b, ...receipt }: RunBundleRow) =>
   receipt as RunBundleReceipt;
 
@@ -82,10 +83,24 @@ export function createRunBundles(options: {
       unavailable();
     }
   }
+  /** Reads ahead a few chunks so verifying a large bundle in object storage fits in a grant. */
   async function* chunks(row: RunBundleRow) {
     const digest = createHash("sha256");
-    for (let offset = 0; offset < row.storedBytes; offset += RUN_BUNDLE_CHUNK_BYTES) {
-      const bytes = await readChunk(row, offset);
+    const ahead: Promise<() => Buffer>[] = [];
+    for (let offset = 0; offset < row.storedBytes || ahead.length;) {
+      while (offset < row.storedBytes && ahead.length < CHUNKS_AHEAD) {
+        // Settled now, thrown when reached, so an abandoned read-ahead never goes unhandled.
+        ahead.push(
+          readChunk(row, offset).then(
+            (bytes) => () => bytes,
+            (error) => () => {
+              throw error;
+            },
+          ),
+        );
+        offset += RUN_BUNDLE_CHUNK_BYTES;
+      }
+      const bytes = (await ahead.shift()!)();
       digest.update(bytes);
       yield bytes;
     }
