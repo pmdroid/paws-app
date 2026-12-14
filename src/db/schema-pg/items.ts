@@ -659,3 +659,28 @@ export const itemCiRun = pgTable(
   },
   (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
 );
+
+export const itemPhaseObservation = pgTable(
+  "item_phase_observation",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    operationId: text("operation_id").notNull(),
+    source: text().notNull(),
+    code: text().notNull(),
+    itemVersion: bigint("item_version", { mode: "number" }).notNull(),
+    runId: text("run_id"),
+    generation: bigint({ mode: "number" }),
+    context: jsonb(),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    lastSignalAt: bigint("last_signal_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.itemId, table.operationId],
+      name: "item_phase_observation_item_id_operation_id_pk",
+    }),
+    index("item_phase_observation_source").on(table.itemId, table.source),
+  ],
+);

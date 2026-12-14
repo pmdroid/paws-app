@@ -14,6 +14,8 @@ export * from "./review-replies";
 export * from "./suggested-findings";
 export * from "./runner-capacity";
 export * from "./runner-verdicts";
+export * from "./item-phase-observations";
+export * from "./item-phase-facts";
 export * from "./decisions";
 export * from "./decision-memory";
 export * from "./dispatcher";

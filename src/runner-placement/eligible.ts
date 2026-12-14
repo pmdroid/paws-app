@@ -196,7 +196,6 @@ export function* itemOwnerScopeSteps(q: Q, itemId: string) {
 
 export type ItemOwnerScope = { workspaceId: string; teamId: string; ownerUserId: string };
 
-/** The item's owner scope, or which link is missing when it can't be resolved. */
 export function* itemOwnerScopeOutcomeSteps(
   q: Q,
   itemId: string,

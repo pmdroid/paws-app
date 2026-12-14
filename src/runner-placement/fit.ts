@@ -557,7 +557,6 @@ export function* itemRunnerVerdictsSteps(
   return runnerVerdictsOnly(yield* itemRunnerVerdictsOutcomeSteps(q, store, input, checks));
 }
 
-/** Like `itemRunnerVerdictsSteps`, but says why there are no verdicts instead of null. */
 export function* itemRunnerVerdictsOutcomeSteps(
   q: Q,
   store: Db,
