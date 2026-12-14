@@ -191,7 +191,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     if (!session.organizationId) throw unavailable({ missing: "workspace_missing" });
     const access = yield* getLinearSessionAccessSteps(q, session.sessionId);
     if (access === "team_removed") throw unavailable({ missing: "team_missing" });
-    if (access !== "allowed") throw unavailable({ missing: "access_pending", access: "workspace" });
+    if (access !== "allowed") throw unavailable({ missing: "access_pending" });
     if (input.sessionId && item && item.sessionKey !== input.sessionId)
       throw new PlacementUnavailableError("Runner task session changed", {
         missing: "authority_changed",
@@ -291,8 +291,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     )
       throw new PlacementUnavailableError("Runner repository is outside workspace access", {
         missing: "access_pending",
-        access: "repository",
-        denied: true,
       });
     const requester = current.ownership
       ? yield* workspaceUserIdForLinearUserSteps(q, current.ownership)
@@ -304,8 +302,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     if (!workspaceMemberUsable(yield* workspaceMemberSteps(q, current.workspace.id, requester)))
       throw new PlacementUnavailableError("Runner requester is not an active workspace member", {
         missing: "access_pending",
-        access: "workspace",
-        denied: true,
       });
     return {
       workspaceId: current.workspace.id,

@@ -42,13 +42,7 @@ const SOURCES: [RunnerVerdictsMissing, string][] = [
   [{ missing: "workspace_missing" }, "This issue has no linked workspace."],
   [{ missing: "team_missing" }, "The issue’s team isn’t linked to the workspace."],
   [{ missing: "owner_missing" }, "The issue owner isn’t linked to a workspace member."],
-  [{ missing: "access_pending", access: "repository" }, "Waiting for repository access"],
-  [{ missing: "access_pending", access: "workspace" }, "Waiting for workspace access"],
-  [{ missing: "access_pending", access: "repository", denied: true }, "Repository access required"],
-  [
-    { missing: "access_pending", access: "workspace", denied: true },
-    "Active workspace membership required",
-  ],
+  [{ missing: "access_pending" }, "Waiting for access"],
   [{ missing: "authority_changed" }, "Rechecking who can run this issue"],
   [{ missing: "unreported" }, "Runner eligibility has not been reported for this item"],
 ];
@@ -85,17 +79,6 @@ test("a plain null verdict reads as unreported, and a discarded one names no rea
     kind: "slots",
     text: "slots",
   });
-});
-
-test("a restricted reader never learns which access check failed", () => {
-  for (const access of ["repository", "workspace"] as const)
-    for (const denied of [undefined, true] as const)
-      expect(
-        runnerVerdictsMissingLine(
-          { missing: "access_pending", access, ...(denied ? { denied } : {}) },
-          "restricted",
-        ),
-      ).toBe("Waiting for access");
 });
 
 test("placement names the missing link instead of returning null", async () => {

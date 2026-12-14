@@ -194,7 +194,7 @@ export function* itemOwnerScopeSteps(q: Q, itemId: string) {
   return "missing" in found ? null : found;
 }
 
-export type ItemOwnerScope = { workspaceId: string; teamId: string; ownerUserId: string };
+type ItemOwnerScope = { workspaceId: string; teamId: string; ownerUserId: string };
 
 export function* itemOwnerScopeOutcomeSteps(
   q: Q,

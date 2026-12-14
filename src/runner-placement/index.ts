@@ -79,10 +79,8 @@ export {
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
   itemOwnerRunnerSetupNeedSteps,
-  itemOwnerScopeOutcomeSteps,
   itemOwnerScopeSteps,
   itemRepositoryRunnerSteps,
-  type ItemOwnerScope,
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";

@@ -64,8 +64,6 @@ export type RunnerVerdictsMissingCode =
 export type RunnerVerdictsMissing = {
   missing: RunnerVerdictsMissingCode;
   read?: "repository" | "labels";
-  access?: "repository" | "workspace";
-  denied?: true;
   vmDetail?: string;
 };
 
@@ -90,10 +88,7 @@ export function runnerVerdictsMissing(
   return isRunnerVerdictsMissing(outcome) ? outcome : null;
 }
 
-export function runnerVerdictsMissingLine(
-  missing: RunnerVerdictsMissing,
-  audience: "full" | "restricted" = "full",
-): string | null {
+export function runnerVerdictsMissingLine(missing: RunnerVerdictsMissing): string | null {
   switch (missing.missing) {
     case "discard":
       return null;
@@ -120,12 +115,7 @@ export function runnerVerdictsMissingLine(
     case "owner_missing":
       return "The issue owner isn’t linked to a workspace member.";
     case "access_pending":
-      if (audience === "restricted" || !missing.access) return "Waiting for access";
-      if (missing.access === "repository")
-        return missing.denied ? "Repository access required" : "Waiting for repository access";
-      return missing.denied
-        ? "Active workspace membership required"
-        : "Waiting for workspace access";
+      return "Waiting for access";
     case "authority_changed":
       return "Rechecking who can run this issue";
     case "unreported":
