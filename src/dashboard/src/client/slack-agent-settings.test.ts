@@ -21,7 +21,14 @@ type Server = {
   check: { at: number; failure: string | null } | null;
 };
 
-type Slack = { installed: boolean; channel: string | null; generation: number; bot: boolean };
+type Slack = {
+  installed: boolean;
+  channel: string | null;
+  generation: number;
+  bot: boolean;
+  revision: number;
+  hold?: Promise<unknown>;
+};
 
 let server: Server;
 let slack: Slack;
@@ -55,15 +62,24 @@ function view(): SlackModelView {
   };
 }
 
-function channel(method: string, body: Record<string, unknown> | null): Response {
+async function channel(method: string, body: Record<string, unknown> | null) {
+  await slack.hold;
   const installed = slack.installed ? { teamId: "T1" } : null;
   const current = () => slack.generation === 2;
   if (method === "PUT") {
+    const same = slack.channel === body!.channelId && current();
     if (!installed) return Response.json({ error: "Connect Slack first." }, { status: 409 });
+    if (slack.channel && current() && !same)
+      return Response.json({ error: "Another channel is already approved." }, { status: 409 });
     if (!slack.bot) return Response.json({ error: "Invite the bot first." }, { status: 422 });
-    Object.assign(slack, { channel: body!.channelId, generation: 2 });
+    if (!same) Object.assign(slack, { channel: body!.channelId, generation: 2 });
+    if (!same) slack.revision += 1;
   }
-  const bound = slack.channel && { teamId: "T1", channelId: slack.channel, revision: 1 };
+  const bound = slack.channel && {
+    teamId: "T1",
+    channelId: slack.channel,
+    revision: slack.revision,
+  };
   return Response.json({ installed, channel: bound && { ...bound, current: current() } });
 }
 
@@ -109,7 +125,7 @@ beforeEach(() => {
   globalThis.confirm = () => true;
   const empty = { provider: null, model: null, key: null, checked: null, check: null };
   server = { ...empty, revision: 0, agent: "runner", acknowledged: false };
-  slack = { installed: true, channel: null, generation: 2, bot: true };
+  slack = { installed: true, channel: null, generation: 2, bot: true, revision: 0 };
   calls = [];
   globalThis.fetch = (async (url: URL | string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -312,32 +328,70 @@ test("a workspace or role change clears the form and the key field", async () =>
 
 const channelPuts = () => sent("/api/workspaces/slack/channel");
 
-test("an existing approved channel shows with bot presence and no approval step", async () => {
-  slack.channel = "C0CHECKOUT";
+test("an existing approved channel shows without an approval step and checks the bot on request", async () => {
+  Object.assign(slack, { channel: "C0CHECKOUT", revision: 1 });
   const { root, $, click, set } = await mounted();
-  await until(() => $("#slack-channel-bot")?.dataset.bot === "present");
+  await until(() => $("#slack-channel-approved") !== null);
   expect($("#slack-channel-approved").textContent).toBe("Channel C0CHECKOUT is approved.");
+  expect($("#slack-channel-bot").dataset.bot).toBe("unknown");
   expect(root.querySelector("#slack-agent-channel-form")).toBeNull();
-  expect(channelPuts().map((call) => call.body)).toEqual([{ channelId: "C0CHECKOUT" }]);
+  expect(channelPuts()).toHaveLength(0);
   expect(root.textContent).toContain("without a Paws account");
   expect(root.textContent).toContain("Selecting a backend grants no tools");
 
   set("#slack-agent-model", "claude-opus-5-5");
-  expect($<HTMLButtonElement>('[data-slack-agent="channel-check"]').disabled).toBe(false);
+  set("#slack-agent-key", "sk-ant-typed-not-saved");
   await click("channel-check");
+  expect($("#slack-channel-bot").dataset.bot).toBe("present");
   expect($<HTMLInputElement>("#slack-agent-model").value).toBe("claude-opus-5-5");
-  expect(channelPuts()).toHaveLength(2);
+  expect($<HTMLInputElement>("#slack-agent-key").value).toBe("sk-ant-typed-not-saved");
+  expect(channelPuts().map((call) => call.body)).toEqual([{ channelId: "C0CHECKOUT" }]);
+  expect(slack.revision).toBe(1);
+});
+
+test("the model settings show before the channel read finishes", async () => {
+  let release = () => {};
+  slack.hold = new Promise<void>((resolve) => (release = resolve));
+  const { root, $ } = await mounted();
+  expect(root.querySelector("#slack-agent-form")).not.toBeNull();
+  expect($("#slack-channel-install").textContent).toBe("Checking Slack…");
+  release();
+  await until(() => $("#slack-channel-id") !== null);
 });
 
 test("a removed bot shows as missing until it is invited again", async () => {
-  Object.assign(slack, { channel: "C0CHECKOUT", bot: false });
+  Object.assign(slack, { channel: "C0CHECKOUT", bot: false, revision: 1 });
   const { root, $, click } = await mounted();
-  await until(() => $("#slack-channel-bot")?.dataset.bot === "missing");
+  await until(() => $("#slack-channel-bot") !== null);
+  await click("channel-check");
+  expect($("#slack-channel-bot").dataset.bot).toBe("missing");
   expect($("#slack-channel-bot").textContent).toContain("Invite the bot in Slack");
   expect(root.querySelector("#slack-channel-error")).toBeNull();
   slack.bot = true;
   await click("channel-check");
   expect($("#slack-channel-bot").dataset.bot).toBe("present");
+});
+
+test("checking the bot after a revoke elsewhere approves nothing", async () => {
+  Object.assign(slack, { channel: "C0CHECKOUT", revision: 1 });
+  const { $, click } = await mounted();
+  await until(() => $("#slack-channel-bot") !== null);
+  Object.assign(slack, { channel: null, revision: 2 });
+  await click("channel-check");
+  expect(channelPuts()).toHaveLength(0);
+  expect(slack.channel).toBeNull();
+  expect($("#slack-channel-id")).not.toBeNull();
+  expect($("#slack-channel-error").textContent).toContain("changed in another session");
+});
+
+test("a confirm refused because another admin approved a channel shows the current approval", async () => {
+  const { $, set, submit } = await mounted();
+  await until(() => $("#slack-channel-id") !== null);
+  Object.assign(slack, { channel: "C0OTHER", revision: 1 });
+  set("#slack-channel-id", "C0SUPPORT");
+  await submit("#slack-agent-channel-form");
+  expect($("#slack-channel-approved").textContent).toBe("Channel C0OTHER is approved.");
+  expect($("#slack-channel-error").textContent).toBe("Another channel is already approved.");
 });
 
 test("with no channel bound an admin confirms one, and Slack's refusal keeps the typed ID", async () => {
@@ -354,6 +408,7 @@ test("with no channel bound an admin confirms one, and Slack's refusal keeps the
   await submit("#slack-agent-channel-form");
   expect($("#slack-channel-approved").textContent).toBe("Channel C0SUPPORT is approved.");
   expect($("#slack-channel-bot").dataset.bot).toBe("present");
+  expect(slack.revision).toBe(1);
   expect(channelPuts().map((call) => call.body!.channelId)).toEqual(["C0SUPPORT", "C0SUPPORT"]);
 });
 
