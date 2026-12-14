@@ -212,9 +212,9 @@ export function openToolRegistry(options: {
   limits?: Partial<Record<Surface, Partial<SurfaceLimits>>>;
   saved?: (workspaceId: string) => Promise<SavedLimits>;
 }): ToolRegistry {
-  const ajv = new Ajv2020({ strict: false, allErrors: false, validateSchema: false });
-
   function compile(tool: RegistryTool): ValidateFunction | null {
+    // One validator per schema: a shared instance refuses a second copy with the same root $id.
+    const ajv = new Ajv2020({ strict: false, allErrors: false, validateSchema: false });
     try {
       return ajv.compile(tool.inputSchema);
     } catch {

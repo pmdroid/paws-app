@@ -400,3 +400,22 @@ test("tools that are shells, raw network, writes or name collisions are never of
   const taken = await w.registry().bind(w.slack(), { taken: ["sentry_get_issue"] });
   expect(taken.definitions).toEqual([]);
 });
+
+test("a schema with a root $id binds on every request, not only the first", async () => {
+  const w = await world({
+    sources: (sentry) => [
+      {
+        id: "sentry-native",
+        tools: () => [
+          { ...sentry.tool, inputSchema: { ...sentry.tool.inputSchema, $id: "issue" } },
+        ],
+      },
+    ],
+  });
+  await w.grant("planning");
+  const registry = w.registry();
+  for (const _ of [1, 2])
+    expect((await registry.bind(w.planning)).definitions.map((tool) => tool.name)).toEqual([
+      "sentry_get_issue",
+    ]);
+});
