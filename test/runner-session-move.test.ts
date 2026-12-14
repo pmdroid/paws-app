@@ -18,6 +18,7 @@ import {
   recordLinearInstallation,
   runnerOccupancy,
   setJournalSink,
+  itemPhaseObservationsSteps,
   type Db,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
@@ -27,6 +28,7 @@ import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../sr
 import { handedOverFromSteps } from "../src/runner-placement";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
+import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -367,9 +369,22 @@ async function setup() {
       });
     }
   }
+  const phase = async (itemId: string, at = now) =>
+    (
+      await db.run((q) =>
+        currentPhasesForItemsSteps(q, [itemId], at, {
+          kind: "dashboard",
+          workspaceId: workspace.id,
+          runnerNames: "all",
+          issues: "all",
+          accessDetail: true,
+        }),
+      )
+    ).get(itemId)?.currentPhase;
   return {
     db,
     root,
+    phase,
     runners,
     userId,
     otherUserId,
@@ -415,7 +430,6 @@ const FALLBACK =
 test("a move with an eligible snapshot sends restoreSession and posts the restored notice once", async () => {
   let read: Buffer | undefined;
   const { onB, sealed, notices } = await context.move({
-    events: [{ type: "session_restore", restored: true }],
     // The new runner, holding the run's grant, reads the snapshot Paws sealed for A.
     async dispatched(command, runnerId) {
       const grant = await context.work.issueGrant({
@@ -431,6 +445,18 @@ test("a move with an eligible snapshot sends restoreSession and posts the restor
       ))
         parts.push(part);
       read = Buffer.concat(parts);
+      await context.work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        sequence: 1,
+        token: grant.token,
+        event: { type: "session_restore", restored: true },
+      });
+      await waitFor(
+        async () =>
+          (await context.phase(command.itemId))?.text === "Starting from the last checkpoint on B",
+      );
     },
   });
   expect(read?.equals(sealed!.bundle)).toBe(true);
@@ -471,11 +497,21 @@ const INELIGIBLE: [string, string, Parameters<Setup["move"]>[0]][] = [
 test.each(INELIGIBLE)(
   "an ineligible move falls back without restoreSession: %s",
   async (_name, reason, options) => {
+    let seen: string | undefined;
     try {
-      const { onB, notices } = await context.move(options);
+      const { onB, notices } = await context.move({
+        ...options,
+        dispatched: async (command) => {
+          seen = await waitFor(async () => {
+            const found = await context.phase(command.itemId);
+            return found?.code === "session_new" ? found.text : undefined;
+          });
+        },
+      });
       expect(onB.restoreSession).toBeUndefined();
       expect(onB.resumeSessionId).toBeUndefined();
       expect(notices).toEqual([`${FALLBACK} (${reason}).\n`]);
+      expect(seen).toStartWith("Starting a new session on B from the last pushed commit · ");
     } finally {
       await exec(sql`DELETE FROM agent_session_snapshot_chunk`);
       await exec(sql`DELETE FROM agent_session_snapshot`);
@@ -794,4 +830,53 @@ test("after checks ran on another runner, the next agent turn returns to the run
     await freeA();
     await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
   }
+});
+
+test("a held start shows its step with an unchanged since and leaves no row however it ends", async () => {
+  const { db, runners } = context;
+  await context.reset();
+  const record = await context.item();
+  await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.job).values({
+        queue: "item.start",
+        payload: { itemId: record.id },
+        runAt: context.now,
+        status: "running",
+        lockedUntil: context.now + 10_000_000,
+        createdAt: context.now,
+      }),
+    ),
+  );
+  const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
+  const turn = (held: Promise<void>) =>
+    context.backend.forItem(record.id)({
+      profile: { agent: "claude", model: "model" },
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: record.runId,
+      prompt: "Implement fixture",
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      testLane: () => held,
+    });
+  let refuse!: (error: Error) => void;
+  const refused = turn(new Promise((_, reject) => (refuse = reject)));
+  const preparing = await waitFor(async () => {
+    const found = await context.phase(record.id);
+    return found?.text === "Preparing starting commit" ? found : undefined;
+  });
+  expect(await context.phase(record.id, context.now + 1_953_000)).toEqual(preparing);
+  refuse(new Error("lane refused"));
+  await expect(refused).rejects.toThrow("lane refused");
+  expect(await rows()).toEqual([]);
+  const started = turn(Promise.resolve());
+  const command = (await context.next(runners.a)) as RunCommand;
+  await waitFor(async () => (await rows()).length === 0, { what: "the start row to end" });
+  await context.finish(command, runners.a);
+  await started;
+  await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
+  await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
 });

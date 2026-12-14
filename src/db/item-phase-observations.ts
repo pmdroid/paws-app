@@ -1,6 +1,6 @@
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { ulid } from "../core";
-import { type Q, type Steps } from "./db";
+import { type Db, type Q, type Steps } from "./db";
 import type { RunnerVerdictsMissing } from "./runner-verdicts";
 
 export type ItemPhaseObservation = {
@@ -138,4 +138,70 @@ export function* savePlacementObservationsSteps(
       volatile: ["vmDetail"],
       now,
     });
+}
+
+export function itemPhaseOperation(
+  store: Db,
+  input: {
+    itemId: string;
+    operationId: string;
+    source: string;
+    code: string;
+    runId: string;
+    now: () => number;
+  },
+) {
+  const { itemId, operationId, source, runId, now } = input;
+  return {
+    begin: (context: Record<string, unknown> = {}, code = input.code) =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o, workItem } = q.t;
+        const item = yield* q.one(
+          q.orm
+            .select({ version: workItem.version })
+            .from(workItem)
+            .where(eq(workItem.id, itemId))
+            .for("update"),
+        );
+        if (!item) return;
+        yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
+        const at = now();
+        yield* q.exec(
+          q.orm.insert(o).values({
+            itemId,
+            operationId,
+            source,
+            code,
+            itemVersion: item.version,
+            runId,
+            context,
+            startedAt: at,
+            lastSignalAt: at,
+          }),
+        );
+      }),
+    advance: (code: string, context: Record<string, unknown> = {}) =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        const at = now();
+        yield* q.exec(
+          q.orm
+            .update(o)
+            .set({ code, context, startedAt: at, lastSignalAt: at })
+            .where(and(eq(o.itemId, itemId), eq(o.operationId, operationId))),
+        );
+      }),
+    end: () =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        yield* q.exec(
+          q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.operationId, operationId))),
+        );
+      }),
+    clear: () =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
+      }),
+  };
 }

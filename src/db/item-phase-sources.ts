@@ -6,12 +6,14 @@ import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-ph
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
+import { usagePausesSteps } from "./usage-pause";
 
 export type ItemPhaseItem = {
   id: string;
   identifier: string;
   state: WorkItemState;
   version: number;
+  currentRunId: string | null;
   createdAt: number;
   stateSince: number | null;
   workspaceId: string | null;
@@ -36,6 +38,11 @@ export type ItemPhaseSources = {
   holds: Map<string, ItemPhaseHold>;
   positions: Map<string, number>;
   observations: ItemPhaseObservation[];
+  work: Map<
+    string,
+    { runnerName: string; live: boolean; acknowledgedAt: number | null; waitSince: number | null }
+  >;
+  pauses: Map<string, { resumeAt: number; pausedAt: number }>;
 };
 
 export function* itemPhaseSourcesSteps(
@@ -44,6 +51,7 @@ export function* itemPhaseSourcesSteps(
   now: number,
 ): Steps<ItemPhaseSources> {
   const { workItem: i, workItemEvent: e, linearSession: s, workspace: w } = q.t;
+  const { agentWait, runnerCommand } = q.t;
   const { job, runnerWork, runner, runnerSetupHold, itemHold, itemHoldInterval, queuePosition } =
     q.t;
   const ids = [...itemIds];
@@ -54,6 +62,7 @@ export function* itemPhaseSourcesSteps(
         identifier: i.linearIdentifier,
         state: i.state,
         version: i.version,
+        currentRunId: i.currentRunId,
         createdAt: i.createdAt,
         stateSince: sql<number | null>`(SELECT max(${e.at}) FROM ${e}
           WHERE ${e.itemId} = ${i.id} AND ${e.toState} = ${i.state} AND ${e.fromState} <> ${e.toState})`.mapWith(
@@ -82,18 +91,29 @@ export function* itemPhaseSourcesSteps(
         ),
       ),
   );
-  const leases = yield* q.all(
+  const work = yield* q.all(
     q.orm
-      .select({ itemId: i.id })
+      .select({
+        itemId: i.id,
+        runnerName: runner.name,
+        leaseUntil: runnerWork.leaseUntil,
+        acknowledgedAt: runnerCommand.acknowledgedAt,
+        waitSince: agentWait.startedAt,
+      })
       .from(runnerWork)
       .innerJoin(i, eq(i.currentRunId, runnerWork.runId))
-      .where(
-        and(
-          inArray(i.id, ids),
-          isNull(runnerWork.endedAt),
-          gt(runnerWork.leaseUntil, runnerLeaseCutoff(now)),
-        ),
-      ),
+      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
+      .leftJoin(runnerCommand, eq(runnerCommand.id, runnerWork.commandId))
+      .leftJoin(
+        agentWait,
+        and(eq(agentWait.runId, runnerWork.runId), eq(agentWait.generation, runnerWork.generation)),
+      )
+      .where(and(inArray(i.id, ids), isNull(runnerWork.endedAt))),
+  );
+  const leases = work.filter((row) => row.leaseUntil > runnerLeaseCutoff(now));
+  const pauses = yield* usagePausesSteps(
+    q,
+    items.flatMap((item) => (item.currentRunId ? [item.currentRunId] : [])),
   );
   const setupHolds = yield* q.all(
     q.orm
@@ -144,6 +164,13 @@ export function* itemPhaseSourcesSteps(
     ),
     positions: new Map(positions.map((row) => [row.itemId, row.position])),
     observations: yield* itemPhaseObservationsSteps(q, ids),
+    work: new Map(
+      work.map(({ itemId, leaseUntil, ...row }) => [
+        itemId,
+        { ...row, live: leaseUntil > runnerLeaseCutoff(now) },
+      ]),
+    ),
+    pauses,
   };
 }
 

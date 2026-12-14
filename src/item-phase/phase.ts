@@ -121,11 +121,110 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
   };
 }
 
+const START_TEXT: Record<string, string> = {
+  placement: "Placing on a runner",
+  start_commit: "Preparing starting commit",
+  prompt: "Preparing prompt",
+};
+
+const RESTORE_REASON: Record<string, string> = {
+  no_snapshot: "no saved session",
+  other_account: "different account",
+  not_installed: "missing agent",
+  download: "transfer failed",
+  integrity: "checksum mismatch",
+  unpack: "extraction failed",
+  load: "session could not load",
+};
+
+function observedPhase(
+  audience: PhaseAudience,
+  item: ItemPhaseItem,
+  sources: ItemPhaseSources,
+  prefixes: readonly string[],
+): Selected | null {
+  const row = sources.observations.find(
+    (found) =>
+      found.itemId === item.id &&
+      found.itemVersion === item.version &&
+      found.runId === item.currentRunId &&
+      prefixes.some((prefix) => found.source.startsWith(prefix)),
+  );
+  if (!row || !sources.live.has(item.id)) return null;
+  const name = row.context.runnerName;
+  const runner = seesRunner(audience, typeof name === "string" ? name : null) ? name : "the runner";
+  const reason = RESTORE_REASON[String(row.context.reason)];
+  const text =
+    START_TEXT[row.code] ??
+    {
+      issue: `Sending work to ${runner}`,
+      session_new: `Starting a new session on ${runner} from the last pushed commit${reason ? ` · ${reason}` : ""}`,
+      session_restore: `Starting from the last checkpoint on ${runner}`,
+      agent_working: `Agent working on ${runner}`,
+    }[row.code];
+  if (!text) return null;
+  return {
+    code: row.code,
+    text,
+    kind: "working",
+    since: row.startedAt,
+    lastSignalAt: row.lastSignalAt,
+    subject: row.operationId,
+  };
+}
+
+function turnPhase(
+  audience: PhaseAudience,
+  item: ItemPhaseItem,
+  sources: ItemPhaseSources,
+  now: number,
+): Selected | null {
+  if (!sources.live.has(item.id)) return null;
+  const pause = item.currentRunId ? sources.pauses.get(item.currentRunId) : undefined;
+  if (pause && pause.resumeAt > now)
+    return {
+      code: "usage_pause",
+      text: `Waiting for agent quota until ${new Date(pause.resumeAt).toISOString().slice(11, 16)} UTC`,
+      kind: "waiting",
+      since: pause.pausedAt,
+    };
+  const work = sources.work.get(item.id);
+  if (work && !work.live) return null;
+  const runner = work && seesRunner(audience, work.runnerName) ? work.runnerName : "the runner";
+  if (work?.waitSince != null)
+    return {
+      code: "tool_wait",
+      text: `Waiting for a tool on ${runner}`,
+      kind: "waiting",
+      since: work.waitSince,
+    };
+  const observed = observedPhase(audience, item, sources, ["start:", "restore:"]);
+  if (observed) return observed;
+  if (work && work.acknowledgedAt === null)
+    return {
+      code: "runner_accept",
+      text: `Waiting for ${runner} to accept the work`,
+      kind: "waiting",
+      since: null,
+    };
+  const turn = observedPhase(audience, item, sources, ["turn:"]);
+  if (work && !turn)
+    return {
+      code: "runner_preparing",
+      text: `Preparing on ${runner}`,
+      kind: "working",
+      since: work.acknowledgedAt,
+    };
+  return turn;
+}
+
 function queuedPhase(
   audience: PhaseAudience,
   item: ItemPhaseItem,
   sources: ItemPhaseSources,
 ): Selected {
+  const started = observedPhase(audience, item, sources, ["start:"]);
+  if (started) return started;
   const setup = sources.setupHolds.get(item.id);
   if (setup) {
     const runner = seesRunner(audience, setup.runnerName) ? setup.runnerName : "your runner";
@@ -183,7 +282,27 @@ function queuedPhase(
   };
 }
 
-function statePhase(audience: PhaseAudience, item: ItemPhaseItem, sources: ItemPhaseSources) {
+function statePhase(
+  audience: PhaseAudience,
+  item: ItemPhaseItem,
+  sources: ItemPhaseSources,
+  now: number,
+): Selected {
+  const turn =
+    item.state === "running" || item.state === "recovering"
+      ? turnPhase(audience, item, sources, now)
+      : item.state === "verifying"
+        ? observedPhase(audience, item, sources, ["start:"])
+        : null;
+  if (turn) return turn;
+  if (sources.work.get(item.id)?.live === false && turnStates.has(item.state))
+    return {
+      code: "no_activity",
+      text: "No current activity reported",
+      kind: "unknown",
+      since: null,
+      lastSignalAt: item.stateSince ?? item.createdAt,
+    };
   const entered = item.state === "planning" ? item.createdAt : (item.stateSince ?? item.createdAt);
   const inactive = INACTIVE[item.state];
   if (inactive)
@@ -211,6 +330,8 @@ function statePhase(audience: PhaseAudience, item: ItemPhaseItem, sources: ItemP
   return queuedPhase(audience, item, sources);
 }
 
+const turnStates = new Set<WorkItemState>(["running", "recovering"]);
+
 function iso(at: number | null | undefined): string | null {
   return at == null ? null : new Date(at).toISOString();
 }
@@ -226,7 +347,7 @@ export function* currentPhasesForItemsSteps(
   const phases = new Map<string, ItemPhase>();
   for (const item of sources.items) {
     if (item.workspaceId !== audience.workspaceId) continue;
-    const phase: Selected = statePhase(audience, item, sources);
+    const phase: Selected = statePhase(audience, item, sources, now);
     const lastSignalAt = phase.lastSignalAt === undefined ? phase.since : phase.lastSignalAt;
     const occurrence = createHash("sha256")
       .update(JSON.stringify([item.id, phase.code, phase.subject ?? null, phase.since]))

@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { WORK_ITEM_STATES } from "../src/core";
+import { WORK_ITEM_STATES, ulid } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
+  beginImplementRun,
   beginItemPhaseObservationSteps,
+  itemPhaseOperation,
   endItemPhaseObservationSteps,
   itemPhaseObservationsSteps,
   saveItemHolds,
@@ -256,4 +258,145 @@ test("ending an old operation leaves the newer one", async () => {
   expect(await db.run((q) => itemPhaseObservationsSteps(q, ["item"]))).toMatchObject([
     { operationId: second, code: "installing", startedAt: NOW + 1 },
   ]);
+});
+
+async function runningItem() {
+  const context = await world();
+  const { db, queue, pair } = context;
+  await queue("item");
+  const { run } = await beginImplementRun(db, "item", NOW);
+  const runnerId = await pair("box", 1, [REPOSITORY]);
+  await setState(db, "item", "running");
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.job).values({
+        queue: "run.resume",
+        payload: { itemId: "item" },
+        runAt: NOW,
+        status: "running",
+        lockedUntil: NOW + 10_000_000,
+        createdAt: NOW,
+      }),
+    (q) =>
+      q.orm.insert(q.t.runnerCommand).values({
+        id: "command",
+        runnerId,
+        runId: run.id,
+        generation: 1,
+        kind: "run",
+        envelope: {},
+        expiresAt: NOW + 10_000_000,
+      }),
+    (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: run.id,
+        runnerId,
+        workspaceId: context.workspace.id,
+        generation: 1,
+        runnerFence: 1,
+        commandId: "command",
+        leaseUntil: NOW + 10_000_000,
+      }),
+  );
+  let clock = NOW;
+  const operation = (source: string, code: string) =>
+    itemPhaseOperation(db, {
+      itemId: "item",
+      operationId: ulid(),
+      source: `${source}:${run.id}`,
+      code,
+      runId: run.id,
+      now: () => ++clock,
+    });
+  const update = (table: "runnerCommand" | "runnerWork", values: Record<string, number | null>) =>
+    seed(db, (q) => q.orm.update(q.t[table]).set(values));
+  return { ...context, run, operation, update };
+}
+
+test("a start step keeps its since until it advances, and ends with no row", async () => {
+  const { db, phase, operation, linear } = await runningItem();
+  expect(await phase("item")).toMatchObject({
+    code: "runner_accept",
+    text: "Waiting for box to accept the work",
+    since: null,
+  });
+  const start = operation("start:implementer", "placement");
+  await start.begin();
+  expect((await phase("item"))?.text).toBe("Placing on a runner");
+  await start.advance("start_commit");
+  const preparing = await phase("item");
+  expect(preparing).toMatchObject({ text: "Preparing starting commit", since: iso(NOW + 2) });
+  expect(await phase("item", undefined, NOW + 1_953_000)).toEqual(preparing!);
+  await start.advance("prompt");
+  expect((await phase("item"))?.text).toBe("Preparing prompt");
+  await start.advance("issue", { runnerName: "box" });
+  expect((await phase("item"))?.text).toBe("Sending work to box");
+  expect((await phase("item", linear))?.text).toBe("Sending work to the runner");
+  await start.end();
+  expect(await db.run((q) => itemPhaseObservationsSteps(q, ["item"]))).toEqual([]);
+});
+
+test("the turn ladder puts a quota pause, a tool wait and start rows ahead of runner work", async () => {
+  const { db, run, phase, operation, update } = await runningItem();
+  await update("runnerCommand", { acknowledgedAt: NOW + 5 });
+  expect(await phase("item")).toMatchObject({ text: "Preparing on box", since: iso(NOW + 5) });
+  const turn = operation("turn", "agent_working");
+  await turn.begin({ runnerName: "box" });
+  expect(await phase("item")).toMatchObject({ text: "Agent working on box", kind: "working" });
+  await operation("restore", "session_restore").begin({ runnerName: "box" });
+  expect((await phase("item"))?.text).toBe("Starting from the last checkpoint on box");
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.agentWait)
+      .values({ runId: run.id, generation: 1, startedAt: NOW + 7, waitingMs: 0 }),
+  );
+  expect(await phase("item")).toMatchObject({
+    text: "Waiting for a tool on box",
+    since: iso(NOW + 7),
+  });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.usagePause).values({
+      runId: run.id,
+      itemId: "item",
+      agent: "claude",
+      resumeAt: NOW + 3_600_000,
+      pausedAt: NOW + 8,
+    }),
+  );
+  expect(await phase("item")).toMatchObject({
+    code: "usage_pause",
+    text: `Waiting for agent quota until ${iso(NOW + 3_600_000).slice(11, 16)} UTC`,
+  });
+  await seed(db, (q) => q.orm.delete(q.t.usagePause));
+  await update("runnerWork", { leaseUntil: NOW - 10_000_000 });
+  expect((await phase("item"))?.kind).toBe("unknown");
+  await update("runnerWork", { leaseUntil: NOW + 10_000_000 });
+  await seed(db, (q) => q.orm.delete(q.t.agentWait));
+  await setState(db, "item", "recovering");
+  await seed(db, (q) => q.orm.update(q.t.workItem).set({ version: sql`version + 1` }));
+  expect((await phase("item"))?.text).toBe("Preparing on box");
+  await seed(db, (q) => q.orm.update(q.t.workItem).set({ currentRunId: null }));
+  await seed(db, (q) => q.orm.delete(q.t.runnerWork));
+  expect((await phase("item"))?.text).toBe("Recovering an interrupted turn");
+});
+
+test("a restore outcome names its reason and never claims a transfer for a missing snapshot", async () => {
+  const { phase, operation } = await runningItem();
+  const reasons = {
+    no_snapshot: "no saved session",
+    other_account: "different account",
+    not_installed: "missing agent",
+    download: "transfer failed",
+    integrity: "checksum mismatch",
+    unpack: "extraction failed",
+    load: "session could not load",
+  };
+  for (const [reason, text] of Object.entries(reasons)) {
+    await operation("restore", "session_new").begin({ runnerName: "box", reason }, "session_new");
+    const found = (await phase("item"))!.text;
+    expect(found).toBe(`Starting a new session on box from the last pushed commit · ${text}`);
+    if (reason === "no_snapshot") expect(found).not.toMatch(/transfer|download|load/i);
+    await operation("restore", "session_new").end();
+  }
 });

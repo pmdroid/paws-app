@@ -93,6 +93,7 @@ import {
   RUNNER_FULL,
   createRunWaker,
   whileJobSlotReleased,
+  itemPhaseOperation,
 } from "../db";
 import {
   ArtifactRejectedError,
@@ -202,6 +203,7 @@ import {
   WORKSPACE_HOOK_LIMIT,
   systemClock,
   type WorkspaceHook,
+  ulid,
 } from "../core";
 import {
   isInRunnerScope,
@@ -953,6 +955,15 @@ export function createRemoteAgentRunner(options: {
     handOverItem,
     runInProgress: (runId: string) => readers.has(runId),
     forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
+      const startPhase = (input: RunAgentOptions, runId: string) =>
+        itemPhaseOperation(store, {
+          itemId,
+          operationId: ulid(),
+          source: `start:${input.checksCommand ? "checks" : input.role}:${runId}`,
+          code: "placement",
+          runId,
+          now,
+        });
       const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
@@ -1120,23 +1131,78 @@ export function createRemoteAgentRunner(options: {
                     )
                 : undefined,
             );
-        const chosen = attached
-          ? undefined
-          : move.from
-            ? await selectAfterHandover(
-                itemId,
-                placementRequest,
-                limit,
-                move,
-                input.onEvent,
-                input.runId,
-              )
-            : await select(itemId, placementRequest, limit).catch((error: unknown) => {
-                if (!input.prepareOnly || !interruption.unidentified.length) throw error;
-                throw new Error(interruption.unidentified.join("; "), { cause: error });
-              });
+        const starting =
+          attached || input.prepareOnly || !runId ? undefined : startPhase(input, runId);
+        let phaseWrites: Promise<void> = Promise.resolve();
+        const queuePhase = (write: () => Promise<void>) => {
+          phaseWrites = phaseWrites
+            .then(write)
+            .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
+        };
+        const phaseStep = (write: () => Promise<void>) => {
+          queuePhase(write);
+          return phaseWrites;
+        };
+        if (starting) await phaseStep(() => starting.begin());
+        const chosen = await (
+          attached
+            ? Promise.resolve(undefined)
+            : move.from
+              ? selectAfterHandover(
+                  itemId,
+                  placementRequest,
+                  limit,
+                  move,
+                  input.onEvent,
+                  input.runId,
+                )
+              : select(itemId, placementRequest, limit).catch((error: unknown) => {
+                  if (!input.prepareOnly || !interruption.unidentified.length) throw error;
+                  throw new Error(interruption.unidentified.join("; "), { cause: error });
+                })
+        ).catch(async (error: unknown) => {
+          if (starting) await phaseStep(starting.end);
+          throw error;
+        });
         const selected = attached?.selected ?? chosen!;
-        const phase = attached || input.prepareOnly ? () => {} : clock;
+        const runPhase = (source: string, code: string) =>
+          itemPhaseOperation(store, {
+            itemId,
+            operationId: ulid(),
+            source: `${source}:${selected.runId}`,
+            code,
+            runId: selected.runId,
+            now,
+          });
+        const restoring = runPhase("restore", "session_new");
+        const turning = closeoutWork ? undefined : runPhase("turn", "agent_working");
+        if (!attached) {
+          queuePhase(restoring.clear);
+          if (turning) queuePhase(turning.clear);
+        }
+        let turnStarted = false;
+        const restored = (code: string, reason?: string) =>
+          phaseStep(async () =>
+            restoring.begin({ runnerName: await runnerName(selected.id), reason }, code),
+          );
+        const nextStart: Record<string, string> = {
+          placement: "start_commit",
+          start_commit: "prompt",
+          prompt: "issue",
+        };
+        const phase = (marker: string) => {
+          if (attached || input.prepareOnly) return;
+          clock(marker);
+          if (!starting) return;
+          const next = nextStart[marker];
+          if (next === "issue")
+            queuePhase(async () => {
+              const runner = await runnerName(selected.id);
+              await starting.advance(next, { runnerName: runner });
+            });
+          else if (next) queuePhase(() => starting.advance(next));
+          else if (marker === "issue") queuePhase(starting.end);
+        };
         phase("placement");
         const controller = new AbortController();
         const abort = () => controller.abort(input.signal?.reason);
@@ -1225,8 +1291,16 @@ export function createRemoteAgentRunner(options: {
           transcriptBytes += Buffer.byteLength(line);
           if (transcriptBytes > 16_777_216) throw new Error("Remote transcript exceeds limit");
           appendFileSync(transcript, line, { mode: 0o600 });
-          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call")
+          if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             phase("first_tool_call");
+            if (turning && !turnStarted) {
+              turnStarted = true;
+              queuePhase(async () => {
+                await restoring.end();
+                await turning.begin({ runnerName: await runnerName(selected.id) });
+              });
+            }
+          }
           await input.onEvent?.(event, origin);
         };
         try {
@@ -2295,6 +2369,7 @@ export function createRemoteAgentRunner(options: {
                   journal(
                     `session-restore item=${itemId} from=${restoreNotice.from} to=${restoreNotice.to} outcome=${restorePlan.failure}`,
                   );
+                  await restored("session_new", restorePlan.failure);
                   await emit({
                     type: "progress",
                     text: await sessionMoveNotice({
@@ -2600,6 +2675,9 @@ export function createRemoteAgentRunner(options: {
                 journal(
                   `session-restore item=${itemId} from=${notice.from} to=${notice.to} outcome=${event.restored ? "restored" : (event.reason ?? "load")}`,
                 );
+                await (event.restored
+                  ? restored("session_restore")
+                  : restored("session_new", event.reason ?? "load"));
                 await emit(
                   {
                     type: "progress",
@@ -3472,6 +3550,7 @@ export function createRemoteAgentRunner(options: {
             transcriptPath: transcript,
           };
         } finally {
+          if (starting) await phaseStep(starting.end);
           try {
             // A Paws restart leaves implementer work and response tasks running on the runner, and
             // a verifying item's Closeout review or check run; the startup resume or re-verify
@@ -3486,6 +3565,11 @@ export function createRemoteAgentRunner(options: {
                   : ((command.type === "run" && command.checkpoint !== false) ||
                       command.type === "task") &&
                     state === "running"));
+            if (!detached)
+              await phaseStep(async () => {
+                await restoring.end();
+                await turning?.end();
+              });
             if (!detached)
               try {
                 if (command?.type === "run")
