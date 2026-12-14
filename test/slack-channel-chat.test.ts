@@ -56,6 +56,7 @@ async function fixture(
   const unshared = { is_shared: false, is_ext_shared: false, is_org_shared: false };
   const channels: Record<string, Record<string, unknown>> = { C0ONE: { is_member: true } };
   const posted: { method: string; body: Record<string, unknown> }[] = [];
+  let ts = 1_700_000_000;
   const hooks: { info?: () => Promise<unknown> } = {};
   const limited: string[] = [];
   const slackFetch = async (url: string, init?: RequestInit) => {
@@ -82,7 +83,7 @@ async function fixture(
     posted.push({ method, body });
     if (method === "conversations.open")
       return Response.json({ ok: true, channel: { id: `D${id}` } });
-    return Response.json({ ok: true, ts: `1800000000.${String(posted.length).padStart(6, "0")}` });
+    return Response.json({ ok: true, ts: `${++ts}.${String(posted.length).padStart(6, "0")}` });
   };
   const lane = {
     requests: [] as LaneRequest[],
@@ -172,7 +173,6 @@ async function fixture(
   }
 
   let events = 0;
-  let ts = 1_700_000_000;
   const chat = { channelChat: setup.channelChat !== false };
   async function deliver(event: Record<string, unknown>, options: Record<string, unknown> = {}) {
     const raw = JSON.stringify({
@@ -294,8 +294,11 @@ test("two Slack users who never signed in to Paws each get their own answer in t
   ]);
   const records = f.lane.requests[1]!.prompt.split("\n")
     .slice(-3)
-    .map((line) => JSON.parse(line));
-  expect(records).toEqual([
+    .map((line) => JSON.parse(line) as Record<string, string>);
+  expect(records.map((record) => record.at)).toEqual(
+    records.map(() => expect.stringMatching(/^2023-11-14T\d\d:\d\d:\d\d\.000Z$/)),
+  );
+  expect(records.map(({ at: _at, ...record }) => record)).toEqual([
     { kind: "question", id: asked.ts, speaker: "<@SMAYA>", text: "compare checkout timeouts" },
     expect.objectContaining({ kind: "answer", speaker: "Paws", replyTo: asked.ts }),
     expect.objectContaining({ kind: "current", speaker: "<@SLEO>" }),
@@ -336,7 +339,10 @@ test("linked admins and unlinked speakers get the same channel request, and comm
   const strip = (request: LaneRequest) => ({
     keys: Object.keys(request).sort(),
     actor: { ...request.actor, slackUserId: "X" },
-    prompt: request.prompt.replaceAll(request.actor.slackUserId, "X").replace(/"id":"[^"]+"/, ""),
+    prompt: request.prompt
+      .replaceAll(request.actor.slackUserId, "X")
+      .replace(/"id":"[^"]+"/, "")
+      .replace(/"at":"[^"]+"/, ""),
   });
   expect(strip(admin!)).toEqual(strip(newcomer!));
   expect(admin!.prompt).toContain("nobody's Paws account or permissions apply here");
@@ -542,7 +548,10 @@ const records = (request: LaneRequest) =>
   request.prompt
     .split("Thread records:\n")[1]!
     .split("\n")
-    .map((line) => JSON.parse(line) as Record<string, string>);
+    .map((line) => {
+      const { at: _at, ...record } = JSON.parse(line) as Record<string, string>;
+      return record;
+    });
 // bigint columns read back as numbers on PGlite and as strings on Postgres.
 const tombstoned = (row: Record<string, string | number | null>) =>
   row.text === "" && Number(row.deleted_at) > 0;

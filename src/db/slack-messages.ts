@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, max } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, max } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { ulid } from "../core";
 import type { slackMessage } from "./schema-pg";
@@ -29,7 +29,9 @@ function* nextSeqSteps(q: Q, conversationId: string): Steps<number> {
 
 function* insertSteps(
   q: Q,
-  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt">,
+  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt" | "sources"> & {
+    sources?: string[];
+  },
 ): Steps<SlackMessage | null> {
   const { slackMessage } = q.t;
   const seq = yield* nextSeqSteps(q, values.conversationId);
@@ -73,7 +75,7 @@ export function* recordSlackQuestionSteps(
 export function* recordSlackAnswerSteps(
   q: Q,
   question: SlackMessage,
-  answer: { outboxId: number; text: string; invalidatedAt: number | null },
+  answer: { outboxId: number; text: string; invalidatedAt: number | null; sources?: string[] },
   now: number,
 ): Steps<SlackMessage | null> {
   const { conversationId, workspaceId, slackUserId, requestId } = question;
@@ -174,37 +176,74 @@ export function* settleSlackMessagesSteps(
       );
 }
 
-export type SlackHistory = { questions: SlackMessage[]; answers: SlackMessage[] };
+export type SlackChatCutoff = { ts: string; seq: number };
 
-export function* slackHistorySteps(
+export function* slackChatCutoffSteps(
+  q: Q,
+  input: { requestId: string; conversationId: string; ts: string },
+): Steps<SlackChatCutoff> {
+  const { slackChatInput, slackMessage } = q.t;
+  const stored = yield* q.one(
+    q.orm
+      .select({ ts: slackChatInput.cutoffTs, seq: slackChatInput.cutoffSeq })
+      .from(slackChatInput)
+      .where(eq(slackChatInput.requestId, input.requestId))
+      .orderBy(asc(slackChatInput.attempt))
+      .limit(1),
+  );
+  if (stored) return { ts: stored.ts, seq: Number(stored.seq) };
+  const last = yield* q.one(
+    q.orm
+      .select({ seq: max(slackMessage.seq) })
+      .from(slackMessage)
+      .where(eq(slackMessage.conversationId, input.conversationId)),
+  );
+  return { ts: input.ts, seq: Number(last?.seq ?? 0) };
+}
+
+export function* slackSnapshotRowsSteps(
   q: Q,
   conversationId: string,
-  beforeSeq: number,
-): Steps<SlackHistory> {
+  cutoff: SlackChatCutoff,
+): Steps<SlackMessage[]> {
   const { slackMessage } = q.t;
-  const where = and(
-    eq(slackMessage.conversationId, conversationId),
-    isNull(slackMessage.deletedAt),
-  );
   const latest = yield* q.all(
     q.orm
       .select()
       .from(slackMessage)
-      .where(where)
+      .where(
+        and(
+          eq(slackMessage.conversationId, conversationId),
+          lte(slackMessage.seq, cutoff.seq),
+          isNull(slackMessage.deletedAt),
+        ),
+      )
       .orderBy(desc(slackMessage.seq))
       .limit(HISTORY_ROWS),
   );
-  const rows = latest.reverse();
-  const questions = rows.filter((row) => row.kind === "question" && row.seq < beforeSeq);
-  const asked = new Set(questions.map((question) => question.id));
-  const answers = rows.filter(
-    (row) =>
-      row.kind === "answer" &&
-      row.state === "confirmed" &&
-      row.invalidatedAt === null &&
-      asked.has(row.replyTo ?? ""),
+  return latest.reverse();
+}
+
+export function* recordSlackChatInputSteps(
+  q: Q,
+  input: {
+    requestId: string;
+    attempt: number;
+    conversationId: string;
+    cutoff: SlackChatCutoff;
+    messageIds: string[];
+    sources: string[];
+    omitted: number;
+  },
+  now: number,
+): Steps<void> {
+  const { cutoff, ...rest } = input;
+  yield* q.exec(
+    q.orm
+      .insert(q.t.slackChatInput)
+      .values({ ...rest, cutoffTs: cutoff.ts, cutoffSeq: cutoff.seq, createdAt: now })
+      .onConflictDoNothing(),
   );
-  return { questions, answers };
 }
 
 export function* correctSlackMessageSteps(

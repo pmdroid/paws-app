@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { jsonb } from "./types";
 import { workItem } from "./items";
 import { inboxEvent, outbox } from "./outbox";
@@ -58,6 +68,7 @@ export const slackMessage = pgTable(
     replyTo: text("reply_to"),
     state: text().notNull(),
     text: text().notNull(),
+    sources: jsonb().$type<string[]>().notNull().default([]),
     editedTs: text("edited_ts"),
     invalidatedAt: bigint("invalidated_at", { mode: "number" }),
     deletedAt: bigint("deleted_at", { mode: "number" }),
@@ -86,6 +97,24 @@ export const slackMessage = pgTable(
       .on(table.outboxId)
       .where(sql`outbox_id IS NOT NULL`),
   ],
+);
+
+export const slackChatInput = pgTable(
+  "slack_chat_input",
+  {
+    requestId: text("request_id").notNull(),
+    attempt: integer().notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => slackConversation.id),
+    cutoffTs: text("cutoff_ts").notNull(),
+    cutoffSeq: bigint("cutoff_seq", { mode: "number" }).notNull(),
+    messageIds: jsonb("message_ids").$type<string[]>().notNull(),
+    sources: jsonb().$type<string[]>().notNull(),
+    omitted: integer().notNull(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.requestId, table.attempt] })],
 );
 
 export const slackThreadNote = pgTable(
