@@ -36,6 +36,7 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
+import { lostRunnerWorkCommandSteps } from "./runner-backend-reads";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import {
   claimRunFromSteps,
@@ -416,7 +417,9 @@ function* runnerHoldsWorkSteps(q: Q, item: WorkItemRecord, now: number) {
   return (
     (item.state === "running" || item.state === "verifying") &&
     item.currentRunId !== null &&
-    (yield* runnerHoldsRunWorkSteps(q, item.currentRunId, now, item.cancelRequested))
+    ((yield* runnerHoldsRunWorkSteps(q, item.currentRunId, now, item.cancelRequested)) ||
+      (!item.cancelRequested &&
+        (yield* lostRunnerWorkCommandSteps(q, item.currentRunId)) !== undefined))
   );
 }
 

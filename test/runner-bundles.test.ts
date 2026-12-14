@@ -9,7 +9,7 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
-import * as recovery from "../src/runner-backend/publication-recovery";
+import * as recovery from "../src/runner-backend";
 import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
@@ -18,6 +18,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
+type EditableCommand = { repository: { baseSha: string }; inputFiles?: { path: string }[] };
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const remoteUrl = "https://github.com/fixture/repository.git";
 const repository = { owner: "fixture", repo: "repository", remoteUrl, baseSha: "a".repeat(40) };
@@ -494,30 +495,51 @@ describe("run bundles", () => {
     expect(s.calls).toContain("GET /repos/fixture/repository/git/ref/heads/fix%23123");
   });
 
+  async function patchCommand(commandId: string, edit: (command: EditableCommand) => void) {
+    const envelope = (await db.run((q) => store.runnerCommandEnvelopeSteps(q, commandId)))!;
+    const signed = JSON.parse(envelope) as { payload: string };
+    const command = JSON.parse(Buffer.from(signed.payload, "base64url").toString("utf8"));
+    edit(command);
+    signed.payload = Buffer.from(JSON.stringify(command)).toString("base64url");
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runnerCommand)
+        .set({ envelope: signed })
+        .where(eq(q.t.runnerCommand.id, commandId)),
+    );
+  }
+
   async function lost(s: Awaited<ReturnType<typeof storedCandidate>>) {
-    const { runId, commandId: id } = s.access;
-    const lostWork = { id, runId, generation: 1 };
+    const { runId, commandId } = s.access;
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)
         .set({ branchName: "paws/item" })
         .where(eq(q.t.workItem.currentRunId, runId)),
     );
-    const scheduled = () =>
-      db.transaction((q) => recovery.recoverLostPublicationSteps(q, lostWork, clock));
-    expect(await scheduled()).toBe(true);
-    expect(await scheduled()).toBe(true);
-    const jobs = await db.run((q) =>
+    await patchCommand(commandId, (command) => (command.repository.baseSha = s.base));
+    await db.transaction(function* (q) {
+      yield* store.endLostRunnerWorkSteps(q, runId, 1, clock);
+      yield* store.enqueueJobOnceSteps(q, {
+        queue: recovery.PUBLICATION_RECOVERY_JOB,
+        jobKey: store.publicationRecoveryJobKey(runId, 1),
+        payload: { receiptId: s.receipt.id },
+        now: clock,
+      });
+    });
+    const [job] = await db.run((q) =>
       q.all(
-        q.orm.select().from(q.t.job).where(eq(q.t.job.queue, recovery.PUBLICATION_RECOVERY_JOB)),
+        q.orm
+          .select()
+          .from(q.t.job)
+          .where(eq(q.t.job.jobKey, store.publicationRecoveryJobKey(runId, 1))),
       ),
     );
-    expect(jobs.map((job) => job.payload)).toEqual([{ receiptId: s.receipt.id }]);
     const results = () =>
       db.run((q) =>
         q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, runId))),
       );
-    return { job: jobs[0] as unknown as store.Job, results, runId };
+    return { job: job as unknown as store.Job, results, runId };
   }
 
   test("a replacement publishes a lost runner's sealed candidate once, without another turn", async () => {
@@ -539,20 +561,39 @@ describe("run bundles", () => {
     });
   });
 
-  test("a replacement worker attaches to a pending publication once, then lets the run move on", async () => {
+  test("lost work stays attachable while its publication is pending and after its result is stored", async () => {
     const s = await storedCandidate("attach");
     const { job, runId } = await lost(s);
-    const attachable = () => db.run((q) => recovery.recoveringPublicationSteps(q, runId));
+    const attachable = () => db.run((q) => store.lostRunnerWorkCommandSteps(q, runId));
+    const finish = () =>
+      db.run((q) =>
+        q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, job.id))),
+      );
     expect((await attachable())?.generation).toBe(1);
     await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
-    await db.run((q) =>
-      q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, job.id))),
-    );
+    await finish();
     expect((await attachable())?.generation).toBe(1);
-    const lostWork = { id: s.access.commandId, runId, generation: 1 };
-    const result = await recovery.awaitRecoveredPublication(db, lostWork, async () => {}, now);
-    expect(result?.candidateSha).toBe(s.candidate);
-    expect(await attachable()).toBeNull();
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ recoveryAttempts: 1, resumedAt: clock })
+        .where(eq(q.t.workItem.id, s.access.itemId)),
+    );
+    expect(await store.recoverOnStartup(db, clock)).toContainEqual(
+      expect.objectContaining({ type: "resume", reattach: true }),
+    );
+
+    const other = await storedCandidate("attach-moved");
+    const moved = await lost(other);
+    sh(
+      other.remote,
+      "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})",
+    );
+    await recovery.publicationRecoveryHandler(db, other.pushed, now)(moved.job);
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, moved.job.id))),
+    );
+    expect(await db.run((q) => store.lostRunnerWorkCommandSteps(q, moved.runId))).toBeUndefined();
   });
 
   test("a recovery retries outages and never overwrites a moved branch or publishes stale work", async () => {
@@ -591,7 +632,7 @@ describe("run bundles", () => {
     expect(await results()).toHaveLength(0);
   });
 
-  test("a receipt without an expected head publishes over the branch at the turn's base", async () => {
+  test("a receipt without an expected head leases the item's published head", async () => {
     const s = await storedCandidate("unchanged");
     const { job, results } = await lost(s);
     await seed(db, (q) =>
@@ -599,6 +640,15 @@ describe("run bundles", () => {
         .update(q.t.runBundle)
         .set({ expectedHead: null })
         .where(eq(q.t.runBundle.id, s.receipt.id)),
+    );
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    expect(await results()).toHaveLength(0);
+
+    await seed(db, (q) =>
+      q.orm.insert(q.t.itemPullRequest).values({
+        ...{ itemId: s.access.itemId, pullNumber: 1, openedAt: clock, publishedHead: s.base },
+      }),
     );
     await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
@@ -620,20 +670,41 @@ describe("run bundles", () => {
     );
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
 
-    const envelope = (await db.run((q) =>
-      store.runnerCommandEnvelopeSteps(q, s.access.commandId),
-    ))!;
-    const signed = JSON.parse(envelope) as { payload: string };
-    const command = JSON.parse(Buffer.from(signed.payload, "base64url").toString("utf8"));
-    command.inputFiles = [{ path: "f" }];
-    signed.payload = Buffer.from(JSON.stringify(command)).toString("base64url");
+    await patchCommand(s.access.commandId, (command) => (command.inputFiles = [{ path: "f" }]));
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    expect(await results()).toHaveLength(0);
+  });
+
+  test("a recovery refuses a candidate that does not descend from the command's base", async () => {
+    const s = await storedCandidate("unrelated");
+    const { job, results } = await lost(s);
+    const orphan = sh(s.remote, "git commit-tree -m other main^{tree}");
+    sh(s.remote, `git update-ref refs/heads/other ${orphan}`);
+    await patchCommand(s.access.commandId, (command) => (command.repository.baseSha = orphan));
     await seed(db, (q) =>
       q.orm
-        .update(q.t.runnerCommand)
-        .set({ envelope: signed })
-        .where(eq(q.t.runnerCommand.id, s.access.commandId)),
+        .update(q.t.runBundle)
+        .set({ baseSha: orphan, expectedHead: s.base })
+        .where(eq(q.t.runBundle.id, s.receipt.id)),
     );
     await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    expect(await results()).toHaveLength(0);
+  });
+
+  test("a recovery that lost its job claim does not push", async () => {
+    const s = await storedCandidate("claim");
+    const { job, results } = await lost(s);
+    const context = {
+      signal: new AbortController().signal,
+      isCurrent: async () => false,
+      *isCurrentSteps(q: store.Q) {
+        return (yield* store.jobStatusByKeySteps(q, "another-claim")) === "running";
+      },
+      extendLease: async () => false,
+    } as unknown as store.JobContext;
+    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job, context);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });

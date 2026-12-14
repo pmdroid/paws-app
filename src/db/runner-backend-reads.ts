@@ -156,8 +156,11 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
   );
 }
 
+export const publicationRecoveryJobKey = (runId: string, generation: number) =>
+  `recover_publication:${runId}:${generation}`;
+
 export function* lostRunnerWorkCommandSteps(q: Q, runId: string) {
-  const { runnerWork: w, runnerCommand: c } = q.t;
+  const { runnerWork: w, runnerCommand: c, runnerResult: r, job } = q.t;
   return yield* q.one(
     q.orm
       .select({
@@ -169,17 +172,19 @@ export function* lostRunnerWorkCommandSteps(q: Q, runId: string) {
       })
       .from(w)
       .innerJoin(c, eq(c.id, w.commandId))
-      .where(and(eq(w.runId, runId), isNotNull(w.lostAt), isNull(w.teardownConfirmedAt))),
-  );
-}
-
-export function* settleLostRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
-  const { runnerWork: w } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(w)
-      .set({ teardownConfirmedAt: at })
-      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNotNull(w.lostAt))),
+      .innerJoin(
+        job,
+        eq(job.jobKey, sql`'recover_publication:' || ${w.runId} || ':' || ${w.generation}`),
+      )
+      .where(
+        and(
+          eq(w.runId, runId),
+          isNotNull(w.lostAt),
+          sql`(${job.status} IN ('pending', 'running') OR (${job.status} = 'done' AND EXISTS
+            (SELECT 1 FROM ${r} WHERE ${r.runId} = ${w.runId} AND ${r.generation} = ${w.generation}
+            AND ${r.commandId} = ${w.commandId})))`,
+        ),
+      ),
   );
 }
 

@@ -1,21 +1,28 @@
-import { commitAttributionCheck, commitCoauthorTrailers } from "../core";
+import {
+  assertDescendsFromAny,
+  candidateBases,
+  commitAttributionCheck,
+  commitCoauthorTrailers,
+} from "../core";
 import {
   emitJobReady,
   endLostRunnerWorkSteps,
   enqueueJobOnceSteps,
+  getPublishedHeadSteps,
   getRunSteps,
   getWorkItemSteps,
   jobStatusByKeySteps,
   lostRunnerWorkCommandSteps,
+  publicationRecoveryJobKey,
   runBundleSteps,
   runnerCommandEnvelopeSteps,
   runnerResultForCommandSteps,
   runnerResultMatchesSteps,
   runnerWorkAssignmentSteps,
-  settleLostRunnerWorkSteps,
   wakeRunWatches,
   type Db,
   type Job,
+  type JobContext,
   type Q,
   type RunBundleRow,
   type Steps,
@@ -27,7 +34,7 @@ import { recordRunnerResultSteps } from "../runner-results";
 
 export const PUBLICATION_RECOVERY_JOB = "recover_publication";
 
-export type CandidateHistory = { git: (args: string[]) => Promise<string>; commits: string[] };
+export type CandidateHistory = { git: (args: string[]) => Promise<string> };
 
 export type PublishReceipt = (
   receipt: RunBundleRow,
@@ -44,7 +51,7 @@ type RunCommand = Extract<RunnerCommand, { type: "run" }>;
 class PublicationRefused extends Error {}
 
 const jobKey = (work: { runId: string; generation: number }) =>
-  `${PUBLICATION_RECOVERY_JOB}:${work.runId}:${work.generation}`;
+  publicationRecoveryJobKey(work.runId, work.generation);
 
 export function* recoverLostPublicationSteps(q: Q, work: LostWork, at: number): Steps<boolean> {
   const address = { runId: work.runId, generation: work.generation };
@@ -60,10 +67,7 @@ export function* recoverLostPublicationSteps(q: Q, work: LostWork, at: number): 
 }
 
 export function* recoveringPublicationSteps(q: Q, runId: string) {
-  const row = yield* lostRunnerWorkCommandSteps(q, runId);
-  if (!row) return null;
-  const status = yield* jobStatusByKeySteps(q, jobKey({ runId, generation: row.generation }));
-  return status === "pending" || status === "running" || status === "done" ? row : null;
+  return (yield* lostRunnerWorkCommandSteps(q, runId)) ?? null;
 }
 
 function* currentSteps(q: Q, receipt: RunBundleRow) {
@@ -83,11 +87,28 @@ function* currentSteps(q: Q, receipt: RunBundleRow) {
   if (envelope === null) return null;
   const { payload } = JSON.parse(envelope) as { payload: string };
   const command = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as RunnerCommand;
-  if (command.type !== "run") return null;
-  return { branch: item.branchName, command, runnerId: work.runnerId };
+  if (command.type !== "run" || command.repository.baseSha !== receipt.baseSha) return null;
+  const expected = receipt.expectedHead ?? (yield* getPublishedHeadSteps(q, item.id));
+  return { branch: item.branchName, command, runnerId: work.runnerId, expected };
 }
 
-async function checkHistory(command: RunCommand, { git, commits }: CandidateHistory) {
+async function checkHistory(command: RunCommand, head: string, { git }: CandidateHistory) {
+  const known = await candidateBases(git, command.repository.baseSha);
+  if (command.repository.mainSha) known.push(command.repository.mainSha);
+  const present = async (sha: string) =>
+    git(["cat-file", "-e", `${sha}^{commit}`]).then(
+      () => true,
+      () => false,
+    );
+  const bases: string[] = [];
+  for (const sha of known) if (await present(sha)) bases.push(sha);
+  try {
+    await assertDescendsFromAny(git, bases, head);
+  } catch {
+    throw new PublicationRefused("the candidate does not descend from the command's base");
+  }
+  const excluded = bases.filter((base) => base !== head).map((base) => `^${base}`);
+  const commits = (await git(["rev-list", head, ...excluded])).split("\n").filter(Boolean);
   if (command.commitPolicy) {
     const check = commitAttributionCheck(command.commitPolicy);
     for (const commit of commits) {
@@ -126,46 +147,46 @@ export function publicationRecoveryHandler(
   publish: PublishReceipt,
   now: () => number = Date.now,
 ) {
-  return async (job: Job): Promise<void> => {
+  return async (job: Job, context?: JobContext): Promise<void> => {
     const { receiptId } = (job.payload ?? {}) as { receiptId?: unknown };
     if (typeof receiptId !== "string") return;
     const receipt = await store.run((q) => runBundleSteps(q, { id: receiptId }));
     if (receipt?.status !== "ready" || !receipt.candidateSha || !receipt.outcome) return;
+    const head = receipt.candidateSha;
     const label = `publication recovery run=${receipt.runId} generation=${receipt.generation}`;
+    const claimed = function* (q: Q) {
+      return context ? yield* context.isCurrentSteps(q) : true;
+    };
     try {
       const current = await store.run((q) => currentSteps(q, receipt));
       if (current === null) {
         journal(`${label} skipped: the run, command or generation is no longer current`);
         return;
       }
-      const { branch, command } = current;
+      const { branch, command, expected } = current;
       const beforePush = async (history: CandidateHistory) => {
-        await checkHistory(command, history);
-        if ((await store.run((q) => currentSteps(q, receipt))) === null)
-          throw new PublicationRefused("the run, command or generation is no longer current");
+        await checkHistory(command, head, history);
+        context?.signal.throwIfAborted();
+        const still = await store.run(function* (q) {
+          return (yield* claimed(q)) ? yield* currentSteps(q, receipt) : null;
+        });
+        if (still?.expected !== expected)
+          throw new PublicationRefused("the run, command, generation or job claim changed");
       };
-      const leases = receipt.expectedHead ? [receipt.expectedHead] : [receipt.baseSha, null];
       try {
-        for (const [index, expected] of leases.entries())
-          try {
-            await publish(receipt, { ref: branch, expected, beforePush });
-            break;
-          } catch (error) {
-            const absent = error instanceof BranchMovedError && error.tip === null;
-            if (!absent || index === leases.length - 1) throw error;
-          }
+        await publish(receipt, { ref: branch, expected, beforePush });
       } catch (error) {
         if (!(error instanceof BranchMovedError) && !(error instanceof PublicationRefused))
           throw error;
         journal(`${label} did not publish to ${branch}: ${error.message}; the turn runs again`);
         return;
       }
-      const result = { ...(receipt.outcome as object), candidateSha: receipt.candidateSha };
+      const result = { ...(receipt.outcome as object), candidateSha: head };
       const parsed = RunnerResultSchema.parse(result);
       const payload = JSON.stringify(parsed);
       const key = { runId: receipt.runId, generation: receipt.generation };
       const woke = await store.transaction(function* (q) {
-        const still = yield* currentSteps(q, receipt);
+        const still = (yield* claimed(q)) ? yield* currentSteps(q, receipt) : null;
         if (still === null) return null;
         if ((yield* runnerResultMatchesSteps(q, key, payload)) !== null) return false;
         const recorded = yield* recordRunnerResultSteps(q, {
@@ -190,7 +211,6 @@ export async function awaitRecoveredPublication(
   store: Db,
   work: LostWork,
   wait: () => Promise<void>,
-  now: () => number,
 ): Promise<RunnerResult | null> {
   for (;;) {
     const status = await store.run((q) => jobStatusByKeySteps(q, jobKey(work)));
@@ -198,9 +218,6 @@ export async function awaitRecoveredPublication(
     if (status !== "pending" && status !== "running") break;
     await wait();
   }
-  const payload = await store.transaction(function* (q) {
-    yield* settleLostRunnerWorkSteps(q, work.runId, work.generation, now());
-    return yield* runnerResultForCommandSteps(q, work, work.id);
-  });
+  const payload = await store.run((q) => runnerResultForCommandSteps(q, work, work.id));
   return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
 }

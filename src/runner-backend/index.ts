@@ -2397,7 +2397,7 @@ export function createRemoteAgentRunner(options: {
             if (!scheduled) return null;
             using published = waker.watch(assigned.runId);
             const wait = () => whileJobSlotReleased(() => published.wait(runCheckMs, signal));
-            const result = await awaitRecoveredPublication(store, assigned, wait, now);
+            const result = await awaitRecoveredPublication(store, assigned, wait);
             if (!result?.candidateSha) return null;
             if (!storedCandidates) {
               if (!input.networkGit) return null;
@@ -3664,7 +3664,11 @@ export {
 } from "./start-commit";
 
 export { remoteCommandsGoneSteps } from "./released";
-export { PUBLICATION_RECOVERY_JOB, publicationRecoveryHandler } from "./publication-recovery";
+export {
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
+  type PublishReceipt,
+} from "./publication-recovery";
 export { storedSessionMoveSteps } from "./session-restore";
 
 export { createRemoteCheckpoint } from "./checkpoint";

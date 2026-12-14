@@ -26,10 +26,7 @@ export type StoredBundlePublication = {
   expected: string | null;
   remoteUrl?: string;
   gitExec?: GitExec;
-  beforePush?: (candidate: {
-    git: (args: string[]) => Promise<string>;
-    commits: string[];
-  }) => Promise<void>;
+  beforePush?: (candidate: { git: (args: string[]) => Promise<string> }) => Promise<void>;
 };
 
 export async function publishStoredBundle(
@@ -68,23 +65,22 @@ export async function publishStoredBundle(
       await file.close();
     }
     await gitExec(["init", "--bare", "--template=", repository], { cwd: dir, env });
+    const token = await acquireOperationToken(github, "push");
     await runGitHubGit({
-      ...{ operation: "fetch", remoteUrl, cwd: dir, dest: repository },
+      ...{ operation: "fetch", remoteUrl, cwd: dir, dest: repository, token },
       objects: [...new Set([receipt.baseSha, ...(await prerequisites(bundle))])],
-      token: await acquireOperationToken(github, "push"),
     });
     const heads = (await local(["bundle", "unbundle", bundle])).stdout;
     if (!heads.split("\n").some((line) => line.split(" ")[0] === head))
       throw new Error("Run bundle does not carry its receipt's candidate");
     await local(["update-ref", STORED_BUNDLE, `${head}^{commit}`]);
     if (input.beforePush) {
-      const git = async (args: string[]) => (await local(args)).stdout;
-      const bases = [receipt.baseSha, ...(await prerequisites(bundle))].map((sha) => `^${sha}`);
-      const commits = (await git(["rev-list", head, ...bases])).split("\n").filter(Boolean);
-      await input.beforePush({ git, commits });
+      if (await unchanged()) return result;
+      await input.beforePush({ git: async (args) => (await local(args)).stdout });
     }
     if (!hidden) {
-      const access = { tokenProvider: input.tokenProvider, remoteUrl, gitExec };
+      const tokenProvider = { mode: input.tokenProvider.mode, tokenFor: async () => token };
+      const access = { tokenProvider, remoteUrl, gitExec };
       const push = { worktree: repository, ref: STORED_BUNDLE, expected: input.expected };
       const issue = receipt.itemId;
       await pushBranch({ ...push, ...access, issue, branch: input.ref, owner, repo });
@@ -92,7 +88,6 @@ export async function publishStoredBundle(
     }
     const lease = input.expected ?? "";
     const refspec = `${STORED_BUNDLE}:${input.ref}`;
-    const token = await acquireOperationToken(github, "push");
     await runGitHubGit({
       operation: "push",
       remoteUrl,
