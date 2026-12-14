@@ -12,6 +12,7 @@ export const routes: readonly string[] = `
 /api/settings/closeout-summary
 /api/settings/connections
 /api/settings/connections/:id
+/api/settings/connections/installations/:source
 /api/settings/cost-export
 /api/settings/cost-export/check
 /api/settings/cost-export/run

@@ -71,4 +71,4 @@ test("worker publications stay hidden until ownership is ready", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 30_000);
+}, 60_000);

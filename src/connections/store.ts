@@ -24,10 +24,15 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import {
+  INSTALLATION_ENDPOINTS,
+  type InstallationSource,
+  type InstalledApp,
+  type InstalledApps,
+} from "./installations";
 
 export type { ConnectionOwner };
 export type IdentityKind = "provider_key" | "app_installation" | "personal_grant";
-export type InstallationSource = "linear" | "slack" | "github";
 export type FailureReason =
   | "unauthorized"
   | "unreachable"
@@ -50,7 +55,7 @@ export type ConnectionView = {
   owner: "workspace" | "member";
   externalInstallationId: string | null;
   endpoint: string;
-  state: ConnectionState | "expired";
+  state: ConnectionState | "expired" | "unverified";
   health: "unknown" | "ok" | "failing";
   expiresAt: number | null;
   failure: string | null;
@@ -72,6 +77,9 @@ const FAILURES: Record<FailureReason, string> = {
 };
 
 const MISSING = "No such connection.";
+const UNVERIFIED = "Paws could not verify this installation. Check it in Integrations.";
+const REPLACED =
+  "This installation was removed or replaced. Disconnect it and use the current installation.";
 const CHANGED = "The connection changed. Reload and try again.";
 const DUPLICATE = "A connection for this provider already exists. Rotate or disconnect it first.";
 const TRIES = 5;
@@ -87,13 +95,15 @@ export class ConnectionError extends Error {
 }
 
 export class ConnectionUnavailableError extends ConnectionError {
-  constructor(readonly reason: FailureReason | "disconnected" | "needs_secret") {
+  constructor(readonly reason: FailureReason | "disconnected" | "needs_secret" | "unverified") {
     super(
       reason === "disconnected"
         ? "The connection was disconnected."
         : reason === "needs_secret"
           ? "The connection has no credential. Reconnect it."
-          : FAILURES[reason],
+          : reason === "unverified"
+            ? UNVERIFIED
+            : FAILURES[reason],
       409,
     );
     this.name = "ConnectionUnavailableError";
@@ -116,18 +126,16 @@ export type ConnectInput = {
   actorId: string | null;
 };
 
-export type ReferenceInput = {
-  source: InstallationSource;
-  externalInstallationId: string;
-  endpoint: string;
-  actorId: string | null;
-};
+export type ReferenceInput = { source: InstallationSource; actorId: string | null };
+
+export type InstallationView = InstalledApp & { connection: ConnectionView | null };
 
 export type Connections = {
   list(owner: ConnectionOwner): Promise<ConnectionView[]>;
   get(owner: ConnectionOwner, id: string): Promise<ConnectionView>;
   connect(owner: ConnectionOwner, input: ConnectInput): Promise<ConnectionView>;
   reference(owner: ConnectionOwner, input: ReferenceInput): Promise<ConnectionView>;
+  installations(owner: ConnectionOwner): Promise<InstallationView[]>;
   read(owner: ConnectionOwner, id: string, origin: string): Promise<ConnectionCredential>;
   rotate(
     owner: ConnectionOwner,
@@ -162,6 +170,7 @@ export type ConnectionsOptions = {
   db: Db;
   secretsDir: string;
   enabled: () => Promise<boolean>;
+  installed?: InstalledApps;
   now?: () => number;
 };
 
@@ -209,7 +218,29 @@ function checkOwnerKind(owner: ConnectionOwner, kind: IdentityKind): void {
     );
 }
 
-export function connectionView(row: ConnectionRow, now: number): ConnectionView {
+function installationState(
+  row: ConnectionRow,
+  apps: readonly InstalledApp[] | null,
+): { state: "revoked" | "unverified"; failure: string } | null {
+  if (row.secretSource === "sealed" || row.state !== "active") return null;
+  if (apps === null) return { state: "unverified", failure: UNVERIFIED };
+  const app = apps.find(
+    (entry) =>
+      entry.source === row.secretSource &&
+      entry.externalInstallationId === row.externalInstallationId,
+  );
+  if (app?.status === "active") return null;
+  if (app === undefined || app.status === "revoked" || app.status === "missing")
+    return { state: "revoked", failure: app?.detail ?? REPLACED };
+  return { state: "unverified", failure: app.detail ?? UNVERIFIED };
+}
+
+export function connectionView(
+  row: ConnectionRow,
+  now: number,
+  apps: readonly InstalledApp[] | null = null,
+): ConnectionView {
+  const installation = installationState(row, apps);
   const expired = row.state === "active" && row.expiresAt !== null && row.expiresAt <= now;
   const reason = expired ? "expired" : (row.failureReason as FailureReason | null);
   return {
@@ -224,6 +255,7 @@ export function connectionView(row: ConnectionRow, now: number): ConnectionView 
     expiresAt: row.expiresAt,
     failure: reason === null ? null : FAILURES[reason],
     revision: row.revision,
+    ...(installation === null ? {} : { ...installation, health: "failing" }),
   };
 }
 
@@ -235,6 +267,21 @@ export function openConnections(options: ConnectionsOptions): Connections {
   const gate = async () => {
     if (!(await options.enabled())) throw new ConnectionsDisabledError();
   };
+
+  const referenced = (row: ConnectionRow) =>
+    row.secretSource !== "sealed" && row.state === "active";
+
+  async function installedFor(
+    workspaceId: string,
+    rows: readonly ConnectionRow[],
+  ): Promise<readonly InstalledApp[] | null> {
+    if (!rows.some(referenced)) return [];
+    return options.installed === undefined ? null : await options.installed(workspaceId);
+  }
+
+  async function viewOf(row: ConnectionRow): Promise<ConnectionView> {
+    return connectionView(row, now(), await installedFor(row.workspaceId, [row]));
+  }
 
   function* audit(
     q: Q,
@@ -330,7 +377,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
         return yield* owned(q, owner, id);
       });
       cache.delete(id);
-      if (done !== null) return connectionView(done, now());
+      if (done !== null) return viewOf(done);
     }
     throw new ConnectionError(CHANGED, 409);
   }
@@ -343,15 +390,32 @@ export function openConnections(options: ConnectionsOptions): Connections {
   return {
     async list(owner) {
       await gate();
+      const rows = await db.run((q) => ownedConnectionsSteps(q, owner));
+      const apps = await installedFor(owner.workspaceId, rows);
       const at = now();
-      return (await db.run((q) => ownedConnectionsSteps(q, owner))).map((row) =>
-        connectionView(row, at),
-      );
+      return rows.map((row) => connectionView(row, at, apps));
     },
 
     async get(owner, id) {
       await gate();
-      return connectionView(await db.run((q) => owned(q, owner, id)), now());
+      return viewOf(await db.run((q) => owned(q, owner, id)));
+    },
+
+    async installations(owner) {
+      await gate();
+      if (owner.memberId !== null) return [];
+      const rows = (await db.run((q) => ownedConnectionsSteps(q, owner))).filter(referenced);
+      const apps =
+        options.installed === undefined ? [] : await options.installed(owner.workspaceId);
+      const at = now();
+      return apps.map((app) => {
+        const row = rows.find(
+          (entry) =>
+            entry.secretSource === app.source &&
+            entry.externalInstallationId === app.externalInstallationId,
+        );
+        return { ...app, connection: row === undefined ? null : connectionView(row, at, apps) };
+      });
     },
 
     async connect(owner, input) {
@@ -398,20 +462,36 @@ export function openConnections(options: ConnectionsOptions): Connections {
     async reference(owner, input) {
       await gate();
       checkOwnerKind(owner, "app_installation");
-      if (!INSTALLATION_ID.test(input.externalInstallationId))
+      if (!Object.hasOwn(INSTALLATION_ENDPOINTS, input.source))
+        throw new ConnectionError("Paws has no such installation.");
+      const apps =
+        options.installed === undefined ? [] : await options.installed(owner.workspaceId);
+      const app = apps.find((entry) => entry.source === input.source);
+      if (app === undefined || app.status !== "active" || app.externalInstallationId === null)
+        throw new ConnectionError(app?.detail ?? UNVERIFIED, 409);
+      const installation = app.externalInstallationId;
+      if (!INSTALLATION_ID.test(installation))
         throw new ConnectionError("The installation ID is not valid.");
-      approvedOrigin(input.endpoint);
+      const endpoint = INSTALLATION_ENDPOINTS[input.source];
       const at = now();
       const id = ulid(at);
       const row = await db.transaction(function* (q) {
+        const existing = (yield* ownedConnectionsSteps(q, owner)).find(
+          (entry) =>
+            entry.secretSource === input.source &&
+            entry.identityKind === "app_installation" &&
+            entry.externalInstallationId === installation &&
+            (entry.state === "active" || entry.state === "needs_secret"),
+        );
+        if (existing !== undefined) return existing;
         const inserted = yield* insertConnectionSteps(q, {
           id,
           workspaceId: owner.workspaceId,
           memberId: null,
           provider: input.source,
           identityKind: "app_installation",
-          externalInstallationId: input.externalInstallationId,
-          endpoint: input.endpoint,
+          externalInstallationId: installation,
+          endpoint,
           secretSource: input.source,
           state: "active",
           createdAt: at,
@@ -422,14 +502,21 @@ export function openConnections(options: ConnectionsOptions): Connections {
         yield* audit(q, stored, "reference", stored.revision, input.actorId, at);
         return stored;
       });
-      return connectionView(row, now());
+      return connectionView(row, now(), apps);
     },
 
     async read(owner, id, origin) {
       await gate();
       const at = now();
+      const current = await db.run((q) => owned(q, owner, id));
+      const apps = await installedFor(owner.workspaceId, [current]);
       return db.run(function* (q) {
         const row = yield* owned(q, owner, id);
+        const installation = installationState(row, apps);
+        if (installation !== null)
+          throw new ConnectionUnavailableError(
+            installation.state === "revoked" ? "revoked" : "unverified",
+          );
         const stopped = ended(row);
         if (stopped !== null) throw stopped;
         if (approvedOrigin(row.endpoint) !== origin)

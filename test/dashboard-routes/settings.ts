@@ -106,6 +106,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("POST", "/api/settings/connections/installations/:source", "canonical", "src/settings", {
+    sample: "/api/settings/connections/installations/linear",
+  }),
   api("GET POST", "/api/settings/aws", "canonical", "src/settings", {
     sample: "/api/settings/aws",
   }),
