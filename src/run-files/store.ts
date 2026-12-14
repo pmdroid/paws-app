@@ -5,13 +5,14 @@ import {
   runFileChunkSteps,
   setRunFileChunkKeySteps,
   type Q,
+  type RunFileChunkKind,
   type RunFileChunkRow,
   type Steps,
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
 import { openRunFileChunk, runFileKeyId, sealRunFileChunk } from "./key";
-import { RUN_FILE_CHUNK_BYTES, RUN_FILE_KINDS, type RunFileKind } from "./kinds";
+import { RUN_FILE_CHUNK_BYTES, RUN_FILE_KINDS } from "./kinds";
 import { missingRunFileObject, type RunFileObjects } from "./objects";
 
 export class RunFileStorageError extends Error {}
@@ -38,7 +39,7 @@ export function runFileObjectKey(prefix: string, chunk: { offset: number; sha256
  */
 export function createRunFileChunks(options: {
   store: Db;
-  kind: RunFileKind;
+  kind: RunFileChunkKind;
   objects: RunFileObjects;
   /** The kind's 32-byte key from `loadRunFileKey`. */
   key: Buffer;

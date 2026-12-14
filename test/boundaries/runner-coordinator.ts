@@ -11,6 +11,7 @@ export default [
   "runner-artifacts",
   "runner-transcripts",
   "agent-sessions",
+  "runner-bundles",
   "run-files",
   "credentials",
   "runner-control",

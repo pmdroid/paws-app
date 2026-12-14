@@ -91,6 +91,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |
+| `src/runner-bundles`                                     | Encrypted candidate and checkpoint bundles, receipts and retention    |
 | `src/runner-cli`                                         | Runner command line entry point and daemon startup                    |
 | `src/runner-control`                                     | Runner control HTTP routes and enrollment                             |
 | `src/runner-coordinator`                                 | Runner authority initialization and service composition               |

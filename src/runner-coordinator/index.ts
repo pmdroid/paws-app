@@ -47,6 +47,7 @@ import {
   type RunnerTranscriptObjects,
 } from "../runner-transcripts";
 import { createSealedRunnerFiles, type RunFileObjects } from "../run-files";
+import { createRunBundles, createRunBundlesHttp, type RunBundleObjects } from "../runner-bundles";
 import { runnerCommandRuns, type Db } from "../db";
 import {
   createAgentSessions,
@@ -122,6 +123,7 @@ export type RunnerServiceOptions = {
   /** Encrypted agent session snapshot storage and its key from `~/.paws/secrets`. */
   agentSessions?: { objects: AgentSessionObjects; key: Buffer };
   runnerFiles?: { objects: RunFileObjects; key: Buffer };
+  runBundles?: { objects: RunBundleObjects; key: Buffer };
   eventKey: Buffer;
   secretsDir?: string;
   discoverModels?: boolean;
@@ -222,6 +224,9 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   const agentSessions = options.agentSessions
     ? createAgentSessions({ db: options.db, work, now: options.now, ...options.agentSessions })
     : undefined;
+  const runBundles = options.runBundles
+    ? createRunBundles({ db: options.db, work, now: options.now, ...options.runBundles })
+    : undefined;
   let modelPass: Promise<void> | undefined;
   const refreshModels = () => {
     modelPass ??= models
@@ -265,6 +270,13 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   const runnerFilesTimer = runnerFiles ? setInterval(pruneRunnerFiles, 3_600_000) : undefined;
   runnerFilesTimer?.unref();
   pruneRunnerFiles();
+  const pruneRunBundles = () =>
+    void runBundles
+      ?.prune()
+      .catch((error: unknown) => journalCaught(error, "runner-coordinator.pruneRunBundles", null));
+  const runBundlesTimer = runBundles ? setInterval(pruneRunBundles, 600_000) : undefined;
+  runBundlesTimer?.unref();
+  pruneRunBundles();
   return {
     db: options.db,
     signingKeys: signing.signingKeys,
@@ -278,6 +290,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     transcripts,
     agentSessions,
     runnerFiles,
+    runBundles,
     attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
       work.attachCredentials(runnerId, envelopes),
     signRetroCommand: (command: RunnerRetroCommand) =>
@@ -291,6 +304,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
       clearInterval(signInTimer);
       clearInterval(pruneTimer);
       clearInterval(runnerFilesTimer);
+      clearInterval(runBundlesTimer);
     },
   };
 }
@@ -351,6 +365,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   const agentSessionsHttp = services.agentSessions
     ? createAgentSessionsHttp(services.agentSessions)
     : undefined;
+  const runBundlesHttp = services.runBundles && createRunBundlesHttp(services.runBundles);
   listener = await startRunnerListener({
     tls: { ...options.tls, ca: authority.certificate },
     hostname: options.hostname,
@@ -384,6 +399,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await inputs.fetch(request, runnerId)) ??
         (await transcriptsHttp?.(request, runnerId)) ??
         (await agentSessionsHttp?.(request, runnerId)) ??
+        (await runBundlesHttp?.(request, runnerId)) ??
         (await options.retros?.()?.(request, runnerId)) ??
         (await options.storageReports?.(request, runnerId)) ??
         (await options.issueVms?.(request, runnerId)) ??

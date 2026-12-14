@@ -10,6 +10,7 @@ export const S3_OBJECT_PREFIXES = {
   skills: "paws/skills",
   runnerFiles: "paws/runner-files",
   shared: "paws/shared",
+  runBundles: "paws/run-bundles",
 } as const;
 
 export const RUN_FILE_KINDS = {
@@ -27,6 +28,13 @@ export const RUN_FILE_KINDS = {
     keyFile: "agent-session.key",
     keyContext: "paws-agent-session-key\0",
     suffix: ".bin",
+  },
+  run_bundle: {
+    title: "Run bundle",
+    noun: "run bundle",
+    keyFile: "run-bundle.key",
+    keyContext: "paws-run-bundle-key\0",
+    suffix: ".bundle",
   },
 } as const;
 
