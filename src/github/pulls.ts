@@ -20,6 +20,7 @@ import {
   type PublishResult,
   type PullRequestMember,
   assertPullRequestPublishable,
+  PullRequestWithheldError,
 } from "./types";
 
 export async function pushBranch(
@@ -123,7 +124,7 @@ export async function openPullRequest(
         ? `Opened by @${login}, who delegated it.`
         : null,
   );
-  const create = (as: string, body: string) =>
+  const send = (as: string, body: string) =>
     input.client.request({
       method: "POST",
       path: repoApiPath(input.owner, input.repo, "/pulls"),
@@ -142,13 +143,21 @@ export async function openPullRequest(
       })
     : null;
   if (dropped !== null) throw new ClosedPullAtHeadError(branch, dropped);
-  await assertPullRequestPublishable(input);
+  const create = async (as: string, body: string) => {
+    try {
+      await assertPullRequestPublishable(input);
+      return await send(as, body);
+    } catch (error) {
+      if (!(error instanceof PullRequestWithheldError) || error.pullNumber !== null) throw error;
+      const open = await findOpenPull(input, token, branch).catch(() => null);
+      throw new PullRequestWithheldError(open?.number ?? null);
+    }
+  };
   let created = await create(member?.token ?? token, text.body);
   let refused: OpenedPull["memberRefused"];
   if (member && [401, 403, 404].includes(created.status)) {
     refused = { login: member.login, status: created.status };
     text = opened(`Opened by the Paws GitHub App: GitHub refused @${member.login}'s token.`);
-    await assertPullRequestPublishable(input);
     created = await create(token, text.body);
   }
   const body = text.body;

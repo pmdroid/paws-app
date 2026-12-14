@@ -9255,6 +9255,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       github: configuredGitHub,
       repository,
       signal: live.controller.signal,
+      publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
       // During a push outage only the probe pushes; the first push that works ends it.
       push: {
@@ -15948,18 +15949,27 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<string> {
     const github = repository ? this.githubForRepository(repository) : null;
     if (pullNumber === null || !repository || !github) return "";
-    await leaveGitHubMergeQueue({
-      client: github.client,
-      owner: repository.owner,
-      repo: repository.repo,
-      prNumber: pullNumber,
-      ...this.gitHubCredentials(github),
-    });
-    return ` Pull request #${pullNumber} is out of GitHub's merge queue.`;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await leaveGitHubMergeQueue({
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          prNumber: pullNumber,
+          ...this.gitHubCredentials(github),
+        });
+        return ` Pull request #${pullNumber} is out of GitHub's merge queue.`;
+      } catch (error) {
+        if (attempt >= 3) {
+          journalCaught(error, "loop.withheldPullRequest.dequeue", String(pullNumber));
+          return ` Paws couldn't confirm that pull request #${pullNumber} left GitHub's merge queue: remove it there before it merges.`;
+        }
+      }
+    }
   }
 
   private withheldText(item: WorkItemRecord): string {
-    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.`;
+    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. If the switch is off, turn it back on. A revoked grant can't be restored, even by granting the same read again: the work that used it has to be replaced, so ask the agent to start over from main without that read.`;
   }
 
   private async askWithheldDuringTurn(
@@ -15973,7 +15983,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
     const sessionId = this.activitySession(item);
     if (sessionId === null) return `${this.withheldText(item)}${dequeued}`;
-    const question = `${this.withheldText(item)}${dequeued} Restore access and reply to continue, or reply with guidance for the agent.`;
+    const question = `${this.withheldText(item)}${dequeued} Reply to continue, or with guidance for the agent.`;
     await this.store.transaction((q) =>
       this.recordAgentQuestionSteps(q, item.id, runId, sessionId, { question }),
     );
@@ -15990,7 +16000,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const dequeued = await this.leaveQueueWhenWithheld(repository, pullNumber);
     const asked = await askMergeHelp(this.store, {
       itemId: item.id,
-      body: `${this.withheldText(item)}${dequeued} Restore access and choose ${RETRY_MERGE}, or reply with guidance to send the task back to its agent.`,
+      body: `${this.withheldText(item)}${dequeued} Choose ${RETRY_MERGE} once the switch is on, or reply with guidance to send the task back to its agent.`,
       now: this.now(),
       session: (current) => this.activitySession(current),
       ask: askSteps,

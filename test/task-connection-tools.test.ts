@@ -31,6 +31,7 @@ import { insertWorkItemSteps, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { connectionToolsFor, readsPublishable } from "../src/loop/connection-tools";
 import { Orchestrator } from "../src/loop/orchestrator";
+import { guardGitHubPublication } from "../src/loop/publication";
 
 const SECRET = "sk-SENTINEL-task-connection-tools";
 const cleanup: (() => Promise<void>)[] = [];
@@ -380,6 +381,51 @@ test("a grant revoked after the read, or while the write token is acquired, writ
   }
 });
 
+test("a revocation while publication readiness is checked withholds the write", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  const github = pulls();
+  const guarded = guardGitHubPublication({
+    github: { appId: "", installationId: "", privateKeyPem: "", ...github.target },
+    repository,
+    signal: new AbortController().signal,
+    onCleanupFailure: () => {},
+    isCurrent: async () => true,
+    assert: () => w.grants.revoke("w1", row.id).then(() => {}),
+    publishable: recorded(w).publishable(),
+  });
+  const writes = [
+    { method: "POST" as const, path: "/repos/acme/widgets/pulls" },
+    { method: "PATCH" as const, path: "/repos/acme/widgets/pulls/7" },
+  ];
+  for (const request of writes)
+    await expect(guarded.client.request({ ...request, token: "t" })).rejects.toBeInstanceOf(
+      PullRequestWithheldError,
+    );
+  expect(github.writes).toEqual([]);
+});
+
+test("a withheld open names the pull request already open on the branch", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  await w.grants.revoke("w1", row.id);
+  const client: GitHubClient = {
+    request: async (request) =>
+      request.path.includes("?head=")
+        ? { status: 200, body: [{ number: 9 }] }
+        : { status: 200, body: [] },
+  };
+  const target = { ...pulls().target, client };
+  const publishable = recorded(w).publishable();
+  const withheld = await openPullRequest({ ...target, issue: "PAS-1", evidence: "x", publishable })
+    .then(() => null)
+    .catch((error: unknown) => error);
+  expect(withheld).toBeInstanceOf(PullRequestWithheldError);
+  expect((withheld as PullRequestWithheldError).pullNumber).toBe(9);
+});
+
 test("with the switch off, a run with reads is not publishable and grants are not asked", async () => {
   const w = await world();
   await w.grant("code");
@@ -442,8 +488,12 @@ test("a withheld pull request in GitHub's merge queue leaves it before Paws asks
   );
   const queue = createFakeMergeQueue();
   queue.move(7, 1, "QUEUED");
+  let outage = 2;
   const client: GitHubClient = {
-    request: async (request) => (await queue.respond(request)) ?? { status: 404, body: {} },
+    request: async (request) =>
+      outage-- > 0
+        ? { status: 502, body: {} }
+        : ((await queue.respond(request)) ?? { status: 404, body: {} }),
   };
   const orchestrator = orchestratorFor(w, client) as unknown as {
     shutdown(): Promise<void>;
