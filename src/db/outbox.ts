@@ -1,4 +1,5 @@
 import { readSettingSteps } from "./settings";
+import { settleSlackMessagesSteps } from "./slack-messages";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -1013,6 +1014,8 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
   journal(
     `outbox ${row.id} ${row.target}.${row.op} dead item=${itemId ?? "-"} attempts=${row.attempts}/${row.maxAttempts} error=${oneLine(error)}`,
   );
+  // A Slack reply Paws stopped retrying never reached Slack as far as Paws knows.
+  if (row.target === "slack") yield* settleSlackMessagesSteps(q, row.id, { kind: "refused" }, now);
   if (row.op !== "elicitation" || itemId === null) return false;
   const item = yield* q.one(
     q.orm.select({ state: workItem.state }).from(workItem).where(eq(workItem.id, itemId)),

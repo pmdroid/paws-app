@@ -5077,3 +5077,98 @@ test("with the Slack agent on, duplicate mention and message deliveries act once
   expect(drafts).toHaveLength(1);
   expect(f.linear.issues.size).toBe(0);
 });
+
+const slackMessages = (f: Fixture) =>
+  f.db.run((q) => q.all(q.orm.select().from(q.t.slackMessage).orderBy(q.t.slackMessage.seq)));
+const retryMemberJobs = (f: Fixture) =>
+  sqlRun(f.db, "UPDATE job SET status = 'pending', run_at = 0, locked_by = NULL WHERE queue = ?", [
+    SLACK_THREAD_JOB,
+  ]);
+
+test("with the Slack agent on, a retried member turn leaves one reply, recorded as confirmed in the state its outbox row reached", async () => {
+  const f = await linked(["um", "SMEMBER"]);
+  await slackAgentOn(f);
+  const root = f.mention("SMEMBER", "what changed?");
+  await f.deliver(root);
+  await f.runJobs();
+  const pending = await slackMessages(f);
+  expect(pending.map(({ kind, actorKind, state }) => [kind, actorKind, state])).toEqual([
+    ["question", "member", "pending"],
+    ["answer", "paws", "delivering"],
+  ]);
+  await f.flush();
+  const [, delivered] = await slackMessages(f);
+  expect(delivered).toMatchObject({ state: "confirmed", text: "answer 1" });
+  expect(delivered!.ts).toMatch(/^\d+\.\d{6}$/);
+  // A crash after the reply was enqueued and sent, before anything was recorded.
+  await sqlRun(f.db, "DELETE FROM slack_message");
+  await retryMemberJobs(f);
+  await f.settle();
+  const recorded = await slackMessages(f);
+  expect(recorded.map(({ kind, actorKind, state, ts }) => [kind, actorKind, state, ts])).toEqual([
+    ["question", "member", "answered", root.ts],
+    ["answer", "paws", "confirmed", delivered!.ts],
+  ]);
+  expect(recorded[1]!.replyTo).toBe(recorded[0]!.id);
+  await retryMemberJobs(f);
+  await f.settle();
+  expect(await slackMessages(f)).toEqual(recorded);
+  expect(f.prompts).toHaveLength(1);
+  expect(f.posts("chat.postMessage")).toHaveLength(1);
+});
+
+test("with the Slack agent on, a scheduled follow-up gets its own sequence and the schedule actor", async () => {
+  const f = await linked(["um", "SMEMBER"]);
+  await slackAgentOn(f);
+  await promised(f);
+  f.answers.push("The deploy finished.");
+  await wakeAfter(f, 20 * MIN);
+  await f.reconcile();
+  await f.settle();
+  const [question, answer, followUp] = await slackMessages(f);
+  expect([question, answer].map((row) => [row!.kind, row!.actorKind, row!.state])).toEqual([
+    ["question", "member", "answered"],
+    ["answer", "paws", "confirmed"],
+  ]);
+  expect(followUp).toMatchObject({
+    kind: "follow_up",
+    actorKind: "schedule",
+    state: "confirmed",
+    replyTo: question!.id,
+    text: "<@SMEMBER> The deploy finished.",
+  });
+  expect(followUp!.seq).toBe(answer!.seq + 1);
+  expect(followUp!.requestId).not.toBe(answer!.requestId);
+});
+
+test("a note reaches the next prompt only once Slack confirms its answer, and with the Slack agent off it is not held", async () => {
+  for (const on of [true, false]) {
+    const f = await linked(["um", "SMEMBER"]);
+    if (on) await slackAgentOn(f);
+    f.answers.push(`Billing.\n${notesBlock([{ kind: "observation", text: "canary-note" }])}`);
+    const root = f.mention("SMEMBER", "how does billing work?");
+    await f.deliver(root);
+    await f.runJobs();
+    await f.deliver(f.mention("SMEMBER", "and refunds?", { thread_ts: root.ts }));
+    await f.runJobs();
+    expect(lastPrompt(f).includes("canary-note")).toBe(!on);
+    await f.settle();
+    await f.say("SMEMBER", "and taxes?", { thread_ts: root.ts });
+    expect(lastPrompt(f)).toContain("canary-note");
+  }
+});
+
+test("with the Slack agent on, a member reply the outbox stops retrying is recorded as failed, not delivering", async () => {
+  const f = await linked(["um", "SMEMBER"]);
+  await slackAgentOn(f);
+  await f.deliver(f.mention("SMEMBER", "what changed?"));
+  await f.runJobs();
+  await sqlRun(f.db, "UPDATE outbox SET max_attempts = 1 WHERE target = 'slack'");
+  f.failNext["chat.postMessage"] = "down";
+  await f.settle();
+  expect((await f.replies()).at(-1)!.status).toBe("dead");
+  expect((await slackMessages(f)).map(({ kind, state }) => [kind, state])).toEqual([
+    ["question", "unanswered"],
+    ["answer", "failed"],
+  ]);
+});
