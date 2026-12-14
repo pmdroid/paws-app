@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +31,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function loginShellAfterDebianProfile(script: string) {
+function loginShellAfterDebianProfile(script: string, turnTmp = tmp) {
   return spawnSync(
     "bash",
     [
@@ -30,7 +39,7 @@ function loginShellAfterDebianProfile(script: string) {
       "-c",
       `PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games; . "$HOME/.bash_profile"; ${script}`,
     ],
-    { env: { HOME: home, TMPDIR: tmp, PATH: "/usr/bin:/bin" }, encoding: "utf8" },
+    { env: { HOME: home, TMPDIR: turnTmp, PATH: "/usr/bin:/bin" }, encoding: "utf8" },
   );
 }
 
@@ -54,4 +63,29 @@ test("a .bash_profile the runner didn't write stays as it is", () => {
   writeFileSync(join(home, ".bash_profile"), "export MINE=1\n");
   keepRuntimePathInLoginShells(home, tmp, [runtimeBin]);
   expect(readFileSync(join(home, ".bash_profile"), "utf8")).toBe("export MINE=1\n");
+});
+
+test("a later turn without pins starts login shells as bash would without the profile", () => {
+  writeFileSync(join(home, ".bash_login"), "LOGIN_READ=yes\n");
+  writeFileSync(join(home, ".profile"), "PROFILE_READ=yes\n");
+  keepRuntimePathInLoginShells(home, tmp, [runtimeBin]);
+  const later = join(root, "later-tmp");
+  mkdirSync(later);
+  const shell = loginShellAfterDebianProfile(
+    'echo "$PATH|${LOGIN_READ:-}|${PROFILE_READ:-}"',
+    later,
+  );
+  expect(shell.stdout.trim()).toBe("/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games|yes|");
+});
+
+test("a symlink planted at the runtime path file is replaced, not written through", () => {
+  const victim = join(root, "victim");
+  writeFileSync(victim, "keep\n");
+  symlinkSync(victim, join(tmp, ".paws-runtime-path"));
+  keepRuntimePathInLoginShells(home, tmp, [runtimeBin]);
+  expect(readFileSync(victim, "utf8")).toBe("keep\n");
+  expect(lstatSync(join(tmp, ".paws-runtime-path")).isSymbolicLink()).toBe(false);
+  expect(loginShellAfterDebianProfile("command -v bun").stdout.trim()).toBe(
+    join(runtimeBin, "bun"),
+  );
 });
