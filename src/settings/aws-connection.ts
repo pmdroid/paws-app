@@ -47,6 +47,11 @@ export function homeAwsSessions(db: Db): AwsSessions {
   return sessions;
 }
 
+export async function readAwsRole(db: Db, connectionId: string) {
+  const stored = await db.run((q) => readSettingSteps(q, bindingKey(connectionId)));
+  return stored === null ? null : (JSON.parse(stored) as Binding);
+}
+
 export function forgetAwsSession(db: Db, view: ConnectionView): void {
   if (view.provider === AWS_PROVIDER) homeAwsSessions(db).forget(view.id);
 }

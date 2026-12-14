@@ -10,10 +10,18 @@ import {
   useSettingsStore,
   writeExperimentalSettings,
 } from "../src/config";
+import { fakeAwsApi, newExternalId, openAwsSessions } from "../src/aws-connection";
 import { ConnectionError, openConnections } from "../src/connections";
 import { ulid } from "../src/core";
-import { datadogToolSource, readDatadogBinding } from "../src/mcp-servers";
-import { handleDatadogSettingsRequest } from "../src/settings";
+import {
+  fakeDatadog as fakeDatadogRest,
+  httpDatadogRestApi,
+  openDatadogTokens,
+  sessionArn,
+  type FakeDatadogAccount,
+} from "../src/datadog-federation";
+import { DATADOG_FEDERATED, datadogToolSource, readDatadogBinding } from "../src/mcp-servers";
+import { datadogFederatedSearch, handleDatadogSettingsRequest } from "../src/settings";
 import { openToolGrants, type ToolContext } from "../src/tool-grants";
 import { openToolRegistry } from "../src/tool-registry";
 import { tempHome } from "./helpers";
@@ -26,6 +34,16 @@ afterEach(async () => {
 });
 
 const DAY = 86_400_000;
+const ACCOUNT = "222233334444";
+const ROLE = `arn:aws:iam::${ACCOUNT}:role/PawsCloudWatchRead`;
+const REGION = "eu-west-1";
+const ORG = "0f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b";
+const OTHER_ORG = "9a8b7c6d-5e4f-4321-8a0b-1c2d3e4f5a6b";
+const SERVICE_ACCOUNT = {
+  id: "5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f",
+  email: "paws-reader@service.example",
+  serviceAccount: true,
+};
 type Mode = string;
 const tool = (name: string, readOnlyHint?: boolean) => ({
   name,
@@ -114,6 +132,14 @@ async function setup() {
   };
   const datadog = fakeDatadog();
   const connection = { fetch: datadog.fetch, timeoutMs: 2_000 };
+  const externalId = newExternalId();
+  const aws = fakeAwsApi({ accountId: ACCOUNT, roleArn: ROLE, externalId, now });
+  const rest = fakeDatadogRest({ site: "us1", identify: aws.identify, now });
+  rest.state.monitors = MONITORS;
+  const api = httpDatadogRestApi({ fetch: rest.fetch, now });
+  const sessions = openAwsSessions({ api: aws.api, now });
+  const client = { api, tokens: openDatadogTokens({ sessions, api, now }) };
+  const federated = datadogFederatedSearch({ db, connections, client });
   const call = async (method: string, path = "", body?: unknown) => {
     const request = new Request(`http://127.0.0.1:8787/api/settings/datadog${path}`, {
       method,
@@ -128,6 +154,7 @@ async function setup() {
       workspaceId: w1,
       connections: shaky,
       connection,
+      federated,
       now,
       audit: async () => undefined,
     });
@@ -152,9 +179,62 @@ async function setup() {
   const binding = async () => (await readDatadogBinding(db, w1))!;
   const grants = openToolGrants({ db, connections, enabled: slackOn });
   const mcpOn = () => readCustomMcpConnections(home);
-  const sources = [datadogToolSource({ store: db, connections, connection, enabled: mcpOn })];
+  const sources = [
+    datadogToolSource({ store: db, connections, connection, federated, enabled: mcpOn }),
+  ];
   const registry = openToolRegistry({ grants, connections, sources, enabled: slackOn });
-  const s = { home, db, w1, owner, connections, failing, datadog, call, save, binding, tick };
+  const connectAws = async () => {
+    const view = await connections.connect(owner, {
+      provider: "aws",
+      identityKind: "provider_key",
+      endpoint: `https://sts.${REGION}.amazonaws.com`,
+      externalInstallationId: ACCOUNT,
+      secret: { accessToken: externalId, refreshToken: null, expiresAt: null },
+      actorId: null,
+    });
+    const role = { roleArn: ROLE, accountId: ACCOUNT, region: REGION, logGroups: ["/app"] };
+    await sqlRun(db, "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0)", [
+      `aws.binding:${view.id}`,
+      JSON.stringify({ ...role, namespaces: [], verifiedAt: 0 }),
+    ]);
+    return view.id;
+  };
+  const federate = (awsConnectionId: string, extra = {}) =>
+    call("PUT", "", {
+      auth: "federation",
+      site: "us1",
+      confirmServiceAccount: true,
+      service: "checkout",
+      env: "prod",
+      orgUuid: ORG,
+      serviceAccount: SERVICE_ACCOUNT.id,
+      awsConnectionId,
+      ...extra,
+    });
+  const map = async (account: FakeDatadogAccount, orgUuid = ORG) => {
+    const { connectionId } = await binding();
+    const role = { roleArn: ROLE, accountId: ACCOUNT, region: REGION, externalId };
+    rest.mappings.splice(0, Infinity, {
+      orgUuid,
+      account,
+      arnPattern: sessionArn(role, connectionId),
+    });
+  };
+  const fed = { rest, connectAws, federate, map };
+  const s = {
+    home,
+    db,
+    w1,
+    owner,
+    connections,
+    failing,
+    datadog,
+    call,
+    save,
+    binding,
+    tick,
+    ...fed,
+  };
   return { ...s, grants, registry };
 }
 
@@ -308,4 +388,167 @@ test("a saved token stays hidden; after a read test two people in the approved c
   expect(s.datadog.calls.filter((call) => call.tool !== "search_datadog_monitors")).toEqual([]);
   await writeExperimentalSettings(s.home, { mcpServers: false, slackAgent: true });
   expect((await s.registry.bind(asked("UMAYA"))).definitions).toEqual([]);
+});
+
+const inChannel = (workspaceId: string, slackUserId = "UMAYA"): ToolContext => ({
+  workspaceId,
+  actor: { kind: "slack_channel", teamId: "T1", slackUserId },
+  destination: {
+    kind: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    external: false,
+    generation: 1,
+    revision: 1,
+  },
+  modelProvider: "anthropic",
+  requestId: `req-${slackUserId}`,
+});
+
+async function approveChannel(s: Awaited<ReturnType<typeof setup>>, resource = "checkout@prod") {
+  await sqlRun(s.db, "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0)", [
+    `slack.channel:${s.w1}`,
+    JSON.stringify({ teamId: "T1", channelId: "C1", generation: 1, revision: 1 }),
+  ]);
+  await s.grants.grant(s.w1, {
+    connectionId: (await s.binding()).connectionId,
+    destination: "slack_channel",
+    teamId: "T1",
+    channelId: "C1",
+    operation: "datadog.search_monitors",
+    resource,
+    modelProvider: "anthropic",
+  });
+}
+
+const monitorReads = (s: Awaited<ReturnType<typeof setup>>) =>
+  s.rest.calls.filter((call) => call.path === "/api/v1/monitor/search");
+
+test("federated setup needs this workspace's AWS connection and stores no Datadog token", async () => {
+  const s = await setup();
+  const missing = await s.federate("01JNOSUCHCONNECTION0000000");
+  expect([missing.status, missing.body.error]).toEqual([
+    400,
+    expect.stringContaining("Connect AWS"),
+  ]);
+  const awsId = await s.connectAws();
+  for (const [extra, text] of [
+    [{ accessToken: "ddsat_x" }, "stores no Datadog token"],
+    [{ orgUuid: "acme" }, "orgUuid"],
+    [{ serviceAccount: "someone" }, "serviceAccount"],
+  ] as const) {
+    const refused = await s.federate(awsId, extra);
+    expect([refused.status, refused.body.error]).toEqual([400, expect.stringContaining(text)]);
+  }
+  const before = await s.call("GET");
+  expect(before.body.federation.awsConnectionIds).toEqual([awsId]);
+  expect(before.body.federation.setup).toContain("scoped service access token");
+  const saved = await s.federate(awsId);
+  expect(saved.status).toBe(200);
+  expect(saved.body.connected).toMatchObject({
+    endpoint: "https://api.datadoghq.com/api",
+    federation: { orgUuid: ORG, serviceAccount: SERVICE_ACCOUNT.id, awsConnectionId: awsId },
+  });
+  expect(saved.body.identity).toContain("stores no Datadog secret");
+  const credential = await s.connections.read(
+    s.owner,
+    (await s.binding()).connectionId,
+    "https://api.datadoghq.com",
+  );
+  expect(credential).toMatchObject({ kind: "secret", accessToken: DATADOG_FEDERATED });
+  expect([s.datadog.hosts, s.rest.calls]).toEqual([[], []]);
+});
+
+test("a missing mapping, another organization, a person or another service account leaves no usable read", async () => {
+  const s = await setup();
+  const awsId = await s.connectAws();
+  await s.federate(awsId);
+  await approveChannel(s);
+  const OTHER_SERVICE = { ...SERVICE_ACCOUNT, id: "11111111-2222-4333-8444-555555555555" };
+  const PERSON = { ...SERVICE_ACCOUNT, serviceAccount: false };
+  for (const [arrange, failure] of [
+    [async () => undefined, "no_mapping"],
+    [() => s.map(SERVICE_ACCOUNT, OTHER_ORG), "no_mapping"],
+    [() => s.map(PERSON), "personal_account"],
+    [() => s.map(OTHER_SERVICE), "wrong_identity"],
+    [
+      async () => {
+        await s.map(SERVICE_ACCOUNT);
+        s.rest.state.answerOrg = OTHER_ORG;
+      },
+      "wrong_organization",
+    ],
+  ] as const) {
+    await arrange();
+    const tested = await s.call("POST", "/test", {});
+    expect(tested.body.connected.readTest).toMatchObject({ ok: false, failure });
+    if (failure === "no_mapping")
+      expect(tested.body.blocked).toContain("scoped service access token");
+    expect(tested.body.blocked).not.toBeNull();
+    expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
+  }
+  expect(monitorReads(s)).toEqual([]);
+  expect(s.datadog.hosts).toEqual([]);
+});
+
+test("a permitted aggregate reads REST without a stored Datadog key until AWS or Datadog is disconnected or the switch is off", async () => {
+  const s = await setup();
+  const awsId = await s.connectAws();
+  await s.federate(awsId);
+  await s.map(SERVICE_ACCOUNT);
+  await approveChannel(s);
+  const tested = await s.call("POST", "/test", {});
+  expect(tested.body.connected.readTest).toMatchObject({ ok: true, catalogOffersSearch: false });
+  expect(tested.body.connected.readTest.detail).toContain("checkout@prod: 2 in scope, 3 withheld");
+
+  const bound = await s.registry.bind(inChannel(s.w1));
+  expect(bound.definitions.map((entry) => entry.name)).toEqual(["datadog_search_monitors"]);
+  const answer = await bound.call("datadog_search_monitors", {});
+  expect(answer.isError).toBeUndefined();
+  expect(answer.text).toContain('"name":"M1"');
+  expect(answer.text).not.toContain("M2");
+  expect(answer.text).not.toContain("secret runbook");
+  expect(answer.text).not.toContain("DD-FED-TOKEN");
+  expect(s.datadog.hosts).toEqual([]);
+  expect(monitorReads(s).map((call) => [call.token, call.status])).toEqual([
+    ["DD-FED-TOKEN-1", 200],
+    ["DD-FED-TOKEN-1", 200],
+  ]);
+
+  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: false });
+  expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
+  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+
+  await s.connections.disconnect(s.owner, awsId, null);
+  const afterAws = await (
+    await s.registry.bind(inChannel(s.w1))
+  ).call("datadog_search_monitors", {});
+  expect(afterAws.isError).toBe(true);
+  await s.connections.disconnect(s.owner, (await s.binding()).connectionId, null);
+  expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
+  expect(monitorReads(s)).toHaveLength(2);
+});
+
+test("the same unauthorized resource is denied under a service token and under AWS federation", async () => {
+  const s = await setup();
+  await s.save("ddsat_payments", { service: "payments" });
+  await approveChannel(s, "checkout@prod");
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const awsId = await s.connectAws();
+  const denied = async () => {
+    const bound = await s.registry.bind(inChannel(s.w1));
+    const answer = await bound.call("datadog_search_monitors", {});
+    expect(answer).toMatchObject({ isError: true, text: expect.stringContaining("isn't allowed") });
+  };
+  const mcpCalls = s.datadog.calls.length;
+  await denied();
+  expect(s.datadog.calls).toHaveLength(mcpCalls);
+
+  await s.federate(awsId, { service: "payments" });
+  await s.map(SERVICE_ACCOUNT);
+  expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
+  const restReads = monitorReads(s).length;
+  await denied();
+  expect(monitorReads(s)).toHaveLength(restReads);
+  expect(s.datadog.calls).toHaveLength(mcpCalls);
 });

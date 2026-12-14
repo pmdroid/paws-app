@@ -33,7 +33,9 @@ export type {
 export { McpMachineError, openMachineTokens } from "./machine";
 export type { McpMachineClient, McpMachineTokens } from "./machine";
 export {
+  DATADOG_FEDERATED,
   DATADOG_PROVIDER,
+  bindingOrigin,
   datadogOrigin,
   datadogStatus,
   datadogToolSource,
@@ -41,4 +43,6 @@ export {
   readDatadogBinding,
   testDatadogRead,
   writeDatadogBinding,
+  type DatadogBinding,
+  type DatadogFederatedSearch,
 } from "./datadog";

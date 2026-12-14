@@ -25,21 +25,37 @@ type DatadogReadTest = {
   connectionRevision: number;
 };
 
-type DatadogBinding = Scope & {
+export type DatadogFederation = {
+  orgUuid: string;
+  serviceAccount: string;
+  awsConnectionId: string;
+};
+
+export type DatadogBinding = Scope & {
   site: DatadogSite;
   connectionId: string;
   revision: number;
   readTest: DatadogReadTest | null;
+  federation?: DatadogFederation;
 };
+
+export type DatadogFederatedSearch = (input: {
+  workspaceId: string;
+  binding: DatadogBinding & { federation: DatadogFederation };
+  connectionRevision: number;
+  query: string;
+}) => Promise<unknown>;
 
 type DatadogOptions = {
   store: Db;
   connections: Connections;
   connection?: McpConnection;
+  federated?: DatadogFederatedSearch;
   enabled?: () => Promise<boolean>;
 };
 
 export const DATADOG_PROVIDER = "datadog";
+export const DATADOG_FEDERATED = "aws-workload-identity";
 const TOOL = "search_datadog_monitors";
 const TAG_VALUE = /^[a-z0-9][a-z0-9_./-]{0,59}$/;
 const DAY = 86_400_000;
@@ -66,6 +82,14 @@ export const datadogOrigin = (site: DatadogSite) =>
     : site === "eu1"
       ? "https://mcp.datadoghq.eu"
       : `https://mcp.${site}.datadoghq.com`;
+export const datadogRestOrigin = (site: DatadogSite) =>
+  site === "us1"
+    ? "https://api.datadoghq.com"
+    : site === "eu1"
+      ? "https://api.datadoghq.eu"
+      : `https://api.${site}.datadoghq.com`;
+export const bindingOrigin = (binding: Pick<DatadogBinding, "site" | "federation">) =>
+  binding.federation ? datadogRestOrigin(binding.site) : datadogOrigin(binding.site);
 const server = (site: DatadogSite): McpServer => ({
   id: DATADOG_PROVIDER,
   name: "Datadog",
@@ -94,11 +118,16 @@ function parseObject(text: string | null): object | null {
 export async function readDatadogBinding(store: Db, workspaceId: string) {
   const stored = parseObject(await readSetting(store, settingKey(workspaceId)));
   const binding = stored as Partial<DatadogBinding> | null;
+  const federation = binding?.federation;
   const whole =
     SITES.includes(binding?.site as DatadogSite) &&
     typeof binding?.connectionId === "string" &&
     typeof binding.service === "string" &&
-    typeof binding.env === "string";
+    typeof binding.env === "string" &&
+    (federation === undefined ||
+      [federation.orgUuid, federation.serviceAccount, federation.awsConnectionId].every(
+        (value) => typeof value === "string",
+      ));
   return whole ? (binding as DatadogBinding) : null;
 }
 
@@ -157,8 +186,10 @@ function datadogProblem(
   if (binding === null) return "Connect Datadog first.";
   if (view?.state !== "active")
     return `The service access token is ${view?.state ?? "missing"}. Create a new one in Datadog and save it here to reconnect.`;
-  if (view.owner !== "workspace" || approvedOrigin(view.endpoint) !== datadogOrigin(binding.site))
-    return "Use a workspace service access token for the selected site.";
+  if (view.owner !== "workspace" || approvedOrigin(view.endpoint) !== bindingOrigin(binding))
+    return binding.federation
+      ? "Save the AWS federation setup again for the selected site."
+      : "Use a workspace service access token for the selected site.";
   const test = binding.readTest;
   if (!requireReadTest) return null;
   if (test === null) return "Run a read test before agents can use Datadog.";
@@ -191,9 +222,30 @@ function tagged(raw: unknown, scope: Scope): boolean {
 async function searchMonitors(
   binding: DatadogBinding,
   credential: ConnectionCredential,
-  connection: McpConnection,
+  options: Pick<DatadogOptions, "connection" | "federated"> & { workspaceId: string },
 ) {
   const query = `service:${binding.service} env:${binding.env}`;
+  const { federation } = binding;
+  if (federation !== undefined) {
+    if (credential.kind !== "secret" || credential.accessToken !== DATADOG_FEDERATED)
+      throw readError("connection", "This connection is not the AWS federation setup.");
+    if (options.federated === undefined)
+      throw readError("unavailable", "AWS federation is not available in this Paws process.");
+    let list: unknown;
+    try {
+      list = await options.federated({
+        workspaceId: options.workspaceId,
+        binding: { ...binding, federation },
+        connectionRevision: credential.revision,
+        query,
+      });
+    } catch (error) {
+      throw classify(binding.site, error);
+    }
+    if (!Array.isArray(list)) throw readError("unchecked", FAILURES.unchecked);
+    return scoped(binding, list);
+  }
+  const connection = options.connection ?? {};
   let answer: Record<string, unknown>;
   try {
     answer = await withClient(server(binding.site), headers(credential), connection, (client) =>
@@ -214,6 +266,10 @@ async function searchMonitors(
     .map((parsed) => (Array.isArray(parsed) ? parsed : (parsed?.monitors ?? parsed?.data)))
     .find(Array.isArray);
   if (list === undefined) throw readError("unchecked", FAILURES.unchecked);
+  return scoped(binding, list);
+}
+
+function scoped(binding: DatadogBinding, list: unknown[]) {
   const monitors: Record<string, unknown>[] = [];
   let withheld = 0;
   for (const entry of list as Record<string, unknown>[]) {
@@ -247,19 +303,21 @@ export async function testDatadogRead(
     const credential = await input.connections.read(
       shared(input.workspaceId),
       binding.connectionId,
-      datadogOrigin(binding.site),
+      bindingOrigin(binding),
     );
     test.connectionRevision = credential.revision;
-    const listed = await fetchMcpCatalog(server(binding.site), headers(credential), connection);
-    const tool = listed.tools.find((entry) => entry.name === TOOL);
-    const properties = tool?.inputSchema.properties as Record<string, { type?: unknown }>;
-    test.catalogOffersSearch =
-      tool?.readOnlyHint === true &&
-      tool.destructiveHint !== true &&
-      properties?.query?.type === "string";
-    if (!test.catalogOffersSearch)
-      throw readError("unavailable", `Datadog's tool list offers no read-only ${TOOL}.`);
-    const answer = await searchMonitors(binding, credential, connection);
+    if (binding.federation === undefined) {
+      const listed = await fetchMcpCatalog(server(binding.site), headers(credential), connection);
+      const tool = listed.tools.find((entry) => entry.name === TOOL);
+      const properties = tool?.inputSchema.properties as Record<string, { type?: unknown }>;
+      test.catalogOffersSearch =
+        tool?.readOnlyHint === true &&
+        tool.destructiveHint !== true &&
+        properties?.query?.type === "string";
+      if (!test.catalogOffersSearch)
+        throw readError("unavailable", `Datadog's tool list offers no read-only ${TOOL}.`);
+    }
+    const answer = await searchMonitors(binding, credential, input);
     if (answer.monitors.length === 0 && answer.withheld > 0)
       throw readError("out_of_scope", FAILURES.out_of_scope);
     test.ok = true;
@@ -287,10 +345,13 @@ export function datadogStatus(
       : expiresInDays !== null && expiresInDays < 14
         ? `The token expires in ${Math.max(0, expiresInDays)} days. Rotate it: create a new service access token, save it here, run the read test, then revoke the old token in Datadog.`
         : null;
+  const endpoint = (found: DatadogBinding) =>
+    found.federation ? `${datadogRestOrigin(found.site)}/api` : server(found.site).url;
   return {
-    identity:
-      "Service access token for a workspace service account. Datadog OAuth identifies one person, so Paws never uses a personal token or OAuth consent for shared reads.",
-    connected: binding && { ...binding, endpoint: server(binding.site).url, expiresInDays },
+    identity: binding?.federation
+      ? `AWS workload identity federation: Datadog maps the verified AWS role to service account ${binding.federation.serviceAccount} and issues short-lived REST tokens. Paws stores no Datadog secret and never uses a personal account.`
+      : "Service access token for a workspace service account. Datadog OAuth identifies one person, so Paws never uses a personal token or OAuth consent for shared reads.",
+    connected: binding && { ...binding, endpoint: endpoint(binding), expiresInDays },
     blocked: datadogProblem(binding, view),
     guidance,
   };
@@ -313,11 +374,14 @@ export function datadogToolSource(options: DatadogOptions): ToolSource {
           description: `Search Datadog monitors for ${resourceOf(binding)}. Returns each monitor's id, name, status, type and priority.`,
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           resource: () => resourceOf(binding),
-          origin: datadogOrigin(binding.site),
+          origin: bindingOrigin(binding),
           fields: "service env monitors withheld id name status type priority".split(" "),
           async invoke({ resource, credential }) {
             if (resource !== resourceOf(binding)) throw new Error("Not the approved scope.");
-            return searchMonitors(binding, credential, options.connection ?? {});
+            return searchMonitors(binding, credential, {
+              ...options,
+              workspaceId: context.workspaceId,
+            });
           },
         },
       ];

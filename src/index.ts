@@ -421,6 +421,7 @@ import { startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
+  datadogFederatedSearch,
   homeConnections,
   linearWebhookSecret,
   readAlertSettings,
@@ -3448,7 +3449,12 @@ function taskConnectionTools(
   const mcpEnabled = () => readCustomMcpConnections(home);
   const sources = [
     mcpToolSource({ store, connections, enabled: mcpEnabled }),
-    datadogToolSource({ store, connections, enabled: mcpEnabled }),
+    datadogToolSource({
+      store,
+      connections,
+      enabled: mcpEnabled,
+      federated: datadogFederatedSearch({ db: store, connections }),
+    }),
   ];
   return { grants, registry: openToolRegistry({ grants, connections, sources, enabled }) };
 }

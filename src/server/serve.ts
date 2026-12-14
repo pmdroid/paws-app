@@ -157,6 +157,7 @@ import {
   SLACK_MODEL_SETTINGS_PATH,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
+  forgetDatadogTokens,
   handleAwsSettingsRequest,
   homeAwsSessions,
   handleSlackModelSettingsRequest,
@@ -1213,7 +1214,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         connections: homeConnections(secrets.agentSettings.home, store),
         workspaceId,
         csrfToken,
-        disconnected: (view) => forgetAwsSession(store, view),
+        disconnected: (view) => {
+          forgetAwsSession(store, view);
+          forgetDatadogTokens(store, view);
+        },
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
         ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
       })) ?? Response.json({ error: "Not found" }, { status: 404 })
