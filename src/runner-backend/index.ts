@@ -2333,7 +2333,9 @@ export function createRemoteAgentRunner(options: {
             }
           };
           using watch = waker.watch(assigned.runId);
-          while (now() < deadline) {
+          // One pass always runs once the deadline is reached, so a result stored before it is read.
+          for (let pastDeadline = false; !pastDeadline;) {
+            pastDeadline = now() >= deadline;
             await check();
             signal.throwIfAborted();
             try {
@@ -2905,14 +2907,18 @@ export function createRemoteAgentRunner(options: {
             }
             if (pendingEvents.length) heardAt = now();
             if (complete && pendingEvents.length < 64) break;
-            if (pendingEvents.length === 64) continue;
+            // More stored events or a result that just landed take another pass, even past the deadline.
             if (
-              !complete &&
-              (await unlessFenced(() =>
-                results.read(assigned.runId, assigned.generation, assigned.id),
-              ))
-            )
+              pendingEvents.length === 64 ||
+              (!complete &&
+                (await unlessFenced(() =>
+                  results.read(assigned.runId, assigned.generation, assigned.id),
+                )))
+            ) {
+              pastDeadline = false;
               continue;
+            }
+            if (pastDeadline) break;
             // A long silence is checked against the runner. A question waits on a person, so its
             // wait is not silence. A runner that still names the command in its heartbeat keeps a
             // quiet tool call until the hung bound, where the agent is stopped all the same.

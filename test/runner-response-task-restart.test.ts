@@ -591,6 +591,38 @@ test("a result committed while Paws is down completes the reattached run", async
   }
 }, 60_000);
 
+test("a result committed before the deadline completes a turn reattached after it", async () => {
+  const f = await fixture(null);
+  try {
+    const shutdown = new AbortController();
+    const first = f.services.backend
+      .forItem(f.item.id)(f.options(shutdown.signal))
+      .catch((error: unknown) => error);
+    await f.until(() => f.tasks.length === 1);
+    shutdown.abort(new PawsShutdown());
+    await first;
+    await prepareShutdown(f.db);
+    await f.finish(f.tasks[0]!);
+    await f.restart();
+    await recoverOnStartup(f.db);
+    const wait = (await listJobs(f.db)).find(
+      (job) => job.queue === "runner.turn" && job.status === "pending",
+    )!;
+    const past = Date.now() - 1_000;
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({ payload: { ...(wait.payload as object), deadline: past } })
+        .where(eq(q.t.job.id, wait.id)),
+    );
+    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    expect(await resumed).toMatchObject({ stopReason: "end_turn" });
+    expect(f.tasks).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
 for (const mode of ["plan", "answer"] as const)
   test(`a queued ${mode} item with an active run and a repository is placed on a free runner`, async () => {
     const f = await fixture(5, { mode });
