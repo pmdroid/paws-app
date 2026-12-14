@@ -3475,7 +3475,7 @@ function taskConnectionTools(
       federated: datadogFederatedSearch({ db: store, connections }),
     }),
   ];
-  return { grants, registry: openToolRegistry({ grants, connections, sources, enabled }) };
+  return { grants, enabled, registry: openToolRegistry({ grants, connections, sources, enabled }) };
 }
 
 function ownerCap(home: string): number | null {

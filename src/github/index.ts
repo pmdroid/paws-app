@@ -172,6 +172,7 @@ export {
   GitHubNetworkError,
   NothingToPublishError,
   ClosedPullAtHeadError,
+  PullRequestWithheldError,
   SquashServerError,
   AGENT_READ_PERMISSIONS,
   INSTALLATION_PERMISSIONS,

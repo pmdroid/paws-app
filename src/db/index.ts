@@ -221,3 +221,4 @@ export * from "./task-tool-requester";
 export * from "./slack-model";
 export * from "./tool-grants";
 export * from "./run-bundles";
+export * from "./connection-reads";

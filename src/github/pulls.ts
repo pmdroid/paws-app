@@ -19,6 +19,7 @@ import {
   type OpenedPull,
   type PublishResult,
   type PullRequestMember,
+  assertPullRequestPublishable,
 } from "./types";
 
 export async function pushBranch(
@@ -103,6 +104,7 @@ export async function openPullRequest(
     member?: PullRequestMember;
     head?: string;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<OpenedPull> {
   const branch = branchForIssue(input.branchKey ?? input.issue);
@@ -140,11 +142,13 @@ export async function openPullRequest(
       })
     : null;
   if (dropped !== null) throw new ClosedPullAtHeadError(branch, dropped);
+  await assertPullRequestPublishable(input);
   let created = await create(member?.token ?? token, text.body);
   let refused: OpenedPull["memberRefused"];
   if (member && [401, 403, 404].includes(created.status)) {
     refused = { login: member.login, status: created.status };
     text = opened(`Opened by the Paws GitHub App: GitHub refused @${member.login}'s token.`);
+    await assertPullRequestPublishable(input);
     created = await create(token, text.body);
   }
   const body = text.body;
@@ -172,6 +176,7 @@ export async function openPullRequest(
   if (created.status === 422) {
     const existing = await findOpenPull(input, token, branch);
     if (!existing) throw new Error("pull request already exists but could not be read");
+    await assertPullRequestPublishable(input, existing.number);
     const patched = await input.client.request({
       method: "PATCH",
       path: repoApiPath(input.owner, input.repo, `/pulls/${existing.number}`),
@@ -237,10 +242,12 @@ export async function updatePullRequestText(
     body: string;
     client: GitHubClient;
     signal?: AbortSignal;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<void> {
   const token = await acquireOperationToken(input, "pr");
   input.signal?.throwIfAborted();
+  await assertPullRequestPublishable(input, input.number);
   const patched = await input.client.request({
     method: "PATCH",
     path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
@@ -357,6 +364,7 @@ export async function publishAccepted(
     remoteUrl?: string;
     gitExec?: GitExec;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<PublishResult> {
   if (!input.accepted) {
@@ -405,17 +413,20 @@ async function commentOnLinkedPull(
     description?: string;
     evidence: string;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<OpenedPull> {
   const pull = await openLinkedPull(input);
   const marker = `<!-- paws:published:${input.head} -->`;
   const comments = await readPullComments(input);
-  if (!comments.some((comment) => comment.body.includes(marker)))
+  if (!comments.some((comment) => comment.body.includes(marker))) {
+    await assertPullRequestPublishable(input, input.number);
     await commentOnPullRequest({
       ...input,
       prNumber: input.number,
       body: `${publishedPullRequestBody(input).trim()}\n\n${marker}`,
     });
+  }
   return {
     number: input.number,
     url: typeof pull.html_url === "string" ? pull.html_url : null,

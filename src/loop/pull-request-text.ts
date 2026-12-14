@@ -10,6 +10,7 @@ import {
 } from "../db";
 import {
   publishedPullRequestBody,
+  PullRequestWithheldError,
   readPullRequestText,
   updatePullRequestText,
   type GitHubBinding,
@@ -31,8 +32,9 @@ export async function applyPullRequestDraft(input: {
   status: (line: string) => void;
   journal?: (line: string) => void;
   stopped: () => Promise<boolean>;
+  publishable?: () => Promise<boolean>;
   signal?: AbortSignal;
-}): Promise<"updated" | "unchanged" | "no_pull" | "failed" | "stopped"> {
+}): Promise<"updated" | "unchanged" | "no_pull" | "failed" | "stopped" | "withheld"> {
   const { store } = input;
   const [pull, item] = await store.run(function* (q) {
     const row = yield* getItemPullRequestSteps(q, input.itemId);
@@ -49,6 +51,7 @@ export async function applyPullRequestDraft(input: {
     repo: input.repository.repo,
     number: pull.pullNumber,
     ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.publishable ? { publishable: input.publishable } : {}),
   };
   const title = input.draft.title;
   try {
@@ -78,6 +81,7 @@ export async function applyPullRequestDraft(input: {
     return "updated";
   } catch (error) {
     if (input.signal?.aborted || (await input.stopped())) return "stopped";
+    if (error instanceof PullRequestWithheldError) return "withheld";
     const reason = error instanceof Error ? error.message : String(error);
     input.status(`Couldn't update the pull request title: ${reason}`);
     input.journal?.(

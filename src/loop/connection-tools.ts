@@ -1,10 +1,20 @@
 import { journalCaught } from "../journal";
-import { taskToolRequesterSteps, type Db, type TaskToolRequester } from "../db";
+import {
+  connectionReadsSteps,
+  recordConnectionReadsSteps,
+  taskToolRequesterSteps,
+  type Db,
+  type TaskToolRequester,
+} from "../db";
 import type { ToolContext, ToolDependency, ToolGrants } from "../tool-grants";
 import type { ToolAnswer, ToolRegistry } from "../tool-registry";
 import type { HostTools } from "./linear-tools";
 
-export type ConnectionTools = { registry: ToolRegistry; grants: ToolGrants };
+export type ConnectionTools = {
+  registry: ToolRegistry;
+  grants: Pick<ToolGrants, "recheck">;
+  enabled: () => Promise<boolean>;
+};
 
 type TaskConnectionTools = HostTools & { dependencies(): ToolDependency[] };
 
@@ -108,7 +118,65 @@ export async function connectionToolsFor(input: {
     if (after !== null) return refuse(after);
     if (!(await grants.recheck(context, fresh, "publication").catch(() => false)))
       return refuse("Paws withheld the answer because access to it changed.");
+    const recorded = await store
+      .run((q) =>
+        recordConnectionReadsSteps(
+          q,
+          fresh.map((dependency) => ({
+            ...dependency,
+            runId,
+            readRunId: runId,
+            itemId,
+            workspaceId: context.workspaceId,
+            memberId: owner,
+            destination: input.surface,
+            createdAt: input.now(),
+          })),
+        ),
+      )
+      .then(
+        () => true,
+        (error: unknown) => {
+          journalCaught(error, "loop.connectionTools.record", itemId);
+          return false;
+        },
+      );
+    if (!recorded) return refuse("Paws withheld the answer because it could not record the read.");
     released.push(...fresh);
     return answer;
   }
+}
+
+export async function readsPublishable(input: {
+  tools: ConnectionTools | undefined;
+  store: Db;
+  itemId: string;
+  runIds: readonly string[];
+}): Promise<boolean> {
+  const reads = await input.store.run((q) => connectionReadsSteps(q, input.itemId, input.runIds));
+  if (!reads.length) return true;
+  if (!input.tools || !(await input.tools.enabled().catch(() => false))) return false;
+  const groups = new Map<string, { context: ToolContext; dependencies: ToolDependency[] }>();
+  for (const read of reads) {
+    const key = JSON.stringify([read.workspaceId, read.memberId, read.destination, read.runId]);
+    const group = groups.get(key) ?? {
+      context: {
+        workspaceId: read.workspaceId,
+        actor: { kind: "member", memberId: read.memberId },
+        destination: { kind: read.destination === "planning" ? "planning" : "code" },
+        modelProvider: "runner",
+        requestId: `run-${read.runId}`,
+      },
+      dependencies: [],
+    };
+    const { grantId, connectionId, operation, resource } = read;
+    group.dependencies.push({ grantId, connectionId, operation, resource });
+    groups.set(key, group);
+  }
+  for (const { context, dependencies } of groups.values())
+    if (
+      !(await input.tools.grants.recheck(context, dependencies, "publication").catch(() => false))
+    )
+      return false;
+  return true;
 }

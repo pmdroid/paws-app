@@ -6,14 +6,30 @@ import { eq } from "drizzle-orm";
 import type { RunAgentOptions } from "../src/acp";
 import { openConnections } from "../src/connections";
 import { FakeClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, bindWorkItemRepository, getWorkItem, type Db } from "../src/db";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  bindWorkItemRepository,
+  carryConnectionReadsSteps,
+  getWorkItem,
+  recordItemPullRequestSteps,
+  savePullRequestTextSteps,
+  type Db,
+} from "../src/db";
+import {
+  PullRequestWithheldError,
+  createFakeMergeQueue,
+  openPullRequest,
+  updatePullRequestText,
+  type GitHubClient,
+} from "../src/github";
 import { createFakeTracker } from "../src/linear";
 import { openToolGrants, type GrantDestination } from "../src/tool-grants";
 import { openToolRegistry, type RegistryTool } from "../src/tool-registry";
 import { validHostToolDefinitions } from "./host-tool-definitions";
 import { insertWorkItemSteps, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { connectionToolsFor } from "../src/loop/connection-tools";
+import { connectionToolsFor, readsPublishable } from "../src/loop/connection-tools";
 import { Orchestrator } from "../src/loop/orchestrator";
 
 const SECRET = "sk-SENTINEL-task-connection-tools";
@@ -116,7 +132,7 @@ async function world() {
   const clock = { now: 1_000 };
   const bind = (surface: "planning" | "code", runId = "run-1") =>
     connectionToolsFor({
-      tools: { registry, grants },
+      tools: { registry, grants, enabled },
       store: db,
       itemId: "item",
       runId,
@@ -129,7 +145,7 @@ async function world() {
     db.run((q) =>
       q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, "item"))),
     );
-  return { db, home, flag, grants, registry, grant, bind, setItem, clock, state };
+  return { db, home, flag, enabled, grants, registry, grant, bind, setItem, clock, state };
 }
 
 const ask = { issue: "PAWS-1" };
@@ -250,7 +266,9 @@ async function implementerTools(w: Awaited<ReturnType<typeof world>>, withTools:
     pawsRoot: w.home,
     tracker: createFakeTracker(),
     repositories: [repository],
-    ...(withTools ? { connectionTools: { registry: w.registry, grants: w.grants } } : {}),
+    ...(withTools
+      ? { connectionTools: { registry: w.registry, grants: w.grants, enabled: w.enabled } }
+      : {}),
   }) as unknown as {
     shutdown(): Promise<void>;
     trustedRunInputs(
@@ -276,4 +294,213 @@ test("a code turn adds granted tools after Paws' own, and nothing changes with t
   expect(after).toEqual([...before, "sentry_get_issue"]);
   w.flag.on = false;
   expect(await implementerTools(w, true)).toEqual(before);
+});
+
+type World = Awaited<ReturnType<typeof world>>;
+
+function recorded(w: World) {
+  const rechecks: unknown[] = [];
+  const tools = {
+    registry: w.registry,
+    enabled: w.enabled,
+    grants: {
+      recheck: (...args: Parameters<World["grants"]["recheck"]>) => {
+        rechecks.push(args[1]);
+        return w.grants.recheck(...args);
+      },
+    },
+  };
+  const publishable =
+    (runIds = ["run-1"]) =>
+    () =>
+      readsPublishable({ tools, store: w.db, itemId: "item", runIds });
+  return { rechecks, tools, publishable };
+}
+
+function pulls(duringToken: () => Promise<void> = async () => {}) {
+  const writes: string[] = [];
+  const client: GitHubClient = {
+    async request(request) {
+      if (request.method !== "GET") writes.push(`${request.method} ${request.path}`);
+      if (request.method === "POST")
+        return { status: 201, body: { number: 7, html_url: "https://github.test/7", body: "" } };
+      return { status: 200, body: {} };
+    },
+  };
+  const tokenProvider = {
+    mode: "token" as const,
+    async tokenFor() {
+      await duringToken();
+      return "token";
+    },
+  };
+  const target = { client, tokenProvider, owner: "acme", repo: "widgets" };
+  return { writes, target };
+}
+
+async function writePullRequest(
+  target: ReturnType<typeof pulls>["target"],
+  publishable: () => Promise<boolean>,
+) {
+  await openPullRequest({ ...target, issue: "PAS-1", evidence: "Closeout: accepted", publishable });
+  await updatePullRequestText({ ...target, number: 7, title: "PAS-1", body: "Body", publishable });
+}
+
+test("a run whose granted read stays valid opens its pull request and edits the body", async () => {
+  const w = await world();
+  await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  const r = recorded(w);
+  const github = pulls();
+  await writePullRequest(github.target, r.publishable());
+  expect(github.writes).toEqual([
+    "POST /repos/acme/widgets/pulls",
+    "PATCH /repos/acme/widgets/pulls/7",
+  ]);
+  expect(r.rechecks).toHaveLength(2);
+});
+
+test("a grant revoked after the read, or while the write token is acquired, writes nothing", async () => {
+  for (const when of ["after read", "during token"]) {
+    const w = await world();
+    const row = await w.grant("code");
+    await (await w.bind("code"))!.call("sentry_get_issue", ask);
+    if (when === "after read") await w.grants.revoke("w1", row.id);
+    const github = pulls(async () => {
+      await w.grants.revoke("w1", row.id);
+    });
+    const publishable = recorded(w).publishable();
+    await expect(
+      openPullRequest({ ...github.target, issue: "PAS-1", evidence: "x", publishable }),
+    ).rejects.toBeInstanceOf(PullRequestWithheldError);
+    await expect(
+      updatePullRequestText({ ...github.target, number: 7, title: "t", body: "b", publishable }),
+    ).rejects.toBeInstanceOf(PullRequestWithheldError);
+    expect(github.writes).toEqual([]);
+  }
+});
+
+test("with the switch off, a run with reads is not publishable and grants are not asked", async () => {
+  const w = await world();
+  await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  w.flag.on = false;
+  const r = recorded(w);
+  expect(await r.publishable()()).toBe(false);
+  expect(r.rechecks).toEqual([]);
+});
+
+test("a run without reads writes as before and rechecks nothing", async () => {
+  const w = await world();
+  const r = recorded(w);
+  const github = pulls();
+  await writePullRequest(github.target, r.publishable());
+  expect(github.writes).toHaveLength(2);
+  expect(r.rechecks).toEqual([]);
+});
+
+test("a run that continues an earlier run's output carries its reads; an unrelated run doesn't", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  await w.db.run((q) => carryConnectionReadsSteps(q, "run-1", "run-2"));
+  await w.grants.revoke("w1", row.id);
+  const r = recorded(w);
+  expect(await r.publishable(["run-2"])()).toBe(false);
+  expect(await r.publishable(["run-3"])()).toBe(true);
+  expect(r.rechecks).toHaveLength(1);
+});
+
+function orchestratorFor(w: World, client: GitHubClient) {
+  const clock = new FakeClock(1_000);
+  return new Orchestrator({
+    store: w.db,
+    jobs: new JobLoop(w.db, clock),
+    outbox: new OutboxDispatcher(w.db, clock),
+    clock,
+    pawsRoot: w.home,
+    tracker: createFakeTracker(),
+    repositories: [repository],
+    connectionTools: { registry: w.registry, grants: w.grants, enabled: w.enabled },
+    githubForRepository: () => ({
+      appId: "",
+      installationId: "",
+      privateKeyPem: "",
+      client,
+      tokenProvider: { mode: "token", tokenFor: async () => "token" },
+    }),
+  });
+}
+
+test("a withheld pull request in GitHub's merge queue leaves it before Paws asks", async () => {
+  const w = await world();
+  await bindWorkItemRepository(w.db as Db, "item", repository);
+  await w.db.run((q) =>
+    q.exec(
+      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, "item")),
+    ),
+  );
+  const queue = createFakeMergeQueue();
+  queue.move(7, 1, "QUEUED");
+  const client: GitHubClient = {
+    request: async (request) => (await queue.respond(request)) ?? { status: 404, body: {} },
+  };
+  const orchestrator = orchestratorFor(w, client) as unknown as {
+    shutdown(): Promise<void>;
+    askWithheldPullRequest(item: unknown, repo: unknown, pull: number): Promise<{ kind: string }>;
+  };
+  const item = await getWorkItem(w.db, "item");
+  expect(await orchestrator.askWithheldPullRequest(item, repository, 7)).toEqual({ kind: "asked" });
+  await orchestrator.shutdown();
+  expect(queue.calls).toContain("dequeue");
+  expect(queue.isQueued(7)).toBe(false);
+  expect((await getWorkItem(w.db, "item"))?.state).toBe("awaiting_input");
+});
+
+test("an agent's edit of a withheld pull request writes nothing, leaves the queue and asks", async () => {
+  const w = await world();
+  const row = await w.grant("code");
+  await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  await w.grants.revoke("w1", row.id);
+  await bindWorkItemRepository(w.db as Db, "item", repository);
+  await w.db.run((q) =>
+    recordItemPullRequestSteps(q, {
+      itemId: "item",
+      pullNumber: 7,
+      pullUrl: "https://github.test/7",
+      openedAt: 1,
+    }),
+  );
+  await w.db.run((q) =>
+    savePullRequestTextSteps(q, "item", { title: "Old", body: "Old", evidence: "" }, 1),
+  );
+  const queue = createFakeMergeQueue();
+  queue.move(7, 1, "QUEUED");
+  const writes: string[] = [];
+  const client: GitHubClient = {
+    request: async (request) => {
+      const queued = await queue.respond(request);
+      if (queued) return queued;
+      if (request.method !== "GET") writes.push(`${request.method} ${request.path}`);
+      return { status: 200, body: { title: "Old", body: "Old", state: "open" } };
+    },
+  };
+  const orchestrator = orchestratorFor(w, client) as unknown as {
+    shutdown(): Promise<void>;
+    pullRequestHook(
+      item: unknown,
+      runId: string,
+    ): { update(draft: { title: string; body: string }): Promise<void> };
+  };
+  const item = await getWorkItem(w.db, "item");
+  await expect(
+    orchestrator.pullRequestHook(item, "run-1").update({ title: "New", body: "New" }),
+  ).rejects.toThrow("Paws asked the team");
+  await orchestrator.shutdown();
+  expect(writes).toEqual([]);
+  expect(queue.calls).toContain("dequeue");
+  const questions = await w.db.run((q) =>
+    q.all(q.orm.select().from(q.t.question).where(eq(q.t.question.itemId, "item"))),
+  );
+  expect(questions).toHaveLength(1);
 });
