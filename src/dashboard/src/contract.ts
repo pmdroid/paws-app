@@ -166,6 +166,18 @@ export interface StatusItem {
   stageTimes?: StatusStageTimes;
   hostDiskFull?: string;
   usageWait?: StatusUsageWait;
+  currentPhase?: StatusCurrentPhase;
+}
+
+export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
+export type PhaseKind = (typeof PHASE_KINDS)[number];
+
+export interface StatusCurrentPhase {
+  code: string;
+  text: string;
+  kind: PhaseKind;
+  since: string | null;
+  lastSignalAt: string | null;
 }
 
 export interface StatusUsageWait {
@@ -811,6 +823,7 @@ export type IssueListItem = Pick<
   | "activeMs"
   | "stateTimes"
   | "ownerId"
+  | "currentPhase"
 > & { agent?: string; finishedAt?: string; pullNumber?: number };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -830,6 +843,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     agent,
     pr,
     ownerId,
+    currentPhase,
   } = item;
   const finishedAt = pr?.mergedAt ?? (stateTimes?.current === null ? stateTimes.until : undefined);
   return {
@@ -844,6 +858,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(pr ? { pullNumber: pr.number } : {}),
     ...(queue === undefined ? {} : { queue }),
     ...(held === undefined ? {} : { held }),
+    ...(currentPhase === undefined ? {} : { currentPhase }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -1192,6 +1207,7 @@ export interface OverviewIssue extends Pick<
   | "stateTimes"
   | "doing"
   | "activeMs"
+  | "currentPhase"
 > {
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1276,6 +1292,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...optional("doing", readDoing),
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
     ...optional("stateTimes", readStateTimes),
+    ...readCurrentPhase(body, path),
   };
 }
 
@@ -1319,6 +1336,7 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     ...optional("stateTimes", readStateTimes),
     ...optional("doing", readDoing),
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
+    ...readCurrentPhase(body, path),
     ...(body.visualReviews === undefined
       ? {}
       : {
@@ -1470,7 +1488,7 @@ export function parseQuestionDetailResponse(input: unknown) {
 
 export const MERGE_QUEUE_API_PATH = "/api/merge-queue";
 
-export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase"> {
+export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "currentPhase"> {
   id: string;
   title: string;
   owner: string | null;
@@ -1529,6 +1547,7 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
     project: readItemProject(body.project, `${path}.project`),
     pr: readPr(body.pr, `${path}.pr`),
     branch: body.branch === undefined ? null : nullableText(body, "branch", path),
+    ...readCurrentPhase(body, path),
   };
 }
 
@@ -2093,7 +2112,35 @@ function readItem(input: unknown, index: number): StatusItem {
     ...(body.stageTimes === undefined
       ? {}
       : { stageTimes: readStageTimes(body.stageTimes, `${path}.stageTimes`) }),
+    ...readCurrentPhase(body, path),
   };
+}
+
+const PHASE_CODE_MAX = 80;
+
+function readCurrentPhase(
+  parent: Record<string, unknown>,
+  parentPath: string,
+): { currentPhase?: StatusCurrentPhase } {
+  if (parent.currentPhase === undefined) return {};
+  const path = `${parentPath}.currentPhase`;
+  try {
+    const body = object(parent.currentPhase, path);
+    const code = text(body, "code", path);
+    if (code.length > PHASE_CODE_MAX) throw new DashboardContractError(`${path}.code is too long`);
+    return {
+      currentPhase: {
+        code,
+        text: text(body, "text", path),
+        kind: oneOf(string(body, "kind", path), PHASE_KINDS, `${path}.kind`),
+        since: nullableDate(body, "since", path),
+        lastSignalAt: nullableDate(body, "lastSignalAt", path),
+      },
+    };
+  } catch (error) {
+    if (!(error instanceof DashboardContractError)) throw error;
+    return {};
+  }
 }
 
 function readStageTimes(input: unknown, path: string): StatusStageTimes {

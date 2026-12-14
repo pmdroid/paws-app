@@ -10,6 +10,7 @@ import type {
 } from "../contract";
 import { ago, esc, safeHref, statePill } from "./format";
 import { ciWaitLine } from "./closeout-activity";
+import { phaseLine, phaseTimeHtml } from "./current-phase";
 import { ciMinutes } from "./github-ci";
 import { statusGlyph } from "./ui/design-markup";
 import { routeHref } from "./route";
@@ -220,7 +221,8 @@ function headCard(queue: MergeQueueResponse, group: Group, entry: StatusMergeEnt
     ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${entry.steps.map(tile).join("")}</div>`
     : "";
   const sentence = detail(group, entry, item);
-  return `<section class="card merge-head" data-merge-head="${esc(entry.itemId)}" aria-label="${esc(`Head of the queue: ${entry.itemId}`)}"><div class="col"><div class="between"><span>${issueLink(item, entry.itemId)}</span><span class="row min-w-0">${pullLink(item)}${stepPill(group, entry)}</span></div><div class="font-mono text-base break-words">mergeable(${esc(entry.itemId)}) ${verdict}</div>${tiles}<div class="row">${settingsTags(entry.settings)}</div>${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : sentence ? `<p class="muted">${esc(sentence)}.</p>` : ""}</div></section>`;
+  const phase = phaseNote(queue, item);
+  return `<section class="card merge-head" data-merge-head="${esc(entry.itemId)}" aria-label="${esc(`Head of the queue: ${entry.itemId}`)}"><div class="col"><div class="between"><span>${issueLink(item, entry.itemId)}</span><span class="row min-w-0">${pullLink(item)}${stepPill(group, entry)}</span></div>${phase}<div class="font-mono text-base break-words">mergeable(${esc(entry.itemId)}) ${verdict}</div>${tiles}<div class="row">${settingsTags(entry.settings)}</div>${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : sentence ? `<p class="muted">${esc(sentence)}.</p>` : ""}</div></section>`;
 }
 
 function tile(step: StatusMergeStep): string {
@@ -234,7 +236,7 @@ function row(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): 
   const position = queued
     ? `<td class="run-cell">${entry.position === null ? `<span class="muted" aria-label="No place yet">–</span>` : String(entry.position)}</td>`
     : "";
-  return `<tr data-merge-item="${esc(entry.itemId)}">${position}<td class="run-cell">${issueLink(item, entry.itemId)}</td><td class="run-cell">${pullLink(item)}</td><td class="run-cell hide-phone"><span class="muted" title="Closeout accepted ${esc(entry.acceptedAt)}">${esc(waited(entry.acceptedAt, queue.generatedAt))}</span></td><td class="run-cell">${stepPill(group, entry)}${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : ""}</td><td class="run-cell hide-phone">${entry.waiting ? "" : esc(detail(group, entry, item))}</td></tr>`;
+  return `<tr data-merge-item="${esc(entry.itemId)}">${position}<td class="run-cell">${issueLink(item, entry.itemId)}</td><td class="run-cell">${pullLink(item)}</td><td class="run-cell hide-phone"><span class="muted" title="Closeout accepted ${esc(entry.acceptedAt)}">${esc(waited(entry.acceptedAt, queue.generatedAt))}</span></td><td class="run-cell">${stepPill(group, entry)}${phaseNote(queue, item)}${entry.waiting ? `<p class="muted">${ciWaitLine(entry.waiting)}</p>` : ""}</td><td class="run-cell hide-phone">${entry.waiting ? "" : esc(detail(group, entry, item))}</td></tr>`;
 }
 
 function ciRow(queue: MergeQueueResponse, entry: StatusMergeEntry): string {
@@ -242,7 +244,13 @@ function ciRow(queue: MergeQueueResponse, entry: StatusMergeEntry): string {
   const href = routeHref({ view: "issues", id: entry.itemId });
   const { passed = 0, total = 0, startedAt } = entry.ciWait ?? {};
   const minutes = ciMinutes(startedAt ?? entry.acceptedAt, queue.generatedAt);
-  return `<tr data-merge-item="${esc(entry.itemId)}"><td><a class="lin-id text-[var(--accent-fg)]" href="${href}">${esc(entry.itemId)}</a></td><td>${esc(item?.title ?? "")}</td><td><span class="merge-ci-progress"><progress aria-label="GitHub checks passed" max="${total || 1}" value="${passed}"></progress>${passed} of ${total}</span></td><td>${minutes} min</td><td>${pullLink(item)}</td></tr>`;
+  return `<tr data-merge-item="${esc(entry.itemId)}"><td><a class="lin-id text-[var(--accent-fg)]" href="${href}">${esc(entry.itemId)}</a></td><td>${esc(item?.title ?? "")}${phaseNote(queue, item)}</td><td><span class="merge-ci-progress"><progress aria-label="GitHub checks passed" max="${total || 1}" value="${passed}"></progress>${passed} of ${total}</span></td><td>${minutes} min</td><td>${pullLink(item)}</td></tr>`;
+}
+
+function phaseNote(queue: MergeQueueResponse, item: MergeQueueIssue | undefined): string {
+  const phase = item?.currentPhase;
+  if (!phase) return "";
+  return `<p class="merge-phase text-xs" data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt, "line")}</span></p>`;
 }
 
 function isMerging(entry: StatusMergeEntry): boolean {

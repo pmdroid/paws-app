@@ -84,6 +84,7 @@ import { renderMergeQueue } from "./merge-queue";
 import { renderPushOutages } from "./push-outage";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
+import { phaseCellHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
@@ -320,7 +321,12 @@ function issueRow(
   const now = Date.parse(generatedAt);
   const age = compactIssueAge(item, now);
   const href = routeHref({ view: "issues", id: item.id });
-  const state: ItemState = item.doing?.stalled ? "stopped" : item.state;
+  const phase = item.currentPhase;
+  const live = phase?.kind === "working" || phase?.kind === "waiting";
+  const state: ItemState = item.doing?.stalled && !live ? "stopped" : item.state;
+  const detail = phase
+    ? phaseCellHtml(phase, generatedAt)
+    : `${ci ? `${waitingCiStatus()} · ` : ""}${esc(status)}`;
   return gridRow(
     {
       className: "issue-columns issue-row",
@@ -335,12 +341,12 @@ function issueRow(
       },
     },
     `
-    <span role="cell">${ci ? "" : statusGlyph({ state, glyphOnly: true })}</span>
+    <span role="cell">${ci && !phase ? "" : statusGlyph({ state, glyphOnly: true })}</span>
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
     <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a></span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
     <span role="cell" class="issue-meta">${esc(item.agent || "—")}</span>
-    <span role="cell" class="issue-detail${waiting ? " issue-wait" : ""}" title="${esc(status)}" data-wait-reason>${ci ? `${waitingCiStatus()} · ` : ""}${esc(status)}</span>
+    <span role="cell" class="issue-detail${phase ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(phase ? phaseLine(phase, generatedAt) : status)}" data-wait-reason>${detail}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
   );
 }
@@ -362,7 +368,7 @@ function issuePage(
 ): string {
   const item = snapshot.issue;
   const activeCheck =
-    item.state === "running"
+    item.state === "running" && !item.currentPhase
       ? snapshot.agentChecks?.find((check) => check.state === "running")
       : undefined;
   const status =
@@ -470,6 +476,7 @@ function issuePage(
       ciFailed: failedCi.length,
       generatedAt: snapshot.generatedAt,
       merged: item.state !== "completed",
+      phase: item.currentPhase,
     })}
     ${ciWait ? waitingCiPanel(ciWait, snapshot.generatedAt) : ciRound && failedCi.length ? failedCiPanel(ciRound, failedCi, snapshot.generatedAt) : ""}
     ${blocking}
