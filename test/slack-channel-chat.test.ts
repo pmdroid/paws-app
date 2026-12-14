@@ -24,10 +24,10 @@ import {
   createSlackThreads,
   handleSlackWebhook,
   markSlackInstallationSteps,
-  slackChatRecords,
   SLACK_THREAD_JOB,
   type SlackChannelChatLane,
 } from "../src/slack";
+import { slackChatRecords } from "../src/slack/chat";
 import { replaceScopedCredentialSteps } from "../src/credentials";
 import { pawsPaths, useSettingsStore, writeExperimentalSettings } from "../src/config";
 import { sectionSettings } from "./saved-settings";
@@ -882,6 +882,22 @@ test("each turn reads the thread as it stood at its own message: B sees A pendin
   expect(late.actor.slackUserId).toBe("SALEX");
   expect(late.prompt).not.toContain("fourth, delivered first");
   expect(records(late).at(-1)).toMatchObject({ kind: "current", text: "third, delivered late" });
+});
+
+test("a question answered after a delayed message was posted still reads as pending to it", async () => {
+  const f = await fixture();
+  const a = f.mention("SALEX", "first question");
+  const b = f.mention("SALEX2", "second, webhook delayed", { thread_ts: a.ts });
+  await f.deliver(a);
+  await f.settle();
+  expect(f.answers().map((answer) => answer.to)).toEqual(["SALEX"]);
+  f.advance(1_000);
+  await f.deliver(b);
+  await f.settle();
+  expect(records(requestOf(f, "SALEX2"))).toEqual([
+    { kind: "pending", id: a.ts, speaker: "<@SALEX>", text: "first question" },
+    { kind: "current", id: b.ts, speaker: "<@SALEX2>", text: "second, webhook delayed" },
+  ]);
 });
 
 test("a long multilingual thread drops whole older exchanges and keeps the current request whole", () => {

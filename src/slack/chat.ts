@@ -22,7 +22,8 @@ const atOf = (ts: string) => new Date(Number(ts.split(".")[0]) * 1000).toISOStri
 // recorded before the current question (rows come from slackHistorySteps) and posted before it
 // in Slack. A question edited after that, or answered after it, reads as it stood then: left
 // out, or pending. Older records leave whole, each answer with its question, to fit the budget;
-// the current request is never shortened.
+// the current request is never shortened. Channel chat has no tools or source reads yet, so no
+// answer here derives from a restricted source; source gating arrives with them (PAS-3680).
 export function slackChatRecords(
   rows: readonly SlackMessage[],
   current: SlackMessage,
@@ -49,9 +50,20 @@ export function slackChatRecords(
       asked.has(row.replyTo ?? ""),
   );
   const answered = new Set(answers.map((answer) => answer.replyTo));
+  // Any live answer row recorded before the cutoff, posted or not: its question reads as pending
+  // unless that answer was posted in Slack before the current message.
+  const replied = new Set(
+    rows
+      .filter((row) => row.kind === "answer" && row.state !== "withheld" && !row.invalidatedAt)
+      .map((row) => row.replyTo),
+  );
   const placed = [
     ...questions.map((question) => {
-      const settled = question.state !== "pending" && question.updatedAt <= current.createdAt;
+      // Closed without an answer before this message arrived (stopped, failed or swept).
+      const settled =
+        !replied.has(question.id) &&
+        question.state !== "pending" &&
+        question.updatedAt <= current.createdAt;
       const kind = answered.has(question.id) || settled ? "question" : "pending";
       const { ts, text } = question as { ts: string; text: string };
       const speaker = `<@${question.slackUserId}>`;

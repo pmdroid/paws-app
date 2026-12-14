@@ -27,7 +27,6 @@ export {
   slackReplyAllowedSteps,
 } from "./threads";
 export type { SlackChannelChatLane } from "./threads";
-export { slackChatRecords } from "./chat";
 export type { SlackToolProvider } from "./tools";
 export {
   slackLinearTools,
