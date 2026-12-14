@@ -21,6 +21,7 @@ import {
   runnerAccountUnsupportedSteps,
   removeAgentBinding,
   resumeAccountHealthNow,
+  resumeAccountHealthNowSteps,
   setAgentAccountConcurrency,
   setAgentAccountEnabled,
   type Db,
@@ -411,6 +412,62 @@ test("exhausted, auth-required, offline, busy, paused, restricted and unsupporte
   });
   expect(await reason(r3)).toBe("provider-restricted");
   expect(await reason(bindings.b1, "sonnet-9")).toBe("ready");
+});
+
+test("an unsupported model backs off from 15 minutes and check now or ok makes it placeable", async () => {
+  const { db, bindings, accounts } = await fixture();
+  const unsupported = (sourceId: string, at: number) =>
+    recordAccountObservation(db, {
+      bindingId: bindings.b1,
+      source: "result",
+      sourceId,
+      observedAt: at,
+      now: at,
+      state: "unsupported_model",
+      model: "opus-9",
+    });
+  const row = async () => (await bindingAccountHealth(db, bindings.b1, "opus-9"))[0];
+  const ready = async (now: number) => {
+    await setRunner(db, { lastSeenAt: now }, "R1");
+    return (await bindingReadiness(db, { bindingId: bindings.b1, model: "opus-9", now })).ready;
+  };
+  let at = NOW;
+  for (let failure = 1; failure <= 6; failure++) {
+    await unsupported(`cmd-model-${failure}`, at);
+    const mark = (await row())!;
+    const nominal = Math.min(ACCOUNT_RECHECK_BASE_MS * 2 ** (failure - 1), ACCOUNT_RECHECK_MAX_MS);
+    expect(mark.failures).toBe(failure);
+    expect(mark.nextCheckAt! - at).toBe(accountRecheckDelay(mark.scopeId, failure));
+    expect(mark.nextCheckAt! - at).toBeGreaterThanOrEqual(nominal * 0.8);
+    expect(mark.nextCheckAt! - at).toBeLessThanOrEqual(nominal * 1.2);
+    expect(await ready(mark.nextCheckAt! - 1)).toBe(false);
+    expect(await ready(mark.nextCheckAt!)).toBe(true);
+    at = mark.nextCheckAt!;
+  }
+
+  at += 1;
+  await unsupported("cmd-model-again", at);
+  expect(await ready(at + 1)).toBe(false);
+  await db.run((q) => resumeAccountHealthNowSteps(q, "codex", null, at + 1, accounts.b));
+  expect(await ready(at + 1)).toBe(false);
+  await db.run((q) => resumeAccountHealthNowSteps(q, "claude", null, at + 1, accounts.b));
+  expect((await row())!.nextCheckAt).toBe(at + 1);
+  expect(await ready(at + 1)).toBe(true);
+
+  await unsupported("cmd-model-last", at + 2);
+  expect(await ready(at + 3)).toBe(false);
+  await recordAccountObservation(db, {
+    bindingId: bindings.b1,
+    source: "result",
+    sourceId: "cmd-model-ok",
+    observedAt: at + 3,
+    now: at + 3,
+    state: "ok",
+    model: "opus-9",
+    clears: ["model"],
+  });
+  expect((await row())!).toMatchObject({ state: "ok", failures: 0 });
+  expect(await ready(at + 3)).toBe(true);
 });
 
 test("a central Claude account without a stored credential needs sign-in; Grok still places", async () => {
