@@ -679,6 +679,7 @@ import {
   type PullMergeable,
   type PullCi,
   githubCaller,
+  isMissingWorkingFolder,
 } from "../github";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import {
@@ -2889,7 +2890,8 @@ export class Orchestrator {
           );
           return;
         }
-        const transient = isTransient(error) || error instanceof SquashServerError;
+        const transient =
+          isTransient(error) || error instanceof SquashServerError || isMissingWorkingFolder(error);
         const streak = mergeFailureStreak(
           job,
           transient ? null : error instanceof Error ? error.message : String(error),
