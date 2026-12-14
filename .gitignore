@@ -20,5 +20,8 @@ landing/.astro
 .impeccable/mocks
 assets/plates
 proof-evidence
+/.paws-proof/
+/test-timings.json
+/scripts/test-timings/main.json
 codemod-report.md
 __pycache__/

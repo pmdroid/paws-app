@@ -4,7 +4,6 @@ export {
   agentReadAllowed,
   configSettingsSections,
   SETTINGS_CONVERSION,
-  defaultAgents,
   emptyConfigFile,
   githubMirrorsOn,
   isImplementer,
@@ -38,7 +37,6 @@ export {
 } from "./github-access";
 export {
   checkMemberVmSize,
-  isMemberVmPool,
   MEMBER_VM_PROVIDERS,
   memberVmProvider,
   memberVmSection,

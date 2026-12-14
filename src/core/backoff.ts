@@ -1,8 +1,6 @@
 export const DEFAULT_BACKOFF_BASE_MS = 1_000;
 export const DEFAULT_BACKOFF_CAP_MS = 60_000;
-export const DEFAULT_MAX_ATTEMPTS = 5;
 export const DEFAULT_LEASE_MS = 30_000;
-export const DEFAULT_POLL_MS = 250;
 
 /** Attempt is 1-based (the value stored after a claim). */
 export function retryBackoffMs(
