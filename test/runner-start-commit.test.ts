@@ -626,13 +626,13 @@ async function startScenario(input: {
   };
 
   const published: { ref: string; expected: string | null }[] = [];
-  const stored = input.hiddenCheckpoint?.stored;
+  const bundle = input.hiddenCheckpoint?.stored;
   const storedCheckpoint: StoredCheckpoint | null =
-    stored?.lost && hiddenWip
+    bundle?.lost && hiddenWip
       ? {
           repository: "acme/fixture",
           candidateSha: hiddenWip,
-          baseSha: stored.receiptBase === "main" ? base : prHead,
+          baseSha: bundle.receiptBase === "main" ? base : prHead,
           async publish(ref, expected) {
             published.push({ ref, expected });
             await git(["--git-dir", origin, "update-ref", ref, hiddenWip!, expected ?? ""]);
