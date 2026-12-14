@@ -180,7 +180,7 @@ function turnPhase(
   now: number,
 ): Selected | null {
   if (!sources.live.has(item.id)) return null;
-  const pause = sources.pauses.get(item.id);
+  const pause = item.currentRunId ? sources.pauses.get(item.currentRunId) : undefined;
   if (pause && pause.resumeAt > now)
     return {
       code: "usage_pause",

@@ -955,6 +955,15 @@ export function createRemoteAgentRunner(options: {
     handOverItem,
     runInProgress: (runId: string) => readers.has(runId),
     forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
+      const startPhase = (input: RunAgentOptions, runId: string) =>
+        itemPhaseOperation(store, {
+          itemId,
+          operationId: ulid(),
+          source: `start:${input.checksCommand ? "checks" : input.role}:${runId}`,
+          code: "placement",
+          runId,
+          now,
+        });
       const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
@@ -1123,16 +1132,7 @@ export function createRemoteAgentRunner(options: {
                 : undefined,
             );
         const starting =
-          attached || input.prepareOnly || !runId
-            ? undefined
-            : itemPhaseOperation(store, {
-                itemId,
-                operationId: ulid(),
-                source: `start:${isChecks ? "checks" : input.role}:${runId}`,
-                code: "placement",
-                runId,
-                now,
-              });
+          attached || input.prepareOnly || !runId ? undefined : startPhase(input, runId);
         let phaseWrites: Promise<void> = Promise.resolve();
         const phaseStep = (write: () => Promise<void>) => {
           phaseWrites = phaseWrites
@@ -1140,31 +1140,22 @@ export function createRemoteAgentRunner(options: {
             .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
           return phaseWrites;
         };
-        const placing = <T>(pending: Promise<T>) =>
-          pending.catch(async (error: unknown) => {
-            if (starting) await phaseStep(starting.end);
-            throw error;
-          });
         if (starting) await phaseStep(() => starting.begin());
         const chosen = attached
           ? undefined
           : move.from
-            ? await placing(
-                selectAfterHandover(
-                  itemId,
-                  placementRequest,
-                  limit,
-                  move,
-                  input.onEvent,
-                  input.runId,
-                ),
+            ? await selectAfterHandover(
+                itemId,
+                placementRequest,
+                limit,
+                move,
+                input.onEvent,
+                input.runId,
               )
-            : await placing(
-                select(itemId, placementRequest, limit).catch((error: unknown) => {
-                  if (!input.prepareOnly || !interruption.unidentified.length) throw error;
-                  throw new Error(interruption.unidentified.join("; "), { cause: error });
-                }),
-              );
+            : await select(itemId, placementRequest, limit).catch((error: unknown) => {
+                if (!input.prepareOnly || !interruption.unidentified.length) throw error;
+                throw new Error(interruption.unidentified.join("; "), { cause: error });
+              });
         const selected = attached?.selected ?? chosen!;
         const runPhase = (source: string, code: string) =>
           itemPhaseOperation(store, {
@@ -3681,6 +3672,10 @@ export function createRemoteAgentRunner(options: {
             ledger,
           );
         } finally {
+          if (runId && !input.prepareOnly)
+            await startPhase(input, runId)
+              .end()
+              .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
           if (runId) readers.delete(runId);
           toldLost.delete(itemId);
         }

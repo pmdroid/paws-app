@@ -399,8 +399,7 @@ test("a restore outcome names its reason and never claims a transfer for a missi
     await operation("restore", "session_new").begin({ runnerName: "box", reason }, "session_new");
     const found = (await phase("item"))!.text;
     expect(found).toBe(`Starting a new session on box from the last pushed commit · ${text}`);
+    if (reason === "no_snapshot") expect(found).not.toMatch(/transfer|download|load/i);
     await operation("restore", "session_new").end();
   }
-  await operation("restore", "session_new").begin({ runnerName: "box", reason: "no_snapshot" });
-  expect((await phase("item"))!.text).not.toMatch(/transfer|download|load/i);
 });

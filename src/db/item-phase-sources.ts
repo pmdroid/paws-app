@@ -170,11 +170,6 @@ export function* itemPhaseSourcesSteps(
         { ...row, live: leaseUntil > runnerLeaseCutoff(now) },
       ]),
     ),
-    pauses: new Map(
-      items.flatMap((item) => {
-        const pause = item.currentRunId ? pauses.get(item.currentRunId) : undefined;
-        return pause ? [[item.id, pause] as const] : [];
-      }),
-    ),
+    pauses,
   };
 }

@@ -140,30 +140,17 @@ export function* savePlacementObservationsSteps(
     });
 }
 
-export function* advanceItemPhaseObservationSteps(
-  q: Q,
-  input: { itemId: string; operationId: string; code: string; context: Record<string, unknown> },
-  now: number,
-): Steps<void> {
-  const { itemPhaseObservation: o } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(o)
-      .set({ code: input.code, context: input.context, startedAt: now, lastSignalAt: now })
-      .where(and(eq(o.itemId, input.itemId), eq(o.operationId, input.operationId))),
-  );
-}
-
-export type ItemPhaseOperationInput = {
-  itemId: string;
-  operationId: string;
-  source: string;
-  code: string;
-  runId: string;
-  now: () => number;
-};
-
-export function itemPhaseOperation(store: Db, input: ItemPhaseOperationInput) {
+export function itemPhaseOperation(
+  store: Db,
+  input: {
+    itemId: string;
+    operationId: string;
+    source: string;
+    code: string;
+    runId: string;
+    now: () => number;
+  },
+) {
   const { itemId, source, runId, now } = input;
   let operationId = input.operationId;
   return {
@@ -203,9 +190,16 @@ export function itemPhaseOperation(store: Db, input: ItemPhaseOperationInput) {
         );
       }),
     advance: (code: string, context: Record<string, unknown> = {}) =>
-      store.transaction((q) =>
-        advanceItemPhaseObservationSteps(q, { itemId, operationId, code, context }, now()),
-      ),
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        const at = now();
+        yield* q.exec(
+          q.orm
+            .update(o)
+            .set({ code, context, startedAt: at, lastSignalAt: at })
+            .where(and(eq(o.itemId, itemId), eq(o.operationId, operationId))),
+        );
+      }),
     end: () =>
       store.transaction(function* (q) {
         const { itemPhaseObservation: o } = q.t;
