@@ -127,8 +127,6 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  readCustomMcpConnections,
-  readSlackAgentGate,
   MERGE_OVERRIDES_IGNORED,
   useSettingsStore,
   SETTINGS_CONVERSION,
@@ -422,12 +420,10 @@ import {
   activeAgentFleet,
   activeRunnerReadiness,
   homeConnections,
+  homeConnectionTools,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { mcpToolSource } from "./mcp-servers";
-import { openToolGrants } from "./tool-grants";
-import { openToolRegistry } from "./tool-registry";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -3442,18 +3438,7 @@ function taskConnectionTools(
   home: string,
   store: Db,
 ): NonNullable<OrchestratorOptions["connectionTools"]> {
-  const enabled = async () => (await readSlackAgentGate(home)).enabled;
-  const connections = homeConnections(home, store);
-  const grants = openToolGrants({ db: store, connections, enabled });
-  const source = mcpToolSource({
-    store,
-    connections,
-    enabled: () => readCustomMcpConnections(home),
-  });
-  return {
-    grants,
-    registry: openToolRegistry({ grants, connections, sources: [source], enabled }),
-  };
+  return homeConnectionTools(home, store, homeConnections(home, store));
 }
 
 function ownerCap(home: string): number | null {

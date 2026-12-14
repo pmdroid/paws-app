@@ -198,6 +198,7 @@ export function openToolRegistry(options: {
   sources: readonly ToolSource[];
   enabled: () => Promise<boolean>;
   limits?: Partial<Record<Surface, Partial<SurfaceLimits>>>;
+  saved?: (workspaceId: string) => Promise<Partial<Record<Surface, Partial<SurfaceLimits>>>>;
 }): ToolRegistry {
   const ajv = new Ajv2020({ strict: false, allErrors: false, validateSchema: false });
 
@@ -234,7 +235,13 @@ export function openToolRegistry(options: {
       const surface = context.destination.kind;
       if (surface === "slack_dm") return NONE;
       if (!(await options.enabled().catch(() => false))) return NONE;
-      const limits = { ...SURFACE_LIMITS[surface], ...options.limits?.[surface] };
+      const saved = await options.saved?.(context.workspaceId).catch(() => undefined);
+      const base = { ...SURFACE_LIMITS[surface], ...options.limits?.[surface] };
+      const limits = { ...base };
+      for (const key of ["calls", "answerBytes"] as const) {
+        const value = saved?.[surface]?.[key];
+        if (Number.isInteger(value) && value! > 0) limits[key] = Math.min(base[key], value!);
+      }
       const taken = new Set<string>([...BUILT_IN_HOST_TOOL_NAMES, ...(bindOptions.taken ?? [])]);
       const allowances = await options.grants.allowed(context).catch(() => []);
       if (!allowances.length) return NONE;

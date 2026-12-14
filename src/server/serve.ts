@@ -1229,6 +1229,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return (
         (await handleConnectionAccessRequest(request, {
           home,
+          db: store,
           connections,
           tools: homeConnectionTools(home, store, connections),
           workspaceId,

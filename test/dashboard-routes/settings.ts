@@ -112,6 +112,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("DELETE", "/api/settings/connections/access/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/access/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("PUT", "/api/settings/connections/access/limits", "canonical", "src/settings", {
+    sample: "/api/settings/connections/access/limits",
+  }),
   api("POST", "/api/settings/connections/installations/:source", "canonical", "src/settings", {
     sample: "/api/settings/connections/installations/linear",
   }),

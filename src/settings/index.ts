@@ -53,8 +53,10 @@ export {
 } from "./connections";
 export {
   CONNECTION_ACCESS_PATH,
+  CONNECTION_LIMITS_PATH,
   handleConnectionAccessRequest,
   homeConnectionTools,
+  readConnectionLimits,
 } from "./connection-access";
 export {
   STORAGE_USAGE_PATH,
