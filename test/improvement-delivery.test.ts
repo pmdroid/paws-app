@@ -725,4 +725,72 @@ describe("improvement delivery", () => {
     expect(w.linear.created).toHaveLength(1);
     expect(await listImprovementDeliveries(w.db, id)).toHaveLength(1);
   });
+
+  test("evidence comments behind blocked links do not fill the batch", async () => {
+    const w = await world();
+    const stuck = [];
+    for (const key of ["r1/a", "r1/b"])
+      stuck.push(
+        await acceptRetro(w, {
+          key,
+          intent: { kind: "link", issueId: "issue-open", addEvidenceComment: true },
+        }),
+      );
+    const open = w.linear.issues.get("issue-open")!;
+    w.linear.issues.set("issue-open", { ...open, teamId: "team-b" });
+    await w.run();
+    for (const id of stuck)
+      expect((await delivery(w, id, "link_issue")).blocked).toBe("destination");
+    w.linear.issues.set("issue-open", open);
+
+    const ready = await acceptRetro(w, {
+      key: "r1/c",
+      intent: { kind: "link", issueId: "issue-open", addEvidenceComment: true },
+    });
+    const pass = () =>
+      deliverImprovements({
+        store: w.db,
+        owner: "worker-1",
+        now: w.now,
+        sourceUrl: (id) => `https://paws.test/dashboard/improvements/${id}`,
+        linearFor: async () => w.linear,
+        limits: { batch: 2 },
+      });
+    await pass();
+    expect((await delivery(w, ready, "link_issue")).state).toBe("succeeded");
+    w.advance(MINUTE);
+    await pass();
+    expect((await delivery(w, ready, "evidence_comment")).state).toBe("succeeded");
+    expect([...w.linear.comments.keys()]).toEqual([improvementCommentUuid("ws", ready)]);
+    for (const id of stuck)
+      expect((await delivery(w, id, "evidence_comment")).state).toBe("pending");
+  });
+
+  test("a pass stopped before the send creates nothing and the next pass creates once", async () => {
+    const w = await world();
+    const id = await acceptRetro(w);
+    const stop = new AbortController();
+    await deliverImprovements({
+      store: w.db,
+      owner: "worker-1",
+      now: w.now,
+      sourceUrl: (improvementId) => `https://paws.test/dashboard/improvements/${improvementId}`,
+      linearFor: async () => ({
+        ...w.linear,
+        findIssue: async (issueId: string) => {
+          const found = await w.linear.findIssue(issueId);
+          stop.abort();
+          return found;
+        },
+      }),
+      signal: stop.signal,
+    });
+    expect(w.linear.created).toHaveLength(0);
+    expect(await delivery(w, id)).toMatchObject({ state: "claimed", remoteId: null });
+
+    w.advance(3 * MINUTE);
+    await w.run({ owner: "worker-2" });
+    expect(w.linear.created).toHaveLength(1);
+    expect((await delivery(w, id)).state).toBe("succeeded");
+  });
 });

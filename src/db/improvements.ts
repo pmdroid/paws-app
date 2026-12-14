@@ -4,15 +4,18 @@ import {
   asc,
   desc,
   eq,
+  exists,
   getTableColumns,
   inArray,
   isNotNull,
   isNull,
   lte,
   max,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { type Q, type Steps, type Db } from "./db";
 import type * as pgSchema from "./schema-pg";
 import { ulid } from "../core";
@@ -920,16 +923,44 @@ export async function claimableImprovementDeliveries(
   return store.run((q) => claimableImprovementDeliveriesSteps(q, workspaceId, now));
 }
 
-export function* claimableImprovementDeliveriesSteps(q: Q, workspaceId: string, now: number) {
+export function* claimableImprovementDeliveriesSteps(
+  q: Q,
+  workspaceId: string,
+  now: number,
+  options: { limit?: number; operation?: ImprovementDelivery["operation"] } = {},
+) {
+  const { limit, operation } = options;
   const { improvement, improvementDelivery: d } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select(getTableColumns(d))
-      .from(d)
-      .innerJoin(improvement, eq(improvement.id, d.improvementId))
-      .where(and(eq(improvement.workspaceId, workspaceId), deliveryDue(q, now)))
-      .orderBy(asc(d.createdAt), asc(d.id)),
-  );
+  // A comment waits for its link; filtering here keeps waiting comments out of the batch.
+  const link = alias(d, "evidence_link");
+  const query = q.orm
+    .select(getTableColumns(d))
+    .from(d)
+    .innerJoin(improvement, eq(improvement.id, d.improvementId))
+    .where(
+      and(
+        eq(improvement.workspaceId, workspaceId),
+        deliveryDue(q, now),
+        operation === undefined ? undefined : eq(d.operation, operation),
+        or(
+          ne(d.operation, "evidence_comment"),
+          exists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(link)
+              .where(
+                and(
+                  eq(link.improvementId, d.improvementId),
+                  eq(link.operation, "link_issue"),
+                  eq(link.state, "succeeded"),
+                ),
+              ),
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(d.createdAt), asc(d.id));
+  const rows = yield* q.all(limit === undefined ? query : query.limit(Math.max(0, limit)));
   return rows.map((row) => deliveryFromRow(q, row));
 }
 

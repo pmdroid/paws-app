@@ -18,7 +18,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { journalCaught } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { parseRetroEvidenceRef } from "./evidence-ref";
 
 export type DeliveryFailure = {
@@ -60,6 +60,7 @@ export const IMPROVEMENT_DELIVERY_LIMITS = {
   backoffMs: 30_000,
   maxBackoffMs: 60 * 60_000,
   intervalMs: 15_000,
+  batch: 25,
 } as const;
 
 export const IMPROVEMENT_ISSUE_LABELS = {
@@ -197,7 +198,10 @@ type Context = {
   owner: string;
   now: () => number;
   sourceUrl: (improvementId: string) => string;
-  limits: typeof IMPROVEMENT_DELIVERY_LIMITS;
+  limits: Record<keyof typeof IMPROVEMENT_DELIVERY_LIMITS, number>;
+  claims: number;
+  /** Checked before each write to Linear; an unsent claim lapses and the next pass reads back first. */
+  signal: AbortSignal | undefined;
 };
 
 async function mapped(store: Db, improvement: Improvement, teamId: string | null) {
@@ -224,6 +228,7 @@ async function deliverOne(
     ).find((d) => d.operation === "link_issue");
     if (link?.state !== "succeeded") return;
   }
+  ctx.claims += 1;
   const claimedAt = ctx.now();
   const claimed = await store.transaction((q) =>
     claimImprovementDeliverySteps(q, {
@@ -257,14 +262,21 @@ async function deliverOne(
   };
   const settle = (settlement: Parameters<typeof settleImprovementDeliverySteps>[1]) =>
     store.transaction((q) => settleImprovementDeliverySteps(q, settlement));
-  const block = async (blocked: ImprovementDeliveryBlock, error: string) => {
-    await settle({
-      ...base,
-      outcome: uncertain ? "unknown" : "failed",
-      blocked,
-      error,
-      now: ctx.now(),
-    });
+  const blocked = (reason: ImprovementDeliveryBlock, error: string) =>
+    journal(
+      `improvement delivery ${claimed.id} ${claimed.operation} blocked=${reason}: ${error.replace(/\s+/g, " ")}`,
+    );
+  const block = async (reason: ImprovementDeliveryBlock, error: string) => {
+    if (
+      await settle({
+        ...base,
+        outcome: uncertain ? "unknown" : "failed",
+        blocked: reason,
+        error,
+        now: ctx.now(),
+      })
+    )
+      blocked(reason, error);
   };
   const fail = async (result: DeliveryFailure) => {
     const outcome = uncertain || result.failure === "unknown" ? "unknown" : "failed";
@@ -275,16 +287,18 @@ async function deliverOne(
       result.retryAfterMs ?? 0,
       Math.min(ctx.limits.backoffMs * 2 ** Math.max(0, tries - 1), ctx.limits.maxBackoffMs),
     );
-    const blocked: ImprovementDeliveryBlock | undefined =
+    const reason: ImprovementDeliveryBlock | undefined =
       result.failure === "unauthorized" ? "unauthorized" : exhausted ? "attempts" : undefined;
-    await settle({
+    const error = result.message.slice(0, 500);
+    const settled = await settle({
       ...base,
       outcome,
-      error: result.message.slice(0, 500),
+      error,
       retryAt: now + wait,
-      ...(blocked ? { blocked } : {}),
+      ...(reason ? { blocked: reason } : {}),
       now,
     });
+    if (settled && reason) blocked(reason, error);
   };
 
   if (improvement.reviewState !== "accepted")
@@ -322,6 +336,7 @@ async function deliverOne(
         "destination",
         "The chosen Linear team is no longer mapped to this repository. Paws keeps checking the same issue id.",
       );
+    if (ctx.signal?.aborted) return;
     if (
       !(await store.run((q) => reserveImprovementDeliveryRemoteSteps(q, { ...base, remoteId: id })))
     )
@@ -399,6 +414,7 @@ async function deliverOne(
   if (!issue.ok) return fail(issue);
   const refused = await linkRefusal(issue.value);
   if (refused) return refused();
+  if (ctx.signal?.aborted) return;
   if (
     !(await store.run((q) =>
       reserveImprovementDeliveryRemoteSteps(q, { ...base, remoteId: commentId }),
@@ -425,7 +441,8 @@ export type ImprovementDeliveryOptions = {
   linearFor: (workspaceId: string) => Promise<ImprovementDeliveryLinear | null>;
   sourceUrl: (improvementId: string) => string;
   now?: () => number;
-  limits?: Partial<typeof IMPROVEMENT_DELIVERY_LIMITS>;
+  limits?: Partial<Record<keyof typeof IMPROVEMENT_DELIVERY_LIMITS, number>>;
+  signal?: AbortSignal;
 };
 
 export async function deliverImprovements(options: ImprovementDeliveryOptions): Promise<void> {
@@ -435,45 +452,33 @@ export async function deliverImprovements(options: ImprovementDeliveryOptions): 
     now: options.now ?? Date.now,
     sourceUrl: options.sourceUrl,
     limits: { ...IMPROVEMENT_DELIVERY_LIMITS, ...options.limits },
+    claims: 0,
+    signal: options.signal,
   };
   const { store } = ctx;
+  const stopped = () => options.signal?.aborted === true || ctx.claims >= ctx.limits.batch;
   const startedAt = ctx.now();
   for (const workspaceId of await store.run((q) =>
     improvementDeliveryWorkspacesSteps(q, startedAt),
   )) {
+    if (stopped()) return;
     const linear = await options.linearFor(workspaceId);
-    const now = ctx.now();
-    const pending = await store.run((q) =>
-      claimableImprovementDeliveriesSteps(q, workspaceId, now),
-    );
-    for (const operation of ["create_issue", "link_issue", "evidence_comment"] as const)
-      for (const delivery of pending.filter((d) => d.operation === operation))
+    // One read per operation, so a comment whose link succeeded earlier in this pass is due now.
+    for (const operation of ["create_issue", "link_issue", "evidence_comment"] as const) {
+      if (stopped()) return;
+      const now = ctx.now();
+      const pending = await store.run((q) =>
+        claimableImprovementDeliveriesSteps(q, workspaceId, now, {
+          operation,
+          limit: ctx.limits.batch - ctx.claims,
+        }),
+      );
+      for (const delivery of pending) {
+        if (stopped()) return;
         await deliverOne(ctx, linear, delivery).catch((error: unknown) => {
           journalCaught(error, "improvements.deliverImprovements", null);
         });
+      }
+    }
   }
-}
-
-export function startImprovementDeliveries(
-  options: ImprovementDeliveryOptions & { signal: AbortSignal },
-): void {
-  let running = false;
-  const tick = () => {
-    if (running || options.signal.aborted) return;
-    running = true;
-    void deliverImprovements(options)
-      .catch((error: unknown) =>
-        journalCaught(error, "improvements.startImprovementDeliveries", null),
-      )
-      .finally(() => {
-        running = false;
-      });
-  };
-  const timer = setInterval(
-    tick,
-    options.limits?.intervalMs ?? IMPROVEMENT_DELIVERY_LIMITS.intervalMs,
-  );
-  timer.unref?.();
-  options.signal.addEventListener("abort", () => clearInterval(timer));
-  tick();
 }

@@ -464,11 +464,7 @@ import {
 } from "./storage-cleanup";
 import { createCostsHandler } from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
-import {
-  createImprovementsHttp,
-  startImprovementDeliveries,
-  startImprovementOutcomeSync,
-} from "./improvements";
+import { createImprovementsHttp, improvementJobs } from "./improvements";
 import { itemReviews } from "./dashboard";
 import {
   createSkillResolver,
@@ -2241,32 +2237,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         journalCaught(caughtError, "index.recordMissingProjectTeams", null);
       });
   const improvementDelivery = linear?.improvementDelivery;
-  if (components.worker && improvementDelivery && workspace) {
+  if (improvementDelivery && workspace) {
     const access = workspace.access;
-    startImprovementDeliveries({
-      store,
-      owner: `paws:${process.pid}:${crypto.randomUUID()}`,
-      signal: abort.signal,
-      linearFor: async (workspaceId) =>
-        (await store.run((q) => getWorkspaceSteps(q, workspaceId)))?.organizationId ===
-        (await access).organizationId
-          ? improvementDelivery
-          : null,
-      sourceUrl: (improvementId) =>
-        dashboardUrl(
-          runtime.publicUrl ?? "http://127.0.0.1:8787",
-          `/improvements/${encodeURIComponent(improvementId)}`,
-        ),
-    });
-    startImprovementOutcomeSync({
-      store,
-      signal: abort.signal,
-      linearFor: async (workspaceId) =>
-        (await store.run((q) => getWorkspaceSteps(q, workspaceId)))?.organizationId ===
-        (await access).organizationId
-          ? improvementDelivery
-          : null,
-    });
+    periodic.push(
+      ...improvementJobs({
+        store,
+        owner: `paws:${instance.id}:${process.pid}`,
+        signal: abort.signal,
+        linearFor: async (workspaceId) =>
+          (await store.run((q) => getWorkspaceSteps(q, workspaceId)))?.organizationId ===
+          (await access).organizationId
+            ? improvementDelivery
+            : null,
+        sourceUrl: (improvementId) =>
+          dashboardUrl(
+            runtime.publicUrl ?? "http://127.0.0.1:8787",
+            `/improvements/${encodeURIComponent(improvementId)}`,
+          ),
+      }),
+    );
   }
   let mergeParallel = { at: -Infinity, value: 1 };
   const startedLinear = [
