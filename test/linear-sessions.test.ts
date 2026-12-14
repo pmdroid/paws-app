@@ -138,7 +138,7 @@ describe("Linear rich activities", () => {
       [[], "1 to 8 options"],
       [Array.from({ length: 9 }, () => valid), "1 to 8 options"],
       [[{ ...valid, label: valid.label + "a" }], "at most 80 characters"],
-      [[{ ...valid, value: valid.value + "b" }], "at most 80 characters"],
+      [[{ value: valid.value + "b" }], "at most 80 characters"],
     ] as const) {
       const question = { sessionId: "session", body: "Choose", options };
       await expect(fake.askQuestion(question)).rejects.toThrow(error);
@@ -154,6 +154,21 @@ describe("Linear rich activities", () => {
     expect(fake.elicitationInputs[0]).toMatchObject({
       signal: "select",
       signalMetadata: { options },
+    });
+  });
+
+  test("sends the label as the select value when a stored value is over 80 characters", async () => {
+    const fake = createFakeTracker();
+    const options = [
+      { label: "Defer to PAS-3681", value: "d".repeat(100) },
+      { label: "Rebase", value: "rebase" },
+    ];
+    await fake.askQuestion({ sessionId: "session", body: "Choose", options });
+    expect(fake.elicitationInputs[0]).toMatchObject({
+      signal: "select",
+      signalMetadata: {
+        options: [{ label: "Defer to PAS-3681", value: "Defer to PAS-3681" }, options[1]],
+      },
     });
   });
 

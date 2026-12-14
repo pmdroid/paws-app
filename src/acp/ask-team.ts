@@ -1223,6 +1223,14 @@ function parseAsk(value: {
       `ask_team option labels must be at most ${MAX_ASK_LABEL} characters, but "${optionLabel(long)}" is longer. Use a short label and explain the option in context.`,
     );
   }
+  const longValue = value.options?.find(
+    (option) => typeof option !== "string" && [...option.value].length > MAX_ASK_VALUE,
+  );
+  if (longValue !== undefined) {
+    throw new Error(
+      `ask_team option values must be at most ${MAX_ASK_VALUE} characters, but the value for "${optionLabel(longValue)}" is longer. Use a shorter value and explain the option in context.`,
+    );
+  }
   return {
     question: value.question,
     ...(value.options ? { options: value.options } : {}),
@@ -1232,6 +1240,7 @@ function parseAsk(value: {
 
 const MAX_ASK_OPTIONS = 3;
 const MAX_ASK_LABEL = 24;
+const MAX_ASK_VALUE = 80;
 
 function optionLabel(option: AskTeamOption): string {
   return (typeof option === "string" ? option : (option.label ?? option.value)).trim();

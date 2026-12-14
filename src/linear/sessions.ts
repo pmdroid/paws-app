@@ -281,7 +281,11 @@ export function elicitationInput(question: SessionElicitation): Record<string, u
     input["signalMetadata"] = question.auth;
   } else if (options.length > 0) {
     const choices = options.map((option) =>
-      typeof option === "string" ? { label: option, value: option } : option,
+      typeof option === "string"
+        ? { label: option, value: option }
+        : option.label !== undefined && [...option.value].length > 80
+          ? { label: option.label, value: option.label }
+          : option,
     );
     for (const { label, value } of choices) {
       if ([...(label ?? "")].length > 80 || [...value].length > 80) {

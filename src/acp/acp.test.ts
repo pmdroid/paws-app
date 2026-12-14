@@ -341,6 +341,10 @@ test.each([
     error: "at most 24 characters",
   },
   { options: ["Retry", "Accept", "Split", "Stop"], error: "at most 3 options" },
+  {
+    options: [{ label: "Rebase", value: "r".repeat(90) }],
+    error: "values must be at most 80 characters",
+  },
 ])("ask_team refuses options Linear would show as a dropdown: %j", async ({ options, error }) => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, {
@@ -370,6 +374,37 @@ test.each([
   expect(asked).toBe(false);
   expect(trace.askTeam?.ok).toBe(false);
   expect(trace.askTeam?.error).toContain(error);
+});
+
+test("ask_team accepts an option value of 80 characters", async () => {
+  const layout = await layoutRepo();
+  const options = [{ label: "Rebase", value: "r".repeat(80) }];
+  const files = await writeScript(layout.root, {
+    steps: [{ type: "ask_team", question: "How should the test check go?", options }],
+  });
+  let asked: unknown;
+  await runAgent({
+    role: "reviewer",
+    itemId: "ENG-1",
+    runId: "run-ask-value",
+    prompt: "need a decision",
+    worktreePath: layout.worktree,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+    env: agentEnv(),
+    askTeam: {
+      async ask(request) {
+        asked = request.options;
+        return { answer: "Rebase" };
+      },
+    },
+    onEvent: () => undefined,
+  });
+  const trace = await readResult(files.resultPath);
+  expect(trace.askTeam?.ok).toBe(true);
+  expect(asked).toEqual(options);
 });
 
 for (const capability of ["image", "embeddedContext", "fallback"] as const) {

@@ -224,6 +224,20 @@ test("the answer is idempotent on the delivery id and runs its kind's effect onc
   });
 });
 
+test("replying with an option's label records its full value", async () => {
+  const { db, asker } = await setup();
+  const value = "d".repeat(100);
+  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", {
+    options: [{ label: "Defer to PAS-3681", value }],
+    now: NOW,
+  });
+  expect((await answer(db, reply("answer-1", "Defer to PAS-3681"))).status).toBe("answered");
+  expect(await getQuestion(db, asked.question.id)).toMatchObject({
+    status: "answered",
+    answer: value,
+  });
+});
+
 test("a queued question for a run that is no longer current is dropped with a journal entry", async () => {
   const { db, asker } = await setup();
   await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
