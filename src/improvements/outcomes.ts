@@ -1191,13 +1191,17 @@ export async function syncImprovementOutcomes(options: {
   linearFor: (workspaceId: string) => Promise<IssueReader | null>;
   now?: () => number;
   limit?: number;
+  signal?: AbortSignal;
 }): Promise<void> {
   const { store } = options;
   const now = options.now ?? Date.now;
+  const limit = options.limit ?? IMPROVEMENT_OUTCOME_LIMITS.syncBatch;
+  const stopped = () => options.signal?.aborted === true;
   const expiredAt = now();
   for (const delegation of await store.run((q) =>
-    expiredImprovementDelegationsSteps(q, expiredAt),
+    expiredImprovementDelegationsSteps(q, expiredAt, limit),
   )) {
+    if (stopped()) return;
     const work = await store.run(function* (q) {
       const improvement = yield* getImprovementSteps(q, delegation.improvementId);
       return (
@@ -1223,8 +1227,8 @@ export async function syncImprovementOutcomes(options: {
       }),
     );
   }
-  const limit = options.limit ?? IMPROVEMENT_OUTCOME_LIMITS.syncBatch;
   for (const candidate of await store.run((q) => followThroughCandidatesSteps(q, limit))) {
+    if (stopped()) return;
     const checkedAt = now();
     await store.run((q) => markImprovementCheckedSteps(q, candidate.id, checkedAt));
     const linear = await options.linearFor(candidate.workspaceId);
@@ -1245,28 +1249,4 @@ export async function syncImprovementOutcomes(options: {
     }
     await reconcileImprovement(store, candidate.id, candidate.workspaceId, now());
   }
-}
-
-export function startImprovementOutcomeSync(
-  options: Parameters<typeof syncImprovementOutcomes>[0] & {
-    signal: AbortSignal;
-    intervalMs?: number;
-  },
-): void {
-  let running = false;
-  const tick = () => {
-    if (running || options.signal.aborted) return;
-    running = true;
-    void syncImprovementOutcomes(options)
-      .catch((error: unknown) =>
-        journalCaught(error, "improvements.startImprovementOutcomeSync", null),
-      )
-      .finally(() => {
-        running = false;
-      });
-  };
-  const timer = setInterval(tick, options.intervalMs ?? IMPROVEMENT_OUTCOME_LIMITS.syncIntervalMs);
-  timer.unref?.();
-  options.signal.addEventListener("abort", () => clearInterval(timer));
-  tick();
 }

@@ -34,6 +34,7 @@ export {
   SLACK_LINEAR_NO_TEAMS,
 } from "./linear-tools";
 export { markSlackInstallationSteps } from "./oauth";
+export { slackInstallationFactsSteps, type SlackInstallationFacts } from "./installation";
 export { slackHandoffSteps, slackTaskUpdateSteps } from "./delivery";
 export type { SlackAlertPost, SlackTaskUpdateKind } from "./delivery";
 export { SLACK_STATUS_EVERY_MS, SLACK_STATUS_JOB } from "./status";

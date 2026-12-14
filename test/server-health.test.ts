@@ -169,11 +169,12 @@ describe("server health", () => {
           "ok",
           "service",
           "instance",
+          "role",
           "instances",
           "checks",
           "failedChecks",
         ]);
-        expect(body).toMatchObject({ instance: null, instances: [] });
+        expect(body).toMatchObject({ instance: null, role: null, instances: [] });
         expect(body).toMatchObject({ ok: !failed, service: "paws" });
         expect(body.failedChecks).toEqual(failed ? [failed] : []);
         expect(Object.keys(body.checks)).toHaveLength(9);

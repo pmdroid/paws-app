@@ -13,7 +13,7 @@ import type { PullFacts } from "../github";
 export async function proveFailedCi(
   store: Db,
   itemId: string,
-  { head, readiness }: PullFacts,
+  { head, readiness, containsMain }: PullFacts,
   repository: { owner: string; repo: string },
   policy: PolicyDigests | null,
 ) {
@@ -46,9 +46,20 @@ export async function proveFailedCi(
   const runIds = new Set<number>();
   const checkIds = new Set<string>();
   const seenJobs = new Set<number>();
+  let unreached = false;
   const steps = new Map(accepted.steps.map((step) => [step.id, step]));
   const mappings = policy.ci.map((mapping) => ({ ...mapping, pattern: ciPattern(mapping.ci) }));
   const urlPrefix = `https://github.com/${repository.owner}/${repository.repo}/actions/runs/`;
+  const runOf = (url: string | null) => /\/actions\/runs\/(\d+)(?:\/|$)/.exec(url ?? "")?.[1];
+  const dependent = (check: (typeof failures)[number]) =>
+    failures.some(
+      (cause) =>
+        cause !== check &&
+        runOf(cause.url) !== undefined &&
+        runOf(cause.url) === runOf(check.url) &&
+        Date.parse(check.startedAt ?? "") >= Date.parse(cause.completedAt ?? ""),
+    );
+  let causes = 0;
   for (const failure of failures) {
     if (!readiness.failedActions?.includes(failure.name)) return null;
     const action = failure.url?.toLowerCase().startsWith(urlPrefix.toLowerCase())
@@ -61,6 +72,9 @@ export async function proveFailedCi(
     for (const job of jobs)
       if (job.name === failure.name && (action[2] === undefined || job.id === Number(action[2])))
         seenJobs.add(job.id);
+    runIds.add(runId);
+    if (dependent(failure)) continue;
+    causes += 1;
     const matched = mappings.filter(({ pattern }) => pattern.test(failure.name));
     if (!matched.length) return null;
     for (const { id, selectsTests } of matched) {
@@ -76,19 +90,25 @@ export async function proveFailedCi(
         const job = jobs.find(
           (entry) => entry.id === Number(action[2]) && entry.name === failure.name,
         );
-        if (
-          step.testSelection?.head !== accepted.head ||
-          !testFilesProven(step, job?.tests, repository.repo)
-        )
-          return null;
+        const proven =
+          step.testSelection?.head === accepted.head
+            ? testFilesProven(
+                step,
+                job?.tests,
+                repository.repo,
+                head === accepted.head && containsMain,
+              )
+            : null;
+        if (!proven) return null;
+        unreached ||= proven === "unreached";
       }
       checkIds.add(id);
     }
-    runIds.add(runId);
   }
+  if (!causes) return null;
   if (ciRun && runIds.has(ciRun.runId) && ciRun.failedJobs?.some((job) => !seenJobs.has(job.id)))
     return null;
-  return { runIds: [...runIds], checks: [...checkIds].sort() };
+  return { runIds: [...runIds], checks: [...checkIds].sort(), unreached };
 }
 
 const RECORDED_TEST_LIMIT = 5;
@@ -97,22 +117,35 @@ function testFilesProven(
   step: CloseoutStepRecord,
   tests: { location: string | null }[] | null | undefined,
   repository: string,
+  sameHead: boolean,
 ) {
   const selection = step.testSelection;
-  if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return false;
-  return tests.every(({ location }) => {
+  if (!selection || !tests?.length || tests.length >= RECORDED_TEST_LIMIT) return null;
+  const exact =
+    sameHead &&
+    selection.mode === "selected" &&
+    selection.selectedBy === "graph" &&
+    selection.exact === true &&
+    selection.targets !== undefined;
+  let unreached = false;
+  const proven = tests.every(({ location }) => {
     if (!location) return false;
     const file = location.replace(/:\d+$/, "");
     const checkout = `/home/runner/work/${repository}/${repository}/`;
     const relative = posix.normalize(
       file.startsWith(checkout) ? file.slice(checkout.length) : file,
     );
-    return (
-      relative !== "." &&
-      relative !== ".." &&
-      !relative.startsWith("../") &&
-      !posix.isAbsolute(relative) &&
-      (selection.mode === "full" || selection.targets?.includes(relative) === true)
-    );
+    if (
+      relative === "." ||
+      relative === ".." ||
+      relative.startsWith("../") ||
+      posix.isAbsolute(relative)
+    )
+      return false;
+    if (selection.mode === "full" || selection.targets?.includes(relative) === true) return true;
+    const testFile = exact && /\.(test|spec)\.[cm]?[jt]sx?$/.test(relative);
+    unreached ||= testFile;
+    return testFile;
   });
+  return proven ? (unreached ? ("unreached" as const) : ("selected" as const)) : null;
 }

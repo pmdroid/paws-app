@@ -216,6 +216,9 @@ test("a remote command result carries a well-formed test selection and drops a m
   expect(logged({ ...testSelection, mode: "some" })).not.toHaveProperty("testSelection");
   const newer = { ...testSelection, head, selectedBy: "direct", files: 1 };
   expect(logged(newer).testSelection).toEqual(newer as never);
+  const exact = { ...newer, selectedBy: "graph", exact: true };
+  expect(logged(exact).testSelection).toEqual(exact as never);
+  expect(logged({ ...newer, exact: true }).testSelection).toEqual(newer as never);
   expect(logged({ ...testSelection, selectedBy: "guess", files: -1 }).testSelection).toEqual(
     testSelection as never,
   );

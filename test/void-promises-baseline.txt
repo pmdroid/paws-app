@@ -8,8 +8,6 @@ src/db/dispatcher.ts 3
 src/db/notify.ts 2
 src/github/publication.ts 1
 src/host/index.ts 1
-src/improvements/delivery.ts 1
-src/improvements/outcomes.ts 1
 src/install/usage.ts 1
 src/issue-vm/lifecycle.ts 3
 src/linear/intake-queue.ts 1

@@ -198,6 +198,7 @@ describe("closeout command runner", () => {
         base: fx.base,
         head: fx.head,
         selectedBy: "graph",
+        exact: true,
       });
       const plainStep = steps.findLast((step) => step.id === "plain")!;
       expect(plainStep.state).toBe("passed");

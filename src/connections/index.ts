@@ -13,6 +13,7 @@ export {
   type ConnectionView,
   type FailureReason,
   type IdentityKind,
-  type InstallationSource,
+  type InstallationView,
   type ReferenceInput,
 } from "./store";
+export { type InstallationSource, type InstalledApp, type InstalledApps } from "./installations";

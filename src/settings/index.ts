@@ -47,6 +47,11 @@ export type { TelemetrySettingsOptions } from "./telemetry";
 export { MCP_SERVERS_SETTINGS_PATH, handleMcpServersSettingsRequest } from "./mcp-servers";
 export type { McpServersSettingsOptions } from "./mcp-servers";
 export {
+  handleDatadogSettingsRequest,
+  handleMcpOrDatadogSettingsRequest,
+  isMcpSettingsPath,
+} from "./datadog";
+export {
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
@@ -86,6 +91,12 @@ export {
   handleVmProvidersSettingsRequest,
 } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
+export {
+  AWS_SETTINGS_PATH,
+  forgetAwsSession,
+  handleAwsSettingsRequest,
+  homeAwsSessions,
+} from "./aws-connection";
 export {
   SLACK_MODEL_SETTINGS_PATH,
   handleSlackModelSettingsRequest,

@@ -42,6 +42,7 @@ function plan(files: Record<string, string>, select: Partial<TestSelect> = {}) {
 test("an unreachable non-literal import does not affect selection", async () => {
   expect((await plan(FILES)).selection).toEqual({
     mode: "selected",
+    exact: true,
     targets: ["test/a.test.ts"],
     reasons: ["test/a.test.ts reaches a changed path"],
   });
@@ -62,6 +63,7 @@ test("only tests that reach a non-literal import always run", async () => {
   ];
   expect((await plan(files, { over_max: "direct" })).selection).toEqual({
     mode: "selected",
+    exact: true,
     targets,
     reasons: ["test/a.test.ts reaches a changed path", ...opaqueReasons],
   });

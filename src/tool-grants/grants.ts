@@ -90,6 +90,7 @@ const SLACK_ID = /^[A-Z0-9]{2,40}$/;
 const RESOURCE = /^[A-Za-z0-9][A-Za-z0-9._:/#@-]{0,199}$/;
 const AUDIT_DAYS = 30;
 const AUDIT_LIMIT = 200;
+const TRANSPORT_ONLY = new Set(["slack"]);
 
 export function readOperation(provider: string, operation: string): boolean {
   const verb = operation.startsWith(`${provider}.`) ? operation.slice(provider.length + 1) : "";
@@ -138,6 +139,7 @@ export function openToolGrants(options: {
       found?.owner === "workspace" &&
       found.identityKind !== "personal_grant" &&
       found.state === "active" &&
+      !TRANSPORT_ONLY.has(found.provider) &&
       (provider === undefined || found.provider === provider);
     return usable ? found : null;
   }

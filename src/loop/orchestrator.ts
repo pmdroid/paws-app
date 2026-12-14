@@ -122,16 +122,54 @@ import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
 import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
 import { readTurnSummary, transcriptOffset } from "./turn-summary";
 import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
-import {
-  AFTER_PULL_REQUEST_RESPONSE,
-  CLOSEOUT_KEEPALIVE_PREFIX,
-  canReportProgressSteps as canReportSessionProgressSteps,
-} from "./activity-policy";
+import { canReportProgressSteps as canReportSessionProgressSteps } from "./activity-policy";
 import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
+import {
+  PLAN_HELD_KINDS,
+  PLAN_QUIET_JOB,
+  armPlanQuiet,
+  closeActiveRunSteps,
+  holdPlanReply,
+  isProjectPlan,
+  planHook,
+  planningSessions,
+  proposePlan,
+  requestTaskClarification,
+  type PlanStepState,
+} from "./plan-steps";
+import {
+  activityKey,
+  announceFixRound,
+  finishFixRound,
+  itemEntries,
+  noteCloseoutWait,
+  noteMergeWait,
+  probeStarted,
+  recordTurn,
+  sessionProgress as openSessionProgress,
+  sessionProgressSteps,
+  startPost,
+  startupFailure,
+  workMark,
+  type SessionActivityState,
+} from "./session-activity";
 import { takeLinkedPull } from "./linked-pull";
+import {
+  canReportProgressSteps,
+  flushPosts,
+  post as postActivity,
+  postKeepalive,
+  postPreparingSteps,
+  postStatusLine,
+  postSteps,
+  postWhileReporting,
+  queuePost,
+  startKeepalive,
+  type ProgressPostState,
+} from "./progress-posts";
 import {
   RUNNER_REPOSITORY_REASON,
   RUNNER_REPOSITORY_RETRY,
@@ -184,11 +222,9 @@ import {
   getLinearSessionSteps,
   getTaskModeSteps,
   getCloseoutProgressSteps,
-  activeCloseoutChecksSteps,
   getWorkItemSteps,
   listWorkItemEventRowsSteps,
   isWorkItemRepositoryQuestionSteps,
-  recordLinearTurnSteps,
   saveLinearSessionContextSteps,
   settleLinearCommentsSteps,
   workItemForSessionSteps,
@@ -215,7 +251,6 @@ import type {
   PostUpdateHook,
   PullRequestHook,
   ReplyHook,
-  UpdatePlanHook,
 } from "../acp";
 import {
   executeItem,
@@ -253,7 +288,6 @@ import {
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
-  planningSettings,
   storedExperimental,
   mergeLaneKey,
   readMergeSettings,
@@ -379,7 +413,6 @@ import {
   type Clock,
   type StageLimits,
   type ResponseTaskMode,
-  type TaskMode,
   type LinearCommand,
   type RepositoryBinding,
   PawsShutdown,
@@ -409,8 +442,6 @@ import {
   OUT_OF_MEMORY_STOP,
   RUNNER_MOVE,
   RUNNER_OVERLOADED_REASON,
-  COAUTHOR_REJECTION,
-  IDENTITY_REJECTION,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RunnerCapacityWait,
@@ -442,9 +473,7 @@ import {
   announceLinearTurnSteps,
   artifactPublicationReadySteps,
   assertLinearSessionCleanupSteps,
-  attachSessionUpdatesSteps,
   closeoutHeadsStartedSteps,
-  dropUnsentSessionActivitySteps,
   enqueueJobOnceSteps,
   enqueueJobSteps,
   retriedCloseoutPolicySteps,
@@ -454,7 +483,6 @@ import {
   getWorkItemLinearProjectIdSteps,
   stopSessionParentDelegationSteps,
   setRunningCloseoutStepDetailSteps,
-  lastOutboxSequenceSteps,
   latestHumanTurnSteps,
   itemIdsWithLinearIdentifierSteps,
   linearSessionInWorkspaceSteps,
@@ -484,11 +512,9 @@ import {
   replaceLeasedJobPayloadSteps,
   resolveTaskClassificationSteps,
   restartHoldSteps,
-  savePlanProposalSteps,
   saveRunResultSteps,
   saveTaskModeSteps,
   getTaskSteps,
-  getPlanProposalSteps,
   type PlanScope,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
@@ -665,7 +691,6 @@ import {
   type IntakeResult,
   startupFailedSteps,
   startupPausedSteps,
-  startupProbeStartedSteps,
 } from "../intake";
 import {
   createAdmission,
@@ -809,13 +834,7 @@ import {
   withoutPawsComments,
   withoutUntrustedComments,
 } from "./review-replies";
-import {
-  deliverGitHubOutbox,
-  feedbackNoticeSteps,
-  fixRoundFinishedSteps,
-  fixRoundNoticeSteps,
-  queuedNoticeSteps,
-} from "./fix-round-notice";
+import { deliverGitHubOutbox, feedbackNoticeSteps, queuedNoticeSteps } from "./fix-round-notice";
 import { suggestedFindingsSection } from "./pull-comments";
 import {
   acceptedSuggestions,
@@ -829,7 +848,7 @@ import {
   withDecisions,
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
-import { StatusLines, statusLineSteps, type StatusWait } from "./status-lines";
+import { StatusLines } from "./status-lines";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -891,13 +910,7 @@ import {
   type RebaseConflict,
   type RunnerRebase,
 } from "../merge";
-import {
-  createAcpActivityReporter,
-  KEEPALIVE_MS,
-  LIVE_LINE_MS,
-  publicToolText,
-  type ActivityOrigin,
-} from "./activity";
+import { createAcpActivityReporter, KEEPALIVE_MS, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
@@ -938,14 +951,7 @@ import {
 } from "./agents";
 import { deliverLinearOutbox } from "./dispatch";
 import { durableConversation } from "./conversation";
-import {
-  CLOSEOUT_KEEPALIVE_MS,
-  closeoutKeepaliveLine,
-  createLinearSessionProgress,
-  runningCloseoutSteps,
-  linearSessionProgressSteps,
-  type LinearSessionProgress,
-} from "./session-progress";
+import { type LinearSessionProgress } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
 import { recordLinearSessionEventSteps, sessionTaskKey } from "./linear-routing";
 import { stoppedBeforeAcknowledgementSteps } from "./linear-administration";
@@ -972,12 +978,7 @@ import {
   PLAN_PROMPT,
   PLAN_QUIET_MS,
   PROJECT_PLAN_PROMPT,
-  parsePlanResult,
-  planDecision,
   projectPlanChoice,
-  parseProjectPlanResult,
-  planOptions,
-  planProposalBody,
 } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
@@ -1078,6 +1079,8 @@ export type OrchestratorOptions = {
   instanceId?: string;
   jobs: JobLoop;
   outbox: OutboxDispatcher;
+  /** False on a web process: workers admit and dispatch; their job handlers and 30 s tick pick up its writes. */
+  executes?: boolean;
   pawsRoot: string;
   home?: string;
   linearSessionDetail?: () => LinearSessionDetail;
@@ -1333,7 +1336,7 @@ export class Orchestrator {
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
   private readonly statusLines = new StatusLines(
     () => this.now(),
-    (itemId, wait, since) => this.postStatusLine(itemId, wait, since),
+    (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
   );
   private readonly intakeReads = new Map<
     string,
@@ -1438,7 +1441,7 @@ export class Orchestrator {
         ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
-      planning: () => this.planningSessions(),
+      planning: () => planningSessions(this.planStepState()),
     });
     this.catchUpFn = options.catchUp ?? (() => Promise.resolve());
     this.bus.subscribe((command) => {
@@ -1556,7 +1559,7 @@ export class Orchestrator {
         (await this.store.run((q) => hasPublishedPullRequestSteps(q, event.sessionId!))) ||
         (await this.sessionPaused(event.sessionId)))
     ) {
-      const turn = await this.recordTurn(event);
+      const turn = await recordTurn(this.sessionActivityState(), event);
       if (turn) turnEventKey = turn.eventKey;
       if (
         turn?.state === "pending" &&
@@ -1833,28 +1836,6 @@ export class Orchestrator {
     });
   }
 
-  private async recordTurn(event: AcceptedLinearEvent) {
-    if (!event.sessionId || event.body === null) return null;
-    const sessionId = event.sessionId;
-    const body = event.body;
-    await this.store.transaction((q) => recordLinearSessionEventSteps(q, event, this.now()));
-    return await this.store.transaction((q) =>
-      recordLinearTurnSteps(q, {
-        eventKey: event.dedupeKey,
-        activityId: event.activityId,
-        sessionId,
-        actorId: "actorId" in event && typeof event.actorId === "string" ? event.actorId : null,
-        body,
-        payload: event.payload,
-        createdAtMs:
-          "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
-            ? event.activityCreatedAtMs
-            : event.updatedAtMs,
-        now: this.now(),
-      }),
-    );
-  }
-
   private async handleLinearEvent(
     event: AcceptedLinearEvent,
     awaitAdmission = true,
@@ -1885,7 +1866,7 @@ export class Orchestrator {
             activateLinearItemSteps(q, sessionId, questionItem.id),
           );
         }
-        const turn = await this.recordTurn(event);
+        const turn = await recordTurn(this.sessionActivityState(), event);
         if (turn?.state !== "pending") return;
         event = {
           ...event,
@@ -1902,7 +1883,12 @@ export class Orchestrator {
           await this.flush();
           return;
         }
-        if (question && questionItem && (await this.holdPlanReply(question, event))) return;
+        if (
+          question &&
+          questionItem &&
+          (await holdPlanReply(this.planStepState(), question, event))
+        )
+          return;
       }
       if (!question && event.sessionId) {
         await this.resumeLinearSession(event.sessionId);
@@ -1980,11 +1966,6 @@ export class Orchestrator {
     await this.flush();
   }
 
-  private async isProjectPlan(itemId: string): Promise<boolean> {
-    const task = await this.store.run((q) => getTaskSteps(q, itemId));
-    return task?.mode === "plan" && task.planScope === "project";
-  }
-
   private async projectPlanPrompt(
     event: AcceptedLinearEvent,
     sessionId: string,
@@ -1992,7 +1973,8 @@ export class Orchestrator {
   ): Promise<boolean> {
     const routed = await this.store.run((q) => workItemForSessionSteps(q, sessionId));
     const item = routed ? await this.store.run((q) => getWorkItemSteps(q, routed.id)) : null;
-    if (!item || item.state !== "running" || !(await this.isProjectPlan(item.id))) return false;
+    if (!item || item.state !== "running" || !(await isProjectPlan(this.planStepState(), item.id)))
+      return false;
     const choice = projectPlanChoice(body);
     const now = this.now();
     if (choice === "discard") {
@@ -2025,42 +2007,8 @@ export class Orchestrator {
       await this.flush();
       return true;
     }
-    await this.recordTurn(event);
+    await recordTurn(this.sessionActivityState(), event);
     return true;
-  }
-
-  private async holdPlanReply(question: StoredQuestion, event: AcceptedLinearEvent) {
-    if (!PLAN_HELD_KINDS.includes(question.kind)) return false;
-    if (!(await this.isProjectPlan(question.itemId))) return false;
-    if (question.kind === "plan-approval") {
-      const proposal = await this.store.run((q) => getPlanProposalSteps(q, question.id));
-      const decision = proposal && planDecision(event.body ?? "", proposal.drafts.length, true);
-      const held = (
-        await this.store.run((q) => listPendingLinearTurnsSteps(q, question.sessionId))
-      ).filter((turn) => turn.eventKey !== event.dedupeKey);
-      if (decision === "discard") {
-        const keys = held.map((turn) => turn.eventKey);
-        await this.store.transaction((q) => discardLinearTurnsSteps(q, question.sessionId, keys));
-        return false;
-      }
-      if ((decision === "create" || decision === "create-delegate") && !held.length) return false;
-    }
-    await this.armPlanQuiet(question.sessionId, event.dedupeKey);
-    return true;
-  }
-
-  private async armPlanQuiet(sessionId: string, key: string, from = this.now()): Promise<void> {
-    const now = this.now();
-    await this.store.transaction((q) =>
-      enqueueJobOnceSteps(q, {
-        queue: PLAN_QUIET_JOB,
-        jobKey: `${PLAN_QUIET_JOB}:${sessionId}:${key}`,
-        payload: { sessionId },
-        runAt: from + PLAN_QUIET_MS,
-        now,
-      }),
-    );
-    emitJobReady(this.store);
   }
 
   private async answerHeldPlanReplies(sessionId: string): Promise<void> {
@@ -2068,7 +2016,12 @@ export class Orchestrator {
     if (!turns.length) return;
     const latest = turns.reduce((max, turn) => Math.max(max, turn.createdAtMs), 0);
     if (latest + PLAN_QUIET_MS > this.now()) {
-      await this.armPlanQuiet(sessionId, `${turns.at(-1)!.eventKey}:${latest}`, latest);
+      await armPlanQuiet(
+        this.planStepState(),
+        sessionId,
+        `${turns.at(-1)!.eventKey}:${latest}`,
+        latest,
+      );
       return;
     }
     const question = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
@@ -2171,21 +2124,6 @@ export class Orchestrator {
         initial && webhookAcknowledgement ? event : undefined,
       );
     };
-  }
-
-  private async startPost(id: number): Promise<void> {
-    const row = await this.store.run((q) => getOutboxSteps(q, id));
-    const orderingKey = row?.orderingKey;
-    if (orderingKey == null) return;
-    await this.store.transaction((q) => attachSessionUpdatesSteps(q, id, this.now()));
-    await this.store.run((q) =>
-      dropUnsentSessionActivitySteps(q, {
-        orderingKey,
-        body: FIRST_ACTIVITY_BODY,
-        error: `Sent as outbox ${id}.`,
-        now: this.now(),
-      }),
-    );
   }
 
   private async enqueueSessionProgress(
@@ -2810,10 +2748,10 @@ export class Orchestrator {
       if (await this.waitingForConversation(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
-      await this.announceFixRound(job);
+      await announceFixRound(this.sessionActivityState(), job);
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
-      await this.finishFixRound(job);
+      await finishFixRound(this.sessionActivityState(), job);
     });
     jobs.register(JOB_KIND.reverify, async (job, context) => {
       const itemId = readString(job.payload, "itemId");
@@ -2926,7 +2864,7 @@ export class Orchestrator {
         await this.mergeAttempt(job, context, (wait) => {
           waiting = wait;
         });
-        if (ownerId !== null) await this.noteMergeWait(ownerId, waiting);
+        if (ownerId !== null) await noteMergeWait(this.sessionActivityState(), ownerId, waiting);
       } catch (error) {
         if (ownerId !== null) this.statusLines.end(ownerId, "merge");
         if (
@@ -3015,7 +2953,8 @@ export class Orchestrator {
         now: () => this.now(),
         session: (item) => this.activitySession(item),
         voice: {
-          thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
+          thought: (q, item, body, key) =>
+            postSteps(this.progressPostState(), q, item, "thought", body, key),
           flush: () => this.flush(),
         },
         readPull: (item, pullNumber) => this.readItemPull(item, pullNumber, context.signal),
@@ -3113,37 +3052,6 @@ export class Orchestrator {
               : "normal",
           ),
     );
-  }
-
-  private async announceFixRound(job: Job): Promise<void> {
-    await this.store
-      .transaction((q) => fixRoundNoticeSteps(q, job, this.now()))
-      .catch((error: unknown) =>
-        journalCaught(
-          error,
-          "orchestrator.announceFixRound",
-          null,
-          undefined,
-          this.options.journal,
-        ),
-      );
-  }
-
-  private async finishFixRound(job: Job): Promise<void> {
-    const itemId = readString(job.payload, "itemId");
-    const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (!item || ["queued", "running", "recovering"].includes(item.state)) return;
-    await this.store
-      .transaction((q) => fixRoundFinishedSteps(q, job, this.now()))
-      .catch((error: unknown) =>
-        journalCaught(
-          error,
-          "orchestrator.finishFixRound",
-          itemId,
-          undefined,
-          this.options.journal,
-        ),
-      );
   }
 
   private async deliverGitHubMessage(message: OutboxRow): Promise<void> {
@@ -5073,7 +4981,7 @@ export class Orchestrator {
     if (!(await this.checkProfileLabels(item, run.id))) return false;
     if (!handoff) {
       if (classification?.mode !== "clarify") throw new Error("Task clarification is missing");
-      return this.requestTaskClarification(item, run.id, classification.question);
+      return requestTaskClarification(this.planStepState(), item, run.id, classification.question);
     }
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
@@ -5095,7 +5003,7 @@ export class Orchestrator {
         launch: (input) => this.launchAgent(input),
         agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         onCleanupFailure: () => this.blockConversation(item.id),
-        planning: await this.planningSessions(),
+        planning: await planningSessions(this.planStepState()),
       });
       controller.signal.throwIfAborted();
       if (
@@ -5104,7 +5012,7 @@ export class Orchestrator {
       )
         return false;
       if (resolved.mode === "clarify")
-        return this.requestTaskClarification(item, run.id, resolved.question);
+        return requestTaskClarification(this.planStepState(), item, run.id, resolved.question);
       if (
         resolved.mode === "code" &&
         (classification?.mode === "clarify" || saved === "answer" || saved === "artifact") &&
@@ -5180,51 +5088,6 @@ export class Orchestrator {
     });
   }
 
-  private async planningSessions(): Promise<boolean> {
-    const sections = await this.store.run((q) => readSettingSectionsSteps(q, ["planning"]));
-    return planningSettings(sections["planning"]).enabled;
-  }
-
-  private async requestTaskClarification(
-    item: WorkItemRecord,
-    runId: string,
-    body: string,
-  ): Promise<false> {
-    const sessionId = this.activitySession(item);
-    if (!sessionId) throw new Error("Task clarification requires a Linear session");
-    await this.store.transaction((q) =>
-      this.requestTaskClarificationSteps(q, item, runId, sessionId, body),
-    );
-    await this.flush();
-    return false;
-  }
-
-  private *requestTaskClarificationSteps(
-    q: Q,
-    item: WorkItemRecord,
-    runId: string,
-    sessionId: string,
-    body: string,
-  ): Steps<void> {
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (
-      !current ||
-      (current.state !== "running" && current.state !== "queued") ||
-      current.cancelRequested
-    )
-      throw new Error("The task changed before clarification");
-    yield* askSteps(
-      q,
-      { itemId: item.id, runId, sessionId, version: item.version },
-      "clarification",
-      body,
-      {
-        now: this.now(),
-      },
-    );
-    yield* closeActiveRunSteps(q, runId, this.now());
-  }
-
   private async runResponse(
     item: WorkItemRecord,
     task: { mode: ResponseTaskMode; planScope: PlanScope | null },
@@ -5241,16 +5104,17 @@ export class Orchestrator {
     const controller = live.controller;
     const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
-    const sessionProgress = await this.sessionProgress(item, mode);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item, mode);
     await sessionProgress?.phase("working");
     const activity = createAcpActivityReporter(
       (update, origin) => {
         if (!controller.signal.aborted && update.kind !== "elicitation")
-          void this.postWhileReporting(
+          void postWhileReporting(
+            this.progressPostState(),
             item,
             update.kind,
             update.body,
-            this.activityKey(item.id, `${run.id}:answer`, origin),
+            activityKey(this.sessionActivityState(), item.id, `${run.id}:answer`, origin),
             update,
           );
       },
@@ -5258,9 +5122,10 @@ export class Orchestrator {
         if (!controller.signal.aborted) this.reportPlan(item, sessionProgress, steps);
       },
     );
+    const posts = this.progressPostState();
     const keepAlive = setInterval(() => {
       const progress = live.progress;
-      void this.postKeepalive(item, `${run.id}:keep:${this.now()}`, function* (q) {
+      void postKeepalive(posts, item, `${run.id}:keep:${this.now()}`, function* (q) {
         return [
           sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : undefined,
           sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
@@ -5350,13 +5215,13 @@ export class Orchestrator {
           checkpoint: false,
           signal: controller.signal,
           askTeam: this.askHook(item, run.id),
-          updatePlan: this.planHook(item, sessionProgress),
+          updatePlan: planHook(this.planStepState(), item, sessionProgress),
           postUpdate: this.updateHook(item),
           prepareInputFiles: this.prepareInputFiles(item, run.id),
           ...(hostTools ? { hostTools } : {}),
           onEvent: (event, origin) => {
             if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-              if (!toolCalled) this.probeStarted(item.id);
+              if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
               toolCalled = true;
             }
             activity.onEvent(event, origin);
@@ -5409,7 +5274,14 @@ export class Orchestrator {
       }
       activity.flush();
       if (mode === "plan") {
-        await this.proposePlan(item, run.id, activity.resultBody(), handoff, projectPlan);
+        await proposePlan(
+          this.planStepState(),
+          item,
+          run.id,
+          activity.resultBody(),
+          handoff,
+          projectPlan,
+        );
         return;
       }
       const finish = {
@@ -5445,7 +5317,11 @@ export class Orchestrator {
         !controller.signal.aborted &&
         (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
       ) {
-        if (starting && !toolCalled && (await this.startupFailure(item.id, error))) {
+        if (
+          starting &&
+          !toolCalled &&
+          (await startupFailure(this.sessionActivityState(), item.id, error))
+        ) {
           this.preparationFailures.add(error as object);
           throw error;
         }
@@ -5472,88 +5348,9 @@ export class Orchestrator {
       this.endLive(run.id, live);
       const held = projectPlan && item.sessionKey;
       const pending = held ? await this.store.run((q) => listPendingLinearTurnsSteps(q, held)) : [];
-      if (held && pending.length) await this.armPlanQuiet(held, run.id);
+      if (held && pending.length) await armPlanQuiet(this.planStepState(), held, run.id);
       await this.flush();
     }
-  }
-
-  /**
-   * Ask to file the drafts a plan turn proposed. The elicitation carries the
-   * proposal and its Create, Edit and Discard options; the drafts are stored
-   * under the question id, which keys the filing.
-   */
-  private async proposePlan(
-    item: WorkItemRecord,
-    runId: string,
-    body: string,
-    handoff?: string,
-    project = false,
-  ): Promise<void> {
-    let plan: ReturnType<typeof parsePlanResult>;
-    try {
-      plan = project ? parseProjectPlanResult(body) : parsePlanResult(body);
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      await this.assertJobCurrent(item.id);
-      const prefix = `plan-format:${item.id}:`;
-      const retries = await this.store.run((q) => restartsSinceHumanTurnSteps(q, item.id, prefix));
-      if (retries === 0) {
-        await restart(this.store, item, {
-          reason: "follow_up",
-          body: [handoff, "Return the complete plan with these problems fixed:", error.message]
-            .filter(Boolean)
-            .join("\n\n"),
-          jobKey: `${prefix}${runId}`,
-          now: this.now(),
-        });
-      } else {
-        await this.requestTaskClarification(
-          item,
-          runId,
-          `The plan still has problems after one retry:\n\n${error.message}\n\nWhat should change in the plan?`,
-        );
-      }
-      return;
-    }
-    const sessionId = this.activitySession(item);
-    if (!sessionId) throw new Error("A plan proposal requires a Linear session");
-    const parentIssueId = (await this.delegationIssueId(item)) ?? item.linearIssueId;
-    const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-    await this.store.transaction((q) =>
-      this.proposePlanSteps(q, item, runId, sessionId, parentIssueId, repository, plan),
-    );
-    await this.flush();
-  }
-
-  private *proposePlanSteps(
-    q: Q,
-    item: WorkItemRecord,
-    runId: string,
-    sessionId: string,
-    parentIssueId: string,
-    repository: RepositoryBinding | null,
-    plan: ReturnType<typeof parsePlanResult>,
-  ): Steps<void> {
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (current?.state !== "running" || current.cancelRequested || current.currentRunId !== runId)
-      throw new Error("The task changed before its plan could be proposed");
-    const asked = yield* askSteps(
-      q,
-      { itemId: item.id, runId, sessionId, version: current.version },
-      "plan-approval",
-      planProposalBody(item.linearIdentifier, plan),
-      { options: planOptions(plan.drafts.length, plan.project !== undefined), now: this.now() },
-    );
-    yield* savePlanProposalSteps(q, {
-      questionId: asked.question.id,
-      itemId: item.id,
-      parentIssueId: plan.project ? item.linearIssueId : parentIssueId,
-      repository: repository ? `${repository.owner}/${repository.repo}` : null,
-      drafts: plan.drafts,
-      project: plan.project ?? null,
-      now: this.now(),
-    });
-    yield* closeActiveRunSteps(q, runId, this.now());
   }
 
   private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
@@ -5574,8 +5371,9 @@ export class Orchestrator {
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
     const controller = live.controller;
-    const sessionProgress = await this.sessionProgress(item);
-    const stopKeepalive = this.startKeepalive(item, live, sessionProgress, run.id);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
+    const posts = this.progressPostState();
+    const stopKeepalive = startKeepalive(posts, item, live, sessionProgress, run.id);
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
     let liveText = "";
@@ -5588,22 +5386,24 @@ export class Orchestrator {
       const body = `${details.action} ${details.parameter}`;
       if (body === liveText) return;
       liveText = body;
-      void this.postWhileReporting(
+      void postWhileReporting(
+        this.progressPostState(),
         item,
         "action",
         body,
-        this.activityKey(item.id, `${run.id}:live`),
+        activityKey(this.sessionActivityState(), item.id, `${run.id}:live`),
         { ephemeral: true, action: details },
       ).then((allowed) => (allowed ? this.flush() : undefined));
     };
     const activity = createAcpActivityReporter(
       (update, origin) => {
         if (controller.signal.aborted || update.kind === "elicitation") return;
-        void this.postWhileReporting(
+        void postWhileReporting(
+          this.progressPostState(),
           item,
           update.kind,
           update.body,
-          this.activityKey(item.id, `${run.id}:acp`, origin),
+          activityKey(this.sessionActivityState(), item.id, `${run.id}:acp`, origin),
           update,
         );
       },
@@ -5659,7 +5459,7 @@ export class Orchestrator {
             : `Fixing ${label} for ${item.linearIdentifier}, fix attempt ${round} of ${limit}.`;
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
-      if (working !== undefined) await this.startPost(working);
+      if (working !== undefined) await startPost(this.sessionActivityState(), working);
       if (!this.taskAccess())
         await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
@@ -5759,7 +5559,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
-      workBefore = await this.workMark(item.id);
+      workBefore = await workMark(this.sessionActivityState(), item.id);
       const executed = await executeItem({
         role: "implementer",
         profile: profiles.implementer,
@@ -5781,7 +5581,7 @@ export class Orchestrator {
         signal: controller.signal,
         promptRunner,
         askTeam,
-        updatePlan: this.planHook(item, sessionProgress),
+        updatePlan: planHook(this.planStepState(), item, sessionProgress),
         pullRequest: this.pullRequestHook(item),
         postUpdate: this.updateHook(item),
         reply: this.replyHook(item),
@@ -5792,7 +5592,7 @@ export class Orchestrator {
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-            if (!toolCalled) this.probeStarted(item.id);
+            if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
             toolCalled = true;
           }
           activity.onEvent(event, origin);
@@ -5860,7 +5660,8 @@ export class Orchestrator {
         const error = new Error(
           executed.run.errorMessage ?? "The agent stopped before it started.",
         );
-        if (await this.startupFailure(item.id, error, workBefore)) throw error;
+        if (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
+          throw error;
       }
       if (
         executed.run.failureReason === OUT_OF_MEMORY_REASON &&
@@ -6083,7 +5884,7 @@ export class Orchestrator {
         !githubFault &&
         starting &&
         !toolCalled &&
-        (await this.startupFailure(item.id, error, workBefore))
+        (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
       )
         this.preparationFailures.add(error as object);
       const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -6968,7 +6769,7 @@ export class Orchestrator {
       );
     const policy = await this.commitPolicy(item);
     await this.checkAttribution(item, mirror?.path ?? worktree, base, head, policy);
-    const sessionProgress = await this.sessionProgress(item);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.phase("verifying");
     const checkoutExclusions = (await this.runCheckout(item)).checks;
     const deps = await this.agentDeps(item);
@@ -7143,11 +6944,12 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (body: string) => {
       if (deps.signal?.aborted) return;
-      void this.postWhileReporting(
+      void postWhileReporting(
+        this.progressPostState(),
         item,
         "thought",
         body,
-        this.activityKey(item.id, key),
+        activityKey(this.sessionActivityState(), item.id, key),
         {},
         () => {
           if (live) live.progress = body;
@@ -7188,12 +6990,12 @@ export class Orchestrator {
       step: async (...args: Parameters<typeof recorded.step>) => {
         await recordedProgress.step(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head, () => gateOpen);
+        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
       finish: async (...args: Parameters<typeof recorded.finish>) => {
         await recordedProgress.finish(...args);
         await live?.refreshCloseout?.();
-        await this.noteCloseoutWait(item.id, head, () => gateOpen);
+        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
@@ -7255,7 +7057,9 @@ export class Orchestrator {
       headSha: head,
     };
     const stopKeepalive =
-      live && !live.refreshCloseout ? this.startKeepalive(item, live, sessionProgress, key) : null;
+      live && !live.refreshCloseout
+        ? startKeepalive(this.progressPostState(), item, live, sessionProgress, key)
+        : null;
     try {
       let rulecheck: GateResult["rulecheck"];
       const recordedReport =
@@ -8164,32 +7968,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  private probeStarted(itemId: string): void {
-    void this.store
-      .transaction((q) => startupProbeStartedSteps(q, itemId))
-      .catch((error: unknown) => journalCaught(error, "orchestrator.probeStarted", itemId));
-  }
-
-  private workMark(itemId: string): Promise<string[]> {
-    return this.store.run(function* (q) {
-      const candidate = yield* getItemCandidateSteps(q, itemId);
-      const item = yield* getWorkItemSteps(q, itemId);
-      return [candidate?.sha, item?.checkpoint?.baseSha, item?.checkpoint?.wipCommit].filter(
-        (sha) => sha !== undefined,
-      );
-    });
-  }
-
-  private async startupFailure(itemId: string, error: unknown, workBefore?: string[]) {
-    if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
-    return (
-      workBefore === undefined ||
-      (await this.workMark(itemId)).every((sha) => workBefore.includes(sha))
-    );
-  }
-
   /** Ask a person about a preparation that kept failing before the agent started. */
   private async askPreparationHelp(item: WorkItemRecord, summary: string): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
@@ -8419,7 +8197,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (latest?.version !== version) return false;
     const sessionId = this.activitySession(latest);
     const thought =
-      input.rulecheckThought && sessionId && (yield* this.canReportProgressSteps(q, itemId))
+      input.rulecheckThought &&
+      sessionId &&
+      (yield* canReportProgressSteps(this.progressPostState(), q, itemId))
         ? input.rulecheckThought
         : undefined;
     const restarted = yield* restartWithFeedbackSteps(q, latest, {
@@ -9588,7 +9368,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     if (facts === null) return { kind: "obsolete" };
     const newPublication = facts.pull === null || facts.head !== candidateHead;
-    if (newPublication) await (await this.sessionProgress(item))?.phase("publishing");
+    if (newPublication)
+      await (await openSessionProgress(this.sessionActivityState(), item))?.phase("publishing");
     const draft = facts.draft;
     const screenshots = await pullRequestScreenshots({
       db: this.store,
@@ -9784,7 +9565,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       "ordered",
     );
     await this.attachEvidence(item, published.head);
-    const sessionProgress = await this.sessionProgress(item);
+    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     if (published.pull.url) await sessionProgress?.link("Pull request", published.pull.url);
     if (newPublication || published.head !== candidateHead) await sessionProgress?.phase("merging");
     else await sessionProgress?.reach("merging");
@@ -10315,7 +10096,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           this.readMergePolicy(),
         ),
       voice: {
-        thought: (q, item, body, key) => this.postSteps(q, item, "thought", body, key),
+        thought: (q, item, body, key) =>
+          postSteps(this.progressPostState(), q, item, "thought", body, key),
         status: (q, item, body, _key, reason) =>
           this.statusAfterPullRequestSteps(q, item, body, reason),
         afterPullRequest: (item, body, key) => this.postAfterPullRequest(item, body, key),
@@ -10332,7 +10114,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
-    const progress = yield* this.sessionProgressSteps(q, item);
+    const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.mergeStatus(q, body, reason);
     void this.flush().catch((caughtError10) => {
       journalCaught(
@@ -10362,7 +10144,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<number | undefined> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
-    return yield* this.postSteps(q, item, "response", body, key, details, "ordered");
+    const state = this.progressPostState();
+    return yield* postSteps(state, q, item, "response", body, key, details, "ordered");
   }
 
   /** `[queue] start_timeout_hours`, read on every dispatch. Missing or unreadable means 24. */
@@ -11085,7 +10868,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (outcome === "answered" && open.kind === "plan-approval") {
       const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
       if (item?.state === "completed")
-        await (await this.sessionProgress(item, "plan"))?.phase("completed");
+        await (
+          await openSessionProgress(this.sessionActivityState(), item, "plan")
+        )?.phase("completed");
     }
     await this.flush();
     return outcome;
@@ -11520,6 +11305,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async reconcileExecution(): Promise<void> {
+    if (this.options.executes === false) return;
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
     await this.dispatch();
@@ -11740,6 +11526,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async dispatch(): Promise<void> {
+    if (this.options.executes === false) return;
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = this.issueVmPlacementState();
     let config: ReturnType<typeof loadSettings> | null = null;
@@ -12129,14 +11916,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return;
     }
     if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-      yield* this.postSteps(q, item, "thought", wait.noRunner, wait.reminderKey, {
+      const state = this.progressPostState();
+      yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
         deduplicateThought: false,
       });
       this.waitFaces.set(wait.itemId, face);
       return;
     }
     const mode = yield* getTaskModeSteps(q, item.id);
-    const progress = yield* this.sessionProgressSteps(
+    const progress = yield* sessionProgressSteps(
+      this.sessionActivityState(),
       q,
       item,
       isResponseTaskMode(mode) ? mode : "code",
@@ -12809,17 +12598,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!(yield* this.stoppedSteps(q, item.id))) yield* progress.steps.plan(q, steps);
   }
 
-  private planHook(
-    item: WorkItemRecord,
-    progress: LinearSessionProgress | null,
-  ): UpdatePlanHook | undefined {
-    if (!progress) return undefined;
+  private sessionActivityState(): SessionActivityState {
     return {
-      update: async (steps) => {
-        if (await this.stopped(item.id)) throw new Error("Plan updates are closed for this run");
-        await progress.plan(steps);
-        await this.flush();
-      },
+      store: this.store,
+      options: this.options,
+      tracker: () => this.tracker,
+      activitySeqs: this.activitySeqs,
+      statusLines: this.statusLines,
+      now: () => this.now(),
+    };
+  }
+
+  private planStepState(): PlanStepState {
+    return {
+      store: this.store,
+      now: () => this.now(),
+      flush: () => this.flush(),
+      stopped: (itemId) => this.stopped(itemId),
+      assertJobCurrent: (itemId) => this.assertJobCurrent(itemId),
+      delegationIssueId: (item) => this.delegationIssueId(item),
     };
   }
 
@@ -12973,7 +12770,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
       post: async (text, origin, visible) => {
-        if (!(await this.store.run((q) => this.canReportProgressSteps(q, item.id))))
+        const posts = this.progressPostState();
+        if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
           throw new Error("Progress updates are closed for this run");
         const allowed = visible ? { posted: true as const } : this.updates.take(item.id);
         if (allowed.posted) {
@@ -13003,7 +12801,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.replies.set(item.id, { turn, count: count + 1 });
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
-          : this.activityKey(item.id, `reply:${item.id}`);
+          : activityKey(this.sessionActivityState(), item.id, `reply:${item.id}`);
         await this.post(item, "response", publicToolText(text), key, {}, "ordered");
         await this.flush();
         return { posted: true };
@@ -13011,333 +12809,38 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private async sessionProgress(item: WorkItemRecord, mode: TaskMode = "code") {
-    if (!this.tracker?.updateSession) return null;
-    const sessionId = this.activitySession(item);
-    return sessionId === null
-      ? null
-      : await createLinearSessionProgress(
-          this.store,
-          sessionId,
-          item.linearIdentifier,
-          () => this.now(),
-          mode,
-          item.id,
-        );
-  }
-
-  private *sessionProgressSteps(q: Q, item: WorkItemRecord, mode: TaskMode = "code") {
-    if (!this.tracker?.updateSession) return null;
-    const sessionId = this.activitySession(item);
-    return sessionId === null
-      ? null
-      : yield* linearSessionProgressSteps(
-          q,
-          sessionId,
-          item.linearIdentifier,
-          () => this.now(),
-          mode,
-          item.id,
-        );
-  }
-
-  /**
-   * The outbox key for an agent update. An update read from a runner event is keyed by that event,
-   * so a replay after a restart finds its earlier row. Any other update takes the next number
-   * after the keys already stored, so a key from before a restart is not reused.
-   */
-  private activityKey(itemId: string, prefix: string, origin?: ActivityOrigin): Deferred<string> {
-    if (origin)
-      return `${prefix}:${origin.runId}:${origin.generation}:${origin.sequence}:${origin.part}`;
-    return (q) => this.activitySequenceSteps(q, itemId, prefix);
-  }
-
-  private *activitySequenceSteps(q: Q, itemId: string, prefix: string): Steps<string> {
-    const sequences = itemEntries(this.activitySeqs, itemId);
-    const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
-    sequences.set(prefix, next);
-    return `${prefix}:${next}`;
-  }
-
-  private post(
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: string,
-    key: Deferred<string>,
-    details: Deferred<ActivityDetails> = {},
-    delivery?: "critical" | "ordered",
-  ): Promise<number | undefined> {
-    const jobCurrentSteps = (q: Q) => this.jobCurrentSteps(q, item.id);
-    const postSteps = (q: Q, resolved: ActivityDetails) =>
-      this.postSteps(q, item, kind, body, key, resolved, delivery);
-    return this.queuePost(item.id, function* (q) {
-      if (!(yield* jobCurrentSteps(q))) return undefined;
-      return yield* postSteps(q, yield* deferredSteps(q, details));
-    });
-  }
-
-  private async postWhileReporting(
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: Deferred<string>,
-    key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
-    allowed?: () => void,
-  ): Promise<boolean> {
-    return (
-      (await this.queuePost(item.id, (q) =>
-        this.postWhileReportingSteps(q, item, kind, body, key, details, allowed),
-      )) === true
-    );
-  }
-
-  private *postWhileReportingSteps(
-    q: Q,
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: Deferred<string>,
-    key: Deferred<string>,
-    details: Pick<ProgressUpdate, "id" | "ephemeral" | "action">,
-    allowed?: () => void,
-  ): Steps<boolean> {
-    const idempotencyKey = yield* deferredSteps(q, key);
-    if (!(yield* this.canReportProgressSteps(q, item.id))) return false;
-    allowed?.();
-    yield* this.postSteps(q, item, kind, yield* deferredSteps(q, body), idempotencyKey, details);
-    return true;
+  private post(...args: PostArgs): Promise<number | undefined> {
+    return postActivity(this.progressPostState(), ...args);
   }
 
   private queuePost<T>(itemId: string, body: (q: Q) => Steps<T>): Promise<T | undefined> {
-    return new Promise((resolve) => {
-      this.posts.push(async () => {
-        try {
-          resolve(await this.store.transaction(body));
-        } catch (error) {
-          journalCaught(error, "orchestrator.post", itemId, undefined, this.options.journal);
-          resolve(undefined);
-        }
-      });
-      this.posting ??= this.drainPosts();
-    });
-  }
-
-  private async drainPosts(): Promise<void> {
-    await Promise.resolve();
-    for (let next = this.posts.shift(); next; next = this.posts.shift()) await next();
-    this.posting = null;
+    return queuePost(this.progressPostState(), itemId, body);
   }
 
   flushPosts(): Promise<void> {
-    return this.posting ?? Promise.resolve();
+    return flushPosts(this.progressPostState());
+  }
+
+  private progressPostState(): ProgressPostState {
+    return {
+      store: this.store,
+      options: this.options,
+      posts: this.posts,
+      posting: {
+        get: () => this.posting,
+        set: (posting) => {
+          this.posting = posting;
+        },
+      },
+      now: () => this.now(),
+      flush: () => this.flush(),
+      jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
+      tracker: () => this.tracker,
+    };
   }
 
   private async refreshCloseout(itemId: string): Promise<void> {
     await [...this.live.values()].find((live) => live.itemId === itemId)?.refreshCloseout?.();
-  }
-
-  private startKeepalive(
-    item: WorkItemRecord,
-    live: LiveOperation,
-    sessionProgress: LinearSessionProgress | null,
-    key: string,
-  ): () => void {
-    let timer: ReturnType<typeof setInterval>;
-    let active = "";
-    const checkKey = (check: { id: string; attempt: number; startedAt: number } | null) =>
-      check ? JSON.stringify([check.id, check.attempt, check.startedAt]) : "";
-    const schedule = () => {
-      clearInterval(timer);
-      timer = setInterval(
-        () => {
-          if (live.controller.signal.aborted) return;
-          const expected = active;
-          const now = this.now();
-          const progress = live.progress;
-          const postKey = expected
-            ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}:${now}`
-            : `${key}:keep:${now}`;
-          void this.postKeepalive(item, postKey, function* (q) {
-            if (expected) {
-              const check = yield* runningCloseoutSteps(q, item.id);
-              return check &&
-                checkKey(check) === expected &&
-                now - check.startedAt >= CLOSEOUT_KEEPALIVE_MS
-                ? [closeoutKeepaliveLine(check, now)]
-                : [];
-            }
-            return [
-              sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : progress,
-              sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-              `Working on ${item.linearIdentifier}.`,
-            ];
-          })
-            .then((allowed) => (allowed ? this.flush() : undefined))
-            .catch((error: unknown) => journalCaught(error, "orchestrator.keepalive", item.id));
-        },
-        active ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS,
-      );
-      timer.unref?.();
-    };
-    live.refreshCloseout = async () => {
-      if (!live.sessionId) return;
-      const session = (q: Q) => this.sessionProgressSteps(q, item);
-      await this.queuePost(item.id, function* (q) {
-        const next = checkKey(yield* runningCloseoutSteps(q, item.id));
-        if (!live.refreshCloseout || live.controller.signal.aborted || next === active) return;
-        active = next;
-        schedule();
-        const progress = yield* session(q);
-        if (progress) yield* progress.refreshCloseout(q);
-      });
-    };
-    schedule();
-    return () => {
-      clearInterval(timer);
-      delete live.refreshCloseout;
-    };
-  }
-
-  /**
-   * The ephemeral keepalive. The outbox does not store a line that repeats the session's last
-   * thought, so the next line is tried, and the session still hears from Paws in time.
-   */
-  private async postKeepalive(
-    item: WorkItemRecord,
-    key: string,
-    lines: Deferred<readonly (string | null | undefined)[]>,
-  ): Promise<boolean> {
-    return (
-      (await this.queuePost(item.id, (q) => this.postKeepaliveSteps(q, item, key, lines))) === true
-    );
-  }
-
-  private *postKeepaliveSteps(
-    q: Q,
-    item: WorkItemRecord,
-    key: string,
-    deferredLines: Deferred<readonly (string | null | undefined)[]>,
-  ): Steps<boolean> {
-    const closeout = key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
-    if (!(yield* this.canReportProgressSteps(q, item.id, false, closeout))) return false;
-    const lines = yield* deferredSteps(q, deferredLines);
-    const tried = new Set<string>();
-    for (const line of lines) {
-      if (!line?.trim() || tried.has(line)) continue;
-      const idempotencyKey = tried.size === 0 ? key : `${key}:${tried.size}`;
-      tried.add(line);
-      const id = yield* this.postSteps(
-        q,
-        item,
-        "thought",
-        line,
-        idempotencyKey,
-        { ephemeral: true },
-        "critical",
-      );
-      if (id === undefined || (yield* getOutboxSteps(q, id))?.idempotencyKey === idempotencyKey)
-        break;
-    }
-    return true;
-  }
-
-  private postStatusLine(itemId: string, wait: StatusWait, since: number): Promise<boolean> {
-    const now = this.now();
-    const post = (q: Q, item: WorkItemRecord, body: string, key: string) =>
-      this.postSteps(q, item, "response", body, key, {}, "ordered");
-    return this.queuePost(itemId, function* (q) {
-      const line = yield* statusLineSteps(q, itemId, wait, since, now);
-      const item = yield* getWorkItemSteps(q, itemId);
-      if (typeof line !== "object" || !item) return line;
-      return (yield* post(q, item, line.body, line.key)) === undefined ? "skip" : "posted";
-    })
-      .then(async (line) => {
-        if (line === "posted") await this.flush();
-        return line !== "end";
-      })
-      .catch((error: unknown) => {
-        journalCaught(error, "orchestrator.statusLine", itemId, undefined, this.options.journal);
-        return true;
-      });
-  }
-
-  private async noteCloseoutWait(itemId: string, head: string, open: () => boolean): Promise<void> {
-    try {
-      if (!open()) return;
-      const checks = await this.store.run((q) => activeCloseoutChecksSteps(q, itemId));
-      const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
-      if (open()) this.statusLines.note(itemId, { phase: "closeout", head, steps });
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.noteCloseoutWait",
-        itemId,
-        undefined,
-        this.options.journal,
-      );
-    }
-  }
-
-  private async noteMergeWait(itemId: string, wait: MergeWait | undefined): Promise<void> {
-    try {
-      const pull =
-        wait?.reason === "ci" && wait.head
-          ? await this.store.run((q) => getItemPullRequestSteps(q, itemId))
-          : null;
-      this.statusLines.note(
-        itemId,
-        pull && wait?.head
-          ? { phase: "merge", head: wait.head, pullNumber: pull.pullNumber, message: wait.message }
-          : null,
-      );
-    } catch (error) {
-      journalCaught(error, "orchestrator.noteMergeWait", itemId, undefined, this.options.journal);
-    }
-  }
-
-  private *postSteps(
-    q: Q,
-    item: WorkItemRecord,
-    kind: "thought" | "action" | "response" | "error",
-    body: string,
-    postKey: Deferred<string>,
-    details: ActivityDetails = {},
-    delivery?: "critical" | "ordered",
-  ): Steps<number | undefined> {
-    const key = yield* deferredSteps(q, postKey);
-    if (!(yield* this.jobCurrentSteps(q, item.id))) return;
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (current === null || current.state === "cancelled") return;
-    const sessionId = this.activitySession(current);
-    if (sessionId === null || body.trim() === "") return;
-    const closeout =
-      kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
-    if (
-      !(yield* this.canReportProgressSteps(
-        q,
-        item.id,
-        key === `${item.id}:repository` ||
-          key.startsWith("paused-runner:") ||
-          key.startsWith(`${item.id}:policy-read:`),
-        closeout,
-      )) &&
-      (kind === "thought" ||
-        kind === "action" ||
-        (yield* hasPublishedPullRequestSteps(q, sessionId))) &&
-      !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
-      !(kind === "thought" && key.startsWith("pull-request-opened:"))
-    )
-      return;
-    const { deduplicateThought, ...activity } = details;
-    return yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: sessionId,
-      idempotencyKey: key,
-      delivery,
-      deduplicateThought,
-      payload: { ...activity, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
-      now: this.now(),
-    });
   }
 
   private async readItemPullCi(
@@ -13378,28 +12881,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  private *canReportProgressSteps(
-    q: Q,
-    itemId: string,
-    whileQueued = false,
-    closeoutKeepalive = false,
-  ): Steps<boolean> {
-    if (!(yield* this.jobCurrentSteps(q, itemId))) return false;
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (item === null || item.cancelRequested) return false;
-    if (
-      !["running", "verifying", "merge_queue"].includes(item.state) &&
-      !(whileQueued && item.state === "queued")
-    )
-      return false;
-    const sessionId = this.activitySession(item);
-    return (
-      sessionId === null ||
-      ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-        (closeoutKeepalive || !(yield* hasPublishedPullRequestSteps(q, sessionId))))
-    );
-  }
-
   /** The item opened a pull request in some generation of its session. A new turn starts a new generation. */
   private async hasOpenedPullRequest(itemId: string): Promise<boolean> {
     return await this.store.run(function* (q) {
@@ -13411,7 +12892,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private *announceMergedSteps(q: Q, item: WorkItemRecord): Steps<void> {
-    const progress = yield* this.sessionProgressSteps(q, item);
+    const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.phase(q, "completed");
     yield* this.postStatusSteps(q, item, "completed");
   }
@@ -13454,7 +12935,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private remoteAgentForItem(itemId: string) {
     const postPreparing = (q: Q, runId: string, runnerName: string) =>
-      this.postPreparingSteps(q, itemId, runId, runnerName);
+      postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
     const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
@@ -13491,25 +12972,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.assertJobCurrent(itemId);
       return result;
     };
-  }
-
-  private *postPreparingSteps(
-    q: Q,
-    itemId: string,
-    runId: string,
-    runnerName: string,
-  ): Steps<void> {
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (item?.currentRunId !== runId) return;
-    yield* this.postSteps(
-      q,
-      item,
-      "thought",
-      `Preparing the checkout and runtimes on ${runnerName}.`,
-      `preparing:${itemId}:${runId}`,
-      { deduplicateThought: false },
-      "ordered",
-    );
   }
 
   private async mergeTurnTaken(itemId: string): Promise<boolean> {
@@ -14833,7 +14295,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async postEvidence(item: WorkItemRecord, verdict: GateResult): Promise<void> {
     const link = this.options.evidence && evidenceSectionUrl(this.options.evidence.publicUrl, item);
     if (!link || !verdict.head) return;
-    if (!(await this.store.run((q) => this.canReportProgressSteps(q, item.id))))
+    const posts = this.progressPostState();
+    if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
       return await this.attachEvidence(item, verdict.head);
     const checkIds = (verdict.decision?.items ?? [])
       .filter((check) => check.kind === "evidence")
@@ -15278,7 +14741,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const checkIds = [...new Set(outdated.map((review) => review.checkId))];
     const now = this.now();
     const post = (q: Q, current: WorkItemRecord, body: string, key: string) =>
-      this.postSteps(q, current, "thought", body, key);
+      postSteps(this.progressPostState(), q, current, "thought", body, key);
     const resumed = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.cancelRequested) return false;
@@ -17067,8 +16530,6 @@ const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
 const PLAN_REPLY_TURNS = 20;
-const PLAN_QUIET_JOB = "linear.plan_quiet";
-const PLAN_HELD_KINDS: readonly string[] = ["plan-approval", "agent", "clarification"];
 
 const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
   answer:
@@ -17080,16 +16541,6 @@ const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
 
 export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
   return new Orchestrator(options);
-}
-
-function* closeActiveRunSteps(
-  q: Q,
-  runId: string,
-  now: number,
-  status: "ended" | "lost" = "ended",
-): Steps<void> {
-  const run = yield* getRunSteps(q, runId);
-  if (run && run.status === "active") yield* markRunSteps(q, runId, status, now);
 }
 
 type LiveOperation = {
@@ -17105,16 +16556,7 @@ type LiveOperation = {
   finish(): void;
 };
 
-type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
-  deduplicateThought?: boolean;
-  proof?: readonly string[];
-};
-
-type Deferred<T> = T | ((q: Q) => Steps<T>);
-
-function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
-  return typeof value === "function" ? yield* (value as (q: Q) => Steps<T>)(q) : value;
-}
+type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 
 function withAcceptedBranch(text: string, item: WorkItemRecord): string {
   const sentence = /[.!?]$/.test(text) ? text : `${text}.`;
@@ -17439,10 +16881,4 @@ function sortedWait(wait: ItemWait): ItemWait {
 
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
-}
-
-function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Map<string, V> {
-  const entries = byItem.get(itemId) ?? new Map<string, V>();
-  byItem.set(itemId, entries);
-  return entries;
 }

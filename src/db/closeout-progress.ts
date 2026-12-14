@@ -32,6 +32,7 @@ export type CloseoutTestSelection = {
   base: string;
   head?: string;
   selectedBy?: "graph" | "direct";
+  exact?: true;
   targets?: string[];
 };
 

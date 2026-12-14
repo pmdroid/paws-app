@@ -251,6 +251,7 @@ test("a changed module selects exactly the tests that reach it at base or head",
     "test/new.test.ts": 'import { add } from "../lib/math";\nadd(1, 1);\n',
   });
   expect(targets(plan)).toEqual(["test/barrel.test.ts", "test/lazy.test.ts", "test/new.test.ts"]);
+  expect(plan.selection).toMatchObject({ exact: true });
   expect(plan.invocations[0]?.argv).toEqual([
     "bun",
     "test",
@@ -337,6 +338,7 @@ test("CI-only files are omitted from graph and direct plans but run with full_on
   const graph = await planned(changed, { ci_only });
   expect(targets(graph)).toEqual(["lib/math.test.ts", "test/barrel.test.ts"]);
   expect(graph.selection.reasons).toContain(reason);
+  expect(graph.selection).not.toHaveProperty("exact");
   const direct = await planned(changed, { ci_only, max_selected: 1, over_max: "direct" });
   expect(direct.selection).toMatchObject({ mode: "selected", direct: true });
   expect(targets(direct)).toEqual(["lib/math.test.ts"]);

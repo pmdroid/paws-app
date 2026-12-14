@@ -10,6 +10,7 @@ import {
   MODEL_PRICES_PATH,
   RUNNER_PRICES_PATH,
 } from "../infra-costs";
+import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journalCaught } from "../journal";
@@ -148,12 +149,16 @@ import {
   handleTelemetrySettingsRequest,
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
-  MCP_SERVERS_SETTINGS_PATH,
-  handleMcpServersSettingsRequest,
+  isMcpSettingsPath,
+  handleMcpOrDatadogSettingsRequest,
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
   SLACK_MODEL_SETTINGS_PATH,
+  AWS_SETTINGS_PATH,
+  forgetAwsSession,
+  handleAwsSettingsRequest,
+  homeAwsSessions,
   handleSlackModelSettingsRequest,
   homeSlackModel,
   type TelemetrySettingsOptions,
@@ -325,6 +330,9 @@ export type ServerOptions = {
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
+  role?: string;
+  /** A worker's only listener: GET /health on loopback, on a port of its own. */
+  healthOnly?: boolean;
   statusEnv?: Record<string, string | undefined>;
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
@@ -367,6 +375,14 @@ export function serverStore(options: Pick<ServerOptions, "db" | "store">): Db | 
 }
 
 export function startServer(options: ServerOptions = {}): Bun.Server<undefined> {
+  if (options.healthOnly)
+    return startHealthServer({
+      ...(serverStore(options) ? { store: serverStore(options) } : {}),
+      ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
+      ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
+      ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+      ...(options.role === undefined ? {} : { role: options.role }),
+    });
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
   const linearSecret = options.linearWebhookSecret ?? null;
@@ -405,6 +421,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
     ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
     ...(options.healthDisk === undefined ? {} : { disk: options.healthDisk }),
     ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+    ...(options.role === undefined ? {} : { role: options.role }),
   });
   const statusEnv = options.statusEnv;
   const githubStatus = createGitHubStatusCache();
@@ -1160,11 +1177,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path.startsWith(MCP_SERVERS_SETTINGS_PATH) && secrets.agentSettings && secrets.store) {
+  if (isMcpSettingsPath(path) && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     return (
-      (await handleMcpServersSettingsRequest(request, {
+      (await handleMcpOrDatadogSettingsRequest(request, {
         home: secrets.agentSettings.home,
         store,
         csrfToken,
@@ -1194,6 +1211,29 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (
       (await handleConnectionsSettingsRequest(request, {
         connections: homeConnections(secrets.agentSettings.home, store),
+        workspaceId,
+        csrfToken,
+        disconnected: (view) => forgetAwsSession(store, view),
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
+  }
+  if (
+    (path === AWS_SETTINGS_PATH || path.startsWith(`${AWS_SETTINGS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const home = secrets.agentSettings.home;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    return (
+      (await handleAwsSettingsRequest(request, {
+        home,
+        db: store,
+        connections: homeConnections(home, store),
+        sessions: homeAwsSessions(store),
         workspaceId,
         csrfToken,
         ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),

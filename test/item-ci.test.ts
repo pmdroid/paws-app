@@ -1,46 +1,104 @@
 import { generateKeyPairSync } from "node:crypto";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import {
   createLiveStatusProvider,
   handleStatusRequest,
   parseIssueDetailResponse,
 } from "../src/dashboard";
-import { bindWorkItemRepository, insertQueuedItem } from "../src/db";
-import { createAppTokenProvider, createFakeCiRuns, type GitHubClient } from "../src/github";
+import { FakeClock, JOB_KIND } from "../src/core";
+import {
+  bindWorkItemRepository,
+  CI_HISTORY_PARALLEL,
+  insertQueuedItem,
+  JobLoop,
+  listItemCiRunsSteps,
+  listJobs,
+  type Db,
+} from "../src/db";
+import {
+  createAppTokenProvider,
+  createFakeCiRuns,
+  type GitHubBinding,
+  type GitHubClient,
+  type GitHubDelivery,
+  type GitHubResponse,
+} from "../src/github";
 import { setJournalSink } from "../src/journal";
-import { acceptGitHubDelivery, createItemCiQueue, recordItemCiDelivery } from "../src/loop";
-import { tempStore } from "./pglite";
+import { acceptGitHubDelivery, itemCiJob } from "../src/loop";
+import { pgliteServer, tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
+
+const owner = "acme";
+const repo = "app";
+const full_name = "acme/app";
+const repository = { full_name };
+
+async function seed(db: Db) {
+  await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses-1", now: 1 });
+  await bindWorkItemRepository(db, "eng-1", {
+    owner,
+    repo,
+    remoteUrl: "https://github.com/acme/app.git",
+  });
+}
+
+function suiteDelivery(
+  deliveryId: string,
+  check_suite: { id: number; head_sha: string; head_branch?: string },
+  action = "completed",
+): GitHubDelivery {
+  return {
+    deliveryId,
+    event: "check_suite",
+    payload: JSON.stringify({ repository, action, check_suite }),
+  };
+}
+
+function tokenBinding(request: GitHubClient["request"]): GitHubBinding {
+  return {
+    appId: "",
+    installationId: "",
+    privateKeyPem: "",
+    client: { request },
+    tokenProvider: { mode: "token", tokenFor: async () => "ghs_fake" },
+  };
+}
+
+function candidateRun(id: number, suiteId: number, head_sha: string) {
+  return {
+    id,
+    head_sha,
+    head_branch: "paws-ci/eng-1",
+    head_repository: repository,
+    check_suite_id: suiteId,
+    event: "push",
+    run_attempt: 1,
+    status: "in_progress",
+    conclusion: null as string | null,
+    updated_at: "2026-12-04T00:17:00Z",
+  };
+}
+
+const ciJobs = async (db: Db) =>
+  (await listJobs(db)).filter((job) => job.queue === JOB_KIND.ciHistory);
+const history = (db: Db) => db.run((q) => listItemCiRunsSteps(q, ["eng-1"]));
+
+async function drain(worker: JobLoop) {
+  while (await worker.tick([JOB_KIND.ciHistory]));
+}
 
 test("GitHub deliveries expose candidate and PR CI before Closeout", async () => {
   const { db, close } = await tempStore();
   try {
-    await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses-1", now: 1 });
-    const owner = "acme";
-    const repo = "app";
-    const full_name = "acme/app";
-    await bindWorkItemRepository(db, "eng-1", {
-      owner,
-      repo,
-      remoteUrl: "https://github.com/acme/app.git",
-    });
+    await seed(db);
     const head_sha = "a".repeat(40);
     const candidate = {
-      id: 7,
-      head_sha,
-      head_branch: "paws-ci/eng-1",
-      head_repository: { full_name },
-      check_suite_id: 17,
-      event: "push",
-      run_attempt: 1,
+      ...candidateRun(7, 17, head_sha),
       status: "completed",
       conclusion: "failure",
-      updated_at: "2026-12-04T00:17:00Z",
     };
     const fake = createFakeCiRuns([candidate]);
-    const actionsStarted = Promise.withResolvers<void>();
-    const finishActions = Promise.withResolvers<void>();
-    const listingStarted = Promise.withResolvers<void>();
-    const finishListing = Promise.withResolvers<void>();
     let suiteReads = 0;
     let jobReads = 0;
     let logReads = 0;
@@ -65,24 +123,22 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
         expect(request.token).toBe("ghs_fake");
         const response = fake.respond(request);
         if (response) {
-          if (++suiteReads === 1) {
-            actionsStarted.resolve();
-            await finishActions.promise;
-          }
+          suiteReads++;
           return response;
         }
         if (request.accept === "text") {
           logReads++;
           return {
             status: 200,
-            body: "    at (test/a.test.ts:124:8)\n(fail) rejects invalid updates",
+            body: [
+              "test/a.test.ts:",
+              "    at (test/b.test.ts:9:3)",
+              "    at (test/a.test.ts:124:8)",
+              "(fail) rejects invalid updates",
+            ].join("\n"),
           };
         }
         if (++jobReads === 1) return { status: 503, body: {} };
-        if (jobReads === 2) {
-          listingStarted.resolve();
-          await finishListing.promise;
-        }
         return {
           status: 200,
           body: { jobs: [{ id: 99, name: "test (2/6)", conclusion: "failure" }] },
@@ -103,28 +159,21 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       access: "read",
     });
     const binding = { ...credentials, client, tokenProvider };
-    const recorded: string[] = [];
-    const itemCi = createItemCiQueue((event, body) => {
-      recorded.push(event);
-      return recordItemCiDelivery(db, event, body, () => binding);
-    });
+    const worker = new JobLoop(db, new FakeClock(2), { backoffBaseMs: 0 });
+    worker.register(
+      JOB_KIND.ciHistory,
+      itemCiJob(db, () => binding),
+    );
     const deliver = (key: string, id: number, event = "check_suite", action = "completed") => {
       const suite = { id, head_sha };
       const payload = JSON.stringify({
-        repository: { full_name },
+        repository,
         action,
         ...(event === "check_suite"
           ? { check_suite: suite }
           : { check_run: { head_sha, check_suite: { id } } }),
       });
-      return acceptGitHubDelivery(
-        db,
-        { deliveryId: key, event, payload },
-        2,
-        undefined,
-        undefined,
-        itemCi,
-      );
+      return acceptGitHubDelivery(db, { deliveryId: key, event, payload }, 2);
     };
     const read = async () => {
       const request = new Request("http://127.0.0.1/api/issues/eng-1");
@@ -138,36 +187,24 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     };
     expect(await deliver("check-run", 17, "check_run")).toBe(true);
     expect(await deliver("check-run", 17, "check_run")).toBe(false);
-    await itemCi.idle();
-    expect(recorded).toEqual(["check_run", "check_run"]);
-    expect(suiteReads).toBe(0);
-    try {
-      expect(await deliver("candidate", 17)).toBe(true);
-      await actionsStarted.promise;
-      expect(await read()).toEqual([]);
-    } finally {
-      finishActions.resolve();
-      await itemCi.idle();
-    }
-    expect(await read()).toMatchObject([
-      { kind: "candidate", status: "completed", failedJobs: [] },
+    expect(await deliver("candidate", 17)).toBe(true);
+    expect((await ciJobs(db)).map((job) => [job.status, job.payload])).toEqual([
+      ["pending", { repository: full_name, suiteId: 17, head: head_sha, branch: null }],
     ]);
-    try {
-      expect(await deliver("candidate", 17)).toBe(false);
-      await listingStarted.promise;
-      expect(await deliver("concurrent", 17)).toBe(true);
-      expect(jobReads).toBe(2);
-    } finally {
-      finishListing.resolve();
-      await itemCi.idle();
-    }
-    await deliver("duplicate", 17);
-    await itemCi.idle();
+    expect(suiteReads).toBe(0);
+    expect(await read()).toEqual([]);
+    await drain(worker);
+    expect((await ciJobs(db)).map((job) => [job.status, job.attempts])).toEqual([["done", 2]]);
     expect(jobReads).toBe(2);
     const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];
     expect(await read()).toMatchObject([
       { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
     ]);
+    expect(logReads).toBe(1);
+    expect(await deliver("candidate", 17)).toBe(false);
+    await drain(worker);
+    expect(suiteReads).toBe(3);
+    expect(jobReads).toBe(2);
     expect(logReads).toBe(1);
     const started = "2026-12-04T00:18:00Z";
     Object.assign(candidate, {
@@ -190,7 +227,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     };
     fake.runs.push(pull);
     await deliver("pull", 18, "check_suite", "requested");
-    await itemCi.idle();
+    await drain(worker);
     expect(await read()).toMatchObject([
       { kind: "pull_request", runId: 8, attempt: 1 },
       { kind: "candidate", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
@@ -200,43 +237,232 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
   }
 });
 
-test("item CI keeps four active, coalesces waiting suites, and drains after drops and failures", async () => {
-  const firstFour = Promise.withResolvers<void>();
-  const releaseFirst = Promise.withResolvers<void>();
-  const releaseOthers = Promise.withResolvers<void>();
-  const fifth = Promise.withResolvers<void>();
-  const calls: unknown[] = [];
+test("a delivery that rolls back leaves no CI history job", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(db);
+    const delivery = suiteDelivery("rolled-back", { id: 17, head_sha: "a".repeat(40) });
+    const dying = {
+      ...db,
+      transaction: (body: Parameters<Db["transaction"]>[0]) =>
+        db.transaction(function* (q) {
+          yield* body(q);
+          throw new Error("died before commit");
+        }),
+    } as Db;
+    await expect(acceptGitHubDelivery(dying, delivery, 1_000)).rejects.toThrow(
+      "died before commit",
+    );
+    expect(await ciJobs(db)).toEqual([]);
+    expect(await acceptGitHubDelivery(db, delivery, 1_000)).toBe(true);
+    expect((await ciJobs(db)).map((job) => job.status)).toEqual(["pending"]);
+  } finally {
+    await close();
+  }
+});
+
+test("a worker records the history after the web process that acknowledged it is killed", async () => {
+  const server = await pgliteServer();
+  try {
+    await seed(server.store);
+    const head_sha = "b".repeat(40);
+    const delivery = suiteDelivery("killed-web", { id: 21, head_sha });
+    const root = join(import.meta.dir, "..");
+    const web = Bun.spawn(
+      [
+        "bun",
+        "-e",
+        `import { openPawsStore } from ${JSON.stringify(join(root, "src/db"))};
+import { acceptGitHubDelivery } from ${JSON.stringify(join(root, "src/loop"))};
+const { store } = await openPawsStore({ url: process.env.PAWS_TEST_URL, pgliteDir: "" });
+const accepted = await acceptGitHubDelivery(store, JSON.parse(process.env.PAWS_TEST_DELIVERY), 1000);
+console.log(accepted ? "acknowledged" : "refused");
+process.kill(process.pid, "SIGKILL");`,
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          PAWS_TEST_URL: server.url,
+          PAWS_TEST_DELIVERY: JSON.stringify(delivery),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr] = await Promise.all([
+      new Response(web.stdout).text(),
+      new Response(web.stderr).text(),
+    ]);
+    await web.exited;
+    expect({ stdout: stdout.trim(), signal: web.signalCode }).toEqual({
+      stdout: "acknowledged",
+      signal: "SIGKILL",
+    });
+    expect(stderr).toBe("");
+    const fake = createFakeCiRuns([{ ...candidateRun(31, 21, head_sha), status: "completed" }]);
+    const worker = new JobLoop(server.store, new FakeClock(2_000), { workerId: "worker-2" });
+    worker.register(
+      JOB_KIND.ciHistory,
+      itemCiJob(server.store, () =>
+        tokenBinding(async (request) => fake.respond(request) ?? { status: 404, body: {} }),
+      ),
+    );
+    await drain(worker);
+    expect(await history(server.store)).toMatchObject([
+      { kind: "candidate", runId: 31, head: head_sha, status: "completed" },
+    ]);
+    expect((await ciJobs(server.store)).map((job) => job.status)).toEqual(["done"]);
+  } finally {
+    await server.close();
+  }
+}, 60_000);
+
+test("a replay and a newer state during an active read converge on the latest state", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(db);
+    const head_sha = "c".repeat(40);
+    const run = candidateRun(41, 17, head_sha);
+    const fake = createFakeCiRuns([run]);
+    const firstRead = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    let reads = 0;
+    const binding = tokenBinding(async (request) => {
+      const answer = structuredClone(fake.respond(request) ?? { status: 404, body: {} });
+      if (request.path.includes("/workflows/") && ++reads === 1) {
+        firstRead.resolve();
+        await releaseFirst.promise;
+      }
+      return answer;
+    });
+    const loop = (workerId: string) => {
+      const worker = new JobLoop(db, new FakeClock(1_000), { workerId });
+      worker.register(
+        JOB_KIND.ciHistory,
+        itemCiJob(db, () => binding),
+      );
+      return worker;
+    };
+    const suite = { id: 17, head_sha };
+    expect(await acceptGitHubDelivery(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(
+      true,
+    );
+    const first = loop("worker-1").tick([JOB_KIND.ciHistory]);
+    await firstRead.promise;
+    expect(await acceptGitHubDelivery(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(
+      false,
+    );
+    Object.assign(run, {
+      status: "completed",
+      conclusion: "success",
+      updated_at: "2026-12-04T00:25:00Z",
+    });
+    expect(await acceptGitHubDelivery(db, suiteDelivery("newer", suite), 1_000)).toBe(true);
+    expect((await ciJobs(db)).map((job) => [job.status, job.jobKey !== null])).toEqual([
+      ["running", false],
+      ["pending", true],
+    ]);
+    await drain(loop("worker-2"));
+    expect(await history(db)).toMatchObject([{ status: "completed", conclusion: "success" }]);
+    releaseFirst.resolve();
+    await first;
+    expect(reads).toBe(2);
+    expect(await history(db)).toMatchObject([
+      { runId: 41, attempt: 1, status: "completed", conclusion: "success" },
+    ]);
+    expect(await history(db)).toHaveLength(1);
+    expect((await ciJobs(db)).map((job) => job.status)).toEqual(["done", "done"]);
+  } finally {
+    await close();
+  }
+});
+
+test("a burst beyond the old in-memory limit is recorded with bounded GitHub reads", async () => {
+  const { db, close } = await tempStore();
+  const abort = new AbortController();
+  try {
+    await seed(db);
+    const count = 210;
+    const heads = Array.from({ length: count }, (_, i) => i.toString(16).padStart(40, "0"));
+    const fake = createFakeCiRuns(heads.map((head, i) => candidateRun(1_000 + i, 2_000 + i, head)));
+    let active = 0;
+    let most = 0;
+    const binding = tokenBinding(async (request): Promise<GitHubResponse> => {
+      active++;
+      most = Math.max(most, active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return fake.respond(request) ?? { status: 404, body: {} };
+      } finally {
+        active--;
+      }
+    });
+    for (const [i, head] of heads.entries())
+      expect(
+        await acceptGitHubDelivery(
+          db,
+          suiteDelivery(`burst-${i}`, { id: 2_000 + i, head_sha: head }),
+          1,
+        ),
+      ).toBe(true);
+    expect((await ciJobs(db)).filter((job) => job.status === "pending")).toHaveLength(count);
+    const worker = new JobLoop(db, new FakeClock(2), { concurrency: 6, pollMs: 20 });
+    worker.register(
+      JOB_KIND.ciHistory,
+      itemCiJob(db, () => binding),
+    );
+    const running = worker.run(abort.signal);
+    await waitFor(async () => (await history(db)).length === count, {
+      timeoutMs: 60_000,
+      what: "every suite in the burst recorded",
+      observe: async () => (await history(db)).length,
+    });
+    abort.abort();
+    await running;
+    expect(most).toBeLessThanOrEqual(CI_HISTORY_PARALLEL);
+    expect(new Set((await ciJobs(db)).map((job) => job.status))).toEqual(new Set(["done"]));
+  } finally {
+    abort.abort();
+    await close();
+  }
+}, 90_000);
+
+test("transient GitHub errors are retried and exhausted retries leave a dead job", async () => {
+  const { db, close } = await tempStore();
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
-  const queue = createItemCiQueue(async (_event, payload) => {
-    calls.push(payload);
-    if (calls.length === 4) firstFour.resolve();
-    if (calls.length === 5) fifth.resolve();
-    await (payload === 0 ? releaseFirst.promise : releaseOthers.promise);
-    if (payload === 0) throw new Error("Actions read failed");
-  });
-  const head_sha = "a".repeat(40);
-  const repository = { full_name: "acme/app" };
-  const suite = { repository, check_suite: { id: 17, head_sha } };
   try {
-    for (let i = 0; i < 4; i++) queue.enqueue("check_suite", i);
-    await firstFour.promise;
-    queue.enqueue("check_run", { repository, check_run: { head_sha, check_suite: { id: 17 } } });
-    queue.enqueue("check_suite", suite);
-    for (let i = 4; i < 203; i++) queue.enqueue("check_suite", i);
-    queue.enqueue("check_suite", suite);
-    queue.enqueue("check_suite", 203);
-    expect(calls).toEqual([0, 1, 2, 3]);
-    expect(lines).toEqual([expect.stringContaining("dropped delivery")]);
-    releaseFirst.resolve();
-    await fifth.promise;
-    expect(calls).toEqual([0, 1, 2, 3, suite]);
-    expect(lines[1]).toContain("operation=mergeJobs.itemCi error=Actions read failed");
+    await seed(db);
+    const head_sha = "d".repeat(40);
+    const fake = createFakeCiRuns([{ ...candidateRun(51, 17, head_sha), status: "completed" }]);
+    let failures = 2;
+    const binding = tokenBinding(async (request) =>
+      failures-- > 0
+        ? { status: failures % 2 ? 403 : 503, body: {} }
+        : (fake.respond(request) ?? { status: 404, body: {} }),
+    );
+    const worker = new JobLoop(db, new FakeClock(2), { backoffBaseMs: 0 });
+    worker.register(
+      JOB_KIND.ciHistory,
+      itemCiJob(db, () => binding),
+    );
+    await acceptGitHubDelivery(db, suiteDelivery("flaky", { id: 17, head_sha }), 1);
+    await drain(worker);
+    expect((await ciJobs(db)).map((job) => [job.status, job.attempts])).toEqual([["done", 3]]);
+    expect(await history(db)).toMatchObject([{ runId: 51, status: "completed" }]);
+
+    failures = Number.POSITIVE_INFINITY;
+    await acceptGitHubDelivery(db, suiteDelivery("down", { id: 17, head_sha }), 1);
+    await drain(worker);
+    const dead = (await ciJobs(db)).find((job) => job.status === "dead");
+    expect(dead).toMatchObject({ attempts: 6, maxAttempts: 6 });
+    expect(dead?.lastError).toContain("returned HTTP 503");
+    expect(lines).toContainEqual(
+      expect.stringContaining(`job ${dead!.id} ${JOB_KIND.ciHistory} dead`),
+    );
   } finally {
-    releaseFirst.resolve();
-    releaseOthers.resolve();
-    await queue.idle();
     restore();
+    await close();
   }
-  expect(calls).toEqual([0, 1, 2, 3, suite, ...Array.from({ length: 199 }, (_, i) => i + 4)]);
 });
