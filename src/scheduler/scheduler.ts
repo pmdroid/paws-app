@@ -68,7 +68,11 @@ import {
   type ConflictProneRule,
   type ItemHold,
   listPolicyOutagesSteps,
+  runnerVerdictsMissing,
+  runnerVerdictsMissingLine,
+  runnerVerdictsOnly,
   type ItemRunnerVerdicts,
+  type ItemRunnerVerdictsOutcome,
   type QueueWaitingFor,
   type ReadinessInputs,
   type RunnerHostRefusal,
@@ -139,10 +143,10 @@ export type SchedulerOptions = {
   /** Queued items whose owner has no runner they may use, after every admission pass. */
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
   onWaits?: (waits: readonly ItemWait[]) => unknown;
-  itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdicts | null>;
+  itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdictsOutcome | null>;
   storedSessionMove?: (q: Q, input: StoredSessionMove & { now: number }) => Steps<boolean>;
   waitingFor?: (
-    verdicts: ItemRunnerVerdicts | null,
+    verdicts: ItemRunnerVerdictsOutcome | null,
     open: boolean,
     slots: string,
   ) => QueueWaitingFor;
@@ -821,12 +825,15 @@ async function admit(
         Math.max(0, (excluding.get(runnerId) ?? 0) - (initialOpen.get(runnerId) ?? 0)),
       );
     };
-    const answers = new Map<string, ItemRunnerVerdicts | null>();
+    const answers = new Map<string, ItemRunnerVerdictsOutcome | null>();
     let vmOwners: { itemId: string; runnerId: string }[] | null = null;
-    function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
+    function* outcomeFor(itemId: string): Steps<ItemRunnerVerdictsOutcome | null> {
       if (!options.itemRunners) return null;
       if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
       return answers.get(itemId)!;
+    }
+    function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
+      return runnerVerdictsOnly(yield* outcomeFor(itemId));
     }
     type RunnerAvailability =
       | { kind: "unconstrained" }
@@ -1096,7 +1103,7 @@ async function admit(
     }
     const overflows = new Map<string, string>();
     function* overflowLine(item: Item, availability: RunnerAvailability): Steps<string> {
-      const runners = answers.get(item.id)?.runners ?? [];
+      const runners = runnerVerdictsOnly(answers.get(item.id))?.runners ?? [];
       const runnerId =
         availability.kind === "runner"
           ? availability.runnerId
@@ -1324,7 +1331,7 @@ async function admit(
         outcomes.set(item.id, "slot");
         continue;
       }
-      const pin = answers.get(item.id)?.pinnedRunnerId;
+      const pin = runnerVerdictsOnly(answers.get(item.id))?.pinnedRunnerId;
       if (pin) pinnedQueue.set(pin, pinnedQueue.get(pin)! - 1);
       yield* cancelPendingItemJobsSteps(q, JOB_KIND.start, item.id, now);
       const handoff = options.handoffForItem
@@ -1356,7 +1363,8 @@ async function admit(
     }
     for (const [itemId, { previous, from, minutes, stored }] of tentative) {
       const to = choices.get(itemId);
-      const target = to && answers.get(itemId)?.runners.find((r) => r.id === to)?.name;
+      const target =
+        to && runnerVerdictsOnly(answers.get(itemId))?.runners.find((r) => r.id === to)?.name;
       const item = byId.get(itemId)!;
       if (
         !admitted.includes(itemId) ||
@@ -1404,8 +1412,9 @@ async function admit(
       const planning = planningWaits.get(itemId);
       if (planning) return planning;
       if ((yield* openRunner(itemId)) !== null) return null;
-      let verdicts = yield* verdictsFor(itemId);
-      if (!verdicts) return "Waiting for placement scope to become available";
+      const outcome = yield* outcomeFor(itemId);
+      let verdicts = runnerVerdictsOnly(outcome);
+      if (!verdicts) return runnerVerdictsMissingLine(runnerVerdictsMissing(outcome)!);
       if (verdicts.waitingForMoreMemory) return verdicts.waitingForMoreMemory;
       const hold = verdicts.runnerHold;
       if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
@@ -1460,7 +1469,7 @@ async function admit(
         waitingFor.set(
           itemId,
           options.waitingFor(
-            yield* verdictsFor(itemId),
+            yield* outcomeFor(itemId),
             (yield* openRunner(itemId)) !== null,
             slotText,
           ),

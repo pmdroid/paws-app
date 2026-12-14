@@ -1,18 +1,25 @@
 import {
   runnerRejectionsLine,
+  runnerVerdictsMissing,
+  runnerVerdictsMissingLine,
+  runnerVerdictsOnly,
   quotaCooldownLine,
   usageLimitLine,
-  type ItemRunnerVerdicts,
+  type ItemRunnerVerdictsOutcome,
   type QueueWaitingFor,
 } from "../db";
 
 export function queueWaitingFor(
-  verdicts: ItemRunnerVerdicts | null,
+  outcome: ItemRunnerVerdictsOutcome | null,
   open: boolean,
   slots: string,
 ): QueueWaitingFor {
   if (open) return { kind: "slots", text: slots };
-  if (!verdicts) return { kind: "runner", text: "Waiting for placement scope to become available" };
+  const verdicts = runnerVerdictsOnly(outcome);
+  if (!verdicts) {
+    const text = runnerVerdictsMissingLine(runnerVerdictsMissing(outcome)!);
+    return text === null ? { kind: "slots", text: slots } : { kind: "runner", text };
+  }
   if (verdicts.waitingForMoreMemory) return { kind: "runner", text: verdicts.waitingForMoreMemory };
   if (verdicts.runnerHold) return { kind: "runner", text: verdicts.runnerHold.text };
   const subject = verdicts.repository ?? "this item";

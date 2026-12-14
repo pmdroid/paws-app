@@ -45,6 +45,90 @@ export type ItemRunnerVerdicts = {
   runnerHold?: { text: string; reminderKey?: string };
 };
 
+export type RunnerVerdictsMissingCode =
+  | "discard"
+  | "settings_unavailable"
+  | "admission_pending"
+  | "profile_missing"
+  | "vm_intake"
+  | "vm_disabled_no_runner"
+  | "session_missing"
+  | "issue_missing"
+  | "workspace_missing"
+  | "team_missing"
+  | "owner_missing"
+  | "access_pending"
+  | "authority_changed"
+  | "unreported";
+
+export type RunnerVerdictsMissing = {
+  missing: RunnerVerdictsMissingCode;
+  read?: "repository" | "labels";
+  vmDetail?: string;
+  access?: "repository" | "workspace";
+  denied?: true;
+};
+
+export type ItemRunnerVerdictsOutcome = ItemRunnerVerdicts | RunnerVerdictsMissing;
+
+export function isRunnerVerdictsMissing(
+  outcome: ItemRunnerVerdictsOutcome | null | undefined,
+): outcome is RunnerVerdictsMissing {
+  return outcome != null && "missing" in outcome;
+}
+
+export function runnerVerdictsOnly(
+  outcome: ItemRunnerVerdictsOutcome | null | undefined,
+): ItemRunnerVerdicts | null {
+  return outcome == null || isRunnerVerdictsMissing(outcome) ? null : outcome;
+}
+
+export function runnerVerdictsMissing(
+  outcome: ItemRunnerVerdictsOutcome | null | undefined,
+): RunnerVerdictsMissing | null {
+  if (outcome == null) return { missing: "unreported" };
+  return isRunnerVerdictsMissing(outcome) ? outcome : null;
+}
+
+export function runnerVerdictsMissingLine(missing: RunnerVerdictsMissing): string | null {
+  switch (missing.missing) {
+    case "discard":
+      return null;
+    case "settings_unavailable":
+      return "Paws couldn’t load runner settings.";
+    case "admission_pending":
+      return missing.read === "labels"
+        ? "Waiting for issue labels"
+        : "Waiting for repository settings";
+    case "profile_missing":
+      return "The item has no implementer profile";
+    case "vm_intake":
+      return missing.vmDetail ?? "Waiting for issue VM admission";
+    case "vm_disabled_no_runner":
+      return "No eligible runner. Issue VMs are off. Pair a runner or ask an admin to enable them.";
+    case "session_missing":
+      return "Waiting for the issue’s Linear session.";
+    case "issue_missing":
+      return "The session has no linked issue.";
+    case "workspace_missing":
+      return "This issue has no linked workspace.";
+    case "team_missing":
+      return "The issue’s team isn’t linked to the workspace.";
+    case "owner_missing":
+      return "The issue owner isn’t linked to a workspace member.";
+    case "access_pending":
+      if (missing.access === "repository")
+        return missing.denied ? "Repository access required" : "Waiting for repository access";
+      return missing.denied
+        ? "Active workspace membership required"
+        : "Waiting for workspace access";
+    case "authority_changed":
+      return "Rechecking who can run this issue";
+    case "unreported":
+      return "Runner eligibility has not been reported for this item";
+  }
+}
+
 export type RunnerHostRefusal = {
   runnerId: string;
   runnerName: string;
