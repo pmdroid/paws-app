@@ -168,13 +168,13 @@ function commitPatchIds(repository: GitHubGitRepository, token: string, signal?:
       signal,
       accept: "diff",
     });
-    if (diff.status !== 200 || typeof diff.body !== "string" || diff.body.trim() === "")
-      return null;
+    const body = diffBytes(diff.body);
+    if (diff.status !== 200 || body === null || body.toString().trim() === "") return null;
     const running = promisify(execFile)("git", ["patch-id", "--stable"], {
       env: gitEnv(),
       encoding: "utf8",
     });
-    running.child.stdin?.on("error", () => {}).end(diff.body);
+    running.child.stdin?.on("error", () => {}).end(body);
     const id = (await running).stdout.split(" ")[0] ?? "";
     return /^[a-f0-9]{40}$/.test(id) ? id : null;
   };
@@ -258,4 +258,9 @@ export async function readGitHubCandidateRange(
   )
     throw new Error("GitHub returned an incomplete candidate range");
   return { head, base, commits };
+}
+
+export function diffBytes(body: unknown): Buffer | null {
+  if (typeof body === "string") return Buffer.from(body);
+  return body instanceof Uint8Array ? Buffer.from(body) : null;
 }

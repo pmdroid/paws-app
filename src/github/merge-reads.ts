@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { acquireOperationToken } from "./auth/provider";
 import { repoApiPath } from "./client";
+import { diffBytes } from "./candidate-reads";
 import { repositoryGet, type RepositoryGet } from "./compare";
 import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
@@ -40,14 +41,15 @@ async function rangePatchId(repository: Read, token: string, from: string, to: s
     signal: repository.signal,
     accept: "diff",
   });
-  if (diff.status !== 200 || typeof diff.body !== "string")
+  const body = diffBytes(diff.body);
+  if (diff.status !== 200 || body === null)
     throw new Error(`GitHub could not diff ${from.slice(0, 7)} with ${to.slice(0, 7)}`);
   const running = promisify(execFile)("git", ["patch-id", "--stable"], {
     env: gitEnv(),
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
   });
-  running.child.stdin?.on("error", () => {}).end(diff.body);
+  running.child.stdin?.on("error", () => {}).end(body);
   return (await running).stdout.split(" ")[0] ?? "";
 }
 
