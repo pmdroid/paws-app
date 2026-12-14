@@ -26,14 +26,8 @@ export {
   directGateSteps,
   slackReplyAllowedSteps,
 } from "./threads";
-export type { SlackChannelChatLane, SlackChatSourceCheck } from "./threads";
-export {
-  SLACK_CHAT_INPUT_TOKENS,
-  buildSlackChatSnapshot,
-  type SlackChatSnapshot,
-  type SlackSnapshotRecord,
-} from "./snapshot";
-export { slackChatPrompt } from "./chat";
+export type { SlackChannelChatLane } from "./threads";
+export { slackChatRecords } from "./chat";
 export type { SlackToolProvider } from "./tools";
 export {
   slackLinearTools,

@@ -46,9 +46,7 @@ import {
   recordSlackAnswerSteps,
   recordSlackQuestionSteps,
   slackAnswerWithdrawnSteps,
-  recordSlackChatInputSteps,
-  slackChatCutoffSteps,
-  slackSnapshotRowsSteps,
+  slackHistorySteps,
   slackQuestionSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -146,8 +144,7 @@ import type {
 } from "./webhook";
 import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
-import { slackChatAnswer, slackChatPrompt } from "./chat";
-import { buildSlackChatSnapshot, type SlackChatSnapshot } from "./snapshot";
+import { slackChatAnswer, slackChatPrompt, slackChatRecords } from "./chat";
 import {
   addressesSomeoneElse,
   mentionsSlackBot,
@@ -298,17 +295,10 @@ export type SlackChannelChatLane = {
     workspaceId: string;
     actor: SlackChannelActor;
     requestId: string;
-    attempt: number;
-    snapshot: SlackChatSnapshot;
     prompt: string;
     signal: AbortSignal;
-  }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
+  }): Promise<{ status: string; text?: string }>;
 };
-
-export type SlackChatSourceCheck = (
-  actor: SlackChannelActor,
-  sources: readonly string[],
-) => Promise<ReadonlySet<string>>;
 
 export type SlackChannelChat = { channelChat?: boolean };
 
@@ -1092,8 +1082,6 @@ export function createSlackThreads<Profile>(options: {
   stop?: () => SlackTaskStop | null;
   tools?: SlackToolProvider[];
   channelReplies?: () => SlackChannelChatLane | null;
-  chatSources?: SlackChatSourceCheck;
-  chatInputTokens?: number;
 }) {
   const { store, home, env } = options;
   const sources = createSlackSource({ store, reader: options.source ?? null });
@@ -1431,7 +1419,7 @@ export function createSlackThreads<Profile>(options: {
     const last = job.attempts >= job.maxAttempts;
     let ended: ChatTurnEnd | "failed" = "failed";
     try {
-      ended = await chatTurn(input, asked, job.attempts, dedupeKey, context);
+      ended = await chatTurn(input, asked, dedupeKey, context);
     } finally {
       if (ended === "refused" || (ended !== "queued" && last))
         await store.transaction(function* (q) {
@@ -1445,7 +1433,6 @@ export function createSlackThreads<Profile>(options: {
   async function chatTurn(
     input: { actor: SlackChannelActor; rollout: number; mention: SlackMention; bot: string },
     asked: SlackMessage,
-    attempt: number,
     dedupeKey: string,
     context: Parameters<typeof handle>[1],
   ): Promise<ChatTurnEnd> {
@@ -1464,51 +1451,23 @@ export function createSlackThreads<Profile>(options: {
     const audience = await slackChannelAudience(call, place, context.signal);
     if (audience.kind !== "public" || audience.botMember !== true) return "refused";
     const replyKey = `slack:chat:${teamId}:${channelId}:${mention.ts}`;
-    const read = await store.run(function* (q) {
+    const history = await store.run(function* (q) {
       if (yield* slackOutboxExistsSteps(q, replyKey)) return "queued" as const;
       const current = yield* slackQuestionSteps(q, asked.requestId);
       if (current?.state !== "pending" || current.deletedAt !== null || !current.ts) return null;
-      const { requestId, conversationId, ts } = current;
-      const cutoff = yield* slackChatCutoffSteps(q, { requestId, conversationId, ts });
-      const rows = yield* slackSnapshotRowsSteps(q, conversationId, cutoff);
-      return { current, cutoff, rows };
+      const earlier = yield* slackHistorySteps(q, current.conversationId, current.seq);
+      return { earlier, current };
     });
-    if (read === "queued") return "queued";
-    if (!read?.current.text) return "refused";
-    const derived = [...new Set(read.rows.flatMap((row) => row.sources))];
-    const allowedSources = derived.length
-      ? ((await options.chatSources?.(actor, derived)) ?? new Set<string>())
-      : new Set<string>();
-    const snapshot = buildSlackChatSnapshot({
-      actor,
-      current: read.current,
-      rows: read.rows,
-      cutoff: read.cutoff,
-      allowedSources,
-      ...(options.chatInputTokens ? { budgetTokens: options.chatInputTokens } : {}),
-    });
-    await store.transaction((q) =>
-      recordSlackChatInputSteps(
-        q,
-        {
-          requestId: asked.requestId,
-          attempt,
-          conversationId: read.current.conversationId,
-          cutoff: snapshot.cutoff,
-          messageIds: snapshot.messageIds,
-          sources: snapshot.sources,
-          omitted: snapshot.omitted.restricted + snapshot.omitted.trimmed,
-        },
-        now(),
-      ),
-    );
-    const question = read.current.text;
-    const prompt = slackChatPrompt(snapshot);
+    if (history === "queued") return "queued";
+    if (!history?.current.text) return "refused";
+    const question = history.current.text;
+    const records = slackChatRecords(history.earlier, history.current, slackUserId);
+    const prompt = slackChatPrompt(records, slackUserId);
     const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
     const signal = context.signal;
     const { requestId } = asked;
     const outcome = await lane
-      .reply({ workspaceId, actor, requestId, attempt, snapshot, prompt, signal })
+      .reply({ workspaceId, actor, requestId, prompt, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
     if (!answer) {
@@ -1541,9 +1500,7 @@ export function createSlackThreads<Profile>(options: {
       };
       const outboxId = yield* enqueueOutboxOnceSteps(q, { ...row, now: now() });
       const invalidatedAt = current.text === question ? null : now();
-      const inherited = [...new Set([...snapshot.sources, ...(outcome.sources ?? [])])].toSorted();
-      const answered = { outboxId, text, invalidatedAt, sources: inherited };
-      yield* recordSlackAnswerSteps(q, current, answered, now());
+      yield* recordSlackAnswerSteps(q, current, { outboxId, text, invalidatedAt }, now());
       return "queued";
     });
   }
