@@ -81,7 +81,14 @@ function world(answer: (request: SlackChatRequest) => Promise<SlackChatOutcome>)
 }
 
 const answered = (text: string): SlackChatOutcome =>
-  ({ status: "answered", requestId: "R1", attempt: 2, text, sources: [] }) as never;
+  ({
+    status: "answered",
+    requestId: "R1",
+    attempt: 2,
+    text: `${text}\n\n\`\`\`paws-notes\n[]\n\`\`\``,
+    answer: text,
+    sources: [],
+  }) as never;
 const failed = (failure: string, retryable: boolean): SlackChatOutcome =>
   ({ status: "failed", requestId: "R1", attempt: 2, failure, retryable, usage: null }) as never;
 

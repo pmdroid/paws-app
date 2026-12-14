@@ -106,7 +106,7 @@ export function slackChatLane(options: {
       if (tools && !(await tools.grants.recheck(context, dependencies, "publication")))
         return { status: "refused" };
       const sources = [...new Set(dependencies.map(sourceOf))].toSorted();
-      return { status: "answered", text: outcome.text, sources };
+      return { status: "answered", text: outcome.answer, sources };
     },
   };
 }

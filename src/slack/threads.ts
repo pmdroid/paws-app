@@ -903,7 +903,7 @@ export async function acceptSlackInteraction(
     };
     if (!(yield* recordEventSteps(q, dedupeKey, event, at))) return false;
     const chatOnly =
-      chatting &&
+      stopping &&
       !!conversation &&
       (yield* slackChannelAnswerAtSteps(q, conversation.id, messageTs));
     const scope = chatOnly ? "conversation" : "thread";
@@ -2748,13 +2748,13 @@ export function createSlackThreads<Profile>(options: {
       }
       return true;
     }
-    const chatSourcesCurrent = async (chat: Chat) => {
-      const sources = chat.sources ?? [];
-      if (!sources.length) return true;
+    const chatSourcesCurrent = async (answer: Chat) => {
+      const reads = answer.sources ?? [];
+      if (!reads.length) return true;
       const check = options.channelReplies?.()?.current;
-      if (!check || !chat.requestId) return false;
-      const { workspaceId, actor, requestId } = chat;
-      return check({ workspaceId, actor, requestId, sources }).catch(() => false);
+      if (!check || !answer.requestId) return false;
+      const { workspaceId, actor, requestId } = answer;
+      return check({ workspaceId, actor, requestId, sources: reads }).catch(() => false);
     };
     const sourceCurrent = async () =>
       payload.kind === "chat"
