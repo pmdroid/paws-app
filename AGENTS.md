@@ -68,6 +68,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
 | `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/item-phase`                                         | Current item phase: selection, timing, redaction and text             |
 | `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
 | `src/journal`                                            | Durable journal lines for process and workflow events                 |
 | `src/linear`                                             | Tracker adapter, webhooks, polling, sessions and workspace access     |

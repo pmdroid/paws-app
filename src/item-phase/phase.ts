@@ -1,0 +1,247 @@
+import { createHash } from "node:crypto";
+import type { WorkItemState } from "../core";
+import {
+  itemPhaseSourcesSteps,
+  runnerVerdictsMissingLine,
+  type ItemHoldReason,
+  type ItemPhaseHold,
+  type ItemPhaseItem,
+  type ItemPhaseSources,
+  type Q,
+  type RunnerVerdictsMissing,
+  type Steps,
+} from "../db";
+
+export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
+export type PhaseKind = (typeof PHASE_KINDS)[number];
+
+export type CurrentPhase = {
+  code: string;
+  text: string;
+  kind: PhaseKind;
+  since: string | null;
+  lastSignalAt: string | null;
+};
+
+export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
+
+export type PhaseAudience =
+  | {
+      kind: "dashboard";
+      workspaceId: string;
+      runnerNames: "all" | ReadonlySet<string>;
+      issues: "all" | ReadonlySet<string>;
+      accessDetail: boolean;
+    }
+  | { kind: "linear"; workspaceId: string };
+
+type Selected = {
+  code: string;
+  text: string;
+  kind: PhaseKind;
+  since: number | null;
+  lastSignalAt?: number | null;
+  subject?: unknown;
+};
+
+const INACTIVE: Partial<Record<WorkItemState, string>> = {
+  planning: "Planning",
+  paused: "Paused",
+  manual: "Handed over for manual work",
+  completed: "Completed",
+  merged: "Merged",
+  cancelled: "Cancelled",
+};
+
+const WORKING: Partial<Record<WorkItemState, string>> = {
+  running: "Running",
+  recovering: "Recovering an interrupted turn",
+  verifying: "Verifying the work",
+  merge_queue: "Waiting for merge turn",
+};
+
+const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">, string> = {
+  project: "Waiting for its project to release it",
+  workspace: "Waiting for a Linear workspace",
+  reconciling: "Waiting for Linear changes to sync",
+  snapshot: "Reading its dependencies from Linear",
+  paused: "New starts in its repository are paused",
+  cap: "Waiting: its owner already runs the most tasks at once",
+};
+
+function seesRunner(audience: PhaseAudience, name: string | null): name is string {
+  if (audience.kind !== "dashboard" || name === null) return false;
+  return audience.runnerNames === "all" || audience.runnerNames.has(name);
+}
+
+function seesIssue(audience: PhaseAudience, identifier: string): boolean {
+  return (
+    audience.kind === "dashboard" && (audience.issues === "all" || audience.issues.has(identifier))
+  );
+}
+
+function fullDetail(audience: PhaseAudience): boolean {
+  return audience.kind === "dashboard" && audience.accessDetail && audience.runnerNames === "all";
+}
+
+function issueList(audience: PhaseAudience, identifiers: readonly string[]): string {
+  const named = identifiers.filter((id) => seesIssue(audience, id));
+  const hidden = Math.max(identifiers.length - named.length, named.length ? 0 : 1);
+  const parts = [
+    ...named,
+    ...(hidden === 0 ? [] : [hidden === 1 ? "another issue" : `${hidden} other issues`]),
+  ];
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | null {
+  const waiting = (code: string, text: string): Selected => ({
+    code,
+    text,
+    kind: "waiting",
+    since: hold.since,
+    subject: hold.blockers,
+  });
+  if (hold.reason === "blocked")
+    return waiting("blocked", `Blocked by ${issueList(audience, hold.blockers)}`);
+  if (hold.reason === "overlap")
+    return waiting(
+      "overlap",
+      `Waiting for ${issueList(audience, hold.blockers.slice(0, 1))} to merge first, then rebasing`,
+    );
+  if (hold.reason !== "slot") return waiting(hold.reason, HOLD_TEXT[hold.reason]);
+  if (hold.pinnedRunnerId === null) return null;
+  const runner = seesRunner(audience, hold.pinnedRunnerName) ? hold.pinnedRunnerName : "the runner";
+  return {
+    code: "pinned_slot",
+    text: `Waiting for a slot on ${runner}, where the session runs`,
+    kind: "waiting",
+    since: hold.pinnedSince,
+    subject: hold.pinnedRunnerId,
+  };
+}
+
+function queuedPhase(
+  audience: PhaseAudience,
+  item: ItemPhaseItem,
+  sources: ItemPhaseSources,
+): Selected {
+  const setup = sources.setupHolds.get(item.id);
+  if (setup) {
+    const runner = seesRunner(audience, setup.runnerName) ? setup.runnerName : "your runner";
+    const text =
+      setup.reason === "no-runner"
+        ? "Waiting for an admin to set up a runner"
+        : setup.reason === "no-agent-account"
+          ? "Add an agent account"
+          : `Sign in on ${runner}`;
+    return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
+  }
+  const hold = sources.holds.get(item.id);
+  const held = hold && holdPhase(audience, hold);
+  if (held) return held;
+  const observed = sources.observations.find(
+    (row) =>
+      row.itemId === item.id && row.source === "placement" && row.itemVersion === item.version,
+  );
+  if (observed) {
+    const { vmDetail, ...rest } = observed.context as RunnerVerdictsMissing;
+    const detail = audience.kind === "dashboard" && audience.accessDetail ? { vmDetail } : {};
+    const text = runnerVerdictsMissingLine({ ...rest, ...detail });
+    if (text)
+      return {
+        code: observed.code.startsWith("vm_") ? "runner_wait" : observed.code,
+        text,
+        kind: "waiting",
+        since: observed.startedAt,
+        lastSignalAt: observed.lastSignalAt,
+        subject: rest,
+      };
+  }
+  const position = sources.positions.get(item.id);
+  if (position !== undefined)
+    return {
+      code: "runner_queue",
+      text: `Waiting for a runner (${position - 1} items ahead)`,
+      kind: "waiting",
+      since: hold?.since ?? null,
+    };
+  if (hold?.reason === "slot")
+    return {
+      code: "runner_wait",
+      text: fullDetail(audience)
+        ? (hold.blockers[0] ?? "No free slot on any runner")
+        : "Waiting for a runner",
+      kind: "waiting",
+      since: hold.since,
+    };
+  return {
+    code: "queued",
+    text: "Queued",
+    kind: "waiting",
+    since: item.stateSince ?? item.createdAt,
+  };
+}
+
+function statePhase(audience: PhaseAudience, item: ItemPhaseItem, sources: ItemPhaseSources) {
+  const entered = item.state === "planning" ? item.createdAt : (item.stateSince ?? item.createdAt);
+  const inactive = INACTIVE[item.state];
+  if (inactive)
+    return { code: item.state, text: inactive, kind: "inactive", since: entered } as const;
+  const working = WORKING[item.state];
+  if (working)
+    return sources.live.has(item.id)
+      ? ({ code: item.state, text: working, kind: "working", since: entered } as const)
+      : ({
+          code: "no_activity",
+          text: "No current activity reported",
+          kind: "unknown",
+          since: null,
+          lastSignalAt: entered,
+        } as const);
+  if (item.state === "failed")
+    return { code: "failed", text: "Work stopped", kind: "attention", since: entered } as const;
+  if (item.state === "awaiting_input")
+    return {
+      code: "awaiting_input",
+      text: "Waiting for your answer",
+      kind: "attention",
+      since: entered,
+    } as const;
+  return queuedPhase(audience, item, sources);
+}
+
+function iso(at: number | null | undefined): string | null {
+  return at == null ? null : new Date(at).toISOString();
+}
+
+export function* currentPhasesForItemsSteps(
+  q: Q,
+  items: readonly string[] | readonly { id: string }[],
+  now: number,
+  audience: PhaseAudience,
+): Steps<Map<string, ItemPhase>> {
+  const ids = items.map((item) => (typeof item === "string" ? item : item.id));
+  const sources = yield* itemPhaseSourcesSteps(q, ids, now);
+  const phases = new Map<string, ItemPhase>();
+  for (const item of sources.items) {
+    if (item.workspaceId !== audience.workspaceId) continue;
+    const phase: Selected = statePhase(audience, item, sources);
+    const lastSignalAt = phase.lastSignalAt === undefined ? phase.since : phase.lastSignalAt;
+    const occurrence = createHash("sha256")
+      .update(JSON.stringify([item.id, phase.code, phase.subject ?? null, phase.since]))
+      .digest("hex")
+      .slice(0, 32);
+    phases.set(item.id, {
+      currentPhase: {
+        code: phase.code,
+        text: phase.text,
+        kind: phase.kind,
+        since: iso(phase.since),
+        lastSignalAt: iso(lastSignalAt),
+      },
+      occurrence,
+    });
+  }
+  return phases;
+}

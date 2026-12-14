@@ -565,6 +565,25 @@ export const itemHoldInterval = pgTable(
   ],
 );
 
+export const itemPhaseObservation = pgTable(
+  "item_phase_observation",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    operationId: text("operation_id").notNull(),
+    source: text().notNull(),
+    code: text().notNull(),
+    itemVersion: bigint("item_version", { mode: "number" }).notNull(),
+    runId: text("run_id"),
+    generation: bigint({ mode: "number" }),
+    context: jsonb().default({}).notNull(),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    lastSignalAt: bigint("last_signal_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.itemId, table.operationId] })],
+);
+
 export const itemContinuation = pgTable(
   "item_continuation",
   {
