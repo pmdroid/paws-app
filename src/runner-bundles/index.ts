@@ -9,7 +9,6 @@ import {
 export {
   createRunBundles,
   RunBundleConflictError,
-  RunBundleLimitError,
   RUN_BUNDLE_RESERVATION_MS,
   type RunBundleReceipt,
   type RunBundles,

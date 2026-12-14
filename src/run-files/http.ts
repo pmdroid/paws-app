@@ -17,7 +17,6 @@ export function createRunFileHttp(options: {
   handle(action: string, raw: unknown, access: RunFileAccess): Promise<Response>;
   /** Journal every failure under this event. */
   journal?: string;
-  status?: (error: unknown) => number | undefined;
 }) {
   const { noun } = RUN_FILE_KINDS[options.kind];
   const Noun = noun[0]!.toUpperCase() + noun.slice(1);
@@ -48,9 +47,7 @@ export function createRunFileHttp(options: {
       return Response.json(
         { error: options.failure },
         {
-          status:
-            options.status?.(error) ??
-            (error instanceof RunFileStorageError ? 503 : runnerFailureStatus(error)),
+          status: error instanceof RunFileStorageError ? 503 : runnerFailureStatus(error),
           headers: { "cache-control": "no-store" },
         },
       );

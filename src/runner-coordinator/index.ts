@@ -273,9 +273,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   const pruneRunBundles = () =>
     void runBundles
       ?.prune()
-      .catch((error: unknown) =>
-        journalCaught(error, "runner-coordinator.openRunnerServices.pruneRunBundles", null),
-      );
+      .catch((error: unknown) => journalCaught(error, "runner-coordinator.pruneRunBundles", null));
   const runBundlesTimer = runBundles ? setInterval(pruneRunBundles, 600_000) : undefined;
   runBundlesTimer?.unref();
   pruneRunBundles();
@@ -367,9 +365,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   const agentSessionsHttp = services.agentSessions
     ? createAgentSessionsHttp(services.agentSessions)
     : undefined;
-  const runBundlesHttp = services.runBundles
-    ? createRunBundlesHttp(services.runBundles)
-    : undefined;
+  const runBundlesHttp = services.runBundles && createRunBundlesHttp(services.runBundles);
   listener = await startRunnerListener({
     tls: { ...options.tls, ca: authority.certificate },
     hostname: options.hostname,

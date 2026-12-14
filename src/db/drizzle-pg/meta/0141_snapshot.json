@@ -1,5 +1,5 @@
 {
-  "id": "b31f4626-7bc8-43fc-92ae-1639a76c0277",
+  "id": "d0baa340-9114-49d8-90ba-0c1a5f715960",
   "prevId": "ac39fead-8225-4691-88d6-9032f6335541",
   "version": "7",
   "dialect": "postgresql",
@@ -24555,12 +24555,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "runner_id": {
-          "name": "runner_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "generation": {
           "name": "generation",
           "type": "bigint",
@@ -24679,27 +24673,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "run_bundle_item_id_idx": {
-          "name": "run_bundle_item_id_idx",
-          "columns": [
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

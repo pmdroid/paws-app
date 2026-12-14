@@ -38,9 +38,9 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding-start.ts`, `src/onboarding-readiness.ts` | Onboarding startup and readiness wiring                               |
 | `src/account-management`                                 | Dashboard agent accounts, runner bindings and eligibility preview     |
 | `src/acp`                                                | ACP agents, permissions, worktrees, checkpoints and tool servers      |
+| `src/alerts`                                             | Health alerts read from metrics, jobs, outbox and Closeout            |
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
-| `src/alerts`                                             | Health alerts read from metrics, jobs, outbox and Closeout            |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
 | `src/aws-connection`                                     | AWS role connection, verified STS sessions and the role template      |
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
@@ -48,7 +48,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
 | `src/connections`                                        | Workspace connections: identities, sealed secrets, refresh and revoke |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
-| `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
 | `src/dashboard`                                          | Dashboard client, server contract and build                           |
@@ -65,29 +64,30 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/improvements`                                       | Improvement inbox: daily findings, retros, review and delivery        |
 | `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
+| `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
 | `src/install`                                            | Agent adapter installation, login and usage probes                    |
 | `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |
 | `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
 | `src/journal`                                            | Durable journal lines for process and workflow events                 |
 | `src/linear`                                             | Tracker adapter, webhooks, polling, sessions and workspace access     |
-| `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/loop`                                               | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
-| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
+| `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
-| `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
+| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
+| `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
 | `src/process`                                            | Owned child processes and process anchors                             |
 | `src/project-context`                                    | Context token estimates and secret-free text for prompts and notes    |
 | `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
 | `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
+| `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
+| `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
 | `src/retros`                                             | Retro settings revisions, frozen run profiles and their API           |
 | `src/review-score`                                       | Reviewer escape scoring after the PR and after merge                  |
-| `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
-| `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/runner-answers`                                     | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`                                   | Runner artifact storage                                               |
 | `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |
@@ -125,8 +125,8 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
 | `src/slack-model`                                        | Slack agent model provider: settings, key, check and chat tool loop   |
-| `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
+| `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
 | `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |
