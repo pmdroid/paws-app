@@ -1799,11 +1799,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
       return {
         ...receipt,
-        async publish(ref, expected) {
+        async publish(ref, expected, beforePush) {
           const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
           if (!binding)
             throw new Error(`The GitHub App installation does not cover ${owner}/${repo}.`);
-          return publishStoredBundle(receipt, { ...binding, bundles, ref, expected }).then(
+          return publishStoredBundle(receipt, {
+            ...binding,
+            bundles,
+            ref,
+            expected,
+            beforePush,
+          }).then(
             () => true,
             (error: unknown) => {
               if (!(error instanceof RunBundleCorruptError)) throw error;

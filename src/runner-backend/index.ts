@@ -1416,11 +1416,15 @@ export function createRemoteAgentRunner(options: {
             if (
               stored &&
               stored.candidateSha === wip &&
-              stored.baseSha === recorded &&
+              stored.baseSha === head &&
               stored.repository === `${repository.owner}/${repository.repo}`
             ) {
               await check();
-              if (await stored.publish(checkpointRef(branch), hidden)) {
+              const owned = async () => {
+                signal.throwIfAborted();
+                await check();
+              };
+              if (await stored.publish(checkpointRef(branch), hidden, owned)) {
                 journal(
                   `item ${itemId}: restored checkpoint ${wip.slice(0, 7)} from its stored bundle over ${hidden ? `unrecorded ${hidden.slice(0, 7)}` : "a missing ref"}; later changes may be lost`,
                 );
@@ -3609,7 +3613,7 @@ export type StoredCheckpoint = {
   candidateSha: string;
   baseSha: string;
   /** Pushes the bundle to `ref`; false when its stored bytes fail verification. */
-  publish(ref: string, expected: string | null): Promise<boolean>;
+  publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";

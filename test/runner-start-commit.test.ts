@@ -433,6 +433,17 @@ test("a stored checkpoint whose bytes fail verification falls back to the existi
   expect(lines.some((line) => line.includes("from its stored bundle over"))).toBe(false);
 });
 
+test("a stored checkpoint on the old tip is not restored over a branch that moved on", async () => {
+  const result = await startScenario({
+    local: [],
+    push: "works",
+    hiddenCheckpoint: { stored: { lost: "ahead", branchAdvanced: true } },
+  });
+  expect(result.published).toEqual([]);
+  expect(result.restoreCheckpoint).toBeUndefined();
+  expect((result.error as Error | undefined)?.name, result.detail).toBe("SavedWorkNotOnBranch");
+});
+
 for (const tip of ["candidate", "published"] as const)
   test(`saved work replaced by Paws's own push of the ${tip} is dropped and the run starts from the tip`, async () => {
     const lines: string[] = [];
@@ -493,6 +504,7 @@ async function startScenario(input: {
       lost?: "ahead" | "missing";
       receiptBase?: "main";
       corrupt?: true;
+      branchAdvanced?: true;
     };
   };
   replaced?: "candidate" | "published" | "foreign" | "chosen";
@@ -575,6 +587,12 @@ async function startScenario(input: {
       await git(["-C", other, "push", "-f", origin, `HEAD:refs/paws/checkpoints/${BRANCH}`]);
     } else if (input.hiddenCheckpoint.stored?.lost === "missing")
       await git(["--git-dir", origin, "update-ref", "-d", `refs/paws/checkpoints/${BRANCH}`]);
+    if (input.hiddenCheckpoint.stored?.branchAdvanced) {
+      // Someone fast-forwards the issue branch while the runner is gone, without the saved work.
+      await git(["-C", other, "checkout", "--detach", prHead]);
+      await commit(other, "Pushed while the runner was gone");
+      await git(["-C", other, "push", origin, `HEAD:refs/heads/${BRANCH}`]);
+    }
     if (earlierMain) {
       await git(["-C", other, "checkout", "--detach", earlierMain]);
       await commit(other, "Moved main");

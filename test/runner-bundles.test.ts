@@ -351,7 +351,9 @@ describe("run bundles", () => {
 
     const [stored] = [...objects.objects.keys()].filter((k) => k.includes(recorded.id));
     const sealed = objects.objects.get(stored!)!;
-    objects.objects.set(stored!, Buffer.concat([sealed.subarray(0, -1), Buffer.from([0])]));
+    const tampered = Buffer.from(sealed);
+    tampered.writeUInt8(tampered.at(-1)! ^ 0xff, tampered.length - 1);
+    objects.objects.set(stored!, tampered);
     await expect(collect(b.read(recorded))).rejects.toThrow(bundles.RunBundleCorruptError);
     objects.objects.delete(stored!);
     const outage = collect(b.read(recorded));
@@ -438,9 +440,14 @@ describe("run bundles", () => {
           : { status: 404, body: {} };
       },
     };
-    const publish = (ref: string, expected: string | null, r = receipt) =>
+    const publish = (
+      ref: string,
+      expected: string | null,
+      r = receipt,
+      beforePush?: () => Promise<void>,
+    ) =>
       bundles.publishStoredBundle(r, {
-        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
+        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
       });
     return { base, candidate, remote, publish, calls, wrong, client, reads: () => reads };
@@ -473,6 +480,12 @@ describe("run bundles", () => {
     expect(s.reads()).toBe(0);
 
     const hidden = "refs/paws/checkpoints/paws/item";
+    // An attempt that lost ownership while it read the bundle never pushes.
+    const lost = s.publish(hidden, null, undefined, async () => {
+      throw new Error("Paws no longer owns this run");
+    });
+    await expect(lost).rejects.toThrow("no longer owns");
+    expect(sh(s.remote, `git rev-parse --verify -q ${hidden} || echo absent`)).toBe("absent");
     expect(await s.publish(hidden, null)).toEqual({ ref: hidden, head: s.candidate });
     expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.candidate);
     await expect(s.publish("refs/heads/main", s.base)).rejects.toThrow("hidden Paws ref");
