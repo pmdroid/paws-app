@@ -26,12 +26,18 @@ export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, 
  */
 export function* latestReadyRunBundleSteps(
   q: Q,
-  where: { itemId: string; kind: RunBundleRow["kind"]; generation?: number },
+  where: {
+    itemId: string;
+    kind: RunBundleRow["kind"];
+    generation?: number;
+    candidateSha?: string;
+  },
 ) {
   const b = q.t.runBundle;
   const match = and(
     ...[eq(b.itemId, where.itemId), eq(b.kind, where.kind), eq(b.status, "ready")],
     where.generation === undefined ? undefined : eq(b.generation, where.generation),
+    where.candidateSha === undefined ? undefined : eq(b.candidateSha, where.candidateSha),
   );
   const query = q.orm.select().from(b).where(match);
   return (yield* q.one(query.orderBy(desc(b.generation), desc(b.sequence)).limit(1))) ?? null;

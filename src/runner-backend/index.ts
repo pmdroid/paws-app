@@ -357,7 +357,11 @@ export function createRemoteAgentRunner(options: {
     repository: string,
   ) => Promise<NonNullable<Extract<RunnerCommand, { type: "run" }>["checkpointBot"]>>;
   storedCandidates?: (repository: { owner: string; repo: string }) => GitHubCommits;
-  storedCheckpoint?: (itemId: string, workspaceId: string) => Promise<StoredCheckpoint | null>;
+  storedCheckpoint?: (
+    itemId: string,
+    workspaceId: string,
+    sha: string,
+  ) => Promise<StoredCheckpoint | null>;
   now?: () => number;
   mono?: () => number;
   pollIntervalMs?: number;
@@ -1407,7 +1411,7 @@ export function createRemoteAgentRunner(options: {
               : null;
             if (hidden === wip) return { sha: wip, branch };
             const stored = branch
-              ? await options.storedCheckpoint?.(itemId, selected.workspaceId)
+              ? await options.storedCheckpoint?.(itemId, selected.workspaceId, wip)
               : null;
             if (
               stored &&
@@ -1416,11 +1420,15 @@ export function createRemoteAgentRunner(options: {
               stored.repository === `${repository.owner}/${repository.repo}`
             ) {
               await check();
-              await stored.publish(checkpointRef(branch), hidden);
+              if (await stored.publish(checkpointRef(branch), hidden)) {
+                journal(
+                  `item ${itemId}: restored checkpoint ${wip.slice(0, 7)} from its stored bundle over ${hidden ? `unrecorded ${hidden.slice(0, 7)}` : "a missing ref"}; later changes may be lost`,
+                );
+                return { sha: wip, branch };
+              }
               journal(
-                `item ${itemId}: restored checkpoint ${wip.slice(0, 7)} from its stored bundle over ${hidden ? `unrecorded ${hidden.slice(0, 7)}` : "a missing ref"}; later changes may be lost`,
+                `item ${itemId}: the stored bundle of checkpoint ${wip.slice(0, 7)} failed verification; it is not restored`,
               );
-              return { sha: wip, branch };
             }
             if (!tip)
               throw new Error(
@@ -3600,7 +3608,8 @@ export type StoredCheckpoint = {
   repository: string;
   candidateSha: string;
   baseSha: string;
-  publish(ref: string, expected: string | null): Promise<unknown>;
+  /** Pushes the bundle to `ref`; false when its stored bytes fail verification. */
+  publish(ref: string, expected: string | null): Promise<boolean>;
 };
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";

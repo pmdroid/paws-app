@@ -330,6 +330,35 @@ describe("run bundles", () => {
     expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(second);
   });
 
+  test("a commit's checkpoint is found past a newer one, and tampered bytes are corrupt, not an outage", async () => {
+    const access = await start("by-commit");
+    const b = bundles.createRunBundles({ db, work, objects, key, now });
+    const finish = (sequence: number, candidateSha: string, bytes: Uint8Array) =>
+      put(b, at(access, "checkpoint", sequence), bytes).then(async (first) => {
+        // put() seals with a fixed candidate; reseal this address with its own commit.
+        await seed(db, (q) =>
+          q.orm.update(q.t.runBundle).set({ candidateSha }).where(eq(q.t.runBundle.id, first.id)),
+        );
+        return { ...first, candidateSha };
+      });
+    const recorded = await finish(0, "a".repeat(40), MARKER);
+    const unrecorded = await finish(1, "c".repeat(40), big.subarray(0, 99));
+    const ws0 = workspaces[0]!;
+    expect(await b.latest(access.itemId, ws0, "checkpoint")).toEqual(unrecorded);
+    expect(await b.latest(access.itemId, ws0, "checkpoint", "a".repeat(40))).toEqual(recorded);
+    expect(await b.latest(access.itemId, ws0, "checkpoint", "d".repeat(40))).toBeNull();
+    expect(await b.latest(access.itemId, workspaces[1]!, "checkpoint", "a".repeat(40))).toBeNull();
+
+    const [stored] = [...objects.objects.keys()].filter((k) => k.includes(recorded.id));
+    const sealed = objects.objects.get(stored!)!;
+    objects.objects.set(stored!, Buffer.concat([sealed.subarray(0, -1), Buffer.from([0])]));
+    await expect(collect(b.read(recorded))).rejects.toThrow(bundles.RunBundleCorruptError);
+    objects.objects.delete(stored!);
+    const outage = collect(b.read(recorded));
+    await expect(outage).rejects.toThrow(RunFileStorageError);
+    await expect(outage).rejects.not.toThrow(bundles.RunBundleCorruptError);
+  });
+
   test("cancellation and prunes reclaim partial uploads but keep the live candidate and checkpoint", async () => {
     const access = await start("cancel");
     let landed = async () => {};

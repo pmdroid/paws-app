@@ -544,6 +544,7 @@ import {
   loadRunBundleKey,
   publishStoredBundle,
   RUN_BUNDLE_KEY_FILE,
+  RunBundleCorruptError,
   type RunBundles,
 } from "./runner-bundles";
 import {
@@ -1791,8 +1792,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const storedCheckpoint =
     (bundles: RunBundles) =>
-    async (itemId: string, workspaceId: string): Promise<StoredCheckpoint | null> => {
-      const receipt = await bundles.latest(itemId, workspaceId, "checkpoint");
+    async (itemId: string, workspaceId: string, sha: string): Promise<StoredCheckpoint | null> => {
+      const receipt = await bundles.latest(itemId, workspaceId, "checkpoint", sha);
       if (!receipt) return null;
       const [owner = "", repo = ""] = receipt.repository.split("/");
       const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
@@ -1802,7 +1803,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
           if (!binding)
             throw new Error(`The GitHub App installation does not cover ${owner}/${repo}.`);
-          return publishStoredBundle(receipt, { ...binding, bundles, ref, expected });
+          return publishStoredBundle(receipt, { ...binding, bundles, ref, expected }).then(
+            () => true,
+            (error: unknown) => {
+              if (!(error instanceof RunBundleCorruptError)) throw error;
+              journalCaught(error, "index.storedCheckpoint.publish", receipt.itemId);
+              return false;
+            },
+          );
         },
       };
     };

@@ -417,6 +417,22 @@ test("a stored checkpoint on another base is not restored over the hidden ref", 
   expect(result.hiddenRef).not.toBe(result.hiddenWip!);
 });
 
+test("a stored checkpoint whose bytes fail verification falls back to the existing restart path", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const result = await startScenario({
+    local: [],
+    push: "works",
+    hiddenCheckpoint: { stored: { lost: "ahead", corrupt: true } },
+  }).finally(restore);
+  expect(result.error, result.detail).toBeUndefined();
+  expect(result.published).toHaveLength(1);
+  expect(result.offersRestore).toBe(false);
+  expect(result.hiddenRef).not.toBe(result.hiddenWip!);
+  expect(lines.some((line) => line.includes("failed verification; it is not restored"))).toBe(true);
+  expect(lines.some((line) => line.includes("from its stored bundle over"))).toBe(false);
+});
+
 for (const tip of ["candidate", "published"] as const)
   test(`saved work replaced by Paws's own push of the ${tip} is dropped and the run starts from the tip`, async () => {
     const lines: string[] = [];
@@ -472,7 +488,12 @@ async function startScenario(input: {
     rebasedOnEarlierMain?: true;
     lookup?: "fails";
     offBranch?: true;
-    stored?: { ancestry?: "fails-once"; lost?: "ahead" | "missing"; receiptBase?: "main" };
+    stored?: {
+      ancestry?: "fails-once";
+      lost?: "ahead" | "missing";
+      receiptBase?: "main";
+      corrupt?: true;
+    };
   };
   replaced?: "candidate" | "published" | "foreign" | "chosen";
 }) {
@@ -635,7 +656,9 @@ async function startScenario(input: {
           baseSha: bundle.receiptBase === "main" ? base : prHead,
           async publish(ref, expected) {
             published.push({ ref, expected });
+            if (bundle.corrupt) return false;
             await git(["--git-dir", origin, "update-ref", ref, hiddenWip!, expected ?? ""]);
+            return true;
           },
         }
       : null;
@@ -755,7 +778,12 @@ async function startScenario(input: {
     pollIntervalMs: 5,
     placement: createRunnerPlacement({ store: db }),
     ...(storedMode ? { storedCandidates: () => githubCommits } : {}),
-    ...(storedCheckpoint ? { storedCheckpoint: async () => storedCheckpoint } : {}),
+    ...(storedCheckpoint
+      ? {
+          storedCheckpoint: async (_item: string, _workspace: string, sha: string) =>
+            sha === storedCheckpoint.candidateSha ? storedCheckpoint : null,
+        }
+      : {}),
     async fetchCandidate(candidate) {
       await git([
         "--git-dir",
