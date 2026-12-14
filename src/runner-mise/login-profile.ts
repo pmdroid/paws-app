@@ -1,20 +1,11 @@
 import { randomBytes } from "node:crypto";
-import {
-  closeSync,
-  fchmodSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import * as fs from "node:fs";
 import { delimiter, join, relative } from "node:path";
 import { journalCaught } from "../journal";
 
 const RUNTIME_PATH_FILE = ".paws-runtime-path";
 
-// Without a runtime path file this does what bash does when there is no ~/.bash_profile,
-// so a later turn on the same account home starts its login shells unchanged.
+// Without a runtime path file this does what bash does when there is no ~/.bash_profile.
 const PROFILE = `# Written by the Paws runner. It puts the turn's pinned runtime bin folders first again
 # after /etc/profile, then reads ~/.bash_login or ~/.profile as bash would without this file.
 if [ -n "\${TMPDIR:-}" ] && [ -f "$TMPDIR/${RUNTIME_PATH_FILE}" ] && [ -r "$TMPDIR/${RUNTIME_PATH_FILE}" ]; then
@@ -28,16 +19,19 @@ elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"; fi
 
 // The agent can write both folders: create a fresh file and rename it over the destination,
 // so a symlink planted there is replaced, never followed.
-function replaceFile(path: string, content: string, mode: number): void {
+function replaceFile(path: string, content: string, mode: number): number {
   const staged = `${path}.paws-${randomBytes(6).toString("hex")}`;
-  const fd = openSync(staged, "wx", mode);
+  const fd = fs.openSync(staged, "wx", mode);
+  let inode: number;
   try {
-    fchmodSync(fd, mode); // the umask would otherwise drop the bits other users read
-    writeFileSync(fd, content);
+    fs.fchmodSync(fd, mode); // the umask would otherwise drop the bits other users read
+    fs.writeFileSync(fd, content);
+    inode = fs.fstatSync(fd).ino;
   } finally {
-    closeSync(fd);
+    fs.closeSync(fd);
   }
-  renameSync(staged, path);
+  fs.renameSync(staged, path);
+  return inode;
 }
 
 /**
@@ -45,27 +39,40 @@ function replaceFile(path: string, content: string, mode: number): void {
  * `tmp` is the turn's TMPDIR under `root`; it is used only when no folder between them is a
  * symlink, so the paths never land in another execution's folder. An existing ~/.bash_profile,
  * the runner's or not, is never read or replaced. A failure leaves login shells as they were.
+ * Returns the turn's cleanup: it removes the profile this call wrote unless someone changed it,
+ * so the account home keeps no trace of the turn.
  */
 export function keepRuntimePathInLoginShells(
   home: string,
   root: string,
   tmp: string,
   binPaths: readonly string[],
-): void {
-  if (!binPaths.length) return;
+): () => void {
+  const none = () => {};
+  if (!binPaths.length) return none;
   try {
-    if (realpathSync(tmp) !== join(realpathSync(root), relative(root, tmp))) return;
+    if (fs.realpathSync(tmp) !== join(fs.realpathSync(root), relative(root, tmp))) return none;
     replaceFile(join(tmp, RUNTIME_PATH_FILE), `${binPaths.join(delimiter)}\n`, 0o600);
     const profile = join(home, ".bash_profile");
-    if (lstatSync(profile, { throwIfNoEntry: false })) return;
+    if (fs.lstatSync(profile, { throwIfNoEntry: false })) return none;
     // Readable by both agent users: a later turn may run as the other one.
-    replaceFile(profile, PROFILE, 0o644);
+    const inode = replaceFile(profile, PROFILE, 0o644);
+    return () => {
+      try {
+        const now = fs.lstatSync(profile, { throwIfNoEntry: false });
+        if (now?.isFile() && now.ino === inode && fs.readFileSync(profile, "utf8") === PROFILE)
+          fs.unlinkSync(profile);
+      } catch (error) {
+        journalCaught(error, "login-profile.removeProfile", null, "the inert profile stays");
+      }
+    };
   } catch (error) {
     journalCaught(
       error,
-      "login-profile.keepRuntimePathInLoginShells",
+      "login-profile.write",
       null,
-      "login shells keep PATH as /etc/profile sets it",
+      "login shells keep the PATH /etc/profile sets",
     );
+    return none;
   }
 }

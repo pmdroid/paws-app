@@ -1405,6 +1405,7 @@ export async function executeRunnerCommand(
   let githubRead: GitHubReadConfig | undefined;
   let checkout: string | undefined;
   let runTemp: string | undefined;
+  let removeLoginProfile = () => {};
   const readRedactor = () =>
     command.type === "run" && command.githubRead
       ? (text: string) => redactGitHubTokens(text, githubRead?.tokens())
@@ -1887,7 +1888,7 @@ export async function executeRunnerCommand(
     const closeoutBasePath = withAgentBin(agentEnv.PATH);
     // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
-    keepRuntimePathInLoginShells(
+    removeLoginProfile = keepRuntimePathInLoginShells(
       home,
       task ? worktree : options.workRoot,
       runTemp,
@@ -3215,6 +3216,7 @@ export async function executeRunnerCommand(
     previewStart.abort();
     await (await preview)?.stop("run_ended");
     if (skillsRoot) rmSync(skillsRoot, { recursive: true, force: true });
+    removeLoginProfile();
     if (runTemp) rmSync(runTemp, { recursive: true, force: true });
     if (command.type === "run")
       try {
