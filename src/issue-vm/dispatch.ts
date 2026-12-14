@@ -40,6 +40,7 @@ import {
   resolveIssueVm,
 } from "./resources";
 import {
+  heldIssueVmProvidersSteps,
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
   issueVmWakeAdmissionSteps,
@@ -98,6 +99,16 @@ function sameSize(a: Omit<IssueVmSpec, "packages">, b: IssueVmSpec) {
   return a.vcpus === b.vcpus && a.memoryGb === b.memoryGb && a.diskGb === b.diskGb;
 }
 
+function* availableProvidersSteps(
+  q: Q,
+  workspaceId: string,
+  providers: readonly IssueVmProvider[],
+  at: number,
+) {
+  const held = yield* heldIssueVmProvidersSteps(q, workspaceId, at);
+  return providers.filter((provider) => !held.includes(provider));
+}
+
 function* configuredProvidersSteps(
   q: Q,
   { workspaceId, providers }: Pick<IssueVmDispatchInput, "workspaceId" | "providers">,
@@ -113,7 +124,11 @@ export function* canCreateIssueVmSteps(
   q: Q,
   input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
 ): Steps<boolean> {
-  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  const providers = yield* availableProvidersSteps(q, input.workspaceId, input.providers, input.at);
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, {
+    ...input,
+    providers,
+  });
   return (
     (configuredHosts.length > 0 || cloudProviders.length > 0) &&
     (yield* issueVmAllowanceSteps(q, input)) > 0
@@ -122,7 +137,7 @@ export function* canCreateIssueVmSteps(
 
 function* chosenProviderSteps(
   q: Q,
-  input: IssueVmDispatchInput,
+  input: IssueVmDispatchInput & { held?: boolean },
   spec: IssueVmSpec,
   latest: IssueVm | null,
   repository?: string,
@@ -153,6 +168,7 @@ function* chosenProviderSteps(
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
     repository !== undefined &&
+    !input.held &&
     !exeDevFits &&
     !boatFits &&
     fittingHosts.length === 0 &&
@@ -213,12 +229,16 @@ function* chosenProviderSteps(
 
 export function* issueVmPlacementSteps(
   q: Q,
-  input: IssueVmDispatchInput,
+  given: IssueVmDispatchInput,
 ): Steps<IssueVmPlacement | null> {
+  let latest = yield* latestItemIssueVmSteps(q, given.itemId);
+  const providers = hasLiveIssueVm(latest)
+    ? given.providers
+    : yield* availableProvidersSteps(q, given.workspaceId, given.providers, given.now);
+  const input = { ...given, providers, held: providers.length < given.providers.length };
   if (input.providers.length === 0) return null;
   const { workspaceId, itemId, memberUserId, now } = input;
   const write = input.create !== false;
-  let latest = yield* latestItemIssueVmSteps(q, itemId);
   if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
     return null;
   if (write && !hasLiveIssueVm(latest)) {

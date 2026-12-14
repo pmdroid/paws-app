@@ -51,8 +51,8 @@ export const INSTABOX_PREPARE_COMMAND = [
 export class InstaBoxIssueVmError extends Error {
   readonly code: "plan" | "size" | "lost" | "timeout" | "failed";
 
-  constructor(code: InstaBoxIssueVmError["code"], message: string) {
-    super(message);
+  constructor(code: InstaBoxIssueVmError["code"], message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "InstaBoxIssueVmError";
     this.code = code;
   }
@@ -225,6 +225,7 @@ export function createInstaBoxIssueVms(options: InstaBoxIssueVmOptions): InstaBo
         throw new InstaBoxIssueVmError(
           "plan",
           `InstaBox refused to create ${input.name} with idle pause and the run-time limit off (${error.detail}). Use an InstaBox plan that allows always on and has no run-time limit.`,
+          error,
         );
       throw error;
     }

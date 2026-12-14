@@ -36,6 +36,9 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     { repository: "paws/tool", vcpus: 96, memoryGb: 192, diskGb: null, largest: "size-32", since },
   ].slice(0, count);
   const critical = count !== 1;
+  const holds = [
+    { provider: "boat", status: 402, message: "unknown", since, until: now + 29 * minute },
+  ].slice(0, count);
   const setup = {
     vms: Array.from({ length: critical ? 2 : 1 }, (_, index) => ({
       id: `vm-${index}`,
@@ -103,7 +106,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     ],
     { holds: [], rounds: [] },
     [{ repository: "paws/app", since }],
-    oversize,
+    { oversize, holds },
     failures,
     causes,
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],
@@ -196,9 +199,25 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       ] satisfies Alert[]
     ).slice(0, count),
   );
+  expect(alerts.filter(({ id }) => alertKind(id) === "issue_vm_provider_refused")).toEqual(
+    (
+      [
+        {
+          id: "issue_vm_provider_refused:boat",
+          severity: "critical",
+          title: "boat refused to create issue VMs with HTTP 402",
+          detail:
+            "boat said: unknown. Paws creates no boat VMs until Wed 2 Dec 00:29 UTC, and items wait for runners.",
+          since,
+        },
+      ] satisfies Alert[]
+    ).slice(0, count),
+  );
   expect([...new Set(alerts.map(({ id }) => alertKind(id)))].sort()).toEqual(
     ALERT_KINDS.map(({ id }) => id)
       .filter((id) => id !== "closeout_check_hold" && id !== "fix_rounds_spent")
-      .filter((id) => count > 0 || id !== "issue_vm_oversize"),
+      .filter(
+        (id) => count > 0 || (id !== "issue_vm_oversize" && id !== "issue_vm_provider_refused"),
+      ),
   );
 });
