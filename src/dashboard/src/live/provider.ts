@@ -136,6 +136,7 @@ import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import { hostDiskFullReason, isTerminalWorkItemState, riskCarryOverReason } from "../../../core";
 import { redactCloseoutText } from "../server/artifact";
 import { doingOf } from "./doing";
+import { currentPhasesFor } from "./phases";
 import { readOverview } from "./overview";
 import { itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
@@ -484,6 +485,12 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const entries = merge.mergeQueue.filter((entry) => listed.has(entry.itemId));
   const history = (merge.mergeHistory ?? []).filter((entry) => listed.has(entry.itemId));
   const shown = new Set([...entries, ...history].map((entry) => entry.itemId));
+  const phases = await currentPhasesFor(
+    store,
+    records.filter((record) => shown.has(publicId(record))),
+    options.sessionIds,
+    now.getTime(),
+  );
   return {
     source: "live",
     generatedAt,
@@ -491,10 +498,14 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
     entries,
     history,
     issues: issues
-      .map((issue, index) => ({
-        ...issue,
-        mergePhase: merge.mergeStatuses.get(records[index]!.id)?.mergePhase,
-      }))
+      .map((issue, index) => {
+        const currentPhase = phases.get(records[index]!.id);
+        return {
+          ...issue,
+          mergePhase: merge.mergeStatuses.get(records[index]!.id)?.mergePhase,
+          ...(currentPhase ? { currentPhase } : {}),
+        };
+      })
       .filter((issue) => shown.has(issue.id)),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
   };
@@ -1264,6 +1275,11 @@ async function readIssueScope(
       stageTimes: stageTimesOf(record),
     });
   }
+  const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
+  records.forEach((record, index) => {
+    const currentPhase = phases.get(record.id);
+    if (currentPhase) items[index]!.currentPhase = currentPhase;
+  });
   const progress = issuesOnly
     ? []
     : await withStepOutputs(

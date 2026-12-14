@@ -10,8 +10,6 @@
   "src/dashboard/src/client/settle-react.ts": "PAS-2826",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
   "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
-  "src/item-phase/index.ts": "PAS-3835",
-  "src/item-phase/phase.ts": "PAS-3835",
   "src/merge/advance-harness.ts": "Merge test harness",
   "src/retros/dispatch.fixtures.ts": "Retro test fixtures",
   "src/retros/result.fixtures.ts": "Retro test fixtures",
