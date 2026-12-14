@@ -1054,9 +1054,10 @@ test("a checks command on a runner too small for the test check waits for and ru
 
 test("a checks command moved for test capacity leaves the scheduler slot and the session pin on its runner", async () => {
   const { db, runners } = context;
+  let jobId = 0;
   try {
     const { record, checks } = await sizedChecks({ a: 4, b: 16 });
-    const jobId = await enqueueJob(db, {
+    jobId = await enqueueJob(db, {
       queue: JOB_KIND.resume,
       payload: { itemId: record.id, admissionRunnerId: runners.a },
       runAt: 0,
@@ -1095,6 +1096,12 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
       ),
     ).toEqual({ pinnedRunnerId: runners.a });
   } finally {
+    await db.run(function* (q) {
+      yield* q.exec(
+        q.orm.delete(q.t.schedulerAdmission).where(eq(q.t.schedulerAdmission.jobId, jobId)),
+      );
+      yield* q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.id, jobId)));
+    });
     await setHost(db, runners.a, null);
     await setHost(db, runners.b, null);
   }
