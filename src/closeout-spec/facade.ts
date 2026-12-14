@@ -716,7 +716,7 @@ export async function mainTestChecks(
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&
     !("supported" in item) &&
-    (item.select !== undefined || item.resources !== undefined) &&
+    (item.select !== undefined || item.resources !== undefined || item.id === "test") &&
     item.gate === "beforePR" &&
     (changed === undefined ||
       !item.paths?.length ||

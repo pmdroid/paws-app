@@ -287,7 +287,7 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
     [
       'specVersion: "0.1"',
       "items:",
-      "  - id: test",
+      "  - id: unit",
       "    kind: command",
       "    gate: beforePR",
       '    exec: ["bun", "test"]',
@@ -308,19 +308,25 @@ test("mainTestChecks leaves out a test check that the changed paths do not trigg
       "    gate: beforePR",
       '    exec: ["bun", "run", "lint"]',
       "    timeoutSeconds: 60",
+      "  - id: test",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["bun", "test", "e2e"]',
+      "    timeoutSeconds: 60",
       "",
     ].join("\n"),
   );
   git("add", ".");
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const check = { id: "test", resources: { cpus: 1.5, memory_gb: 2 } };
+  const check = { id: "unit", resources: { cpus: 1.5, memory_gb: 2 } };
   const suite = { id: "suite", resources: { cpus: 4, memory_gb: 10 } };
-  expect(await mainTestChecks(policy)).toEqual([check, suite]);
-  expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check, suite]);
-  expect(await mainTestChecks(policy, ["README.md"])).toEqual([suite]);
+  const fallback = { id: "test", resources: { cpus: 4, memory_gb: 8 } };
+  expect(await mainTestChecks(policy)).toEqual([check, suite, fallback]);
+  expect(await mainTestChecks(policy, ["src/a.ts", "README.md"])).toEqual([check, suite, fallback]);
+  expect(await mainTestChecks(policy, ["README.md"])).toEqual([suite, fallback]);
   const head = execFileSync("git", ["-C", policy, "rev-parse", "HEAD"]).toString().trim();
-  expect(await mainTestChecks(policy, undefined, head)).toEqual([check, suite]);
+  expect(await mainTestChecks(policy, undefined, head)).toEqual([check, suite, fallback]);
   expect(await mainTestChecks(policy, undefined, "0".repeat(40))).toBeNull();
 });
 
