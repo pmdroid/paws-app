@@ -343,10 +343,7 @@ test("the turn ladder puts a quota pause, a tool wait and start rows ahead of ru
   expect(await phase("item")).toMatchObject({ text: "Preparing on box", since: iso(NOW + 5) });
   const turn = operation("turn", "agent_working");
   await turn.begin({ runnerName: "box" });
-  const working = await phase("item");
-  expect(working).toMatchObject({ text: "Agent working on box", kind: "working" });
-  await operation("turn", "agent_working").begin({ runnerName: "box" });
-  expect(await phase("item")).toEqual(working!);
+  expect(await phase("item")).toMatchObject({ text: "Agent working on box", kind: "working" });
   await operation("restore", "session_restore").begin({ runnerName: "box" });
   expect((await phase("item"))?.text).toBe("Starting from the last checkpoint on box");
   await seed(db, (q) =>

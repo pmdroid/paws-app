@@ -151,29 +151,20 @@ export function itemPhaseOperation(
     now: () => number;
   },
 ) {
-  const { itemId, source, runId, now } = input;
-  let operationId = input.operationId;
+  const { itemId, operationId, source, runId, now } = input;
   return {
     begin: (context: Record<string, unknown> = {}, code = input.code) =>
       store.transaction(function* (q) {
         const { itemPhaseObservation: o, workItem } = q.t;
         const item = yield* q.one(
-          q.orm.select({ version: workItem.version }).from(workItem).where(eq(workItem.id, itemId)),
+          q.orm
+            .select({ version: workItem.version })
+            .from(workItem)
+            .where(eq(workItem.id, itemId))
+            .for("update"),
         );
         if (!item) return;
-        const current = yield* q.all(
-          q.orm
-            .select({ operationId: o.operationId, code: o.code, itemVersion: o.itemVersion })
-            .from(o)
-            .where(and(eq(o.itemId, itemId), eq(o.source, source))),
-        );
-        const same = current.find((row) => row.code === code && row.itemVersion === item.version);
-        if (same) {
-          operationId = same.operationId;
-          return;
-        }
-        if (current.length)
-          yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
+        yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));
         const at = now();
         yield* q.exec(
           q.orm.insert(o).values({
@@ -201,6 +192,13 @@ export function itemPhaseOperation(
         );
       }),
     end: () =>
+      store.transaction(function* (q) {
+        const { itemPhaseObservation: o } = q.t;
+        yield* q.exec(
+          q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.operationId, operationId))),
+        );
+      }),
+    clear: () =>
       store.transaction(function* (q) {
         const { itemPhaseObservation: o } = q.t;
         yield* q.exec(q.orm.delete(o).where(and(eq(o.itemId, itemId), eq(o.source, source))));

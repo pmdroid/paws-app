@@ -837,8 +837,17 @@ test("a held start shows its step with an unchanged since and leaves no row howe
   await context.reset();
   const record = await context.item();
   await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
-  await exec(
-    sql`INSERT INTO job(queue,payload,run_at,status,locked_until,created_at) VALUES('item.start',${JSON.stringify({ itemId: record.id })}::jsonb,${context.now},'running',${context.now + 10_000_000},${context.now})`,
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.job).values({
+        queue: "item.start",
+        payload: { itemId: record.id },
+        runAt: context.now,
+        status: "running",
+        lockedUntil: context.now + 10_000_000,
+        createdAt: context.now,
+      }),
+    ),
   );
   const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
   const turn = (held: Promise<void>) =>

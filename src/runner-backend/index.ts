@@ -1134,28 +1134,36 @@ export function createRemoteAgentRunner(options: {
         const starting =
           attached || input.prepareOnly || !runId ? undefined : startPhase(input, runId);
         let phaseWrites: Promise<void> = Promise.resolve();
-        const phaseStep = (write: () => Promise<void>) => {
+        const queuePhase = (write: () => Promise<void>) => {
           phaseWrites = phaseWrites
             .then(write)
             .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
+        };
+        const phaseStep = (write: () => Promise<void>) => {
+          queuePhase(write);
           return phaseWrites;
         };
         if (starting) await phaseStep(() => starting.begin());
-        const chosen = attached
-          ? undefined
-          : move.from
-            ? await selectAfterHandover(
-                itemId,
-                placementRequest,
-                limit,
-                move,
-                input.onEvent,
-                input.runId,
-              )
-            : await select(itemId, placementRequest, limit).catch((error: unknown) => {
-                if (!input.prepareOnly || !interruption.unidentified.length) throw error;
-                throw new Error(interruption.unidentified.join("; "), { cause: error });
-              });
+        const chosen = await (
+          attached
+            ? Promise.resolve(undefined)
+            : move.from
+              ? selectAfterHandover(
+                  itemId,
+                  placementRequest,
+                  limit,
+                  move,
+                  input.onEvent,
+                  input.runId,
+                )
+              : select(itemId, placementRequest, limit).catch((error: unknown) => {
+                  if (!input.prepareOnly || !interruption.unidentified.length) throw error;
+                  throw new Error(interruption.unidentified.join("; "), { cause: error });
+                })
+        ).catch(async (error: unknown) => {
+          if (starting) await phaseStep(starting.end);
+          throw error;
+        });
         const selected = attached?.selected ?? chosen!;
         const runPhase = (source: string, code: string) =>
           itemPhaseOperation(store, {
@@ -1168,6 +1176,10 @@ export function createRemoteAgentRunner(options: {
           });
         const restoring = runPhase("restore", "session_new");
         const turning = closeoutWork ? undefined : runPhase("turn", "agent_working");
+        if (!attached) {
+          queuePhase(restoring.clear);
+          if (turning) queuePhase(turning.clear);
+        }
         let turnStarted = false;
         const restored = (code: string, reason?: string) =>
           phaseStep(async () =>
@@ -1184,12 +1196,12 @@ export function createRemoteAgentRunner(options: {
           if (!starting) return;
           const next = nextStart[marker];
           if (next === "issue")
-            void phaseStep(async () => {
+            queuePhase(async () => {
               const runner = await runnerName(selected.id);
               await starting.advance(next, { runnerName: runner });
             });
-          else if (next) void phaseStep(() => starting.advance(next));
-          else if (marker === "issue") void phaseStep(starting.end);
+          else if (next) queuePhase(() => starting.advance(next));
+          else if (marker === "issue") queuePhase(starting.end);
         };
         phase("placement");
         const controller = new AbortController();
@@ -1283,7 +1295,7 @@ export function createRemoteAgentRunner(options: {
             phase("first_tool_call");
             if (turning && !turnStarted) {
               turnStarted = true;
-              void phaseStep(async () => {
+              queuePhase(async () => {
                 await restoring.end();
                 await turning.begin({ runnerName: await runnerName(selected.id) });
               });
@@ -3672,10 +3684,6 @@ export function createRemoteAgentRunner(options: {
             ledger,
           );
         } finally {
-          if (runId && !input.prepareOnly)
-            await startPhase(input, runId)
-              .end()
-              .catch((error: unknown) => journalCaught(error, "runner-backend.startPhase", itemId));
           if (runId) readers.delete(runId);
           toldLost.delete(itemId);
         }
