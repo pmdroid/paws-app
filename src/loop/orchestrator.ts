@@ -125,6 +125,7 @@ import type { ItemRunnerVerdicts, RunnerHostRefusal } from "../db";
 import { canReportProgressSteps as canReportSessionProgressSteps } from "./activity-policy";
 import { reaskDeadQuestion } from "./dead-question";
 import { finishOpenedSessions } from "./session-done";
+import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
 import {
@@ -422,8 +423,6 @@ import {
   isAgentServiceError,
   USAGE_LIMIT_RETRY_MS,
   usageLimitNotice,
-  ordinal,
-  queueLine,
   systemClock,
   parseLinearCommand,
   errorSummary,
@@ -467,9 +466,7 @@ import {
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
   completeArtifactTaskSteps,
-  getQueuePosition,
   clearQueueWait,
-  queueWaitSince,
   announceLinearTurnSteps,
   artifactPublicationReadySteps,
   assertLinearSessionCleanupSteps,
@@ -699,7 +696,6 @@ import {
   type IssueVmPlacement,
   type ItemAdmission,
   type ItemWait,
-  overlapLine,
   type SchedulerOptions,
 } from "../scheduler";
 import type {
@@ -834,7 +830,7 @@ import {
   withoutPawsComments,
   withoutUntrustedComments,
 } from "./review-replies";
-import { deliverGitHubOutbox, feedbackNoticeSteps, queuedNoticeSteps } from "./fix-round-notice";
+import { deliverGitHubOutbox, feedbackNoticeSteps } from "./fix-round-notice";
 import { suggestedFindingsSection } from "./pull-comments";
 import {
   acceptedSuggestions,
@@ -11598,7 +11594,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             }.bind(this),
           }
         : {}),
-      onWaiting: (itemIds) => this.noteQueued(itemIds),
+      onWaiting: (itemIds) => noteQueued(this.waitNoteState(), itemIds),
       onWaits: async (waits) => {
         await this.noteWaits(waits, modelVerdicts);
         await this.finishOpenedSessions();
@@ -11886,147 +11882,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     waits: readonly ItemWait[],
     modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
   ): Promise<void> {
-    const current = new Set(waits.map((wait) => wait.itemId));
-    for (const itemId of this.waitFaces.keys())
-      if (!current.has(itemId)) this.waitFaces.delete(itemId);
-    for (const wait of waits)
-      await this.store.transaction((q) =>
-        this.noteWaitSteps(q, wait, modelVerdicts?.get(wait.itemId)),
-      );
+    await noteWaits(this.waitNoteState(), waits, modelVerdicts);
   }
 
-  private *noteWaitSteps(q: Q, given: ItemWait, verdicts?: ItemRunnerVerdicts): Steps<void> {
-    const wait = sortedWait(given);
-    const round =
-      wait.kind === "runner" && wait.restart ? yield* fixRoundsSteps(q, wait.itemId) : 0;
-    const face = JSON.stringify([wait, round]);
-    if (this.waitFaces.get(wait.itemId) === face) return;
-    const item = yield* getWorkItemSteps(
-      q,
-      wait.itemId,
-      wait.kind === "runner" && !!verdicts?.model,
-    );
-    if (!item || item.version !== wait.version || item.sessionKey !== wait.sessionId) return;
-    if (wait.kind === "runner" && verdicts?.model) {
-      if (verdicts.awaitingModelAnswer) return;
-      const options = missingModelOptions(verdicts.runners);
-      if (
-        options &&
-        (yield* this.askMissingModelSteps(
-          q,
-          item,
-          new RunnerModelUnavailable("implementer", verdicts.agent, verdicts.model, options, []),
-        ))
-      )
-        return;
-    }
-    if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-      const state = this.progressPostState();
-      yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
-        deduplicateThought: false,
-      });
-      this.waitFaces.set(wait.itemId, face);
-      return;
-    }
-    const mode = yield* getTaskModeSteps(q, item.id);
-    const progress = yield* sessionProgressSteps(
-      this.sessionActivityState(),
-      q,
-      item,
-      isResponseTaskMode(mode) ? mode : "code",
-    );
-    if (!progress) return;
-    const name = item.linearIdentifier;
-    if (wait.kind === "blocked") {
-      const blockers = wait.blockers.length ? wait.blockers.join(", ") : "a blocking issue";
-      yield* progress.wait(q, `Waiting for ${blockers}`, `${name}: waiting for ${blockers}`, true);
-    } else if (wait.kind === "overlap") {
-      const reason = overlapLine(wait.blocker, wait.files, wait.start);
-      yield* progress.wait(
-        q,
-        reason.charAt(0).toUpperCase() + reason.slice(1),
-        `${name} held: ${reason}`,
-        true,
-      );
-    } else if (wait.kind === "runner" && wait.restart) {
-      const limit = yield* this.fixAttemptLimitSteps(q, item, wait.restart);
-      const restarted = yield* latestRestartEventSteps(q, item.id);
-      if (restarted) yield* progress.restart(q, wait.restart, round, restarted.version, limit);
-      yield* progress.restartWait(
-        q,
-        `${name}: waiting for a runner to ${
-          wait.restart === "ci"
-            ? `fix CI (${round} of ${limit})`
-            : wait.restart === "review"
-              ? `address the review (${round} of ${limit})`
-              : wait.restart === "conflict"
-                ? "resolve a merge conflict"
-                : `fix Closeout findings (${round} of ${limit})`
-        }`,
-      );
-    } else if (wait.kind === "runner")
-      yield* progress.wait(
-        q,
-        "Wait for a runner",
-        wait.noRunner
-          ? `${name}: ${wait.noRunner}`
-          : `${name}: ${ordinal(wait.position)} in line for a runner`,
-      );
-    else if (wait.kind === "paused")
-      yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
-    else if (wait.kind === "startup_pause")
-      yield* progress.wait(q, "Wait for new starts to resume", `${name}: ${wait.line}`, true);
-    else yield* progress.status(q, `${name}: recovering an interrupted turn`);
-    this.waitFaces.set(wait.itemId, face);
-  }
-
-  private async noteQueued(itemIds: readonly string[]): Promise<void> {
-    const now = this.now();
-    const hours = this.queueStartTimeoutHours();
-    for (const id of itemIds) {
-      const item = await this.store.run((q) => getWorkItemSteps(q, id));
-      if (!item || item.state !== "queued" || item.cancelRequested) continue;
-      if (await this.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
-      const name = item.linearIdentifier ?? "this issue";
-      if (
-        now - (await queueWaitSince(this.store, item.id, item.version, now)) >=
-        hours * 3_600_000
-      ) {
-        await this.store.transaction((q) =>
-          failWorkItemSteps(
-            q,
-            item,
-            "start_timeout",
-            `Paws couldn't start ${name} within ${hours === 1 ? "1 hour" : `${hours} hours`} because every runner slot stayed busy. Delegate it again to retry.`,
-            now,
-          ),
-        );
-        continue;
-      }
-      await this.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
-      const sessionId = this.activitySession(item);
-      if (sessionId === null) continue;
-      const position = await getQueuePosition(this.store, item.id);
-      const reason = position?.waitingFor?.kind === "slots" ? null : (position?.waitingFor ?? null);
-      await this.store.transaction((q) =>
-        enqueueOutboxOnceSteps(q, {
-          target: OUTBOX_ACTIVITY.target,
-          op: OUTBOX_ACTIVITY.op,
-          orderingKey: sessionId,
-          idempotencyKey: `queued:${item.id}:${item.version}${reason ? `:${reason.kind}:${reason.text}` : ""}`,
-          payload: {
-            sessionId,
-            kind: "thought",
-            body: reason
-              ? reason.kind === "quota"
-                ? `Queued. ${usageLimitLine(reason.agent ?? "the agent", reason.until ?? null)}. Paws starts ${name} when the quota is back or a runner can take it.`
-                : `Queued. ${reason.text}. Paws starts ${name} once a runner can take it.`
-              : `${position ? queueLine(position) : "Queued: every runner slot is busy."} Paws starts ${name} when a slot frees.`,
-          },
-          now,
-        }),
-      );
-    }
+  private waitNoteState(): WaitNoteState {
+    return {
+      store: this.store,
+      waitFaces: () => this.waitFaces,
+      now: () => this.now(),
+      tracker: () => this.tracker,
+      jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
+      askMissingModelSteps: (q, item, missing) => this.askMissingModelSteps(q, item, missing),
+      fixAttemptLimitSteps: (q, item, reason) => this.fixAttemptLimitSteps(q, item, reason),
+      queueStartTimeoutHours: () => this.queueStartTimeoutHours(),
+    };
   }
 
   private async leaveCoolingAgent(
@@ -16875,13 +16744,6 @@ function usageResetAt(error: unknown): number | null {
   if (!(error instanceof Error) || error.name !== "UsageLimitPause") return null;
   const resumeAt = (error as Error & { resumeAt?: unknown }).resumeAt;
   return typeof resumeAt === "number" && Number.isFinite(resumeAt) ? resumeAt : null;
-}
-
-function sortedWait(wait: ItemWait): ItemWait {
-  const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
-  if (wait.kind === "blocked") return { ...wait, blockers: wait.blockers.toSorted(natural) };
-  if (wait.kind === "overlap") return { ...wait, files: wait.files.toSorted(natural) };
-  return wait;
 }
 
 function narrowKey(itemId: string): string {
