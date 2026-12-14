@@ -123,7 +123,9 @@ export function runnerVerdictsMissingLine(
       if (audience === "restricted" || !missing.access) return "Waiting for access";
       if (missing.access === "repository")
         return missing.denied ? "Repository access required" : "Waiting for repository access";
-      return missing.denied ? "Active workspace membership required" : "Waiting for workspace access";
+      return missing.denied
+        ? "Active workspace membership required"
+        : "Waiting for workspace access";
     case "authority_changed":
       return "Rechecking who can run this issue";
     case "unreported":

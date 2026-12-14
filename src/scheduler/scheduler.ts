@@ -1363,7 +1363,8 @@ async function admit(
     }
     for (const [itemId, { previous, from, minutes, stored }] of tentative) {
       const to = choices.get(itemId);
-      const target = to && runnerVerdictsOnly(answers.get(itemId))?.runners.find((r) => r.id === to)?.name;
+      const target =
+        to && runnerVerdictsOnly(answers.get(itemId))?.runners.find((r) => r.id === to)?.name;
       const item = byId.get(itemId)!;
       if (
         !admitted.includes(itemId) ||
