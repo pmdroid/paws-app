@@ -19,7 +19,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/;
 const GOVERNMENT = new Set(["us1-fed", "us2-fed", "gov", "ddog-gov"]);
 
 export const NO_FEDERATION_FALLBACK =
-  "Connect Datadog with a scoped service access token instead: create an expiring token for the same service account with only Monitors Read and connect it as Paws's Datadog token connection. Paws never switches to a token, or to a person's account, on its own.";
+  "Connect Datadog with a scoped service access token instead: in Datadog, create an expiring service access token for the same service account with only MCP Read and Monitors Read, and save it in Paws's Datadog settings. Paws never switches to a token, or to a person's account, on its own.";
 
 export function datadogApiOrigin(site: DatadogSite): string {
   if (site === "us1") return "https://api.datadoghq.com";

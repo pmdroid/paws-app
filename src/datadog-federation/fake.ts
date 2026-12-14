@@ -34,7 +34,11 @@ export function fakeDatadog(options: {
     string,
     { orgUuid: string; account: FakeDatadogAccount; expiresAt: number }
   >();
-  const state = { revoked: new Set<string>(), answerOrg: null as string | null };
+  const state = {
+    revoked: new Set<string>(),
+    answerOrg: null as string | null,
+    monitors: [] as Record<string, unknown>[],
+  };
 
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -103,6 +107,8 @@ export function fakeDatadog(options: {
         token,
       );
     }
+    if (method === "GET" && url.startsWith(`${datadogUrl(options.site, "monitors")}?`))
+      return record(reply({ monitors: state.monitors }), token);
     return record(reply({ errors: ["Not Found"] }, 404), token);
   };
 

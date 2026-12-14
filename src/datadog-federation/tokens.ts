@@ -32,6 +32,8 @@ function classifyDatadog(error: unknown): DatadogFederationAccessError {
   return refused("unavailable", `Paws could not get a Datadog token${status}.`);
 }
 
+export type DatadogTokens = ReturnType<typeof openDatadogTokens>;
+
 export function openDatadogTokens(options: {
   sessions: AwsSessions;
   api: DatadogRestApi;

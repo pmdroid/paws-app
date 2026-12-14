@@ -1,4 +1,4 @@
-export { DatadogApiError, httpDatadogRestApi, type DatadogFetch } from "./api";
+export { DatadogApiError, httpDatadogRestApi, type DatadogFetch, type DatadogRestApi } from "./api";
 export {
   DatadogFederationError,
   NO_FEDERATION_FALLBACK,
@@ -7,4 +7,9 @@ export {
   type DatadogFederationConfig,
 } from "./config";
 export { fakeDatadog, type FakeDatadogAccount } from "./fake";
-export { DatadogFederationAccessError, openDatadogTokens, type DatadogTokenKey } from "./tokens";
+export {
+  DatadogFederationAccessError,
+  openDatadogTokens,
+  type DatadogTokenKey,
+  type DatadogTokens,
+} from "./tokens";
