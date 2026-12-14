@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { routeHref } from "./route";
 import { onSettingsRoleChange, settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { saveBar, settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
@@ -27,15 +28,23 @@ export type SlackModelView = {
   providers: Provider[];
 };
 type Checked = { ok: boolean; view: SlackModelView };
+export type SlackChannelView = {
+  installed: { teamId: string } | null;
+  channel: { teamId: string; channelId: string; revision: number; current: boolean } | null;
+};
+/** `bot` is known only after Slack confirmed or refused the bot's membership. */
+type ChannelCard = SlackChannelView & { bot?: boolean; error?: string };
 export type SlackAgentState = {
   data: SlackModelView | null;
   error: string | null;
   notice: string | null;
   dirty: boolean;
   choice?: string;
+  channel?: ChannelCard;
 };
 
 const MODEL_PATH = "/api/settings/slack-model";
+const CHANNEL_PATH = "/api/workspaces/slack/channel";
 const CONTROLS = ":is(#slack-agent-settings, #page-chrome) :is(button, input, select)";
 
 const when = (at: number | null) => (at === null ? "" : new Date(at).toLocaleString());
@@ -155,6 +164,53 @@ function verifySection(data: SlackModelView, view: SlackAgentState): string {
   );
 }
 
+function channelSection(card: ChannelCard | undefined): string {
+  if (!card) return "";
+  const head = settingsSection("Channel access");
+  if (card.error)
+    return `${head}<p id="slack-agent-channel-state" class="settings-message err" role="alert">${esc(card.error)}</p>`;
+  const integrations = routeHref({ view: "workspace", page: "integrations" });
+  const install = settingsRow(
+    { label: "Slack installation", hint: "Connect, reconnect or revoke Slack in Integrations." },
+    `<p id="slack-agent-install" role="status">${card.installed ? `Installed in Slack team ${esc(card.installed.teamId)}.` : "Slack isn't connected to this workspace."}</p><div class="row"><a class="btn" data-variant="ghost" href="${integrations}">Open Integrations</a></div>`,
+  );
+  const { channel, installed } = card;
+  if (channel?.current) {
+    const [bot, text] =
+      card.bot === true
+        ? ["present", "The Paws bot is in the channel."]
+        : card.bot === false
+          ? [
+              "absent",
+              "Slack refused the channel: the Paws bot isn't in it, or it is no longer an internal public channel. Invite the bot in Slack, then check again.",
+            ]
+          : ["unknown", "Not checked with Slack yet."];
+    return `${head}${install}${settingsRow(
+      { label: "Approved channel", hint: "Approved by an admin for this Slack installation." },
+      `<p id="slack-agent-channel-state" data-channel-state="approved" role="status">${esc(channel.channelId)} is approved (revision ${channel.revision}).</p>`,
+    )}${settingsRow(
+      {
+        label: "Paws bot",
+        hint: "Asks Slack whether the bot is still in the channel. The approval doesn't change.",
+      },
+      `<p id="slack-agent-bot" data-bot-state="${bot}" role="status">${text}</p><div class="row"><button class="btn" id="slack-agent-bot-check" type="button" data-slack-agent="bot">Check with Slack</button></div>`,
+    )}`;
+  }
+  if (!installed)
+    return `${head}${install}<p id="slack-agent-channel-state" data-channel-state="none">Connect Slack before approving a channel.</p>`;
+  const state = channel
+    ? `${esc(channel.channelId)} was approved for an earlier Slack installation. Confirm it again or choose another channel.`
+    : "No channel is approved. Invite the Paws bot to an internal public channel in Slack, then confirm the channel ID.";
+  return `${head}${install}<form id="slack-agent-channel-form" novalidate>${settingsRow(
+    {
+      label: "Channel",
+      controlId: "slack-agent-channel-id",
+      hint: "The ID from the channel's details in Slack, such as C0123ABCD. Paws checks it with Slack before approving it.",
+    },
+    `<p id="slack-agent-channel-state" data-channel-state="${channel ? "stale" : "none"}" role="status">${state}</p><input id="slack-agent-channel-id" name="channelId" type="text" autocomplete="off" spellcheck="false" value="${esc(channel?.channelId ?? "")}"><div class="row"><button class="btn primary" type="submit">Confirm channel</button></div>`,
+  )}</form>`;
+}
+
 const feedback = (error: string | null, notice: string | null) =>
   error
     ? `<p class="settings-message err" role="alert">${esc(error)}</p>`
@@ -165,7 +221,7 @@ export function renderSlackAgentSettings(view: SlackAgentState): string {
   const { data } = view;
   if (!data)
     return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading the Slack agent…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-slack-agent="reload">Try again</button></div>' : ""}`;
-  return `${backendRow(data)}<form id="slack-agent-form" novalidate>${modelSection(data, view.choice)}</form>${keySection(data, view.dirty, (view.choice ?? data.provider ?? "") === (data.provider ?? ""))}${verifySection(data, view)}`;
+  return `${channelSection(view.channel)}${backendRow(data)}<form id="slack-agent-form" novalidate>${modelSection(data, view.choice)}</form>${keySection(data, view.dirty, (view.choice ?? data.provider ?? "") === (data.provider ?? ""))}${verifySection(data, view)}`;
 }
 
 export function renderSlackAgentChrome(view: SlackAgentState): string {
@@ -214,6 +270,13 @@ async function request<T>(engine: string, path: string, method: string, body?: u
 }
 
 const get = (target: string) => request<SlackModelView>(target, MODEL_PATH, "GET");
+const channelOf = (target: string, method = "GET", channelId?: string) =>
+  request<SlackChannelView>(
+    target,
+    CHANNEL_PATH,
+    method,
+    channelId === undefined ? undefined : { channelId },
+  );
 const send = (path: string, method: string, body: object) => (target: string) =>
   request<SlackModelView>(target, `${MODEL_PATH}${path}`, method, body);
 
@@ -291,7 +354,35 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
     if (check.state === "failed" && old) check.state = "outdated";
     return (view.data = { ...rest, key, check });
   };
-  const load = () => run("Loading the Slack agent…", get, (data) => (model(data), null));
+  const load = () =>
+    run(
+      "Loading the Slack agent…",
+      (target) =>
+        Promise.all([
+          get(target),
+          channelOf(target).catch((error: Error): ChannelCard => {
+            journalCaught(error, "slack-agent-settings.channel", null);
+            return { installed: null, channel: null, error: error.message };
+          }),
+        ]),
+      ([data, channel]) => (model(data), (view.channel = channel), null),
+    );
+  const checkBot = async (target: string): Promise<ChannelCard> => {
+    const [shown, now] = [view.channel?.channel, await channelOf(target)];
+    const same = now.channel?.current && now.channel.channelId === shown?.channelId;
+    if (!same || now.channel?.revision !== shown?.revision) {
+      view.channel = now;
+      throw Object.assign(new Error("The channel changed in another tab."), { status: 409 });
+    }
+    // Paws approves the same channel again without a new revision; Slack checks the bot.
+    return channelOf(target, "PUT", now.channel!.channelId).then(
+      (data) => ({ ...data, bot: true }),
+      (error: { status?: number }) => {
+        if (error.status === 422) return { ...now, bot: false };
+        throw error;
+      },
+    );
+  };
   const revision = () => ({ expectedRevision: view.data?.revision ?? 0 });
   const reset = () => {
     generation += 1;
@@ -304,6 +395,13 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
     const action = button?.dataset.slackAgent;
     if (!action || !settingsAreEditable()) return;
     if (action === "reload") return void load();
+    if (action === "bot")
+      return void run(
+        "Checking with Slack…",
+        checkBot,
+        (card) => ((view.channel = card), null),
+        true,
+      );
     if (action === "check")
       return void run(
         "Testing the connection…",
@@ -346,6 +444,16 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
     if (!form.id.startsWith("slack-agent-")) return;
     event.preventDefault();
     if (!settingsAreEditable() || !view.data || busy) return;
+    if (form.id === "slack-agent-channel-form") {
+      const channelId = form.querySelector<HTMLInputElement>('[name="channelId"]')?.value.trim();
+      if (!channelId) return say((view.error = "Enter the channel ID."), null);
+      return void run(
+        "Confirming the channel with Slack…",
+        (target) => channelOf(target, "PUT", channelId),
+        (card) => ((view.channel = { ...card, bot: true }), "Channel approved."),
+        true,
+      );
+    }
     if (form.id === "slack-agent-form") {
       const body = slackAgentDraft(form, view.data.revision);
       if (unchanged(body, view.data)) {
@@ -386,7 +494,7 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
     if (check && view.data)
       [check.dataset.checkState, check.textContent] = checkText(view.data, true);
     const locked =
-      "[data-slack-agent]:not(#slack-agent-rollback), #slack-agent-key-form input, #slack-agent-key-form button";
+      "[data-slack-agent]:not(#slack-agent-rollback, #slack-agent-bot-check), #slack-agent-key-form input, #slack-agent-key-form button";
     for (const control of root?.querySelectorAll(locked) ?? [])
       control.setAttribute("disabled", "");
     document.querySelector('[type="reset"][form="slack-agent-form"]')?.removeAttribute("disabled");
