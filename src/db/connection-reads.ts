@@ -1,5 +1,4 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import type { Q } from "./db";
 import type { runConnectionRead } from "./schema-pg";
 
@@ -34,26 +33,5 @@ export function* connectionReadsSteps(q: Q, itemId: string, runIds: readonly str
       .from(read)
       .where(and(eq(read.itemId, itemId), inArray(read.runId, [...runIds])))
       .orderBy(read.createdAt, read.grantId),
-  );
-}
-
-export function* blockerReadRunsSteps(q: Q, blockedItemId?: string) {
-  const { runConnectionRead: read, taskBlock, workItem } = q.t;
-  const blocked = alias(workItem, "blocked");
-  return yield* q.all(
-    q.orm
-      .selectDistinct({ itemId: read.itemId, runId: read.runId })
-      .from(read)
-      .innerJoin(workItem, and(eq(workItem.id, read.itemId), eq(workItem.currentRunId, read.runId)))
-      .innerJoin(taskBlock, eq(taskBlock.blockerLinearIssueId, workItem.linearIssueId))
-      .innerJoin(
-        blocked,
-        and(
-          eq(blocked.linearIssueId, taskBlock.blockedLinearIssueId),
-          eq(blocked.delegationId, workItem.delegationId),
-          blockedItemId === undefined ? eq(blocked.state, "queued") : eq(blocked.id, blockedItemId),
-        ),
-      )
-      .where(inArray(workItem.state, ["merged", "completed"])),
   );
 }

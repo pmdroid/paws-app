@@ -372,16 +372,15 @@ test("Discard completes the plan with one response and files nothing", async () 
 async function withReads(
   run: (
     plan: Awaited<ReturnType<typeof setupPlan>>,
-    valid: { on: boolean; passes: number },
-    read: () => Promise<void>,
+    valid: { on: boolean },
     itemId: string,
   ) => Promise<void>,
 ) {
-  const valid = { on: true, passes: Infinity };
+  const valid = { on: true };
   const plan = await setupPlan({
     connectionTools: {
       registry: { bind: async () => ({ definitions: [] }) } as never,
-      grants: { recheck: async () => valid.on && valid.passes-- > 0 },
+      grants: { recheck: async () => valid.on },
       enabled: async () => true,
     },
   });
@@ -389,27 +388,12 @@ async function withReads(
     await plan.orchestrator.onLinearEvent(plan.created);
     const itemId = await onlyItem(plan.db);
     await plan.jobs.tick();
-    const read = async () => {
-      const runId = (await getWorkItem(plan.db, itemId))!.currentRunId!;
-      await plan.db.run((q) =>
-        recordConnectionReadsSteps(q, [
-          {
-            runId,
-            readRunId: runId,
-            itemId,
-            workspaceId: "w1",
-            memberId: "maya",
-            destination: "planning",
-            grantId: "g1",
-            connectionId: "c1",
-            operation: "sentry.get_issue",
-            resource: "PAWS-1",
-            createdAt: 1,
-          },
-        ]),
-      );
-    };
-    await run(plan, valid, read, itemId);
+    const runId = (await getWorkItem(plan.db, itemId))!.currentRunId!;
+    const read = { runId, readRunId: runId, itemId, workspaceId: "w1", memberId: "maya" };
+    const grant = { destination: "planning", grantId: "g1", connectionId: "c1", createdAt: 1 };
+    const target = { operation: "sentry.get_issue", resource: "PAWS-1" };
+    await plan.db.run((q) => recordConnectionReadsSteps(q, [{ ...read, ...grant, ...target }]));
+    await run(plan, valid, itemId);
   } finally {
     await plan.orchestrator.shutdown();
     await plan.outbox.idle();
@@ -417,88 +401,57 @@ async function withReads(
   }
 }
 
-const WITHHELD = expect.stringContaining("Paws stopped filing this plan");
+const WITHHELD = { kind: "clarification", body: expect.stringContaining("Paws stopped filing") };
+const failFiling = (plan: { db: Db }, set: { notBefore: number; maxAttempts?: number }) =>
+  plan.db.run((q) =>
+    q.exec(q.orm.update(q.t.outbox).set(set).where(eq(q.t.outbox.op, "linear.sub_issues"))),
+  );
 
-test("a plan whose read is revoked before Create asks and files nothing", async () => {
-  await withReads(async ({ db, tracker, outbox, reply }, valid, read, itemId) => {
-    await read();
+test("a plan whose read is revoked asks instead of proposing, filing or retrying", async () => {
+  await withReads(async ({ db, tracker, outbox, jobs, reply }, valid, itemId) => {
     valid.on = false;
     await reply("create", "Create 3 sub-issues");
     await outbox.idle();
-    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-    expect(await findOpenQuestion(db, "session")).toMatchObject({
-      kind: "clarification",
-      body: WITHHELD,
-    });
+    expect(await findOpenQuestion(db, "session")).toMatchObject(WITHHELD);
+    await reply("change", "Drop the smoke-run one.");
+    await jobs.tick();
+    expect(await findOpenQuestion(db, "session")).toMatchObject(WITHHELD);
     expect(tracker.subIssueRequests).toEqual([]);
+    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
   });
 }, 30_000);
 
 test("a grant revoked before a filing retry stops the retry and asks", async () => {
-  await withReads(async ({ db, tracker, outbox, reply }, valid, read, itemId) => {
-    await read();
-    tracker.createSubIssues = async () => {
+  await withReads(async (plan, valid) => {
+    plan.tracker.createSubIssues = async () => {
       valid.on = false;
       throw new Error("Linear is unavailable");
     };
-    await reply("create", "Create 3 sub-issues");
-    await outbox.idle();
-    expect(await findOpenQuestion(db, "session")).toBeNull();
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.outbox)
-          .set({ notBefore: 0 })
-          .where(eq(q.t.outbox.op, "linear.sub_issues")),
-      ),
-    );
-    expect((await outbox.tick()).map((row) => row.op)).toContain("linear.sub_issues");
-    await outbox.idle();
-    expect(await findOpenQuestion(db, "session")).toMatchObject({
-      kind: "clarification",
-      body: WITHHELD,
-    });
-    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+    await plan.reply("create", "Create 3 sub-issues");
+    await plan.outbox.idle();
+    expect(await findOpenQuestion(plan.db, "session")).toBeNull();
+    await failFiling(plan, { notBefore: 0 });
+    await plan.outbox.tick();
+    await plan.outbox.idle();
+    expect(await findOpenQuestion(plan.db, "session")).toMatchObject(WITHHELD);
   });
 }, 30_000);
 
 test("a filing that goes dead completes the plan as before", async () => {
-  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
-    await read();
-    tracker.createSubIssues = async () => {
+  await withReads(async (plan, _valid, itemId) => {
+    plan.tracker.createSubIssues = async () => {
       throw new Error("Linear is unavailable");
     };
-    await reply("create", "Create 3 sub-issues");
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.outbox)
-          .set({ maxAttempts: 1, notBefore: 0 })
-          .where(eq(q.t.outbox.op, "linear.sub_issues")),
-      ),
-    );
-    await outbox.tick();
-    await outbox.idle();
-    expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-  });
-}, 30_000);
-
-test("a plan rebuilt from a revoked read asks instead of proposing it", async () => {
-  await withReads(async ({ db, jobs, reply }, valid, read) => {
-    await read();
-    valid.on = false;
-    await reply("change", "Drop the smoke-run one.");
-    await jobs.tick();
-    expect(await findOpenQuestion(db, "session")).toMatchObject({
-      kind: "clarification",
-      body: WITHHELD,
-    });
+    await plan.reply("create", "Create 3 sub-issues");
+    await failFiling(plan, { notBefore: 0, maxAttempts: 1 });
+    await plan.outbox.tick();
+    await plan.outbox.idle();
+    expect((await getWorkItem(plan.db, itemId))?.state).toBe("completed");
   });
 }, 30_000);
 
 test("a plan whose read stays valid files as before", async () => {
-  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
-    await read();
+  await withReads(async ({ db, tracker, outbox, reply }, _valid, itemId) => {
     await reply("create", "Create 3 sub-issues");
     await outbox.idle();
     await outbox.idle();

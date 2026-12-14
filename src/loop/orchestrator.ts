@@ -113,7 +113,6 @@ import {
   takeRunnerSetupResumeSteps,
   insertRunSteps,
   carryConnectionReadsSteps,
-  blockerReadRunsSteps,
   setCurrentRunSteps,
   claimRunSteps,
   runOwnerSteps,
@@ -4520,7 +4519,9 @@ export class Orchestrator {
             prepareIssueVm(this.issueVmPlacementState(), current, issueVm, ownFirst)
         : undefined;
     try {
-      const handoff = readString(payload, "handoff") ?? undefined;
+      const saved = readString(payload, "handoff") ?? undefined;
+      const handoff =
+        saved && job.queue === JOB_KIND.start ? await this.dependencyHandoff(loaded.id) : saved;
       const freshRun = (current: WorkItemRecord) =>
         readBoolean(payload, "freshRun") === true &&
         readString(payload, "runId") === current.currentRunId;
@@ -11659,35 +11660,26 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async dependencyHandoff(itemId: string): Promise<string | undefined> {
-    const passed = await this.passedHandoffRuns(itemId);
-    return await this.store.run((q) => this.dependencyHandoffSteps(q, itemId, passed));
-  }
-
-  private async passedHandoffRuns(blockedItemId?: string): Promise<Set<string>> {
+    const blockers = await this.store.run(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId);
+      return item ? yield* landedTaskBlockersSteps(q, item.delegationId, item.linearIssueId) : [];
+    });
     const passed = new Set<string>();
-    const runs = await this.store
-      .run((q) => blockerReadRunsSteps(q, blockedItemId))
-      .catch((error: unknown) => {
-        journalCaught(error, "loop.handoffReads", blockedItemId ?? null);
-        return [];
-      });
-    for (const { itemId, runId } of runs)
+    for (const { id, runId } of blockers) {
+      const runIds = runId ? [runId] : [];
+      const tools = this.options.connectionTools;
       if (
-        await readsPublishable({
-          tools: this.options.connectionTools,
-          store: this.store,
-          itemId,
-          runIds: [runId],
-        }).catch(() => false)
+        await readsPublishable({ tools, store: this.store, itemId: id, runIds }).catch(() => false)
       )
-        passed.add(runId);
-    return passed;
+        passed.add(runId ?? "");
+    }
+    return await this.store.run((q) => this.dependencyHandoffSteps(q, itemId, passed));
   }
 
   private *dependencyHandoffSteps(
     q: Q,
     itemId: string,
-    passed: ReadonlySet<string>,
+    passed: ReadonlySet<string> = new Set(),
   ): Steps<string | undefined> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
@@ -11741,13 +11733,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
     const missingAccounts = new Map<string, MissingAgentAccount>();
     const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
-    const passed = await this.passedHandoffRuns();
     await dispatch(this.store, {
       ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
-      handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId, passed),
+      handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
       sessionFor: (q, itemId) => itemSessionSteps(q, itemId),
       admissionRepository: (itemId, version) => {
         const entry = this.repositoryAdmissions.get(itemId);

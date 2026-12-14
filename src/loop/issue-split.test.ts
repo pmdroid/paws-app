@@ -167,33 +167,25 @@ test("a split from a turn with a valid read is asked; a revoked read shows and f
   expect((await db.run((q) => getWorkItemSteps(q, "b")))!.state).toBe("running");
 });
 
-test("an approved split rechecks its reads before filing", async () => {
+test("a split question and an approved split recheck their reads before delivery", async () => {
   const { db, item, tracker } = await workspace();
   await (await item("d", async () => true)).propose(["One", "Two"]);
   const questionId = (await splitOf(db, "d"))[0]!.questionId!;
   const question = (await db.run((q) => getQuestionSteps(q, questionId)))!;
+  const deliver = async (op: string) => {
+    const rows = await db.run((q) => listOutboxSteps(q, "session-d"));
+    const plans = { publishable: async () => false, completed: async () => {} };
+    const tail = [undefined, undefined, undefined, 0, undefined] as const;
+    const row = rows.find((entry) => entry.op === op)!;
+    await deliverLinearOutbox(row, tracker, async () => {}, undefined, db, ...tail, plans);
+  };
+  await deliver("elicitation");
+  expect(tracker.questions.at(-1)?.body).toContain("Paws withheld this proposal");
   await db.transaction((q) => answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20));
-  const [row] = (await db.run((q) => listOutboxSteps(q, "session-d"))).filter(
-    (entry) => entry.op === "linear.split",
-  );
-  const [split] = await splitOf(db, "d");
-  const filed = { id: "child", identifier: "ENG-9", url: null, title: "One" };
-  await db.transaction((q) => recordSplitFiledSteps(q, split!.id, [filed as never], 30));
-  const plans = { publishable: async () => false, completed: async () => {} };
-  await deliverLinearOutbox(
-    row!,
-    tracker,
-    async () => {},
-    undefined,
-    db,
-    ...([undefined, undefined, undefined, 0, undefined] as const),
-    plans,
-  );
+  await deliver("linear.split");
   expect(tracker.subIssueRequests).toEqual([]);
-  const withheld = (await db.run((q) => listOutboxSteps(q, "session-d"))).filter((entry) =>
-    entry.idempotencyKey.startsWith("split-withheld:"),
-  );
-  expect(withheld).toHaveLength(1);
+  const rows = await db.run((q) => listOutboxSteps(q, "session-d"));
+  expect(rows.filter((row) => row.idempotencyKey.startsWith("split-withheld:"))).toHaveLength(1);
 });
 
 test("a rejected or edited proposal does not count toward the ramp", async () => {

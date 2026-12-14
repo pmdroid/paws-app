@@ -51,7 +51,12 @@ import {
 } from "./activity-policy";
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
-import { PLAN_WITHHELD, planFiledResponse, planProjectResponse } from "./plan-proposal";
+import {
+  PLAN_WITHHELD,
+  PROPOSAL_WITHHELD,
+  planFiledResponse,
+  planProjectResponse,
+} from "./plan-proposal";
 import { completeFiledPlanSteps, withholdPlanSteps } from "./plan-steps";
 import { SPLIT_WITHHELD } from "./issue-split";
 import { slackRouted } from "./slack-route";
@@ -272,6 +277,15 @@ export async function deliverLinearOutbox(
     return postSession(payload, tracker, options);
   }
   if (message.op === "elicitation") {
+    const asked = store
+      ? await store.run((q) => getQuestionSteps(q, readString(payload, "questionId") ?? ""))
+      : null;
+    if (
+      (asked?.kind === "plan-approval" || asked?.kind === "split") &&
+      plans &&
+      !(await plans.publishable(asked.itemId))
+    )
+      Object.assign(payload, { body: PROPOSAL_WITHHELD, options: [] });
     if (
       store &&
       !(await store.run((q) =>

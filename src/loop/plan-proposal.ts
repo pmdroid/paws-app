@@ -227,4 +227,7 @@ export const PLAN_DISCARDED = "Discarded the proposal. Nothing was filed.";
 export const PLAN_WITHHELD =
   "Paws stopped filing this plan: the planning work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.";
 
+export const PROPOSAL_WITHHELD =
+  "Paws withheld this proposal: the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. Nothing from it will be filed.";
+
 export const PLAN_WITHHELD_QUESTION = `${PLAN_WITHHELD} If the switch is off, turn it back on and reply to plan again. While a grant this conversation read stays revoked, Paws files no plan from it.`;

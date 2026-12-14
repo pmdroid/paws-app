@@ -10,7 +10,6 @@ import {
   JobLoop,
   OutboxDispatcher,
   bindWorkItemRepository,
-  blockerReadRunsSteps,
   carryConnectionReadsSteps,
   enqueueOutboxOnceSteps,
   getWorkItem,
@@ -732,15 +731,21 @@ test("a dependent gets a blocker's result while its read is valid, and not after
         .values({ blockerLinearIssueId: "issue-item", blockedLinearIssueId: "issue-next" }),
     );
   });
-  expect(await w.db.run((q) => blockerReadRunsSteps(q))).toEqual([
-    { itemId: "item", runId: "run-1" },
-  ]);
   const orchestrator = orchestratorFor(w, pulls().target.client);
   expect(await orchestrator.dependencyHandoff("next")).toContain(
     "item: Timeouts come from PAWS-1.",
   );
   await w.grants.revoke("w1", row.id);
   const withheld = await orchestrator.dependencyHandoff("next");
+  const started = orchestrator as unknown as {
+    dependencyHandoff(id: string): Promise<string | undefined>;
+    executeQueued(job: { queue: string; payload: unknown }): Promise<void>;
+  };
+  started.dependencyHandoff = async () => {
+    throw new Error("rebuilt");
+  };
+  const payload = { itemId: "next", handoff: "item: Timeouts come from PAWS-1." };
+  await expect(started.executeQueued({ queue: "item.start", payload })).rejects.toThrow("rebuilt");
   await orchestrator.shutdown();
   expect(withheld).toContain("item: Paws withheld this result");
   expect(withheld).not.toContain("PAWS-1");
