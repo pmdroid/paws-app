@@ -101,7 +101,8 @@ esac
       `  head: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),\n` +
       (input.withRuntime
         ? `  path: process.env.PATH,
-  bunInBash: execFileSync("bash", ["-lc", "command -v bun"], { encoding: "utf8" }).trim(),
+  runtimePath: process.env.PAWS_RUNTIME_PATH,
+  bunInBash: execFileSync("bash", ["--noprofile", "--norc", "-lc", "command -v bun"], { encoding: "utf8" }).trim(),
   bunInSh: execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim(),
 `
         : "") +
@@ -182,6 +183,7 @@ esac
         token?: string;
         head: string;
         path?: string;
+        runtimePath?: string;
         bunInBash?: string;
         bunInSh?: string;
       };
@@ -214,6 +216,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
   expect(result.run.usage).toBeUndefined();
   expect(ran?.path?.split(":")[0]).toBe(join(runtime, "bin"));
   expect(ran?.path?.split(":")).not.toContain(RUNNER_BIN_DIR);
+  expect(ran?.runtimePath).toBe(join(runtime, "bin"));
   expect(ran?.bunInBash).toBe(join(runtime, "bin", "bun"));
   expect(ran?.bunInSh).toBe(ran?.bunInBash);
 }, 20_000);
