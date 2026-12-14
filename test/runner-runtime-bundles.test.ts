@@ -288,7 +288,7 @@ describe.skipIf(!linuxUser)("runner bundle handoff", () => {
             posted.push(result);
             return { duplicate: false };
           },
-          async repositoryCredential(_runId, _generation, access) {
+          async repositoryCredential(_runId, _generation, level) {
             await gate();
             return {
               token: "fixture-token",
