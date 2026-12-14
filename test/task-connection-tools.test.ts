@@ -11,6 +11,7 @@ import {
   OutboxDispatcher,
   bindWorkItemRepository,
   carryConnectionReadsSteps,
+  enqueueOutboxOnceSteps,
   getWorkItem,
   recordItemPullRequestSteps,
   savePullRequestTextSteps,
@@ -32,6 +33,7 @@ import { tempStore } from "./pglite";
 import { connectionToolsFor, readsPublishable } from "../src/loop/connection-tools";
 import { Orchestrator } from "../src/loop/orchestrator";
 import { guardGitHubPublication } from "../src/loop/publication";
+import { finishOpenedSessions } from "../src/loop/session-done";
 
 const SECRET = "sk-SENTINEL-task-connection-tools";
 const cleanup: (() => Promise<void>)[] = [];
@@ -553,4 +555,152 @@ test("an agent's edit of a withheld pull request writes nothing, leaves the queu
     q.all(q.orm.select().from(q.t.question).where(eq(q.t.question.itemId, "item"))),
   );
   expect(questions).toHaveLength(1);
+});
+
+const SAVED = "Saved summary: checkout timeouts in PAWS-1";
+const WITHHELD = "Paws withheld this result because a Connections grant it used changed";
+
+async function responseWorld(withRead = true, state = "merge_queue") {
+  const w = await world();
+  const row = await w.grant("code");
+  if (withRead) await (await w.bind("code"))!.call("sentry_get_issue", ask);
+  await w.setItem({ currentRunId: "run-1" });
+  await w.db.run((q) =>
+    q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "item"))),
+  );
+  const r = recorded(w);
+  const clock = new FakeClock(1_000);
+  const tracker = createFakeTracker();
+  const outbox = new OutboxDispatcher(w.db, clock);
+  const orchestrator = new Orchestrator({
+    store: w.db,
+    jobs: new JobLoop(w.db, clock),
+    outbox,
+    clock,
+    pawsRoot: w.home,
+    tracker,
+    connectionTools: r.tools,
+  });
+  cleanup.unshift(() => orchestrator.shutdown());
+  const enqueue = (key: string, kind: "response" | "thought", readRunIds?: string[]) =>
+    w.db.run((q) =>
+      enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        orderingKey: "s1",
+        delivery: "ordered",
+        idempotencyKey: key,
+        payload: {
+          sessionId: "s1",
+          itemId: "item",
+          issueId: "issue-1",
+          kind,
+          body: SAVED,
+          ...(readRunIds ? { readRunIds } : {}),
+        },
+        now: clock.now(),
+      }),
+    );
+  const drain = async () => {
+    for (let round = 0; round < 5; round++) {
+      while ((await outbox.tick()).length > 0) await outbox.idle();
+      clock.advance(10 * 60_000);
+    }
+  };
+  const bodies = () => tracker.progress.map((update) => update.body);
+  const revoke = () => w.grants.revoke("w1", row.id).then(() => {});
+  return { w, r, tracker, enqueue, drain, bodies, revoke };
+}
+
+function failOnce(tracker: ReturnType<typeof createFakeTracker>, before: () => Promise<void>) {
+  const post = tracker.postProgress.bind(tracker);
+  let failed = false;
+  tracker.postProgress = async (update, options) => {
+    if (!failed) {
+      failed = true;
+      await before();
+      throw new Error("Linear is down");
+    }
+    return post(update, options);
+  };
+}
+
+test("a response from a run whose grant stays valid posts its body, first time and on retry", async () => {
+  for (const retry of [false, true]) {
+    const t = await responseWorld();
+    if (retry) failOnce(t.tracker, async () => {});
+    await t.enqueue("pull-request-ready:item:0", "response", ["run-1"]);
+    await t.drain();
+    expect(t.bodies()).toEqual([SAVED]);
+    expect(t.r.rechecks).toHaveLength(retry ? 2 : 1);
+    expect(t.tracker.questions).toEqual([]);
+  }
+});
+
+test("a grant revoked before the first post or before a retry posts the withheld body and asks", async () => {
+  for (const when of ["first", "retry"]) {
+    const t = await responseWorld();
+    if (when === "first") await t.revoke();
+    else failOnce(t.tracker, t.revoke);
+    await t.enqueue("pull-request-ready:item:0", "response", ["run-1"]);
+    await t.drain();
+    expect(t.bodies()).toHaveLength(1);
+    expect(t.bodies()[0]).toStartWith(WITHHELD);
+    expect(t.bodies().join("\n")).not.toContain(SAVED);
+    expect(t.tracker.questions).toHaveLength(1);
+    expect((await getWorkItem(t.w.db, "item"))?.state).toBe("awaiting_input");
+  }
+});
+
+test("a grant revoked before deferred completion posts the withheld body, not the saved one", async () => {
+  const t = await responseWorld();
+  await t.enqueue("pull-request-opened:item:0", "thought", ["run-1"]);
+  await t.drain();
+  expect(t.bodies()).toEqual([SAVED]);
+  await t.revoke();
+  await finishOpenedSessions(t.w.db, {
+    now: () => 2_000,
+    readPull: async () => null,
+    readPullCi: async () => ({ state: "unknown", checks: [] }) as never,
+  });
+  await t.drain();
+  expect(t.bodies()).toHaveLength(2);
+  expect(t.bodies()[1]).toStartWith(WITHHELD);
+  expect(t.bodies()[1]).not.toContain(SAVED);
+  expect(t.tracker.questions).toHaveLength(1);
+});
+
+test("a response from runs without reads posts unchanged and rechecks nothing", async () => {
+  for (const readRunIds of [undefined, []]) {
+    const t = await responseWorld(false);
+    await t.enqueue("pull-request-ready:item:0", "response", readRunIds);
+    await t.drain();
+    expect(t.bodies()).toEqual([SAVED]);
+    expect(t.r.rechecks).toEqual([]);
+  }
+});
+
+test("a response saved before rows named their runs rechecks every run of the item", async () => {
+  const t = await responseWorld();
+  await t.revoke();
+  await t.enqueue("pull-request-ready:item:0", "response");
+  await t.drain();
+  expect(t.bodies()).toHaveLength(1);
+  expect(t.bodies()[0]).toStartWith(WITHHELD);
+});
+
+test("a grant revoked while the tracker reconciles is caught by the recheck before the activity is created", async () => {
+  const t = await responseWorld(true, "verifying");
+  const post = t.tracker.postProgress.bind(t.tracker);
+  t.tracker.postProgress = async (update, options) => {
+    if (update.body === SAVED) await t.revoke();
+    if (options?.isCurrent && !(await options.isCurrent())) throw new Error("superseded");
+    return post(update, options);
+  };
+  await t.enqueue("pull-request-ready:item:0", "response", ["run-1"]);
+  await t.drain();
+  expect(t.bodies()).toHaveLength(1);
+  expect(t.bodies()[0]).toStartWith(WITHHELD);
+  expect(t.tracker.questions).toHaveLength(1);
+  expect((await getWorkItem(t.w.db, "item"))?.state).toBe("awaiting_input");
 });

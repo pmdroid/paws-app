@@ -537,6 +537,7 @@ import {
   saveVisualReviewMarksSteps,
   type VisualReviewMark,
   listRunsSteps,
+  connectionReadsSteps,
   itemFiledIssuesSteps,
   type StoredLinearSession,
   type Job,
@@ -3406,17 +3407,107 @@ export class Orchestrator {
     }
     const files = this.options.files;
     const storage = this.evidenceStorage();
-    await deliverLinearOutbox(
-      message,
-      tracker,
-      () => this.catchUpFn(),
-      context,
-      this.store,
-      files && storage ? { files, ...storage } : undefined,
-      this.options.linearSessionDetail,
-      this.options.evidence?.publicUrl,
-      this.now(),
-    );
+    const reads = await this.responseReads(message);
+    let withheld = false;
+    // Rechecked right before the post, after delivery preparation and any reconciliation lookup.
+    const publishable =
+      reads &&
+      (async () => {
+        if (
+          await readsPublishable({
+            tools: this.options.connectionTools,
+            store: this.store,
+            ...reads,
+          })
+        )
+          return true;
+        withheld = true;
+        return false;
+      });
+    try {
+      await deliverLinearOutbox(
+        message,
+        tracker,
+        () => this.catchUpFn(),
+        context,
+        this.store,
+        files && storage ? { files, ...storage } : undefined,
+        this.options.linearSessionDetail,
+        this.options.evidence?.publicUrl,
+        this.now(),
+        publishable ?? undefined,
+      );
+    } catch (error) {
+      if (!withheld) throw error;
+    }
+    if (withheld && reads) await this.withholdResponse(message, reads.itemId);
+  }
+
+  /**
+   * The runs a response body came from, when it may carry Connections reads. A pull request
+   * response saved before rows recorded `readRunIds` falls back to every run of the item.
+   */
+  private async responseReads(
+    message: OutboxRow,
+  ): Promise<{ itemId: string; runIds: string[] } | null> {
+    const itemId = readString(message.payload, "itemId");
+    if (message.op !== "activity" || itemId === null) return null;
+    const raw = (message.payload as { readRunIds?: unknown }).readRunIds;
+    if (Array.isArray(raw)) {
+      const runIds = raw.filter((id): id is string => typeof id === "string");
+      return runIds.length ? { itemId, runIds } : null;
+    }
+    if (!/^pull-request-(?:ready|opened):/.test(message.idempotencyKey)) return null;
+    const runIds = await this.store.run(function* (q) {
+      const current = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
+      const runs = (yield* listRunsSteps(q, itemId)).map((run) => run.id);
+      return [...new Set(current ? [...runs, current] : runs)];
+    });
+    return runIds.length ? { itemId, runIds } : null;
+  }
+
+  /** Posts the fixed withheld notice in place of the saved body, then asks while the item can still take an answer. */
+  private async withholdResponse(message: OutboxRow, itemId: string): Promise<void> {
+    const now = this.now();
+    const session = (item: WorkItemRecord) => this.activitySession(item);
+    await this.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId);
+      const sessionId = readString(message.payload, "sessionId") ?? message.orderingKey;
+      if (!item || !sessionId) return;
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        orderingKey: message.orderingKey ?? sessionId,
+        delivery: "ordered",
+        generation: message.generation ?? 0,
+        idempotencyKey: `merge-hold:withheld:${message.idempotencyKey}`,
+        payload: {
+          sessionId,
+          itemId,
+          issueId: item.linearIssueId,
+          kind: "response",
+          body: WITHHELD_RESPONSE,
+        },
+        now,
+      });
+      const asking = session(item);
+      if (
+        (item.state !== "verifying" && item.state !== "merge_queue") ||
+        item.cancelRequested ||
+        asking === null ||
+        (yield* findOpenQuestionSteps(q, asking))
+      )
+        return;
+      const retry = item.state === "merge_queue";
+      yield* askSteps(
+        q,
+        { itemId, runId: item.currentRunId, sessionId: asking, version: item.version },
+        "ci-help",
+        `${WITHHELD_RESPONSE} ${retry ? `If the switch is off, turn it back on and choose ${RETRY_MERGE}. ` : ""}A revoked grant can't be restored: reply with guidance to send the task back to its agent without that read.`,
+        { now, reason: "merge_help", ...(retry ? { options: [RETRY_MERGE] } : {}) },
+      );
+    });
+    await this.flush();
   }
 
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
@@ -9567,6 +9658,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.activitySession(item);
     const uploads = Boolean(this.options.files && this.evidenceStorage());
     const includeProof = Boolean(this.options.evidence?.publicUrl);
+    const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
+    const bodyRuns = [
+      ...new Set([summaryRun?.id, item.currentRunId].filter((id): id is string => !!id)),
+    ];
     await this.post(
       item,
       sessionDone === "pull_request" ? "response" : "thought",
@@ -9581,15 +9676,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           published.head === readString(run.payload, "head")
             ? (readString(run.payload, "rulecheckParagraph") ?? undefined)
             : undefined,
-        summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
-          ?.resultBody,
+        summary: summaryRun?.checkpoint?.resultBody,
         riskApproval: async () =>
           (await this.riskDisplay(item.id, published.head))?.detail ?? "Manual approval required",
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
       function* (q) {
-        if (!sessionId || !includeProof) return {};
+        const reads = {
+          readRunIds: (yield* connectionReadsSteps(q, item.id, bodyRuns)).length ? bodyRuns : [],
+        };
+        if (!sessionId || !includeProof) return reads;
         const proof = yield* pullRequestEvidenceIdsSteps(q, {
           itemId: item.id,
           head: published.head,
@@ -9597,7 +9694,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           uploads,
           now: now(),
         });
-        return proof.length ? { proof } : {};
+        return proof.length ? { ...reads, proof } : reads;
       },
       "ordered",
     );
@@ -16551,6 +16648,9 @@ type LiveOperation = {
   done: Promise<void>;
   finish(): void;
 };
+
+const WITHHELD_RESPONSE =
+  "Paws withheld this result because a Connections grant it used changed: the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.";
 
 type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 

@@ -51,6 +51,8 @@ export type OpenedSession = {
   sessionId: string;
   generation: number;
   body: string;
+  /** Runs whose Connections reads the body may carry, copied to the completion response; absent on rows saved before it. */
+  readRunIds?: string[];
   openedAt: number;
 };
 
@@ -77,8 +79,12 @@ export function* openedSessionsSteps(q: Q) {
       ),
   );
   return rows.flatMap(({ payload, sessionId, ...row }): OpenedSession[] => {
-    const { body } = payload as { body?: unknown };
-    return sessionId !== null && typeof body === "string" ? [{ ...row, sessionId, body }] : [];
+    const { body, readRunIds } = payload as { body?: unknown; readRunIds?: unknown };
+    if (sessionId === null || typeof body !== "string") return [];
+    const runs = Array.isArray(readRunIds)
+      ? { readRunIds: readRunIds.filter((id): id is string => typeof id === "string") }
+      : {};
+    return [{ ...row, sessionId, body, ...runs }];
   });
 }
 
