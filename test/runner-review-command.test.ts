@@ -218,7 +218,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
   expect(ran?.bunInSh).toBe(ran?.bunInBash);
 }, 20_000);
 
-test("a Codex review command runs codex exec review of base..head in the run's checkout at head", async () => {
+test("a Codex review command runs codex exec on base..head in the run's checkout at head", async () => {
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
     agent: "codex",
     fallback: true,
@@ -236,7 +236,7 @@ test("a Codex review command runs codex exec review of base..head in the run's c
       },
     ],
   });
-  expect(ran?.argv.slice(0, 4)).toEqual(["exec", "review", "--model", "review-model"]);
+  expect(ran?.argv.slice(0, 4)).toEqual(["exec", "--model", "review-model", "--json"]);
   expect(ran?.argv.at(-1)).toContain(`git diff ${base}..${head}`);
   expect(ran?.argv.at(-1)).toEndWith(`# Review rule\n${REVIEW_COMMAND_RULE}`);
   expect(ran?.argv).toContain("--output-schema");
@@ -269,7 +269,7 @@ test("a Codex review command runs at the run profile's effort", async () => {
       { type: "item.completed", item: { type: "agent_message", text: "[]" } },
     ],
   });
-  expect(ran?.argv.slice(4, 6)).toEqual(["-c", "model_reasoning_effort=high"]);
+  expect(ran?.argv.slice(3, 5)).toEqual(["-c", "model_reasoning_effort=high"]);
 }, 20_000);
 
 test("a Claude review command runs /code-review at the profile's level with five findings", async () => {
