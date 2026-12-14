@@ -32,3 +32,13 @@ export type {
 } from "./scoped";
 export { McpMachineError, openMachineTokens } from "./machine";
 export type { McpMachineClient, McpMachineTokens } from "./machine";
+export {
+  DATADOG_PROVIDER,
+  datadogOrigin,
+  datadogStatus,
+  datadogToolSource,
+  parseDatadogSetup,
+  readDatadogBinding,
+  testDatadogRead,
+  writeDatadogBinding,
+} from "./datadog";

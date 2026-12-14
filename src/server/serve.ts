@@ -149,8 +149,8 @@ import {
   handleTelemetrySettingsRequest,
   TELEMETRY_CHECK_PATH,
   TELEMETRY_SETTINGS_PATH,
-  MCP_SERVERS_SETTINGS_PATH,
-  handleMcpServersSettingsRequest,
+  isMcpSettingsPath,
+  handleMcpOrDatadogSettingsRequest,
   CONNECTIONS_SETTINGS_PATH,
   handleConnectionsSettingsRequest,
   homeConnections,
@@ -1177,11 +1177,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path.startsWith(MCP_SERVERS_SETTINGS_PATH) && secrets.agentSettings && secrets.store) {
+  if (isMcpSettingsPath(path) && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     return (
-      (await handleMcpServersSettingsRequest(request, {
+      (await handleMcpOrDatadogSettingsRequest(request, {
         home: secrets.agentSettings.home,
         store,
         csrfToken,

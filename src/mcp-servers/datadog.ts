@@ -1,0 +1,326 @@
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  ConnectionError,
+  approvedOrigin,
+  type ConnectionCredential,
+  type Connections,
+  type ConnectionView,
+} from "../connections";
+import { readSetting, updateSetting, type Db } from "../db";
+import type { ToolSource } from "../tool-registry";
+import { McpServerError, type McpServer } from "./settings";
+import { fetchMcpCatalog, mcpFailure, withClient, type McpConnection } from "./tools";
+
+const SITES = ["us1", "us3", "us5", "eu1", "ap1", "ap2"] as const;
+type DatadogSite = (typeof SITES)[number];
+type Scope = { service: string; env: string };
+type Failure = keyof typeof FAILURES | "unavailable" | "connection";
+
+type DatadogReadTest = {
+  ok: boolean;
+  failure: Failure | null;
+  detail: string;
+  catalogOffersSearch: boolean;
+  revision: number;
+  connectionRevision: number;
+};
+
+type DatadogBinding = Scope & {
+  site: DatadogSite;
+  connectionId: string;
+  revision: number;
+  readTest: DatadogReadTest | null;
+};
+
+type DatadogOptions = {
+  store: Db;
+  connections: Connections;
+  connection?: McpConnection;
+  enabled?: () => Promise<boolean>;
+};
+
+export const DATADOG_PROVIDER = "datadog";
+const TOOL = "search_datadog_monitors";
+const TAG_VALUE = /^[a-z0-9][a-z0-9_./-]{0,59}$/;
+const DAY = 86_400_000;
+const FAILURES = {
+  unauthorized:
+    "Datadog refused the service access token (401). It may be revoked or expired, or it belongs to another Datadog site. Create a new token for the selected site and save it here.",
+  forbidden:
+    "Datadog denied the read. Give the service account MCP Read and Monitors Read, and include those scopes in its token.",
+  rate_limited: "Datadog is limiting requests (429). Try again in a minute.",
+  out_of_scope:
+    "Datadog returned monitors, but none carry the approved service and env tags. Check the tag values saved here.",
+  unchecked:
+    "Datadog's answer was not structured data Paws can check against the approved service and environment, so Paws withheld it.",
+};
+
+const settingKey = (workspaceId: string) => `datadog.binding:${workspaceId}`;
+const shared = (workspaceId: string) => ({ workspaceId, memberId: null });
+const pick = (fields: Record<string, unknown>) =>
+  Object.fromEntries(["name", "status", "type", "priority"].map((key) => [key, fields[key]]));
+const resourceOf = (scope: Scope) => `${scope.service}@${scope.env}`;
+export const datadogOrigin = (site: DatadogSite) =>
+  site === "us1"
+    ? "https://mcp.datadoghq.com"
+    : site === "eu1"
+      ? "https://mcp.datadoghq.eu"
+      : `https://mcp.${site}.datadoghq.com`;
+const server = (site: DatadogSite): McpServer => ({
+  id: DATADOG_PROVIDER,
+  name: "Datadog",
+  url: `${datadogOrigin(site)}/v1/mcp`,
+  headerNames: ["Authorization"],
+  allowedTools: [],
+  readOnlyTools: [],
+  slackChannel: false,
+  enabled: true,
+  catalog: null,
+});
+
+type ReadError = Error & { failure: Failure };
+const readError = (failure: Failure, message: string): ReadError =>
+  Object.assign(new Error(message), { failure });
+
+function parseObject(text: string | null): object | null {
+  try {
+    const parsed: unknown = text === null ? null : JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readDatadogBinding(store: Db, workspaceId: string) {
+  const stored = parseObject(await readSetting(store, settingKey(workspaceId)));
+  const binding = stored as Partial<DatadogBinding> | null;
+  const whole =
+    SITES.includes(binding?.site as DatadogSite) &&
+    typeof binding?.connectionId === "string" &&
+    typeof binding.service === "string" &&
+    typeof binding.env === "string";
+  return whole ? (binding as DatadogBinding) : null;
+}
+
+export async function writeDatadogBinding(
+  store: Db,
+  workspaceId: string,
+  revision: number,
+  next: DatadogBinding | null,
+): Promise<boolean> {
+  let written = false;
+  await updateSetting(store, settingKey(workspaceId), (stored) => {
+    const current = parseObject(stored) as DatadogBinding | null;
+    if ((current?.revision ?? 0) !== revision) return stored ?? "null";
+    written = true;
+    return JSON.stringify(next);
+  });
+  return written;
+}
+
+function fail(message: string): never {
+  throw new McpServerError(message);
+}
+
+export function parseDatadogSetup(body: Record<string, unknown>, now: number) {
+  const site = body.site as DatadogSite;
+  if (!SITES.includes(site)) fail(`site must be one of ${SITES.join(", ")}.`);
+  if (body.confirmServiceAccount !== true)
+    fail(
+      "Confirm that the token belongs to a Datadog service account with only MCP Read and Monitors Read. Paws never shares a person's token or OAuth consent.",
+    );
+  const [service, env] = [body.service, body.env].map((value) =>
+    typeof value === "string" ? value.trim().toLowerCase() : "",
+  ) as [string, string];
+  if (!TAG_VALUE.test(service) || !TAG_VALUE.test(env))
+    fail("service and env must each be one Datadog tag value, without wildcards.");
+  if (body.accessToken === undefined) return { site, service, env, secret: null };
+  const token = typeof body.accessToken === "string" ? body.accessToken.trim() : "";
+  if (token === "" || token.length > 4096 || /\s/.test(token))
+    fail("accessToken must be one service access token.");
+  if (/^[0-9a-f]{32}$/i.test(token))
+    fail("This looks like a Datadog API key, which can't scope reads. Use a service access token.");
+  if (/^[0-9a-f]{40}$/i.test(token))
+    fail("This looks like a Datadog application key. Use a service access token with an expiry.");
+  const expiresAt =
+    typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : body.expiresAt;
+  if (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt) || expiresAt <= now)
+    fail("expiresAt must be the token's future expiry date. Paws only accepts expiring tokens.");
+  return { site, service, env, secret: { accessToken: token, expiresAt } };
+}
+
+function datadogProblem(
+  binding: DatadogBinding | null,
+  view: ConnectionView | null,
+  requireReadTest = true,
+): string | null {
+  if (binding === null) return "Connect Datadog first.";
+  if (view?.state !== "active")
+    return `The service access token is ${view?.state ?? "missing"}. Create a new one in Datadog and save it here to reconnect.`;
+  if (view.owner !== "workspace" || approvedOrigin(view.endpoint) !== datadogOrigin(binding.site))
+    return "Use a workspace service access token for the selected site.";
+  const test = binding.readTest;
+  if (!requireReadTest) return null;
+  if (test === null) return "Run a read test before agents can use Datadog.";
+  if (test.revision !== binding.revision || test.connectionRevision !== view.revision)
+    return "The setup or token changed since the last read test. Run it again.";
+  return test.ok ? null : test.detail;
+}
+
+function headers(credential: ConnectionCredential) {
+  if (credential.kind !== "secret") throw readError("connection", "No token is saved.");
+  return { Authorization: `Bearer ${credential.accessToken}` };
+}
+
+function classify(site: DatadogSite, error: unknown, timeoutMs?: number): ReadError {
+  if (error instanceof Error && "failure" in error) return error as ReadError;
+  if (error instanceof ConnectionError) return readError("connection", error.message);
+  const codes = { 401: "unauthorized", 403: "forbidden", 429: "rate_limited" } as const;
+  const failure =
+    error instanceof StreamableHTTPError ? codes[error.code as keyof typeof codes] : undefined;
+  return failure === undefined
+    ? readError("unavailable", mcpFailure(server(site), error, timeoutMs))
+    : readError(failure, FAILURES[failure]);
+}
+
+function tagged(raw: unknown, scope: Scope): boolean {
+  const tags = (Array.isArray(raw) ? raw : []).map((tag) => String(tag).trim().toLowerCase());
+  return tags.includes(`service:${scope.service}`) && tags.includes(`env:${scope.env}`);
+}
+
+async function searchMonitors(
+  binding: DatadogBinding,
+  credential: ConnectionCredential,
+  connection: McpConnection,
+) {
+  const query = `service:${binding.service} env:${binding.env}`;
+  let answer: Record<string, unknown>;
+  try {
+    answer = await withClient(server(binding.site), headers(credential), connection, (client) =>
+      client.callTool({ name: TOOL, arguments: { query } }),
+    );
+  } catch (error) {
+    throw classify(binding.site, error, connection.timeoutMs);
+  }
+  const parts = Array.isArray(answer.content) ? (answer.content as { text?: unknown }[]) : [];
+  const texts = parts.map((part) => (typeof part.text === "string" ? part.text : ""));
+  if (answer.isError === true) {
+    if (/permission|forbidden|not authori[sz]ed/i.test(texts.join(" ")))
+      throw readError("forbidden", FAILURES.forbidden);
+    throw readError("unavailable", "Datadog answered the read with an error.");
+  }
+  const list = texts
+    .map((text) => parseObject(text) as Record<string, unknown> | null)
+    .map((parsed) => (Array.isArray(parsed) ? parsed : (parsed?.monitors ?? parsed?.data)))
+    .find(Array.isArray);
+  if (list === undefined) throw readError("unchecked", FAILURES.unchecked);
+  const monitors: Record<string, unknown>[] = [];
+  let withheld = 0;
+  for (const entry of list as Record<string, unknown>[]) {
+    const fields = (entry?.attributes ?? entry ?? {}) as Record<string, unknown>;
+    if (!tagged(fields.tags, binding)) withheld++;
+    else monitors.push({ id: entry?.id ?? fields.id, ...pick(fields) });
+  }
+  return { service: binding.service, env: binding.env, monitors, withheld };
+}
+
+export async function testDatadogRead(
+  input: DatadogOptions & { workspaceId: string },
+): Promise<DatadogReadTest> {
+  const binding = await readDatadogBinding(input.store, input.workspaceId);
+  if (binding === null) throw new McpServerError("Connect Datadog first.");
+  const connection = input.connection ?? {};
+  const view = await input.connections
+    .get(shared(input.workspaceId), binding.connectionId)
+    .catch(() => null);
+  const test: DatadogReadTest = {
+    ok: false,
+    failure: null,
+    detail: "",
+    catalogOffersSearch: false,
+    revision: binding.revision,
+    connectionRevision: view?.revision ?? -1,
+  };
+  try {
+    const problem = datadogProblem(binding, view, false);
+    if (problem !== null) throw readError("connection", problem);
+    const credential = await input.connections.read(
+      shared(input.workspaceId),
+      binding.connectionId,
+      datadogOrigin(binding.site),
+    );
+    test.connectionRevision = credential.revision;
+    const listed = await fetchMcpCatalog(server(binding.site), headers(credential), connection);
+    const tool = listed.tools.find((entry) => entry.name === TOOL);
+    const properties = tool?.inputSchema.properties as Record<string, { type?: unknown }>;
+    test.catalogOffersSearch =
+      tool?.readOnlyHint === true &&
+      tool.destructiveHint !== true &&
+      properties?.query?.type === "string";
+    if (!test.catalogOffersSearch)
+      throw readError("unavailable", `Datadog's tool list offers no read-only ${TOOL}.`);
+    const answer = await searchMonitors(binding, credential, connection);
+    if (answer.monitors.length === 0 && answer.withheld > 0)
+      throw readError("out_of_scope", FAILURES.out_of_scope);
+    test.ok = true;
+    test.detail = `Datadog answered a real monitor search for ${resourceOf(binding)}: ${answer.monitors.length} in scope, ${answer.withheld} withheld.`;
+  } catch (error) {
+    const read = classify(binding.site, error, connection.timeoutMs);
+    test.failure = read.failure;
+    test.detail = read.message;
+  }
+  const next = { ...binding, readTest: test };
+  if (!(await writeDatadogBinding(input.store, input.workspaceId, binding.revision, next)))
+    throw new McpServerError("The Datadog setup changed during the read test. Run it again.");
+  return test;
+}
+
+export function datadogStatus(
+  binding: DatadogBinding | null,
+  view: ConnectionView | null,
+  now: number,
+) {
+  const expiresInDays = view?.expiresAt == null ? null : Math.floor((view.expiresAt - now) / DAY);
+  const guidance =
+    binding !== null && view?.state !== "active"
+      ? "Reconnect: create a new service access token in Datadog for the same service account, save it here, then run the read test."
+      : expiresInDays !== null && expiresInDays < 14
+        ? `The token expires in ${Math.max(0, expiresInDays)} days. Rotate it: create a new service access token, save it here, run the read test, then revoke the old token in Datadog.`
+        : null;
+  return {
+    identity:
+      "Service access token for a workspace service account. Datadog OAuth identifies one person, so Paws never uses a personal token or OAuth consent for shared reads.",
+    connected: binding && { ...binding, endpoint: server(binding.site).url, expiresInDays },
+    blocked: datadogProblem(binding, view),
+    guidance,
+  };
+}
+
+export function datadogToolSource(options: DatadogOptions): ToolSource {
+  return {
+    id: DATADOG_PROVIDER,
+    async tools(context) {
+      if (!(await (options.enabled ?? (async () => true))().catch(() => false))) return [];
+      const owner = shared(context.workspaceId);
+      const binding = await readDatadogBinding(options.store, context.workspaceId);
+      const view = await options.connections
+        .get(owner, binding?.connectionId ?? "")
+        .catch(() => null);
+      if (binding === null || datadogProblem(binding, view) !== null) return [];
+      return [
+        {
+          operation: "datadog.search_monitors",
+          description: `Search Datadog monitors for ${resourceOf(binding)}. Returns each monitor's id, name, status, type and priority.`,
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          resource: () => resourceOf(binding),
+          origin: datadogOrigin(binding.site),
+          fields: "service env monitors withheld id name status type priority".split(" "),
+          async invoke({ resource, credential }) {
+            if (resource !== resourceOf(binding)) throw new Error("Not the approved scope.");
+            return searchMonitors(binding, credential, options.connection ?? {});
+          },
+        },
+      ];
+    },
+  };
+}
