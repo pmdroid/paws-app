@@ -4,6 +4,7 @@ import {
   insertRun,
   listAgentBindings,
   listItemHolds,
+  recordRunnerCapacity,
   runnerSlotMoveSteps,
   schedulerRunnerSlots,
   setJournalSink,
@@ -300,14 +301,66 @@ test("a stored session stays on its runner while that runner has a free slot", a
   expect(await slotMove(fixture.db)).toBeNull();
 });
 
-test("a stored session moved within the last hour does not move again at once", async () => {
-  const { db, pass, hetzner1, storeSession } = await pinnedToFullRunner(true);
+const movedTenMinutesAgo = async (fixture: Awaited<ReturnType<typeof pinnedToFullRunner>>) => {
+  const earlier = {
+    runId: "earlier-run",
+    fromRunnerId: fixture.hetzner1,
+    movedAt: NOW - 10 * MINUTE,
+  };
+  await seed(fixture.db, (q) =>
+    q.orm.insert(q.t.runnerSlotMove).values({ itemId: "pinned", ...earlier }),
+  );
+  return earlier;
+};
+
+test("a stored session moved 10 minutes ago moves again to a free runner", async () => {
+  const fixture = await pinnedToFullRunner(true);
+  const { db, pass, hetzner1, hetzner2, runId, storeSession } = fixture;
   await storeSession();
-  const earlier = { runId: "earlier-run", fromRunnerId: hetzner1, movedAt: NOW - 10 * MINUTE };
-  await seed(db, (q) => q.orm.insert(q.t.runnerSlotMove).values({ itemId: "pinned", ...earlier }));
+  await movedTenMinutesAgo(fixture);
   expect(await pass(NOW, undefined, true)).toEqual([]);
-  expect(await pass(NOW + MINUTE, undefined, true)).toEqual([]);
-  expect(await slotMove(db)).toEqual(earlier);
+  const lines = await journaledMoves(async () =>
+    expect(await pass(NOW + MINUTE, undefined, true)).toEqual(["pinned"]),
+  );
+  expect(lines).toEqual([
+    "moved pinned from hetzner-01: its session is stored and hetzner-02 is free",
+  ]);
+  expect(await slotMove(db)).toEqual({ runId, fromRunnerId: hetzner1, movedAt: NOW + MINUTE });
+  expect(
+    (await schedulerRunnerSlots(db, NOW + MINUTE)).find((row) => row.itemId === "pinned")?.runnerId,
+  ).toBe(hetzner2);
+});
+
+test("a stored session moved 10 minutes ago moves again after the grace period", async () => {
+  const fixture = await pinnedToFullRunner(false);
+  await fixture.storeSession();
+  await movedTenMinutesAgo(fixture);
+  expect(await fixture.pass(NOW, undefined, true)).toEqual([]);
+  expect(await fixture.pass(NOW + 5 * MINUTE, undefined, true)).toEqual([]);
+  await recordRunnerCapacity(fixture.db, fixture.hetzner2, 2, undefined, undefined, NOW);
+  expect(await fixture.pass(NOW + 6 * MINUTE, undefined, true)).toEqual(["pinned"]);
+  expect((await slotMove(fixture.db))?.movedAt).toBe(NOW + 6 * MINUTE);
+});
+
+test("without a stored session an item moved 10 minutes ago waits for the hour", async () => {
+  const fixture = await pinnedToFullRunner(true);
+  const earlier = await movedTenMinutesAgo(fixture);
+  expect(await fixture.pass(NOW, undefined, true)).toEqual([]);
+  expect(await fixture.pass(NOW + 49 * MINUTE, undefined, true)).toEqual([]);
+  expect(await slotMove(fixture.db)).toEqual(earlier);
+  expect(await fixture.pass(NOW + 50 * MINUTE, undefined, true)).toEqual(["pinned"]);
+  expect((await slotMove(fixture.db))?.movedAt).toBe(NOW + 50 * MINUTE);
+});
+
+test("a stored session moved 10 minutes ago stays while its runner has a free slot", async () => {
+  const fixture = await pinnedToFullRunner(true, ["pinned"], { pinnedSlots: 2 });
+  await fixture.storeSession();
+  const earlier = await movedTenMinutesAgo(fixture);
+  expect(await fixture.pass(NOW, undefined, true)).toEqual(["pinned"]);
+  expect(await slotMove(fixture.db)).toEqual(earlier);
+  expect(
+    (await schedulerRunnerSlots(fixture.db, NOW)).find((row) => row.itemId === "pinned")?.runnerId,
+  ).toBe(fixture.hetzner1);
 });
 
 test("an item restarted from the merge queue also moves after 2 minutes", async () => {
