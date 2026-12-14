@@ -7,15 +7,7 @@ import { saveBar, settingsChoice, settingsRow, settingsSection } from "./ui/desi
 import { workspaceReader } from "./workspace";
 
 type Provider = { id: string; label: string; endpoint: string; privacy: string };
-type Limits = Record<
-  | "timeoutMs"
-  | "maxSteps"
-  | "maxInputTokens"
-  | "maxOutputTokens"
-  | "requestsPerHour"
-  | "tokensPerDay",
-  number
->;
+type Limits = Record<string, number>;
 export type SlackModelView = {
   revision: number;
   agent: "runner" | "api";
@@ -40,6 +32,7 @@ export type SlackAgentState = {
   error: string | null;
   notice: string | null;
   dirty: boolean;
+  choice?: string;
 };
 
 const MODEL_PATH = "/api/settings/slack-model";
@@ -76,17 +69,20 @@ function checkText(data: SlackModelView, dirty: boolean): [string, string] {
   return ["never", "Not tested yet."];
 }
 
-function modelSection(data: SlackModelView): string {
+function modelSection(data: SlackModelView, choice = data.provider ?? ""): string {
+  const same = choice === (data.provider ?? "");
   const options = [
-    `<option value=""${data.provider === null ? " selected" : ""}>Choose a provider</option>`,
+    `<option value=""${choice === "" ? " selected" : ""}>Choose a provider</option>`,
     ...data.providers.map(
       (p) =>
-        `<option value="${esc(p.id)}"${p.id === data.provider ? " selected" : ""}>${esc(p.label)}</option>`,
+        `<option value="${esc(p.id)}"${p.id === choice ? " selected" : ""}>${esc(p.label)}</option>`,
     ),
   ].join("");
-  const terms = data.privacy.terms ?? "Choose a provider to see what it keeps.";
+  const terms =
+    data.providers.find((p) => p.id === choice)?.privacy ??
+    "Choose a provider to see what it keeps.";
   const l = data.limits;
-  const n = (value: number) => value.toLocaleString();
+  const n = (value = 0) => value.toLocaleString();
   return (
     settingsSection("Model") +
     settingsRow(
@@ -103,7 +99,7 @@ function modelSection(data: SlackModelView): string {
         controlId: "slack-agent-model",
         hint: "A tool-capable model ID exactly as the provider lists it.",
       },
-      `<input id="slack-agent-model" name="model" type="text" autocomplete="off" spellcheck="false" value="${esc(data.model ?? "")}">`,
+      `<input id="slack-agent-model" name="model" type="text" autocomplete="off" spellcheck="false" value="${same ? esc(data.model ?? "") : ""}">`,
     ) +
     settingsRow(
       { label: "Data sent and billing", hint: terms },
@@ -112,20 +108,20 @@ function modelSection(data: SlackModelView): string {
         name: "privacyAcknowledged",
         label: "Send Slack chat to this provider",
         hint: "Questions, thread history and approved shared reads go to the provider, billed to the key's account.",
-        defaultChecked: data.privacy.acknowledged,
+        defaultChecked: same && data.privacy.acknowledged,
       }) +
-        (data.provider === "openrouter"
+        (choice === "openrouter"
           ? settingsChoice({
               kind: "checkbox",
               name: "zeroDataRetention",
               label: "Require zero data retention",
-              defaultChecked: data.privacy.zeroDataRetention,
+              defaultChecked: same && data.privacy.zeroDataRetention,
             })
           : ""),
     ) +
     settingsRow(
       { label: "Budgets and limits", hint: "Paws stops a reply that reaches any of these." },
-      `<p id="slack-agent-limits">${n(l.requestsPerHour)} replies an hour and ${n(l.tokensPerDay)} tokens a day. Each reply: ${n(l.timeoutMs / 1000)} s, ${n(l.maxSteps)} tool steps, ${n(l.maxInputTokens)} input and ${n(l.maxOutputTokens)} output tokens.</p>`,
+      `<p id="slack-agent-limits">${n(l.requestsPerHour)} replies an hour and ${n(l.tokensPerDay)} tokens a day. Each reply: ${n((l.timeoutMs ?? 0) / 1000)} s, ${n(l.maxSteps)} tool steps, ${n(l.maxInputTokens)} input and ${n(l.maxOutputTokens)} output tokens.</p>`,
     )
   );
 }
@@ -155,14 +151,14 @@ function verifySection(data: SlackModelView, view: SlackAgentState): string {
         label: "Last check",
         hint: "Test connection sends one synthetic tool request to the provider. Nothing from Slack is sent, and no other action calls the provider.",
       },
-      `<p id="slack-agent-check" data-check-state="${state}" role="status">${esc(text)}</p><div class="row"><button class="btn" type="button" data-slack-agent="check"${disabled(view.dirty)}>Test connection</button></div>`,
+      `<p id="slack-agent-check" data-check-state="${state}" role="status">${esc(text)}</p><div class="row"><button class="btn" id="slack-agent-test" type="button" data-slack-agent="check"${disabled(view.dirty)}>Test connection</button></div>`,
     ) +
     settingsRow(
       {
         label: "Activation",
         hint: "Activating switches new chat in the approved channel to the API agent. Saving any change returns Slack to the runner until you test and activate again.",
       },
-      `<div class="row"><button class="btn primary" type="button" data-slack-agent="activate"${disabled(!activate)}>Activate API agent</button>${data.agent === "api" ? `<button class="btn" type="button" data-slack-agent="rollback">Return to the runner</button>` : ""}</div>`,
+      `<div class="row"><button class="btn primary" id="slack-agent-activate" type="button" data-slack-agent="activate"${disabled(!activate)}>Activate API agent</button>${data.agent === "api" ? `<button class="btn" id="slack-agent-rollback" type="button" data-slack-agent="rollback">Return to the runner</button>` : ""}</div>`,
     )
   );
 }
@@ -187,7 +183,7 @@ export function renderSlackAgentSettings(view: SlackAgentState): string {
   const { data } = view;
   if (!data)
     return `<div class="settings-message" role="${view.error ? "alert" : "status"}">${esc(view.error ?? "Loading the Slack agent…")}</div>${view.error ? '<div class="row"><button class="btn" type="button" data-slack-agent="reload">Try again</button></div>' : ""}`;
-  return `${backendRow(data)}<form id="slack-agent-form" novalidate>${modelSection(data)}${saveBar(`<button class="btn primary" type="submit">Save draft</button><button class="btn" data-variant="ghost" type="reset"${disabled(!view.dirty)}>Cancel</button>`)}</form>${keySection(data, view.dirty)}${verifySection(data, view)}${accessRow()}<div id="slack-agent-feedback">${feedback(view.error, view.notice)}</div>`;
+  return `${backendRow(data)}<form id="slack-agent-form" novalidate><fieldset id="slack-agent-fields" class="contents">${modelSection(data, view.choice)}</fieldset></form>${keySection(data, view.dirty)}${verifySection(data, view)}${accessRow()}${saveBar(`<button class="btn primary" id="slack-agent-save" type="submit" form="slack-agent-form">Save draft</button><button class="btn" data-variant="ghost" type="reset" form="slack-agent-form"${disabled(!view.dirty)}>Cancel</button><div id="slack-agent-feedback">${feedback(view.error, view.notice)}</div>`)}`;
 }
 
 function slackAgentDraft(form: HTMLFormElement, revision: number): Record<string, unknown> {
@@ -195,32 +191,22 @@ function slackAgentDraft(form: HTMLFormElement, revision: number): Record<string
     form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
   const text = (name: string) => field(name)?.value.trim() ?? "";
   const checked = (name: string) => (field(name) as HTMLInputElement | null)?.checked ?? false;
-  const draft: Record<string, unknown> = {
+  return {
     expectedRevision: revision,
     provider: text("provider") || null,
     model: text("model") || null,
     privacyAcknowledged: checked("privacyAcknowledged"),
     zeroDataRetention: checked("zeroDataRetention"),
   };
-  return draft;
 }
 
-function unchanged(draft: Record<string, unknown>, data: SlackModelView): boolean {
-  const saved: Record<string, unknown> = {
-    provider: data.provider,
-    model: data.model,
-    privacyAcknowledged: data.privacy.acknowledged,
-    zeroDataRetention: data.provider === "openrouter" && data.privacy.zeroDataRetention,
-  };
-  return Object.keys(saved).every((name) => draft[name] === saved[name]);
-}
+const unchanged = (draft: Record<string, unknown>, { provider, model, privacy }: SlackModelView) =>
+  draft.provider === provider &&
+  draft.model === model &&
+  draft.privacyAcknowledged === privacy.acknowledged &&
+  draft.zeroDataRetention === (provider === "openrouter" && privacy.zeroDataRetention);
 
-async function request<T>(
-  engine: string,
-  path: string,
-  method: string,
-  body?: unknown,
-): Promise<T> {
+async function request<T>(engine: string, path: string, method: string, body?: unknown) {
   const response = await fetch(new URL(path, engine), {
     method,
     cache: "no-store",
@@ -233,10 +219,9 @@ async function request<T>(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = (await response.json().catch(() => ({}))) as { error?: unknown };
-  if (!response.ok)
-    throw new Error(
-      typeof data.error === "string" ? data.error : `Request failed (${response.status}).`,
-    );
+  const { status } = response;
+  const message = typeof data.error === "string" ? data.error : `Request failed (${status}).`;
+  if (!response.ok) throw Object.assign(new Error(message), { status });
   return data as T;
 }
 
@@ -266,30 +251,43 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
     done: (result: T) => string | null,
   ) => {
     if (!engine || busy) return;
-    const started = generation;
+    const [started, target, focused] = [generation, engine, document.activeElement?.id];
+    const fields = root?.querySelector("#slack-agent-fields");
     busy = true;
     root?.setAttribute("aria-busy", "true");
+    fields?.setAttribute("disabled", "");
     Object.assign(view, { error: null, notice: null });
     say(null, note);
     try {
-      const result = await call(engine);
+      const result = await call(target);
       if (started !== generation) return;
-      view.notice = done(result);
-      view.dirty = false;
+      Object.assign(view, { notice: done(result), dirty: false, choice: undefined });
       paint();
     } catch (error) {
       journalCaught(error, "slack-agent-settings.run", null);
+      const latest =
+        (error as { status?: number }).status === 409 &&
+        (await request<SlackModelView>(target, MODEL_PATH, "GET").catch(() => null));
       if (started !== generation) return;
       view.error = error instanceof Error ? error.message : "The change could not be saved.";
-      say(view.error, null);
+      if (latest) Object.assign(view, { data: latest, dirty: false, choice: undefined });
+      if (latest) paint();
+      else say(view.error, null);
     } finally {
       if (started === generation) {
         busy = false;
         root?.removeAttribute("aria-busy");
+        fields?.removeAttribute("disabled");
+        if (focused && !root?.contains(document.activeElement))
+          root?.querySelector<HTMLElement>(`#${focused}`)?.focus();
       }
     }
   };
   const model = (data: SlackModelView) => (view.data = data);
+  const retest = (data: SlackModelView) => {
+    if (data.check.state === "failed") data.check.state = "outdated";
+    return model(data);
+  };
   const load = () =>
     run(
       "Loading the Slack agent…",
@@ -314,7 +312,11 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
         (target) =>
           request<{ ok: boolean; view: SlackModelView }>(target, `${MODEL_PATH}/check`, "POST", {}),
         (result) => (model(result.view), result.ok ? "The connection check passed." : null),
-      );
+      ).then(() => {
+        const next = root?.querySelector<HTMLButtonElement>("#slack-agent-activate");
+        if (document.activeElement?.id === "slack-agent-test" && next && !next.disabled)
+          next.focus();
+      });
     const activation = (agent: "api" | "runner", note: string, done: string) =>
       run(
         note,
@@ -358,7 +360,7 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
       return void run(
         "Saving the draft…",
         (target) => request<SlackModelView>(target, MODEL_PATH, "PUT", body),
-        (data) => (model(data), "Draft saved. Test the connection before activating."),
+        (data) => (retest(data), "Draft saved. Test the connection before activating."),
       );
     }
     if (form.id === "slack-agent-key-form" && !view.dirty) {
@@ -370,32 +372,32 @@ export function createSlackAgentSettings(currentReader: () => string = workspace
         "Saving the key…",
         (target) =>
           request<SlackModelView>(target, `${MODEL_PATH}/key`, "PUT", { ...revision(), key }),
-        (data) => (model(data), "Key saved. Test the connection before activating."),
+        (data) => (retest(data), "Key saved. Test the connection before activating."),
       );
     }
   };
 
   const edited = (event: Event) => {
-    const form = (event.target as Element).closest("form");
-    if (form?.id !== "slack-agent-form" || view.dirty) return;
+    const field = event.target as HTMLSelectElement;
+    if (field.form?.id !== "slack-agent-form") return;
+    if (field.name === "provider" && event.type === "change")
+      return (Object.assign(view, { dirty: true, choice: field.value }), paint());
+    if (view.dirty) return;
     view.dirty = true;
     const check = root?.querySelector<HTMLElement>("#slack-agent-check");
     if (check && view.data)
       [check.dataset.checkState, check.textContent] = checkText(view.data, true);
-    for (const selector of [
-      '[data-slack-agent="check"]',
-      '[data-slack-agent="activate"]',
-      '[data-slack-agent="clear-key"]',
-      "#slack-agent-key-form input",
-      '#slack-agent-key-form [type="submit"]',
-    ])
-      root?.querySelector(selector)?.setAttribute("disabled", "");
-    root?.querySelector('#slack-agent-form [type="reset"]')?.removeAttribute("disabled");
+    const locked =
+      "[data-slack-agent]:not(#slack-agent-rollback), #slack-agent-key-form input, #slack-agent-key-form button";
+    for (const control of root?.querySelectorAll(locked) ?? [])
+      control.setAttribute("disabled", "");
+    root?.querySelector('[type="reset"][form="slack-agent-form"]')?.removeAttribute("disabled");
   };
   const cancelled = (event: Event) => {
     if ((event.target as Element).id !== "slack-agent-form") return;
     event.preventDefault();
-    Object.assign(view, { dirty: false, error: null, notice: "Changes discarded." });
+    const discarded = { dirty: false, choice: undefined, notice: "Changes discarded." };
+    Object.assign(view, { ...discarded, error: null });
     paint();
   };
 

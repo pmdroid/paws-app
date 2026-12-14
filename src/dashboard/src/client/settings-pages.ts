@@ -177,15 +177,7 @@ export const WORKSPACE_PAGES = [
     description:
       "Choose the model that answers Slack chat in the approved channel, test it, and switch between it and your runners.",
 
-    sections: [
-      "Current backend",
-      "Model",
-      "API key",
-      "Budgets and limits",
-      "Test and activate",
-      "Return to the runner",
-      "Channel access",
-    ],
+    sections: ["Model", "API key", "Test and activate", "Return to the runner", "Channel access"],
   },
   {
     id: "performance",
