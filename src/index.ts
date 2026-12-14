@@ -133,8 +133,6 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  readCustomMcpConnections,
-  readSlackAgentGate,
   MERGE_OVERRIDES_IGNORED,
   useSettingsStore,
   SETTINGS_CONVERSION,
@@ -431,15 +429,12 @@ import { startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
-  datadogFederatedSearch,
   homeConnections,
+  homeConnectionTools,
   homeSlackModel,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { datadogToolSource, mcpToolSource } from "./mcp-servers";
-import { openToolGrants } from "./tool-grants";
-import { openToolRegistry } from "./tool-registry";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -3525,20 +3520,7 @@ function taskConnectionTools(
   home: string,
   store: Db,
 ): NonNullable<OrchestratorOptions["connectionTools"]> {
-  const enabled = async () => (await readSlackAgentGate(home)).enabled;
-  const connections = homeConnections(home, store);
-  const grants = openToolGrants({ db: store, connections, enabled });
-  const mcpEnabled = () => readCustomMcpConnections(home);
-  const sources = [
-    mcpToolSource({ store, connections, enabled: mcpEnabled }),
-    datadogToolSource({
-      store,
-      connections,
-      enabled: mcpEnabled,
-      federated: datadogFederatedSearch({ db: store, connections }),
-    }),
-  ];
-  return { grants, enabled, registry: openToolRegistry({ grants, connections, sources, enabled }) };
+  return homeConnectionTools(home, store, homeConnections(home, store));
 }
 
 function ownerCap(home: string): number | null {

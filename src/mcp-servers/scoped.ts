@@ -497,6 +497,7 @@ export function mcpToolSource(options: ScopedMcpOptions): ToolSource {
       inputSchema: planned.tool.inputSchema,
       resource: (args) => (typeof args[argument] === "string" ? args[argument] : null),
       origin: new URL(server.url).origin,
+      connectionId: scoped.connectionId,
       fields: FIELDS,
       async invoke({ args, credential, signal }) {
         if (!(await admitted(context))) throw new Error("Custom MCP connections are off.");

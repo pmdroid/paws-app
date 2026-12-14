@@ -13,7 +13,7 @@ export { SLACK_INSTALL_SCOPES, slackCapabilities, slackConnectionsSteps } from "
 export type { SlackCapabilities } from "./manifest";
 export { createSlackRevocation } from "./revoke";
 export { createSlackLinks } from "./links";
-export { createSlackChannelApproval } from "./channel-approval";
+export { createSlackChannelApproval, liveSlackChannelSteps } from "./channel-approval";
 export type { SlackChannelActor } from "./actor";
 export {
   acceptSlackInteraction,

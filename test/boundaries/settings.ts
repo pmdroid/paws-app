@@ -23,4 +23,6 @@ export default [
   "runner-protocol",
   "telemetry",
   "mcp-servers",
+  "tool-grants",
+  "tool-registry",
 ];

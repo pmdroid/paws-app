@@ -50,6 +50,7 @@ function world(answer: (request: SlackChatRequest) => Promise<SlackChatOutcome>)
       return { text: "3 timeouts" };
     },
     dependencies: () => (log.calls.length ? [{ ...READ, provider: "sentry", audience: "a" }] : []),
+    unbound: async () => null,
   };
   const chat: SlackChat = { answer };
   const lane = slackChatLane({

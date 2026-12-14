@@ -2,6 +2,7 @@ export {
   McpServerError,
   checkAllowlist,
   checkMcpServerId,
+  mcpToolName,
   mcpServerHeaders,
   mergeHeaders,
   parseMcpServer,

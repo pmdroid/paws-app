@@ -11,6 +11,13 @@ export function* readSettingSteps(q: Q, key: string) {
   return row?.value ?? null;
 }
 
+export function* lockSettingSteps(q: Q, key: string) {
+  const { setting } = q.t;
+  yield* q.all(
+    q.orm.select({ key: setting.key }).from(setting).where(eq(setting.key, key)).for("update"),
+  );
+}
+
 export async function readSetting(store: Db, key: string): Promise<string | null> {
   return await store.run((q) => readSettingSteps(q, key));
 }

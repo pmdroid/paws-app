@@ -8,6 +8,8 @@ import {
   toolGrantsSteps,
   readSettingSteps,
   type Db,
+  type Q,
+  type Steps,
   type ToolGrantAuditRow,
   type ToolGrantRow,
 } from "../db";
@@ -64,8 +66,11 @@ export type ToolGrantInput = {
   modelProvider: string;
 };
 
+type Guard = (q: Q) => Steps<void>;
+
 export type ToolGrants = {
-  grant(workspaceId: string, input: ToolGrantInput): Promise<ToolGrantRow>;
+  /** `guard` runs in the insert's transaction; throwing from it inserts nothing. */
+  grant(workspaceId: string, input: ToolGrantInput, guard?: Guard): Promise<ToolGrantRow>;
   revoke(workspaceId: string, id: string): Promise<boolean>;
   list(workspaceId: string): Promise<ToolGrantRow[]>;
   audit(workspaceId: string): Promise<ToolGrantAuditRow[]>;
@@ -212,7 +217,7 @@ export function openToolGrants(options: {
   }
 
   return {
-    async grant(workspaceId, input) {
+    async grant(workspaceId, input, guard) {
       if (!(await options.enabled())) throw new ToolGrantError("Slack agent is off.");
       if (!DESTINATIONS.includes(input.destination))
         throw new ToolGrantError("Direct messages and unknown destinations can't be granted.");
@@ -250,8 +255,11 @@ export function openToolGrants(options: {
         modelProvider: input.modelProvider,
         createdAt: now(),
       };
-      if (!(await db.run((q) => insertToolGrantSteps(q, row))))
-        throw new ToolGrantError("This grant already exists.");
+      const inserted = await db.transaction(function* (q) {
+        if (guard) yield* guard(q);
+        return yield* insertToolGrantSteps(q, row);
+      });
+      if (!inserted) throw new ToolGrantError("This grant already exists.");
       return row;
     },
 

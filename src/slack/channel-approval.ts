@@ -1,6 +1,7 @@
 import { readSlackAgentGate } from "../config";
 import {
   auditWorkspaceAccessSteps,
+  lockSettingSteps,
   lockSlackStatusSteps,
   readSettingSteps,
   updateSettingSteps,
@@ -141,6 +142,18 @@ export function createSlackChannelApproval(options: {
       return json(view(current, binding));
     });
   };
+}
+
+// The approval while it matches the live installation's team and generation; `lock` holds it.
+export function* liveSlackChannelSteps(q: Q, home: string, workspaceId: string, lock = false) {
+  if (lock) yield* lockSettingSteps(q, slackChannelKey(workspaceId));
+  const token = yield* installedSlackTokenSteps(q, home, workspaceId);
+  const install = token && (yield* installationSteps(q, home, token.teamId));
+  const binding = parsed(yield* readSettingSteps(q, slackChannelKey(workspaceId)));
+  if (install?.workspaceId !== workspaceId || !binding?.channelId) return null;
+  if (binding.teamId !== install.teamId || binding.generation !== install.generation) return null;
+  const { teamId, generation } = install;
+  return { teamId, channelId: binding.channelId, generation, revision: binding.revision ?? 0 };
 }
 
 const parsed = (value: string | null) => (value === null ? null : (JSON.parse(value) as Binding));

@@ -153,9 +153,13 @@ import {
   TELEMETRY_SETTINGS_PATH,
   isMcpSettingsPath,
   handleMcpOrDatadogSettingsRequest,
+  CONNECTION_ACCESS_PATH,
   CONNECTIONS_SETTINGS_PATH,
+  handleConnectionAccessRequest,
+  slackAgentRouteClosed,
   handleConnectionsSettingsRequest,
   homeConnections,
+  homeConnectionTools,
   SLACK_MODEL_SETTINGS_PATH,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
@@ -639,6 +643,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
+  const closed = path.startsWith(CONNECTION_ACCESS_PATH) && secrets.agentSettings;
+  const shut = closed && (await slackAgentRouteClosed(closed.home));
+  if (shut) return shut;
   const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
   if (setupHeaders && !secrets.workspaceAccess)
     return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
@@ -1218,6 +1225,20 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    const home = secrets.agentSettings.home;
+    const connections = homeConnections(home, store);
+    const userId = principal?.userId ?? null;
+    const access =
+      path.startsWith(CONNECTION_ACCESS_PATH) &&
+      (await handleConnectionAccessRequest(request, {
+        ...{ home, db: store, connections, workspaceId, csrfToken },
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+        tools: homeConnectionTools(home, store, connections),
+        audit: (action, subject) =>
+          auditWorkspaceAccess(store, { workspaceId, userId, action, subject, now: Date.now() }),
+      }));
+    if (access) return access;
     return (
       (await handleConnectionsSettingsRequest(request, {
         connections: homeConnections(secrets.agentSettings.home, store),

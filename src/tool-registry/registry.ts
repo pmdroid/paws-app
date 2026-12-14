@@ -22,6 +22,7 @@ export type RegistryTool = {
   inputSchema: Record<string, unknown>;
   resource(args: Record<string, unknown>): string | null;
   origin: string;
+  connectionId?: string;
   fields: readonly string[];
   invoke(input: {
     args: Record<string, unknown>;
@@ -44,6 +45,9 @@ export type SurfaceLimits = {
 };
 
 type Surface = "slack_channel" | "planning" | "code";
+export type SavedLimits = Partial<
+  Record<Surface, Partial<Pick<SurfaceLimits, "calls" | "answerBytes">>>
+>;
 
 export const SURFACE_LIMITS: Readonly<Record<Surface, SurfaceLimits>> = {
   slack_channel: { calls: 8, concurrency: 2, timeoutMs: 15_000, answerBytes: 8_192 },
@@ -61,6 +65,8 @@ export type BoundTools = {
   readonly definitions: readonly Definition[];
   call(name: string, args: Record<string, unknown>, options?: CallOptions): Promise<ToolAnswer>;
   dependencies(): ToolSourceDependency[];
+  /** Why an allowance has no bound tool, else null. Never predicts a call: call() validates each one. */
+  unbound(allowance: ToolDependency): Promise<string | null>;
 };
 
 export type ToolRegistry = {
@@ -84,6 +90,7 @@ const NONE: BoundTools = {
   definitions: [],
   call: async () => refuse("Paws has no tools for this request."),
   dependencies: () => [],
+  unbound: async () => "Paws offers no tools for this request.",
 };
 
 export function toolName(operation: string): string {
@@ -131,9 +138,11 @@ const TRUNCATED = "\n[truncated]";
 
 function cut(text: string, limit: number): string {
   if (Buffer.byteLength(text) <= limit) return text;
-  const room = limit - Buffer.byteLength(TRUNCATED);
-  const kept = new TextDecoder().decode(Buffer.from(text).subarray(0, room)).replace(/�$/, "");
-  return `${kept}${TRUNCATED}`;
+  const marker = Buffer.byteLength(TRUNCATED) <= limit ? TRUNCATED : "";
+  const room = Math.max(0, limit - Buffer.byteLength(marker));
+  let kept = new TextDecoder().decode(Buffer.from(text).subarray(0, room)).replace(/\ufffd$/, "");
+  while (Buffer.byteLength(kept) > room) kept = kept.slice(0, -1);
+  return `${kept}${marker}`;
 }
 
 function redact(text: string, credential: ConnectionCredential): string {
@@ -192,12 +201,16 @@ function slots(size: number) {
 
 type Candidate = { tool: RegistryTool; validate: ValidateFunction };
 
+const servesConnection = (tool: RegistryTool, connectionId: string) =>
+  tool.connectionId === undefined || tool.connectionId === connectionId;
+
 export function openToolRegistry(options: {
   grants: ToolGrants;
   connections: Connections;
   sources: readonly ToolSource[];
   enabled: () => Promise<boolean>;
   limits?: Partial<Record<Surface, Partial<SurfaceLimits>>>;
+  saved?: (workspaceId: string) => Promise<SavedLimits>;
 }): ToolRegistry {
   const ajv = new Ajv2020({ strict: false, allErrors: false, validateSchema: false });
 
@@ -235,6 +248,14 @@ export function openToolRegistry(options: {
       if (surface === "slack_dm") return NONE;
       if (!(await options.enabled().catch(() => false))) return NONE;
       const limits = { ...SURFACE_LIMITS[surface], ...options.limits?.[surface] };
+      const saved = await Promise.resolve(
+        options.saved?.(context.workspaceId) ?? ({} as SavedLimits),
+      ).catch((error: unknown) => void journalCaught(error, "tool-registry.limits", null));
+      if (saved === undefined) return NONE;
+      for (const key of ["calls", "answerBytes"] as const) {
+        const value = Number(saved[surface]?.[key]);
+        if (Number.isInteger(value) && value > 0) limits[key] = Math.min(limits[key], value);
+      }
       const taken = new Set<string>([...BUILT_IN_HOST_TOOL_NAMES, ...(bindOptions.taken ?? [])]);
       const allowances = await options.grants.allowed(context).catch(() => []);
       if (!allowances.length) return NONE;
@@ -294,6 +315,7 @@ export function openToolRegistry(options: {
           const chosen = offer.candidates.find(
             (entry) =>
               entry.tool.origin === origin &&
+              servesConnection(entry.tool, granted.connectionId) &&
               entry.validate(args) &&
               declared(entry.tool, args) &&
               entry.tool.resource(args) === resource,
@@ -323,6 +345,18 @@ export function openToolRegistry(options: {
       return {
         definitions,
         dependencies: () => read.map((entry) => ({ ...entry })),
+        async unbound(allowance) {
+          const offer = offered.get(toolName(allowance.operation));
+          if (offer === undefined) return `No connected tool offers ${allowance.operation} here.`;
+          const { connectionId } = allowance;
+          const owner = { workspaceId: context.workspaceId, memberId: null };
+          const view = await options.connections.get(owner, connectionId).catch(() => null);
+          const origin = view && approvedOrigin(view.endpoint);
+          const reaching = offer.candidates.filter(
+            ({ tool }) => tool.origin === origin && servesConnection(tool, connectionId),
+          );
+          return reaching.length === 0 ? "No tool reads with this connection." : null;
+        },
         async call(name, rawArgs, callOptions = {}) {
           const offer = typeof name === "string" ? offered.get(name) : undefined;
           if (offer === undefined) return refuse("Paws has no such tool.");

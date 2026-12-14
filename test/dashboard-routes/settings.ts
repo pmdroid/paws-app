@@ -1,6 +1,7 @@
 import { api, type RouteEntry } from "./entry";
 import { SETTINGS_STORAGE_CLEANUP_ROUTES } from "./settings-storage-cleanup";
 
+const SWITCHED = { anonymous: 404, publicReason: "answers 404 while the slackAgent switch is off" };
 export const SETTINGS_ROUTES: RouteEntry[] = [
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
@@ -112,6 +113,12 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET DELETE", "/api/settings/connections/:id", "canonical", "src/settings", {
     sample: "/api/settings/connections/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
+  api("GET POST", "/api/settings/connections/access", "canonical", "src/settings", SWITCHED),
+  api("DELETE", "/api/settings/connections/access/:id", "canonical", "src/settings", {
+    sample: "/api/settings/connections/access/01M9PMDF0GH5QVAHTMZNWFT83S",
+    ...SWITCHED,
+  }),
+  api("PUT", "/api/settings/connections/access/limits", "canonical", "src/settings", SWITCHED),
   api("POST", "/api/settings/connections/installations/:source", "canonical", "src/settings", {
     sample: "/api/settings/connections/installations/linear",
   }),
