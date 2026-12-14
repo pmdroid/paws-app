@@ -60,15 +60,16 @@ test("the control-plane rebase of a stored candidate records the pushed head in 
   h.state.ci = pendingCi;
   const clones: string[][] = [];
   const fetches: string[][] = [];
-  h.state.beforeGit = (args) => {
-    if (args.includes("clone")) clones.push(args.slice(args.indexOf("clone")));
+  h.state.beforeGit = (args, env) => {
+    if (args.includes("clone"))
+      clones.push([...args.slice(args.indexOf("clone")), env!.GIT_CONFIG_GLOBAL!]);
     if (args.includes("fetch")) fetches.push(args.slice(args.indexOf("fetch")));
   };
   const step = await h.pass("ENG-1");
   expect(fetches.length).toBeGreaterThan(0);
   expect(fetches.filter((args) => !args.includes("--filter=blob:none"))).toEqual([]);
   expect(clones).toEqual([
-    ["clone", "--filter=blob:none", "--no-checkout", h.bare, expect.any(String)],
+    ["clone", "--filter=blob:none", "--no-checkout", h.bare, expect.any(String), "/dev/null"],
   ]);
   const head = await h.remoteHead("ENG-1");
   expect(head).not.toBe(item.accepted);

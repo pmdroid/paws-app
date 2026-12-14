@@ -10,6 +10,7 @@ import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { defaultGitExec, git, gitEnv, gitFailureReason, redact, withCredential } from "./git";
 import { repositoryGet } from "./compare";
 import { comparedOverlap, mainOverlap, readUpToDateRule } from "./overlap";
+import { publicationRemote } from "./publication";
 import { pushDenial, pushWithLease } from "./push";
 import { compareOnGitHub, readMainOnGitHub, sameRangePatchesOnGitHub } from "./merge-reads";
 import { readBranchTip } from "./pull-head";
@@ -741,6 +742,14 @@ async function rebaseInCheckout(
 }
 
 const CLONE_REBASE_MS = 10 * 60_000;
+const CLONE_ISOLATION = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ATTR_NOSYSTEM: "1",
+  GIT_ALLOW_PROTOCOL: "https:file",
+  GIT_NO_REPLACE_OBJECTS: "1",
+};
 
 async function rebaseInClone(
   input: SerialMergeInput,
@@ -749,16 +758,21 @@ async function rebaseInClone(
   branch: string,
   gitExec: GitExec,
 ): Promise<Awaited<ReturnType<typeof pushRebased>>> {
+  publicationRemote(url);
   const dir = await gitTempDirectory("paws-rebase-");
   const tree = path.join(dir, "tree");
   const deadline = AbortSignal.timeout(CLONE_REBASE_MS);
   try {
+    const ident = /^(.*) <(.*)> /.exec(await git(dir, ["var", "GIT_COMMITTER_IDENT"], gitExec));
+    const committer: Record<string, string> = ident
+      ? { GIT_COMMITTER_NAME: ident[1]!, GIT_COMMITTER_EMAIL: ident[2]! }
+      : {};
     const token = await operationToken(input, "push");
     return await withCredential(token, gitExec, async (helper) => {
       const bounded: GitExec = (args, options) =>
         gitExec([...helper.argsPrefix, ...args], {
           ...options,
-          env: { ...helper.env, ...options.env },
+          env: { ...helper.env, ...options.env, ...CLONE_ISOLATION },
           signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
         });
       const fetch = (args: string[], cwd: string) =>
@@ -776,7 +790,8 @@ async function rebaseInClone(
         ["fetch", "--filter=blob:none", url, `+refs/heads/main:${UPSTREAM_MAIN_REF}`],
         tree,
       );
-      const checkout: SerialMergeInput = { ...input, worktree: tree };
+      const commitEnv = { ...committer, ...input.commitEnv };
+      const checkout: SerialMergeInput = { ...input, worktree: tree, commitEnv };
       delete checkout.ref;
       delete checkout.storedCandidate;
       return await pushRebased(checkout, url, branch, bounded, { mainFetched: true });

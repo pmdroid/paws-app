@@ -227,7 +227,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     mergeState: null as string | null,
     /** Runs before each operation token the lane acquires, with its purpose. */
     beforeMergeToken: (_purpose?: string): void => {},
-    beforeGit: (_args: string[]): void => {},
+    beforeGit: (_args: string[], _env?: NodeJS.ProcessEnv): void => {},
     gitCwds: [] as string[],
     /** GitHub's `mergeable` before it has computed one: null reads to answer first, per pull. */
     lazyMergeable: new Map<number, number>(),
@@ -386,20 +386,18 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         .split("\n")
         .filter(Boolean);
       const behind = Number((await at("rev-list", "--count", `${mergeBase}..${base}`)).trim());
-      const status =
-        ahead.length && behind
+      const status = ahead.length
+        ? behind
           ? "diverged"
-          : ahead.length
-            ? "ahead"
-            : behind
-              ? "behind"
-              : "identical";
+          : "ahead"
+        : behind
+          ? "behind"
+          : "identical";
       return {
         status: 200,
         body: {
           status,
           merge_base_commit: { sha: mergeBase },
-          ahead_by: ahead.length,
           total_commits: ahead.length,
           commits: ahead.slice((page - 1) * perPage, page * perPage).map((sha) => ({ sha })),
         },
@@ -701,7 +699,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
               },
             },
             gitExec: async (args, gitOptions) => {
-              state.beforeGit(args);
+              state.beforeGit(args, gitOptions.env);
               state.gitCwds.push(gitOptions.cwd);
               return defaultGitExec()(args, gitOptions);
             },
