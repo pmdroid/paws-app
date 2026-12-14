@@ -151,9 +151,12 @@ import {
   TELEMETRY_SETTINGS_PATH,
   MCP_SERVERS_SETTINGS_PATH,
   handleMcpServersSettingsRequest,
+  CONNECTION_ACCESS_PATH,
   CONNECTIONS_SETTINGS_PATH,
+  handleConnectionAccessRequest,
   handleConnectionsSettingsRequest,
   homeConnections,
+  homeToolGrants,
   SLACK_MODEL_SETTINGS_PATH,
   AWS_SETTINGS_PATH,
   forgetAwsSession,
@@ -1196,6 +1199,38 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             subject,
             now: Date.now(),
           }),
+        ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+      })) ?? Response.json({ error: "Not found" }, { status: 404 })
+    );
+  }
+  if (
+    (path === CONNECTION_ACCESS_PATH || path.startsWith(`${CONNECTION_ACCESS_PATH}/`)) &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
+    const store = secrets.store;
+    const home = secrets.agentSettings.home;
+    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
+    if (!workspaceId) return Response.json({ error: "Connect Linear first." }, { status: 404 });
+    const connections = homeConnections(home, store);
+    return (
+      (await handleConnectionAccessRequest(request, {
+        home,
+        db: store,
+        connections,
+        grants: homeToolGrants(home, store, connections),
+        slackModel: homeSlackModel(home, store),
+        workspaceId,
+        csrfToken,
+        audit: (action, subject) =>
+          auditWorkspaceAccess(store, {
+            workspaceId: principal?.workspaceId ?? null,
+            userId: principal?.userId ?? null,
+            action,
+            subject,
+            now: Date.now(),
+          }),
+        ...(principal === undefined ? {} : { role: principal.role, userId: principal.userId }),
         ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
       })) ?? Response.json({ error: "Not found" }, { status: 404 })
     );

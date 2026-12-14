@@ -52,6 +52,12 @@ export {
   homeConnections,
 } from "./connections";
 export {
+  CONNECTION_ACCESS_PATH,
+  handleConnectionAccessRequest,
+  homeToolGrants,
+} from "./connection-access";
+export type { ConnectionAccessOptions } from "./connection-access";
+export {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   handleStorageUsageRequest,
