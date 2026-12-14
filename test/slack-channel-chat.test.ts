@@ -8,6 +8,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   putWorkspaceUser,
+  slackNotesSteps,
   syncWorkspaceMember,
 } from "../src/db";
 import {
@@ -114,7 +115,7 @@ async function fixture(
     requests: [] as LaneRequest[],
     releases: [] as (() => void)[],
     hold: false,
-    outcomes: [] as { status: string; text?: string; sources?: string[] }[],
+    outcomes: [] as { status: string; text?: string; sources?: string[]; notes?: unknown[] }[],
     publishable: true,
     checked: [] as readonly string[][],
     async current(request: { sources: readonly string[] }) {
@@ -1040,7 +1041,7 @@ test("a long multilingual thread drops whole older exchanges and keeps the curre
   }
   const text = `${"中文 ".repeat(3_000)}end`;
   const current = row("question", { ts: "1700000009.000100", text, createdAt: 1 });
-  const thread = slackChatRecords(rows, current, "UZ", 20_000);
+  const thread = slackChatRecords(rows, current, "UZ", [], 20_000);
   expect(thread.question).toMatchObject({ speaker: { slackUserId: "UZ" }, text });
   const kept = thread.history;
   expect(kept.length).toBeGreaterThan(0);
@@ -1202,4 +1203,107 @@ test("a channel that turns Slack Connect mid-stream gets no more answer text, an
   expect(
     (await f.messages()).filter((row) => row.kind === "answer").map((row) => row.state),
   ).toEqual(["withheld"]);
+});
+
+const noted = (text: string, kind = "decision") => ({ kind, text });
+const notesOf = (request: LaneRequest) => request.snapshot.notes.map((note) => note.text);
+
+test("a chat answer's notes reach later turns only after Slack confirms it; stopped, failed and uncertain sends leave none", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  f.lane.outcomes.push({ status: "answered", text: "3", notes: [noted("retry budget is 3")] });
+  await f.deliver(maya);
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  // Queued but not yet confirmed: the note stays hidden.
+  await f.deliver(f.reply("SLEO", "while it posts?", maya.ts));
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  expect(notesOf(requestOf(f, "SLEO"))).toEqual([]);
+  await f.settle();
+
+  f.lane.outcomes.push({ status: "stopped", notes: [noted("stopped note")] });
+  await f.deliver(f.reply("SKAI", "stop me", maya.ts));
+  await f.settle();
+  f.lane.outcomes.push({ status: "refused", notes: [noted("failed note")] });
+  await f.deliver(f.reply("SKAI", "fail me", maya.ts));
+  await f.settle();
+  f.lane.outcomes.push({ status: "answered", text: "lost", notes: [noted("uncertain note")] });
+  f.lost.push("chat.startStream");
+  await f.deliver(f.reply("SKAI", "lose me", maya.ts));
+  await f.settle();
+  expect((await f.messages()).filter((row) => row.kind === "answer").at(-1)?.state).not.toBe(
+    "confirmed",
+  );
+
+  await f.deliver(f.reply("SJESS", "what did we decide?", maya.ts));
+  await f.settle();
+  expect(notesOf(requestOf(f, "SJESS"))).toEqual(["retry budget is 3"]);
+  expect(records(requestOf(f, "SJESS"))[0]).toEqual({
+    kind: "note",
+    note: "decision",
+    text: "retry budget is 3",
+  });
+  const { history, question, notes } = requestOf(f, "SJESS").snapshot;
+  const [message] = slackChatModelMessages(history, question, notes);
+  expect(JSON.parse((message!.content as string).split("\n")[0]!)).toEqual({
+    kind: "note",
+    note: "decision",
+    text: "retry budget is 3",
+  });
+  // Channel notes keep their Slack author, never a member, and stay out of the member and
+  // runner lanes' notes, which read only member-authored rows.
+  const rows = await sqlRows<Record<string, string | null>>(
+    f.db,
+    "SELECT * FROM slack_thread_note",
+  );
+  expect(rows.map((row) => [row.text, row.author_user_id, row.author_slack_user_id])).toEqual([
+    ["retry budget is 3", null, "SMAYA"],
+    ["uncertain note", null, "SKAI"],
+  ]);
+  const conversation = rows[0]!.conversation_id!;
+  expect(await f.db.run((q) => slackNotesSteps(q, conversation))).toEqual([]);
+});
+
+test("a sourced note leaves later turns when its grant is revoked, and an edit drops only that exchange's notes", async () => {
+  const f = await fixture();
+  const source = "tool:G1:K1:sentry.issues:proj:1";
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  f.lane.outcomes.push({ status: "answered", text: "3", sources: [source], notes: [noted("A")] });
+  await f.deliver(maya);
+  await f.settle();
+  const leo = f.reply("SLEO", "latency?", maya.ts);
+  f.lane.outcomes.push({ status: "answered", text: "flat", notes: [noted("B", "observation")] });
+  await f.deliver(leo);
+  await f.settle();
+  f.lane.outcomes.push({ status: "answered", text: "x", notes: [noted("C", "guess")] });
+  await f.deliver(f.reply("SKAI", "errors?", maya.ts));
+  await f.settle();
+  expect(f.answers()).toHaveLength(3);
+
+  f.lane.publishable = false;
+  f.lane.checked = [];
+  await f.deliver(f.reply("SJESS", "summary?", maya.ts));
+  await f.settle();
+  expect(notesOf(requestOf(f, "SJESS"))).toEqual(["B", "C"]);
+  expect(f.lane.checked).toEqual([[source]]);
+
+  f.lane.publishable = true;
+  const edited = { user: "SLEO", ts: `${leo.ts.split(".")[0]}.500000` };
+  const message = { ...leo, text: "latency today?", edited };
+  await f.deliver({ type: "message", subtype: "message_changed", channel: "C0ONE", message });
+  await f.deliver(f.reply("SJESS", "summary again?", maya.ts));
+  await f.settle();
+  expect(notesOf(requestOf(f, "SJESS", 1))).toEqual(["A", "C"]);
+});
+
+test("with the Slack agent off, channel notes reach no prompt", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  f.lane.outcomes.push({ status: "answered", text: "3", notes: [noted("kept private")] });
+  await f.deliver(maya);
+  await f.settle();
+  await writeExperimentalSettings(f.home, { slackAgent: false });
+  await f.deliver(f.reply("SLEO", "and now?", maya.ts));
+  await f.settle();
+  expect(f.lane.requests).toHaveLength(1);
+  expect(JSON.stringify(f.posted)).not.toContain("kept private");
 });

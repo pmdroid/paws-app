@@ -16,6 +16,7 @@ const actor = {
 const question = { id: "1700000000.000100", at: "2023-11-14T22:13:20.000Z" };
 const snapshot = {
   history: [],
+  notes: [],
   question: { ...question, speaker: { slackUserId: "UMAYA" }, text: "checkout timeouts?" },
 };
 const READ: ToolDependency = {
@@ -87,6 +88,7 @@ const answered = (text: string): SlackChatOutcome =>
     attempt: 2,
     text: `${text}\n\n\`\`\`paws-notes\n[]\n\`\`\``,
     answer: text,
+    notes: [{ kind: "decision", text: "n" }],
     sources: [],
   }) as never;
 const failed = (failure: string, retryable: boolean): SlackChatOutcome =>
@@ -104,6 +106,7 @@ test("the lane binds the channel's grants for the verified sender, and an answer
     status: "answered",
     text: "3 timeouts",
     sources: ["tool:G1:K1:sentry.issues:proj:1"],
+    notes: [{ kind: "decision", text: "n" }],
   });
   expect(w.log.binds).toEqual([
     {
@@ -122,6 +125,8 @@ test("the lane binds the channel's grants for the verified sender, and an answer
     },
   ]);
   expect(requests[0]).toMatchObject({ attempt: 2, question: snapshot.question, history: [] });
+  expect(requests[0]!.notes).toEqual([]);
+  expect(requests[0]!.instructions).toContain("paws-notes");
   expect(w.log.calls).toEqual([
     { name: "sentry_issues", args: { project: "proj:1" }, callId: "c1" },
   ]);

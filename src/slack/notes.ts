@@ -62,8 +62,13 @@ export function splitSlackNotes(text: string): { answer: string; notes: SlackNot
     return { answer, notes: null };
   }
   if (!Array.isArray(list)) return { answer, notes: null };
+  return { answer, notes: slackNoteDrafts(list) };
+}
+
+// Every listed note, or null when any one is malformed.
+export function slackNoteDrafts(list: readonly unknown[]): SlackNoteDraft[] | null {
   const notes = list.map(draft);
-  return { answer, notes: notes.every((note) => note !== null) ? notes : null };
+  return notes.every((note) => note !== null) ? notes : null;
 }
 
 export async function slackNotesToStore(

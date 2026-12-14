@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, max, ne, notExists, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, max, ne, notExists, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import { ulid } from "../core";
@@ -200,8 +200,31 @@ export function* settleSlackMessagesSteps(
       .update(slackMessage)
       .set({ state: ANSWER_STATE[outcome.kind], ...(ts ? { ts } : {}), updatedAt: now })
       .where(and(eq(slackMessage.outboxId, outboxId), eq(slackMessage.state, "delivering")))
-      .returning({ kind: slackMessage.kind, replyTo: slackMessage.replyTo }),
+      .returning({
+        kind: slackMessage.kind,
+        replyTo: slackMessage.replyTo,
+        requestId: slackMessage.requestId,
+      }),
   );
+  // A channel chat answer's notes become readable once Slack confirms the answer; a failed,
+  // withheld or uncertain send leaves them hidden for good.
+  const delivered = sent ? answers.filter((row) => row.kind === "answer") : [];
+  if (delivered.length) {
+    const note = q.t.slackThreadNote;
+    const requestIds = delivered.map((row) => row.requestId);
+    yield* q.exec(
+      q.orm
+        .update(note)
+        .set({ deliveredAt: now })
+        .where(
+          and(
+            inArray(note.requestId, requestIds),
+            isNotNull(note.authorSlackUserId),
+            isNull(note.deliveredAt),
+          ),
+        ),
+    );
+  }
   // Only an answer settles its question; a scheduled follow-up leaves it alone.
   for (const { kind, replyTo } of answers)
     if (replyTo && kind === "answer")

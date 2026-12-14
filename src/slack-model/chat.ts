@@ -24,6 +24,7 @@ import {
   SLACK_CHAT_BASE_INSTRUCTIONS,
   slackChatModelMessages,
   validateSlackChatAnswer,
+  type SlackChatModelNote,
   type SlackChatQuestion,
   type SlackChatRecord,
 } from "./records";
@@ -54,6 +55,7 @@ export type SlackChatRequest = {
   attempt: number;
   question: SlackChatQuestion;
   history: readonly SlackChatRecord[];
+  notes?: readonly SlackChatModelNote[];
   instructions?: string;
   tools?: SlackChatTools;
   signal?: AbortSignal;
@@ -186,11 +188,11 @@ export function openSlackChat(options: SlackChatOptions): SlackChat {
       const fixed =
         estimateContextTokens(instructions) + estimateContextTokens(JSON.stringify(definitions));
       let history = request.history.slice();
-      let messages = slackChatModelMessages(history, request.question);
+      let messages = slackChatModelMessages(history, request.question, request.notes);
       const estimate = () => fixed + estimateContextTokens(JSON.stringify(messages));
       while (estimate() > limits.maxInputTokens && history.length) {
         history = history.slice(1);
-        messages = slackChatModelMessages(history, request.question);
+        messages = slackChatModelMessages(history, request.question, request.notes);
       }
       const startedAt = now();
       const base = {

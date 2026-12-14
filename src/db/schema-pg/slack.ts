@@ -100,7 +100,10 @@ export const slackThreadNote = pgTable(
       .references(() => slackConversation.id),
     workspaceId: text("workspace_id").notNull(),
     requestId: text("request_id").notNull(),
-    authorUserId: text("author_user_id").notNull(),
+    // A member's note (DM, runner lane) names the member; a channel chat note names only the
+    // Slack author, who may have no Paws account.
+    authorUserId: text("author_user_id"),
+    authorSlackUserId: text("author_slack_user_id"),
     kind: text().notNull(),
     text: text().notNull(),
     repository: text(),
@@ -110,6 +113,8 @@ export const slackThreadNote = pgTable(
     sources: jsonb().notNull(),
     linearTeamIds: jsonb("linear_team_ids").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    // Set when Slack confirms the channel chat answer that wrote the note; until then it is hidden.
+    deliveredAt: bigint("delivered_at", { mode: "number" }),
   },
   (table) => [
     check("slack_thread_note_kind", sql`kind IN ('observation', 'guess', 'decision')`),

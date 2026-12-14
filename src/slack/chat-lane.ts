@@ -9,6 +9,9 @@ export type SlackChatLaneTools = {
   registry: Pick<ToolRegistry, "bind">;
 };
 
+const NOTES_INSTRUCTIONS =
+  ' After your answer you may add one fenced block tagged `paws-notes` holding a JSON list of facts a later question in this thread could use, each `{"kind": "observation" | "guess" | "decision", "text": "..."}`: decisions, open questions and references, never names of people, secrets, customer data or raw tool output. Paws removes the block before posting.';
+
 const sourceOf = ({ grantId, connectionId, operation, resource }: ToolDependency) =>
   `tool:${grantId}:${connectionId}:${operation}:${resource}`;
 
@@ -87,6 +90,8 @@ export function slackChatLane(options: {
         attempt,
         question: snapshot.question,
         history: snapshot.history,
+        notes: snapshot.notes,
+        instructions: NOTES_INSTRUCTIONS,
         ...(adapted ? { tools: adapted } : {}),
         signal,
       });
@@ -106,7 +111,8 @@ export function slackChatLane(options: {
       if (tools && !(await tools.grants.recheck(context, dependencies, "publication")))
         return { status: "refused" };
       const sources = [...new Set(dependencies.map(sourceOf))].toSorted();
-      return { status: "answered", text: outcome.answer, sources };
+      const notes = outcome.notes ?? [];
+      return { status: "answered", text: outcome.answer, sources, notes };
     },
   };
 }

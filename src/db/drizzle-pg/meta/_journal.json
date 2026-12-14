@@ -1030,6 +1030,13 @@
       "when": 1797275484041,
       "tag": "0146_issue_vm_provider_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1797282806009,
+      "tag": "0147_slack_chat_notes",
+      "breakpoints": true
     }
   ]
 }

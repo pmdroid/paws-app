@@ -20,6 +20,9 @@ import {
   slackConversationSteps,
   slackNotesSteps,
   addSlackNotesSteps,
+  addSlackChatNotesSteps,
+  slackChatNotesSteps,
+  type SlackChatNote,
   slackSessionOriginSteps,
   slackIssueTaskSteps,
   slackOutboxExistsSteps,
@@ -99,6 +102,7 @@ import {
   SLACK_NOTES_INSTRUCTIONS,
   slackNoteRepositories,
   slackPrompt,
+  slackNoteDrafts,
   slackNotesToStore,
   splitSlackNotes,
 } from "./notes";
@@ -305,8 +309,14 @@ export type SlackChannelChatLane = {
     // The typed snapshot behind prompt, for a lane that serializes it itself.
     snapshot: SlackChatSnapshot;
     signal: AbortSignal;
-    // Sources (repository, Linear issue, connection) the answer derives from.
-  }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
+    // Sources (repository, Linear issue, connection) the answer derives from, and the notes
+    // (paws-notes entries) it left for later turns in this thread.
+  }): Promise<{
+    status: string;
+    text?: string;
+    sources?: readonly string[];
+    notes?: readonly unknown[];
+  }>;
   // Whether the sources an answer derives from may still be published, checked on every
   // delivery attempt. Without it, an answer with sources is never delivered.
   current?(request: {
@@ -1497,12 +1507,28 @@ export function createSlackThreads<Profile>(options: {
       const current = yield* slackQuestionSteps(q, asked.requestId);
       if (current?.state !== "pending" || current.deletedAt !== null || !current.ts) return null;
       const earlier = yield* slackHistorySteps(q, current.conversationId, current.seq);
-      return { earlier, current };
+      const notes = yield* slackChatNotesSteps(q, current.conversationId, current.seq);
+      return { earlier, current, notes };
     });
     if (history === "queued") return "queued";
     if (!history?.current.text) return "refused";
     const question = history.current.text;
-    const snapshot = slackChatRecords(history.earlier, history.current, slackUserId);
+    // A note is reused only while every source behind it may still be published here.
+    const verdicts = new Map<string, Promise<boolean>>();
+    const publishable = (reads: string[]) => {
+      const key = reads.join("\n");
+      const check = () =>
+        lane.current?.({ workspaceId, actor, requestId: asked.requestId, sources: reads }) ?? false;
+      if (!verdicts.has(key))
+        verdicts.set(
+          key,
+          reads.length ? Promise.resolve(check()).catch(() => false) : Promise.resolve(true),
+        );
+      return verdicts.get(key)!;
+    };
+    const readable: SlackChatNote[] = [];
+    for (const note of history.notes) if (await publishable(note.sources)) readable.push(note);
+    const snapshot = slackChatRecords(history.earlier, history.current, slackUserId, readable);
     const prompt = slackChatPrompt(snapshot);
     const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
     const signal = context.signal;
@@ -1545,6 +1571,27 @@ export function createSlackThreads<Profile>(options: {
       const invalidatedAt = current.text === question ? null : now();
       const answered = { outboxId, text, invalidatedAt, sources: derived };
       yield* recordSlackAnswerSteps(q, current, answered, now());
+      // Notes name no repository (chat reads none) and stay hidden until Slack confirms the answer.
+      const drafts = outcome.notes?.length ? (slackNoteDrafts(outcome.notes) ?? []) : [];
+      const notes = drafts
+        .filter((note) => note.repository === null)
+        .map((note) => ({
+          kind: note.kind,
+          text: note.text,
+          repository: null,
+          path: null,
+          symbol: null,
+          commit: null,
+        }));
+      yield* addSlackChatNotesSteps(q, {
+        conversationId: current.conversationId,
+        workspaceId,
+        requestId,
+        authorSlackUserId: slackUserId,
+        sources: derived,
+        notes,
+        now: now(),
+      });
       return "queued";
     });
   }

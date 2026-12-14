@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lt } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { lockSlackStatusSteps } from "./slack-threads";
 import { ulid } from "../core";
@@ -27,6 +27,18 @@ export type SlackNote = SlackNoteInput & {
   createdAt: number;
 };
 
+// A note a channel chat answer left: authored by a Slack user, never a Paws member, and
+// derived from the answer's sources (tool:<grant>:<conn>:<op>:<resource>).
+export type SlackChatNote = {
+  id: string;
+  requestId: string;
+  authorSlackUserId: string;
+  kind: SlackNoteKind;
+  text: string;
+  sources: string[];
+  createdAt: number;
+};
+
 const MAX_NOTES = 16;
 const MAX_NOTE_BYTES = 1024;
 const MAX_RUN_BYTES = 16384;
@@ -37,8 +49,9 @@ export function* addSlackNotesSteps(
     conversationId: string;
     workspaceId: string;
     requestId: string;
-    authorUserId: string;
-    sources: SlackNoteSource[];
+    authorUserId: string | null;
+    authorSlackUserId?: string;
+    sources: SlackNoteSource[] | string[];
     linearTeamIds: string[];
     notes: SlackNoteInput[];
     now: number;
@@ -76,19 +89,82 @@ export function* addSlackNotesSteps(
   });
 }
 
+// Channel chat notes stay hidden until Slack confirms the answer that wrote them.
+export function* addSlackChatNotesSteps(
+  q: Q,
+  input: {
+    conversationId: string;
+    workspaceId: string;
+    requestId: string;
+    authorSlackUserId: string;
+    sources: string[];
+    notes: SlackNoteInput[];
+    now: number;
+  },
+): Steps<number> {
+  return yield* addSlackNotesSteps(q, { ...input, authorUserId: null, linearTeamIds: [] });
+}
+
+// Member notes only: channel chat notes never reach a member's or the runner lane's prompt.
 export function* slackNotesSteps(q: Q, conversationId: string): Steps<SlackNote[]> {
   const table = q.t.slackThreadNote;
   const rows = yield* q.all(
     q.orm
       .select()
       .from(table)
-      .where(eq(table.conversationId, conversationId))
+      .where(and(eq(table.conversationId, conversationId), isNotNull(table.authorUserId)))
       .orderBy(asc(table.createdAt), asc(table.id)),
   );
-  return rows.map((row) => ({
+  return rows.map(({ authorSlackUserId: _slack, deliveredAt: _delivered, ...row }) => ({
     ...row,
+    authorUserId: row.authorUserId!,
     kind: row.kind as SlackNoteKind,
     sources: row.sources as SlackNoteSource[],
     linearTeamIds: row.linearTeamIds as string[],
+  }));
+}
+
+// Channel chat notes a later chat turn may read: delivered, and written by an answer recorded
+// before beforeSeq that Slack confirmed and that no edit or deletion has since withdrawn.
+// Callers still recheck each note's sources before using it.
+export function* slackChatNotesSteps(
+  q: Q,
+  conversationId: string,
+  beforeSeq: number,
+): Steps<SlackChatNote[]> {
+  const { slackThreadNote: table, slackMessage: answer } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ note: table })
+      .from(table)
+      .innerJoin(
+        answer,
+        and(
+          eq(answer.conversationId, table.conversationId),
+          eq(answer.requestId, table.requestId),
+          eq(answer.kind, "answer"),
+        ),
+      )
+      .where(
+        and(
+          eq(table.conversationId, conversationId),
+          isNotNull(table.authorSlackUserId),
+          isNotNull(table.deliveredAt),
+          eq(answer.state, "confirmed"),
+          lt(answer.seq, beforeSeq),
+          isNull(answer.invalidatedAt),
+          isNull(answer.deletedAt),
+        ),
+      )
+      .orderBy(asc(answer.seq), asc(table.id)),
+  );
+  return rows.map(({ note: row }) => ({
+    id: row.id,
+    requestId: row.requestId,
+    authorSlackUserId: row.authorSlackUserId!,
+    kind: row.kind as SlackNoteKind,
+    text: row.text,
+    sources: row.sources as string[],
+    createdAt: row.createdAt,
   }));
 }
