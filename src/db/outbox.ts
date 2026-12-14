@@ -1,4 +1,6 @@
 import { readSettingSteps } from "./settings";
+import { completePlanTaskSteps } from "./plan-proposals";
+import { getWorkItemSteps } from "./items";
 import { settleSlackMessagesSteps } from "./slack-messages";
 import { journalCaught, journalItemId } from "../journal";
 import {
@@ -1016,6 +1018,12 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
   );
   // A Slack reply Paws stopped retrying never reached Slack as far as Paws knows.
   if (row.target === "slack") yield* settleSlackMessagesSteps(q, row.id, { kind: "refused" }, now);
+  if ((row.op === "linear.sub_issues" || row.op === "linear.plan_project") && itemId !== null) {
+    const planned = yield* getWorkItemSteps(q, itemId);
+    if (planned?.state === "awaiting_input" && !planned.cancelRequested)
+      yield* completePlanTaskSteps(q, itemId, now);
+    return false;
+  }
   if (row.op !== "elicitation" || itemId === null) return false;
   const item = yield* q.one(
     q.orm.select({ state: workItem.state }).from(workItem).where(eq(workItem.id, itemId)),

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
   validateSubIssueDrafts,
   type FiledSubIssue,
@@ -85,19 +85,6 @@ export function* getPlanProposalSteps(q: Q, questionId: string): Steps<PlanPropo
         projectFiled:
           row.projectFiled === null ? null : (JSON.parse(row.projectFiled) as PlanProjectFiled),
       };
-}
-
-export function* latestPlanProposalIdSteps(q: Q, itemId: string): Steps<string | null> {
-  const { planProposal } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ questionId: planProposal.questionId })
-      .from(planProposal)
-      .where(eq(planProposal.itemId, itemId))
-      .orderBy(desc(planProposal.createdAt), desc(planProposal.questionId))
-      .limit(1),
-  );
-  return row?.questionId ?? null;
 }
 
 export async function getPlanProposal(store: Db, questionId: string): Promise<PlanProposal | null> {

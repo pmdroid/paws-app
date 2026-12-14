@@ -584,7 +584,6 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
       body: pending.handoff ?? UNPLACED_HANDOFF,
       now,
       ...(pending.limit === undefined ? {} : { limit: pending.limit }),
-      ...(pending.dependencyHandoff ? { carried: { dependencyHandoff: true } } : {}),
     });
     if (!restarted) continue;
     journal(`item ${found.linearIdentifier} was running without a runner; queued it again`);

@@ -109,7 +109,6 @@ const FIX_REASONS: readonly string[] = ["findings", "ci", "review"];
 
 type Payload =
   | "itemId"
-  | "dependencyHandoff"
   | "reason"
   | "handoff"
   | "fixRound"
@@ -232,19 +231,12 @@ export function* restartLimitSteps(q: Q, itemId: string): Steps<number | null> {
 export function* pendingRestartHandoffSteps(
   q: Q,
   itemId: string,
-): Steps<{
-  handoff?: string;
-  limit?: number;
-  recoveryAgent?: string;
-  dependencyHandoff?: true;
-}> {
+): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
         status: job.status,
-        queue: job.queue,
-        dependencyHandoff: sql<string | null>`${text(q, "dependencyHandoff")}`,
         handoff: sql<string | null>`${text(q, "handoff")}`,
         recoveryAgent: sql<string | null>`${text(q, "recoveryAgent")}`,
         limit: sql<unknown>`${number(q, "limit")}`,
@@ -266,9 +258,6 @@ export function* pendingRestartHandoffSteps(
     handoff: row.handoff,
     ...(typeof row.limit === "number" ? { limit: row.limit } : {}),
     ...(row.recoveryAgent ? { recoveryAgent: row.recoveryAgent } : {}),
-    ...(row.queue === JOB_KIND.start || row.dependencyHandoff === "true"
-      ? { dependencyHandoff: true as const }
-      : {}),
   };
 }
 

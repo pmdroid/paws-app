@@ -276,11 +276,6 @@ export function* markQuestionAnsweredSteps(q: Q, id: string, answer: QuestionAns
   return updated.length > 0;
 }
 
-export function* redactQuestionSteps(q: Q, id: string, body: string, options: string[]) {
-  const { question } = q.t;
-  yield* q.exec(q.orm.update(question).set({ body, options }).where(eq(question.id, id)));
-}
-
 export function* setQuestionCancelledSteps(q: Q, id: string, now: number) {
   const { question } = q.t;
   yield* q.exec(q.orm.update(question).set({ cancelledAt: now }).where(eq(question.id, id)));

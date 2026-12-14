@@ -13,7 +13,6 @@ import {
 } from "../core";
 import { startFreshBudgetSteps } from "./time-budget";
 import { answerSplitSteps } from "./issue-split";
-import { proposalWithheldSteps, withholdPlanSteps } from "./plan-steps";
 import {
   agentTurnStageSteps,
   announceLinearTurnSteps,
@@ -144,7 +143,6 @@ export function questionEffects(
     timeLimits?: (() => StageLimits) | undefined;
     redirect?: boolean;
     marks?: readonly VisualReviewMark[];
-    readsWithheld?: boolean;
   },
 ): AnswerEffects {
   const consumeTurn = (q: Q, question: StoredQuestion) => consumeTurnSteps(q, question);
@@ -433,11 +431,6 @@ export function questionEffects(
     const project = proposal.project !== null;
     const decision = planDecision(answer, proposal.drafts.length, project);
     yield* setQuestionHandoffVersionSteps(q, question.id, 0);
-    const withheld = input.readsWithheld === true || (yield* proposalWithheldSteps(q, question.id));
-    if (withheld && decision !== "discard" && decision !== "edit") {
-      yield* withholdPlanSteps(q, item.id, question.sessionId, input.now);
-      return;
-    }
     if (decision === "edit-ask") {
       const asked = yield* askSteps(
         q,
@@ -539,7 +532,7 @@ export function questionEffects(
     "plan-approval": planApproval,
     split: function* (q, question) {
       yield* consumeTurn(q, question);
-      yield* answerSplitSteps(q, question, input.now, input.readsWithheld);
+      yield* answerSplitSteps(q, question, input.now);
     },
     "visual-review": visualReview,
     "runner-wait": function* (q, question) {

@@ -12,7 +12,6 @@ import {
   bindWorkItemRepository,
   blockerReadRunsSteps,
   carryConnectionReadsSteps,
-  connectionReadsSteps,
   enqueueOutboxOnceSteps,
   getWorkItem,
   recordItemPullRequestSteps,
@@ -737,42 +736,12 @@ test("a dependent gets a blocker's result while its read is valid, and not after
     { itemId: "item", runId: "run-1" },
   ]);
   const orchestrator = orchestratorFor(w, pulls().target.client);
-  const inherited = (orchestrator as unknown as { handoffReads: Map<string, string[]> })
-    .handoffReads;
   expect(await orchestrator.dependencyHandoff("next")).toContain(
     "item: Timeouts come from PAWS-1.",
   );
-  expect(inherited.get("next")).toEqual(["run-1"]);
-  await w.db.run(function* (q) {
-    yield* q.exec(
-      q.orm.insert(q.t.run).values({
-        ...{ id: "run-next", itemId: "next", kind: "implement", agent: "codex", status: "active" },
-        ...{ createdAt: 1, updatedAt: 1 },
-      }),
-    );
-    yield* carryConnectionReadsSteps(q, "run-1", "run-next", "next");
-  });
-  expect(await w.db.run((q) => connectionReadsSteps(q, "next", ["run-next"]))).toHaveLength(1);
   await w.grants.revoke("w1", row.id);
   const withheld = await orchestrator.dependencyHandoff("next");
-  expect(inherited.get("next")).toEqual([]);
-  const handoffs: string[] = [];
-  const started = orchestrator as unknown as {
-    dependencyHandoff(id: string): Promise<string | undefined>;
-    executeQueued(job: { queue: string; payload: unknown }): Promise<void>;
-  };
-  started.dependencyHandoff = async (id) => {
-    handoffs.push(id);
-    throw new Error("rebuilt");
-  };
-  const saved = { itemId: "next", handoff: "item: Timeouts come from PAWS-1." };
-  await expect(started.executeQueued({ queue: "item.start", payload: saved })).rejects.toThrow(
-    "rebuilt",
-  );
-  const requeued = { queue: "run.resume", payload: { ...saved, dependencyHandoff: true } };
-  await expect(started.executeQueued(requeued)).rejects.toThrow("rebuilt");
   await orchestrator.shutdown();
-  expect(handoffs).toEqual(["next", "next"]);
   expect(withheld).toContain("item: Paws withheld this result");
   expect(withheld).not.toContain("PAWS-1");
 });

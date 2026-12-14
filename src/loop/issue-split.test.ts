@@ -22,7 +22,6 @@ import {
   splitApprove,
   splitLimit,
   splitToolsFor,
-  withholdSplitSteps,
 } from "./issue-split";
 import { deliverLinearOutbox } from "./dispatch";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
@@ -166,32 +165,14 @@ test("a split from a turn with a valid read is asked; a revoked read shows and f
   expect(refused.text).toContain("Connections tool whose grant was revoked");
   expect(await splitOf(db, "b")).toEqual([]);
   expect((await db.run((q) => getWorkItemSteps(q, "b")))!.state).toBe("running");
-  const [split] = await splitOf(db, "a");
-  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
-  await db.transaction((q) =>
-    answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20, true),
-  );
-  expect((await splitOf(db, "a"))[0]!.status).toBe("rejected");
 });
 
-test("a split withheld on delivery stays unapprovable, and an approved split rechecks before filing", async () => {
+test("an approved split rechecks its reads before filing", async () => {
   const { db, item, tracker } = await workspace();
-  const answer = async (id: string) => {
-    await (await item(id, async () => true)).propose(["One", "Two"]);
-    const questionId = (await splitOf(db, id))[0]!.questionId!;
-    const question = (await db.run((q) => getQuestionSteps(q, questionId)))!;
-    return {
-      question,
-      approve: () =>
-        db.transaction((q) => answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20)),
-    };
-  };
-  const held = await answer("c");
-  await db.transaction((q) => withholdSplitSteps(q, held.question.id));
-  await held.approve();
-  expect((await splitOf(db, "c"))[0]!.status).toBe("rejected");
-  const approved = await answer("d");
-  await approved.approve();
+  await (await item("d", async () => true)).propose(["One", "Two"]);
+  const questionId = (await splitOf(db, "d"))[0]!.questionId!;
+  const question = (await db.run((q) => getQuestionSteps(q, questionId)))!;
+  await db.transaction((q) => answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20));
   const [row] = (await db.run((q) => listOutboxSteps(q, "session-d"))).filter(
     (entry) => entry.op === "linear.split",
   );

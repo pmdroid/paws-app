@@ -15,18 +15,13 @@ export function* recordConnectionReadsSteps(q: Q, rows: readonly RunConnectionRe
   );
 }
 
-export function* carryConnectionReadsSteps(
-  q: Q,
-  fromRunId: string,
-  toRunId: string,
-  toItemId?: string,
-) {
+export function* carryConnectionReadsSteps(q: Q, fromRunId: string, toRunId: string) {
   const carried = yield* q.all(
     q.orm.select().from(q.t.runConnectionRead).where(eq(q.t.runConnectionRead.runId, fromRunId)),
   );
   yield* recordConnectionReadsSteps(
     q,
-    carried.map((row) => ({ ...row, runId: toRunId, ...(toItemId ? { itemId: toItemId } : {}) })),
+    carried.map((row) => ({ ...row, runId: toRunId })),
   );
 }
 

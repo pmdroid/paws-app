@@ -11,9 +11,6 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   completePlanTaskSteps,
-  readSettingSteps,
-  updateSettingSteps,
-  latestPlanProposalIdSteps,
   listPendingLinearTurnsSteps,
   markRunSteps,
   readSettingSectionsSteps,
@@ -218,42 +215,7 @@ export function* withholdPlanSteps(
   return true;
 }
 
-const withheldKey = (questionId: string) => `plan.withheld:${questionId}`;
-
-export function* markProposalWithheldSteps(q: Q, questionId: string): Steps<void> {
-  yield* updateSettingSteps(q, withheldKey(questionId), () => "1");
-}
-
-export function* proposalWithheldSteps(q: Q, questionId: string): Steps<boolean> {
-  return (yield* readSettingSteps(q, withheldKey(questionId))) !== null;
-}
-
-export function* planFilingHeldSteps(
-  q: Q,
-  itemId: string,
-  sessionId: string,
-  questionId: string,
-): Steps<boolean> {
-  if ((yield* latestPlanProposalIdSteps(q, itemId)) !== questionId) return true;
-  if (yield* proposalWithheldSteps(q, questionId)) return true;
-  const item = yield* getWorkItemSteps(q, itemId);
-  if (item?.state === "completed") return false;
-  return (
-    item?.state !== "awaiting_input" ||
-    item.cancelRequested ||
-    (yield* findOpenQuestionSteps(q, sessionId))?.itemId === itemId
-  );
-}
-
-export function* completeFiledPlanSteps(
-  q: Q,
-  itemId: string,
-  questionId: string,
-  sessionId: string,
-  now: number,
-): Steps<void> {
-  if ((yield* latestPlanProposalIdSteps(q, itemId)) !== questionId) return;
-  if ((yield* findOpenQuestionSteps(q, sessionId))?.itemId === itemId) return;
+export function* completeFiledPlanSteps(q: Q, itemId: string, now: number): Steps<void> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (item?.state === "awaiting_input" && !item.cancelRequested)
     yield* completePlanTaskSteps(q, itemId, now);

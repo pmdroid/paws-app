@@ -1343,7 +1343,6 @@ export class Orchestrator {
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
-  private readonly handoffReads = new Map<string, string[]>();
   private readonly stopEvents = new Map<string, Promise<void>>();
   private readonly sessionEvents = new Map<string, Promise<void | boolean>>();
   private readonly linearEvents = new Set<Promise<unknown>>();
@@ -3453,7 +3452,7 @@ export class Orchestrator {
         this.now(),
         publishable ?? undefined,
         {
-          publishable: (itemId) => this.itemReadsPublishable(itemId)(),
+          publishable: (itemId) => this.pullRequestPublishable(itemId)(),
           completed: (itemId) => this.planCompleted(itemId),
         },
       );
@@ -3580,7 +3579,6 @@ export class Orchestrator {
               jobKey: `resume:github-workspace-fault:${job.id}`,
               payload: {
                 ...(job.payload as Record<string, unknown>),
-                ...savedHandoff(job),
                 githubWorkspaceFaultLogged: true,
               },
               priority: job.priority,
@@ -3673,7 +3671,7 @@ export class Orchestrator {
           usageLimitUntil: resetsAt,
           retry: retryCount(job.payload),
           delayMs: Math.min(Math.max(0, resetAt - this.now()), USAGE_LIMIT_RETRY_MS),
-          ...savedHandoff(job),
+          handoff: readString(job.payload, "handoff"),
           message:
             readString(job.payload, "usageLimitAgent") === agent
               ? null
@@ -3726,7 +3724,7 @@ export class Orchestrator {
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
           delayMs: SLOTS_BUSY_RETRY_MS,
-          ...savedHandoff(job),
+          handoff: readString(job.payload, "handoff"),
           message: null,
           now: this.now(),
         });
@@ -3810,7 +3808,7 @@ export class Orchestrator {
         await deferWorkItem(this.store, item, {
           retry,
           delayMs,
-          ...savedHandoff(job),
+          handoff: readString(job.payload, "handoff"),
           message: typeof prior === "number" ? null : retryNote(message, delayMs),
           now,
           databaseUnavailableSince: since,
@@ -3865,7 +3863,7 @@ export class Orchestrator {
         await deferWorkItem(this.store, item, {
           retry,
           delayMs,
-          ...savedHandoff(job),
+          handoff: readString(job.payload, "handoff"),
           message: diskFull ? null : retryNote(message, delayMs),
           now: this.now(),
           ...(diskFull ? { lastError: errorSummary(error) } : {}),
@@ -3895,7 +3893,7 @@ export class Orchestrator {
         await deferWorkItem(this.store, item, {
           retry: retryCount(job.payload),
           delayMs: transientRetryDelayMs(1, error, this.options.retryBaseMs),
-          ...savedHandoff(job),
+          handoff: readString(job.payload, "handoff"),
           message: null,
           now: this.now(),
         });
@@ -3955,8 +3953,7 @@ export class Orchestrator {
                   ? [[key, (job.payload as Record<string, unknown>)[key]]]
                   : [],
               )
-              .concat(Object.entries(kept ?? {}))
-              .concat(dependencyHandoffJob(job) ? [["dependencyHandoff", true]] : []),
+              .concat(Object.entries(kept ?? {})),
           );
     const queued = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -4523,11 +4520,7 @@ export class Orchestrator {
             prepareIssueVm(this.issueVmPlacementState(), current, issueVm, ownFirst)
         : undefined;
     try {
-      const saved = readString(payload, "handoff");
-      const handoff =
-        saved !== null && dependencyHandoffJob(job)
-          ? await this.dependencyHandoff(loaded.id)
-          : (saved ?? undefined);
+      const handoff = readString(payload, "handoff") ?? undefined;
       const freshRun = (current: WorkItemRecord) =>
         readBoolean(payload, "freshRun") === true &&
         readString(payload, "runId") === current.currentRunId;
@@ -9406,7 +9399,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       github: configuredGitHub,
       repository,
       signal: live.controller.signal,
-      publishable: this.itemReadsPublishable(item.id),
+      publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
       // During a push outage only the probe pushes; the first push that works ends it.
       push: {
@@ -9593,7 +9586,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       client: github.client,
       gitExec: github.gitExec,
       remoteUrl: repository.remoteUrl,
-      publishable: this.itemReadsPublishable(item.id),
+      publishable: this.pullRequestPublishable(item.id),
       ...this.gitHubCredentials(github),
     }).catch((error: unknown) =>
       error instanceof NothingToPublishError || error instanceof PullRequestWithheldError
@@ -10988,9 +10981,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const journalTo = this.options.journal;
     const post = (item: WorkItemRecord, message: string) =>
       this.post(item, "error", message, `decision-rejected:${event.dedupeKey}`);
-    const readsWithheld =
-      (open.kind === "plan-approval" || open.kind === "split") &&
-      !(await this.itemReadsPublishable(open.itemId)());
     const outcome = await this.store.transaction(function* (q) {
       const item = yield* getWorkItemSteps(q, open.itemId);
       if (item?.state !== "awaiting_input") return "rejected" as const;
@@ -11026,7 +11016,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           timeLimits: caps?.limits,
           now: now(),
           redirect,
-          readsWithheld,
         }),
       );
       if (answered.status !== "answered") return "rejected" as const;
@@ -11671,12 +11660,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   async dependencyHandoff(itemId: string): Promise<string | undefined> {
     const passed = await this.passedHandoffRuns(itemId);
-    const included: string[] = [];
-    const handoff = await this.store.run((q) =>
-      this.dependencyHandoffSteps(q, itemId, passed, included),
-    );
-    this.handoffReads.set(itemId, included);
-    return handoff;
+    return await this.store.run((q) => this.dependencyHandoffSteps(q, itemId, passed));
   }
 
   private async passedHandoffRuns(blockedItemId?: string): Promise<Set<string>> {
@@ -11704,7 +11688,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     itemId: string,
     passed: ReadonlySet<string>,
-    included: string[] = [],
   ): Steps<string | undefined> {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item) return undefined;
@@ -11719,8 +11702,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !passed.has(blocker.runId) &&
         (yield* connectionReadsSteps(q, blocker.id, [blocker.runId])).length > 0;
       const result = blocker.checkpoint ? JSON.parse(blocker.checkpoint)?.resultBody : null;
-      if (!withheld && blocker.runId !== null && typeof result === "string" && result.trim())
-        included.push(blocker.runId);
       results.push(
         `${blocker.identifier}: ${withheld ? HANDOFF_WITHHELD : typeof result === "string" && result.trim() ? result : "Completed."}`,
       );
@@ -12139,7 +12120,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await deferWorkItem(this.store, item, {
       retry: 0,
       delayMs: 0,
-      ...savedHandoff(job),
+      handoff: readString(job.payload, "handoff"),
       message: null,
       now: this.now(),
       usageLimitSwitch: { agent: pause.agent, until: pause.resetsAt },
@@ -12227,8 +12208,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const cooled = fresh ? usageLimitSwitchIn(payload) : null;
     const previousRunId = item.currentRunId;
     const carries = item.checkpoint?.restartFrom !== "main";
-    const inherited = this.handoffReads.get(item.id) ?? [];
-    this.handoffReads.delete(item.id);
     const sessionId = this.activitySession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
@@ -12244,7 +12223,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
       if (previousRunId && carries) yield* carryConnectionReadsSteps(q, previousRunId, run.id);
-      for (const source of inherited) yield* carryConnectionReadsSteps(q, source, run.id, item.id);
       yield* setCurrentRunSteps(q, item.id, run.id);
       if (cooled) yield* usageLimitSwitchSteps(q, sessionId, run.id, cooled, implementer, now);
       return run;
@@ -12705,7 +12683,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       stopped: (itemId) => this.stopped(itemId),
       assertJobCurrent: (itemId) => this.assertJobCurrent(itemId),
       delegationIssueId: (item) => this.delegationIssueId(item),
-      publishable: (itemId) => this.itemReadsPublishable(itemId)(),
+      publishable: (itemId) => this.pullRequestPublishable(itemId)(),
     };
   }
 
@@ -12832,7 +12810,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           draft: description,
           previous,
           stopped: () => this.stopped(item.id),
-          publishable: this.itemReadsPublishable(item.id),
+          publishable: this.pullRequestPublishable(item.id),
           ...(signal ? { signal } : {}),
           repository,
           github,
@@ -13454,12 +13432,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       item.state === "cancelled"
     ) {
       let conversation: string | undefined;
-      const source = item;
-      const read =
-        source?.currentRunId &&
-        (await this.store.run((q) => connectionReadsSteps(q, source.id, [source.currentRunId!])))
-          .length > 0;
-      if (item && !read) {
+      if (item) {
         await durableConversation(this.store, item.id);
         conversation = (await this.store.run((q) => getConversationSteps(q, item!.id))).entries;
         turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
@@ -15593,7 +15566,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             repository: `${repository.owner}/${repository.repo}`,
             now: () => this.now(),
             onProposed: (runId) => this.askedRuns.add(runId),
-            publishable: this.itemReadsPublishable(item.id),
+            publishable: this.pullRequestPublishable(item.id),
           })
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
@@ -16159,7 +16132,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return asked === "completed" ? { kind: "obsolete" } : { kind: "asked" };
   }
 
-  private itemReadsPublishable(itemId: string): () => Promise<boolean> {
+  private pullRequestPublishable(itemId: string): () => Promise<boolean> {
     return async () => {
       const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
       return readsPublishable({
@@ -16712,18 +16685,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 }
 
-/** The next turn after a handover that failed once the agent stopped. */
-const dependencyHandoffJob = (job: Job) =>
-  job.queue === JOB_KIND.start || readBoolean(job.payload, "dependencyHandoff") === true;
-
-const savedHandoff = (job: Job) => ({
-  handoff: readString(job.payload, "handoff"),
-  ...(dependencyHandoffJob(job) ? { dependencyHandoff: true } : {}),
-});
-
 const HANDOFF_WITHHELD =
   "Paws withheld this result because the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.";
 
+/** The next turn after a handover that failed once the agent stopped. */
 const HANDOVER_FAILED_PROMPT =
   "Paws asked to move this session to another runner, but the move failed after your turn was stopped, so it stays here. Your work so far is committed. Continue where you left off.";
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { eq, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git } from "../src/acp";
@@ -7,7 +7,6 @@ import { renderSubIssue, systemClock, type SubIssueSections } from "../src/core"
 import {
   JobLoop,
   OutboxDispatcher,
-  getConversation,
   getPlanProposal,
   getTaskMode,
   getWorkItem,
@@ -16,14 +15,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import {
-  attachOrchestrator,
-  deliverLinearOutbox,
-  parsePlanResult,
-  planDecision,
-  type AgentLaunch,
-} from "../src/loop";
-import { planFilingHeldSteps } from "../src/loop/plan-steps";
+import { attachOrchestrator, parsePlanResult, planDecision, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
@@ -427,70 +419,67 @@ async function withReads(
 
 const WITHHELD = expect.stringContaining("Paws stopped filing this plan");
 
-test("a plan whose read is revoked before Create asks, and a replan from it stays withheld", async () => {
-  await withReads(async ({ db, tracker, outbox, jobs, reply }, valid, read, itemId) => {
+test("a plan whose read is revoked before Create asks and files nothing", async () => {
+  await withReads(async ({ db, tracker, outbox, reply }, valid, read, itemId) => {
     await read();
     valid.on = false;
     await reply("create", "Create 3 sub-issues");
-    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-    const asked = (await findOpenQuestion(db, "session"))!;
-    expect(asked).toMatchObject({ kind: "clarification", body: WITHHELD });
-    await reply("again", "Plan it again without Sentry.");
-    await jobs.tick();
-    const again = (await findOpenQuestion(db, "session"))!;
-    expect(again).toMatchObject({ kind: "clarification", body: WITHHELD });
-    expect(again.id).not.toBe(asked.id);
     await outbox.idle();
+    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+    expect(await findOpenQuestion(db, "session")).toMatchObject({
+      kind: "clarification",
+      body: WITHHELD,
+    });
     expect(tracker.subIssueRequests).toEqual([]);
   });
 }, 30_000);
 
-test("a revocation after Create stops the filing on the first dispatch and on retry", async () => {
-  await withReads(async ({ db, tracker, outbox, jobs, reply }, valid, read, itemId) => {
+test("a grant revoked before a filing retry stops the retry and asks", async () => {
+  await withReads(async ({ db, tracker, outbox, reply }, valid, read, itemId) => {
     await read();
-    valid.passes = 1;
+    tracker.createSubIssues = async () => {
+      valid.on = false;
+      throw new Error("Linear is unavailable");
+    };
     await reply("create", "Create 3 sub-issues");
     await outbox.idle();
-    const asked = await findOpenQuestion(db, "session");
-    expect(asked).toMatchObject({ kind: "clarification", body: WITHHELD });
-    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-    valid.passes = Infinity;
+    expect(await findOpenQuestion(db, "session")).toBeNull();
     await db.run((q) =>
       q.exec(
         q.orm
           .update(q.t.outbox)
-          .set({ status: "pending", attempts: 1 })
+          .set({ notBefore: 0 })
           .where(eq(q.t.outbox.op, "linear.sub_issues")),
       ),
     );
     expect((await outbox.tick()).map((row) => row.op)).toContain("linear.sub_issues");
     await outbox.idle();
-    expect(tracker.subIssueRequests).toEqual([]);
-    expect((await findOpenQuestion(db, "session"))?.id).toBe(asked!.id);
+    expect(await findOpenQuestion(db, "session")).toMatchObject({
+      kind: "clarification",
+      body: WITHHELD,
+    });
     expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-    await reply("again", "Plan it again.");
-    await jobs.tick();
-    const replacement = (await findOpenQuestion(db, "session"))!;
-    expect(replacement.kind).toBe("plan-approval");
-    await reply("create-again", "Create 2 sub-issues");
-    await db.run(function* (q) {
-      const rows = yield* q.all(
-        q.orm
-          .select({ generation: q.t.outbox.deliveryGeneration })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.op, "linear.sub_issues")),
-      );
-      const deliveryGeneration = Math.max(...rows.map((row) => row.generation));
-      yield* q.exec(
+  });
+}, 30_000);
+
+test("a filing that goes dead completes the plan as before", async () => {
+  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
+    await read();
+    tracker.createSubIssues = async () => {
+      throw new Error("Linear is unavailable");
+    };
+    await reply("create", "Create 3 sub-issues");
+    await db.run((q) =>
+      q.exec(
         q.orm
           .update(q.t.outbox)
-          .set({ status: "pending", attempts: 1, deliveryGeneration })
+          .set({ maxAttempts: 1, notBefore: 0 })
           .where(eq(q.t.outbox.op, "linear.sub_issues")),
-      );
-    });
+      ),
+    );
     await outbox.tick();
     await outbox.idle();
-    expect(tracker.subIssueRequests.map((request) => request.key)).toEqual([replacement.id]);
+    expect((await getWorkItem(db, itemId))?.state).toBe("completed");
   });
 }, 30_000);
 
@@ -515,68 +504,5 @@ test("a plan whose read stays valid files as before", async () => {
     await outbox.idle();
     expect(tracker.subIssueRequests).toHaveLength(1);
     expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-  });
-}, 30_000);
-
-for (const reads of [false, true])
-  test(`a follow-up on a completed plan ${reads ? "drops" : "keeps"} its conversation when the plan ${reads ? "read" : "did not read"} Connections`, async () => {
-    await withReads(async ({ db, outbox, reply }, _valid, read, itemId) => {
-      if (reads) await read();
-      await reply("create", "Create 3 sub-issues");
-      await outbox.idle();
-      expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-      await reply("follow-up", "Now plan the docs too.");
-      const [next] = await db.run((q) =>
-        q.all(
-          q.orm
-            .select({ id: q.t.workItem.id })
-            .from(q.t.workItem)
-            .where(ne(q.t.workItem.id, itemId)),
-        ),
-      );
-      const copied = (await getConversation(db, next!.id)).entries;
-      expect(copied === "[]").toBe(reads);
-    });
-  }, 30_000);
-
-test("a proposal question delivered after revocation shows no draft and can't be approved", async () => {
-  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
-    await read();
-    const [row] = (await listOutbox(db)).filter((entry) => entry.op === "elicitation");
-    const plans = { publishable: async (id: string) => id !== itemId, completed: async () => {} };
-    await deliverLinearOutbox(
-      row!,
-      tracker,
-      async () => {},
-      undefined,
-      db,
-      ...([undefined, undefined, undefined, 0, undefined] as const),
-      plans,
-    );
-    expect(tracker.questions.at(-1)?.body).toContain("Paws withheld this proposal");
-    expect(tracker.questions.at(-1)?.body).not.toContain("Add the plan task mode");
-    const stored = (await getQuestion(db, (row!.payload as { questionId: string }).questionId))!;
-    expect(stored.body).toContain("Paws withheld this proposal");
-    expect(stored.options).toEqual([]);
-    const restored = { publishable: async () => true, completed: async () => {} };
-    const [retry] = (await listOutbox(db)).filter((entry) => entry.id === row!.id);
-    await deliverLinearOutbox(
-      retry!,
-      tracker,
-      async () => {},
-      undefined,
-      db,
-      ...([undefined, undefined, undefined, 0, undefined] as const),
-      restored,
-    );
-    expect(tracker.questions.at(-1)?.body).toContain("Paws withheld this proposal");
-    expect(await db.run((q) => planFilingHeldSteps(q, itemId, "session", stored.id))).toBe(true);
-    await reply("create", "Create 3 sub-issues");
-    await outbox.idle();
-    expect(tracker.subIssueRequests).toEqual([]);
-    expect(await findOpenQuestion(db, "session")).toMatchObject({
-      kind: "clarification",
-      body: WITHHELD,
-    });
   });
 }, 30_000);

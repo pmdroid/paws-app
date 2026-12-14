@@ -23,7 +23,6 @@ import {
   getPlanProposalSteps,
   getIssueSplitSteps,
   recordSplitFiledSteps,
-  redactQuestionSteps,
   prepareLinearActivitySteps,
   recordPlanFiledSteps,
   recordPlanProjectProgress,
@@ -52,19 +51,9 @@ import {
 } from "./activity-policy";
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
 import { proofParagraph } from "./pull-request-response";
-import {
-  PLAN_WITHHELD,
-  PROPOSAL_WITHHELD,
-  planFiledResponse,
-  planProjectResponse,
-} from "./plan-proposal";
-import {
-  completeFiledPlanSteps,
-  markProposalWithheldSteps,
-  planFilingHeldSteps,
-  withholdPlanSteps,
-} from "./plan-steps";
-import { SPLIT_REJECT, SPLIT_WITHHELD, withholdSplitSteps } from "./issue-split";
+import { PLAN_WITHHELD, planFiledResponse, planProjectResponse } from "./plan-proposal";
+import { completeFiledPlanSteps, withholdPlanSteps } from "./plan-steps";
+import { SPLIT_WITHHELD } from "./issue-split";
 import { slackRouted } from "./slack-route";
 import { parseRemainingParts, type FiledSubIssue } from "../core";
 
@@ -283,8 +272,6 @@ export async function deliverLinearOutbox(
     return postSession(payload, tracker, options);
   }
   if (message.op === "elicitation") {
-    if (store && plans)
-      Object.assign(payload, await withheldProposal(store, payload, plans.publishable));
     if (
       store &&
       !(await store.run((q) =>
@@ -379,8 +366,7 @@ async function fileSubIssues(
   const proposal = questionId ? await store.run((q) => getPlanProposalSteps(q, questionId)) : null;
   if (!questionId || !sessionId || !proposal)
     throw new Error("Sub-issue filing is missing its approved proposal");
-  if (!proposal.filed && (await planWithheld(store, plans, proposal.itemId, sessionId, questionId)))
-    return;
+  if (!proposal.filed && (await planWithheld(store, plans, proposal.itemId, sessionId))) return;
   const filed =
     proposal.filed ??
     (await tracker.createSubIssues(
@@ -394,7 +380,7 @@ async function fileSubIssues(
     ));
   const recorded = await store.transaction(function* (q) {
     const saved = yield* recordPlanFiledSteps(q, questionId, filed, Date.now());
-    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, sessionId, Date.now());
+    yield* completeFiledPlanSteps(q, proposal.itemId, Date.now());
     return saved;
   });
   await plans?.completed(proposal.itemId);
@@ -427,9 +413,7 @@ async function planWithheld(
   plans: PlanPublication | undefined,
   itemId: string,
   sessionId: string,
-  questionId: string,
 ): Promise<boolean> {
-  if (await store.run((q) => planFilingHeldSteps(q, itemId, sessionId, questionId))) return true;
   if (!plans || (await plans.publishable(itemId))) return false;
   await store.transaction(function* (q) {
     if (yield* withholdPlanSteps(q, itemId, sessionId, Date.now())) return;
@@ -442,25 +426,6 @@ async function planWithheld(
     });
   });
   return true;
-}
-
-async function withheldProposal(
-  store: Db,
-  payload: Record<string, unknown>,
-  publishable: (itemId: string) => Promise<boolean>,
-): Promise<Record<string, unknown>> {
-  const questionId = readString(payload, "questionId");
-  const asked = questionId ? await store.run((q) => getQuestionSteps(q, questionId)) : null;
-  if (!asked || (asked.kind !== "plan-approval" && asked.kind !== "split")) return {};
-  const options = asked.kind === "plan-approval" ? [] : [SPLIT_REJECT];
-  if (asked.body === PROPOSAL_WITHHELD) return { body: PROPOSAL_WITHHELD, options };
-  if (await publishable(asked.itemId)) return {};
-  await store.transaction(function* (q) {
-    if (asked.kind === "plan-approval") yield* markProposalWithheldSteps(q, asked.id);
-    else yield* withholdSplitSteps(q, asked.id);
-    yield* redactQuestionSteps(q, asked.id, PROPOSAL_WITHHELD, options);
-  });
-  return { body: PROPOSAL_WITHHELD, options };
 }
 
 async function filePlanProject(
@@ -477,7 +442,7 @@ async function filePlanProject(
   const project = proposal?.project;
   if (!questionId || !sessionId || !proposal || !project)
     throw new Error("Project filing is missing its approved proposal");
-  if (await planWithheld(store, plans, proposal.itemId, sessionId, questionId)) return;
+  if (await planWithheld(store, plans, proposal.itemId, sessionId)) return;
   const filed =
     proposal.filed && proposal.projectFiled
       ? proposal.projectFiled
@@ -495,13 +460,10 @@ async function filePlanProject(
         );
   await store.transaction(function* (q) {
     yield* recordPlanFiledSteps(q, questionId, filed.issues, Date.now());
-    yield* completeFiledPlanSteps(q, proposal.itemId, questionId, sessionId, Date.now());
+    yield* completeFiledPlanSteps(q, proposal.itemId, Date.now());
   });
   await plans?.completed(proposal.itemId);
-  const first =
-    payload["delegate"] === true && (!plans || (await plans.publishable(proposal.itemId)))
-      ? filed.issues[0]
-      : undefined;
+  const first = payload["delegate"] === true ? filed.issues[0] : undefined;
   if (first) {
     if (!tracker.delegatePlanIssue) throw new Error("Linear delegation is unavailable");
     await tracker.delegatePlanIssue(first.id, options);
