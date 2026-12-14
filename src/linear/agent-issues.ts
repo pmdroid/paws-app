@@ -1,4 +1,5 @@
 import type { TrackerRequestOptions } from "./adapter";
+import { isNoticeComment } from "./notice-comments";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 import { stableUuid } from "./sub-issues";
@@ -282,6 +283,7 @@ export function createLinearAgentIssueMethods(client: LinearClient) {
           ...nodes(node["inverseRelations"]).flatMap(relation("incoming", "issue")),
         ],
         comments: nodes(node["comments"]).flatMap((comment) => {
+          if (isNoticeComment(comment)) return [];
           const createdAt = readString(comment, "createdAt");
           if (!createdAt || typeof comment["body"] !== "string") return [];
           const author = ["user", "botActor", "externalUser"]

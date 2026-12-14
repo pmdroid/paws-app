@@ -28,6 +28,11 @@ import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../
 import { REBASE_CONFLICT_INSTRUCTION, rebaseBudgetForSteps } from "../merge";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps, seenReactionSteps } from "./fix-round-notice";
+import {
+  recordDroppedFeedbackSteps,
+  type DroppedAuthor,
+  type DroppedFeedback,
+} from "./untrusted-feedback";
 import { askSteps } from "./operations";
 import {
   authors,
@@ -183,19 +188,31 @@ export function trustedFeedbackAuthor(
   linked: readonly { id: number }[],
   at: { itemId: string; pullNumber: number },
 ): boolean {
+  const author = feedbackAuthor(value, trust, linked);
+  if (author === null) return true;
+  if (author.ignoredBot) return false;
+  journal(
+    `item ${at.itemId} pull request #${at.pullNumber} dropped feedback from untrusted ${author.bot ? "bot" : "author"} ${author.login ?? "unknown"} (GitHub id ${author.id ?? "unknown"}, linked ${author.linked}, permission ${author.permission ?? "none"})`,
+  );
+  return false;
+}
+
+function feedbackAuthor(
+  value: unknown,
+  trust: FeedbackTrust,
+  linked: readonly { id: number }[],
+): DroppedAuthor | null {
   const user = record(value);
   const login = typeof user.login === "string" ? user.login : null;
   const id = typeof user.id === "number" ? user.id : null;
   const bot = user.type === "Bot";
   const slug = (login ?? "").toLowerCase().replace(/\[bot\]$/, "");
-  if (bot && trust.bots.some((ignored) => ignored.replace(/\[bot\]$/, "") === slug)) return false;
+  const ignoredBot = bot && trust.bots.some((ignored) => ignored.replace(/\[bot\]$/, "") === slug);
   const isLinked = id !== null && linked.some((member) => member.id === id);
   const permission = id === null ? null : (trust.permissions.get(id) ?? null);
-  if (bot ? trust.reviewApps.includes(slug) : isLinked && permission === "write") return true;
-  journal(
-    `item ${at.itemId} pull request #${at.pullNumber} dropped feedback from untrusted ${bot ? "bot" : "author"} ${login ?? "unknown"} (GitHub id ${id ?? "unknown"}, linked ${isLinked}, permission ${permission ?? "none"})`,
-  );
-  return false;
+  if (!ignoredBot && (bot ? trust.reviewApps.includes(slug) : isLinked && permission === "write"))
+    return null;
+  return { login, id, bot, ignoredBot, linked: isLinked, permission };
 }
 
 export function* trustedFeedbackSteps(
@@ -203,10 +220,14 @@ export function* trustedFeedbackSteps(
   user: unknown,
   trust: FeedbackTrust,
   at: { itemId: string; pullNumber: number },
+  drop?: DroppedFeedback,
 ): Steps<boolean> {
   const linked =
     record(user).type === "Bot" ? [] : yield* itemWorkspaceGitHubMembersSteps(q, at.itemId);
-  return trustedFeedbackAuthor(user, trust, linked, at);
+  if (trustedFeedbackAuthor(user, trust, linked, at)) return true;
+  const author = feedbackAuthor(user, trust, linked);
+  if (drop && author) yield* recordDroppedFeedbackSteps(q, author, drop, at);
+  return false;
 }
 
 async function commentRules(name: string, filter: PullCommentFilter, trust: FeedbackTrust) {
@@ -369,8 +390,23 @@ export async function prepareCommentDelivery(
       const opened = yield* getItemPullRequestSteps(q, item.id);
       if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
     }
-    if (!(yield* trustedFeedbackSteps(q, comment.user, trust, { itemId: item.id, pullNumber })))
-      return NOT_RECORDED;
+    const drop: DroppedFeedback = {
+      repository: name,
+      kind:
+        source === "conversation"
+          ? "issue_comment"
+          : source === "review"
+            ? "review"
+            : comment.in_reply_to_id === undefined
+              ? "review_comment"
+              : "review_reply",
+      githubId: comment.id,
+      url: comment.html_url,
+      body: comment.body,
+      now,
+    };
+    const at = { itemId: item.id, pullNumber };
+    if (!(yield* trustedFeedbackSteps(q, comment.user, trust, at, drop))) return NOT_RECORDED;
     return yield* recordAndReactSteps(
       q,
       { ...accepted, itemId: item.id, pullNumber, receivedAt: now },

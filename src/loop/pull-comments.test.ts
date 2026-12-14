@@ -47,6 +47,7 @@ import {
 } from "./pull-reviews";
 import { readReviewChecks } from "./review-checks";
 import { worktreeBranch } from "./sources";
+import { UNTRUSTED_FEEDBACK_COMMENT_OP } from "./untrusted-feedback";
 import { pullCommentOutcome, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, permissionCalls, reviewer } from "../../test/linked-reviewers";
@@ -529,7 +530,9 @@ describe("comments that do not restart", () => {
     await conversation({ id: 12, author: "stranger[bot]", body: "Bug: off by one." });
     expect(await pendingPullComments(db, "eng-1")).toEqual([]);
     expect(await listJobs(db)).toEqual(jobs);
-    expect(await listOutbox(db)).toEqual(outbox);
+    expect(
+      (await listOutbox(db)).filter((row) => row.op !== UNTRUSTED_FEEDBACK_COMMENT_OP),
+    ).toEqual(outbox);
   });
 
   test("linked members who can push and listed review apps leave feedback, one permission read per login", async () => {

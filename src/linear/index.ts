@@ -62,6 +62,7 @@ export {
 } from "./graphql";
 export type { LinearClient } from "./graphql";
 export { createLinearRepositoryMethods } from "./repositories";
+export { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "./notice-comments";
 export { createLinearMergeReads } from "./merge-context";
 export type { LinearMergeContext } from "./merge-context";
 export type {

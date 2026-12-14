@@ -1,4 +1,5 @@
 import type { TrackerRequestOptions } from "./adapter";
+import { isNoticeComment } from "./notice-comments";
 import { LinearGraphQLError, type LinearClient } from "./graphql";
 import { readString, isRecord } from "./read";
 
@@ -150,6 +151,7 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
       if (!isRecord(issue)) throw new Error("Linear returned no issue for repository hints");
       const comments = nodes(issue["comments"])
         .filter(isRecord)
+        .filter((comment) => !isNoticeComment(comment))
         .map((comment) => ({
           body: typeof comment["body"] === "string" ? comment["body"] : "",
           at: typeof comment["createdAt"] === "string" ? comment["createdAt"] : "",
