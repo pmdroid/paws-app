@@ -20,10 +20,10 @@ const atOf = (ts: string) => new Date(Number(ts.split(".")[0]) * 1000).toISOStri
 
 // The thread as the asker's turn may see it: channel questions and their confirmed answers
 // recorded before the current question (rows come from slackHistorySteps) and posted before it
-// in Slack. A question edited after that, or answered after it, reads as it stood then: left
-// out, or pending. Older records leave whole, each answer with its question, to fit the budget;
-// the current request is never shortened. Channel chat has no tools or source reads yet, so no
-// answer here derives from a restricted source; source gating arrives with them (PAS-3680).
+// in Slack. A question edited after that is left out; an answer posted after it is left out.
+// An answer with source dependencies is never reused until those grants are rechecked
+// (PAS-3680). Older records leave whole, each answer with its question, to fit the budget; the
+// current request is never shortened.
 export function slackChatRecords(
   rows: readonly SlackMessage[],
   current: SlackMessage,
@@ -41,30 +41,20 @@ export function slackChatRecords(
       !(row.editedTs && tsValue(row.editedTs) >= cutoff),
   );
   const asked = new Map(questions.map((question) => [question.id, question.ts!]));
+  // An answer derived from a source is left out, with everything it says; its question stays.
   const answers = rows.filter(
     (row) =>
       row.kind === "answer" &&
+      row.sources.length === 0 &&
       row.state === "confirmed" &&
       row.invalidatedAt === null &&
       before(row.ts) &&
       asked.has(row.replyTo ?? ""),
   );
-  const answered = new Set(answers.map((answer) => answer.replyTo));
-  // Any live answer row recorded before the cutoff, posted or not: its question reads as pending
-  // unless that answer was posted in Slack before the current message.
-  const replied = new Set(
-    rows
-      .filter((row) => row.kind === "answer" && row.state !== "withheld" && !row.invalidatedAt)
-      .map((row) => row.replyTo),
-  );
   const placed = [
     ...questions.map((question) => {
-      // Closed without an answer before this message arrived (stopped, failed or swept).
-      const settled =
-        !replied.has(question.id) &&
-        question.state !== "pending" &&
-        question.updatedAt <= current.createdAt;
-      const kind = answered.has(question.id) || settled ? "question" : "pending";
+      // The question's own state: pending until Paws answered, stopped or gave up on it.
+      const kind = question.state === "pending" ? "pending" : "question";
       const { ts, text } = question as { ts: string; text: string };
       const speaker = `<@${question.slackUserId}>`;
       const record = { kind, id: ts, at: atOf(ts), speaker, text };

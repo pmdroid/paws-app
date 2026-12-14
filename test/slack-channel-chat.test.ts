@@ -91,7 +91,7 @@ async function fixture(
     requests: [] as LaneRequest[],
     releases: [] as (() => void)[],
     hold: false,
-    outcomes: [] as { status: string }[],
+    outcomes: [] as { status: string; text?: string; sources?: string[] }[],
     async reply(request: LaneRequest) {
       lane.requests.push(request);
       if (lane.hold) await new Promise<void>((resolve) => lane.releases.push(resolve));
@@ -858,13 +858,21 @@ test("each turn reads the thread as it stood at its own message: B sees A pendin
   const f = await fixture();
   const a = f.mention("SALEX", "first question");
   const b = f.mention("SALEX2", "second question", { thread_ts: a.ts });
+  f.lane.hold = true;
   await f.deliver(a);
   await f.deliver(b);
-  f.advance(1_000);
-  await f.jobs.tick([SLACK_THREAD_JOB]);
-  await f.flush();
-  expect(f.answers().map((answer) => answer.to)).toEqual(["SALEX"]);
+  const turns = [f.jobs.tick([SLACK_THREAD_JOB]), f.jobs.tick([SLACK_THREAD_JOB])];
+  await waitFor(() => f.lane.requests.length === 2);
+  f.lane.hold = false;
+  for (const release of f.lane.releases) release();
+  await Promise.all(turns);
   await f.settle();
+  expect(
+    f
+      .answers()
+      .map((answer) => answer.to)
+      .toSorted(),
+  ).toEqual(["SALEX", "SALEX2"]);
   expect(records(requestOf(f, "SALEX2"))).toEqual([
     { kind: "pending", id: a.ts, speaker: "<@SALEX>", text: "first question" },
     { kind: "current", id: b.ts, speaker: "<@SALEX2>", text: "second question" },
@@ -884,7 +892,7 @@ test("each turn reads the thread as it stood at its own message: B sees A pendin
   expect(records(late).at(-1)).toMatchObject({ kind: "current", text: "third, delivered late" });
 });
 
-test("a question answered after a delayed message was posted still reads as pending to it", async () => {
+test("a delayed message reads an earlier question by its own state, without the answer posted after it", async () => {
   const f = await fixture();
   const a = f.mention("SALEX", "first question");
   const b = f.mention("SALEX2", "second, webhook delayed", { thread_ts: a.ts });
@@ -895,9 +903,44 @@ test("a question answered after a delayed message was posted still reads as pend
   await f.deliver(b);
   await f.settle();
   expect(records(requestOf(f, "SALEX2"))).toEqual([
-    { kind: "pending", id: a.ts, speaker: "<@SALEX>", text: "first question" },
+    { kind: "question", id: a.ts, speaker: "<@SALEX>", text: "first question" },
     { kind: "current", id: b.ts, speaker: "<@SALEX2>", text: "second, webhook delayed" },
   ]);
+});
+
+test("an answer with source dependencies is never reused, while its question and other answers are", async () => {
+  const f = await fixture();
+  const a = f.mention("SALEX", "what changed in checkout?");
+  f.lane.outcomes.push({ status: "answered", text: "from the repo", sources: ["acme/app@abc"] });
+  await f.deliver(a);
+  await f.settle();
+  const b = f.mention("SALEX2", "and in billing?", { thread_ts: a.ts });
+  await f.deliver(b);
+  await f.settle();
+  await f.deliver(f.mention("SJESS", "compare both", { thread_ts: a.ts }));
+  await f.settle();
+  expect(f.answers().map((answer) => answer.to)).toEqual(["SALEX", "SALEX2", "SJESS"]);
+  const thread = records(requestOf(f, "SJESS"));
+  expect(thread.map((record) => record.kind)).toEqual([
+    "question",
+    "question",
+    "answer",
+    "current",
+  ]);
+  expect(JSON.stringify(thread)).not.toContain("from the repo");
+  expect(thread[2]).toMatchObject({
+    replyTo: b.ts,
+    text: "<@SALEX2> answer to and in billing? @channel",
+  });
+});
+
+test("a long Slack message reaches channel chat whole", async () => {
+  const f = await fixture();
+  const long = `${"ünïcödé 字 ".repeat(1_500)}END`;
+  const a = f.mention("SALEX", long);
+  await f.deliver(a);
+  await f.settle();
+  expect(records(requestOf(f, "SALEX")).at(-1)).toMatchObject({ kind: "current", text: long });
 });
 
 test("a long multilingual thread drops whole older exchanges and keeps the current request whole", () => {
@@ -906,6 +949,7 @@ test("a long multilingual thread drops whole older exchanges and keeps the curre
     ({
       ...{ id: `M${++seq}`, seq, kind, actorKind: kind === "question" ? "slack_channel" : "paws" },
       ...{ state: "confirmed", invalidatedAt: null, editedTs: null, createdAt: 0, updatedAt: 0 },
+      sources: [],
       ...over,
     }) as SlackMessage;
   const rows: SlackMessage[] = [];

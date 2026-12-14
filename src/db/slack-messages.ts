@@ -31,7 +31,9 @@ function* nextSeqSteps(q: Q, conversationId: string): Steps<number> {
 
 function* insertSteps(
   q: Q,
-  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt">,
+  values: Omit<SlackMessage, "id" | "seq" | "editedTs" | "deletedAt" | "updatedAt" | "sources"> & {
+    sources?: string[];
+  },
 ): Steps<SlackMessage | null> {
   const { slackMessage } = q.t;
   const seq = yield* nextSeqSteps(q, values.conversationId);
@@ -75,7 +77,7 @@ export function* recordSlackQuestionSteps(
 export function* recordSlackAnswerSteps(
   q: Q,
   question: SlackMessage,
-  answer: { outboxId: number; text: string; invalidatedAt: number | null },
+  answer: { outboxId: number; text: string; invalidatedAt: number | null; sources?: string[] },
   now: number,
 ): Steps<SlackMessage | null> {
   const { conversationId, workspaceId, slackUserId, requestId } = question;
