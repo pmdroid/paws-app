@@ -366,6 +366,10 @@ export function* slackHistorySteps(
   return latest.reverse();
 }
 
+// Channel chat keeps a question's whole text; the older member paths keep their limit.
+const editedText = (message: SlackMessage, text: string) =>
+  message.actorKind === "slack_channel" ? text : text.slice(0, 8_000);
+
 export function* correctSlackMessageSteps(
   q: Q,
   input: {
@@ -394,7 +398,7 @@ export function* correctSlackMessageSteps(
       .update(slackMessage)
       .set(
         change.kind === "edited"
-          ? { text: change.text, editedTs: change.editedTs, updatedAt: now }
+          ? { text: editedText(message, change.text), editedTs: change.editedTs, updatedAt: now }
           : { text: "", deletedAt: now, updatedAt: now },
       )
       .where(eq(slackMessage.id, message.id)),

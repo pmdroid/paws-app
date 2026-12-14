@@ -146,6 +146,7 @@ import type {
 import type { SlackAlertPost, SlackTaskPost } from "./delivery";
 import { saveSlackWorkTsSteps, slackWorkTsSteps } from "./work-message";
 import { slackChatAnswer, slackChatPrompt, slackChatRecords } from "./chat";
+import type { SlackChatSnapshot } from "./chat";
 import {
   addressesSomeoneElse,
   mentionsSlackBot,
@@ -297,6 +298,8 @@ export type SlackChannelChatLane = {
     actor: SlackChannelActor;
     requestId: string;
     prompt: string;
+    // The typed snapshot behind prompt, for a lane that serializes it itself.
+    snapshot: SlackChatSnapshot;
     signal: AbortSignal;
     // Sources (repository, Linear issue, connection) the answer derives from.
   }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
@@ -1466,13 +1469,13 @@ export function createSlackThreads<Profile>(options: {
     if (history === "queued") return "queued";
     if (!history?.current.text) return "refused";
     const question = history.current.text;
-    const records = slackChatRecords(history.earlier, history.current, slackUserId);
-    const prompt = slackChatPrompt(records, slackUserId);
+    const snapshot = slackChatRecords(history.earlier, history.current, slackUserId);
+    const prompt = slackChatPrompt(snapshot);
     const heartbeat = setInterval(() => void context.extendLease().catch(() => false), 10_000);
     const signal = context.signal;
     const { requestId } = asked;
     const outcome = await lane
-      .reply({ workspaceId, actor, requestId, prompt, signal })
+      .reply({ workspaceId, actor, requestId, prompt, snapshot, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
     if (!answer) {

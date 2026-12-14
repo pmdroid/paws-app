@@ -28,6 +28,7 @@ import {
   type SlackChannelChatLane,
 } from "../src/slack";
 import { slackChatRecords } from "../src/slack/chat";
+import { slackChatModelMessages } from "../src/slack-model";
 import { replaceScopedCredentialSteps } from "../src/credentials";
 import { pawsPaths, useSettingsStore, writeExperimentalSettings } from "../src/config";
 import { sectionSettings } from "./saved-settings";
@@ -576,6 +577,17 @@ test("a queued answer leaves its question pending with no generated text until S
     expect.objectContaining({ kind: "current", speaker: "<@SLEO>" }),
   ]);
   expect(requestOf(f, "SLEO").prompt).not.toContain("answer to");
+  // The provider serializes the lane's typed snapshot as built: Maya's question once, still
+  // pending and with its Slack time, in the one user message a merged turn can't blur.
+  const { history, question } = requestOf(f, "SLEO").snapshot;
+  const messages = slackChatModelMessages(history, question);
+  expect(messages.map((message) => message.role)).toEqual(["user"]);
+  const lines = (messages[0]!.content as string).split("\n").map((l) => JSON.parse(l) as object);
+  const at = expect.stringMatching(/^2023-11-14T/);
+  expect(lines).toEqual([
+    { kind: "pending", id: maya.ts, at, speaker: "<@SMAYA>", text: "compare checkout timeouts" },
+    { kind: "current", id: expect.any(String), at, speaker: "<@SLEO>", text: expect.any(String) },
+  ]);
 
   await f.flush();
   const stored = await f.messages();
@@ -962,12 +974,13 @@ test("a long multilingual thread drops whole older exchanges and keeps the curre
   const text = `${"中文 ".repeat(3_000)}end`;
   const current = row("question", { ts: "1700000009.000100", text, createdAt: 1 });
   const thread = slackChatRecords(rows, current, "UZ", 20_000);
-  expect(thread.at(-1)).toMatchObject({ kind: "current", speaker: "<@UZ>", text });
-  const kept = thread.slice(0, -1);
+  expect(thread.question).toMatchObject({ speaker: { slackUserId: "UZ" }, text });
+  const kept = thread.history;
   expect(kept.length).toBeGreaterThan(0);
   expect(kept.length).toBeLessThan(12);
   expect(kept[0]!.kind).toBe("question");
   for (const record of kept) expect(record.text).toMatch(/(#\d|Ответ \d)$/);
-  for (const record of kept.filter((r) => r.kind === "answer"))
-    expect(kept.some((r) => r.id === record.replyTo)).toBe(true);
+  for (const record of kept)
+    if (record.kind === "answer")
+      expect(kept.some((r) => "id" in r && r.id === record.replyTo)).toBe(true);
 });
