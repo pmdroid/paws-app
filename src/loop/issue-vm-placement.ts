@@ -28,7 +28,12 @@ import {
   type MissingAgentAccount,
 } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
-import { ownerRunnerInsteadSteps, settleItemAwake, type RunnerWaitState } from "./runner-waits";
+import {
+  issueVmsOffSteps,
+  ownerRunnerInsteadSteps,
+  settleItemAwake,
+  type RunnerWaitState,
+} from "./runner-waits";
 import { helperProfile } from "./task-classifier";
 
 type Settings = ReturnType<typeof loadSettings>;
@@ -199,7 +204,12 @@ export function* itemRunnersSteps(
 ): Steps<ItemRunnerVerdicts | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || !config) return null;
-  if (item.brief?.issueVmIntake && !(yield* ownerRunnerInsteadSteps(state, q, itemId))) return null;
+  if (
+    item.brief?.issueVmIntake &&
+    !(yield* issueVmsOffSteps(state, q, itemId)) &&
+    !(yield* ownerRunnerInsteadSteps(state, q, itemId))
+  )
+    return null;
   const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
   if (!profile) return null;
   const verdicts = yield* itemRunners(

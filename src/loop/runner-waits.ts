@@ -30,7 +30,8 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { journal } from "../journal";
-import { capacityWaitReadySteps } from "../runner-placement";
+import { issueVmAllowanceSteps } from "../issue-vm";
+import { capacityWaitReadySteps, itemOwnerScopeSteps } from "../runner-placement";
 import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
 import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
@@ -46,6 +47,24 @@ export type RunnerWaitState = {
   readonly shuttingDown: () => boolean;
   readonly now: () => number;
 };
+
+export function* issueVmsOffSteps(
+  state: Pick<RunnerWaitState, "options" | "now">,
+  q: Q,
+  itemId: string,
+): Steps<boolean> {
+  const { issueVm, issueVmsOn, issueVmProvidersAvailable } = state.options;
+  if (!issueVm || issueVmProvidersAvailable?.() === false) return true;
+  const scope = yield* itemOwnerScopeSteps(q, itemId);
+  if (!scope) return false;
+  const owner = {
+    workspaceId: scope.workspaceId,
+    memberUserId: scope.ownerUserId,
+    at: state.now(),
+  };
+  if (issueVmsOn) return !(yield* issueVmsOn(q, owner));
+  return (yield* issueVmAllowanceSteps(q, owner)) === 0;
+}
 
 export function* ownerRunnerInsteadSteps(
   state: Pick<RunnerWaitState, "options" | "now">,
@@ -171,6 +190,7 @@ export function helperRunner(
     if (
       item.brief?.issueVmIntake &&
       !vmReady &&
+      !(await state.store.run((q) => issueVmsOffSteps(state, q, item.id))) &&
       !(await state.store.transaction((q) => ownerRunnerInsteadSteps(state, q, item.id)))
     )
       throw new RunnerUnavailableError("Waiting for its issue VM to be created");

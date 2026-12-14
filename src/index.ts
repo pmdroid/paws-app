@@ -393,6 +393,7 @@ import {
   ISSUE_VM_SWEEP_EVERY_MS,
   ISSUE_VM_SWEEP_JOB,
   issueVmAdvanceJobVm,
+  canCreateIssueVmSteps,
   issueVmPlacementSteps,
   type IssueVmDrivers,
 } from "./issue-vm";
@@ -2513,6 +2514,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ) => ownRunnerFreeSteps(q, store, { itemId, ...profile, now }, signInChecks),
               intakePlacement: placement,
               issueVmProvidersAvailable: () => issueVmProviders().length > 0,
+              issueVmsOn: (q, owner) =>
+                canCreateIssueVmSteps(q, { ...owner, providers: issueVmProviders() }),
               issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
