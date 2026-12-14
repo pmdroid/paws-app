@@ -31,7 +31,7 @@ export type StoredBundlePublication = {
 export async function publishStoredBundle(
   receipt: RunBundleReceipt,
   input: StoredBundlePublication,
-): Promise<{ ref: string; head: string; pushed: boolean }> {
+): Promise<{ ref: string; head: string }> {
   const hidden = input.ref.startsWith("refs/");
   if (hidden && (!HIDDEN_REF.test(input.ref) || input.ref.includes("..")))
     throw new Error("Only a branch or a hidden Paws ref can take a stored bundle");
@@ -46,8 +46,8 @@ export async function publishStoredBundle(
     if (tip !== input.expected) throw new BranchMovedError(input.ref, tip);
     return false;
   };
-  const result = (pushed: boolean) => ({ ref: input.ref, head, pushed });
-  if (await unchanged()) return result(false);
+  const result = { ref: input.ref, head };
+  if (await unchanged()) return result;
 
   const remoteUrl = input.remoteUrl ?? githubHttpsUrl(owner, repo);
   const gitExec = input.gitExec ?? defaultGitExec();
@@ -65,17 +65,20 @@ export async function publishStoredBundle(
     }
     await gitExec(["init", "--bare", "--template=", repository], { cwd: dir, env });
     await runGitHubGit({
-      ...{ operation: "fetch", remoteUrl, cwd: dir, dest: repository, objects: [receipt.baseSha] },
+      ...{ operation: "fetch", remoteUrl, cwd: dir, dest: repository },
+      objects: [...new Set([receipt.baseSha, ...(await prerequisites(bundle))])],
       token: await acquireOperationToken(github, "push"),
     });
-    await local(["bundle", "unbundle", bundle]);
+    const heads = (await local(["bundle", "unbundle", bundle])).stdout;
+    if (!heads.split("\n").some((line) => line.split(" ")[0] === head))
+      throw new Error("Run bundle does not carry its receipt's candidate");
     await local(["update-ref", STORED_BUNDLE, `${head}^{commit}`]);
     if (!hidden) {
       const access = { tokenProvider: input.tokenProvider, remoteUrl, gitExec };
       const push = { worktree: repository, ref: STORED_BUNDLE, expected: input.expected };
       const issue = receipt.itemId;
       await pushBranch({ ...push, ...access, issue, branch: input.ref, owner, repo });
-      return result(true);
+      return result;
     }
     const lease = input.expected ?? "";
     const refspec = `${STORED_BUNDLE}:${input.ref}`;
@@ -91,8 +94,29 @@ export async function publishStoredBundle(
       if (await unchanged()) return;
       throw error;
     });
-    return result(true);
+    return result;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The commits a bundle declares it needs (`-<id>` header lines). The runner leaves out main as
+ * well as the base, so fetching only the receipt's base can miss one.
+ */
+async function prerequisites(bundle: string): Promise<string[]> {
+  const file = await open(bundle, "r");
+  let header = "";
+  try {
+    for (let at = 0, end = -1; end < 0; at += 65536) {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(65536), 0, 65536, at);
+      if (!bytesRead) throw new Error("Run bundle has no header");
+      header += buffer.toString("latin1", 0, bytesRead);
+      end = header.indexOf("\n\n");
+      if (end >= 0) header = header.slice(0, end);
+    }
+  } finally {
+    await file.close();
+  }
+  return header.split("\n").flatMap((line) => /^-([0-9a-f]{40,64})(?: |$)/.exec(line)?.[1] ?? []);
 }
