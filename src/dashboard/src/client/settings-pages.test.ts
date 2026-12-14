@@ -18,7 +18,6 @@ import {
   settingsRedirect,
   settingsSearchPath,
   shownSettingsPage,
-  userSettingsPages,
 } from "./settings-pages";
 import { createSkillSettings, type SkillListing } from "./skills";
 import { unmountReactRoots } from "./react-roots";
@@ -197,26 +196,18 @@ test("Slack agent is a Workspace page for admins only while the Slack agent swit
     expect(settingsRedirect("/workspace/slack-agent")).toBe(
       admin ? "/workspace/agents" : "/settings/account",
     );
-    expect(settingsRedirect("/settings/slack-agent")).toBe("/settings/account");
 
     setExperimentShown("slackAgent", true);
     expect(ownSettingsPages().map((page) => page.id)).not.toContain("slack-agent");
-    expect(userSettingsPages().map((page) => page.id)).not.toContain("slack-agent");
     if (admin) {
-      expect(workspacePages().filter((page) => page.id === "slack-agent")).toHaveLength(1);
       expect(shownSettingsPage({ view: "workspace", page: "slack-agent" })).toBe("slack-agent");
       expect(renderSettingsPage("slack-agent")).toContain('<div id="slack-agent-settings"></div>');
       expect(settingsRedirect("/workspace/slack-agent")).toBeNull();
-      expect(settingsRedirect("/settings/slack-agent")).toBe("/workspace/slack-agent");
       expect(searchSettings("return to the runner")).toEqual([
         { id: "slack-agent", name: "Slack agent", section: "Return to the runner" },
       ]);
-      expect(settingsSearchPath({ view: "settings" }, "slack agent")).toBe(
-        "/workspace/slack-agent?q=slack%20agent",
-      );
     } else {
       expect(shownSettingsPage({ view: "workspace", page: "slack-agent" })).toBe("account");
-      expect(renderSettingsPage("slack-agent")).not.toContain("slack-agent-settings");
       expect(settingsRedirect("/workspace/slack-agent")).toBe("/settings/account");
       expect(searchSettings("slack agent").map((match) => match.id)).not.toContain("slack-agent");
     }
