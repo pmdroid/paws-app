@@ -560,15 +560,13 @@ test("an agent's edit of a withheld pull request writes nothing, leaves the queu
 const SAVED = "Saved summary: checkout timeouts in PAWS-1";
 const WITHHELD = "Paws withheld this result because a Connections grant it used changed";
 
-async function responseWorld(withRead = true) {
+async function responseWorld(withRead = true, state = "merge_queue") {
   const w = await world();
   const row = await w.grant("code");
   if (withRead) await (await w.bind("code"))!.call("sentry_get_issue", ask);
   await w.setItem({ currentRunId: "run-1" });
   await w.db.run((q) =>
-    q.exec(
-      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, "item")),
-    ),
+    q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "item"))),
   );
   const r = recorded(w);
   const clock = new FakeClock(1_000);
@@ -666,16 +664,43 @@ test("a grant revoked before deferred completion posts the withheld body, not th
     readPullCi: async () => ({ state: "unknown", checks: [] }) as never,
   });
   await t.drain();
-  const posted = t.tracker.progress.filter((update) => update.kind === "response");
-  expect(posted).toHaveLength(1);
-  expect(posted[0]!.body).toStartWith(WITHHELD);
-  expect(posted[0]!.body).not.toContain(SAVED);
+  expect(t.bodies()).toHaveLength(2);
+  expect(t.bodies()[1]).toStartWith(WITHHELD);
+  expect(t.bodies()[1]).not.toContain(SAVED);
+  expect(t.tracker.questions).toHaveLength(1);
 });
 
 test("a response from runs without reads posts unchanged and rechecks nothing", async () => {
-  const t = await responseWorld(false);
+  for (const readRunIds of [undefined, []]) {
+    const t = await responseWorld(false);
+    await t.enqueue("pull-request-ready:item:0", "response", readRunIds);
+    await t.drain();
+    expect(t.bodies()).toEqual([SAVED]);
+    expect(t.r.rechecks).toEqual([]);
+  }
+});
+
+test("a response saved before rows named their runs rechecks every run of the item", async () => {
+  const t = await responseWorld();
+  await t.revoke();
   await t.enqueue("pull-request-ready:item:0", "response");
   await t.drain();
-  expect(t.bodies()).toEqual([SAVED]);
-  expect(t.r.rechecks).toEqual([]);
+  expect(t.bodies()).toHaveLength(1);
+  expect(t.bodies()[0]).toStartWith(WITHHELD);
+});
+
+test("a grant revoked while the tracker reconciles is caught by the recheck before the activity is created", async () => {
+  const t = await responseWorld(true, "verifying");
+  const post = t.tracker.postProgress.bind(t.tracker);
+  t.tracker.postProgress = async (update, options) => {
+    if (update.body === SAVED) await t.revoke();
+    if (options?.isCurrent && !(await options.isCurrent())) throw new Error("superseded");
+    return post(update, options);
+  };
+  await t.enqueue("pull-request-ready:item:0", "response", ["run-1"]);
+  await t.drain();
+  expect(t.bodies()).toHaveLength(1);
+  expect(t.bodies()[0]).toStartWith(WITHHELD);
+  expect(t.tracker.questions).toHaveLength(1);
+  expect((await getWorkItem(t.w.db, "item"))?.state).toBe("awaiting_input");
 });

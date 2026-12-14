@@ -51,7 +51,7 @@ export type OpenedSession = {
   sessionId: string;
   generation: number;
   body: string;
-  /** Runs whose Connections reads the body may carry, copied to the completion response. */
+  /** Runs whose Connections reads the body may carry, copied to the completion response; absent on rows saved before it. */
   readRunIds?: string[];
   openedAt: number;
 };
@@ -82,9 +82,9 @@ export function* openedSessionsSteps(q: Q) {
     const { body, readRunIds } = payload as { body?: unknown; readRunIds?: unknown };
     if (sessionId === null || typeof body !== "string") return [];
     const runs = Array.isArray(readRunIds)
-      ? readRunIds.filter((id): id is string => typeof id === "string")
-      : [];
-    return [{ ...row, sessionId, body, ...(runs.length ? { readRunIds: runs } : {}) }];
+      ? { readRunIds: readRunIds.filter((id): id is string => typeof id === "string") }
+      : {};
+    return [{ ...row, sessionId, body, ...runs }];
   });
 }
 
