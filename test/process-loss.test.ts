@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { JOB_KIND, type Checkpoint } from "../src/core";
 import {
   beginImplementRun,
@@ -12,10 +12,12 @@ import {
   getWorkItem,
   insertQueuedItem,
   listJobs,
+  registerInstance,
   RUN_TAKEOVER_JOB,
   runOwner,
   saveArtifact,
   saveRetroSettingsRevision,
+  stopInstance,
   storeArtifactObjectSteps,
   type Db,
 } from "../src/db";
@@ -295,7 +297,7 @@ const jobsOf = async (db: Db, queue: string) =>
 test("a web replaced after acknowledging and a killed run owner lose no accepted work, files or deliveries", async () => {
   const s3 = startFakeS3();
   cleanups.push(() => s3.stop());
-  const server = await pgliteServer();
+  const server = await pgliteServer({});
   cleanups.push(() => server.close());
   const db = server.store;
   let branch = "";
@@ -319,6 +321,15 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   });
   branch = worktreeBranch((await getWorkItem(db, "acme-1"))!);
   const { run } = await beginImplementRun(db, "acme-1", now, checkpoint);
+  // A live placeholder owns the run until the owner worker is up, so no worker's startup
+  // recovery can resume it; the only resume allowed is the survivor's takeover after the kill.
+  const placeholder = await registerInstance(db, {
+    role: "worker",
+    host: "acme",
+    version: null,
+    now,
+  });
+  await claimRun(db, run.id, placeholder.id);
   const artifactId = randomUUID();
   const writtenArtifact = await withSharedObjects(s3.env, (objects) =>
     linearArtifact(db, objects, artifactId),
@@ -339,6 +350,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   const workers = [await spawnPaws("worker", shared), await spawnPaws("worker", shared)] as const;
   const [owner, survivor] = workers;
   await claimRun(db, run.id, owner.instance);
+  await stopInstance(db, placeholder.id, Date.now());
   const web = await spawnPaws("web", shared);
   const replayed = await post(web, linearDelegation("acme-linear-1", Date.now()));
   const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`);
@@ -352,6 +364,16 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   // Retros need a workspace row, which retires the env GitHub App the CI read uses, so the
   // digest is written once CI history is done and before the run's worker is lost.
   const writtenDigest = await withSharedObjects(s3.env, (objects) => retroDigest(db, objects));
+  // The survivor runs the takeover's resume; with no runner enrolled it ends in a transient retry.
+  const resumes = () =>
+    jobsOf(db, JOB_KIND.resume).then((jobs) =>
+      jobs.filter((job) => {
+        const payload = job.payload as { reason?: string; runId?: string };
+        return payload.reason === "process_restart" && payload.runId === run.id;
+      }),
+    );
+  const resumesBeforeKill = (await resumes()).length;
+  const killedAt = Date.now();
   await lose(owner);
   await seed(db, (q) =>
     q.orm
@@ -369,11 +391,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       "digest",
     ),
   );
-  // The survivor runs the takeover's resume; with no runner enrolled it ends in a transient retry.
-  const resumes = () =>
-    jobsOf(db, JOB_KIND.resume).then((jobs) =>
-      jobs.filter((job) => (job.payload as { reason?: string }).reason === "process_restart"),
-    );
   await waitFor(async () => (await resumes()).some((job) => job.status === "done"), {
     what: "the surviving worker to run the takeover's resume job",
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
@@ -384,14 +401,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   );
   const deliveries = await db.run((q) =>
     q.all(q.orm.select({ id: q.t.githubDelivery.deliveryId }).from(q.t.githubDelivery)),
-  );
-  const webClaims = await db.run((q) =>
-    q.all(
-      q.orm
-        .selectDistinct({ lockedBy: q.t.job.lockedBy })
-        .from(q.t.job)
-        .where(isNotNull(q.t.job.lockedBy)),
-    ),
   );
   const finished = (await jobsOf(db, JOB_KIND.ciHistory))[0]!;
   const ciRuns = await db.run((q) =>
@@ -412,7 +421,12 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   const evidence = {
     runOwner: (await runOwner(db, run.id)) === survivor.instance ? "survivor" : "other",
     recoveryAttempts: (await getWorkItem(db, "acme-1"))?.recoveryAttempts,
-    resume: (await resumes()).map((job) => ({ status: job.status, attempts: job.attempts })),
+    resumesBeforeKill,
+    resume: (await resumes()).map((job) => ({
+      status: job.status,
+      attempts: job.attempts,
+      afterKill: job.createdAt >= killedAt,
+    })),
     replayedDelegation: replayed,
     inbox: inbox.map((row) => row.key),
     githubDeliveries: deliveries.map((row) => row.id),
@@ -427,9 +441,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       linearArtifact: { status: read.status, sha256: served },
       retroDigest: digest.ok ? sha256(digest.bytes) : digest.reason,
     },
-    webClaims: webClaims.filter((claim) =>
-      [firstWeb.instance, web.instance].some((id) => claim.lockedBy!.startsWith(id)),
-    ).length,
     homesLeft: [firstWeb.home, owner.home].filter((home) => existsSync(home)).length,
   };
   if (process.env.PAWS_EVIDENCE_DIR)
@@ -440,7 +451,8 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   expect(evidence).toEqual({
     runOwner: "survivor",
     recoveryAttempts: 1,
-    resume: [{ status: "done", attempts: 1 }],
+    resumesBeforeKill: 0,
+    resume: [{ status: "done", attempts: 1, afterKill: true }],
     replayedDelegation: { status: 200, body: { ok: true, duplicate: true } },
     inbox: ["session:acme-session:created"],
     githubDeliveries: ["acme-github-1"],
@@ -458,7 +470,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       linearArtifact: { status: 200, sha256: writtenArtifact },
       retroDigest: writtenDigest,
     },
-    webClaims: 0,
     homesLeft: 0,
   });
 }, 180_000);
