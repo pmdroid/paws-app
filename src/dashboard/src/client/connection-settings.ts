@@ -399,7 +399,7 @@ export function createConnectionSettings(
     return row(
       `${WHERE.slack_channel} ${esc(channel.channelId)}`,
       "Everyone in the channel gets the same reads. A linked Paws account adds nothing.",
-      `<p class="ds-hint" data-preview="slack_channel">Nothing yet. Channel chat doesn't use connection reads, so ${plural(saved.length, "saved rule")} wait until it does.</p>${saved.length ? reads(saved) : ""}`,
+      `<p class="ds-hint" data-preview="slack_channel">Nothing yet. Channel chat doesn't use connection reads, so ${plural(saved.length, "saved rule")} ${saved.length === 1 ? "waits" : "wait"} until it does.</p>${saved.length ? reads(saved) : ""}`,
     );
   };
 
