@@ -7,6 +7,7 @@ import { createCloseoutSettings } from "./closeout-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
+import { createConnectionSettings } from "./connection-settings";
 import { createMcpServerSettings } from "./mcp-server-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createMergeSettings } from "./merge-settings";
@@ -105,6 +106,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "split-settings": createSplitSettings,
   "experimental-settings": createExperimentalSettings,
   "mcp-server-settings": () => createMcpServerSettings(),
+  "connection-settings": () => createConnectionSettings(),
   "storage-settings": createStorageSettings,
   "alert-settings": createAlertSettings,
   "telemetry-settings": createTelemetrySettings,

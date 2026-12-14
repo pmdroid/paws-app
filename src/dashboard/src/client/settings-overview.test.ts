@@ -77,6 +77,7 @@ test("an admin sees workspace destinations only, with stored state and workspace
   expect(ids(root, "personal")).toEqual([]);
   expect(ids(root, "workspace")).toEqual([
     "integrations",
+    "connections",
     "mcp-servers",
     "agents",
     "members",
@@ -153,10 +154,10 @@ test("j and k move focus between the overview's links in reading order", () => {
   press("j");
   expect(focused()).toBe("integrations");
   press("j");
-  expect(focused()).toBe("mcp-servers");
+  expect(focused()).toBe("connections");
   press("j");
-  expect(focused()).toBe("agents");
-  press("k");
   expect(focused()).toBe("mcp-servers");
+  press("k");
+  expect(focused()).toBe("connections");
   expect(root.querySelectorAll("[data-overview-link]").length).toBeGreaterThan(10);
 });

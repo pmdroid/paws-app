@@ -16,6 +16,7 @@ const WORKSPACE_PAGE_IDS = [
   "runner-vms",
   "brief",
   "integrations",
+  "connections",
   "mcp-servers",
   "performance",
   "members",

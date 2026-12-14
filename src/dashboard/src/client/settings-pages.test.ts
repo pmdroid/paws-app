@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createBriefSettings } from "./brief-settings";
+import { paletteItems } from "./command-palette";
 import { createHookSettings, type HookListing } from "./hooks";
 import { render } from "./render";
 import { parseRoute } from "./route";
@@ -73,10 +74,10 @@ test("settings search matches page names, descriptions and control labels withou
   ]);
   expect(searchSettings("tailnet").map((match) => match.id)).toEqual(["runner-vms"]);
   expect(searchSettings("no such control")).toEqual([]);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 2);
+  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 3);
   expect(searchSettings("allowed tools")).toEqual([]);
   setExperimentShown("mcpServers", true);
-  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 1);
+  expect(searchSettings("  ").length).toBe(SETTINGS_PAGES.length - 2);
   expect(searchSettings("allowed tools").map((match) => match.id)).toEqual(["mcp-servers"]);
   setExperimentShown("mcpServers", false);
   setSettingsAdmin(false);
@@ -180,6 +181,35 @@ test("Overview is a Workspace page for admins while the Slack agent switch is on
       expect(settingsRedirect("/workspace/overview")).toBe("/settings/account");
       expect(searchSettings("overview")).toEqual([]);
       expect(searchSettings("more workspace settings")).toEqual([]);
+    }
+  }
+  setExperimentShown("slackAgent", false);
+  setSettingsAdmin(true);
+});
+
+test("Connections is a Workspace page for admins only while the Slack agent switch is on", () => {
+  for (const admin of [true, false]) {
+    setSettingsAdmin(admin);
+    for (const on of [false, true]) {
+      setExperimentShown("slackAgent", on);
+      const open = admin && on;
+      const palette = paletteItems("connections").filter((item) => item.group === "Settings");
+      expect(palette.map((item) => item.path)).toEqual(open ? ["/workspace/connections"] : []);
+      expect(workspacePages().some((page) => page.id === "connections")).toBe(on);
+      expect(ownSettingsPages().map((page) => page.id)).not.toContain("connections");
+      expect(searchSettings("access rules").map((match) => match.id)).toEqual(
+        open ? ["connections"] : [],
+      );
+      expect(shownSettingsPage({ view: "workspace", page: "connections" })).toBe(
+        open ? "connections" : admin ? "agents" : "account",
+      );
+      expect(renderSettingsPage("connections").includes('id="connection-settings"')).toBe(open);
+      expect(settingsRedirect("/workspace/connections")).toBe(
+        open ? null : admin ? "/workspace/agents" : "/settings/account",
+      );
+      expect(settingsRedirect("/settings/connections")).toBe(
+        open ? "/workspace/connections" : "/settings/account",
+      );
     }
   }
   setExperimentShown("slackAgent", false);

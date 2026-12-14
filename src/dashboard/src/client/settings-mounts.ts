@@ -2,6 +2,7 @@ import { createAgentAccountSettings } from "./agent-account-settings";
 import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
 import { createCloseoutSettings } from "./closeout-settings";
+import { createConnectionSettings } from "./connection-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
@@ -42,6 +43,7 @@ export function createSettingsMounts(paint: () => void) {
   const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
   const mcpServerSettings = createMcpServerSettings();
+  const connectionSettings = createConnectionSettings();
   const notebooks = createNotebooks();
   const agentAccountSettings = createAgentAccountSettings();
   const overview = createSettingsOverview();
@@ -69,6 +71,8 @@ export function createSettingsMounts(paint: () => void) {
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       const mcpRoot = document.querySelector<HTMLElement>("#mcp-server-settings");
       if (mcpRoot) mcpServerSettings.mount(mcpRoot, engine);
+      const connectionsRoot = document.querySelector<HTMLElement>("#connection-settings");
+      if (connectionsRoot) connectionSettings.mount(connectionsRoot, engine);
       const notebooksRoot = document.querySelector<HTMLElement>("#notebooks-page");
       if (notebooksRoot) notebooks.mount(notebooksRoot, engine);
       const storageRoot = document.querySelector<HTMLElement>("#storage-settings");

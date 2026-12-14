@@ -164,6 +164,21 @@ export const WORKSPACE_PAGES = [
     sections: ["GitHub", "Configure the GitHub App", "Slack", "Linked members", "Prerequisites"],
   },
   {
+    id: "connections",
+    name: "Connections",
+    description:
+      "Shared service identities, who in the workspace can ask for which data, and how to revoke it.",
+
+    sections: [
+      "Connected services",
+      "Available providers",
+      "Access rules",
+      "Who can receive what",
+      "MCP servers in use",
+      "Disconnect",
+    ],
+  },
+  {
     id: "mcp-servers",
     name: "MCP servers",
     description:
@@ -232,6 +247,7 @@ const experimentsShown: Record<Experiment, boolean> = { mcpServers: false, slack
  */
 const PAGE_EXPERIMENT: Partial<Record<string, Experiment>> = {
   overview: "slackAgent",
+  connections: "slackAgent",
   "mcp-servers": "mcpServers",
 };
 const pageShown = (page: string | null | undefined) => {
@@ -401,5 +417,5 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
   if (page === "overview")
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : ""}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : page === "connections" ? '<div id="connection-settings" class="skill-settings"></div>' : ""}</div>`;
 }
