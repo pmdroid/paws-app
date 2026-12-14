@@ -404,7 +404,7 @@ async function runPathTask(
           command: "sh",
           args: [
             "-c",
-            `printf '%s\\n' "$PATH" > agent-path.txt; node > agent-node.txt; command -v bun > agent-bun.txt || true`,
+            `printf '%s\\n' "$PATH" > agent-path.txt; printf '%s\\n' "\${PAWS_RUNTIME_PATH-unset}" > agent-runtime-path.txt; node > agent-node.txt; command -v bun > agent-bun.txt || true`,
           ],
         },
         { type: "run_check", id: "which-node" },
@@ -463,6 +463,7 @@ async function runPathTask(
       agent: { path: read("agent-path.txt"), node: read("agent-node.txt") },
       closeout: { path: read("closeout-path.txt"), node: read("closeout-node.txt") },
       bun: { agent: read("agent-bun.txt"), closeout: read("closeout-bun.txt") },
+      runtimePath: read("agent-runtime-path.txt"),
     };
   } finally {
     if (workerPath === undefined) delete process.env.PATH;
@@ -477,6 +478,7 @@ test("the agent and a Closeout check find the task's node before the system one"
   const bin = join(runnerMiseDirectories(home).dataDir, "installs", "node", "22", "bin");
   expect(run.agent.node).toBe(join(bin, "node"));
   expect(run.agent.path).toBe(`${bin}:${run.agentPath}:${AGENT_BIN_DIR}`);
+  expect(run.runtimePath).toBe(bin);
   expect(run.closeout.node).toBe(join(bin, "node"));
   expect(run.closeout.path).toBe(`${bin}:${withAgentBin(withoutRunnerBin(run.agentPath))}`);
   expect(calls()).toEqual(["install node@22", "bin-paths node@22"]);
@@ -488,6 +490,7 @@ test("with no runtimes, the agent's and a Closeout check's PATH gain only the ag
   expect(run.result.run.stopReason).toBe("end_turn");
   expect(run.closeouts).toEqual(["which-node passed."]);
   expect(run.agent).toEqual({ path: `${run.agentPath}:${AGENT_BIN_DIR}`, node: run.system });
+  expect(run.runtimePath).toBe("unset");
   expect(run.closeout).toEqual({
     path: withAgentBin(withoutRunnerBin(run.agentPath)),
     node: run.system,

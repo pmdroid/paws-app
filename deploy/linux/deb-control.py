@@ -143,6 +143,28 @@ def configure_user_namespaces(root=pathlib.Path("/"), command=None):
         print(f"Warning: Could not enable unprivileged user namespaces: {error}. Add '{setting}' to {config} and run sysctl --load {config} on the host.", file=sys.stderr)
 
 
+RUNTIME_PROFILE = """if [ -n "${PAWS_RUNTIME_PATH:-}" ]; then
+  case ":$PAWS_RUNTIME_PATH:" in
+    *:[!/]*) ;;
+    *)
+      case "$PATH:" in
+        "$PAWS_RUNTIME_PATH":*) ;;
+        *) PATH="$PAWS_RUNTIME_PATH${PATH:+:$PATH}"; export PATH ;;
+      esac
+      ;;
+  esac
+fi
+"""
+
+
+def configure_runtime_path(root=pathlib.Path("/")):
+    profile = root / "etc/profile.d/paws-runtime.sh"
+    try:
+        installer.write_atomic(profile, RUNTIME_PROFILE.encode(), 0o644)
+    except (OSError, ValueError) as error:
+        print(f"Warning: Could not write {profile}: {error}. Login shells on this host may not find the pinned runtimes.", file=sys.stderr)
+
+
 def apt_source_script(root=""):
     sources = shlex.quote(f"{root}/etc/apt/sources.list.d")
     return f"""  if [ ! -e {sources}/paws.list ] && [ ! -L {sources}/paws.list ] && [ ! -e {sources}/paws.sources ] && [ ! -L {sources}/paws.sources ]; then
@@ -170,6 +192,7 @@ def configure_image():
     if SYSTEMD_RUNTIME.exists() or installer.RUNNER_CONFIG.exists():
         raise ValueError("Image installation requires a fresh root filesystem without a running systemd")
     write_apt_source()
+    configure_runtime_path()
     arguments = SimpleNamespace(manifest=str(ROOT / "manifest.json"), artifact=str(ROOT / "artifact.tar"))
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
         manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
@@ -181,6 +204,7 @@ def configure_image():
 
 def prepare_vm():
     configure_user_namespaces()
+    configure_runtime_path()
     installer.configure_docker_access("grant")
     installer.configure_agent_linger()
 
@@ -196,6 +220,7 @@ def configure():
     except (OSError, ValueError) as error:
         print(json.dumps({"event": "node_exporter_skipped", "reason": " ".join(str(error).split())[:300]}), file=sys.stderr)
     write_apt_source()
+    configure_runtime_path()
     journal = installer.Journal()
     arguments = SimpleNamespace(**{name: str(ROOT / filename) for name, filename in (("manifest", "manifest.json"), ("artifact", "artifact.tar"))})
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:

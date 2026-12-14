@@ -121,6 +121,7 @@ const benign = {
   NODE_EXTRA_CA_CERTS: "/tmp/synthetic-ca.pem",
   MISE_DATA_DIR: "/tmp/synthetic-mise-data",
   MISE_CACHE_DIR: "/tmp/synthetic-mise-cache",
+  PAWS_RUNTIME_PATH: "/tmp/synthetic-mise-data/installs/bun/1/bin",
   DOCKER_HOST: "unix:///run/paws-docker/docker.sock",
   SystemRoot: "C:\\Windows",
   ComSpec: "C:\\Windows\\System32\\cmd.exe",
