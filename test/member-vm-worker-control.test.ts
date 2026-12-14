@@ -76,9 +76,9 @@ function provisioning(
   return { provision: createMemberVmProvisioning(source), exeDev, boat };
 }
 
-function staged(commands: string[]) {
-  return commands.find((command) => command.includes("runnerApiUrl")) ?? "";
-}
+const staged = (commands: string[]) => commands.find((c) => c.includes("runnerApiUrl")) ?? "";
+const execs = (exeDev: ReturnType<typeof createFakeExeDev>) =>
+  exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
 
 test("a worker mints member VM enrollments without the listener and web's listener redeems them", async () => {
   const f = await fixture();
@@ -94,8 +94,7 @@ test("a worker mints member VM enrollments without the listener and web's listen
   const rows = await f.db.run((q) => q.all(q.orm.select().from(q.t.runnerEnrollment)));
   expect(rows.map((row) => row.tokenHash)).toEqual([workspaceTokenHash(minted.token)]);
   await vm.bootstrap.startInstall(VM, minted.token).catch(() => undefined);
-  const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
-  expect(staged(commands)).toContain(`"runnerApiUrl":"${RUNNER_URL}"`);
+  expect(staged(execs(exeDev))).toContain(`"runnerApiUrl":"${RUNNER_URL}"`);
   const key = await createRunnerKey(join(f.root, "host"));
   const enrolled = await f.web.enroll({ token: minted.token, name: VM, csr: key.csr });
   expect(enrolled).toEqual(
@@ -149,8 +148,7 @@ test("all and web keep the listener's control and port", async () => {
     const { provision, exeDev } = provisioning(control, runnerUrl);
     const vm = await provision("exe-dev");
     await vm.bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
-    const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
-    expect(staged(commands)).toContain(`"runnerApiUrl":"${expected}"`);
+    expect(staged(execs(exeDev))).toContain(`"runnerApiUrl":"${expected}"`);
   }
   expect(
     memberVmRunnerControl({ store: f.db, dispatchRoot: null, listener: () => undefined })(),
