@@ -711,7 +711,7 @@ export async function mainTestChecks(
   changed?: readonly string[],
   at?: string,
 ): Promise<{ id: string; resources: TestResources }[] | null> {
-  const policy = (at ? await commitPolicy(repo, at) : null) ?? (await mainPolicy(repo));
+  const policy = at ? await commitPolicy(repo, at) : await mainPolicy(repo);
   if (policy === null) return null;
   return (policy?.items ?? []).flatMap((item) =>
     item.kind === "command" &&

@@ -1022,6 +1022,8 @@ import {
   reviewerModelAlternatives,
   type ReviewerRunner,
   waitForRunner,
+  runnerWaitReason,
+  checksFitElsewhereSteps,
   type RunnerWaitQuestion,
 } from "./runner-wait";
 import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
@@ -7157,11 +7159,11 @@ export class Orchestrator {
     let reason = "remote execution is unavailable";
     if (runner) {
       await assertCurrent();
-      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent);
+      const lane = this.testLane(item, input, skipped, deps.signal);
+      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, lane.need);
       input.report(
         `Running the Closeout checks for ${item.linearIdentifier} on its runner at ${short}.`,
       );
-      const lane = this.testLane(item, input, skipped, deps.signal);
       const draft = await this.savedDraft(item.id);
       const checksRunId = `checks-command-${itemPathId(item)}-${short}-1${probe}`;
       try {
@@ -7326,13 +7328,16 @@ export class Orchestrator {
       }
     };
     const need = { cpus: 0, memoryGb: 0 };
+    let sized = false;
     const testIds = async () => {
       const { repo } = await this.itemHead(item);
       if (changed === undefined) {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const checks = ((await mainTestChecks(repo, changed, input.base)) ?? []).filter(
+      const atBase = await mainTestChecks(repo, changed, input.base);
+      sized = atBase !== null;
+      const checks = (atBase ?? (await mainTestChecks(repo, changed)) ?? []).filter(
         (check) => !skipped.includes(check.id),
       );
       tests.clear();
@@ -7348,7 +7353,7 @@ export class Orchestrator {
     };
     const lane = {
       failed: undefined as unknown,
-      need: async () => ((await testIds()) ? { checks: [...tests], ...need } : null),
+      need: async () => ((await testIds()) && sized ? { checks: [...tests], ...need } : null),
       finished: async (id: string) => {
         endWait(this.now(), [id]);
         if (!tests.delete(id) || tests.size > 0) return;
@@ -7450,6 +7455,7 @@ export class Orchestrator {
     stepId: string | undefined,
     signal: AbortSignal | undefined,
     assertCurrent: () => Promise<void>,
+    testNeed?: NonNullable<RunAgentOptions["testNeed"]>,
   ): Promise<void> {
     const waits = this.runnerWaitState();
     const runId = item.currentRunId;
@@ -7461,7 +7467,11 @@ export class Orchestrator {
         await assertCurrent();
         const runner = await runRunnerAvailability(this.store, runId);
         if (runner) runnerName = runner.name;
-        return runner;
+        const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
+        return need &&
+          (await this.store.run((q) => checksFitElsewhereSteps(q, runner.id, need, this.now())))
+          ? null
+          : runner;
       },
       now: () => this.now(),
       sleep: (ms) =>

@@ -430,7 +430,18 @@ export function createRemoteAgentRunner(options: {
     });
     // No runner the delegator may use, as opposed to usable runners that are busy: a first start
     // holds the task until the delegator sets a runner up. Later runs wait as before.
-    const busy = busyRunners(rejected);
+    const busy = [
+      ...new Set([
+        ...busyRunners(rejected),
+        ...rejected
+          .filter(
+            ({ runnerId, detail }) =>
+              detail.startsWith(`${TEST_UNFIT} `) &&
+              (!placement.pinnedRunnerId || runnerId === placement.pinnedRunnerId),
+          )
+          .map(({ runnerId }) => runnerId),
+      ]),
+    ];
     const agent = placement.profile?.agent;
     const model = placement.profile?.model;
     const alternatives = offered.length ? null : missingModelOptions(rejected);
@@ -648,10 +659,12 @@ export function createRemoteAgentRunner(options: {
     return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
   }
   const toldUnfit = new Map<string, string>();
+  const TEST_UNFIT = "test capacity";
   async function testFit(
     itemId: string,
     placement: WorkPlacement,
     held: ReadonlyMap<string, number>,
+    version: number,
   ): Promise<{ placement: WorkPlacement; unfit: PlacementRefusal[] } | null> {
     const need = await placement.testNeed!().catch((error: unknown) => {
       journalCaught(error, "runner-backend.place.testNeed", itemId);
@@ -674,7 +687,7 @@ export function createRemoteAgentRunner(options: {
     );
     const fits = (capacity: { cpus: number; memoryGb: number }) =>
       need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
-    const signature = `${need.checks.join(", ")} ${need.cpus}/${need.memoryGb}`;
+    const signature = `${need.checks.join(", ")} ${need.cpus}/${need.memoryGb} v${version}`;
     if (!sized.some(({ capacity }) => fits(capacity))) {
       if (toldUnfit.get(itemId) !== signature) {
         toldUnfit.set(itemId, signature);
@@ -697,13 +710,10 @@ export function createRemoteAgentRunner(options: {
       .map(({ id, capacity }) => ({
         runnerId: id,
         code: "other" as const,
-        detail: `test capacity ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
+        detail: `${TEST_UNFIT} ${capacity.cpus} CPUs / ${capacity.memoryGb} GB is below ${need.cpus} CPUs / ${need.memoryGb} GB`,
       }));
-    if (
-      !unfit.length ||
-      (placement.pinnedRunnerId &&
-        !unfit.some((runner) => runner.runnerId === placement.pinnedRunnerId))
-    )
+    const pinned = placement.pinnedRunnerId;
+    if (pinned ? fits(await store.run((q) => runnerTestCapacitySteps(q, pinned))) : !unfit.length)
       return null;
     return { placement: { ...unpinned, skipAdmission: true }, unfit };
   }
@@ -717,7 +727,7 @@ export function createRemoteAgentRunner(options: {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
     if (!item?.currentRunId) throw new Error("Remote task has no current run");
     const moved = placement.testNeed
-      ? await testFit(itemId, placement, await unassigned(item.currentRunId))
+      ? await testFit(itemId, placement, await unassigned(item.currentRunId), item.version)
       : null;
     if (moved) placement = moved.placement;
     let candidates: readonly { id: string; workspaceId: string; account?: PlacementAccount }[] =
