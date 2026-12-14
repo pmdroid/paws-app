@@ -32,7 +32,7 @@ async function fixture() {
     accessDetail: true,
   };
   const linear: PhaseAudience = { kind: "linear", workspaceId: setup.workspace.id };
-  const read = async (itemId: string, now = NOW, audience = dashboard) =>
+  const read = async (itemId: string, now = NOW, audience: PhaseAudience = dashboard) =>
     (await db.run((q) => currentPhasesForItemsSteps(q, [{ id: itemId }], now, audience))).get(
       itemId,
     );
