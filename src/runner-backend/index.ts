@@ -3069,11 +3069,11 @@ export function createRemoteAgentRunner(options: {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, publication } = await owned(function* (q) {
-                  const publication = yield* recoverLostPublicationSteps(q, assigned, at);
-                  if (!publication)
+                  const scheduled = yield* recoverLostPublicationSteps(q, assigned, at);
+                  if (!scheduled)
                     yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
                   return {
-                    publication,
+                    publication: scheduled,
                     hangs:
                       !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
