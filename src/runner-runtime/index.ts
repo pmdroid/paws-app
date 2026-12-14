@@ -101,13 +101,6 @@ export {
 } from "./runtimes";
 
 class RemoteFailure extends Error {}
-/** Bundles Paws holds a ready receipt for, by `kind:sequence`, and those it took a chunk of. */
-type BundleState = {
-  receipts: Set<string>;
-  started: Set<string>;
-  refusals: number;
-  unsupported?: boolean;
-};
 type BundleHandoff = {
   kind: RunBundleKind;
   sequence: number;
@@ -116,8 +109,6 @@ type BundleHandoff = {
   expectedHead: string | null;
   outcome: RunBundleOutcome | null;
 };
-/** Consecutive 404s on a bundle Paws already took chunks of before the runner stops waiting. */
-const BUNDLE_ROLLBACK_404S = 5;
 /** The result a bundle's receipt records: what `sendResult()` posts, without the candidate. */
 function bundleOutcome(command: Execution["command"], result: RunnerResult): RunBundleOutcome {
   const {
@@ -254,7 +245,8 @@ type Active = {
   checkpointSha?: string;
   /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
-  bundles?: BundleState;
+  /** Bundles Paws holds a ready receipt for, by `kind:sequence`. */
+  bundleReceipts?: Set<string>;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -360,8 +352,6 @@ export async function openRunnerRuntime(options: {
   let closed = false;
   const resultDeliveries = new Map<string, Promise<void>>();
   const resultRetries = new Map<string, { tries: number; at: number; message: string }>();
-  /** Bundles a stored failure result hands to Paws before pushing its checkpoint. */
-  const resultBundles = new Map<string, BundleState>();
   const broker =
     options.broker ??
     createDirectWorkerSupervisor({
@@ -1131,14 +1121,8 @@ export async function openRunnerRuntime(options: {
         } else if (bundle !== undefined && checkpoint) {
           // The checkpoint reaches Paws before GitHub, as on the delivery path.
           publishing = true;
-          let bundles = resultBundles.get(execution.id);
-          if (!bundles) {
-            bundles = { receipts: new Set(), started: new Set(), refusals: 0 };
-            resultBundles.set(execution.id, bundles);
-          }
           await sendBundle(
             execution,
-            bundles,
             request,
             () => {
               if (closed) throw new RemoteFailure("Runner stopping");
@@ -1180,13 +1164,11 @@ export async function openRunnerRuntime(options: {
       journal.resultAccepted(execution.id);
       journal.phase(execution.id, pending.failure ? "interrupted" : "complete");
       resultRetries.delete(execution.id);
-      resultBundles.delete(execution.id);
     } catch (error) {
       if (closed) return;
       const refused = (granting || publishing || posting) && fencedRefusal(error);
       if (refused) {
         journal.resultRejected(execution.id);
-        resultBundles.delete(execution.id);
         journal.phase(execution.id, "interrupted");
         resultRetries.delete(execution.id);
         report(
@@ -1199,7 +1181,6 @@ export async function openRunnerRuntime(options: {
       } else if ((granting || publishing || posting) && permanentRefusal(error)) {
         const reason = `HTTP ${error.status}${error.reason ? `: ${error.reason}` : ""}`;
         journal.resultUndeliverable(execution.id, reason);
-        resultBundles.delete(execution.id);
         journal.phase(execution.id, "interrupted");
         resultRetries.delete(execution.id);
         report(
@@ -2068,27 +2049,35 @@ export async function openRunnerRuntime(options: {
       entry.followUps = followUp.sequence;
     }
   }
-  function handOffBundle(entry: Active, bundle: BundleHandoff): Promise<boolean> {
-    return sendBundle(
+  async function handOffBundle(entry: Active, bundle: BundleHandoff) {
+    const receipts = (entry.bundleReceipts ??= new Set());
+    const receiptKey = `${bundle.kind}:${bundle.sequence}`;
+    if (receipts.has(receiptKey)) return;
+    await sendBundle(
       entry.execution,
-      (entry.bundles ??= { receipts: new Set(), started: new Set(), refusals: 0 }),
       (operation) => withGrant(entry, operation),
       () => check(entry),
       bundle,
     );
+    receipts.add(receiptKey);
   }
+  /**
+   * Uploads a bundle and waits for Paws' ready receipt. Every field comes from the journal or
+   * the bundle, so a replay after a lost response or a restart yields the same receipt. A 404
+   * (a Paws release or instance without the bundle route) is retried like an outage: the runner
+   * never publishes without the receipt.
+   */
   async function sendBundle(
     execution: Execution,
-    state: BundleState,
     request: <T>(operation: (token: string) => Promise<T>) => Promise<T>,
     current: () => void,
     bundle: BundleHandoff,
-  ): Promise<boolean> {
+  ) {
     const { command } = execution;
     const { uploadBundle, finishBundle } = options.daemon;
-    if (command.type !== "run" || !uploadBundle || !finishBundle || state.unsupported) return false;
-    const receiptKey = `${bundle.kind}:${bundle.sequence}`;
-    if (state.receipts.has(receiptKey)) return true;
+    if (command.type !== "run") throw new Error("Only a run hands bundles to Paws");
+    // Every runner daemon has these; only test stubs that never send bundles leave them out.
+    if (!uploadBundle || !finishBundle) return;
     const bytes = readRunnerResultFile(options.results, execution.id, bundle.file);
     const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
     const address = {
@@ -2102,8 +2091,6 @@ export async function openRunnerRuntime(options: {
         const data = bytes.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
         const chunk = { ...address, offset, sha256: digest(data), data: data.toString("base64") };
         await request((token) => uploadBundle(command.runId, chunk, token));
-        state.started.add(receiptKey);
-        state.refusals = 0;
       }
       current();
       const finish = {
@@ -2118,24 +2105,9 @@ export async function openRunnerRuntime(options: {
       await request((token) => finishBundle(command.runId, finish, token));
     } catch (error) {
       if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
-      // Once Paws took a chunk of this bundle, a 404 is an older instance of a rolling deploy:
-      // retry, and give up on the handoff only when Paws keeps answering 404 (a rollback).
-      if (state.started.has(receiptKey) && ++state.refusals < BUNDLE_ROLLBACK_404S)
-        throw new RemoteFailure(`Paws lost the bundle route mid-upload: ${error.message}`, {
-          cause: error,
-        });
-      journalCaught(
-        error,
-        "runner-runtime.handOffBundle.unsupported",
-        command.itemId,
-        "Paws has no bundle storage; publishing without the handoff",
-      );
-      state.unsupported = true;
-      return false;
+      throw new RemoteFailure(`Paws has no bundle route yet: ${error.message}`, { cause: error });
     }
     current();
-    state.receipts.add(receiptKey);
-    return true;
   }
   async function publishCheckpoint(entry: Active, sha: string) {
     const command = entry.execution.command;
