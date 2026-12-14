@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git } from "../src/acp";
@@ -7,14 +7,22 @@ import { renderSubIssue, systemClock, type SubIssueSections } from "../src/core"
 import {
   JobLoop,
   OutboxDispatcher,
+  getConversation,
   getPlanProposal,
   getTaskMode,
   getWorkItem,
   listOutbox,
+  recordConnectionReadsSteps,
   type Db,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, parsePlanResult, planDecision, type AgentLaunch } from "../src/loop";
+import {
+  attachOrchestrator,
+  deliverLinearOutbox,
+  parsePlanResult,
+  planDecision,
+  type AgentLaunch,
+} from "../src/loop";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
@@ -95,7 +103,7 @@ async function onlyItem(db: Db): Promise<string> {
   return item!.id;
 }
 
-async function setupPlan() {
+async function setupPlan(extra: Partial<Parameters<typeof attachOrchestrator>[0]> = {}) {
   const home = tempHome();
   const root = join(home, "paws");
   const source = join(home, "source");
@@ -184,6 +192,7 @@ async function setupPlan() {
       return true;
     },
     launch,
+    ...extra,
   });
   const created: AcceptedLinearEvent = {
     dedupeKey: "created",
@@ -365,4 +374,195 @@ test("Discard completes the plan with one response and files nothing", async () 
     await outbox.idle();
     await close();
   }
+}, 30_000);
+
+async function withReads(
+  run: (
+    plan: Awaited<ReturnType<typeof setupPlan>>,
+    valid: { on: boolean; passes: number },
+    read: () => Promise<void>,
+    itemId: string,
+  ) => Promise<void>,
+) {
+  const valid = { on: true, passes: Infinity };
+  const plan = await setupPlan({
+    connectionTools: {
+      registry: { bind: async () => ({ definitions: [] }) } as never,
+      grants: { recheck: async () => valid.on && valid.passes-- > 0 },
+      enabled: async () => true,
+    },
+  });
+  try {
+    await plan.orchestrator.onLinearEvent(plan.created);
+    const itemId = await onlyItem(plan.db);
+    await plan.jobs.tick();
+    const read = async () => {
+      const runId = (await getWorkItem(plan.db, itemId))!.currentRunId!;
+      await plan.db.run((q) =>
+        recordConnectionReadsSteps(q, [
+          {
+            runId,
+            readRunId: runId,
+            itemId,
+            workspaceId: "w1",
+            memberId: "maya",
+            destination: "planning",
+            grantId: "g1",
+            connectionId: "c1",
+            operation: "sentry.get_issue",
+            resource: "PAWS-1",
+            createdAt: 1,
+          },
+        ]),
+      );
+    };
+    await run(plan, valid, read, itemId);
+  } finally {
+    await plan.orchestrator.shutdown();
+    await plan.outbox.idle();
+    await plan.close();
+  }
+}
+
+const WITHHELD = expect.stringContaining("Paws stopped filing this plan");
+
+test("a plan whose read is revoked before Create asks, and a replan from it stays withheld", async () => {
+  await withReads(async ({ db, tracker, outbox, jobs, reply }, valid, read, itemId) => {
+    await read();
+    valid.on = false;
+    await reply("create", "Create 3 sub-issues");
+    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+    const asked = (await findOpenQuestion(db, "session"))!;
+    expect(asked).toMatchObject({ kind: "clarification", body: WITHHELD });
+    await reply("again", "Plan it again without Sentry.");
+    await jobs.tick();
+    const again = (await findOpenQuestion(db, "session"))!;
+    expect(again).toMatchObject({ kind: "clarification", body: WITHHELD });
+    expect(again.id).not.toBe(asked.id);
+    await outbox.idle();
+    expect(tracker.subIssueRequests).toEqual([]);
+  });
+}, 30_000);
+
+test("a revocation after Create stops the filing on the first dispatch and on retry", async () => {
+  await withReads(async ({ db, tracker, outbox, jobs, reply }, valid, read, itemId) => {
+    await read();
+    valid.passes = 1;
+    await reply("create", "Create 3 sub-issues");
+    await outbox.idle();
+    const asked = await findOpenQuestion(db, "session");
+    expect(asked).toMatchObject({ kind: "clarification", body: WITHHELD });
+    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+    valid.passes = Infinity;
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.outbox)
+          .set({ status: "pending", attempts: 1 })
+          .where(eq(q.t.outbox.op, "linear.sub_issues")),
+      ),
+    );
+    expect((await outbox.tick()).map((row) => row.op)).toContain("linear.sub_issues");
+    await outbox.idle();
+    expect(tracker.subIssueRequests).toEqual([]);
+    expect((await findOpenQuestion(db, "session"))?.id).toBe(asked!.id);
+    expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+    await reply("again", "Plan it again.");
+    await jobs.tick();
+    const replacement = (await findOpenQuestion(db, "session"))!;
+    expect(replacement.kind).toBe("plan-approval");
+    await reply("create-again", "Create 2 sub-issues");
+    await db.run(function* (q) {
+      const rows = yield* q.all(
+        q.orm
+          .select({ generation: q.t.outbox.deliveryGeneration })
+          .from(q.t.outbox)
+          .where(eq(q.t.outbox.op, "linear.sub_issues")),
+      );
+      const deliveryGeneration = Math.max(...rows.map((row) => row.generation));
+      yield* q.exec(
+        q.orm
+          .update(q.t.outbox)
+          .set({ status: "pending", attempts: 1, deliveryGeneration })
+          .where(eq(q.t.outbox.op, "linear.sub_issues")),
+      );
+    });
+    await outbox.tick();
+    await outbox.idle();
+    expect(tracker.subIssueRequests.map((request) => request.key)).toEqual([replacement.id]);
+  });
+}, 30_000);
+
+test("a plan rebuilt from a revoked read asks instead of proposing it", async () => {
+  await withReads(async ({ db, jobs, reply }, valid, read) => {
+    await read();
+    valid.on = false;
+    await reply("change", "Drop the smoke-run one.");
+    await jobs.tick();
+    expect(await findOpenQuestion(db, "session")).toMatchObject({
+      kind: "clarification",
+      body: WITHHELD,
+    });
+  });
+}, 30_000);
+
+test("a plan whose read stays valid files as before", async () => {
+  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
+    await read();
+    await reply("create", "Create 3 sub-issues");
+    await outbox.idle();
+    await outbox.idle();
+    expect(tracker.subIssueRequests).toHaveLength(1);
+    expect((await getWorkItem(db, itemId))?.state).toBe("completed");
+  });
+}, 30_000);
+
+for (const reads of [false, true])
+  test(`a follow-up on a completed plan ${reads ? "drops" : "keeps"} its conversation when the plan ${reads ? "read" : "did not read"} Connections`, async () => {
+    await withReads(async ({ db, outbox, reply }, _valid, read, itemId) => {
+      if (reads) await read();
+      await reply("create", "Create 3 sub-issues");
+      await outbox.idle();
+      expect((await getWorkItem(db, itemId))?.state).toBe("completed");
+      await reply("follow-up", "Now plan the docs too.");
+      const [next] = await db.run((q) =>
+        q.all(
+          q.orm
+            .select({ id: q.t.workItem.id })
+            .from(q.t.workItem)
+            .where(ne(q.t.workItem.id, itemId)),
+        ),
+      );
+      const copied = (await getConversation(db, next!.id)).entries;
+      expect(copied === "[]").toBe(reads);
+    });
+  }, 30_000);
+
+test("a proposal question delivered after revocation shows no draft and can't be approved", async () => {
+  await withReads(async ({ db, tracker, outbox, reply }, _valid, read, itemId) => {
+    await read();
+    const [row] = (await listOutbox(db)).filter((entry) => entry.op === "elicitation");
+    const plans = { publishable: async (id: string) => id !== itemId, completed: async () => {} };
+    await deliverLinearOutbox(
+      row!,
+      tracker,
+      async () => {},
+      undefined,
+      db,
+      ...([undefined, undefined, undefined, 0, undefined] as const),
+      plans,
+    );
+    expect(tracker.questions.at(-1)?.body).toContain("Paws withheld this proposal");
+    expect(tracker.questions.at(-1)?.body).not.toContain("Add the plan task mode");
+    const stored = (await getQuestion(db, (row!.payload as { questionId: string }).questionId))!;
+    expect(stored.body).toContain("Paws withheld this proposal");
+    expect(stored.options).toEqual([]);
+    await reply("create", "Create 3 sub-issues");
+    await outbox.idle();
+    expect(tracker.subIssueRequests).toEqual([]);
+    expect(await findOpenQuestion(db, "session")).toMatchObject({
+      kind: "clarification",
+      body: WITHHELD,
+    });
+  });
 }, 30_000);

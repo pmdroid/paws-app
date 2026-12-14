@@ -13,6 +13,7 @@ import {
 } from "../core";
 import { startFreshBudgetSteps } from "./time-budget";
 import { answerSplitSteps } from "./issue-split";
+import { proposalWithheldSteps, withholdPlanSteps } from "./plan-steps";
 import {
   agentTurnStageSteps,
   announceLinearTurnSteps,
@@ -143,6 +144,7 @@ export function questionEffects(
     timeLimits?: (() => StageLimits) | undefined;
     redirect?: boolean;
     marks?: readonly VisualReviewMark[];
+    readsWithheld?: boolean;
   },
 ): AnswerEffects {
   const consumeTurn = (q: Q, question: StoredQuestion) => consumeTurnSteps(q, question);
@@ -415,7 +417,7 @@ export function questionEffects(
     });
   }
   /**
-   * Create completes the plan task and queues the filing, keyed on this
+   * Create queues the filing, which completes the plan task, keyed on this
    * question so a redelivered answer files nothing twice. Discard completes it
    * with one response. A bare Edit asks what to change; any other reply is the
    * next planning turn.
@@ -431,6 +433,11 @@ export function questionEffects(
     const project = proposal.project !== null;
     const decision = planDecision(answer, proposal.drafts.length, project);
     yield* setQuestionHandoffVersionSteps(q, question.id, 0);
+    const withheld = input.readsWithheld === true || (yield* proposalWithheldSteps(q, question.id));
+    if (withheld && decision !== "discard" && decision !== "edit") {
+      yield* withholdPlanSteps(q, item.id, question.sessionId, input.now);
+      return;
+    }
     if (decision === "edit-ask") {
       const asked = yield* askSteps(
         q,
@@ -455,8 +462,8 @@ export function questionEffects(
       });
       return;
     }
-    yield* completePlanTaskSteps(q, item.id, input.now);
-    if (decision === "discard")
+    if (decision === "discard") {
+      yield* completePlanTaskSteps(q, item.id, input.now);
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
@@ -470,7 +477,7 @@ export function questionEffects(
         },
         now: input.now,
       });
-    else
+    } else
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: project ? "linear.plan_project" : "linear.sub_issues",
@@ -532,7 +539,7 @@ export function questionEffects(
     "plan-approval": planApproval,
     split: function* (q, question) {
       yield* consumeTurn(q, question);
-      yield* answerSplitSteps(q, question, input.now);
+      yield* answerSplitSteps(q, question, input.now, input.readsWithheld);
     },
     "visual-review": visualReview,
     "runner-wait": function* (q, question) {

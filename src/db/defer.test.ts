@@ -53,6 +53,19 @@ test("deferring a running item loses its run, moves it to recovering, and schedu
   );
 });
 
+test("a deferred dependency handoff keeps its recheck marker on the resume", async () => {
+  const store = await tempStore();
+  await insertQueuedItem(store.db, { id: "item-1", now: 1_000 });
+  const { item } = await beginImplementRun(store.db, "item-1", 1_000);
+  const handoff = "Completed dependencies:\nENG-1: Timeouts.";
+  await deferWorkItem(store.db, item, {
+    ...{ retry: 1, delayMs: 10, handoff, dependencyHandoff: true, message: null, now: 2_000 },
+  });
+  const [resume] = (await listJobs(store.db)).filter((job) => job.queue === JOB_KIND.resume);
+  expect(resume?.payload).toMatchObject({ handoff, dependencyHandoff: true });
+  await store.close();
+});
+
 test("deferring the same item version twice schedules one resume", async () => {
   const db = (await tempStore()).db;
   await insertQueuedItem(db, { id: "item-1", now: 1_000 });

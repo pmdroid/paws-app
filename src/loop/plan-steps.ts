@@ -10,6 +10,10 @@ import {
   getTaskSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  completePlanTaskSteps,
+  readSettingSteps,
+  updateSettingSteps,
+  latestPlanProposalIdSteps,
   listPendingLinearTurnsSteps,
   markRunSteps,
   readSettingSectionsSteps,
@@ -22,7 +26,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import type { AcceptedLinearEvent } from "../linear";
-import type { StoredQuestion } from "../questions";
+import { findOpenQuestionSteps, type StoredQuestion } from "../questions";
 import { activitySession } from "./item-reads";
 import { askSteps } from "./operations";
 import {
@@ -32,6 +36,7 @@ import {
   planDecision,
   planOptions,
   planProposalBody,
+  PLAN_WITHHELD_QUESTION,
 } from "./plan-proposal";
 import type { LinearSessionProgress } from "./session-progress";
 
@@ -45,6 +50,7 @@ export type PlanStepState = {
   readonly stopped: (itemId: string) => Promise<boolean>;
   readonly assertJobCurrent: (itemId: string) => Promise<void>;
   readonly delegationIssueId: (item: WorkItemRecord) => Promise<string | null>;
+  readonly publishable?: (itemId: string) => Promise<boolean>;
 };
 
 export async function isProjectPlan(state: PlanStepState, itemId: string): Promise<boolean> {
@@ -178,6 +184,10 @@ export async function proposePlan(
     }
     return;
   }
+  if (state.publishable && !(await state.publishable(item.id))) {
+    await requestTaskClarification(state, item, runId, PLAN_WITHHELD_QUESTION);
+    return;
+  }
   const sessionId = activitySession(item);
   if (!sessionId) throw new Error("A plan proposal requires a Linear session");
   const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
@@ -187,6 +197,63 @@ export async function proposePlan(
     proposePlanSteps(q, item, runId, sessionId, parentIssueId, repository, plan, now),
   );
   await state.flush();
+}
+
+export function* withholdPlanSteps(
+  q: Q,
+  itemId: string,
+  sessionId: string,
+  now: number,
+): Steps<boolean> {
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (item?.state !== "awaiting_input" || item.cancelRequested) return false;
+  if ((yield* findOpenQuestionSteps(q, sessionId))?.itemId !== itemId)
+    yield* askSteps(
+      q,
+      { itemId, runId: null, sessionId, version: item.version },
+      "clarification",
+      PLAN_WITHHELD_QUESTION,
+      { now },
+    );
+  return true;
+}
+
+const withheldKey = (questionId: string) => `plan.withheld:${questionId}`;
+
+export function* markProposalWithheldSteps(q: Q, questionId: string): Steps<void> {
+  yield* updateSettingSteps(q, withheldKey(questionId), () => "1");
+}
+
+export function* proposalWithheldSteps(q: Q, questionId: string): Steps<boolean> {
+  return (yield* readSettingSteps(q, withheldKey(questionId))) !== null;
+}
+
+export function* planFilingHeldSteps(
+  q: Q,
+  itemId: string,
+  sessionId: string,
+  questionId: string,
+): Steps<boolean> {
+  if ((yield* latestPlanProposalIdSteps(q, itemId)) !== questionId) return true;
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (item?.state === "completed") return false;
+  return (
+    item?.state !== "awaiting_input" ||
+    item.cancelRequested ||
+    (yield* findOpenQuestionSteps(q, sessionId))?.itemId === itemId
+  );
+}
+
+export function* completeFiledPlanSteps(
+  q: Q,
+  itemId: string,
+  questionId: string,
+  now: number,
+): Steps<void> {
+  if ((yield* latestPlanProposalIdSteps(q, itemId)) !== questionId) return;
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (item?.state === "awaiting_input" && !item.cancelRequested)
+    yield* completePlanTaskSteps(q, itemId, now);
 }
 
 export function* proposePlanSteps(

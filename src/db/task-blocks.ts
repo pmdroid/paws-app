@@ -145,6 +145,7 @@ export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLine
       .select({
         id: workItem.id,
         identifier: workItem.linearIdentifier,
+        runId: workItem.currentRunId,
         checkpoint: jsonText(run.checkpoint),
       })
       .from(taskBlock)

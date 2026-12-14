@@ -151,6 +151,13 @@ export function splitDrafts(args: Record<string, unknown>, max: number): SubIssu
 export const splitApprove = (count: number) =>
   `Split into ${count} sub-issue${count === 1 ? "" : "s"}`;
 export const SPLIT_REJECT = "Keep as one issue";
+export const SPLIT_WITHHELD =
+  "Paws stopped filing and starting this split: the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. Delegate the issue again to continue it.";
+
+export function* withholdSplitSteps(q: Q, questionId: string): Steps<void> {
+  const split = yield* issueSplitForQuestionSteps(q, questionId);
+  if (split?.status === "asked") yield* decideIssueSplitSteps(q, split.id, "withheld", null);
+}
 
 export function splitQuestionBody(identifier: string, drafts: readonly SubIssueDraft[]): string {
   const lines = [`The agent proposes splitting ${identifier}:`];
@@ -174,6 +181,7 @@ export type SplitToolsInput = {
   repository: string | null;
   now: () => number;
   onProposed: (runId: string) => void;
+  publishable?: () => Promise<boolean>;
 };
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
@@ -188,6 +196,10 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
     if (await isSubIssue(store, tracker, item))
       throw new Error("This issue is a sub-issue, and a sub-issue cannot be split.");
     const drafts = splitDrafts(args, settings.maxSubIssues);
+    if (input.publishable && !(await input.publishable()))
+      throw new Error(
+        "Paws can't show this split: this work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. Go on with the work as one issue.",
+      );
     const auto = await store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       if (current?.state !== "running" || current.currentRunId !== runId)
@@ -265,19 +277,25 @@ export function* fileAutoSplitSteps(q: Q, itemId: string, now: number): Steps<bo
   return true;
 }
 
-export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
+export function* answerSplitSteps(
+  q: Q,
+  question: StoredQuestion,
+  now: number,
+  withheld = false,
+): Steps<void> {
   const split = yield* issueSplitForQuestionSteps(q, question.id);
   const item = yield* getWorkItemSteps(q, question.itemId);
-  if (!split || split.status !== "asked" || !item) return;
+  if (!split || (split.status !== "asked" && split.status !== "withheld") || !item) return;
   if (item.state !== "awaiting_input" || item.cancelRequested) return;
+  const held = withheld || split.status === "withheld";
   const answer = (question.answer ?? "").trim().replace(/[.!]$/, "").toLowerCase();
   const approve = splitApprove(split.drafts.length).toLowerCase();
-  if (answer === approve || answer === "split" || answer === "approve") {
+  if (!held && (answer === approve || answer === "split" || answer === "approve")) {
     yield* decideIssueSplitSteps(q, split.id, "approved", question.answeredBy);
     yield* startSplitSteps(q, split, item, now);
     return;
   }
-  const rejected = answer === SPLIT_REJECT.toLowerCase() || answer === "reject";
+  const rejected = held || answer === SPLIT_REJECT.toLowerCase() || answer === "reject";
   yield* decideIssueSplitSteps(q, split.id, rejected ? "rejected" : "edited", question.answeredBy);
   yield* restartSteps(q, item, {
     reason: "answer",

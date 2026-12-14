@@ -102,7 +102,7 @@ describePglite((open) => {
         .values({ itemId: "blocker", hash: "h", revision: 1, present: 0 }),
     );
     const fallback = await db.run((q) => landedTaskBlockersSteps(q, "d", "issue-blocked"));
-    expect(fallback).toEqual([{ id: "old", identifier: "old", checkpoint: null }]);
+    expect(fallback).toEqual([{ id: "old", identifier: "old", runId: null, checkpoint: null }]);
     expect((await db.run((q) => listItemIdsSteps(q, false))).toSorted()).toEqual([
       "blocked",
       "elsewhere",

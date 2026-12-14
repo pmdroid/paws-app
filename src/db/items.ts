@@ -1548,6 +1548,7 @@ type DeferInput = {
   delayMs: number;
   maxAttempts?: number;
   handoff: string | null;
+  dependencyHandoff?: boolean;
   message: string | null;
   now: number;
   lastError?: string;
@@ -1640,6 +1641,9 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
               retry: input.retry,
               ...(yield* pendingRestartHandoffSteps(q, item.id)),
               ...(input.handoff === null ? {} : { handoff: input.handoff }),
+              ...(input.handoff !== null && input.dependencyHandoff
+                ? { dependencyHandoff: true }
+                : {}),
               ...waits,
               ...lastError,
             },

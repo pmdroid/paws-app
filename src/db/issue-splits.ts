@@ -3,7 +3,7 @@ import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "
 import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
 
-export type IssueSplitStatus = "asked" | "approved" | "auto" | "rejected" | "edited";
+export type IssueSplitStatus = "asked" | "approved" | "auto" | "rejected" | "edited" | "withheld";
 
 export type IssueSplit = {
   id: string;

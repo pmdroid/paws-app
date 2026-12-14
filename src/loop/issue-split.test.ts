@@ -22,7 +22,9 @@ import {
   splitApprove,
   splitLimit,
   splitToolsFor,
+  withholdSplitSteps,
 } from "./issue-split";
+import { deliverLinearOutbox } from "./dispatch";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -64,7 +66,7 @@ async function workspace(splits?: Record<string, unknown>) {
       );
   });
   const tracker = createFakeTracker();
-  const item = async (id: string) => {
+  const item = async (id: string, publishable?: () => Promise<boolean>) => {
     await db.run(function* (q) {
       yield* insertWorkItemSteps(q, id);
       yield* ensureLinearSessionSteps(q, {
@@ -95,6 +97,7 @@ async function workspace(splits?: Record<string, unknown>) {
       ...{ store: db, tracker, item: record, runId: run.id, repository: "acme/app" },
       now: () => 10,
       onProposed: (runId) => asked.push(runId),
+      ...(publishable ? { publishable } : {}),
     });
     const propose = (titles: string[]) =>
       tools!.call("propose_split", { sameFiles: true, subIssues: titles.map(part) });
@@ -150,6 +153,66 @@ test("the first two splits ask, and the third is filed and delegated without ask
   expect(filing.map((row) => row.payload)).toEqual([
     { splitId: auto.id, itemId: "c", sessionId: "session-c" },
   ]);
+});
+
+test("a split from a turn with a valid read is asked; a revoked read shows and files nothing", async () => {
+  const { db, item } = await workspace();
+  const valid = await item("a", async () => true);
+  expect((await valid.propose(["One", "Two"])).isError).toBeUndefined();
+  expect((await splitOf(db, "a"))[0]!.status).toBe("asked");
+  const revoked = await item("b", async () => false);
+  const refused = await revoked.propose(["One", "Two"]);
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("Connections tool whose grant was revoked");
+  expect(await splitOf(db, "b")).toEqual([]);
+  expect((await db.run((q) => getWorkItemSteps(q, "b")))!.state).toBe("running");
+  const [split] = await splitOf(db, "a");
+  const question = (await db.run((q) => getQuestionSteps(q, split!.questionId!)))!;
+  await db.transaction((q) =>
+    answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20, true),
+  );
+  expect((await splitOf(db, "a"))[0]!.status).toBe("rejected");
+});
+
+test("a split withheld on delivery stays unapprovable, and an approved split rechecks before filing", async () => {
+  const { db, item, tracker } = await workspace();
+  const answer = async (id: string) => {
+    await (await item(id, async () => true)).propose(["One", "Two"]);
+    const questionId = (await splitOf(db, id))[0]!.questionId!;
+    const question = (await db.run((q) => getQuestionSteps(q, questionId)))!;
+    return {
+      question,
+      approve: () =>
+        db.transaction((q) => answerSplitSteps(q, { ...question, answer: splitApprove(2) }, 20)),
+    };
+  };
+  const held = await answer("c");
+  await db.transaction((q) => withholdSplitSteps(q, held.question.id));
+  await held.approve();
+  expect((await splitOf(db, "c"))[0]!.status).toBe("rejected");
+  const approved = await answer("d");
+  await approved.approve();
+  const [row] = (await db.run((q) => listOutboxSteps(q, "session-d"))).filter(
+    (entry) => entry.op === "linear.split",
+  );
+  const [split] = await splitOf(db, "d");
+  const filed = { id: "child", identifier: "ENG-9", url: null, title: "One" };
+  await db.transaction((q) => recordSplitFiledSteps(q, split!.id, [filed as never], 30));
+  const plans = { publishable: async () => false, completed: async () => {} };
+  await deliverLinearOutbox(
+    row!,
+    tracker,
+    async () => {},
+    undefined,
+    db,
+    ...([undefined, undefined, undefined, 0, undefined] as const),
+    plans,
+  );
+  expect(tracker.subIssueRequests).toEqual([]);
+  const withheld = (await db.run((q) => listOutboxSteps(q, "session-d"))).filter((entry) =>
+    entry.idempotencyKey.startsWith("split-withheld:"),
+  );
+  expect(withheld).toHaveLength(1);
 });
 
 test("a rejected or edited proposal does not count toward the ramp", async () => {

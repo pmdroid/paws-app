@@ -79,6 +79,22 @@ for (const reason of ["findings", "review", "ci"] as const) {
   }
 }
 
+test("a claimed dependency handoff keeps its recheck marker through startup recovery", async () => {
+  const { db, close } = await tempStore();
+  await insertQueuedItem(db, { id: "item" });
+  const handoff = "Completed dependencies:\nENG-1: Timeouts.";
+  const id = await enqueueJob(db, {
+    queue: JOB_KIND.start,
+    payload: { itemId: "item", handoff },
+    now: 1,
+  });
+  await beginImplementRun(db, "item", 1, checkpoint);
+  await updateJob(db, id, { status: "dead", finishedAt: 2 });
+  await recoverOnStartup(db, 10);
+  expect((await listJobs(db)).at(-1)!.payload).toMatchObject({ handoff, dependencyHandoff: true });
+  await close();
+});
+
 test("completed input is not resurrected by recovery", async () => {
   const { db, close } = await tempStore();
   await insertQueuedItem(db, { id: "item" });
