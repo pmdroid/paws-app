@@ -63,9 +63,11 @@ import {
   enqueueSlackQuestionSweep,
   SLACK_QUESTION_SWEEP_JOB,
   sweepAbandonedSlackQuestions,
+  slackChatLane,
   slackReplyAllowedSteps,
   slackSigningSecret,
 } from "./slack";
+import { openSlackChat } from "./slack-model";
 import {
   envelopeSubkey,
   importCredentialFile,
@@ -427,6 +429,7 @@ import {
   activeRunnerReadiness,
   datadogFederatedSearch,
   homeConnections,
+  homeSlackModel,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
@@ -2421,6 +2424,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
         secrets: () => [...vmProviderKeys(), tailscaleAuthKey()],
       });
+      const chatSettings = homeSlackModel(paths.home, store);
+      const chatLane = slackChatLane({
+        chat: openSlackChat({ db: store, secretsDir: paths.secretsDir, settings: chatSettings }),
+        settings: chatSettings,
+        tools: taskConnectionTools(paths.home, store),
+      });
       const slackThreads = createSlackThreads({
         store,
         readRepositoryConfig,
@@ -2481,6 +2490,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           slackNotebookTools({ store }),
           slackMcpTools({ store, home: paths.home }),
         ],
+        channelReplies: () => chatLane,
       });
       created.jobs.register(SLACK_THREAD_JOB, (job, context) => slackThreads.handle(job, context));
       created.outbox.setTargetHandler("slack", slackThreads.deliver);

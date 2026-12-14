@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import {
+  type Db,
   type SlackMessage,
   consumeWorkspaceBootstrap,
   JobLoop,
@@ -25,12 +26,26 @@ import {
   handleSlackWebhook,
   markSlackInstallationSteps,
   SLACK_THREAD_JOB,
+  slackChatLane,
   type SlackChannelChatLane,
 } from "../src/slack";
 import { slackChatRecords } from "../src/slack/chat";
-import { slackChatModelMessages } from "../src/slack-model";
+import {
+  fakeChatTransport,
+  fakeModelProvider,
+  openSlackChat,
+  openSlackModelSettings,
+  slackChatModelMessages,
+  type FakeChatCall,
+  type FakeChatReply,
+} from "../src/slack-model";
 import { replaceScopedCredentialSteps } from "../src/credentials";
-import { pawsPaths, useSettingsStore, writeExperimentalSettings } from "../src/config";
+import {
+  pawsPaths,
+  readSlackAgentGate,
+  useSettingsStore,
+  writeExperimentalSettings,
+} from "../src/config";
 import { sectionSettings } from "./saved-settings";
 import { tempHome } from "./helpers";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
@@ -46,7 +61,7 @@ type LaneRequest = Parameters<SlackChannelChatLane["reply"]>[0];
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 async function fixture(
-  setup: { slackAgent?: boolean; channelChat?: boolean; approved?: boolean } = {},
+  setup: { slackAgent?: boolean; channelChat?: boolean; approved?: boolean; api?: boolean } = {},
 ) {
   const home = tempHome();
   const { db, close } = await tempStore();
@@ -103,6 +118,7 @@ async function fixture(
     },
   };
   let runnerWaits = 0;
+  let apiLane: SlackChannelChatLane | null = null;
   const start = () =>
     createSlackThreads({
       store: db,
@@ -113,7 +129,7 @@ async function fixture(
       now: () => now,
       replies: async () => (runnerWaits++, null),
       profile: () => ({ agent: "codex" as const, model: null }),
-      channelReplies: () => lane,
+      channelReplies: () => apiLane ?? lane,
     });
   let threads = start();
   const jobs = new JobLoop(db, clock, { backoffBaseMs: 10 });
@@ -175,8 +191,12 @@ async function fixture(
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
 
+  const model = setup.api ? await apiModel(db, home) : null;
+  if (model) apiLane = slackChatLane({ chat: model.chat, settings: model.settings });
   let events = 0;
-  const chat = { channelChat: setup.channelChat !== false };
+  const chat = model
+    ? { channelChat: async (id: string) => (await model.settings.route(id)).agent === "api" }
+    : { channelChat: setup.channelChat !== false };
   async function deliver(event: Record<string, unknown>, options: Record<string, unknown> = {}) {
     const raw = JSON.stringify({
       type: "event_callback",
@@ -249,6 +269,7 @@ async function fixture(
   return {
     db,
     home,
+    model,
     channels,
     posted,
     lane,
@@ -269,6 +290,37 @@ async function fixture(
     advance: (ms: number) => (now += ms),
     restart: () => void (threads = start()),
   };
+}
+
+function currentText(call: FakeChatCall): string {
+  const messages = call.body.messages as { role: string; content: unknown }[];
+  const content = messages.filter((message) => message.role === "user").at(-1)!.content;
+  const text =
+    typeof content === "string"
+      ? content
+      : (content as { text?: string }[]).map((part) => part.text ?? "").join("\n");
+  return (JSON.parse(text.split("\n").at(-1)!) as { text: string }).text;
+}
+
+async function apiModel(db: Db, home: string) {
+  const secretsDir = pawsPaths(home).secretsDir;
+  const settings = openSlackModelSettings({
+    db,
+    secretsDir,
+    enabled: async () => (await readSlackAgentGate(home)).enabled,
+    fetch: fakeModelProvider().fetch,
+  });
+  const draft = { provider: "anthropic" as const, model: "test-model-small" };
+  const saved = await settings.save("W1", 0, { ...draft, privacyAcknowledged: true }, null);
+  const keyed = await settings.replaceKey("W1", saved.revision, "sk-ant-SENTINEL-chat", null);
+  expect((await settings.check("W1", null)).ok).toBe(true);
+  await settings.activate("W1", keyed.revision, "api", null);
+  const replies: ((call: FakeChatCall) => FakeChatReply | Promise<FakeChatReply>)[] = [];
+  const transport = fakeChatTransport(
+    (call) => replies.shift()?.(call) ?? { kind: "text", text: `api: ${currentText(call)}` },
+  );
+  const chat = openSlackChat({ db, secretsDir, settings, fetch: transport.fetch });
+  return { settings, chat, transport, replies };
 }
 
 test("two Slack users who never signed in to Paws each get their own answer in the approved channel, including a bare follow-up", async () => {
@@ -983,4 +1035,81 @@ test("a long multilingual thread drops whole older exchanges and keeps the curre
   for (const record of kept)
     if (record.kind === "answer")
       expect(kept.some((r) => "id" in r && r.id === record.replyTo)).toBe(true);
+});
+
+test("with the API agent active and runners never ready, two unlinked speakers each get one named answer from the provider", async () => {
+  const f = await fixture({ api: true });
+  const asked = f.mention("SMAYA", "compare checkout timeouts");
+  await f.deliver(asked);
+  await f.deliver(f.mention("SLEO", "did latency rise too?", { thread_ts: asked.ts }));
+  await f.settle();
+  expect(f.answers()).toEqual([
+    { to: "SMAYA", text: "<@SMAYA> api: compare checkout timeouts" },
+    { to: "SLEO", text: "<@SLEO> api: did latency rise too?" },
+  ]);
+  expect(f.model!.transport.calls).toHaveLength(2);
+  expect(f.lane.requests).toEqual([]);
+  expect(await f.signInTraces()).toEqual({ notices: 0, settings: 0, members: 0, runnerWaits: 0 });
+  const usage = await sqlRows<{ slack_user_id: string; attempt: number; status: string }>(
+    f.db,
+    "SELECT slack_user_id, attempt, status FROM slack_model_usage ORDER BY slack_user_id",
+  );
+  expect(usage).toEqual([
+    { slack_user_id: "SLEO", attempt: 1, status: "answered" },
+    { slack_user_id: "SMAYA", attempt: 1, status: "answered" },
+  ]);
+});
+
+test("a workspace whose Slack agent stays on the runner keeps the existing lane for channel messages", async () => {
+  const f = await fixture({ api: true });
+  const view = await f.model!.settings.read("W1");
+  await f.model!.settings.activate("W1", view.revision, "runner", null);
+  await f.deliver(f.mention("SMAYA", "hello"));
+  await f.settle();
+  expect(f.model!.transport.calls).toEqual([]);
+  expect(f.posted.map((post) => post.method)).toContain("conversations.open");
+});
+
+test("a provider error closes the question without replaying it on a runner, and a transient one retries the same request", async () => {
+  const f = await fixture({ api: true });
+  f.model!.replies.push(() => ({ kind: "error", status: 400 }));
+  const maya = f.mention("SMAYA", "checkout timeouts?");
+  await f.deliver(maya);
+  await f.settle();
+  expect(f.answers()).toEqual([]);
+  expect((await f.messages()).map((row) => [row.kind, row.state])).toEqual([
+    ["question", "unanswered"],
+  ]);
+
+  f.model!.replies.push(() => ({ kind: "error", status: 503 }));
+  await f.deliver(f.reply("SLEO", "and latency?", maya.ts));
+  await f.settle();
+  f.advance(60_000);
+  await f.settle();
+  expect(f.answers()).toEqual([{ to: "SLEO", text: "<@SLEO> api: and latency?" }]);
+  const attempts = await sqlRows<{ attempt: number; status: string }>(
+    f.db,
+    "SELECT attempt, status FROM slack_model_usage WHERE slack_user_id = 'SLEO' ORDER BY attempt",
+  );
+  expect(attempts.map((row) => row.status)).toEqual(["failed", "answered"]);
+  expect(new Set(attempts.map((row) => row.attempt)).size).toBe(2);
+  expect((await f.signInTraces()).runnerWaits).toBe(0);
+  expect(f.lane.requests).toEqual([]);
+});
+
+test("turning the switch off while the provider answers publishes nothing, and the next message takes the existing lane", async () => {
+  const f = await fixture({ api: true });
+  f.model!.replies.push(async () => {
+    await writeExperimentalSettings(f.home, { slackAgent: false });
+    return { kind: "text", text: "too late" };
+  });
+  await f.deliver(f.mention("SMAYA", "checkout timeouts?"));
+  await f.settle();
+  expect(f.answers()).toEqual([]);
+
+  await f.deliver(f.mention("SLEO", "hello"));
+  await f.settle();
+  expect(f.model!.transport.calls).toHaveLength(1);
+  expect(f.lane.requests).toEqual([]);
+  expect(f.posted.map((post) => post.method)).toContain("conversations.open");
 });

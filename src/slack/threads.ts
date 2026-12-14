@@ -297,6 +297,7 @@ export type SlackChannelChatLane = {
     workspaceId: string;
     actor: SlackChannelActor;
     requestId: string;
+    attempt: number;
     prompt: string;
     // The typed snapshot behind prompt, for a lane that serializes it itself.
     snapshot: SlackChatSnapshot;
@@ -305,7 +306,9 @@ export type SlackChannelChatLane = {
   }): Promise<{ status: string; text?: string; sources?: readonly string[] }>;
 };
 
-export type SlackChannelChat = { channelChat?: boolean };
+export type SlackChannelChat = {
+  channelChat?: boolean | ((workspaceId: string) => Promise<boolean>);
+};
 
 // "queued": an answer is on its way, or another job owns it. "refused": no answer will come.
 // "retry": nothing was answered this time, but another attempt may answer.
@@ -679,10 +682,21 @@ function* chatAllowedSteps(
   return !(yield* slackChatStoppedSteps(q, place, ts));
 }
 
-async function chatRollout(home: string, chat: SlackChannelChat): Promise<number | null> {
-  if (!chat.channelChat) return null;
+async function chatRollout(
+  store: Db,
+  home: string,
+  teamId: string,
+  chat: SlackChannelChat,
+): Promise<number | null> {
+  const { channelChat } = chat;
+  if (!channelChat) return null;
   const gate = await readSlackAgentGate(home);
-  return gate.enabled ? gate.revision : null;
+  if (!gate.enabled) return null;
+  if (typeof channelChat === "function") {
+    const install = await store.run((q) => installationSteps(q, home, teamId));
+    if (!install || !(await channelChat(install.workspaceId).catch(() => false))) return null;
+  }
+  return gate.revision;
 }
 
 async function acceptSlackChat(
@@ -793,7 +807,7 @@ export async function acceptSlackSessionStop(
   at = Date.now(),
   chat: SlackChannelChat = {},
 ): Promise<void> {
-  if ((await chatRollout(home, chat)) !== null) {
+  if ((await chatRollout(store, home, stop.teamId, chat)) !== null) {
     const { teamId, appId, channelId, threadTs, slackUserId } = stop;
     const place = { teamId, channelId, threadTs, slackUserId };
     await stopSlackChat(store, home, { appId, place }, stop.eventTs, at);
@@ -847,7 +861,8 @@ export async function acceptSlackInteraction(
   chat: SlackChannelChat = {},
 ): Promise<void> {
   const { teamId, channelId, messageTs, actionId, value, slackUserId } = interaction;
-  if (actionId === SLACK_STOP_ACTION && (await chatRollout(home, chat)) !== null) {
+  const stopping = actionId === SLACK_STOP_ACTION;
+  if (stopping && (await chatRollout(store, home, teamId, chat)) !== null) {
     const place = { teamId, channelId, threadTs: interaction.threadTs, slackUserId };
     await stopSlackChat(store, home, { appId: interaction.appId, place }, interaction.actionTs, at);
   }
@@ -981,7 +996,7 @@ export async function acceptSlackMention(
 ): Promise<void> {
   if (mention.externallyShared) return;
   const { direct } = mention;
-  const rollout = direct ? null : await chatRollout(home, chat);
+  const rollout = direct ? null : await chatRollout(store, home, mention.teamId, chat);
   if (rollout !== null && (await acceptSlackChat(store, home, mention, rollout, at))) return;
   // Channel chat keeps the whole message; the older paths keep their limit.
   mention = { ...mention, text: mention.text.slice(0, LEGACY_TEXT_CHARS) };
@@ -1427,7 +1442,7 @@ export function createSlackThreads<Profile>(options: {
     const last = job.attempts >= job.maxAttempts;
     let ended: ChatTurnEnd | "failed" = "failed";
     try {
-      ended = await chatTurn(input, asked, dedupeKey, context);
+      ended = await chatTurn(input, asked, job.attempts, dedupeKey, context);
     } finally {
       if (ended === "refused" || (ended !== "queued" && last))
         await store.transaction(function* (q) {
@@ -1441,6 +1456,7 @@ export function createSlackThreads<Profile>(options: {
   async function chatTurn(
     input: { actor: SlackChannelActor; rollout: number; mention: SlackMention; bot: string },
     asked: SlackMessage,
+    attempt: number,
     dedupeKey: string,
     context: Parameters<typeof handle>[1],
   ): Promise<ChatTurnEnd> {
@@ -1475,7 +1491,7 @@ export function createSlackThreads<Profile>(options: {
     const signal = context.signal;
     const { requestId } = asked;
     const outcome = await lane
-      .reply({ workspaceId, actor, requestId, prompt, snapshot, signal })
+      .reply({ workspaceId, actor, requestId, attempt, prompt, snapshot, signal })
       .finally(() => clearInterval(heartbeat));
     const answer = outcome.status === "answered" ? slackChatAnswer(outcome.text ?? "") : "";
     if (!answer) {
