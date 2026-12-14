@@ -94,6 +94,12 @@ import {
   RunnerSkillSchema,
   runnerReleaseAtLeast,
   type RunnerVersion,
+  RunBundleChunkReceiptSchema,
+  RunBundleChunkSchema,
+  RunBundleFinishSchema,
+  RunBundleReceiptSchema,
+  type RunBundleChunk,
+  type RunBundleFinish,
 } from "../runner-protocol";
 import {
   RunnerTranscriptChunkSchema,
@@ -1351,6 +1357,43 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             grantToken,
           ),
         );
+    },
+    async uploadBundle(runId: string, chunk: RunBundleChunk, grantToken: string) {
+      identifier.parse(runId);
+      const body = RunBundleChunkSchema.parse(chunk);
+      RunnerGrantTokenSchema.parse(grantToken);
+      const receipt = RunBundleChunkReceiptSchema.parse(
+        await authenticated(
+          `/v1/runs/${encodeURIComponent(runId)}/bundles/chunks`,
+          "POST",
+          body,
+          grantToken,
+        ),
+      );
+      if (receipt.offset !== body.offset + Buffer.from(body.data, "base64").byteLength)
+        throw new Error("Run bundle receipt offset is invalid.");
+      return receipt;
+    },
+    async finishBundle(runId: string, finish: RunBundleFinish, grantToken: string) {
+      identifier.parse(runId);
+      const body = RunBundleFinishSchema.parse(finish);
+      RunnerGrantTokenSchema.parse(grantToken);
+      const receipt = RunBundleReceiptSchema.parse(
+        await authenticated(
+          `/v1/runs/${encodeURIComponent(runId)}/bundles/finish`,
+          "POST",
+          body,
+          grantToken,
+        ),
+      );
+      const { outcome: _outcome, ...sent } = body;
+      if (
+        !Object.entries(sent).every(
+          ([field, value]) => receipt[field as keyof typeof receipt] === value,
+        )
+      )
+        throw new Error("Run bundle receipt is invalid.");
+      return receipt;
     },
     /** One chunk of an agent session snapshot, under the run grant. */
     async uploadSession(runId: string, chunk: AgentSessionChunk, grantToken: string) {

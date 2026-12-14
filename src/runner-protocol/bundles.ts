@@ -35,3 +35,22 @@ export const RunBundleFinishSchema = z
     outcome: RunBundleOutcomeSchema.nullable(),
   })
   .refine((finish) => finish.kind === "checkpoint" || finish.outcome !== null);
+export type RunBundleChunk = z.infer<typeof RunBundleChunkSchema>;
+export type RunBundleFinish = z.infer<typeof RunBundleFinishSchema>;
+export type RunBundleOutcome = z.infer<typeof RunBundleOutcomeSchema>;
+
+export const RunBundleChunkReceiptSchema = z.strictObject({
+  offset: z.number().int().positive().max(RUN_BUNDLE_MAX_BYTES),
+  duplicate: z.boolean(),
+});
+
+export const RunBundleReceiptSchema = z.object({
+  id: z.string().min(1).max(128),
+  ...address,
+  sizeBytes: z.number().int().positive().max(RUN_BUNDLE_MAX_BYTES),
+  sha256,
+  baseSha: commit,
+  candidateSha: commit,
+  expectedHead: commit.nullable(),
+  readyAt: z.number().int().nonnegative(),
+});

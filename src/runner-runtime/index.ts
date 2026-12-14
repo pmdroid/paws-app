@@ -69,11 +69,14 @@ import {
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
+  RUN_BUNDLE_CHUNK_BYTES,
   filesystemAlmostFull,
   type GitHubReadFailure,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerResult,
+  type RunBundleKind,
+  type RunBundleOutcome,
 } from "../runner-protocol";
 import {
   openExecutionJournal,
@@ -221,6 +224,8 @@ type Active = {
   checkpointSha?: string;
   /** How many checkpoints this execution pushed, each acknowledged to the worker. */
   checkpointsPublished?: number;
+  bundleReceipts?: Set<string>;
+  bundlesUnsupported?: boolean;
   githubRead?: {
     sent: number;
     expiresAt: number;
@@ -279,6 +284,8 @@ export async function openRunnerRuntime(options: {
         | "uploadSession"
         | "finishSession"
         | "readSession"
+        | "uploadBundle"
+        | "finishBundle"
         | "repositoryCommandGrant"
         | "repositoryCommandCredential"
         | "postRepositoryCommandResult"
@@ -1913,6 +1920,14 @@ export async function openRunnerRuntime(options: {
         delivery.event.dropped === undefined
       ) {
         try {
+          await handOffBundle(entry, {
+            kind: "checkpoint",
+            sequence: delivery.sequence,
+            file: `checkpoint-${delivery.event.sha}.bundle`,
+            candidateSha: delivery.event.sha,
+            expectedHead: null,
+            outcome: null,
+          });
           await publishCheckpoint(entry, delivery.event.sha);
         } catch (error) {
           // A control-plane outage retries the delivery; a refused push only goes unrecorded.
@@ -1984,6 +1999,63 @@ export async function openRunnerRuntime(options: {
       });
       entry.followUps = followUp.sequence;
     }
+  }
+  async function handOffBundle(
+    entry: Active,
+    bundle: {
+      kind: RunBundleKind;
+      sequence: number;
+      file: "candidate.bundle" | `checkpoint-${string}.bundle`;
+      candidateSha: string;
+      expectedHead: string | null;
+      outcome: RunBundleOutcome | null;
+    },
+  ): Promise<boolean> {
+    const command = entry.execution.command;
+    const { uploadBundle, finishBundle } = options.daemon;
+    if (command.type !== "run" || !uploadBundle || !finishBundle || entry.bundlesUnsupported)
+      return false;
+    const key = `${bundle.kind}:${bundle.sequence}`;
+    if (entry.bundleReceipts?.has(key)) return true;
+    const bytes = readRunnerResultFile(options.results, entry.execution.id, bundle.file);
+    const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+    const address = {
+      generation: command.generation,
+      kind: bundle.kind,
+      sequence: bundle.sequence,
+    };
+    try {
+      for (let offset = 0; offset < bytes.length; offset += RUN_BUNDLE_CHUNK_BYTES) {
+        check(entry);
+        const data = bytes.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
+        const chunk = { ...address, offset, sha256: digest(data), data: data.toString("base64") };
+        await withGrant(entry, (token) => uploadBundle(command.runId, chunk, token));
+      }
+      check(entry);
+      const finish = {
+        ...address,
+        sizeBytes: bytes.length,
+        sha256: digest(bytes),
+        baseSha: command.repository.baseSha,
+        candidateSha: bundle.candidateSha,
+        expectedHead: bundle.expectedHead,
+        outcome: bundle.outcome,
+      };
+      await withGrant(entry, (token) => finishBundle(command.runId, finish, token));
+    } catch (error) {
+      if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
+      journalCaught(
+        error,
+        "runner-runtime.handOffBundle.unsupported",
+        command.itemId,
+        "Paws has no bundle storage; publishing without the handoff",
+      );
+      entry.bundlesUnsupported = true;
+      return false;
+    }
+    check(entry);
+    (entry.bundleReceipts ??= new Set()).add(key);
+    return true;
   }
   async function publishCheckpoint(entry: Active, sha: string) {
     const command = entry.execution.command;
@@ -2170,6 +2242,21 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
       if ((entry.pushAt ?? 0) > monotonic()) return;
+      const {
+        candidateSha: _candidate,
+        reviewText: _review,
+        pushFailure: _push,
+        missingObjects: _missing,
+        ...outcome
+      } = publication.result;
+      await handOffBundle(entry, {
+        kind: "candidate",
+        sequence: 0,
+        file: "candidate.bundle",
+        candidateSha: result.candidateSha,
+        expectedHead: publication.lease ?? null,
+        outcome,
+      });
       const credential = await withGrant(entry, (token) =>
         options.daemon.repositoryCredential(
           entry.execution.command.runId,

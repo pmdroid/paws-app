@@ -134,9 +134,14 @@ export {
 export {
   RUN_BUNDLE_CHUNK_BYTES,
   RUN_BUNDLE_MAX_BYTES,
+  RunBundleChunkReceiptSchema,
   RunBundleChunkSchema,
   RunBundleFinishSchema,
+  RunBundleReceiptSchema,
+  type RunBundleChunk,
+  type RunBundleFinish,
   type RunBundleKind,
+  type RunBundleOutcome,
 } from "./bundles";
 
 export {
