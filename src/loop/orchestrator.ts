@@ -112,6 +112,7 @@ import {
   markRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
+  carryConnectionReadsSteps,
   setCurrentRunSteps,
   claimRunSteps,
   runOwnerSteps,
@@ -236,7 +237,7 @@ import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
-import { connectionToolsFor, type ConnectionTools } from "./connection-tools";
+import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -660,6 +661,7 @@ import {
   type BranchArrival,
   BranchMovedError,
   NothingToPublishError,
+  PullRequestWithheldError,
   ClosedPullAtHeadError,
   UPSTREAM_MAIN_REF,
   pushOutageCause,
@@ -5584,7 +5586,7 @@ export class Orchestrator {
         promptRunner,
         askTeam,
         updatePlan: planHook(this.planStepState(), item, sessionProgress),
-        pullRequest: this.pullRequestHook(item),
+        pullRequest: this.pullRequestHook(item, run.id),
         postUpdate: this.updateHook(item),
         reply: this.replyHook(item),
         publishArtifact: await this.artifactPublisher(item),
@@ -6464,6 +6466,7 @@ export class Orchestrator {
           ownerInstance,
         });
         ownedRunId = run.id;
+        yield* carryConnectionReadsSteps(q, prior.id, run.id);
         // The recheck run verifies the same candidate with the same profiles.
         yield* saveRunProfileSteps(q, run.id, snapshot, now());
         yield* setCurrentRunSteps(q, current.id, run.id);
@@ -9254,6 +9257,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       github: configuredGitHub,
       repository,
       signal: live.controller.signal,
+      publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
       // During a push outage only the probe pushes; the first push that works ends it.
       push: {
@@ -9440,10 +9444,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       client: github.client,
       gitExec: github.gitExec,
       remoteUrl: repository.remoteUrl,
+      publishable: this.pullRequestPublishable(item.id),
       ...this.gitHubCredentials(github),
     }).catch((error: unknown) =>
-      error instanceof NothingToPublishError ? error : this.branchMoved(item, error),
+      error instanceof NothingToPublishError || error instanceof PullRequestWithheldError
+        ? error
+        : this.branchMoved(item, error),
     );
+    if (published instanceof PullRequestWithheldError)
+      return this.askWithheldPullRequest(
+        item,
+        repository,
+        published.pullNumber ?? facts.pull?.pullNumber ?? null,
+      );
     if (published instanceof NothingToPublishError)
       return this.askNothingToPublish(item, published, live.controller.signal);
     if (published === null) return { kind: "returned" };
@@ -12019,6 +12032,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const ownerInstance = this.options.instanceId ?? null;
     const cooled = fresh ? usageLimitSwitchIn(payload) : null;
     const previousRunId = item.currentRunId;
+    const carries = item.checkpoint?.restartFrom !== "main";
     const sessionId = this.activitySession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
@@ -12033,6 +12047,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ownerInstance,
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
+      if (previousRunId && carries) yield* carryConnectionReadsSteps(q, previousRunId, run.id);
       yield* setCurrentRunSteps(q, item.id, run.id);
       if (cooled) yield* usageLimitSwitchSteps(q, sessionId, run.id, cooled, implementer, now);
       return run;
@@ -12602,7 +12617,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.post(item, "thought", line, `${item.id}:pull-request-labels:${this.now()}`);
   }
 
-  private pullRequestHook(item: WorkItemRecord): PullRequestHook {
+  private pullRequestHook(item: WorkItemRecord, runId: string): PullRequestHook {
     return {
       update: async (description) => {
         if (await this.stopped(item.id))
@@ -12619,6 +12634,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           draft: description,
           previous,
           stopped: () => this.stopped(item.id),
+          publishable: this.pullRequestPublishable(item.id),
           ...(signal ? { signal } : {}),
           repository,
           github,
@@ -12630,6 +12646,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
         const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+        if (applied === "withheld")
+          throw new Error(await this.askWithheldDuringTurn(item, runId, pull?.pullNumber ?? null));
         if (pull && repository && github && (applied === "updated" || applied === "unchanged"))
           await this.addDraftLabels(
             item,
@@ -15913,6 +15931,86 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
     return asked === "completed" ? { kind: "obsolete" } : { kind: "asked" };
+  }
+
+  private pullRequestPublishable(itemId: string): () => Promise<boolean> {
+    return async () => {
+      const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      return readsPublishable({
+        tools: this.options.connectionTools,
+        store: this.store,
+        itemId,
+        runIds: current?.currentRunId ? [current.currentRunId] : [],
+      });
+    };
+  }
+
+  private async leaveQueueWhenWithheld(
+    repository: RepositoryBinding | null | undefined,
+    pullNumber: number | null,
+  ): Promise<string> {
+    const github = repository ? this.githubForRepository(repository) : null;
+    if (pullNumber === null || !repository || !github) return "";
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await leaveGitHubMergeQueue({
+          client: github.client,
+          owner: repository.owner,
+          repo: repository.repo,
+          prNumber: pullNumber,
+          ...this.gitHubCredentials(github),
+        });
+        return ` Pull request #${pullNumber} is out of GitHub's merge queue.`;
+      } catch (error) {
+        if (attempt >= 3) {
+          journalCaught(error, "loop.withheldPullRequest.dequeue", String(pullNumber));
+          return ` Paws couldn't confirm that pull request #${pullNumber} left GitHub's merge queue: remove it there before it merges.`;
+        }
+      }
+    }
+  }
+
+  private withheldText(item: WorkItemRecord): string {
+    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. If the switch is off, turn it back on. A revoked grant can't be restored, even by granting the same read again: the work that used it has to be replaced, so ask the agent to start over from main without that read.`;
+  }
+
+  private async askWithheldDuringTurn(
+    item: WorkItemRecord,
+    runId: string,
+    pullNumber: number | null,
+  ): Promise<string> {
+    const dequeued = await this.leaveQueueWhenWithheld(
+      await this.repositoryForItem(item),
+      pullNumber,
+    );
+    const sessionId = this.activitySession(item);
+    if (sessionId === null) return `${this.withheldText(item)}${dequeued}`;
+    const question = `${this.withheldText(item)}${dequeued} Reply to continue, or with guidance for the agent.`;
+    await this.store.transaction((q) =>
+      this.recordAgentQuestionSteps(q, item.id, runId, sessionId, { question }),
+    );
+    this.askedRuns.add(runId);
+    await this.flush();
+    return `${this.withheldText(item)} Paws asked the team. End your turn now without further changes; you will be resumed with the answer as your next message.`;
+  }
+
+  private async askWithheldPullRequest(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    pullNumber: number | null,
+  ): Promise<MergeStep> {
+    const dequeued = await this.leaveQueueWhenWithheld(repository, pullNumber);
+    const asked = await askMergeHelp(this.store, {
+      itemId: item.id,
+      body: `${this.withheldText(item)}${dequeued} Choose ${RETRY_MERGE} once the switch is on, or reply with guidance to send the task back to its agent.`,
+      now: this.now(),
+      session: (current) => this.activitySession(current),
+      ask: askSteps,
+      options: [RETRY_MERGE],
+    });
+    if (!asked) return { kind: "obsolete" };
+    await this.flush();
+    return { kind: "asked" };
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {

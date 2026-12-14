@@ -157,6 +157,21 @@ export class ClosedPullAtHeadError extends NothingToPublishError {
   }
 }
 
+export class PullRequestWithheldError extends Error {
+  constructor(readonly pullNumber: number | null = null) {
+    super("Paws withheld the pull request text because access to a Connections read changed");
+    this.name = "PullRequestWithheldError";
+  }
+}
+
+export async function assertPullRequestPublishable(
+  input: { publishable?: () => Promise<boolean> },
+  pullNumber: number | null = null,
+): Promise<void> {
+  if (input.publishable && !(await input.publishable().catch(() => false)))
+    throw new PullRequestWithheldError(pullNumber);
+}
+
 export class GitCommandError extends Error {
   readonly args: string[];
   readonly stderr: string;

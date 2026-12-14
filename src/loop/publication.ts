@@ -2,6 +2,7 @@ import { git, GitError } from "../acp";
 import {
   createAppTokenProvider,
   GitCommandError,
+  PullRequestWithheldError,
   readinessClient,
   type GitExec,
   type GitHubBinding,
@@ -20,6 +21,7 @@ export function guardGitHubPublication(input: {
   assert(purpose?: TokenPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
   /** Around each push: `before` may refuse it, `after` hears that it worked. */
   push?: { before(): Promise<void>; after(): Promise<void> };
+  publishable?: () => Promise<boolean>;
 }): GitHubBinding & { gitExec: GitExec } {
   const current = async (fresh = false) => {
     input.signal.throwIfAborted();
@@ -39,6 +41,9 @@ export function guardGitHubPublication(input: {
       await check(merging ? "merge" : "pr", merging, mutation && !readsGraphQL(request));
     }
     await current();
+    const pullText = writesPullText(request);
+    if (pullText && input.publishable && !(await input.publishable().catch(() => false)))
+      throw new PullRequestWithheldError(pullText.number);
     return input.github.client.request({
       ...request,
       signal: request.signal ? AbortSignal.any([input.signal, request.signal]) : input.signal,
@@ -112,4 +117,17 @@ function mergesPullRequest(request: Parameters<GitHubClient["request"]>[0]): boo
     typeof query === "string" &&
     query.trimStart().startsWith("mutation EnqueuePullRequest")
   );
+}
+
+function writesPullText(request: {
+  method: string;
+  path: string;
+}): { number: number | null } | null {
+  const path = request.path.split("?")[0] ?? "";
+  if (request.method === "POST" && /\/pulls$/.test(path)) return { number: null };
+  const edit = /\/pulls\/(\d+)$/.exec(path);
+  if (request.method === "PATCH" && edit) return { number: Number(edit[1]) };
+  const comment = /\/issues\/(\d+)\/comments$/.exec(path);
+  if (request.method === "POST" && comment) return { number: Number(comment[1]) };
+  return null;
 }

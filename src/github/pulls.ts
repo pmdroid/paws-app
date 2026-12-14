@@ -19,6 +19,8 @@ import {
   type OpenedPull,
   type PublishResult,
   type PullRequestMember,
+  assertPullRequestPublishable,
+  PullRequestWithheldError,
 } from "./types";
 
 export async function pushBranch(
@@ -103,6 +105,7 @@ export async function openPullRequest(
     member?: PullRequestMember;
     head?: string;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<OpenedPull> {
   const branch = branchForIssue(input.branchKey ?? input.issue);
@@ -121,7 +124,7 @@ export async function openPullRequest(
         ? `Opened by @${login}, who delegated it.`
         : null,
   );
-  const create = (as: string, body: string) =>
+  const send = (as: string, body: string) =>
     input.client.request({
       method: "POST",
       path: repoApiPath(input.owner, input.repo, "/pulls"),
@@ -140,6 +143,16 @@ export async function openPullRequest(
       })
     : null;
   if (dropped !== null) throw new ClosedPullAtHeadError(branch, dropped);
+  const create = async (as: string, body: string) => {
+    try {
+      await assertPullRequestPublishable(input);
+      return await send(as, body);
+    } catch (error) {
+      if (!(error instanceof PullRequestWithheldError) || error.pullNumber !== null) throw error;
+      const open = await findOpenPull(input, token, branch).catch(() => null);
+      throw new PullRequestWithheldError(open?.number ?? null);
+    }
+  };
   let created = await create(member?.token ?? token, text.body);
   let refused: OpenedPull["memberRefused"];
   if (member && [401, 403, 404].includes(created.status)) {
@@ -172,6 +185,7 @@ export async function openPullRequest(
   if (created.status === 422) {
     const existing = await findOpenPull(input, token, branch);
     if (!existing) throw new Error("pull request already exists but could not be read");
+    await assertPullRequestPublishable(input, existing.number);
     const patched = await input.client.request({
       method: "PATCH",
       path: repoApiPath(input.owner, input.repo, `/pulls/${existing.number}`),
@@ -237,10 +251,12 @@ export async function updatePullRequestText(
     body: string;
     client: GitHubClient;
     signal?: AbortSignal;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<void> {
   const token = await acquireOperationToken(input, "pr");
   input.signal?.throwIfAborted();
+  await assertPullRequestPublishable(input, input.number);
   const patched = await input.client.request({
     method: "PATCH",
     path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
@@ -357,6 +373,7 @@ export async function publishAccepted(
     remoteUrl?: string;
     gitExec?: GitExec;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<PublishResult> {
   if (!input.accepted) {
@@ -405,17 +422,20 @@ async function commentOnLinkedPull(
     description?: string;
     evidence: string;
     client: GitHubClient;
+    publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
 ): Promise<OpenedPull> {
   const pull = await openLinkedPull(input);
   const marker = `<!-- paws:published:${input.head} -->`;
   const comments = await readPullComments(input);
-  if (!comments.some((comment) => comment.body.includes(marker)))
+  if (!comments.some((comment) => comment.body.includes(marker))) {
+    await assertPullRequestPublishable(input, input.number);
     await commentOnPullRequest({
       ...input,
       prNumber: input.number,
       body: `${publishedPullRequestBody(input).trim()}\n\n${marker}`,
     });
+  }
   return {
     number: input.number,
     url: typeof pull.html_url === "string" ? pull.html_url : null,
