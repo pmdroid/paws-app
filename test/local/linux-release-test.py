@@ -1390,6 +1390,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(deb, "enabled_services", lambda: []),
             mock.patch.object(deb, "bind_node_exporter", lambda: None),
             mock.patch.object(deb, "configure_user_namespaces", lambda: None),
+            mock.patch.object(deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
             mock.patch.object(installer, "prepare_agents", lambda artifact: None),
@@ -1505,7 +1506,7 @@ class DockerAccess(unittest.TestCase):
             (root / "bin/systemctl").chmod(0o755)
             (root / "bin/loginctl").write_text(f'#!/bin/sh\nprintf "loginctl %s\\n" "$*" >> {shlex.quote(str(log))}\n')
             (root / "bin/loginctl").chmod(0o755)
-            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
+            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("x")
             (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\npaws-agent:262144:65536\n")
@@ -1526,6 +1527,7 @@ class DockerAccess(unittest.TestCase):
             for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/tmpfiles.d/paws-agent-docker.conf"):
                 self.assertFalse((root / name).exists())
             self.assertFalse((root / "etc/sysctl.d/60-paws-runner-userns.conf").exists())
+            self.assertFalse((root / "etc/profile.d/paws-runtime.sh").exists())
             if action == "remove":
                 self.assertTrue((root / "var/lib/paws-runner-docker/data/image").exists())
                 self.assertTrue((root / "var/lib/paws-agent-docker/data/image").exists())
@@ -1602,6 +1604,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(deb, "enabled_services", lambda: []),
             mock.patch.object(deb, "bind_node_exporter", lambda: None),
             mock.patch.object(deb, "configure_user_namespaces", lambda: None),
+            mock.patch.object(deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
@@ -1947,6 +1950,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(self.deb, "enabled_services", lambda: ["paws-runner.service"]),
             mock.patch.object(self.deb, "bind_node_exporter", lambda: None),
             mock.patch.object(self.deb, "configure_user_namespaces", lambda: None),
+            mock.patch.object(self.deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer, "root_directory", lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)),
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
@@ -2993,6 +2997,48 @@ class UserNamespaces(unittest.TestCase):
                 deb.configure_user_namespaces(root, mock.Mock(side_effect=ValueError("denied")))
             self.assertIn("Warning:", output.getvalue())
             self.assertIn("kernel.apparmor_restrict_unprivileged_userns = 0", output.getvalue())
+
+
+class RuntimeProfile(unittest.TestCase):
+    def write(self, root):
+        deb = load("deb-control")
+        def write_atomic(path, content, mode):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(".paws-test")
+            temporary.write_bytes(content)
+            temporary.chmod(mode)
+            os.replace(temporary, path)
+        with mock.patch.object(deb.installer, "write_atomic", write_atomic):
+            deb.configure_runtime_path(root)
+        return root / "etc/profile.d/paws-runtime.sh"
+
+    def login_path(self, script, runtime):
+        profile = script.parent.parent / "profile"
+        profile.write_text(f'PATH="/usr/local/bin:/usr/bin:/bin"\nexport PATH\n. {shlex.quote(str(script))}\n')
+        env = {"PATH": "/x/bin:/usr/bin:/bin", "LANG": "C"}
+        if runtime is not None:
+            env["PAWS_RUNTIME_PATH"] = runtime
+        result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", f'. {shlex.quote(str(profile))}; printf %s "$PATH"'], env=env, capture_output=True, text=True, timeout=30, check=True)
+        return result.stdout
+
+    def test_profile_script(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            script = self.write(pathlib.Path(temporary))
+            self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o644)
+            content = script.read_bytes()
+            self.write(pathlib.Path(temporary))
+            self.assertEqual(script.read_bytes(), content)
+            self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o644)
+            self.assertEqual(self.login_path(script, "/opt/mise/bun/bin:/opt/mise/node/bin"), "/opt/mise/bun/bin:/opt/mise/node/bin:/usr/local/bin:/usr/bin:/bin")
+            for runtime in (None, "", "relative/bin", "/opt/bun/bin:relative", "/opt/bun/bin::/opt/node/bin", "/opt/bun/bin:"):
+                with self.subTest(runtime=runtime):
+                    self.assertEqual(self.login_path(script, runtime), "/usr/local/bin:/usr/bin:/bin")
+
+    def test_write_failure_warns(self):
+        deb = load("deb-control")
+        with mock.patch.object(deb.installer, "write_atomic", mock.Mock(side_effect=ValueError("not root"))), contextlib.redirect_stderr(io.StringIO()) as output:
+            deb.configure_runtime_path(pathlib.Path("/nonexistent"))
+        self.assertIn("Warning: Could not write /nonexistent/etc/profile.d/paws-runtime.sh: not root", output.getvalue())
 
 
 class NodeExporter(unittest.TestCase):

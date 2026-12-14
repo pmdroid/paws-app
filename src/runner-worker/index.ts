@@ -1886,6 +1886,8 @@ export async function executeRunnerCommand(
     const closeoutBasePath = withAgentBin(agentEnv.PATH);
     // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
+    if (installed.binPaths.length) agentEnv.PAWS_RUNTIME_PATH = installed.binPaths.join(":");
+    else delete agentEnv.PAWS_RUNTIME_PATH;
     if (!options.preserveStalled)
       placedOpenCode = await placeOpenCodeCredential(
         home,

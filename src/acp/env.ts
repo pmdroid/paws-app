@@ -42,6 +42,7 @@ export const ALLOWED_AGENT_ENV: readonly string[] = [
   // The runner's shared mise installs, which Paws sets in the runner worker's agent env.
   "MISE_DATA_DIR",
   "MISE_CACHE_DIR",
+  "PAWS_RUNTIME_PATH",
   // A local Docker socket only, such as the runner's rootless daemon; see `isLocalDockerHost`.
   "DOCKER_HOST",
   "SSL_CERT_FILE",
