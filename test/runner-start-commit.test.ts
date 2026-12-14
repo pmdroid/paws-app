@@ -33,6 +33,7 @@ import {
   ensureStartOnRemote,
   RemoteStartUnverified,
   type GitHubCommits,
+  type StoredCheckpoint,
 } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -381,6 +382,68 @@ test("a hidden checkpoint lookup that fails retries instead of starting without 
   expect(result.pushes).toBe(0);
 });
 
+for (const lost of ["ahead", "missing"] as const)
+  test(`a hidden ref ${lost === "ahead" ? "moved past" : "missing"} the recorded checkpoint is restored from its stored bundle`, async () => {
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const result = await startScenario({
+      local: [],
+      push: "works",
+      hiddenCheckpoint: { stored: { lost } },
+    }).finally(restore);
+    expect(result.error, result.detail).toBeUndefined();
+    expect(result.restoreCheckpoint).toEqual({ sha: result.hiddenWip!, branch: "paws/item" });
+    expect(result.hiddenRef).toBe(result.hiddenWip!);
+    expect(result.published).toHaveLength(1);
+    expect(result.published[0]?.ref).toBe("refs/paws/checkpoints/paws/item");
+    if (lost === "missing") expect(result.published[0]?.expected).toBeNull();
+    else expect(result.published[0]?.expected).not.toBe(result.hiddenWip!);
+    expect(result.wipCommit).toBe(result.hiddenWip!);
+    expect(lines.filter((line) => line.includes("from its stored bundle"))).toHaveLength(1);
+    expect(lines.find((line) => line.includes("from its stored bundle"))).toContain(
+      "later changes may be lost",
+    );
+  });
+
+test("a stored checkpoint on another base is not restored over the hidden ref", async () => {
+  const result = await startScenario({
+    local: [],
+    push: "works",
+    hiddenCheckpoint: { stored: { lost: "ahead", receiptBase: "main" } },
+  });
+  expect(result.error, result.detail).toBeUndefined();
+  expect(result.published).toEqual([]);
+  expect(result.offersRestore).toBe(false);
+  expect(result.hiddenRef).not.toBe(result.hiddenWip!);
+});
+
+test("a stored checkpoint whose bytes fail verification falls back to the existing restart path", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  const result = await startScenario({
+    local: [],
+    push: "works",
+    hiddenCheckpoint: { stored: { lost: "ahead", corrupt: true } },
+  }).finally(restore);
+  expect(result.error, result.detail).toBeUndefined();
+  expect(result.published).toHaveLength(1);
+  expect(result.offersRestore).toBe(false);
+  expect(result.hiddenRef).not.toBe(result.hiddenWip!);
+  expect(lines.some((line) => line.includes("failed verification; it is not restored"))).toBe(true);
+  expect(lines.some((line) => line.includes("from its stored bundle over"))).toBe(false);
+});
+
+test("a stored checkpoint on the old tip is not restored over a branch that moved on", async () => {
+  const result = await startScenario({
+    local: [],
+    push: "works",
+    hiddenCheckpoint: { stored: { lost: "ahead", branchAdvanced: true } },
+  });
+  expect(result.published).toEqual([]);
+  expect(result.restoreCheckpoint).toBeUndefined();
+  expect((result.error as Error | undefined)?.name, result.detail).toBe("SavedWorkNotOnBranch");
+});
+
 for (const tip of ["candidate", "published"] as const)
   test(`saved work replaced by Paws's own push of the ${tip} is dropped and the run starts from the tip`, async () => {
     const lines: string[] = [];
@@ -436,7 +499,13 @@ async function startScenario(input: {
     rebasedOnEarlierMain?: true;
     lookup?: "fails";
     offBranch?: true;
-    stored?: { ancestry?: "fails-once" };
+    stored?: {
+      ancestry?: "fails-once";
+      lost?: "ahead" | "missing";
+      receiptBase?: "main";
+      corrupt?: true;
+      branchAdvanced?: true;
+    };
   };
   replaced?: "candidate" | "published" | "foreign" | "chosen";
 }) {
@@ -513,6 +582,17 @@ async function startScenario(input: {
     await commit(other, "Save work in progress so far");
     hiddenWip = await git(["-C", other, "rev-parse", "HEAD"]);
     await git(["-C", other, "push", origin, `HEAD:refs/paws/checkpoints/${BRANCH}`]);
+    if (input.hiddenCheckpoint.stored?.lost === "ahead") {
+      await commit(other, "Unrecorded work");
+      await git(["-C", other, "push", "-f", origin, `HEAD:refs/paws/checkpoints/${BRANCH}`]);
+    } else if (input.hiddenCheckpoint.stored?.lost === "missing")
+      await git(["--git-dir", origin, "update-ref", "-d", `refs/paws/checkpoints/${BRANCH}`]);
+    if (input.hiddenCheckpoint.stored?.branchAdvanced) {
+      // Someone fast-forwards the issue branch while the runner is gone, without the saved work.
+      await git(["-C", other, "checkout", "--detach", prHead]);
+      await commit(other, "Pushed while the runner was gone");
+      await git(["-C", other, "push", origin, `HEAD:refs/heads/${BRANCH}`]);
+    }
     if (earlierMain) {
       await git(["-C", other, "checkout", "--detach", earlierMain]);
       await commit(other, "Moved main");
@@ -583,6 +663,23 @@ async function startScenario(input: {
       return { subject, parents: parents.split(" ").filter(Boolean) };
     },
   };
+
+  const published: { ref: string; expected: string | null }[] = [];
+  const bundle = input.hiddenCheckpoint?.stored;
+  const storedCheckpoint: StoredCheckpoint | null =
+    bundle?.lost && hiddenWip
+      ? {
+          repository: "acme/fixture",
+          candidateSha: hiddenWip,
+          baseSha: bundle.receiptBase === "main" ? base : prHead,
+          async publish(ref, expected) {
+            published.push({ ref, expected });
+            if (bundle.corrupt) return false;
+            await git(["--git-dir", origin, "update-ref", ref, hiddenWip!, expected ?? ""]);
+            return true;
+          },
+        }
+      : null;
 
   const { db, close } = await tempStore();
   const exec = (query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
@@ -699,6 +796,12 @@ async function startScenario(input: {
     pollIntervalMs: 5,
     placement: createRunnerPlacement({ store: db }),
     ...(storedMode ? { storedCandidates: () => githubCommits } : {}),
+    ...(storedCheckpoint
+      ? {
+          storedCheckpoint: async (_item: string, _workspace: string, sha: string) =>
+            sha === storedCheckpoint.candidateSha ? storedCheckpoint : null,
+        }
+      : {}),
     async fetchCandidate(candidate) {
       await git([
         "--git-dir",
@@ -833,6 +936,15 @@ async function startScenario(input: {
       offersRestore: assigned ? "restoreCheckpoint" in assigned : undefined,
       mainSha: assigned?.repository.mainSha,
       hiddenWip,
+      published,
+      hiddenRef: await git([
+        "--git-dir",
+        origin,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/paws/checkpoints/${BRANCH}`,
+      ]).catch(() => undefined),
       replacedWip,
       restartFrom: stored?.checkpoint?.restartFrom,
       earlierMain,

@@ -35,6 +35,8 @@ const VERIFIED_KEPT = 256;
 
 export class RunBundleRefusedError extends Error {}
 export class RunBundleConflictError extends Error {}
+/** The stored bytes are not the bundle the receipt sealed; retrying can't change that. */
+export class RunBundleCorruptError extends RunFileStorageError {}
 
 export type RunBundleAccess = { runnerId: string; runId: string; token: string };
 /** A ready bundle: everything a replacement needs to rebuild and publish it from its base. */
@@ -77,12 +79,19 @@ export function createRunBundles(options: {
     ...{ runId: row.id, generation: row.generation, offset, sha256: "" },
   });
   async function readChunk(row: RunBundleRow, offset: number) {
+    let sealed: Uint8Array;
     try {
-      const sealed = await objects.read(objectKey(row, offset));
-      return openRunFileChunk(key, binding(row, offset), sealed);
+      sealed = await objects.read(objectKey(row, offset));
     } catch (error) {
       journalCaught(error, "runner-bundles.read", null);
       unavailable();
+    }
+    try {
+      return openRunFileChunk(key, binding(row, offset), sealed);
+    } catch (error) {
+      throw new RunBundleCorruptError("Run bundle chunk does not open under its receipt", {
+        cause: error,
+      });
     }
   }
   /** Reads up to READ_AHEAD chunks ahead; each read is handled at once, so none goes unhandled. */
@@ -232,20 +241,23 @@ export function createRunBundles(options: {
       return row?.status === "ready" && row.workspaceId === workspaceId ? receiptOf(row) : null;
     },
 
-    /** The item's latest ready bundle of a kind, by generation and then sequence. */
+    /** The item's latest ready bundle of a kind, by generation and then sequence; or of a commit. */
     async latest(
       itemId: string,
       workspaceId: string,
       kind: RunBundleRow["kind"],
+      candidateSha?: string,
     ): Promise<RunBundleReceipt | null> {
-      const row = await db.run((q) => latestReadyRunBundleSteps(q, { itemId, kind }));
+      const where = { itemId, kind, ...(candidateSha ? { candidateSha } : {}) };
+      const row = await db.run((q) => latestReadyRunBundleSteps(q, where));
       return row?.workspaceId === workspaceId ? receiptOf(row) : null;
     },
 
     async *read(receipt: Pick<RunBundleReceipt, "id" | "workspaceId">) {
       const row = await db.run((q) => runBundleSteps(q, { id: receipt.id }));
       if (row?.status !== "ready" || row.workspaceId !== receipt.workspaceId) refused();
-      if ((yield* chunks(row)) !== row.sha256) unavailable();
+      if ((yield* chunks(row)) !== row.sha256)
+        throw new RunBundleCorruptError("Run bundle does not match its receipt's digest");
     },
 
     /**

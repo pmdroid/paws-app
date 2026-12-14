@@ -13,7 +13,7 @@ import {
   type GitHubClient,
   type GitHubTokenProvider,
 } from "../github";
-import type { RunBundleReceipt, RunBundles } from "./store";
+import { RunBundleCorruptError, type RunBundleReceipt, type RunBundles } from "./store";
 
 const STORED_BUNDLE = "refs/paws/stored-bundle";
 const HIDDEN_REF = /^refs\/paws\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
@@ -26,6 +26,8 @@ export type StoredBundlePublication = {
   expected: string | null;
   remoteUrl?: string;
   gitExec?: GitExec;
+  /** Runs after the bundle is read and checked, right before the push; throwing cancels it. */
+  beforePush?: () => Promise<void>;
 };
 
 export async function publishStoredBundle(
@@ -71,8 +73,9 @@ export async function publishStoredBundle(
     });
     const heads = (await local(["bundle", "unbundle", bundle])).stdout;
     if (!heads.split("\n").some((line) => line.split(" ")[0] === head))
-      throw new Error("Run bundle does not carry its receipt's candidate");
+      throw new RunBundleCorruptError("Run bundle does not carry its receipt's candidate");
     await local(["update-ref", STORED_BUNDLE, `${head}^{commit}`]);
+    await input.beforePush?.();
     if (!hidden) {
       const access = { tokenProvider: input.tokenProvider, remoteUrl, gitExec };
       const push = { worktree: repository, ref: STORED_BUNDLE, expected: input.expected };

@@ -330,6 +330,37 @@ describe("run bundles", () => {
     expect(await b.latest(access.itemId, workspaces[0]!, "checkpoint")).toEqual(second);
   });
 
+  test("a commit's checkpoint is found past a newer one, and tampered bytes are corrupt, not an outage", async () => {
+    const access = await start("by-commit");
+    const b = bundles.createRunBundles({ db, work, objects, key, now });
+    const finish = (sequence: number, candidateSha: string, bytes: Uint8Array) =>
+      put(b, at(access, "checkpoint", sequence), bytes).then(async (first) => {
+        // put() seals with a fixed candidate; reseal this address with its own commit.
+        await seed(db, (q) =>
+          q.orm.update(q.t.runBundle).set({ candidateSha }).where(eq(q.t.runBundle.id, first.id)),
+        );
+        return { ...first, candidateSha };
+      });
+    const recorded = await finish(0, "a".repeat(40), MARKER);
+    const unrecorded = await finish(1, "c".repeat(40), big.subarray(0, 99));
+    const ws0 = workspaces[0]!;
+    expect(await b.latest(access.itemId, ws0, "checkpoint")).toEqual(unrecorded);
+    expect(await b.latest(access.itemId, ws0, "checkpoint", "a".repeat(40))).toEqual(recorded);
+    expect(await b.latest(access.itemId, ws0, "checkpoint", "d".repeat(40))).toBeNull();
+    expect(await b.latest(access.itemId, workspaces[1]!, "checkpoint", "a".repeat(40))).toBeNull();
+
+    const [stored] = [...objects.objects.keys()].filter((k) => k.includes(recorded.id));
+    const sealed = objects.objects.get(stored!)!;
+    const tampered = Buffer.from(sealed);
+    tampered.writeUInt8(tampered.at(-1)! ^ 0xff, tampered.length - 1);
+    objects.objects.set(stored!, tampered);
+    await expect(collect(b.read(recorded))).rejects.toThrow(bundles.RunBundleCorruptError);
+    objects.objects.delete(stored!);
+    const outage = collect(b.read(recorded));
+    await expect(outage).rejects.toThrow(RunFileStorageError);
+    await expect(outage).rejects.not.toThrow(bundles.RunBundleCorruptError);
+  });
+
   test("cancellation and prunes reclaim partial uploads but keep the live candidate and checkpoint", async () => {
     const access = await start("cancel");
     let landed = async () => {};
@@ -409,9 +440,14 @@ describe("run bundles", () => {
           : { status: 404, body: {} };
       },
     };
-    const publish = (ref: string, expected: string | null, r = receipt) =>
+    const publish = (
+      ref: string,
+      expected: string | null,
+      r = receipt,
+      beforePush?: () => Promise<void>,
+    ) =>
       bundles.publishStoredBundle(r, {
-        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote },
+        ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
       });
     return { base, candidate, remote, publish, calls, wrong, client, reads: () => reads };
@@ -444,6 +480,12 @@ describe("run bundles", () => {
     expect(s.reads()).toBe(0);
 
     const hidden = "refs/paws/checkpoints/paws/item";
+    // An attempt that lost ownership while it read the bundle never pushes.
+    const lost = s.publish(hidden, null, undefined, async () => {
+      throw new Error("Paws no longer owns this run");
+    });
+    await expect(lost).rejects.toThrow("no longer owns");
+    expect(sh(s.remote, `git rev-parse --verify -q ${hidden} || echo absent`)).toBe("absent");
     expect(await s.publish(hidden, null)).toEqual({ ref: hidden, head: s.candidate });
     expect(sh(s.remote, `git rev-parse ${hidden}`)).toBe(s.candidate);
     await expect(s.publish("refs/heads/main", s.base)).rejects.toThrow("hidden Paws ref");
