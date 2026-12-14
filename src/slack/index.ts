@@ -33,6 +33,7 @@ export {
   type SlackChatSnapshot,
   type SlackSnapshotRecord,
 } from "./snapshot";
+export { slackChatPrompt } from "./chat";
 export type { SlackToolProvider } from "./tools";
 export {
   slackLinearTools,

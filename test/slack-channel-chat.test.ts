@@ -100,6 +100,10 @@ async function fixture(
     },
   };
   let runnerWaits = 0;
+  const sources = {
+    allowed: new Set<string>(),
+    checks: [] as { slackUserId: string; sources: readonly string[] }[],
+  };
   const start = () =>
     createSlackThreads({
       store: db,
@@ -111,6 +115,10 @@ async function fixture(
       replies: async () => (runnerWaits++, null),
       profile: () => ({ agent: "codex" as const, model: null }),
       channelReplies: () => lane,
+      chatSources: async (actor, asked) => {
+        sources.checks.push({ slackUserId: actor.slackUserId, sources: asked });
+        return new Set(asked.filter((source) => sources.allowed.has(source)));
+      },
     });
   let threads = start();
   const jobs = new JobLoop(db, clock, { backoffBaseMs: 10 });
@@ -249,6 +257,7 @@ async function fixture(
     channels,
     posted,
     lane,
+    sources,
     jobs,
     deliver,
     mention,
@@ -849,5 +858,92 @@ test("a chat job queued before question records existed still answers and record
   expect((await f.messages()).map((row) => [row.kind, row.state, row.text])).toEqual([
     ["question", "answered", "checkout timeouts?"],
     ["answer", "confirmed", expect.any(String)],
+  ]);
+});
+
+const inputs = (f: Fixture) =>
+  sqlRows<{ request_id: string; attempt: number; cutoff_ts: string; message_ids: unknown }>(
+    f.db,
+    "SELECT request_id, attempt, cutoff_ts, cutoff_seq, message_ids, sources FROM slack_chat_input ORDER BY request_id, attempt",
+  );
+
+test("a delayed earlier message and a retry keep each speaker's cutoff: B sees A pending once, A never sees B", async () => {
+  const f = await fixture();
+  const root = f.mention("SROOT", "open the thread");
+  await f.deliver(root);
+  await f.settle();
+  const a = f.mention("SALEX", "first, delivered late", { thread_ts: root.ts });
+  const b = f.mention("SALEX2", "second, delivered first", { thread_ts: root.ts });
+  f.lane.outcomes.push({ status: "failed" });
+  await f.deliver(b);
+  await f.deliver(a);
+  while (await f.jobs.tick([SLACK_THREAD_JOB])) {}
+  f.advance(1_000);
+  await f.settle();
+
+  const ofB = f.lane.requests.filter((request) => request.actor.slackUserId === "SALEX2");
+  const ofA = requestOf(f, "SALEX");
+  expect(ofB.map((request) => request.attempt)).toEqual([1, 2]);
+  expect(ofB[0]!.snapshot.messageIds).toEqual(ofB[1]!.snapshot.messageIds);
+  expect(ofB[1]!.snapshot.records.filter((record) => record.kind === "pending")).toEqual([
+    expect.objectContaining({ id: a.ts, speaker: "<@SALEX>", text: "first, delivered late" }),
+  ]);
+  expect(records(ofB[1]!).filter((record) => record.text === "first, delivered late")).toHaveLength(
+    1,
+  );
+  expect(ofA.prompt).not.toContain("second, delivered first");
+  expect(ofA.snapshot.records.map((record) => record.kind)).toEqual(["question", "answer"]);
+  expect(ofA.snapshot.speaker).toBe("<@SALEX>");
+  expect(ofB[1]!.snapshot.speaker).toBe("<@SALEX2>");
+  expect(ofA.snapshot.audience).toEqual(ofB[1]!.snapshot.audience);
+  expect(f.answers().map((answer) => answer.to)).toEqual(["SROOT", "SALEX", "SALEX2"]);
+
+  const stored = await inputs(f);
+  const ofBInputs = stored.filter((row) => row.request_id === ofB[0]!.requestId);
+  expect(ofBInputs.map((row) => Number(row.attempt))).toEqual([1, 2]);
+  expect(ofBInputs[1]).toMatchObject({
+    cutoff_ts: b.ts,
+    message_ids: ofBInputs[0]!.message_ids,
+  });
+  expect(stored.find((row) => row.request_id === ofA.requestId)).toMatchObject({ cutoff_ts: a.ts });
+});
+
+test("an answer derived from a denied source leaves the next speaker's input, and an allowed one passes its sources on", async () => {
+  const f = await fixture();
+  const maya = f.mention("SMAYA", "open incidents in billing?");
+  await f.deliver(maya);
+  await f.settle();
+  await sqlRun(
+    f.db,
+    "UPDATE slack_message SET sources = '[\"sentry:project:billing\"]'::jsonb WHERE kind = 'answer'",
+  );
+  await f.deliver(f.reply("SJESS", "summarise", maya.ts));
+  await f.settle();
+  const jess = requestOf(f, "SJESS");
+  expect(records(jess)).toEqual([
+    expect.objectContaining({ kind: "question", speaker: "<@SMAYA>" }),
+    expect.objectContaining({ kind: "current", speaker: "<@SJESS>" }),
+  ]);
+  expect(jess.prompt).not.toContain("answer to open incidents");
+  expect(jess.snapshot).toMatchObject({ sources: [], omitted: { restricted: 1, trimmed: 0 } });
+  expect(f.sources.checks).toEqual([{ slackUserId: "SJESS", sources: ["sentry:project:billing"] }]);
+
+  f.sources.allowed.add("sentry:project:billing");
+  await f.deliver(f.reply("SLEO", "and now?", maya.ts));
+  await f.settle();
+  const leo = requestOf(f, "SLEO");
+  expect(records(leo).map((record) => record.kind)).toEqual([
+    "question",
+    "answer",
+    "question",
+    "answer",
+    "current",
+  ]);
+  expect(leo.snapshot.sources).toEqual(["sentry:project:billing"]);
+  const answers = (await f.messages()).filter((row) => row.kind === "answer");
+  expect(answers.map((row) => row.sources as unknown)).toEqual([
+    ["sentry:project:billing"],
+    [],
+    ["sentry:project:billing"],
   ]);
 });
