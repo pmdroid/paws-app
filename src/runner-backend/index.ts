@@ -3069,9 +3069,11 @@ export function createRemoteAgentRunner(options: {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, publication } = await owned(function* (q) {
-                  yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
+                  const publication = yield* recoverLostPublicationSteps(q, assigned, at);
+                  if (!publication)
+                    yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
                   return {
-                    publication: yield* recoverLostPublicationSteps(q, assigned, at),
+                    publication,
                     hangs:
                       !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
@@ -3668,6 +3670,7 @@ export {
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,
   type PublishReceipt,
+  type RunScope,
 } from "./publication-recovery";
 export { storedSessionMoveSteps } from "./session-restore";
 

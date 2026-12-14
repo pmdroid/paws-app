@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Steps } from "./db";
 import { ownerGoneSteps } from "./instances";
@@ -28,6 +28,20 @@ type NewRunnerTurnWait = {
   wakeAt: number;
   now: number;
 };
+
+export const PUBLICATION_RECOVERY_JOB = "recover_publication";
+
+export const publicationRecoveryJobKey = (runId: string, generation: number) =>
+  `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
+
+export function publicationRecoveringSql(q: Q) {
+  const { runnerWork: w } = q.t;
+  return sql`(${w.lostAt} IS NOT NULL AND EXISTS (SELECT 1 FROM job pr
+    WHERE pr.job_key = ${PUBLICATION_RECOVERY_JOB} || ':' || ${w.runId} || ':' || ${w.generation}
+    AND (pr.status IN ('pending', 'running') OR (pr.status = 'done' AND EXISTS (SELECT 1
+      FROM runner_result rr WHERE rr.run_id = ${w.runId} AND rr.generation = ${w.generation}
+      AND rr.command_id = ${w.commandId})))))`;
+}
 
 export function runnerTurnWaitKey(runId: string, generation: number): string {
   return `${JOB_KIND.runnerTurn}:${runId}:${generation}`;
@@ -191,7 +205,7 @@ export function* runnerTurnWaitSteps(q: Q, runId: string): Steps<RunnerTurnWait 
           eq(jsonField(job.payload, "commandId"), w.commandId),
         ),
       )
-      .where(and(openWaits(q, runId), isNull(w.endedAt))),
+      .where(and(openWaits(q, runId), or(isNull(w.endedAt), publicationRecoveringSql(q)))),
   );
   return row ? { ...row, resultReady: row.resultReady === 1 } : null;
 }

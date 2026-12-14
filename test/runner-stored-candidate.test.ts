@@ -254,10 +254,14 @@ async function storedCandidateRun(lose: boolean) {
   const jobs = new JobLoop(db, clock, { concurrency: 2, pollMs: 5 });
   jobs.register(
     PUBLICATION_RECOVERY_JOB,
-    publicationRecoveryHandler(db, async (stored) => {
-      published.push(stored.expectedHead);
-      pushed = true;
-    }),
+    publicationRecoveryHandler(
+      db,
+      async (stored) => {
+        published.push(stored.expectedHead);
+        pushed = true;
+      },
+      (q, runId, ws) => work.scopeSteps(q, runId, ws),
+    ),
   );
   const outbox = new OutboxDispatcher(db, clock);
   const orchestrator = attachOrchestrator({

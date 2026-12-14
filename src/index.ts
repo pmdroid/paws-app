@@ -576,7 +576,9 @@ import {
   type GitHubCommits,
   PUBLICATION_RECOVERY_JOB,
   publicationRecoveryHandler,
+  type PublishReceipt,
   remoteCommandsGoneSteps,
+  type RunScope,
   storedSessionMoveSteps,
 } from "./runner-backend";
 
@@ -2313,12 +2315,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(
-        PUBLICATION_RECOVERY_JOB,
-        publicationRecoveryHandler(store, async (stored, push) => {
-          const bundles = (await runnerReady)?.runBundles;
-          const receipt = await bundles?.receipt(stored.id, stored.workspaceId);
-          if (!bundles || !receipt) throw new Error("The stored candidate bundle is unavailable.");
+      created.jobs.register(PUBLICATION_RECOVERY_JOB, async (job, context) => {
+        const authority = await runnerReady;
+        const bundles = authority?.runBundles;
+        if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
+        const publish: PublishReceipt = async (stored, push) => {
+          const receipt = await bundles.receipt(stored.id, stored.workspaceId);
+          if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
           const [owner = "", repo = ""] = receipt.repository.split("/");
           const remoteUrl = githubHttpsUrl(owner, repo);
           const repository = { owner, repo, remoteUrl };
@@ -2326,8 +2329,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           if (!github) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
           const { client, tokenProvider } = github;
           await publishStoredBundle(receipt, { bundles, client, tokenProvider, ...push });
-        }),
-      );
+        };
+        const scope: RunScope = (q, runId, workspaceId) =>
+          authority.work.scopeSteps(q, runId, workspaceId);
+        await publicationRecoveryHandler(store, publish, scope)(job, context);
+      });
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });

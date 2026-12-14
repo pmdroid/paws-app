@@ -509,6 +509,14 @@ describe("run bundles", () => {
     );
   }
 
+  const handler = (publish: recovery.PublishReceipt, clockAt?: () => number) =>
+    recovery.publicationRecoveryHandler(
+      db,
+      publish,
+      (q, runId, workspaceId) => work.scopeSteps(q, runId, workspaceId),
+      clockAt,
+    );
+
   async function lost(s: Awaited<ReturnType<typeof storedCandidate>>) {
     const { runId, commandId } = s.access;
     await seed(db, (q) =>
@@ -547,7 +555,7 @@ describe("run bundles", () => {
     const { job, results, runId } = await lost(s);
     const assignment = await db.run((q) => store.runnerWorkAssignmentSteps(q, runId));
     expect(assignment?.endedAt).not.toBeNull();
-    const handle = recovery.publicationRecoveryHandler(db, s.pushed, now);
+    const handle = handler(s.pushed, now);
     await handle(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
     await handle(job);
@@ -570,7 +578,7 @@ describe("run bundles", () => {
         q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, job.id))),
       );
     expect((await attachable())?.generation).toBe(1);
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await handler(s.pushed, now)(job);
     await finish();
     expect((await attachable())?.generation).toBe(1);
     await seed(db, (q) =>
@@ -589,7 +597,7 @@ describe("run bundles", () => {
       other.remote,
       "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})",
     );
-    await recovery.publicationRecoveryHandler(db, other.pushed, now)(moved.job);
+    await handler(other.pushed, now)(moved.job);
     await db.run((q) =>
       q.exec(q.orm.update(q.t.job).set({ status: "done" }).where(eq(q.t.job.id, moved.job.id))),
     );
@@ -599,19 +607,19 @@ describe("run bundles", () => {
   test("a recovery retries outages and never overwrites a moved branch or publishes stale work", async () => {
     const s = await storedCandidate("guards");
     const { job, results, runId } = await lost(s);
-    const outage = recovery.publicationRecoveryHandler(db, async () => {
+    const outage = handler(async () => {
       throw new Error("GitHub is unavailable");
     });
     await expect(outage(job)).rejects.toThrow("GitHub is unavailable");
 
     sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
     const theirs = sh(s.remote, "git rev-parse paws/item");
-    await recovery.publicationRecoveryHandler(db, s.pushed)(job);
+    await handler(s.pushed)(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(theirs);
     expect(await results()).toHaveLength(0);
 
     const pushes: string[] = [];
-    const counted = recovery.publicationRecoveryHandler(db, async (_r, p) => {
+    const counted = handler(async (_r, p) => {
       pushes.push(p.ref);
     });
     await seed(db, (q) =>
@@ -634,31 +642,92 @@ describe("run bundles", () => {
 
   test("a receipt without an expected head leases the item's published head", async () => {
     const s = await storedCandidate("unchanged");
-    const { job, results } = await lost(s);
+    const { job, results, runId } = await lost(s);
     await seed(db, (q) =>
       q.orm
         .update(q.t.runBundle)
         .set({ expectedHead: null })
         .where(eq(q.t.runBundle.id, s.receipt.id)),
     );
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await handler(s.pushed, now)(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
+    expect((await db.run((q) => store.getRunSteps(q, runId)))?.status).toBe("lost");
 
+    const p = await storedCandidate("published");
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.runBundle)
+        .set({ expectedHead: null })
+        .where(eq(q.t.runBundle.id, p.receipt.id)),
+    );
+    const next = await lost(p);
     await seed(db, (q) =>
       q.orm.insert(q.t.itemPullRequest).values({
-        ...{ itemId: s.access.itemId, pullNumber: 1, openedAt: clock, publishedHead: s.base },
+        ...{ itemId: p.access.itemId, pullNumber: 1, openedAt: clock, publishedHead: p.base },
       }),
     );
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await handler(p.pushed, now)(next.job);
+    expect(sh(p.remote, "git rev-parse paws/item")).toBe(p.candidate);
+    expect(await next.results()).toHaveLength(1);
+  });
+
+  test("a recovery refuses a run that lost access to its repository and sends it back", async () => {
+    const s = await storedCandidate("scope");
+    const { job, results, runId } = await lost(s);
+    const denied = recovery.publicationRecoveryHandler(
+      db,
+      s.pushed,
+      // oxlint-disable-next-line require-yield
+      function* () {
+        throw new Error("Run is outside the runner workspace repository access.");
+      },
+      now,
+    );
+    await denied(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
+    expect(await results()).toHaveLength(0);
+    expect((await db.run((q) => store.getRunSteps(q, runId)))?.status).toBe("lost");
+  });
+
+  test("an expired lease queues publication recovery and keeps the turn wait claimable", async () => {
+    const s = await storedCandidate("expired");
+    const { runId, commandId } = s.access;
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ branchName: "paws/item" })
+        .where(eq(q.t.workItem.currentRunId, runId)),
+    );
+    await patchCommand(commandId, (command) => (command.repository.baseSha = s.base));
+    await db.transaction((q) =>
+      store.parkRunnerTurnWaitSteps(q, {
+        ...{ runId, commandId, generation: 1, deadline: clock + 600_000 },
+        ...{ wakeAt: clock + 600_000, now: clock },
+      }),
+    );
+    await seed(db, (q) =>
+      q.orm.update(q.t.runnerWork).set({ leaseUntil: 0 }).where(eq(q.t.runnerWork.runId, runId)),
+    );
+    await db.transaction((q) => store.closeExpiredRunnerLeasesSteps(q, clock));
+    expect((await db.run((q) => store.getRunSteps(q, runId)))?.status).toBe("active");
+    const jobKey = store.publicationRecoveryJobKey(runId, 1);
+    const [job] = await db.run((q) =>
+      q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, jobKey))),
+    );
+    expect(job?.status).toBe("pending");
+    const wait = () => db.run((q) => store.runnerTurnWaitSteps(q, runId));
+    expect((await wait())?.resultReady).toBe(false);
+
+    await handler(s.pushed, now)(job as unknown as store.Job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.candidate);
-    expect(await results()).toHaveLength(1);
+    expect((await wait())?.resultReady).toBe(true);
   });
 
   test("a recovery applies the command's history checks and re-checks authority before the push", async () => {
     const s = await storedCandidate("history");
     const { job, results, runId } = await lost(s);
-    const stale = recovery.publicationRecoveryHandler(db, async (r, p) => {
+    const stale = handler(async (r, p) => {
       await seed(db, (q) =>
         q.orm.update(q.t.runnerWork).set({ generation: 2 }).where(eq(q.t.runnerWork.runId, runId)),
       );
@@ -671,7 +740,7 @@ describe("run bundles", () => {
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
 
     await patchCommand(s.access.commandId, (command) => (command.inputFiles = [{ path: "f" }]));
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await handler(s.pushed, now)(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
@@ -688,7 +757,7 @@ describe("run bundles", () => {
         .set({ baseSha: orphan, expectedHead: s.base })
         .where(eq(q.t.runBundle.id, s.receipt.id)),
     );
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job);
+    await handler(s.pushed, now)(job);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
@@ -704,7 +773,7 @@ describe("run bundles", () => {
       },
       extendLease: async () => false,
     } as unknown as store.JobContext;
-    await recovery.publicationRecoveryHandler(db, s.pushed, now)(job, context);
+    await handler(s.pushed, now)(job, context);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
