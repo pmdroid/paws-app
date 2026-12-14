@@ -55,6 +55,7 @@ type Post = {
   revision?: number;
   mentionTs: string;
   user?: string;
+  threadTs?: string;
 };
 
 let outboxRow = 0;
@@ -64,7 +65,7 @@ async function post(store: Db, input: Post) {
     workspaceId,
     teamId: "T1",
     channelId,
-    threadTs: "1700000000.000100",
+    threadTs: input.threadTs ?? "1700000000.000100",
     slackUserId: input.user ?? "U1",
     generation: 1,
   };
@@ -116,6 +117,10 @@ test("migrating copies sent channel-chat answers for the approved binding into s
   await post(old.store, { mentionTs: "1700000008.000100", revision: 1 });
   await post(old.store, { mentionTs: "1700000009.000100", workspaceId: "W2" });
   await post(old.store, { mentionTs: "1700000010.000100", workspaceId: "W3", revision: 4 });
+  // Threads with no conversation row: the bound channel gets one, a DM never does.
+  const legacy = "1700000020.000100";
+  await post(old.store, { mentionTs: "1700000021.000100", threadTs: legacy, user: "U3" });
+  await post(old.store, { mentionTs: "1700000022.000100", channelId: "D2", threadTs: legacy });
   await old.close();
 
   const migrated = await openPawsStore({ url: null, pgliteDir: dir });
@@ -124,10 +129,35 @@ test("migrating copies sent channel-chat answers for the approved binding into s
       migrated.store,
       "SELECT DISTINCT conversation_id, request_id FROM slack_message ORDER BY request_id",
     );
+    const started = await sqlRows<
+      Record<"id" | "channel_id" | "thread_ts" | "started_by_slack_user_id", string>
+    >(
+      migrated.store,
+      "SELECT id, channel_id, thread_ts, started_by_slack_user_id FROM slack_conversation WHERE id LIKE 'slack-backfill-%'",
+    );
+    expect(started).toEqual([
+      {
+        id: expect.stringMatching(/^slack-backfill-conversation-\d+$/),
+        channel_id: "C1",
+        thread_ts: legacy,
+        started_by_slack_user_id: "U3",
+      },
+    ]);
+    const legacyId = started[0]!.id;
     expect(stored).toEqual([
       { conversation_id: "conv-1", request_id: "slack-chat-T1-C1-1700000001-000100" },
       { conversation_id: "conv-1", request_id: "slack-chat-T1-C1-1700000002-000100" },
+      { conversation_id: legacyId, request_id: "slack-chat-T1-C1-1700000021-000100" },
     ]);
+    const legacyHistory = await migrated.store.run((q) => slackHistorySteps(q, legacyId, 1));
+    expect(legacyHistory.answers.map(({ text }) => text)).toEqual([
+      "<@U3> answer 1700000021.000100",
+    ]);
+    const tables = await sqlRows(
+      migrated.store,
+      "SELECT relname FROM pg_class WHERE relname LIKE 'slack_backfill_%'",
+    );
+    expect(tables).toEqual([]);
     const history = await migrated.store.run((q) => slackHistorySteps(q, "conv-1", 1));
     expect(
       history.questions.map(({ slackUserId, ts, text, state }) => ({
