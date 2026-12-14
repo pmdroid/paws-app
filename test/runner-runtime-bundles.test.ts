@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { appendFileSync, chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
@@ -24,7 +24,7 @@ const linuxUser =
 const remoteUrl = "https://github.com/fixture/repository.git";
 const account = { accountId: "account-1", bindingId: "binding-1" };
 type Run = Extract<RunnerCommand, { type: "run" }>;
-type Fault = "drop-chunk" | "lose-finish" | "crash-before-push" | "no-route";
+type Fault = "drop-chunk" | "lose-finish" | "crash-before-push" | "no-route" | "refuse-checkpoint";
 
 function git(args: string[], cwd: string) {
   const env = { PATH: "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" };
@@ -83,6 +83,11 @@ async function fixture(faults: Fault[] = []) {
   git(["commit", "-q", "-m", "candidate"], source);
   const candidateSha = git(["rev-parse", "HEAD"], source);
   git(["bundle", "create", "-q", join(root, "candidate.bundle"), `${baseSha}..HEAD`], source);
+  writeFileSync(join(source, "later.txt"), "later\n");
+  git(["add", "."], source);
+  git(["commit", "-q", "-m", "later"], source);
+  const laterSha = git(["rev-parse", "HEAD"], source);
+  git(["bundle", "create", "-q", join(root, "later.bundle"), `${baseSha}..HEAD`], source);
 
   const repository = { owner: "fixture", repo: "repository", remoteUrl, baseSha };
   const item = await store.insertQueuedItem(db, { id: "item", now: Date.now(), sessionKey: "s" });
@@ -125,6 +130,8 @@ async function fixture(faults: Fault[] = []) {
   const posted: RunnerResult[] = [];
   let attempts = 0;
   let crashed = false;
+  // Checkpoint chunks wait on this while a test holds it, standing in for a slow Paws.
+  let hold: Promise<void> | undefined;
   const once = (fault: Fault) => {
     const index = faults.indexOf(fault);
     if (index >= 0) faults.splice(index, 1);
@@ -165,7 +172,7 @@ async function fixture(faults: Fault[] = []) {
             throw new Error("runner process killed");
           }
           git(["push", "-q", origin, input.refspec!], input.cwd);
-          log.push("push");
+          log.push(input.refspec!.includes("refs/paws/checkpoints/") ? "checkpoint push" : "push");
         }
       },
       broker: {
@@ -201,7 +208,11 @@ async function fixture(faults: Fault[] = []) {
             throw refusal(error);
           });
         },
-        sendEvent: async () => (await gate(), { duplicate: false }),
+        async sendEvent(event) {
+          await gate();
+          if (event.event.type === "checkpoint") log.push(`checkpoint ${event.sequence} event`);
+          return { duplicate: false };
+        },
         answers: async () => (await gate(), { answers: [] }),
         async postResult(_runId, _generation, result) {
           await gate();
@@ -222,18 +233,23 @@ async function fixture(faults: Fault[] = []) {
         }),
         finishTranscript: async () => ({ uri: "transcript" }),
         async uploadBundle(_runId, chunk, token) {
+          const checkpoint = chunk.kind === "checkpoint" ? `checkpoint ${chunk.sequence} ` : "";
+          if (checkpoint) await hold;
           if (chunk.offset > 0 && once("drop-chunk")) throw new Error("ECONNRESET");
           const receipt = await post<{ offset: number; duplicate: boolean }>(
             "chunks",
             chunk,
             token,
           );
-          log.push(`chunk ${chunk.offset}`);
+          log.push(`${checkpoint}chunk ${chunk.offset}`);
           return receipt;
         },
         async finishBundle(_runId, finish, token) {
+          const checkpoint = finish.kind === "checkpoint" ? `checkpoint ${finish.sequence} ` : "";
+          if (checkpoint && finish.candidateSha === laterSha && once("refuse-checkpoint"))
+            throw new RunnerRequestError(409, "POST", "finish", 0, "conflict");
           const receipt = await post<bundles.RunBundleReceipt>("finish", finish, token);
-          log.push("finish");
+          log.push(`${checkpoint}finish`);
           if (once("lose-finish")) throw new Error("socket hang up");
           return receipt;
         },
@@ -267,10 +283,31 @@ async function fixture(faults: Fault[] = []) {
       }),
       { mode: 0o640 },
     );
+  const checkpoint = (sha: string, file: string) => {
+    const bundle = readFileSync(join(root, file));
+    writeFileSync(join(directory, `checkpoint-${sha}.bundle`), bundle, { mode: 0o640 });
+    appendFileSync(
+      join(directory, "events.jsonl"),
+      `${JSON.stringify({ type: "checkpoint", reason: "interval", sha })}\n`,
+    );
+  };
   const receipts = () =>
     db.run((q) => q.all(q.orm.select().from(q.t.runBundle).orderBy(q.t.runBundle.generation)));
   return {
-    ...{ command, candidateSha, log, posted, assign, finish, receipts },
+    ...{ command, candidateSha, laterSha, log, posted, assign, finish, receipts },
+    checkpoint,
+    stop(type: "cancel" | "checkpoint") {
+      const at = Date.now();
+      const { runId, generation } = command;
+      const ids = { id: ws.workspaceId(), runnerId, workspaceId, runId, generation };
+      pending = [...pending, { ...ids, type, issuedAt: at, expiresAt: at + 60_000 }];
+    },
+    acknowledged: () => pending.length === 0,
+    hold(until: Promise<void>) {
+      hold = until;
+    },
+    checkpointRef: () =>
+      git(["for-each-ref", "--format=%(objectname)", "refs/paws/checkpoints/paws/i"], origin),
     attempts: () => attempts,
     crashed: () => crashed,
     idle: () => !runtimes.at(-1)!.status().active,
@@ -366,6 +403,127 @@ test.skipIf(!linuxUser)(
       expect(f.idle()).toBe(false);
       expect(f.branch()).toBe("");
       expect(await f.receipts()).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!linuxUser)(
+  "each checkpoint is pushed and reported, then uploaded; the next push waits for the upload",
+  async () => {
+    const f = await fixture(["refuse-checkpoint"]);
+    try {
+      let release!: () => void;
+      f.hold(new Promise<void>((resolve) => (release = resolve)));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      f.checkpoint(f.laterSha, "later.bundle");
+      const [push, event] = f.log;
+      expect(push).toBe("checkpoint push");
+      const first = Number(/^checkpoint (\d+) event$/.exec(event!)![1]);
+      // The second checkpoint's push waits while the first upload is held.
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.log).toEqual(["checkpoint push", `checkpoint ${first} event`]);
+      expect(f.checkpointRef()).toBe(f.candidateSha);
+      release();
+      await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
+      const uploaded = ["chunk 0", "chunk 524288", "chunk 1048576", "finish"];
+      expect(f.log.slice(0, 6)).toEqual([
+        ...["checkpoint push", `checkpoint ${first} event`],
+        ...uploaded.map((entry) => `checkpoint ${first} ${entry}`),
+      ]);
+      const second = Number(/^checkpoint (\d+) event$/.exec(f.log[7]!)![1]);
+      expect(second).toBeGreaterThan(first);
+      expect(f.log.slice(6, 8)).toEqual(["checkpoint push", `checkpoint ${second} event`]);
+      expect(f.checkpointRef()).toBe(f.laterSha);
+      // Paws refused the later checkpoint's finish: the earlier receipt stays the ready one.
+      await f.until(() => f.log.includes(`checkpoint ${second} chunk 1048576`));
+      const rows = await f.receipts();
+      const ready = rows.filter((row) => row.status === "ready");
+      expect(ready).toHaveLength(1);
+      expect(ready[0]).toMatchObject({
+        ...{ kind: "checkpoint", sequence: first, candidateSha: f.candidateSha, outcome: null },
+      });
+      expect(f.log).not.toContain(`checkpoint ${second} finish`);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!linuxUser).each(["cancel", "checkpoint"] as const)(
+  "a %s during a slow checkpoint upload is not delayed, and the checkpoint stays on GitHub",
+  async (stop) => {
+    const f = await fixture();
+    try {
+      let release!: () => void;
+      f.hold(new Promise<void>((resolve) => (release = resolve)));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      expect(f.checkpointRef()).toBe(f.candidateSha);
+      f.stop(stop);
+      // The upload is still held, yet the stop goes through: a cancel ends the run.
+      await f.until(stop === "cancel" ? f.idle : f.acknowledged);
+      // The chunk already in flight lands; nothing after it is sent.
+      release();
+      await f.until(() => f.log.some((entry) => entry.endsWith(" chunk 0")));
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.log.filter((entry) => / (chunk|finish)/.test(entry))).toHaveLength(1);
+      expect((await f.receipts()).filter((row) => row.status === "ready")).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!linuxUser)(
+  "a stop checkpoint releases an interval push waiting for a slow upload",
+  async () => {
+    const f = await fixture();
+    try {
+      f.hold(new Promise<void>(() => {}));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      f.checkpoint(f.laterSha, "later.bundle");
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.log).toHaveLength(2);
+      // The first upload never settles, yet the waiting push goes out once a stop is asked.
+      f.stop("checkpoint");
+      await f.until(() => f.log.filter((entry) => entry.endsWith("event")).length === 2);
+      expect(f.log.at(-2)).toBe("checkpoint push");
+      expect(f.checkpointRef()).toBe(f.laterSha);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!linuxUser)(
+  "a turn that ends normally posts its result only after the checkpoint upload",
+  async () => {
+    const f = await fixture();
+    try {
+      let release!: () => void;
+      f.hold(new Promise<void>((resolve) => (release = resolve)));
+      f.checkpoint(f.candidateSha, "candidate.bundle");
+      await f.until(() => f.log.length >= 2);
+      f.finish();
+      let ticks = 0;
+      await f.until(() => ++ticks >= 10);
+      expect(f.posted).toEqual([]);
+      release();
+      await f.until(() => f.posted.length > 0);
+      const sealed = f.log.findIndex((entry) => /^checkpoint \d+ finish$/.test(entry));
+      expect(sealed).toBeGreaterThan(0);
+      expect(sealed).toBeLessThan(f.log.indexOf("result"));
     } finally {
       await f.cleanup();
     }
