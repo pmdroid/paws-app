@@ -537,6 +537,7 @@ import {
   saveVisualReviewMarksSteps,
   type VisualReviewMark,
   listRunsSteps,
+  connectionReadsSteps,
   itemFiledIssuesSteps,
   type StoredLinearSession,
   type Job,
@@ -3404,6 +3405,12 @@ export class Orchestrator {
     }
     const files = this.options.files;
     const storage = this.evidenceStorage();
+    const withheldFor = await this.withheldResponseItem(message);
+    if (withheldFor !== null)
+      message = {
+        ...message,
+        payload: { ...(message.payload as object), body: WITHHELD_RESPONSE },
+      };
     await deliverLinearOutbox(
       message,
       tracker,
@@ -3415,6 +3422,30 @@ export class Orchestrator {
       this.options.evidence?.publicUrl,
       this.now(),
     );
+    if (withheldFor !== null)
+      await askMergeHelp(this.store, {
+        itemId: withheldFor,
+        body: `${WITHHELD_RESPONSE} If the switch is off, turn it back on and choose ${RETRY_MERGE}. A revoked grant can't be restored: reply with guidance to send the task back to its agent without that read.`,
+        now: this.now(),
+        session: (current) => this.activitySession(current),
+        ask: askSteps,
+        options: [RETRY_MERGE],
+      });
+  }
+
+  /** The item whose response must be withheld: its body came from runs whose Connections reads no longer pass. */
+  private async withheldResponseItem(message: OutboxRow): Promise<string | null> {
+    const itemId = readString(message.payload, "itemId");
+    const runIds = (message.payload as { readRunIds?: unknown } | null)?.readRunIds;
+    if (message.op !== "activity" || itemId === null || !Array.isArray(runIds) || !runIds.length)
+      return null;
+    const publishable = await readsPublishable({
+      tools: this.options.connectionTools,
+      store: this.store,
+      itemId,
+      runIds: runIds.filter((id): id is string => typeof id === "string"),
+    });
+    return publishable ? null : itemId;
   }
 
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
@@ -9545,6 +9576,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.activitySession(item);
     const uploads = Boolean(this.options.files && this.evidenceStorage());
     const includeProof = Boolean(this.options.evidence?.publicUrl);
+    const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
+    const bodyRuns = [
+      ...new Set([summaryRun?.id, item.currentRunId].filter((id): id is string => !!id)),
+    ];
     await this.post(
       item,
       sessionDone === "pull_request" ? "response" : "thought",
@@ -9559,15 +9594,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           published.head === readString(run.payload, "head")
             ? (readString(run.payload, "rulecheckParagraph") ?? undefined)
             : undefined,
-        summary: runs.findLast((stored) => stored.checkpoint?.resultBody?.trim())?.checkpoint
-          ?.resultBody,
+        summary: summaryRun?.checkpoint?.resultBody,
         riskApproval: async () =>
           (await this.riskDisplay(item.id, published.head))?.detail ?? "Manual approval required",
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
       function* (q) {
-        if (!sessionId || !includeProof) return {};
+        const reads = (yield* connectionReadsSteps(q, item.id, bodyRuns)).length
+          ? { readRunIds: bodyRuns }
+          : {};
+        if (!sessionId || !includeProof) return reads;
         const proof = yield* pullRequestEvidenceIdsSteps(q, {
           itemId: item.id,
           head: published.head,
@@ -9575,7 +9612,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           uploads,
           now: now(),
         });
-        return proof.length ? { proof } : {};
+        return proof.length ? { ...reads, proof } : reads;
       },
       "ordered",
     );
@@ -16529,6 +16566,9 @@ type LiveOperation = {
   done: Promise<void>;
   finish(): void;
 };
+
+const WITHHELD_RESPONSE =
+  "Paws withheld this result because a Connections grant it used changed: the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.";
 
 type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 
