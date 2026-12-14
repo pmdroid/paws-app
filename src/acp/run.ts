@@ -255,6 +255,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ...openCodeModelEnv(profile.agent, profile.model),
     ...(options.ghConfigDir ? { GH_CONFIG_DIR: options.ghConfigDir } : {}),
     ...attributionEnv,
+    ...(options.bashEnv ? { BASH_ENV: options.bashEnv } : {}),
     ...stopHook?.env,
     ...codexRunHome,
     ...(profile.agent === "codex" ? { INITIAL_AGENT_MODE: "workspace-write" } : {}),
@@ -362,7 +363,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       })
     : undefined;
 
-  const terminals = new TerminalRegistry(guard, options.env ?? process.env, attributionEnv);
+  const terminals = new TerminalRegistry(guard, options.env ?? process.env, {
+    ...attributionEnv,
+    ...(options.bashEnv ? { BASH_ENV: options.bashEnv } : {}),
+  });
   runAbort.signal.addEventListener("abort", () => void terminals.close(graceMs), { once: true });
   const assertRunning = () => {
     if (state.cancelling) throw RequestError.invalidParams({}, "run cancelled");

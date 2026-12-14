@@ -91,7 +91,6 @@ import {
   accountHomeEnv,
   accountAgentEnv,
   minimalAgentEnv,
-  RUNTIME_BASH_ENV_FILE,
   reconstructAcpPrompt,
   currentRequest,
   recoverAcpConversation,
@@ -1406,6 +1405,7 @@ export async function executeRunnerCommand(
   let githubRead: GitHubReadConfig | undefined;
   let checkout: string | undefined;
   let runTemp: string | undefined;
+  let bashEnv: string | undefined;
   const readRedactor = () =>
     command.type === "run" && command.githubRead
       ? (text: string) => redactGitHubTokens(text, githubRead?.tokens())
@@ -1888,9 +1888,7 @@ export async function executeRunnerCommand(
     const closeoutBasePath = withAgentBin(agentEnv.PATH);
     // Pinned bin dirs, not shims: nothing on PATH reads the repository's mise config.
     agentEnv.PATH = withAgentBin(prependRuntimePath(installed.binPaths, agentEnv.PATH));
-    const bashEnv = join(runTemp, RUNTIME_BASH_ENV_FILE);
-    if (writeRuntimeBashEnv(task ? worktree : options.workRoot, bashEnv, installed.binPaths))
-      agentEnv.BASH_ENV = bashEnv;
+    bashEnv = writeRuntimeBashEnv(runTemp, installed.binPaths);
     if (!options.preserveStalled)
       placedOpenCode = await placeOpenCodeCredential(
         home,
@@ -2020,6 +2018,7 @@ export async function executeRunnerCommand(
         ? { serializeTranscript: (record: unknown) => redactedJson(record, githubRead?.tokens()) }
         : {}),
       ...(githubRead ? { ghConfigDir: githubRead.directory } : {}),
+      ...(bashEnv ? { bashEnv } : {}),
       ...(installed.binPaths.length ? { runtimeBinPaths: installed.binPaths } : {}),
       closeoutBasePath,
       checkpointEnv: env,
@@ -2410,7 +2409,7 @@ export async function executeRunnerCommand(
                 ...(earlier ? { earlier } : {}),
                 worktree,
                 executable: providerCli(agentName),
-                env: input.env ?? agentEnv,
+                env: { ...(input.env ?? agentEnv), ...(bashEnv ? { BASH_ENV: bashEnv } : {}) },
                 // The runtime renews authority and aborts the worker when it ends.
                 timeoutMs: input.signal
                   ? 2_147_483_647

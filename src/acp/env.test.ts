@@ -63,6 +63,7 @@ const injection = Object.fromEntries(
     "LD_LIBRARY_PATH",
     "DYLD_INSERT_LIBRARIES",
     "DYLD_LIBRARY_PATH",
+    "BASH_ENV",
     "ENV",
     "ZDOTDIR",
     "PYTHONPATH",
@@ -188,18 +189,26 @@ test("DOCKER_HOST reaches an agent only as a local unix socket", () => {
   }
 });
 
-test("BASH_ENV reaches an agent only as the runner's file in the turn's temp folder", () => {
-  const TMPDIR = "/srv/work/run-1/.paws/runs/01J0000000000000000000000A/tmp";
-  const BASH_ENV = `${TMPDIR}/.paws-bash-env`;
-  expect(minimalAgentEnv({ TMPDIR, BASH_ENV })).toEqual({ TMPDIR, BASH_ENV });
-  for (const [tmp, value] of [
-    [TMPDIR, "/tmp/synthetic-bash-env"],
-    [TMPDIR, `${TMPDIR}/other`],
-    ["/tmp", "/tmp/.paws-bash-env"],
-    ["/srv/../.paws/runs/x/tmp", "/srv/../.paws/runs/x/tmp/.paws-bash-env"],
-    [undefined, BASH_ENV],
-  ] as const) {
-    expect(minimalAgentEnv({ TMPDIR: tmp, BASH_ENV: value }).BASH_ENV).toBeUndefined();
+test("a terminal gets the runner's BASH_ENV, never one the agent passes", async () => {
+  const root = await tempRoot();
+  const terminals = new TerminalRegistry(
+    { worktree: root, home: root, pawsRoot: join(root, ".paws") },
+    { HOME: root, PATH: benign.PATH, BASH_ENV: "/tmp/synthetic-inherited" },
+    { BASH_ENV: "/tmp/synthetic-runner" },
+  );
+  const { terminalId } = terminals.create({
+    sessionId: "synthetic-session",
+    command: "printenv",
+    args: ["BASH_ENV"],
+    env: [{ name: "BASH_ENV", value: "/tmp/synthetic-agent" }],
+  });
+  try {
+    await terminals.wait({ sessionId: "synthetic-session", terminalId });
+    expect(terminals.output({ sessionId: "synthetic-session", terminalId }).output).toBe(
+      "/tmp/synthetic-runner\n",
+    );
+  } finally {
+    await terminals.release({ sessionId: "synthetic-session", terminalId });
   }
 });
 

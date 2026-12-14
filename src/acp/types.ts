@@ -177,6 +177,7 @@ export interface RunAgentOptions {
   githubRead?: { prompt: string };
   serializeTranscript?: (record: unknown) => string;
   ghConfigDir?: string;
+  bashEnv?: string;
   ciRerun?: (reason: string) => Promise<string>;
   remember?: (operations: unknown) => Promise<string>;
   recall?: (request: unknown) => Promise<string>;

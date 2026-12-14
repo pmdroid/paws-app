@@ -44,8 +44,6 @@ export const ALLOWED_AGENT_ENV: readonly string[] = [
   "MISE_CACHE_DIR",
   // A local Docker socket only, such as the runner's rootless daemon; see `isLocalDockerHost`.
   "DOCKER_HOST",
-  // Only the runner's own file in the turn's temp folder; see `isRuntimeBashEnv`.
-  "BASH_ENV",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "HTTP_PROXY",
@@ -96,23 +94,9 @@ export function minimalAgentEnv(base: NodeJS.ProcessEnv = process.env): Record<s
     if (isBlockedEnv(key)) continue;
     if (PROXY_ENV.has(key) && !isBenignProxy(value)) continue;
     if (key === "DOCKER_HOST" && !isLocalDockerHost(value)) continue;
-    if (key === "BASH_ENV" && !isRuntimeBashEnv(value, base.TMPDIR)) continue;
     env[key] = value;
   }
   return env;
-}
-
-/** The file the runner writes in a turn's temp folder so bash keeps the pinned runtimes first. */
-export const RUNTIME_BASH_ENV_FILE = ".paws-bash-env";
-
-/** Bash runs BASH_ENV as code: only the runner's file inside a turn's `.paws/runs/<id>/tmp`. */
-function isRuntimeBashEnv(value: string, tmp: string | undefined): boolean {
-  return (
-    !!tmp &&
-    /^\/(?:[^/]+\/)*\.paws\/runs\/[A-Za-z0-9_-]+\/tmp$/.test(tmp) &&
-    !tmp.split("/").includes("..") &&
-    value === join(tmp, RUNTIME_BASH_ENV_FILE)
-  );
 }
 
 /** A `unix://` socket path. A tcp or ssh endpoint would hand the agent another host's Docker. */
