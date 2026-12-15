@@ -1228,10 +1228,10 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     return inserted?.id ?? null;
   const supersedesCritical =
     delivery === "terminal"
-      ? sql`OR (delivery_kind = 'critical'
-          AND ((op='elicitation' AND COALESCE((SELECT state FROM work_item
-                WHERE id = ${sql.raw(OUTBOX_ITEM_SQL("outbox"))}), '') <> 'awaiting_input')
-            OR ${kind} IN ('thought','action')))`
+      ? sql`OR (op='elicitation' AND delivery_kind IN ('critical', 'ordered')
+            AND COALESCE((SELECT state FROM work_item
+              WHERE id = ${sql.raw(OUTBOX_ITEM_SQL("outbox"))}), '') <> 'awaiting_input')
+          OR (delivery_kind = 'critical' AND ${kind} IN ('thought','action'))`
       : sql``;
   yield* q.exec(
     q.orm

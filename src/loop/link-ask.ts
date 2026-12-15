@@ -164,6 +164,7 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
       target: "linear",
       op: "elicitation",
       orderingKey: question.sessionId,
+      delivery: "ordered",
       idempotencyKey: `link-ask-reminder:${questionId}`,
       payload: {
         id: crypto.randomUUID(),
