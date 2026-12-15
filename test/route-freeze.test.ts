@@ -44,6 +44,8 @@ async function fixture(
     classification?: StoredTaskClassification | null;
     sibling?: boolean;
     refuse?: string;
+    reviewer?: AgentProfile;
+    catalogs?: { agent: "codex"; models: { id: string }[]; defaultModel: string }[];
   } = {},
 ) {
   const { db, close } = await tempStore();
@@ -58,7 +60,7 @@ async function fixture(
     rmSync(root, { recursive: true, force: true });
   });
   await writeAgentSettings(root, {
-    defaults: { implementer, reviewer },
+    defaults: { implementer, reviewer: options.reviewer ?? reviewer },
     presets: options.presets ?? { small: { implementer: small, reviewer } },
   });
   const clock = new FakeClock(1000);
@@ -69,6 +71,7 @@ async function fixture(
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
+    ...(options.catalogs ? { modelCatalogs: () => syncSteps(() => options.catalogs!) } : {}),
     readRepositoryConfig: async () =>
       parseRepositoryConfig(`version: 1\n${options.yaml ?? `agents:\n${ROUTING}`}`),
     repositoryProfile: (_q, _id, _role, profile) =>
@@ -162,6 +165,17 @@ test("applying Settings to a waiting run keeps the routed implementer", async ()
   expect(snapshot.sources.implementer).toBe("route");
   expect(snapshot.route).toMatchObject({ name: "infra", unrouted: implementer });
   expect((await f.start()).id).toBe(id);
+});
+
+test("a route whose model resolves to the reviewer's gives no route", async () => {
+  const f = await fixture({
+    reviewer: { agent: "codex", model: null },
+    catalogs: [{ agent: "codex", models: [{ id: "mini" }], defaultModel: "mini" }],
+  });
+  const { snapshot } = await f.start();
+  expect(snapshot.profiles).toMatchObject({ implementer, reviewer: small });
+  expect(snapshot.sources.implementer).toBe("workspace");
+  expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
 });
 
 test("a route beats the paws.yaml implementer", async () => {

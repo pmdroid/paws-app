@@ -12146,6 +12146,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...selection.sources,
         implementer: "override",
       };
+      if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
@@ -12368,67 +12369,86 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       if (allowed && preset && matches(requested.implementer, requested.reviewer))
         for (const role of roles) useDefault(role);
-      const rules = repository?.error === undefined ? repository?.agents?.routing : undefined;
-      const unrouted = accepted.implementer ?? requested.implementer;
-      const kept =
-        previous?.sources?.implementer === "route" ? previous.profiles.implementer : null;
-      let routed: AgentProfile | undefined;
-      if (keepRepository) {
-        route = previous?.route;
-        if (kept && workspaceProfileAllowed(kept, allowed)) routed = kept;
-        else if (kept) route = { none: WORKSPACE_PROFILE_REFUSAL };
-      } else if (rules?.length) {
-        const choice = yield* routeChoiceSteps(
-          q,
-          itemId,
-          rules,
-          readAgentSettings(config).presets,
-          repository?.merge?.highRiskPaths ?? [],
-        );
-        const validation =
-          "rule" in choice && !matches(choice.profile, accepted.reviewer ?? requested.reviewer)
-            ? check("implementer", choice.profile)
-            : undefined;
+    }
+    const rules = repository?.error === undefined ? repository?.agents?.routing : undefined;
+    const kept = previous?.sources?.implementer === "route" ? previous.profiles.implementer : null;
+    let candidate:
+      | { profile: AgentProfile; rule?: RepositoryRoute; reasons?: string[] }
+      | undefined;
+    if (keepRepository) {
+      route = previous?.route;
+      if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
+      else if (kept) route = { none: WORKSPACE_PROFILE_REFUSAL };
+    } else if (!problems && rules?.length) {
+      const choice = yield* routeChoiceSteps(
+        q,
+        itemId,
+        rules,
+        readAgentSettings(config).presets,
+        repository?.merge?.highRiskPaths ?? [],
+      );
+      if ("none" in choice) {
+        route = { none: choice.none };
+        if (choice.unknownPreset) thoughts.push(`${choice.none}.`);
+      } else {
+        const validation = check("implementer", choice.profile);
         const result = validation ? yield* validation : "no usable agent account";
-        if ("none" in choice) {
-          route = { none: choice.none };
-          if (choice.unknownPreset) thoughts.push(`${choice.none}.`);
-        } else if (matches(choice.profile, accepted.reviewer ?? requested.reviewer))
-          route = { none: "the routed implementer matches the reviewer" };
-        else if (typeof result === "string") {
+        if (typeof result === "string") {
           route = { none: result };
-          const name = `routing rule ${choice.rule.name}`;
+          const using = accepted.implementer ?? requested.implementer;
           thoughts.push(
-            `\`.agents/paws.yaml\` ${name} asks for implementer ${profileDescription(choice.profile)}; ${result}. Using ${profileDescription(unrouted)}.`,
+            `\`.agents/paws.yaml\` routing rule ${choice.rule.name} asks for implementer ${profileDescription(choice.profile)}; ${result}. Using ${profileDescription(using)}.`,
           );
           refusals?.push(
-            `repository profile refused item=${itemId} role=implementer rule=${choice.rule.name} requested=${JSON.stringify(profileDescription(choice.profile))} reason=${JSON.stringify(result)} using=${JSON.stringify(profileDescription(unrouted))}`,
+            `repository profile refused item=${itemId} role=implementer rule=${choice.rule.name} requested=${JSON.stringify(profileDescription(choice.profile))} reason=${JSON.stringify(result)} using=${JSON.stringify(profileDescription(using))}`,
           );
-        } else {
-          routed = result;
-          route = { ...choice.rule, reasons: choice.reasons, unrouted };
-        }
-      }
-      if (routed) {
-        requested.implementer = routed;
-        sources.implementer = "route";
-        delete accepted.implementer;
+        } else candidate = { profile: result, rule: choice.rule, reasons: choice.reasons };
       }
     }
     const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
+    const base = selection.profiles;
+    if (
+      !problems &&
+      matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)
+    ) {
+      if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
+        delete accepted.reviewer;
+      else {
+        delete accepted.implementer;
+        if (accepted.reviewer && matches(base.implementer, accepted.reviewer))
+          delete accepted.reviewer;
+      }
+    }
+    const unrouted = accepted.implementer ?? base.implementer;
+    let routed: { profile: AgentProfile; model?: string } | undefined;
+    if (candidate) {
+      const resolvedRoute = candidate.rule
+        ? yield* this.resolveProfileModelSteps(
+            q,
+            itemId,
+            { ...requested, implementer: candidate.profile },
+            previous,
+            allowed,
+          )
+        : undefined;
+      const profile = resolvedRoute?.profiles.implementer ?? candidate.profile;
+      if (matches(profile, accepted.reviewer ?? base.reviewer))
+        route = { none: "the routed implementer matches the reviewer" };
+      else {
+        routed = {
+          profile,
+          model: resolvedRoute
+            ? resolvedRoute.requestedModels?.implementer
+            : previous?.requestedModels?.implementer,
+        };
+        if (candidate.rule)
+          route = { ...candidate.rule, reasons: candidate.reasons ?? [], unrouted };
+      }
+    }
     if (!problems) {
       const overridden: string[] = [];
-      const base = selection.profiles;
-      if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
-        if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
-          delete accepted.reviewer;
-        else {
-          delete accepted.implementer;
-          if (accepted.reviewer && matches(base.implementer, accepted.reviewer))
-            delete accepted.reviewer;
-        }
-      }
       for (const role of roles) {
+        if (role === "implementer" && routed) continue;
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
@@ -12436,7 +12456,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           sources[role] = "repository";
           delete selection.requestedModels?.[role];
           if (preset) overridden.push(`${role} ${profileDescription(chosen)}`);
-        } else if (profile && sources[role] !== "route" && (checked[role] || !keepRepository)) {
+        } else if (profile && (checked[role] || !keepRepository)) {
           const result = checked[role];
           const reason =
             typeof result === "string"
@@ -12455,6 +12475,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
         );
     }
+    if (routed) {
+      selection.profiles.implementer = routed.profile;
+      sources.implementer = "route";
+      const requestedModels = { ...selection.requestedModels, implementer: routed.model };
+      if (!routed.model) delete requestedModels.implementer;
+      selection.requestedModels = Object.keys(requestedModels).length ? requestedModels : undefined;
+    }
     const { reviewer, reviewerFallback } = selection.profiles;
     if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;
@@ -12464,7 +12491,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return {
       ...selection,
       sources,
-      ...(route ? { route } : {}),
+      ...(route || previous?.route ? { route } : {}),
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
