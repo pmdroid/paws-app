@@ -14,7 +14,7 @@ const INSTRUCTION =
 function replying(text: string, prompts: string[] = []) {
   return async (options: RunAgentOptions): Promise<RunAgentResult> => {
     prompts.push(options.prompt);
-    options.onEvent?.({
+    void options.onEvent?.({
       type: "session_update",
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
     } as never);
