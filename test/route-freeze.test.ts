@@ -178,6 +178,17 @@ test("a route whose model resolves to the reviewer's gives no route", async () =
   expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
 });
 
+test("a route matching a paws.yaml reviewer's default model gives no route", async () => {
+  const f = await fixture({
+    yaml: `agents:\n  reviewer: { agent: codex }\n${ROUTING}`,
+    catalogs: [{ agent: "codex", models: [{ id: "mini" }], defaultModel: "mini" }],
+  });
+  const { snapshot } = await f.start();
+  expect(snapshot.profiles.implementer).toMatchObject(implementer);
+  expect(snapshot.sources).toMatchObject({ implementer: "workspace", reviewer: "repository" });
+  expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
+});
+
 test("a route beats the paws.yaml implementer", async () => {
   const f = await fixture({
     yaml: `agents:\n  implementer: { agent: grok, model: big }\n${ROUTING}`,

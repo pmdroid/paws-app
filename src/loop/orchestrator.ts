@@ -12191,13 +12191,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return run;
     });
     for (const line of refusals) journal(line);
-    const { route } = selection;
-    if (route)
-      journal(
-        "none" in route
-          ? `route item=${item.id} none reason=${JSON.stringify(route.none)}`
-          : `route item=${item.id} rule=${route.name} preset=${route.preset} review=${route.review}`,
-      );
+    if (selection.route) journal(routeLine(item.id, selection.route));
     return created;
   }
 
@@ -12432,7 +12426,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           )
         : undefined;
       const profile = resolvedRoute?.profiles.implementer ?? candidate.profile;
-      if (matches(profile, accepted.reviewer ?? base.reviewer))
+      const catalogs =
+        (this.options.modelCatalogs ? yield* this.options.modelCatalogs(q, itemId) : null) ?? [];
+      const effective = (entry: AgentProfile) => resolveProfileModel(entry, catalogs, "reviewer");
+      if (matches(effective(profile), effective(accepted.reviewer ?? base.reviewer)))
         route = { none: "the routed implementer matches the reviewer" };
       else {
         routed = {
@@ -12568,6 +12565,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       resolved = resolveAgentProfiles(config, saved.profileLabels);
     }
     const problems = resolved.labelProblems ?? [];
+    const frozenRoute = saved.route;
     if (answered || problems.length > 0) {
       Object.assign(
         saved,
@@ -12581,6 +12579,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       saved.basis = this.agentSettingsKey();
       saved.profilesAt = this.now();
+      if (saved.route && !Bun.deepEquals(saved.route, frozenRoute))
+        journal(routeLine(item.id, saved.route));
     }
     if (problems.length > 0) {
       const body = profileLabelQuestion(
@@ -16940,6 +16940,12 @@ function defaultModel(
     catalog?.models.map(({ id }) => concrete(id)).find(Boolean) ??
     null
   );
+}
+
+function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>): string {
+  return "none" in route
+    ? `route item=${itemId} none reason=${JSON.stringify(route.none)}`
+    : `route item=${itemId} rule=${route.name} preset=${route.preset} review=${route.review}`;
 }
 
 function profileDescription(profile: AgentProfile): string {
