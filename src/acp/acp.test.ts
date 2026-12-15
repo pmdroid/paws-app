@@ -1092,7 +1092,6 @@ for (const readOnly of [false, true]) {
     const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
     const route = {
       name: "config-only",
-      review: "security" as const,
       paths: ["config/**"],
       maxFiles: 2,
       maxLines: 10,
@@ -1128,7 +1127,7 @@ for (const readOnly of [false, true]) {
     }
     expect(sessions).toHaveLength(1);
     if (readOnly) expect("route" in sessions[0]!).toBe(false);
-    else expect(sessions[0]!.route).toEqual(route);
+    else expect(sessions[0]!.route).toEqual({ ...route, review: "security" });
   });
 }
 

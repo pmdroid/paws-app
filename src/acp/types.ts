@@ -139,7 +139,7 @@ export interface RunAgentOptions {
   }) => Promise<void>;
   testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
-  closeoutRoute?: CloseoutRoute;
+  closeoutRoute?: Omit<CloseoutRoute, "review">;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];

@@ -1805,7 +1805,9 @@ export async function executeRunnerCommand(
         fromCi: command.fromCi,
         carried: command.carried,
         focus: command.closeoutFocus,
-        ...(command.closeoutRoute ? { route: command.closeoutRoute } : {}),
+        ...(command.closeoutRoute
+          ? { route: { ...command.closeoutRoute, review: "security" } }
+          : {}),
         pullRequest: async () => command.pullRequestDraft,
         basePath: withAgentBin("/usr/local/bin:/usr/bin:/bin"),
         rulecheckFallbackPath: RUNNER_BIN_DIR,

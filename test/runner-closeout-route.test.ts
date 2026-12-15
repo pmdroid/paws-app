@@ -19,7 +19,6 @@ afterEach(() => {
 
 const route = {
   name: "config-only",
-  review: "security" as const,
   paths: ["config/**"],
   maxFiles: 2,
   maxLines: 10,
@@ -121,7 +120,7 @@ for (const sent of [route, undefined]) {
       session.mockRestore();
     }
     expect(seen).toHaveLength(1);
-    if (sent) expect(seen[0]!.route).toEqual(sent);
+    if (sent) expect(seen[0]!.route).toEqual({ ...sent, review: "security" });
     else expect("route" in seen[0]!).toBe(false);
   });
 }

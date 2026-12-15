@@ -258,7 +258,7 @@ interface HostToolBridgeOptions {
   fromCi?: readonly string[];
   carried?: readonly string[];
   closeoutFocus?: CloseoutFocus;
-  closeoutRoute?: CloseoutRoute;
+  closeoutRoute?: Omit<CloseoutRoute, "review">;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];
@@ -375,7 +375,9 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           fromCi: options.fromCi,
           carried: options.carried,
           ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
-          ...(options.closeoutRoute ? { route: options.closeoutRoute } : {}),
+          ...(options.closeoutRoute
+            ? { route: { ...options.closeoutRoute, review: "security" } }
+            : {}),
           pullRequest: async () => finish.draft,
           allowCommand(argv) {
             authorizeCloseout(argv, worktreePath, options.commandGuard);

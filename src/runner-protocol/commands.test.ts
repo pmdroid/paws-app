@@ -762,7 +762,6 @@ test("run commands parse a Closeout focus with and without since", () => {
 test("run and checks commands carry a Closeout route and refuse a malformed one", () => {
   const closeoutRoute = {
     name: "config-only",
-    review: "security" as const,
     paths: ["config/**"],
     maxFiles: 2,
     maxLines: 10,
@@ -775,6 +774,7 @@ test("run and checks commands carry a Closeout route and refuse a malformed one"
     } as RunnerCommand);
     for (const refused of [
       { ...closeoutRoute, extra: true },
+      { ...closeoutRoute, review: "none" },
       { ...closeoutRoute, paths: Array.from({ length: 51 }, (_, i) => `p${i}/**`) },
       { ...closeoutRoute, paths: [] },
       { ...closeoutRoute, name: "Config Only" },
