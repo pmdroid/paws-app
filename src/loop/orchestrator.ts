@@ -12428,9 +12428,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const profile = resolvedRoute?.profiles.implementer ?? candidate.profile;
       const catalogs =
         (this.options.modelCatalogs ? yield* this.options.modelCatalogs(q, itemId) : null) ?? [];
-      const effective = (entry: AgentProfile) => resolveProfileModel(entry, catalogs, "reviewer");
-      if (matches(effective(profile), effective(accepted.reviewer ?? base.reviewer)))
-        route = { none: "the routed implementer matches the reviewer" };
+      const effective = (entry: AgentProfile) => {
+        const known = resolveProfileModel(entry, catalogs, "reviewer");
+        return { ...known, model: known.model ?? catalogDefaultModel(entry.agent, catalogs) };
+      };
+      const sides = [effective(profile), effective(accepted.reviewer ?? base.reviewer)] as const;
+      if (sides.some(({ model }) => model === null)) route = { none: "model unknown" };
+      else if (matches(...sides)) route = { none: "the routed implementer matches the reviewer" };
       else {
         routed = {
           profile,
@@ -16932,6 +16936,13 @@ function defaultModel(
   catalogs: readonly ProfileModelCatalog[],
 ): string | null {
   if (agent !== "claude" && agent !== "codex") return null;
+  return catalogDefaultModel(agent, catalogs);
+}
+
+function catalogDefaultModel(
+  agent: AgentProfile["agent"],
+  catalogs: readonly ProfileModelCatalog[],
+): string | null {
   const catalog = catalogs.find((entry) => entry.agent === agent);
   const concrete = (id: string | null | undefined) =>
     id && !["default", "auto"].includes(id) ? id : null;

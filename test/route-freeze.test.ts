@@ -45,7 +45,7 @@ async function fixture(
     sibling?: boolean;
     refuse?: string;
     reviewer?: AgentProfile;
-    catalogs?: { agent: "codex"; models: { id: string }[]; defaultModel: string }[];
+    catalogs?: { agent: AgentProfile["agent"]; models: { id: string }[]; defaultModel: string }[];
   } = {},
 ) {
   const { db, close } = await tempStore();
@@ -187,6 +187,24 @@ test("a route matching a paws.yaml reviewer's default model gives no route", asy
   expect(snapshot.profiles.implementer).toMatchObject(implementer);
   expect(snapshot.sources).toMatchObject({ implementer: "workspace", reviewer: "repository" });
   expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
+});
+
+test.each([
+  ["a Grok reviewer's catalog default", true, "the routed implementer matches the reviewer"],
+  ["an unknown reviewer model", false, "model unknown"],
+] as const)("a route against %s gives no route", async (_name, withCatalog, reason) => {
+  const fast = { agent: "grok", model: "fast" } as const;
+  const f = await fixture({
+    reviewer: { agent: "grok", model: null },
+    presets: { small: { implementer: fast, reviewer } },
+    ...(withCatalog
+      ? { catalogs: [{ agent: "grok", models: [{ id: "fast" }], defaultModel: "fast" }] }
+      : {}),
+  });
+  const { snapshot } = await f.start();
+  expect(snapshot.profiles.implementer).toMatchObject(implementer);
+  expect(snapshot.sources.implementer).toBe("workspace");
+  expect(snapshot.route).toEqual({ none: reason });
 });
 
 test("a route beats the paws.yaml implementer", async () => {
