@@ -60,7 +60,7 @@ export type CloseoutStepWrite = {
   evidencePath: string | null;
   findings: string | null;
   findingSeverities?: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
-  findingLocations?: readonly string[] | null;
+  findingLocations?: readonly (string | null)[] | null;
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;
@@ -88,6 +88,7 @@ export type CloseoutProgressRecord = CloseoutProgressIdentity & {
   itemId: string;
   decision: string | null;
   startedAt: number;
+  evaluationStartedAt?: number | null;
   updatedAt: number;
   finishedAt: number | null;
   steps: CloseoutStepRecord[];
@@ -159,6 +160,7 @@ export function* ensureCloseoutProgressSteps(
         startedAt: now,
         updatedAt: now,
         finishedAt: null,
+        evaluationStartedAt: reset ? now : null,
       })
       .onConflictDoUpdate({
         target: closeoutProgress.id,
@@ -167,7 +169,7 @@ export function* ensureCloseoutProgressSteps(
           base: identity.base,
           policyPath: sql`COALESCE(${identity.policyPath}, ${closeoutProgress.policyPath})`,
           recheckDigest: sql`COALESCE(${identity.recheckDigest ?? null}, ${closeoutProgress.recheckDigest})`,
-          ...(reset ? { decision: null, finishedAt: null } : {}),
+          ...(reset ? { decision: null, finishedAt: null, evaluationStartedAt: now } : {}),
         },
       }),
   );
@@ -734,6 +736,7 @@ function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRec
     policyPath: run.policyPath,
     decision: run.decision,
     startedAt: run.startedAt,
+    evaluationStartedAt: run.evaluationStartedAt,
     updatedAt: run.updatedAt,
     finishedAt: run.finishedAt,
     steps: steps.map(mapStep),
@@ -810,7 +813,7 @@ function reviewSnapshot(
             Array.isArray(value.locations) &&
             Array.isArray(value.severities) &&
             value.locations.length === value.severities.length &&
-            value.locations.every((l) => typeof l === "string")
+            value.locations.every((l) => l === null || typeof l === "string")
               ? value.locations
               : null,
         };

@@ -543,6 +543,7 @@ describe("closeout progress backend", () => {
                   explanation: "header row is missing",
                   evidence: "the export file has no header row",
                 },
+                { severity: "P1" as const, location: "a.ts", explanation: "x", evidence: "y" },
               ],
             };
           },
@@ -554,8 +555,8 @@ describe("closeout progress backend", () => {
       expect(row?.decision).toBe("rejected");
       expect(step).toMatchObject({ state: "failed", attempt: 1 });
       expect(step?.findings).toContain("header row is missing");
-      expect(step?.findingSeverities).toEqual(["P0"]);
-      expect(step?.findingLocations).toBeNull();
+      expect(step?.findingSeverities).toEqual(["P0", "P1"]);
+      expect(step?.findingLocations).toEqual([null, "a.ts"]);
       expect(step?.evidencePath).toContain("/adversarial-review/1.json");
       expect(
         await readFile(evidenceFile(repo.pawsHome, step?.evidencePath ?? ""), "utf8"),

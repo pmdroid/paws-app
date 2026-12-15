@@ -1,0 +1,1 @@
+ALTER TABLE "closeout_progress" ADD COLUMN "evaluation_started_at" bigint;

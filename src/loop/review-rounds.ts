@@ -74,8 +74,8 @@ export function newP1sTwoRoundsRunning(
   const same = (run: CloseoutProgressRecord) =>
     run.taskId === current.taskId && run.policyDigest === current.policyDigest;
   const rounds = [...new Map(decided.filter(same).map((run) => [run.head, run])).values()]
-    .filter((run) => reviews(run).length > 0 && (since === null || reviewStart(run) > since))
-    .toSorted((a, b) => reviewStart(a) - reviewStart(b));
+    .filter((run) => reviews(run).length > 0 && (run.evaluationStartedAt ?? -1) > (since ?? -1))
+    .toSorted((a, b) => a.evaluationStartedAt! - b.evaluationStartedAt!);
   if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
   const recent = rounds.slice(-3);
   if (recent.some((run) => reviews(run).some((step) => !step.findingLocations))) return null;
@@ -83,12 +83,13 @@ export function newP1sTwoRoundsRunning(
     (run ? reviews(run) : [])
       .filter((step) => !p1s || step.state === "failed")
       .flatMap((step) =>
-        (step.findingLocations ?? []).filter(
-          (_, at) =>
-            !p1s || (step.findingSeverities?.[at] === "P1" && !step.preExisting?.includes(at)),
+        (step.findingLocations ?? []).flatMap((location, at) =>
+          location !== null &&
+          (!p1s || (step.findingSeverities?.[at] === "P1" && !step.preExisting?.includes(at)))
+            ? [location.trim()]
+            : [],
         ),
-      )
-      .map((location) => location.trim());
+      );
   const fresh = (index: number) => {
     const seen = new Set(locations(rounds[index - 1], false));
     return locations(rounds[index], true).some((location) => !seen.has(location));
@@ -97,13 +98,6 @@ export function newP1sTwoRoundsRunning(
 }
 
 function reviews(run: CloseoutProgressRecord) {
-  return run.steps.filter(
-    (step) =>
-      step.kind === "review" &&
-      (step.state === "passed" || step.state === "failed" || step.state === "exhausted"),
-  );
-}
-
-function reviewStart(run: CloseoutProgressRecord) {
-  return Math.max(run.startedAt, ...reviews(run).map((step) => step.startedAt ?? 0));
+  const done = ["passed", "failed", "exhausted"];
+  return run.steps.filter((step) => step.kind === "review" && done.includes(step.state));
 }
