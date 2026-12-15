@@ -82,8 +82,7 @@ export async function gitHubRiskInputs(
   const file = listed.blobs.find((entry) => entry.path === HIGH_RISK_PATHS_FILE);
   if (!file || !file.mode.startsWith("100")) return { changed: changed.paths, fileGlobs: [] };
   let read = await reader.readBlob(repo, file.object);
-  if (!read.ok && (await refill()))
-    read = await reader.readBlob(repo, file.object);
+  if (!read.ok && (await refill())) read = await reader.readBlob(repo, file.object);
   if (!read.ok) throw readError("Base risk policy blob is unavailable", read);
   const text = new TextDecoder().decode(read.bytes.slice(0, HIGH_RISK_PATHS_FILE_MAX_BYTES));
   return { changed: changed.paths, fileGlobs: parseHighRiskPathsFile(text) };

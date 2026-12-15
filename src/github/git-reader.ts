@@ -128,12 +128,7 @@ export function createGitHubGitReader(options: {
       const { status, retryAfterMs } = caught;
       return {
         ok: false,
-        kind:
-          status === 404
-            ? "not_found"
-            : isTransient(caught)
-              ? "unavailable"
-              : "invalid",
+        kind: status === 404 ? "not_found" : isTransient(caught) ? "unavailable" : "invalid",
         stderr: `HTTP ${status}`,
         retryAfterMs,
       };
