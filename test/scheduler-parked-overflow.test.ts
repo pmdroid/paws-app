@@ -77,14 +77,16 @@ async function strandedItem({
   return { db, lines, item, jobId };
 }
 
-function ticker(db: Db) {
+function ticker(db: Db, intake = false) {
   const requests: string[] = [];
   const tick = (now: number) =>
     dispatch(db, {
       now,
       admission: workspaceAdmission(db),
       itemRunners: (q, itemId) =>
-        itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now }),
+        intake
+          ? syncSteps(() => ({ missing: "vm_intake" as const }))
+          : itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now }),
       issueVm: (_q, itemId, options) =>
         syncSteps(() => {
           if (options?.create !== false && !requests.includes(itemId)) requests.push(itemId);
@@ -112,6 +114,13 @@ test.each([
     );
   },
 );
+
+test("an expired admission waiting for issue VM intake overflows", async () => {
+  const { db, item } = await strandedItem();
+  const { tick, requests } = ticker(db, true);
+  await tick(NOW);
+  expect(requests).toEqual([item]);
+});
 
 test("a capacity wait claimed by a live worker stays held and is not journaled", async () => {
   const { db, lines, item } = await strandedItem({ live: true });

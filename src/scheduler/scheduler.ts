@@ -985,8 +985,10 @@ async function admit(
       }
     }
     for (const row of releasable) {
-      const verdicts = yield* verdictsFor(row.itemId);
-      if (!verdicts || verdicts.issueVmsOff) continue;
+      const outcome = yield* outcomeFor(row.itemId);
+      const verdicts = runnerVerdictsOnly(outcome);
+      const intake = runnerVerdictsMissing(outcome)?.missing === "vm_intake";
+      if (verdicts ? verdicts.issueVmsOff : !intake) continue;
       if ((yield* runnerAvailability(row.itemId)).kind !== "no_runner") continue;
       if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, row.itemId))) continue;
       if (!(yield* releaseParkedJobSteps(q, row.jobId, now, row.queue === JOB_KIND.start)))
