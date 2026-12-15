@@ -6,6 +6,8 @@ import {
   JobLoop,
   OutboxDispatcher,
   claimNextJob,
+  dispatchOutbox,
+  enqueueOutbox,
   enqueueJob,
   saveSchedulerAdmission,
   beginImplementRun,
@@ -582,3 +584,87 @@ test("a queued item keeps pending replies for its existing work turn after holde
   expect(await f.resumes()).toEqual([]);
   expect(await listPendingLinearTurns(f.db, item.session)).toHaveLength(1);
 });
+
+async function answerConversation(
+  f: Awaited<ReturnType<typeof setup>>,
+  path: "comment" | "session",
+  session: string,
+) {
+  if (path === "comment") await f.say("acme-1", "c-1", "Is the retry covered by a test?");
+  else await f.reply(session, "Is the retry covered by a test?");
+  expect(await f.deliver("acme-1")).toBe("wait");
+  await f.answer((await f.conversations())[0]!.id, { text: "Yes, in checkout.test.ts." });
+  expect(await f.deliver("acme-1")).toBe("done");
+}
+
+function thought(session: string, key: string, ephemeral = false) {
+  return {
+    target: "linear" as const,
+    op: "activity",
+    orderingKey: session,
+    idempotencyKey: key,
+    delivery: "critical" as const,
+    payload: { sessionId: session, itemId: "acme-1", kind: "thought", body: key, ephemeral },
+  };
+}
+
+async function sent(f: Awaited<ReturnType<typeof setup>>) {
+  const order: string[] = [];
+  for (let round = 0; round < 10; round++) {
+    const claimed = await dispatchOutbox(f.db, {
+      now: f.clock.now() + 3_600_000,
+      deliver: (row) => order.push(row.idempotencyKey),
+    });
+    if (claimed.length === 0) break;
+  }
+  return order;
+}
+
+for (const path of ["comment", "session"] as const)
+  test(`after a conversation reply from a ${path}, the session's later review notes are delivered`, async () => {
+    const f = await setup();
+    const acme = await f.item("acme-1");
+    await answerConversation(f, path, acme.session);
+    const [reply] = (await listOutbox(f.db, acme.session)).filter((row) =>
+      row.idempotencyKey.startsWith("conversation:"),
+    );
+    expect(reply!.delivery).toBe("ordered");
+    expect((await sent(f)).filter((key) => key === reply!.idempotencyKey)).toEqual([
+      reply!.idempotencyKey,
+    ]);
+    const keys = [
+      "linear-feedback-seen:acme-1:1",
+      "pull-feedback:review:acme-1:review:1",
+      "closeout-keepalive:acme-1:1",
+    ];
+    for (const key of keys)
+      await enqueueOutbox(f.db, thought(acme.session, key, key.startsWith("closeout")));
+    const rows = await listOutbox(f.db, acme.session);
+    for (const key of keys)
+      expect(rows.find((row) => row.idempotencyKey === key)!.status).toBe("pending");
+    expect(
+      (await sent(f)).filter((key) => key.startsWith("conversation:") || keys.includes(key)),
+    ).toEqual(keys);
+  });
+
+for (const final of ["pull-request-ready:acme-1", "merged:acme-1", "closed:acme-1"])
+  test(`after a conversation reply, ${final.split(":")[0]} still fences later progress`, async () => {
+    const f = await setup();
+    const acme = await f.item("acme-1");
+    await answerConversation(f, "session", acme.session);
+    await enqueueOutbox(f.db, {
+      target: "linear",
+      op: "activity",
+      orderingKey: acme.session,
+      idempotencyKey: final,
+      payload: { sessionId: acme.session, kind: "response", body: "Done." },
+    });
+    await enqueueOutbox(f.db, thought(acme.session, "pull-feedback:review:acme-1:review:2"));
+    const row = (await listOutbox(f.db, acme.session)).find((r) =>
+      r.idempotencyKey.startsWith("pull-feedback:"),
+    );
+    expect(row).toMatchObject({
+      status: "dropped",
+      error: "Rejected by the persisted session fence.",
+    });
+  });

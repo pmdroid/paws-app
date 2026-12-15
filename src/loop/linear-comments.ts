@@ -529,6 +529,7 @@ async function postConversationReplies(
           target: "linear",
           op: "activity",
           orderingKey: turn.sessionId,
+          delivery: "ordered",
           idempotencyKey: `conversation:${turn.commandId}:${index}`,
           payload: {
             sessionId: turn.sessionId,
