@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
   chmodSync,
+  chownSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -36,6 +38,21 @@ const keepsSetgid = (() => {
     rmSync(probe, { recursive: true, force: true });
   }
 })();
+
+const otherGroup = process.getgroups?.().find((gid) => gid !== owner.gid);
+
+function readableTree(path: string, gid: number): string[] {
+  const info = statSync(path);
+  const wrong =
+    info.gid !== gid || (info.mode & 0o070) !== (info.isDirectory() ? 0o050 : 0o040) ? [path] : [];
+  if (!info.isDirectory()) return wrong;
+  return [...wrong, ...readdirSync(path).flatMap((entry) => readableTree(join(path, entry), gid))];
+}
+
+async function underUmask077(sync: () => Promise<void>) {
+  const umask = process.umask(0o077);
+  await sync().finally(() => process.umask(umask));
+}
 
 async function bundle(
   name: string,
@@ -404,5 +421,75 @@ describe("runner skill installer", () => {
     );
     await open().sync([skill]);
     expect(mode(join(installed, "scripts/run.sh"))).toBe(0o750);
+  });
+  test.skipIf(otherGroup === undefined)(
+    "builds the Claude and Codex folders in the home's group under a restrictive umask",
+    async () => {
+      const { installer, served, home, skills, errors } = setup();
+      for (const id of [homeA, homeB]) chownSync(home(id), -1, otherGroup!);
+      const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+      served.set("impeccable@2.4.1", bytes);
+      await underUmask077(() => installer.sync([skill]));
+      expect(errors).toEqual([]);
+      for (const id of [homeA, homeB]) {
+        const set = skills(home(id));
+        for (const folder of [".claude/skills", ".codex/skills"])
+          expect(readdirSync(join(set, folder))).toEqual(["impeccable"]);
+        expect(readableTree(set, otherGroup!)).toEqual([]);
+        expect(mode(set)).toBe(keepsSetgid ? 0o2750 : 0o750);
+        expect(mode(join(home(id), ".paws-skills/versions"))).toBe(keepsSetgid ? 0o2770 : 0o770);
+      }
+    },
+  );
+
+  test.skipIf(owner.uid !== 0)("a member of the home's group lists the Codex skills", async () => {
+    const { installer, served, home, skills } = setup([homeA]);
+    chmodSync(home(homeA), 0o750);
+    chownSync(home(homeA), -1, 65534);
+    for (const ancestor of [join(home(homeA), ".."), join(home(homeA), "../..")])
+      chmodSync(ancestor, 0o711);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    await underUmask077(() => installer.sync([skill]));
+    const codex = join(skills(home(homeA)), ".codex/skills");
+    const as = { uid: 65534, gid: 65534, encoding: "utf8" } as const;
+    const listed = spawnSync("ls", [codex], as);
+    if (listed.error) return;
+    expect(listed.stdout.trim()).toBe("impeccable");
+    expect(spawnSync("cat", [join(codex, "impeccable/SKILL.md")], as).stdout).toContain("v1");
+  });
+
+  test("repairs a 0700 version folder when the runner starts", async () => {
+    const { installer, open, served, home, skills } = setup([homeA]);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    await installer.sync([skill]);
+    const set = skills(home(homeA));
+    for (const path of [set, join(set, ".codex"), join(set, ".claude/skills")])
+      chmodSync(path, 0o700);
+    chmodSync(join(set, ".codex/skills/impeccable/SKILL.md"), 0o600);
+    open();
+    expect(readableTree(set, owner.gid)).toEqual([]);
+    expect(mode(join(set, ".codex/skills/impeccable/SKILL.md"))).toBe(0o640);
+  });
+
+  test.skipIf(!keepsSetgid)("keeps a hand-set 02770 where the service refuses setgid", async () => {
+    const { installer, open, served, home, skills, errors } = setup([homeA]);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    await installer.sync([skill]);
+    const set = skills(home(homeA));
+    for (const path of [join(home(homeA), ".paws-skills/versions"), set]) chmodSync(path, 0o2770);
+    chmodSync(join(set, ".codex"), 0o2700);
+    const original = fs.chmodSync;
+    const chmod = spyOn(fs, "chmodSync").mockImplementation((path, wanted) => {
+      if (Number(wanted) & 0o2000) throw Object.assign(new Error("refused"), { code: "EPERM" });
+      original(path, wanted);
+    });
+    open();
+    chmod.mockRestore();
+    expect(errors).toEqual([]);
+    const versions = join(home(homeA), ".paws-skills/versions");
+    expect([versions, set, join(set, ".codex")].map(mode)).toEqual([0o2770, 0o2770, 0o750]);
   });
 });
