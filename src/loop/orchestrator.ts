@@ -1884,6 +1884,8 @@ export class Orchestrator {
           );
         }
         const turn = await recordTurn(this.sessionActivityState(), event);
+        if (turn?.state === "cancelled" && (await this.sessionStopped(sessionId)))
+          await this.refusePrompt(sessionId, turn.eventKey, "the session was stopped");
         if (turn?.state !== "pending") return;
         event = {
           ...event,
@@ -13378,6 +13380,33 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return this.store.run((q) => this.signalForItemSteps(q, itemId));
   }
 
+  private async sessionStopped(sessionId: string): Promise<boolean> {
+    return (await this.store.run((q) => getLinearSessionSteps(q, sessionId)))?.stoppedAt != null;
+  }
+
+  private async refusePrompt(sessionId: string, eventKey: string, reason: string): Promise<void> {
+    const now = this.now();
+    await this.store.transaction(function* (q) {
+      const stopped = (yield* getLinearSessionSteps(q, sessionId))?.stoppedAt != null;
+      yield* discardLinearTurnsSteps(q, sessionId, [eventKey]);
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        orderingKey: sessionId,
+        idempotencyKey: `prompt-refused:${eventKey}`,
+        ...(stopped ? { delivery: "stop" as const } : {}),
+        payload: {
+          sessionId,
+          kind: "response",
+          body: `Paws couldn't deliver this message: ${reason}. Send it again or resume the item.`,
+          id: crypto.randomUUID(),
+        },
+        now,
+      });
+    });
+    await this.flush();
+  }
+
   private async sessionPaused(sessionId: string): Promise<boolean> {
     return (await this.store.run((q) => workItemForSessionSteps(q, sessionId)))?.state === "paused";
   }
@@ -13590,12 +13619,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !current ||
         current.state === "cancelled" ||
         alreadyQueued(current) ||
-        (yield* getLinearSessionGenerationSteps(q, sessionId)) !== generation ||
         (current.cancelRequested && !before?.cancelRequested)
       )
         return false;
       const pending = yield* listPendingLinearTurnsSteps(q, sessionId);
       if (!pending.length) return false;
+      const latest = yield* getLinearSessionGenerationSteps(q, sessionId);
+      if (latest !== generation) {
+        for (const turn of pending)
+          if (
+            (yield* getLinearTurnGenerationSteps(q, sessionId, turn.eventKey, turn.activityId)) ===
+            latest
+          )
+            return false;
+        return "superseded" as const;
+      }
       const moved =
         current.version !== before?.version ||
         ((yield* getItemBranchStateSteps(q, target.id))?.head ?? null) !== branchHead;
@@ -13653,6 +13691,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         });
       return restartedJob?.armed === true;
     });
+    if (restarted === "superseded")
+      throw new Error("The Linear session moved on while Paws restarted the item; retrying.");
     if (restarted) emitJobReady(this.store);
     await this.flush();
   }
