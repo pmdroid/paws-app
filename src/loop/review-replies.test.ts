@@ -483,6 +483,67 @@ describe("Paws replies to every handed-off comment", () => {
     expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
   });
 
+  test("a bot's thread answered without a change is resolved; a person's stays open", async () => {
+    const { db, github, replies } = await setup();
+    const row = (number: number, threadId: string | null, authorBot = threadId !== "RT_3") => ({
+      number,
+      pullNumber: 7,
+      target: "thread" as const,
+      commentId: (threadId ? 9000 : 9100) + number,
+      threadId,
+      author: null,
+      authorBot: threadId !== null && authorBot,
+      excerpt: "Stopped pods keep counting.",
+    });
+    const rows = ["RT_1", "RT_2", "RT_3", "RT_4", null, null].map((id, index) =>
+      row(index + 1, id),
+    );
+    await recordReplyTargets(db, "eng-1", "restart-bots", rows, 1_000);
+    await report(
+      db,
+      "R1 not changed: A.\nR2 answered: B.\nR3 not changed: C.\nR4 not changed: D.\nR5 answered: E.\nR6 not changed: F.",
+    );
+    const comment = (databaseId: number, bot: boolean) => ({
+      databaseId,
+      bot,
+      author: "x",
+      body: "Bug",
+      reviewId: null,
+    });
+    const thread = (id: string, ...comments: ReturnType<typeof comment>[]) => ({
+      id,
+      path: null,
+      line: null,
+      outdated: false,
+      comments,
+    });
+    const reads: number[] = [];
+    const fake = {
+      ...github,
+      resolveReviewThread: async (threadId: string) => {
+        if (threadId === "RT_4") throw new Error("GitHub unavailable");
+        await github.resolveReviewThread(threadId);
+      },
+      threads: async (prNumber: number) => {
+        reads.push(prNumber);
+        return [
+          thread("RT_5", comment(9005, true), comment(9105, false)),
+          thread("RT_6", comment(9106, false)),
+        ];
+      },
+    };
+    const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
+    await expect(postReviewReplies(db, input, fake)).rejects.toThrow(
+      "GitHub review replies failed",
+    );
+    expect(replies.replies.map((reply) => reply.commentId)).toEqual([
+      9001, 9002, 9003, 9004, 9005, 9106,
+    ]);
+    expect(replies.resolved).toEqual(["RT_1", "RT_2", "RT_5"]);
+    expect(reads).toEqual([7]);
+    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+  });
+
   test("a permanently failed resolution leaves later replies and resolutions independent", async () => {
     const { db, github, replies } = await setup();
     await recordReplyTargets(
@@ -827,6 +888,33 @@ describe("Paws's own comments", () => {
           comments: [{ author: "paws-arcade[bot]", body: "Paws note", reviewId: 601 }],
         },
         {
+          id: "RT_3",
+          path: "src/c.ts",
+          line: 3,
+          outdated: false,
+          comments: [{ author: "cursor", bot: true, body: "Bug", reviewId: 601, databaseId: 3 }],
+        },
+        {
+          id: "RT_4",
+          path: "src/d.ts",
+          line: 4,
+          outdated: false,
+          comments: [
+            { author: "visitor", body: "Question", reviewId: 601, databaseId: 4 },
+            { author: "cursor", bot: true, body: "Agreed", reviewId: 601, databaseId: 5 },
+          ],
+        },
+        {
+          id: "RT_6",
+          path: "src/f.ts",
+          line: 6,
+          outdated: false,
+          comments: [
+            { author: "cursor", bot: true, body: "Bug", reviewId: 601, databaseId: 7 },
+            { author: "rev", body: "Agreed", reviewId: 601, databaseId: 8 },
+          ],
+        },
+        {
           id: "RT_2",
           path: "src/b.ts",
           line: 2,
@@ -843,6 +931,11 @@ describe("Paws's own comments", () => {
       ],
       comments: [],
     });
-    expect(targets.map((target) => [target.threadId, target.author])).toEqual([["RT_2", "rev"]]);
+    expect(targets.map((target) => [target.threadId, target.author, target.authorBot])).toEqual([
+      ["RT_3", "cursor", true],
+      ["RT_4", "visitor", false],
+      ["RT_6", "cursor", true],
+      ["RT_2", "rev", false],
+    ]);
   });
 });

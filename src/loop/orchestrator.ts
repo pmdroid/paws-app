@@ -15011,6 +15011,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         commentOnPullRequest: (prNumber, body) =>
           commentOnPullRequest({ ...access, prNumber, body }),
         resolveReviewThread: (threadId) => resolveReviewThread({ ...access, threadId }),
+        threads: async (prNumber) =>
+          withoutPawsComments(
+            await readReviewThreads({ ...access, prNumber }),
+            this.appLogin(repository),
+          ),
       },
     ).catch((error: unknown) =>
       journalCaught(

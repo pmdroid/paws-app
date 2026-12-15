@@ -233,7 +233,7 @@ describe("changes-requested reviews", () => {
     const at = { itemId: item.id, pullNumber: 7 };
     const linked = await itemWorkspaceGitHubMembers(db, item.id);
     expect(await withoutUntrustedComments(threads, "acme/one", filter, linked, at)).toEqual([
-      { ...threads[1]!, comments: [parsed(member), parsed(bot)] },
+      { ...threads[1]!, comments: [parsed(member), parsed(bot)], openerBot: false },
     ]);
     expect(reads).toEqual(["member"]);
   });

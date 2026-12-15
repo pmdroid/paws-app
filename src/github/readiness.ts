@@ -88,6 +88,7 @@ const responseSchema = z.object({
                       z.object({
                         author: z.object({ login: z.string() }).nullable(),
                         body: z.string(),
+                        url: z.string().optional(),
                       }),
                     ),
                   })
@@ -130,7 +131,7 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
         }
       }
       reviewThreads(first: 100, after: $threadsCursor) @include(if: $readThreads) {
-        nodes { isResolved comments(first: 100) { totalCount nodes { author { login } body } } }
+        nodes { isResolved comments(first: 100) { totalCount nodes { author { login } body url } } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -247,6 +248,11 @@ type ReadinessInput = {
   propagateError?: (error: unknown) => boolean;
 };
 
+function threadsMessage(unresolved: number, urls: readonly string[]): string {
+  if (urls.length === 0) return `Waiting for ${unresolved} unresolved review thread(s).`;
+  return `Waiting for ${unresolved} unresolved review thread${unresolved === 1 ? "" : "s"}: ${urls.join(" ")}`;
+}
+
 function onlyOwnComments(
   comments:
     | { totalCount: number; nodes: { author: { login: string } | null; body: string }[] }
@@ -307,6 +313,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     let baseSha: string | undefined;
     let pullCreatedAt = Number.NaN;
     let unresolved = 0;
+    const threadUrls: string[] = [];
     const cursors = {
       checks: null as string | null,
       base: null as string | null,
@@ -403,9 +410,11 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       }
       if (more.threads) {
         if (!pull.reviewThreads) return unreadable();
-        unresolved += pull.reviewThreads.nodes.filter(
+        const open = pull.reviewThreads.nodes.filter(
           (thread) => !thread.isResolved && !onlyOwnComments(thread.comments, input.ownComment),
-        ).length;
+        );
+        unresolved += open.length;
+        threadUrls.push(...open.flatMap((thread) => thread.comments?.nodes[0]?.url ?? []));
         if (!advance("threads", pull.reviewThreads.pageInfo)) return unreadable();
       }
     }
@@ -454,7 +463,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
       ...(unresolved > 0
         ? {
             outcome: "pending",
-            message: `Waiting for ${unresolved} unresolved review thread(s).`,
+            message: threadsMessage(unresolved, threadUrls),
             unresolvedThreads: unresolved,
             checks: checksForWait(),
             passed,
