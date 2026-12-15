@@ -135,6 +135,7 @@ export async function answerLinearLinkAsk(
         target: "linear",
         op: "elicitation",
         orderingKey: sessionId,
+        delivery: "ordered",
         idempotencyKey: `linear-link-ask:${dedupeKey}`,
         payload: {
           id: crypto.randomUUID(),

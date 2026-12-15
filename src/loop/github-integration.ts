@@ -543,6 +543,7 @@ export class GitHubInstallationCheck {
         target: "linear",
         op: "elicitation",
         orderingKey: sessionId,
+        delivery: "ordered",
         idempotencyKey: `github-integration:admin:${questionId}:${administrator}`,
         payload: {
           id: crypto.randomUUID(),

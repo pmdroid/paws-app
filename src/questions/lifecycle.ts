@@ -313,6 +313,7 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
     target: "linear",
     op: "elicitation",
     orderingKey: question.sessionId,
+    delivery: "ordered",
     idempotencyKey: `question:${question.id}`,
     payload: {
       id: question.id,

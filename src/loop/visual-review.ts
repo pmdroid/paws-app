@@ -321,6 +321,7 @@ export async function remindVisualReview(
       target: "linear",
       op: "elicitation",
       orderingKey: question.sessionId,
+      delivery: "ordered",
       idempotencyKey: `visual-review-reminder:${questionId}`,
       payload: {
         id: randomUUID(),
