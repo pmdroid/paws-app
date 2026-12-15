@@ -17,6 +17,7 @@ export class RetryableRunnerError extends Error {
     /** The runner stopped the session at a safe point so another runner continues it. */
     readonly handedOver = false,
     readonly bindingId?: string,
+    readonly runnerFault = false,
   ) {
     super(message);
   }
@@ -247,31 +248,35 @@ export async function runWithFailover(
       if (!(error instanceof RetryableRunnerError)) throw error;
       input.signal?.throwIfAborted();
       const usageLimit = usageLimits ? error.usageLimit : undefined;
-      const excludedKey = usageLimit
-        ? ""
-        : error.handedOver
-          ? error.runnerId
-          : error.restarted
-            ? ""
-            : (error.bindingId ?? error.runnerId);
+      const excludedKey =
+        usageLimit || error.runnerFault
+          ? ""
+          : error.handedOver
+            ? error.runnerId
+            : error.restarted
+              ? ""
+              : (error.bindingId ?? error.runnerId);
       const category =
-        usageLimit || error.handedOver ? null : failureCategory(error).slice(0, 1000);
+        usageLimit || error.handedOver || error.runnerFault
+          ? null
+          : failureCategory(error).slice(0, 1000);
       const where = error.bindingId ? `${error.runnerId} / ${error.bindingId}` : error.runnerId;
       const reason = redactAgentText(error.message).slice(0, 1000);
-      await ledger?.record({
-        policyKey: configuredProfilesKey,
-        outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
-        runnerId: error.runnerId,
-        excludedKey,
-        failure: { where, reason, category },
-      });
+      if (!error.runnerFault)
+        await ledger?.record({
+          policyKey: configuredProfilesKey,
+          outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
+          runnerId: error.runnerId,
+          excludedKey,
+          failure: { where, reason, category },
+        });
       await settle(error);
       input.signal?.throwIfAborted();
       stops.push({ where, reason });
       const repeated =
         category !== null && previous?.category === category && previous.where !== where;
       previous = category === null ? undefined : { category, where };
-      if (!usageLimit) spend(error, repeated);
+      if (!usageLimit && !error.runnerFault) spend(error, repeated);
       if (error instanceof RunnerTurnTimedOut)
         deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
       else if (performance.now() >= deadline) throw error;

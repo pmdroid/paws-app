@@ -157,7 +157,7 @@ export const agentAccountHealth = pgTable(
     index("agent_account_health_agent").on(table.workspaceId, table.agent, table.nextCheckAt),
     check(
       "agent_account_health_check_1",
-      sql`kind IN ('quota','auth','provider','model','subscription')`,
+      sql`kind IN ('quota','auth','provider','model','subscription','runner')`,
     ),
     check("agent_account_health_check_2", sql`scope IN ('account','binding','provider')`),
     check("agent_account_health_check_3", sql`length(scope_id) BETWEEN 1 AND 300`),
@@ -165,7 +165,7 @@ export const agentAccountHealth = pgTable(
     check("agent_account_health_check_5", sql`agent IN ('claude','codex','grok','opencode')`),
     check(
       "agent_account_health_check_6",
-      sql`state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','mismatched')`,
+      sql`state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','mismatched','runner_fault')`,
     ),
     check(
       "agent_account_health_check_7",

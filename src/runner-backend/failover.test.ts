@@ -558,6 +558,37 @@ test("a failed named account binding is excluded on its own, not its whole runne
   expect(excluded).toEqual([[], ["binding-a"], ["binding-a", "runner-2"]]);
 });
 
+test("skills faults on two runners neither exclude them nor spend the budget before a healthy third", async () => {
+  const excluded: string[][] = [];
+  const ledger = memoryLedger();
+  const fault = (runnerId: string, bindingId: string) =>
+    new RetryableRunnerError(
+      runnerId,
+      "runner can't read the agent account's skills folder",
+      undefined,
+      false,
+      undefined,
+      false,
+      false,
+      bindingId,
+      true,
+    );
+  await runWithFailover(
+    { ...input(), turnRecoveries: 1 },
+    async (_options, avoid) => {
+      excluded.push([...avoid]);
+      if (excluded.length === 1) throw fault("gcp", "binding-gcp");
+      if (excluded.length === 2) throw fault("upcloud", "binding-upcloud");
+      return done();
+    },
+    async () => {},
+    undefined,
+    ledger.ledger,
+  );
+  expect(excluded).toEqual([[], [], []]);
+  expect(ledger.rows).toEqual([]);
+});
+
 function memoryLedger() {
   const rows: (Parameters<FailoverLedger["record"]>[0] & { closed: boolean })[] = [];
   const ledger: FailoverLedger = {

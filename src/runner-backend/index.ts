@@ -209,6 +209,7 @@ import {
   ulid,
 } from "../core";
 import {
+  BINDING_REASON_TEXT,
   isInRunnerScope,
   sessionHolderSteps,
   handedOverFromSteps,
@@ -217,6 +218,7 @@ import {
   quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
   SESSION_GRACE_MS,
+  SKILLS_UNREADABLE,
   type PlacementAccount,
   type PlacementDisposition,
   type PlacementRefusal,
@@ -479,6 +481,13 @@ export function createRemoteAgentRunner(options: {
       throw !offered.length && upgrades.length
         ? new RunnerUpgradeWait(upgrades, others)
         : new RunnerCapacityWait([], undefined, placementReasons);
+    if (
+      !busy.length &&
+      !offered.length &&
+      rejected.length &&
+      rejected.every(({ detail }) => detail === BINDING_REASON_TEXT["runner-fault"])
+    )
+      throw new RunnerCapacityWait([], undefined, placementReasons);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
@@ -3316,6 +3325,22 @@ export function createRemoteAgentRunner(options: {
               false,
               failedBinding(selected.account, complete),
             );
+          if (selected.account && SKILLS_UNREADABLE.test(complete.errorMessage ?? "")) {
+            journal(`item ${itemId} runner ${selected.id} can't read its skills folder`);
+            await work.finish(assigned.runId, assigned.generation, ownedStore);
+            command = undefined;
+            throw new RetryableRunnerError(
+              selected.id,
+              BINDING_REASON_TEXT["runner-fault"],
+              transcript,
+              publishedEffects,
+              undefined,
+              false,
+              false,
+              selected.account.bindingId,
+              true,
+            );
+          }
           if (complete.reviewText)
             await emit({
               type: "session_update",

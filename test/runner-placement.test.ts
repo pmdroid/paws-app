@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { eq, inArray, isNotNull, type SQL } from "drizzle-orm";
 import {
   recordAccountObservation,
+  bindAgentAccount,
+  createAgentAccount,
   recordRunnerHostStatus,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -1751,6 +1753,62 @@ test("an account at its usage limit takes no other item before its reset", async
     await setAgentPolicy(placed.db, "own", { cooldownUntil: now + 60_000 });
     expect(await ids()).not.toContain("own");
     expect(await ids()).toContain("second");
+  } finally {
+    await placed.close();
+  }
+});
+
+test("a pinned implementer leaves a runner whose skills fault and disabled account leave no usable binding", async () => {
+  const placed = await placeItem();
+  try {
+    const at = placed.now();
+    const faulty = await placed.db.run((q) => boundAccountSteps(q, "second"));
+    const spare = await createAgentAccount(placed.db, {
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.owner,
+      agent: "codex",
+      label: "Spare",
+      now: at,
+    });
+    await bindAgentAccount(placed.db, {
+      workspaceId: placed.workspaceId,
+      userId: placed.owner,
+      accountId: spare.id,
+      runnerId: "second",
+      now: at,
+    });
+    await seed(placed.db, (q) =>
+      q.orm.update(q.t.agentAccount).set({ enabled: 0 }).where(eq(q.t.agentAccount.id, spare.id)),
+    );
+    const observation = { bindingId: faulty.bindingId, source: "result" as const, now: at };
+    await recordAccountObservation(placed.db, {
+      ...observation,
+      sourceId: "faulted",
+      observedAt: at,
+      state: "runner_fault",
+    });
+    const rejected: PlacementRefusal[] = [];
+    expect(
+      await placed.ids({
+        pinnedRunnerId: "second",
+        onRejected: (refusal) => rejected.push(refusal),
+      }),
+    ).toEqual(["own"]);
+    expect(rejected).toContainEqual(
+      expect.objectContaining({
+        runnerId: "second",
+        detail: "runner can't read the agent account's skills folder",
+      }),
+    );
+    expect(rejected.every((refusal) => refusal.until === undefined)).toBe(true);
+    await recordAccountObservation(placed.db, {
+      ...observation,
+      sourceId: "recovered",
+      observedAt: at + 1,
+      state: "ok",
+      clears: ["runner"],
+    });
+    expect(await placed.ids({ pinnedRunnerId: "second" })).toEqual(["second"]);
   } finally {
     await placed.close();
   }
