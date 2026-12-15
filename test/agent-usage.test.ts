@@ -141,6 +141,7 @@ describePglite((connect) => {
     expect(await db.run((q) => itemAgentSpendSteps(q, "item"))).toEqual({
       micros: 15_000_000,
       runs: 2,
+      unknownMicros: 0,
     });
   });
 

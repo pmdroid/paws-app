@@ -70,7 +70,9 @@ export type LinkAskRounds = {
 
 export type LinkAskSpend = {
   grantMicros: number;
+  ceilingMicros: number;
   split?: number;
+  splitTaken?: boolean;
   held: { queue: string; jobKey: string | null; payload: unknown };
 };
 
@@ -315,12 +317,12 @@ function mapLinkAsk(row: LinkAskRow): LinkAsk {
   };
 }
 
-export function* grantedItemSpendSteps(q: Q, itemId: string): Steps<number> {
+export function* approvedSpendCeilingSteps(q: Q, itemId: string): Steps<number> {
   const { linkAsk } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
-        micros: sql`coalesce(sum((${linkAsk.spend}->>'grantMicros')::float8), 0)`.mapWith(Number),
+        micros: sql`coalesce(max((${linkAsk.spend}->>'ceilingMicros')::float8), 0)`.mapWith(Number),
       })
       .from(linkAsk)
       .where(
@@ -332,4 +334,21 @@ export function* grantedItemSpendSteps(q: Q, itemId: string): Steps<number> {
       ),
   );
   return row?.micros ?? 0;
+}
+
+export function* takeSpendSplitTurnSteps(q: Q, itemId: string): Steps<void> {
+  const { linkAsk } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(linkAsk)
+      .set({ spend: sql`${linkAsk.spend} || '{"splitTaken":true}'::jsonb` })
+      .where(
+        and(
+          eq(linkAsk.itemId, itemId),
+          eq(linkAsk.kind, "spend"),
+          eq(linkAsk.decision, "split"),
+          sql`${linkAsk.spend}->>'splitTaken' IS NULL`,
+        ),
+      ),
+  );
 }

@@ -711,7 +711,7 @@ function* resumeHeldTurnSteps(
   const job = yield* reenqueueJobSteps(q, {
     queue: held.queue,
     jobKey: `resume:spend:${linkAsk.questionId}`,
-    payload: held.payload,
+    payload: { ...(held.payload as object), fixRounds: 0 },
     now,
   });
   return job.armed;

@@ -4,6 +4,7 @@ import {
   getWorkItemSteps,
   latestRestartEventSteps,
   recordAgentUsageSteps,
+  takeSpendSplitTurnSteps,
   type Db,
 } from "../src/db";
 import { decideLinkAsk } from "../src/loop";
@@ -63,6 +64,7 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
       split,
       size: undefined,
       held: job,
+      publicUrl: null,
       now: 10,
     });
   const decide = async (decision: "continue" | "split" | "stop") =>
@@ -102,19 +104,23 @@ describePglite((connect) => {
           .where(eq(q.t.job.jobKey, `resume:spend:${question!.id}`)),
       ),
     );
-    expect(job).toMatchObject({ queue: "resume", status: "pending", payload });
+    expect(job).toMatchObject({
+      queue: "resume",
+      status: "pending",
+      payload: { ...payload, fixRounds: 0 },
+    });
     expect((await db.run((q) => latestRestartEventSteps(q, "item")))?.reason).toBe("findings");
 
     await spend(59);
-    expect(await itemOverSpendBudget(db, "item", BUDGET)).toBe(false);
+    expect(await itemOverSpendBudget(db, "item", 30_000_000)).toBe(false);
     await spend(1);
-    expect(await itemOverSpendBudget(db, "item", BUDGET)).toBe(true);
-    expect(await itemOverSpendBudget(db, "item", 100_000_000)).toBe(false);
+    expect(await itemOverSpendBudget(db, "item", 30_000_000)).toBe(true);
+    expect(await itemOverSpendBudget(db, "item", 200_000_000)).toBe(false);
   });
 
-  test("the budget rounds to the cent and 0 turns it off", () => {
+  test("the budget keeps microdollar precision and 0 turns it off", () => {
     expect([spendBudgetMicros(undefined), spendBudgetMicros(0), spendBudgetMicros(0.001)]).toEqual([
-      60_000_000, 0, 10_000,
+      60_000_000, 0, 1_000,
     ]);
   });
 
@@ -130,8 +136,10 @@ describePglite((connect) => {
     const asked = (await findOpenQuestion(db, "session"))!;
     expect(await decide("split")).toBe("answered");
     expect(await state()).toBe("queued");
-    expect(await hold(2, { ...held, jobKey: `resume:link-ask:${asked.id}` })).toBe(false);
-    expect(await hold(2)).toBe(true);
+    const split = { ...held, jobKey: `resume:link-ask:${asked.id}` };
+    expect(await hold(2, split)).toBe(false);
+    await db.run((q) => takeSpendSplitTurnSteps(q, "item"));
+    expect(await hold(2, split)).toBe(true);
     expect(await decide("stop")).toBe("answered");
     expect(await state()).toBe("failed");
   });

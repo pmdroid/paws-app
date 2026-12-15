@@ -108,7 +108,8 @@ export function linkAskChoices(
 
 export function dollars(micros: number): string {
   const amount = micros / 1_000_000;
-  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+  if (Number.isInteger(amount)) return `$${amount}`;
+  return `$${micros % 10_000 === 0 ? amount.toFixed(2) : amount.toFixed(6).replace(/0+$/, "")}`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */

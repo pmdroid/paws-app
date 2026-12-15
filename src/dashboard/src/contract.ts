@@ -432,6 +432,7 @@ export const LINK_ASK_KINDS = [
   "question",
   "rounds",
   "rule",
+  "spend",
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 

@@ -22,6 +22,7 @@ const KIND_BADGES: Record<LinkAskKind, string> = {
   question: "Question",
   rounds: "Review rounds",
   rule: "Rule break",
+  spend: "Agent spend budget",
 };
 
 const EMPTY =

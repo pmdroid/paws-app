@@ -241,6 +241,7 @@ import {
   isWorkItemRepositoryQuestionSteps,
   saveLinearSessionContextSteps,
   settleLinearCommentsSteps,
+  takeSpendSplitTurnSteps,
   workItemForSessionSteps,
 } from "../db";
 import { journal, journalCaught } from "../journal";
@@ -4718,6 +4719,7 @@ export class Orchestrator {
       split: await splitLimit(this.store, this.tracker, item),
       size: head ? (await this.candidateSizes(item, base, [head]))[0] : undefined,
       held: { queue: job.queue, jobKey: job.jobKey, payload: job.payload },
+      publicUrl: this.options.publicUrl ?? null,
       now: this.now(),
     });
     if (held) await this.flush();
@@ -5768,6 +5770,7 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
+      await this.store.run((q) => takeSpendSplitTurnSteps(q, item.id));
       workBefore = await workMark(this.sessionActivityState(), item.id);
       const executed = await executeItem({
         role: "implementer",

@@ -199,11 +199,13 @@ export function* itemAgentSpendSteps(q: Q, itemId: string) {
       .select({
         micros: sql`coalesce(sum(${u.costMicros}), 0)`.mapWith(Number),
         runs: sql`count(distinct ${u.runId})`.mapWith(Number),
+        unknownMicros:
+          sql`coalesce(sum(${u.costMicros}) FILTER (WHERE ${u.review} IS NULL), 0)`.mapWith(Number),
       })
       .from(u)
-      .where(and(eq(u.itemId, itemId), eq(u.review, false))),
+      .where(and(eq(u.itemId, itemId), sql`${u.review} IS NOT TRUE`)),
   );
-  return row ?? { micros: 0, runs: 0 };
+  return row ?? { micros: 0, runs: 0, unknownMicros: 0 };
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
