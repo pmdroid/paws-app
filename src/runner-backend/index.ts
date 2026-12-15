@@ -2496,11 +2496,11 @@ export function createRemoteAgentRunner(options: {
           let recovering = false;
           const awaitingPublication = async () =>
             (recovering = await owned(function* (q) {
-              const { runId, generation } = assigned;
-              if (yield* awaitLostPublicationSteps(q, runId, generation, now())) return true;
-              const open = yield* runnerWorkAssignmentSteps(q, runId);
+              const { runId: lostRunId, generation } = assigned;
+              if (yield* awaitLostPublicationSteps(q, lostRunId, generation, now())) return true;
+              const open = yield* runnerWorkAssignmentSteps(q, lostRunId);
               if (open?.generation === generation && open.lostAt != null && open.endedAt === null)
-                yield* endLostRunnerWorkSteps(q, runId, generation, now(), false);
+                yield* endLostRunnerWorkSteps(q, lostRunId, generation, now(), false);
               return false;
             }));
           // Publication recovery outlives the turn's deadline: it ends with a result or ends the work.

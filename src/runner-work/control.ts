@@ -380,8 +380,6 @@ export function createRunnerWork(options: {
       work.generation !== generation ||
       work.runnerFence !== identity.fence ||
       work.endedAt !== null ||
-      // Lost work awaiting publication recovery issues no grant: its runner no longer runs it.
-      work.lostAt != null ||
       (lapsed &&
         (work.leaseUntil + RUNNER_LEASE_GRACE_MS <= at ||
           // Whether the runner's latest heartbeat named this run among the work it still runs.
@@ -1258,6 +1256,8 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const work = yield* liveSteps(q, input.runnerId, input.runId, input.generation, now());
         if (work.commandId !== input.commandId) throw new Error("Run command changed.");
+        // Lost work awaiting publication recovery issues no grant: its runner no longer runs it.
+        if (work.lostAt != null) throw new RunnerWorkFencedError("Lost runner work is fenced.");
         const token = workspaceSecret();
         const leaseUntil =
           work.leaseUntil > now() ? work.leaseUntil : yield* renewSteps(q, work, now());
