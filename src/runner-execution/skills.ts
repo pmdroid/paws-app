@@ -435,7 +435,16 @@ function share(path: string, gid: number, mode: number): void {
     if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
     journalCaught(error, "skills.share.chownSync", null, "runner is not in the home's group");
   }
-  chmodSync(path, mode);
+  const info = lstatSync(path);
+  const wanted = info.isDirectory() ? mode | 0o2000 : mode;
+  if ((info.mode & 0o7777) === wanted) return;
+  try {
+    chmodSync(path, wanted);
+  } catch (error) {
+    if (wanted === mode || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    journalCaught(error, "skills.share.chmodSync", null, "service refuses setgid");
+    chmodSync(path, mode);
+  }
 }
 
 function repairTree(path: string, gid: number): void {

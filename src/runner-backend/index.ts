@@ -3376,7 +3376,8 @@ export function createRemoteAgentRunner(options: {
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
             move.from = selected.id;
-            move.repository = `${assigned.repository.owner}/${assigned.repository.repo}`;
+            if (assigned.repository)
+              move.repository = `${assigned.repository.owner}/${assigned.repository.repo}`;
             move.waiting = false;
             throw new RetryableRunnerError(
               selected.id,
