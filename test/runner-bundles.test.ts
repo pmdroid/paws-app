@@ -9,6 +9,7 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
+import * as recovery from "../src/runner-backend";
 import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
 import { createRunnerWork, type RunnerWork } from "../src/runner-work";
 import * as ws from "../src/workspace";
@@ -17,6 +18,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
+type EditableCommand = { repository: { baseSha: string }; inputFiles?: object[] };
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const remoteUrl = "https://github.com/fixture/repository.git";
 const repository = { owner: "fixture", repo: "repository", remoteUrl, baseSha: "a".repeat(40) };
@@ -444,13 +446,17 @@ describe("run bundles", () => {
       ref: string,
       expected: string | null,
       r = receipt,
-      beforePush?: () => Promise<void>,
+      beforePush?: bundles.StoredBundlePublication["beforePush"],
     ) =>
       bundles.publishStoredBundle(r, {
         ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
       });
-    return { base, candidate, remote, publish, calls, wrong, client, reads: () => reads };
+    const pushed: recovery.PublishReceipt = async (r, p) => {
+      await publish(p.ref, p.expected, (await b.receipt(r.id, r.workspaceId))!, p.beforePush);
+    };
+    const fixture = { base, candidate, remote, publish, pushed, calls, wrong, client };
+    return { ...fixture, access, receipt, reads: () => reads };
   }
 
   test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
@@ -512,5 +518,123 @@ describe("run bundles", () => {
     expect(await s.publish("fix#123", s.base)).toEqual({ ref: "fix#123", head: s.candidate });
     expect(sh(s.remote, "git rev-parse 'fix#123'")).toBe(s.candidate);
     expect(s.calls).toContain("GET /repos/fixture/repository/git/ref/heads/fix%23123");
+  });
+
+  async function patchCommand(commandId: string, edit: (command: EditableCommand) => void) {
+    const envelope = await db.run((q) => store.runnerCommandEnvelopeSteps(q, commandId));
+    const signed = JSON.parse(envelope!) as { payload: string };
+    const command = JSON.parse(Buffer.from(signed.payload, "base64url").toString("utf8"));
+    edit(command);
+    signed.payload = Buffer.from(JSON.stringify(command)).toString("base64url");
+    const patched = { envelope: signed };
+    const where = (q: store.Q) => eq(q.t.runnerCommand.id, commandId);
+    await seed(db, (q) => q.orm.update(q.t.runnerCommand).set(patched).where(where(q)));
+  }
+  const setWhere = (table: "runnerWork" | "workItem", id: string, values: object) =>
+    seed(db, (q) =>
+      table === "runnerWork"
+        ? q.orm.update(q.t.runnerWork).set(values).where(eq(q.t.runnerWork.runId, id))
+        : q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)),
+    );
+
+  async function lostCandidate(name: string) {
+    const s = await storedCandidate(name);
+    const { runId, commandId, itemId } = s.access;
+    await patchCommand(commandId, (command) => (command.repository.baseSha = s.base));
+    await setWhere("workItem", itemId, { branchName: "paws/item" });
+    const schedule = (q: store.Q) => store.scheduleLostPublicationSteps(q, runId, 1, clock);
+    expect(await db.transaction(schedule)).toBe(true);
+    expect(await db.transaction(schedule)).toBe(true);
+    const jobKey = `${recovery.PUBLICATION_RECOVERY_JOB}:${runId}:1`;
+    const jobs = await db.run((q) =>
+      q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, jobKey))),
+    );
+    expect(jobs.map((job) => job.payload)).toEqual([{ receiptId: s.receipt.id }]);
+    const results = () =>
+      db.run((q) =>
+        q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, runId))),
+      );
+    const commands = async () =>
+      (await db.run((q) => q.all(q.orm.select().from(q.t.runnerCommand)))).length;
+    const claim = { current: true };
+    const context: store.JobContext = {
+      signal: new AbortController().signal,
+      isCurrent: async () => claim.current,
+      // oxlint-disable-next-line require-yield
+      *isCurrentSteps() {
+        return claim.current;
+      },
+      extendLease: async () => claim.current,
+    };
+    const pushes: string[] = [];
+    const run = (publish: recovery.PublishReceipt = s.pushed) =>
+      recovery.publicationRecoveryHandler(
+        db,
+        async (r, p) => {
+          pushes.push(`${p.ref} ${p.expected}`);
+          await publish(r, p);
+        },
+        (q, id, workspaceId) => work.scopeSteps(q, id, workspaceId),
+        now,
+      )(jobs[0] as unknown as store.Job, context);
+    const tip = () => sh(s.remote, "git rev-parse paws/item");
+    return { ...s, run, results, commands, claim, pushes, tip, runId };
+  }
+
+  test("recover_publication pushes a sealed candidate once and records its result once", async () => {
+    const r = await lostCandidate("recover");
+    const before = await r.commands();
+    await r.run(async (receipt, p) => {
+      await r.pushed(receipt, p);
+      r.claim.current = false;
+    });
+    expect(r.tip()).toBe(r.candidate);
+    expect(await r.results()).toHaveLength(0);
+    r.claim.current = true;
+    await r.run();
+    await r.run();
+    expect(r.reads()).toBe(1);
+    expect(r.pushes).toEqual([`paws/item ${r.base}`, `paws/item ${r.base}`]);
+    const recorded = await r.results();
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ generation: 1, commandId: r.access.commandId });
+    expect(recorded[0]!.payload).toMatchObject({
+      candidateSha: r.candidate,
+      stopReason: "end_turn",
+    });
+    expect(await r.commands()).toBe(before);
+  });
+
+  test("recover_publication leaves a moved branch, stale work, private inputs or a cancelled item alone", async () => {
+    const r = await lostCandidate("guards");
+    sh(r.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    const theirs = r.tip();
+    await r.run();
+    expect(r.tip()).toBe(theirs);
+    sh(r.remote, `git update-ref refs/heads/paws/item ${r.base}`);
+
+    const generation = (value: number) => setWhere("runnerWork", r.runId, { generation: value });
+    await generation(2);
+    await r.run();
+    await generation(1);
+    await r.run(async (receipt, p) => {
+      await generation(2);
+      await r.pushed(receipt, p);
+    });
+    await generation(1);
+    r.claim.current = false;
+    await r.run();
+    r.claim.current = true;
+    const file = { id: 0, path: "f", mimeType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) };
+    await patchCommand(r.access.commandId, (command) => (command.inputFiles = [file]));
+    await r.run();
+    expect(r.tip()).toBe(r.base);
+
+    await setWhere("workItem", r.access.itemId, { state: "cancelled" });
+    const pushes = r.pushes.length;
+    await r.run();
+    expect(r.pushes).toHaveLength(pushes);
+    expect(r.tip()).toBe(r.base);
+    expect(await r.results()).toHaveLength(0);
   });
 });

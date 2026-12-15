@@ -31,6 +31,7 @@ import {
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
   withRejectedFields,
+  type RunnerCommand,
   type RunnerResult,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
@@ -54,6 +55,65 @@ function followUpsSupported(version: string | null): boolean {
 }
 
 const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
+
+type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
+
+export function* recordRunnerResultSteps(
+  q: Q,
+  input: {
+    runnerId: string;
+    runId: string;
+    generation: number;
+    command: ResultCommand;
+    result: RunnerResult;
+    payload: string;
+    at: number;
+    incrementUsage?: MetricsRecorder["incrementCounter"];
+  },
+) {
+  const { command, result, at } = input;
+  const woke = yield* insertRunnerResultSteps(q, {
+    runId: input.runId,
+    generation: input.generation,
+    commandId: command.id,
+    payload: input.payload,
+    receivedAt: at,
+  });
+  if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
+  const drained =
+    result.failureReason === "out_of_memory" &&
+    (yield* drainRunnerOutOfMemorySteps(q, {
+      runnerId: input.runnerId,
+      runId: input.runId,
+      now: at,
+    }));
+  if (command.type !== "checks") {
+    if (result.agentLimits)
+      yield* recordRunnerAgentUsageSteps(q, {
+        runnerId: input.runnerId,
+        agent: command.profile.agent,
+        limits: result.agentLimits,
+        observedAt: at,
+      });
+    yield* recordAgentUsageSteps(q, input.incrementUsage ?? incrementCounter, {
+      runId: input.runId,
+      generation: input.generation,
+      commandId: command.id,
+      itemId: command.itemId,
+      workspaceId: command.workspaceId,
+      repository: command.repository
+        ? `${command.repository.owner}/${command.repository.repo}`
+        : null,
+      agent: command.profile.agent,
+      model: result.identity?.model ?? command.profile.model ?? null,
+      accountId: command.account?.accountId ?? null,
+      observedAt: at,
+      agentLimits: result.agentLimits,
+      ...(result.usage ? { usage: result.usage } : {}),
+    });
+  }
+  return { woke, drained };
+}
 
 export function createRunnerResults(options: {
   store: Db;
@@ -141,47 +201,10 @@ export function createRunnerResults(options: {
           if (!existing) throw new Error("Runner result is immutable.");
           return { duplicate: true };
         }
-        const at = now();
-        woke = yield* insertRunnerResultSteps(q, {
-          runId: input.runId,
-          generation: input.generation,
-          commandId: command.id,
-          payload,
-          receivedAt: at,
-        });
-        if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
-        if (result.failureReason === "out_of_memory")
-          drained = yield* drainRunnerOutOfMemorySteps(q, {
-            runnerId: input.runnerId,
-            runId: input.runId,
-            now: at,
-          });
-        if (command.type !== "checks") {
-          if (result.agentLimits) {
-            yield* recordRunnerAgentUsageSteps(q, {
-              runnerId: input.runnerId,
-              agent: command.profile.agent,
-              limits: result.agentLimits,
-              observedAt: at,
-            });
-          }
-          yield* recordAgentUsageSteps(q, options.incrementUsage ?? incrementCounter, {
-            runId: input.runId,
-            generation: input.generation,
-            commandId: command.id,
-            itemId: command.itemId,
-            workspaceId: command.workspaceId,
-            repository: command.repository
-              ? `${command.repository.owner}/${command.repository.repo}`
-              : null,
-            agent: command.profile.agent,
-            model: result.identity?.model ?? command.profile.model ?? null,
-            accountId: command.account?.accountId ?? null,
-            observedAt: at,
-            agentLimits: result.agentLimits,
-            ...(result.usage ? { usage: result.usage } : {}),
-          });
-        }
+        ({ woke, drained } = yield* recordRunnerResultSteps(q, {
+          ...{ runnerId: input.runnerId, runId: input.runId, generation: input.generation },
+          ...{ command, result, payload, at: now(), incrementUsage: options.incrementUsage },
+        }));
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);

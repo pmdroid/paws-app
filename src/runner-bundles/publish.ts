@@ -27,7 +27,7 @@ export type StoredBundlePublication = {
   remoteUrl?: string;
   gitExec?: GitExec;
   /** Runs after the bundle is read and checked, right before the push; throwing cancels it. */
-  beforePush?: () => Promise<void>;
+  beforePush?: (candidate: { git: (args: string[]) => Promise<string> }) => Promise<void>;
 };
 
 export async function publishStoredBundle(
@@ -75,7 +75,7 @@ export async function publishStoredBundle(
     if (!heads.split("\n").some((line) => line.split(" ")[0] === head))
       throw new RunBundleCorruptError("Run bundle does not carry its receipt's candidate");
     await local(["update-ref", STORED_BUNDLE, `${head}^{commit}`]);
-    await input.beforePush?.();
+    await input.beforePush?.({ git: async (args) => (await local(args)).stdout });
     if (!hidden) {
       const access = { tokenProvider: input.tokenProvider, remoteUrl, gitExec };
       const push = { worktree: repository, ref: STORED_BUNDLE, expected: input.expected };
