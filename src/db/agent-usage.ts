@@ -1,4 +1,16 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  notExists,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { ulid } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import {
@@ -194,16 +206,20 @@ export function* itemAgentSpendSteps(
   q: Q,
   itemId: string,
 ): Steps<{ micros: number; runs: number; lastAt: number | null }> {
-  const { agentUsage: u } = q.t;
+  const { agentUsage: u, runnerCommand: c, run: r } = q.t;
+  const review = q.orm
+    .select({ id: c.id })
+    .from(c)
+    .where(and(eq(c.id, u.commandId), eq(c.kind, "review")));
   const row = yield* q.one(
     q.orm
       .select({
         micros: sql`coalesce(sum(${u.costMicros}), 0)`.mapWith(Number),
-        runs: sql`count(distinct ${u.runId})`.mapWith(Number),
+        runs: sql`(select count(*) from ${r} where ${r.itemId} = ${itemId})`.mapWith(Number),
         lastAt: sql<string | number | null>`max(${u.observedAt})`,
       })
       .from(u)
-      .where(eq(u.itemId, itemId)),
+      .where(and(eq(u.itemId, itemId), notExists(review))),
   );
   const lastAt = row?.lastAt ?? null;
   return {

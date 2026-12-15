@@ -186,6 +186,24 @@ test("the item page shows each round, the open findings and the three choices", 
   expect(page).toContain("A reply in Linear counts as Rethink the approach");
 });
 
+test("the item page offers Keep going, Split and Stop for a spend budget ask", () => {
+  const snapshot = withRounds();
+  snapshot.questions[0]!.linkAsk!.rounds = {
+    rounds: [],
+    open: [],
+    bugClass: null,
+    limit: null,
+    spendUsd: 60,
+    split: true,
+  };
+  const page = render(model({ snapshot, route: { view: "issues", id: "ENG-103" } })).content;
+  expect(page).toContain("Agent spend budget");
+  expect(page).toContain('value="continue">Keep going (+$60)</button>');
+  expect(page).toContain('value="split">Split the issue</button>');
+  expect(page).toContain('value="stop">Stop</button>');
+  expect(page).not.toContain('value="rethink"');
+});
+
 test("Needs you shows a high-risk item with a Review risk button", () => {
   const html = render(model({ snapshot: withRisk() })).content;
   expect(html).toContain('href="/issues/ENG-103#risk"');

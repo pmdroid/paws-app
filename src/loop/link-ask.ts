@@ -548,7 +548,11 @@ export async function guideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
     // On a rounds ask the reply is Rethink the approach, with the reply as the note.
     const rethink = linkAsk.kind === "rounds";
-    const split = rethink && !!linkAsk.rounds?.split && /^\s*split[.!]?\s*$/i.test(input.body);
+    const split =
+      rethink &&
+      !linkAsk.rounds?.spend &&
+      !!linkAsk.rounds?.split &&
+      /^\s*split[.!]?\s*$/i.test(input.body);
     const answered = yield* answerQuestionSteps(q, question.id, {
       answer: `${split ? "split" : rethink ? "rethink" : "guidance"}: ${input.body}`,
       answeredBy: input.answeredBy,

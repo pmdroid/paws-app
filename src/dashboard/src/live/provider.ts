@@ -2451,6 +2451,9 @@ export async function questionsFor(
                       open: linkAsk.rounds.open,
                       bugClass: linkAsk.rounds.bugClass,
                       limit: linkAsk.rounds.limit,
+                      ...(linkAsk.rounds.spend
+                        ? { spendUsd: linkAsk.rounds.spend.stepUsd, split: !!linkAsk.rounds.split }
+                        : {}),
                     },
                   }),
             },

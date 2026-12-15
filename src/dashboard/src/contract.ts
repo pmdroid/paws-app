@@ -508,6 +508,9 @@ export interface StatusReviewRounds {
   bugClass: string | null;
   /** How many more rounds Keep going grants, when the policy says. */
   limit: number | null;
+  /** On a spend budget ask: the dollars Keep going adds, and whether Split is offered. */
+  spendUsd?: number;
+  split?: boolean;
 }
 
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
@@ -2552,6 +2555,9 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),
     limit: optionalCount(body, "limit", path),
+    ...(typeof body.spendUsd === "number"
+      ? { spendUsd: body.spendUsd, split: optionalBoolean(body, "split") }
+      : {}),
   };
 }
 

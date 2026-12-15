@@ -1,4 +1,5 @@
 import {
+  applyWorkItemEventSteps,
   emitJobReady,
   getWorkItemSteps,
   itemAgentSpendSteps,
@@ -35,9 +36,14 @@ export async function spendOverBudget(
   const baseUsd =
     (typeof limitUsd === "function" ? await limitUsd() : limitUsd) ?? DEFAULT_ITEM_SPEND_USD;
   if (baseUsd <= 0) return null;
-  const budgetUsd = baseUsd * (1 + asks.filter((ask) => ask.decision === "continue").length);
-  if (spend.micros < budgetUsd * 1_000_000) return null;
-  return { micros: spend.micros, runs: spend.runs, budgetUsd, stepUsd: baseUsd };
+  const budget = asks
+    .filter((ask) => ask.decision === "continue")
+    .reduce(
+      (sum, ask) => sum + Math.round(ask.rounds!.spend!.stepUsd * 1e6),
+      Math.round(baseUsd * 1e6),
+    );
+  if (spend.micros < budget) return null;
+  return { micros: spend.micros, runs: spend.runs, budgetUsd: budget / 1e6, stepUsd: baseUsd };
 }
 
 export async function askSpendBudget(
@@ -58,7 +64,8 @@ export async function askSpendBudget(
     const item = yield* getWorkItemSteps(q, input.item.id);
     if (item === null || item.state === "cancelled" || item.cancelRequested) return false;
     yield* askWithLinkSteps(q, {
-      item,
+      item:
+        item.state === "queued" ? yield* applyWorkItemEventSteps(q, item.id, "dispatched") : item,
       runId: item.currentRunId,
       kind: "rounds",
       head: input.head,
