@@ -30,7 +30,8 @@ import {
 } from "./run/env";
 import { scrubText } from "./run/scrub";
 import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
-import { git, readHead, resolveCommit } from "./run/exec";
+import { changedLines, git, highRiskGlobsAt, readHead, resolveCommit } from "./run/exec";
+import { routeSkips, type CloseoutRoute } from "./evaluate/route";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
 import {
@@ -168,6 +169,7 @@ export type CloseoutSessionOptions = {
   testRetries?: readonly { id: string; key: string; attempt: number; files: readonly string[] }[];
   focus?: CloseoutFocus;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
+  route?: CloseoutRoute;
 };
 
 export type CloseoutFocus = {
@@ -272,7 +274,7 @@ type Prepared =
       rules: ListedRule[];
       published: PublishedEvidence[];
       deferred: Deferred;
-      skipped: ReadonlyMap<string, "from_ci" | "carried">;
+      skipped: ReadonlyMap<string, "from_ci" | "carried" | "skipped">;
       policyChanged: boolean;
     };
 
@@ -292,7 +294,7 @@ export function createCloseoutSession(
   options: CloseoutSessionOptions,
 ): CloseoutSession {
   const memory = new Map<string, ItemMemory>();
-  const skipped = new Map<string, "from_ci" | "carried">();
+  const skipped = new Map<string, "from_ci" | "carried" | "skipped">();
   for (const id of options.carried ?? []) skipped.set(id, "carried");
   for (const id of options.fromCi ?? []) skipped.set(id, "from_ci");
   let fingerprint: string | undefined;
@@ -388,6 +390,7 @@ export function createCloseoutSession(
       ...(rulecheck ? [rulecheck] : []),
       ...select(policy, paths, options.probeChecks),
     ];
+    const routed = await routedReviews(workspace, options.route, policy);
     return {
       kind: "ready",
       policy,
@@ -395,7 +398,9 @@ export function createCloseoutSession(
       rules: options.probeChecks ? [] : selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
-      skipped,
+      skipped: routed.size
+        ? new Map([...skipped, ...[...routed.keys()].map((id) => [id, "skipped"] as const)])
+        : skipped,
       policyChanged: changesPolicyInput(policy, paths),
     };
   };
@@ -501,6 +506,7 @@ export function createCloseoutSession(
           if (prepared.kind === "empty") return `No closeout check ${id}. Call list_checks.`;
           const skip = prepared.skipped.get(id);
           if (skip && prepared.required.some((item) => item.id === id)) {
+            if (skip === "skipped") return `Check ${id} was skipped by the task's route.`;
             return skip === "from_ci"
               ? `Check ${id} was taken from CI.`
               : `Check ${id} was carried from an earlier pass.`;
@@ -1858,6 +1864,23 @@ async function changedPaths(
   const listed = await listChanges(workspace, base);
   if (listed === undefined) return needed ? { ok: false } : { ok: true, paths: ["."], base };
   return { ...listed, base };
+}
+
+async function routedReviews(
+  workspace: string,
+  route: CloseoutRoute | undefined,
+  policy: TreePolicy,
+): Promise<Map<string, string>> {
+  if (!route || !(await clean(workspace))) return new Map();
+  const base = await comparisonBase(workspace);
+  if (base === undefined) return new Map();
+  const env = commandEnv();
+  const listed = await listChanges(workspace, base);
+  return routeSkips(route, policy.items, "beforePR", {
+    paths: listed?.paths,
+    lines: await changedLines(workspace, base, "HEAD", env),
+    baseHighRiskGlobs: await highRiskGlobsAt(workspace, base, env),
+  });
 }
 
 async function comparisonBase(workspace: string): Promise<string | undefined> {

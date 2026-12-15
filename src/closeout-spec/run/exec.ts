@@ -5,6 +5,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import {
+  HIGH_RISK_PATHS_FILE,
+  HIGH_RISK_PATHS_FILE_MAX_BYTES,
+  parseHighRiskPathsFile,
+} from "../../core";
 import { changedLinesDiffArgs, parseChangedLines, type ChangedLines } from "../review/changed";
 import type { CommandRunRequest, CommandRunResult, CommandRunner } from "../types";
 import {
@@ -244,6 +249,23 @@ export async function changedLines(
       const [added, removed] = line.split("\t");
       return total + (added === "0" ? 0 : Number(added) || 1) + (Number(removed) || 0);
     }, 0);
+}
+
+export async function highRiskGlobsAt(
+  cwd: string,
+  commit: string,
+  env: Record<string, string>,
+): Promise<string[] | undefined> {
+  const listed = await git(cwd, ["ls-tree", "-z", commit, "--", HIGH_RISK_PATHS_FILE], env);
+  if (!listed.ok) return undefined;
+  const entry = listed.stdout.toString("utf8");
+  if (entry === "") return [];
+  if (!entry.startsWith("100")) return undefined;
+  const blob = await git(cwd, ["cat-file", "blob", `${commit}:${HIGH_RISK_PATHS_FILE}`], env);
+  if (!blob.ok) return undefined;
+  return parseHighRiskPathsFile(
+    blob.stdout.subarray(0, HIGH_RISK_PATHS_FILE_MAX_BYTES).toString("utf8"),
+  );
 }
 
 /** Head lines added or changed in `base..head`, or undefined when the diff cannot be read. */

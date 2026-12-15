@@ -12,6 +12,7 @@ export type CloseoutRunInput = {
   baseSha: string;
   headSha: string;
   rulecheck?: RulecheckEvaluation;
+  route?: GateInput["route"];
 };
 
 export type CloseoutVerdict = {
@@ -56,6 +57,7 @@ export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
           ...(input.taskLabel ? { taskLabel: input.taskLabel } : {}),
           base: input.baseSha,
           head: input.headSha,
+          ...(input.route ? { route: input.route } : {}),
         }),
       );
   return { run: evaluate(runCloseoutGate), decide: evaluate(decideCloseoutGate) };
