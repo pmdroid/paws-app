@@ -356,8 +356,7 @@ test("two rounds running with new P1s use each round's judged failed reviews and
   expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c:3"])).toBeNull();
   expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBeNull();
   expect(early(["one|failed|P1|a.ts:1|pre"], ["one|failed|P1|b.ts:2"])).toBeNull();
-  expect(early(["one|failed|P1|a.ts:1||P0"], ["one|failed|P1|b.ts:2||P0"])).toBeNull();
-  expect(
-    early(["a|passed|P2|same.ts:1", "b|failed|P1|x.ts:9"], ["a|failed|P1|same.ts:1"]),
-  ).toBeNull();
+  expect(early(["one|failed|P1|a.ts:1||P0"], ["one|failed|P1|b.ts:2||P0"])).toBe(2);
+  expect(early(["one|failed|P1|a.ts:1"], ["one|passed|P2|c:3"], ["one|failed|P1|b:2"])).toBeNull();
+  expect(early(["a|passed|P2|s:1", "b|failed|P1|x:9"], ["a|failed|P1|s:1"])).toBeNull();
 });

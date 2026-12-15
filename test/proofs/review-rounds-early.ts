@@ -27,7 +27,7 @@ const commit = (cwd: string): FakeStep[] => [
 export default {
   covers: ["src/loop/review-rounds.ts", "src/loop/orchestrator.ts", "src/questions/link-ask.ts"],
   summary:
-    "Rounds 1 and 2 each fail with a new P1, so Paws asks the review-rounds question with a round left; Allow more rounds runs exactly one more round, though the policy allows five.",
+    "Two failed rounds with new P1s ask early; Allow more rounds runs exactly one more round.",
   publicUrl: "https://paws.example",
   restoreCandidateCommits: true,
   remoteExecution: storedCandidate.remoteExecution,

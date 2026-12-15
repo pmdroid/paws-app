@@ -8762,7 +8762,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
     const before = new Set(attempts(false));
     const spent = attempts(true).some((attempt) => !before.has(attempt));
-    const since = asks.findLast((ask) => ask.decidedAt !== null && !ask.rounds?.early)?.decidedAt;
+    const since = asks.findLast(
+      (ask) => ask.decidedAt !== null && !(ask.rounds?.early && ask.decision === "continue"),
+    )?.decidedAt;
     const early = asks.some((ask) => ask.headCommit === result.head)
       ? null
       : newP1sTwoRoundsRunning(runs, result.head, since ?? 0);

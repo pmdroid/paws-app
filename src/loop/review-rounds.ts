@@ -26,27 +26,28 @@ export function newP1sTwoRoundsRunning(
 ): number | null {
   const decided = runs.filter((run) => run.decision !== null && run.decision !== "superseded");
   const current = decided.findLast((run) => run.head === head);
-  const failed = (step: CloseoutStepRecord) =>
-    step.kind === "review" && (step.state === "failed" || step.state === "exhausted");
+  const review = (step: CloseoutStepRecord, ...states: string[]) =>
+    step.kind === "review" && states.includes(step.state);
+  const failed = (step: CloseoutStepRecord) => review(step, "failed", "exhausted");
   const latest = new Map<string, CloseoutProgressRecord>();
   for (const run of decided.toSorted((left, right) => left.startedAt - right.startedAt))
-    if (run.base === current?.base && run.policyDigest === current.policyDigest)
+    if (run.taskId === current?.taskId && run.policyDigest === current.policyDigest)
       latest.set(run.head, run);
   const rounds = [...latest.values()]
-    .filter((run) => run.steps.some(failed))
+    .filter((run) => run.steps.some((step) => review(step, "passed", "failed", "exhausted")))
     .map((run) => ({
       run,
-      findings: run.steps.flatMap((step) =>
-        (step.findings ?? "").split(/\n(?=P[0-3] )/).flatMap((line, index) => {
-          const location = /^P[0-3] (.*?): /s.exec(line)?.[1]?.trim();
-          const p1 =
-            failed(step) &&
-            step.findingSeverities?.[index] === "P1" &&
-            "P1" <= (step.failOn ?? "") &&
-            !step.preExisting?.includes(index);
-          return location === undefined ? [] : [{ location, p1 }];
-        }),
-      ),
+      failed: run.steps.some(failed),
+      findings: run.steps.flatMap((step) => {
+        let index = 0;
+        return (step.findings ?? "").split("\n").flatMap((line) => {
+          const severity = step.findingSeverities?.[index];
+          const location = line.startsWith(`${severity} `) && /^P[0-3] (.*?): /.exec(line)?.[1];
+          if (!review(step, "passed", "failed", "exhausted") || !location) return [];
+          const pre = step.preExisting?.includes(index++);
+          return [{ location: location.trim(), p1: failed(step) && severity === "P1" && !pre }];
+        });
+      }),
     }));
   const fresh = (index: number) =>
     rounds[index]!.findings.some(
@@ -54,7 +55,7 @@ export function newP1sTwoRoundsRunning(
         finding.p1 &&
         !rounds[index - 1]?.findings.some((prior) => prior.location === finding.location),
     );
-  const count = rounds.filter((round) => round.run.startedAt > since).length;
+  const count = rounds.filter((round) => round.failed && round.run.startedAt > since).length;
   const last = rounds.at(-1)?.run.head === head ? rounds.length - 1 : -1;
   return count >= 2 && last > 0 && fresh(last) && fresh(last - 1) ? count : null;
 }
