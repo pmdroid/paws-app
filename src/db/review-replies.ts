@@ -20,6 +20,7 @@ export type ReviewReplyRecord = {
   commentId: number | null;
   threadId: string | null;
   author: string | null;
+  authorBot: boolean;
   excerpt: string;
   recordedAt: number;
   outcome: ReviewReplyOutcome | null;
@@ -32,7 +33,7 @@ export type ReviewReplyRecord = {
 export type NewReviewReply = Pick<
   ReviewReplyRecord,
   "number" | "pullNumber" | "target" | "commentId" | "threadId" | "author" | "excerpt"
->;
+> & { authorBot?: boolean };
 
 type ReviewReplyHandoff = {
   itemId: string;
@@ -72,6 +73,7 @@ export function* recordReviewRepliesSteps(q: Q, input: ReviewReplyHandoff): Step
           commentId: reply.commentId,
           threadId: reply.threadId,
           author: reply.author,
+          authorBot: reply.authorBot ?? false,
           excerpt: reply.excerpt,
           recordedAt: input.now,
         })

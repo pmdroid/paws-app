@@ -27,6 +27,7 @@ export type ReviewThread = {
   line: number | null;
   outdated: boolean;
   comments: ReviewThreadComment[];
+  openerBot?: boolean;
 };
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });

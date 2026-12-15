@@ -74,7 +74,7 @@ export function fakeMergeReadiness(head: string) {
               isResolved: boolean;
               comments?: {
                 totalCount: number;
-                nodes: { author: { login: string } | null; body: string }[];
+                nodes: { author: { login: string } | null; body: string; url?: string }[];
               };
             }[],
             pageInfo: { hasNextPage: false, endCursor: null as string | null },

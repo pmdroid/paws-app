@@ -50,8 +50,16 @@ export function withoutPawsComments(
 ): ReviewThread[] {
   return threads.flatMap((thread) => {
     const comments = thread.comments.filter((comment) => !isPawsComment(comment, appLogin));
-    return comments.length === 0 ? [] : [{ ...thread, comments }];
+    return comments.length === 0
+      ? []
+      : [{ ...thread, comments, openerBot: openerBot(thread, appLogin) }];
   });
+}
+
+function openerBot(thread: ReviewThread, appLogin: string | null = null): boolean {
+  if (thread.openerBot !== undefined) return thread.openerBot;
+  const first = thread.comments[0];
+  return first?.bot === true && !isPawsComment(first, appLogin);
 }
 
 export async function withoutUntrustedComments(
@@ -72,7 +80,7 @@ export async function withoutUntrustedComments(
     const comments = thread.comments.filter((comment) =>
       trustedFeedbackAuthor(user(comment), trust, linked, at),
     );
-    return comments.length === 0 ? [] : [{ ...thread, comments }];
+    return comments.length === 0 ? [] : [{ ...thread, comments, openerBot: openerBot(thread) }];
   });
 }
 
@@ -123,6 +131,7 @@ export function replyTargets(input: {
       commentId: first.databaseId ?? null,
       threadId: thread.id ?? null,
       author: first.author,
+      authorBot: openerBot(thread),
       excerpt: excerpt(
         `${thread.path ? `${thread.path}${thread.line === null ? "" : `:${thread.line}`}: ` : ""}${first.body}`,
       ),
@@ -168,7 +177,7 @@ export function replyTargets(input: {
 export function replyListSection(targets: readonly NewReviewReply[]): string {
   if (targets.length === 0) return "";
   return [
-    "Reply list. Paws replies to each entry on the pull request after Closeout accepts your fix, and resolves only the threads you fixed. Threads answered without a code change stay open for the reviewer. Do not reply or resolve on GitHub yourself. End your final message with a `Review replies` section that has one line for every entry, in this form:",
+    "Reply list. Paws replies to each entry on the pull request after Closeout accepts your fix, and resolves the threads you fixed. A bot's thread answered without a code change is resolved too; a person's thread answered without a code change stays open for them. Do not reply or resolve on GitHub yourself. End your final message with a `Review replies` section that has one line for every entry, in this form:",
     "R1 fixed: what you changed",
     "R2 not changed: your answer to a question or note",
     "R3 not changed: why you left it, for the reviewer to decide",
@@ -333,12 +342,13 @@ export type ReviewReplyGitHub = {
   replyToReviewComment(prNumber: number, commentId: number, body: string): Promise<void>;
   commentOnPullRequest(prNumber: number, body: string): Promise<void>;
   resolveReviewThread(threadId: string): Promise<void>;
+  threads?(prNumber: number): Promise<readonly ReviewThread[]>;
 };
 
 /**
  * Post every reported reply on pull request `pullNumber`, once each, and resolve the threads the
- * agent fixed. Failed replies stay unposted; failed resolutions leave threads open.
- * Process every row before reporting errors. Return the number of replies posted.
+ * agent fixed and the bot threads it answered. Failed replies stay unposted; failed resolutions
+ * leave threads open. Process every row before reporting errors. Return the number of replies posted.
  */
 export async function postReviewReplies(
   store: Db,
@@ -350,6 +360,8 @@ export async function postReviewReplies(
   const replies = await store.run((q) =>
     unpostedReviewRepliesSteps(q, input.itemId, input.pullNumber),
   );
+  let threads: Promise<readonly ReviewThread[]> | null = null;
+  const read = () => (threads ??= github.threads?.(input.pullNumber) ?? Promise.resolve([]));
   for (const reply of replies) {
     try {
       const body = replyBody(reply, input.head);
@@ -358,8 +370,9 @@ export async function postReviewReplies(
       else await github.commentOnPullRequest(input.pullNumber, quoted(reply, body));
       await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), false));
       posted += 1;
-      if (reply.target === "thread" && reply.threadId !== null && reply.outcome === "fixed") {
-        await github.resolveReviewThread(reply.threadId);
+      const thread = await replyThread(reply, read);
+      if (thread !== null && closes(thread)) {
+        await github.resolveReviewThread(thread.threadId);
         await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), true));
       }
     } catch (error) {
@@ -368,6 +381,25 @@ export async function postReviewReplies(
   }
   if (errors.length > 0) throw new AggregateError(errors, "GitHub review replies failed");
   return posted;
+}
+
+async function replyThread(
+  reply: ReviewReplyRecord,
+  read: () => Promise<readonly ReviewThread[]>,
+): Promise<(ReviewReplyRecord & { threadId: string }) | null> {
+  if (reply.target !== "thread") return null;
+  if (reply.threadId !== null) return { ...reply, threadId: reply.threadId };
+  if (reply.commentId === null) return null;
+  const thread = (await read()).find((candidate) =>
+    candidate.comments.some((comment) => comment.databaseId === reply.commentId),
+  );
+  if (thread?.id === undefined) return null;
+  return { ...reply, threadId: thread.id, authorBot: openerBot(thread) };
+}
+
+function closes(reply: ReviewReplyRecord): boolean {
+  if (reply.outcome === "fixed") return true;
+  return reply.authorBot && (reply.outcome === "not_changed" || reply.outcome === "answered");
 }
 
 function replyBody(reply: ReviewReplyRecord, head: string): string {

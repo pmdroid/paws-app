@@ -1,0 +1,1 @@
+ALTER TABLE "review_reply" ADD COLUMN "author_bot" boolean DEFAULT false NOT NULL;

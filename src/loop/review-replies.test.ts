@@ -483,6 +483,100 @@ describe("Paws replies to every handed-off comment", () => {
     expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
   });
 
+  test("a bot's thread answered without a change is resolved; a person's stays open", async () => {
+    const { db, github, replies } = await setup();
+    const thread = (number: number, author: string, authorBot: boolean) => ({
+      number,
+      pullNumber: 7,
+      target: "thread" as const,
+      commentId: 9000 + number,
+      threadId: `RT_${number}`,
+      author,
+      authorBot,
+      excerpt: "Stopped pods keep counting.",
+    });
+    await recordReplyTargets(
+      db,
+      "eng-1",
+      "restart-bots",
+      [
+        thread(1, "cursor[bot]", true),
+        thread(2, "cursor[bot]", true),
+        thread(3, "pascal", false),
+        thread(4, "cursor[bot]", true),
+      ],
+      1_000,
+    );
+    await report(
+      db,
+      "R1 not changed: Gaps are interpolated.\nR2 answered: It is.\nR3 not changed: Kept.\nR4 not changed: Kept.",
+    );
+    const failing = {
+      ...github,
+      resolveReviewThread: async (threadId: string) => {
+        if (threadId === "RT_4") throw new Error("GitHub unavailable");
+        await github.resolveReviewThread(threadId);
+      },
+    };
+    const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
+    await expect(postReviewReplies(db, input, failing)).rejects.toThrow(
+      "GitHub review replies failed",
+    );
+    expect(replies.replies.map((reply) => reply.commentId)).toEqual([9001, 9002, 9003, 9004]);
+    expect(replies.resolved).toEqual(["RT_1", "RT_2"]);
+    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
+  });
+
+  test("a reply recorded without its thread finds it by comment and resolves a bot's thread", async () => {
+    const { db, github, replies } = await setup();
+    const stored = (number: number) => ({
+      number,
+      pullNumber: 7,
+      target: "thread" as const,
+      commentId: 9000 + number,
+      threadId: null,
+      author: null,
+      authorBot: false,
+      excerpt: "Stopped pods keep counting.",
+    });
+    await recordReplyTargets(db, "eng-1", "restart-stored", [stored(1), stored(2)], 1_000);
+    await report(db, "R1 not changed: Gaps are interpolated.\nR2 not changed: Kept.");
+    const comment = (databaseId: number, author: string, bot: boolean) => ({
+      databaseId,
+      author,
+      bot,
+      body: "Stopped pods keep counting.",
+      reviewId: null,
+    });
+    const reads: number[] = [];
+    const withThreads = {
+      ...github,
+      threads: async (prNumber: number) => {
+        reads.push(prNumber);
+        return [
+          {
+            id: "RT_1",
+            path: null,
+            line: null,
+            outdated: false,
+            comments: [comment(9001, "cursor[bot]", true), comment(9100, "pascal", false)],
+          },
+          {
+            id: "RT_2",
+            path: null,
+            line: null,
+            outdated: false,
+            comments: [comment(9002, "pascal", false)],
+          },
+        ];
+      },
+    };
+    const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
+    expect(await postReviewReplies(db, input, withThreads)).toBe(2);
+    expect(replies.resolved).toEqual(["RT_1"]);
+    expect(reads).toEqual([7]);
+  });
+
   test("a permanently failed resolution leaves later replies and resolutions independent", async () => {
     const { db, github, replies } = await setup();
     await recordReplyTargets(
@@ -827,6 +921,41 @@ describe("Paws's own comments", () => {
           comments: [{ author: "paws-arcade[bot]", body: "Paws note", reviewId: 601 }],
         },
         {
+          id: "RT_3",
+          path: "src/c.ts",
+          line: 3,
+          outdated: false,
+          comments: [{ author: "cursor", bot: true, body: "Bug", reviewId: 601, databaseId: 3 }],
+        },
+        {
+          id: "RT_4",
+          path: "src/d.ts",
+          line: 4,
+          outdated: false,
+          comments: [
+            { author: "visitor", body: "Question", reviewId: 601, databaseId: 4 },
+            { author: "cursor", bot: true, body: "Agreed", reviewId: 601, databaseId: 5 },
+          ],
+        },
+        {
+          id: "RT_5",
+          path: "src/e.ts",
+          line: 5,
+          outdated: false,
+          openerBot: false,
+          comments: [{ author: "cursor", bot: true, body: "Agreed", reviewId: 601, databaseId: 6 }],
+        },
+        {
+          id: "RT_6",
+          path: "src/f.ts",
+          line: 6,
+          outdated: false,
+          comments: [
+            { author: "cursor", bot: true, body: "Bug", reviewId: 601, databaseId: 7 },
+            { author: "rev", body: "Agreed", reviewId: 601, databaseId: 8 },
+          ],
+        },
+        {
           id: "RT_2",
           path: "src/b.ts",
           line: 2,
@@ -843,6 +972,12 @@ describe("Paws's own comments", () => {
       ],
       comments: [],
     });
-    expect(targets.map((target) => [target.threadId, target.author])).toEqual([["RT_2", "rev"]]);
+    expect(targets.map((target) => [target.threadId, target.author, target.authorBot])).toEqual([
+      ["RT_3", "cursor", true],
+      ["RT_4", "visitor", false],
+      ["RT_5", "cursor", false],
+      ["RT_6", "cursor", true],
+      ["RT_2", "rev", false],
+    ]);
   });
 });

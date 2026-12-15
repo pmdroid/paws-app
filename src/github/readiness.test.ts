@@ -463,6 +463,26 @@ test("no CI still waits for unresolved review threads", async () => {
   expect(result).toMatchObject({ outcome: "pending", unresolvedThreads: 1 });
 });
 
+test("the thread wait names each open thread's link", async () => {
+  const url = "https://github.com/o/r/pull/1#discussion_r9";
+  const result = await readOnce(() => {
+    const response = noCi(new Date(Date.now() - 6 * 60_000).toISOString());
+    response.body.data.repository.pullRequest.reviewThreads.nodes = [
+      { isResolved: true },
+      {
+        isResolved: false,
+        comments: { totalCount: 1, nodes: [{ author: { login: "cursor" }, body: "bug", url }] },
+      },
+    ];
+    return response;
+  });
+  expect(result).toMatchObject({
+    outcome: "pending",
+    unresolvedThreads: 1,
+    message: `Waiting for 1 unresolved review thread: ${url}`,
+  });
+});
+
 test("an unresolved thread holds the merge unless all its comments are Paws's own", async () => {
   const bot = { author: { login: "paws-arcade" }, body: "noted" };
   const person = { author: { login: "octocat" }, body: "please fix" };

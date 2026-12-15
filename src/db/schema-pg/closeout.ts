@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -494,6 +495,7 @@ export const reviewReply = pgTable(
     commentId: bigint("comment_id", { mode: "number" }),
     threadId: text("thread_id"),
     author: text(),
+    authorBot: boolean("author_bot").notNull().default(false),
     excerpt: text().notNull(),
     recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),
     outcome: text(),
