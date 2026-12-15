@@ -130,7 +130,8 @@ export async function probeDependencySnapshots(
       ["queued", "code", "completed", false],
       ["running", "code", "completed", false],
       ["verifying", "code", "completed", false],
-      ["completed", "code", "completed", false],
+      ["completed", "code", "completed", true],
+      ["completed", "code", "started", false],
       ["cancelled", "code", "completed", false],
       ["merged", "code", "started", true],
       ["merged", "code", "canceled", true],
@@ -159,7 +160,7 @@ export async function probeDependencySnapshots(
       );
     }
     observed(
-      "Readiness distinguishes merged code, delivered tasks, manual completion and cancellation",
+      "Readiness distinguishes merged code, delivered tasks, Done unchanged code, manual completion and cancellation",
       cases,
     );
     lifecycle.issue.stateType = "started";

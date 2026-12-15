@@ -191,6 +191,7 @@ test("Managed blockers in another delegation require canonical delivery", async 
     });
     const item = intake.items[0]!;
     await saveTaskMode(f.db, item.id, "code");
+    f.lifecycle.issue.stateType = "started";
     await f.refresh();
     expect(await f.ready()).toBe(false);
     await setItem(f.db, item.id, { state: "completed" });
@@ -201,6 +202,72 @@ test("Managed blockers in another delegation require canonical delivery", async 
     expect(await f.ready()).toBe(true);
     await setItem(f.db, item.id, { cancelRequested: 1 });
     expect(await f.ready()).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+async function managedBlocker(f: Awaited<ReturnType<typeof fixture>>) {
+  f.tracker.epics.set("a", {
+    linearIssueId: "a",
+    identifier: "DEP-3",
+    title: "Code blocker",
+    description: null,
+    subIssues: [],
+  });
+  const intake = await intakeDelegatedIssue(f.db, f.tracker, { linearIssueId: "a", now: 2000 });
+  if (!intake.ok) throw new Error("Intake failed");
+  await recordLinearInstallation(f.db, {
+    organizationId: "org",
+    oauthClientId: "client",
+    appUserId: "app",
+    sessionId: "other-session",
+    teamId: "team",
+    observedAtMs: 2000,
+  });
+  await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
+    actorId: "linear-person",
+  });
+  return intake.items[0]!;
+}
+
+const held = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.db.run((q) => blockingIssuesSteps(q, f.target.itemId));
+
+test("A managed code blocker completed without a change releases its dependent once Linear is Done", async () => {
+  const f = await fixture();
+  try {
+    const item = await managedBlocker(f);
+    await saveTaskMode(f.db, item.id, "code");
+    await setItem(f.db, item.id, { state: "completed" });
+    f.lifecycle.issue.stateType = "started";
+    await f.refresh();
+    expect(await f.ready()).toBe(false);
+    expect(await held(f)).toEqual(["a"]);
+    f.lifecycle.issue.stateType = "completed";
+    await f.refresh();
+    expect(await f.ready()).toBe(true);
+    expect(await held(f)).toEqual([]);
+    for (const state of ["failed", "manual", "running", "cancelled"]) {
+      await setItem(f.db, item.id, { state });
+      expect(await f.ready()).toBe(state === "cancelled");
+    }
+    await setItem(f.db, item.id, { state: "completed", cancelRequested: 1 });
+    expect(await f.ready()).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("A managed response blocker completed in Paws releases its dependent whatever Linear says", async () => {
+  const f = await fixture();
+  try {
+    const item = await managedBlocker(f);
+    await saveTaskMode(f.db, item.id, "answer");
+    await setItem(f.db, item.id, { state: "completed" });
+    f.lifecycle.issue.stateType = "started";
+    await f.refresh();
+    expect(await f.ready()).toBe(true);
   } finally {
     await f.close();
   }

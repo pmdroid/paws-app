@@ -331,13 +331,16 @@ function blockerMerged(
     const blocker = byId.get(id);
     // A blocker outside the delegation follows its Paws work, or its Linear state without any.
     if (!blocker)
-      return (yield* managedBlockerSatisfiedSteps(q, target, id)) ?? states.get(id) === "completed";
+      return yield* managedBlockerSatisfiedSteps(q, target, id, states.get(id) === "completed");
     if (blocker.cancelRequested || blocker.state === "cancelled") return false;
     if (blocker.state === "manual") return states.get(id) === "completed";
     const mergeSha = target.inputs?.merges.has(blocker.id)
       ? target.inputs.merges.get(blocker.id)!
       : ((yield* getConfirmedRemoteMergeSteps(q, blocker.id))?.mergeSha ?? null);
-    return isBlockerSatisfied({ ...blocker, mergeSha });
+    return (
+      isBlockerSatisfied({ ...blocker, mergeSha }) ||
+      (blocker.state === "completed" && states.get(id) === "completed")
+    );
   };
 }
 

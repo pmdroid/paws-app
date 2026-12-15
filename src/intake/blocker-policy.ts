@@ -21,9 +21,14 @@ export function* managedBlockerSatisfiedSteps(
   q: Q,
   target: Target,
   issue: string,
-): Steps<boolean | null> {
+  linearCompleted: boolean,
+): Steps<boolean> {
   const item = yield* managedBlockerItemSteps(q, target, issue);
-  return item && !item.cancelRequested && isBlockerSatisfied(item);
+  if (!item) return linearCompleted;
+  return (
+    !item.cancelRequested &&
+    (isBlockerSatisfied(item) || (item.state === "completed" && linearCompleted))
+  );
 }
 
 export function* managedBlockerItemSteps(q: Q, target: Target, issue: string) {
