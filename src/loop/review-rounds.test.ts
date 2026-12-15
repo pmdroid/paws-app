@@ -330,32 +330,25 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
   ).toBe("rejected");
 });
 
-function round(
-  head: string,
-  startedAt: number,
-  spec: string,
-  extra: Partial<CloseoutStepRecord> = {},
-): CloseoutProgressRecord {
+function round(head: string, at: number, spec: string, extra: Partial<CloseoutStepRecord> = {}) {
   const found = spec.split(" ").map((entry) => entry.split("@") as [string, string]);
   const step = {
-    id: "independent-review",
-    kind: "review",
-    state: "failed",
+    ...{ id: "independent-review", kind: "review", state: "failed", failOn: "P1" },
     findings: found.map(([severity, location]) => `${severity} ${location}: x`).join("\n"),
     findingSeverities: found.map(([severity]) => severity.slice(0, 2)),
     findingLocations: found.map(([, location]) => location),
     preExisting: found.flatMap(([severity], index) => (severity.endsWith("*") ? [index] : [])),
-    failOn: "P1",
     ...extra,
   } as CloseoutStepRecord;
   return {
     ...{ id: head, itemId: "item", taskId: "task", base: "base", head, policyDigest: "p" },
     ...{ policyPath: null, decision: "rejected", startedAt: 10, updatedAt: 0 },
-    ...{ evaluationStartedAt: startedAt, finishedAt: startedAt },
+    ...{ evaluationStartedAt: at as number | null, finishedAt: at },
     steps: [step],
   };
 }
 
+const bare = (run: CloseoutProgressRecord) => ({ ...run, evaluationStartedAt: null });
 const detect = (...runs: CloseoutProgressRecord[]) =>
   newP1sTwoRoundsRunning(runs, runs.at(-1)!.head, null);
 
@@ -391,16 +384,20 @@ test("rounds share the head run's task and policy, and the latest decided run pe
   expect(detect(...runs)).toBe(2);
   expect(detect(...runs, round("h2", 5, "P1@c.ts:3"))).toBeNull();
   const elsewhere = { ...round("h1", 1, "P1@a.ts:1"), itemId: "x" };
-  expect(detect(elsewhere, round("h2", 2, "P1@b.ts:2"))).toBeNull();
+  expect(detect(elsewhere, round("h1", 1, "P1@a.ts:1"), round("h2", 2, "P1@b.ts:2"))).toBe(2);
   const early = round("h1", 10, "P1@a.ts:1", { startedAt: 15 });
   early.steps.push({ ...early.steps[0]!, id: "security-review", startedAt: 30 });
   expect(newP1sTwoRoundsRunning([early, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBeNull();
   const reopened = round("h1", 25, "P1@a.ts:1", { startedAt: null });
   expect(newP1sTwoRoundsRunning([reopened, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBe(2);
-  const unstamped = { ...round("h1", 1, "P1@a.ts:1"), evaluationStartedAt: null };
-  expect(detect(unstamped, round("h2", 2, "P1@b.ts:2"))).toBeNull();
-  const resealed = { ...round("h1", 1, "P1@b.ts:2"), finishedAt: 9 };
-  expect(detect(round("h1", 2, "P1@a.ts:1"), resealed, round("h2", 4, "P1@b.ts:2"))).toBeNull();
+  const legacy = bare(round("h0", 1, "P1@a.ts:1", { findingLocations: null }));
+  expect(detect(legacy, round("h1", 2, "P1@a.ts:1"), round("h2", 3, "P1@b.ts:2"))).toBeNull();
+  const reset = [legacy, round("h1", 2, "P1@a.ts:1"), round("h2", 3, "P1@b.ts:2")];
+  expect(newP1sTwoRoundsRunning(reset, "h2", 1)).toBe(2);
+  const stale = bare(round("h2", 2, "P1@a.ts:1", { state: "exhausted" }));
+  expect(detect(round("h1", 1, "P1@a.ts:1"), stale, round("h3", 3, "P1@b.ts:2"))).toBeNull();
+  const redacted = round("h1", 1, "P1@b.ts:2 P1@d.ts:4", { findingLocations: [null, "d.ts:4"] });
+  expect(detect(redacted, round("h2", 2, "P1@b.ts:2"), round("h3", 3, "P1@c.ts:3"))).toBeNull();
   const unsealed = { ...round("h1", 1, "P1@a.ts:1"), decision: "running" };
   expect(detect(unsealed, round("h2", 2, "P1@b.ts:2"))).toBeNull();
   const exhausted = round("h2", 2, "P1@b.ts:2", { state: "exhausted" });

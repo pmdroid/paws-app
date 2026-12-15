@@ -811,8 +811,7 @@ function reviewSnapshot(
               : null,
           findingLocations:
             Array.isArray(value.locations) &&
-            Array.isArray(value.severities) &&
-            value.locations.length === value.severities.length &&
+            value.locations.length === (value.severities as unknown[] | null)?.length &&
             value.locations.every((l) => l === null || typeof l === "string")
               ? value.locations
               : null,
