@@ -1,3 +1,7 @@
+import {
+  deliverUntrustedFeedbackComment,
+  UNTRUSTED_FEEDBACK_COMMENT_OP,
+} from "./untrusted-feedback";
 import { journalCaught } from "../journal";
 import { acknowledgementBody } from "../linear";
 import type {
@@ -119,6 +123,8 @@ export async function deliverLinearOutbox(
       throw new Error("Linear issue comment is unavailable.");
     return tracker.createIssueComment({ id, issueId, body }, options);
   }
+  if (message.op === UNTRUSTED_FEEDBACK_COMMENT_OP)
+    return deliverUntrustedFeedbackComment(payload, tracker, options, store, publicUrl, now);
   if (message.op === "linear.attachment") {
     if (!tracker.createIssueAttachment) throw new Error("Linear issue attachments are unavailable");
     const id = readString(payload, "id");

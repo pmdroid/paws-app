@@ -1,4 +1,5 @@
 import type { AcceptedLinearEvent } from "./events";
+import { isNoticeComment, mentionsNoticeComment } from "./notice-comments";
 import { isRecord, readString } from "./read";
 
 export type LinearSessionContext = {
@@ -16,7 +17,7 @@ export function parseLinearSessionContext(payload: string): LinearSessionContext
   return {
     promptContext: readString(root, "promptContext"),
     issue: session["issue"] ?? null,
-    comment: session["comment"] ?? null,
+    comment: isNoticeComment(session["comment"]) ? null : (session["comment"] ?? null),
     previousComments: Array.isArray(root["previousComments"]) ? root["previousComments"] : [],
     guidance: Array.isArray(root["guidance"]) ? root["guidance"] : [],
   };
@@ -45,7 +46,15 @@ export function webhookIssue(event: AcceptedLinearEvent) {
     : null;
 }
 
-export function renderLinearSessionContext(context: LinearSessionContext): string {
+export function renderLinearSessionContext(unfiltered: LinearSessionContext): string {
+  const context = {
+    ...unfiltered,
+    promptContext: mentionsNoticeComment(unfiltered.promptContext)
+      ? null
+      : unfiltered.promptContext,
+    comment: isNoticeComment(unfiltered.comment) ? null : unfiltered.comment,
+    previousComments: unfiltered.previousComments.filter((comment) => !isNoticeComment(comment)),
+  };
   const instructions =
     "Linear session instructions follow. Apply workspace and team guidance, with the nearest team-specific guidance taking precedence when instructions conflict. Previous comments provide conversation context; the comment that initiated this session provides the user's request.";
   const structured = {

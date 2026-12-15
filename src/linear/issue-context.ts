@@ -1,4 +1,5 @@
 import type { TrackerRequestOptions } from "./adapter";
+import { isNoticeComment } from "./notice-comments";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
@@ -60,7 +61,7 @@ export function createLinearIssueContextReads(client: LinearClient) {
             typeof comment["body"] !== "string"
           )
             throw new Error("Linear returned an invalid issue comment.");
-          comments.set(readString(comment, "id")!, comment);
+          if (!isNoticeComment(comment)) comments.set(readString(comment, "id")!, comment);
         }
         const page = connection["pageInfo"];
         if (page["hasNextPage"] === false) return { ...snapshot, comments: [...comments.values()] };

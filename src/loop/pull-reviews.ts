@@ -103,7 +103,15 @@ export function* recordReviewDeliverySteps(
   const opened = yield* getItemPullRequestSteps(q, item.id);
   if (opened !== null && opened.pullNumber !== pullNumber) return none;
   const at = { itemId: item.id, pullNumber };
-  if (!(yield* trustedFeedbackSteps(q, review.user, trust ?? UNTRUSTED, at))) return none;
+  const drop = {
+    repository: `${owner}/${repo}`,
+    kind: "review" as const,
+    githubId: reviewId,
+    url: review.html_url,
+    body: review.body,
+    now,
+  };
+  if (!(yield* trustedFeedbackSteps(q, review.user, trust ?? UNTRUSTED, at, drop))) return none;
   const receipt = yield* recordPullReviewSteps(
     q,
     {

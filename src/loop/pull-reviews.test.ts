@@ -41,6 +41,7 @@ import {
 } from "./pull-reviews";
 import { withoutPawsComments, withoutUntrustedComments } from "./review-replies";
 import { worktreeBranch } from "./sources";
+import { UNTRUSTED_FEEDBACK_COMMENT_OP } from "./untrusted-feedback";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { githubUserId, linkReviewers, reviewer } from "../../test/linked-reviewers";
@@ -446,7 +447,9 @@ describe("other reviews", () => {
     expect(await getPullReview(db, 2)).toBeNull();
     expect(await handlePullReview(db, 2, caps)).toBe("done");
     expect(await listJobs(db)).toEqual(jobs);
-    expect(await listOutbox(db)).toEqual(outbox);
+    expect(
+      (await listOutbox(db)).filter((row) => row.op !== UNTRUSTED_FEEDBACK_COMMENT_OP),
+    ).toEqual(outbox);
     expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
     expect(await fixRounds(db, "eng-1")).toBe(0);
   });
