@@ -2494,6 +2494,7 @@ export function createRemoteAgentRunner(options: {
           // Paws publishes a lost run's sealed candidate itself; the turn then waits for that result.
           // A recovery that stopped without a result ends the lost work for the retry below.
           let recovering = false;
+          let releaseChecked = false;
           const awaitingPublication = async () =>
             (recovering = await owned(function* (q) {
               const { runId: lostRunId, generation } = assigned;
@@ -2521,8 +2522,10 @@ export function createRemoteAgentRunner(options: {
               return null;
             const at = now();
             const released = await owned(function* (q) {
-              if (yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at))
+              if (yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at)) {
+                recovering = true;
                 return null;
+              }
               return (
                 options.placement &&
                 (yield* options.placement.finishedSteps(q, {
@@ -2554,6 +2557,10 @@ export function createRemoteAgentRunner(options: {
           using watch = waker.watch(assigned.runId);
           // One pass always runs once the deadline is reached, so a result stored before it is read.
           for (let pastDeadline = false; !pastDeadline;) {
+            // Work a heartbeat already marked lost may be awaiting its publication, so the turn
+            // waits for that instead of timing out while the lease is still valid.
+            if (now() >= deadline && !recovering && (await liveness())?.lostAt != null)
+              await awaitingPublication();
             pastDeadline = now() >= deadline && !recovering;
             await check();
             signal.throwIfAborted();
@@ -3232,10 +3239,17 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
               );
             }
+            if (pastDeadline) {
+              releaseChecked = true;
+              const released = await releasedBelowMinimum();
+              if (released) throw released;
+              // Releasing an old runner may hand its sealed candidate to publication recovery.
+              if (recovering) pastDeadline = false;
+            }
             await pause();
           }
           if (!complete) {
-            const released = await releasedBelowMinimum();
+            const released = releaseChecked ? null : await releasedBelowMinimum();
             if (released) throw released;
             timedOut = true;
             if (assigned.type === "run" && assigned.checkpoint !== false)

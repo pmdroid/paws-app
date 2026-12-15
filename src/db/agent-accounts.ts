@@ -1126,6 +1126,8 @@ export function* activeAccountRunnerWorkSteps(
                 eq(w.runnerFence, r.fence),
                 eq(command.generation, w.generation),
                 isNull(w.endedAt),
+                // Lost work awaiting publication recovery: its runner no longer runs it.
+                isNull(w.lostAt),
                 gt(w.leaseUntil, now),
                 gt(command.expiresAt, now),
               ),

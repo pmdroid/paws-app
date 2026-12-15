@@ -79,6 +79,7 @@ type Fault =
   | "below-minimum-expired"
   | "deadline"
   | "sealed"
+  | "sealed-deadline"
   | "sealed-refused";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
@@ -137,6 +138,15 @@ test("a runner lost after sealing its candidate gets it published once with no s
   expect(result.pushes, result.detail).toBe(1);
   expect(result.turns, result.detail).toBe(1);
   expect(result.thoughts, result.detail).not.toContain(RUN_LOST);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a lost run whose publication outlasts its turn deadline waits for it instead of timing out", async () => {
+  const result = await runRemoteFault("sealed-deadline");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.pushes, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
@@ -696,7 +706,9 @@ async function runRemoteFault(fault: Fault) {
               async networkGit() {
                 throw new Error("Runner faults use the fixture GitHub API");
               },
-              ...((fault === "below-minimum-expired" || fault === "deadline") &&
+              ...((fault === "below-minimum-expired" ||
+                fault === "deadline" ||
+                fault === "sealed-deadline") &&
               runner.faultedAttempts === 0
                 ? { timeoutMs: 1_500 }
                 : {}),
@@ -865,11 +877,13 @@ async function runRemoteFault(fault: Fault) {
       event: { type: "checkpoint", reason: "interval", sha },
     });
   }
+  // The recovery job runs only after the lost turn's deadline has passed.
+  let holdRecoveryUntil = 0;
   const loop = (async () => {
     while (!runner.stopped) {
       await recover();
       // Another worker slot runs the recovery while the item's turn waits for its result.
-      if (sealed) await jobs.tick([PUBLICATION_RECOVERY_JOB]);
+      if (sealed && Date.now() >= holdRecoveryUntil) await jobs.tick([PUBLICATION_RECOVERY_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
         unreachable = undefined;
@@ -1014,6 +1028,7 @@ async function runRemoteFault(fault: Fault) {
             outcome: { ...receipt(command), closeoutReport: passedReport(candidateSha) },
           });
           const { branchName } = (await getWorkItem(db, command.itemId))!;
+          if (fault === "sealed-deadline") holdRecoveryUntil = Date.now() + 3_000;
           if (fault === "sealed-refused")
             await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, main]);
           await db.run((q) =>
