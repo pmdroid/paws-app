@@ -24,13 +24,14 @@ import {
   questionRowByIdSteps,
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
+  scheduleLostPublicationSteps,
+  closeRunnerTurnWaitSteps,
   getRunSteps,
   releaseTestPermit,
   takeTestPermitSteps,
   runnerTestCapacitySteps,
   markRunSteps,
   applyWorkItemEventSteps,
-  closeRunnerTurnWaitSteps,
   finishRunnerWorkSteps,
   deleteRunnerWorkGrantsSteps,
   recordRunHangSteps,
@@ -174,11 +175,7 @@ import {
   type FailoverLedger,
   type UsageLimit,
 } from "./failover";
-import {
-  awaitRecoveredPublication,
-  recoverLostPublicationSteps,
-  recoveringPublicationSteps,
-} from "./publication-recovery";
+import { awaitRecoveredPublication } from "./publication-recovery";
 import {
   accountLimits,
   busyRunners,
@@ -875,14 +872,13 @@ export function createRemoteAgentRunner(options: {
   ) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
-    const leased = await store.run((q) =>
-      leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now())),
-    );
-    const recovering =
-      !leased && type === "run"
-        ? await store.run((q) => recoveringPublicationSteps(q, runId))
-        : null;
-    const row = leased ?? recovering;
+    const leased = (recovering: boolean) =>
+      store.run((q) =>
+        leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()), recovering),
+      );
+    let row = await leased(false);
+    const recovering = !row && type === "run";
+    if (recovering) row = await leased(true);
     if (!row) return undefined;
     const command = JSON.parse(
       Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
@@ -912,9 +908,8 @@ export function createRemoteAgentRunner(options: {
         }))
       )
         throw new RunnerCapacityWait([row.runnerId]);
-      const current = recovering
-        ? yield* recoveringPublicationSteps(q, runId)
-        : yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()));
+      const cutoff = runnerLeaseCutoff(now());
+      const current = yield* leasedRunnerWorkCommandSteps(q, runId, cutoff, recovering);
       if (current?.generation === row.generation && !stale) return true;
       if (current?.generation === row.generation)
         yield* work.enqueueSteps(q, {
@@ -950,7 +945,7 @@ export function createRemoteAgentRunner(options: {
           ? wait.deadline
           : command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
-      recovering: recovering !== null,
+      recovering,
     };
   }
   const checkpointBeforeStop = createRemoteCheckpoint(options);
@@ -2393,31 +2388,22 @@ export function createRemoteAgentRunner(options: {
             );
           };
           const publishedAfterLoss = async (scheduled?: boolean) => {
-            if (assigned.type !== "run") return null;
-            scheduled ??= await owned((q) => recoverLostPublicationSteps(q, assigned, now()));
+            if (!storedCandidates || assigned.type !== "run") return null;
+            const { runId: lostRunId, generation } = assigned;
+            scheduled ??= await owned(function* (q) {
+              if (yield* scheduleLostPublicationSteps(q, lostRunId, generation, now())) return true;
+              const held = yield* leasedRunnerWorkCommandSteps(q, lostRunId, 0, true);
+              return held?.generation === generation;
+            });
             if (!scheduled) return null;
             using published = waker.watch(assigned.runId);
             const wait = () => whileJobSlotReleased(() => published.wait(runCheckMs, signal));
             const result = await awaitRecoveredPublication(store, assigned, wait);
             if (!result?.candidateSha) return null;
-            if (!storedCandidates) {
-              if (!input.networkGit) return null;
-              await options.fetchCandidate({
-                ...{ itemId, ...itemCandidate(assigned.repository), baseSha: baseSha! },
-                ...(mainSha ? { mainSha } : {}),
-                ...{ candidateSha: result.candidateSha, branch: scoped.item.branchName },
-                ...{ remoteUrl: assigned.repository.remoteUrl, networkGit: input.networkGit },
-                signal,
-              });
-              if ((await candidateHead(assigned.repository)) !== result.candidateSha)
-                throw new Error("Fetched runner candidate HEAD does not match");
-            }
             const candidate = { itemId, sha: result.candidateSha, branch: scoped.item.branchName };
             await owned(function* (q) {
-              const at = now();
-              yield* recordItemCandidateSteps(q, { ...candidate, recordedAt: at });
-              const turn = [assigned.runId, assigned.generation] as const;
-              yield* closeRunnerTurnWaitSteps(q, ...turn, "done", null, at);
+              yield* recordItemCandidateSteps(q, { ...candidate, recordedAt: now() });
+              yield* closeRunnerTurnWaitSteps(q, lostRunId, generation, "done", null, now());
             });
             command = undefined;
             await emit({ type: "prompt_complete", stopReason: result.stopReason });
@@ -3075,9 +3061,11 @@ export function createRemoteAgentRunner(options: {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, publication } = await owned(function* (q) {
-                  const scheduled = yield* recoverLostPublicationSteps(q, assigned, at);
-                  if (!scheduled)
-                    yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
+                  const { runId: lostRunId, generation } = assigned;
+                  const scheduled =
+                    !!storedCandidates &&
+                    (yield* scheduleLostPublicationSteps(q, lostRunId, generation, at));
+                  if (!scheduled) yield* endLostRunnerWorkSteps(q, lostRunId, generation, at);
                   return {
                     publication: scheduled,
                     hangs:

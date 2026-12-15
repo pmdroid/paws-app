@@ -219,9 +219,8 @@ async function storedCandidateRun(lose: boolean) {
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
-  const bundles = createRunBundles({
-    ...{ db, work, objects: createFakeRunFileObjects(), key: randomBytes(32) },
-  });
+  const objects = createFakeRunFileObjects();
+  const bundles = createRunBundles({ db, work, objects, key: randomBytes(32) });
   const published: (string | null)[] = [];
   const identifiers = ["ENG-1"];
   const placement = createRunnerPlacement({ store: db });

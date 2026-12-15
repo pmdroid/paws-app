@@ -3,12 +3,7 @@ import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
 import { enqueueJobOnceSteps } from "./jobs";
 import { runBundleSteps } from "./run-bundles";
-import {
-  closeRunnerTurnWaitSteps,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveringSql,
-  publicationRecoveryJobKey,
-} from "./runner-turn-waits";
+import { closeRunnerTurnWaitSteps, publicationRecoveringSql } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
@@ -138,7 +133,12 @@ export function* runnerOnlineSteps(q: Q, runnerId: string, seenAfter: number): S
   return row !== undefined;
 }
 
-export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: number) {
+export function* leasedRunnerWorkCommandSteps(
+  q: Q,
+  runId: string,
+  leaseCutoff: number,
+  recovering = false,
+) {
   const { runnerWork: w, runnerCommand: c, runnerResult: r } = q.t;
   return yield* q.one(
     q.orm
@@ -154,68 +154,14 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
       .where(
         and(
           eq(w.runId, runId),
-          isNull(w.endedAt),
-          sql`(${w.leaseUntil} > ${leaseCutoff} OR EXISTS (SELECT 1 FROM ${r}
-            WHERE ${r.runId} = ${w.runId} AND ${r.generation} = ${w.generation}
+          recovering
+            ? publicationRecoveringSql(q)
+            : sql`${w.endedAt} IS NULL AND (${w.leaseUntil} > ${leaseCutoff} OR EXISTS (SELECT 1
+            FROM ${r} WHERE ${r.runId} = ${w.runId} AND ${r.generation} = ${w.generation}
             AND ${r.commandId} = ${w.commandId}))`,
         ),
       ),
   );
-}
-
-export function* lostRunnerWorkCommandSteps(q: Q, runId: string) {
-  const { runnerWork: w, runnerCommand: c } = q.t;
-  return yield* q.one(
-    q.orm
-      .select({
-        runnerId: w.runnerId,
-        workspaceId: w.workspaceId,
-        envelope: jsonText(c.envelope),
-        cursor: w.consumedSequence,
-        generation: w.generation,
-      })
-      .from(w)
-      .innerJoin(c, eq(c.id, w.commandId))
-      .where(and(eq(w.runId, runId), publicationRecoveringSql(q))),
-  );
-}
-
-export function* scheduleLostPublicationSteps(
-  q: Q,
-  runId: string,
-  generation: number,
-  at: number,
-): Steps<boolean> {
-  const { runnerWork: w, run, workItem: i } = q.t;
-  const work = yield* q.one(
-    q.orm
-      .select({ commandId: w.commandId })
-      .from(w)
-      .innerJoin(run, eq(run.id, w.runId))
-      .innerJoin(i, eq(i.currentRunId, w.runId))
-      .where(
-        and(
-          eq(w.runId, runId),
-          eq(w.generation, generation),
-          isNull(w.endedAt),
-          eq(run.status, "active"),
-          eq(i.state, "running"),
-          eq(i.cancelRequested, 0),
-        ),
-      ),
-  );
-  if (!work) return false;
-  const receipt = yield* runBundleSteps(q, { runId, generation, kind: "candidate", sequence: 0 });
-  if (receipt?.status !== "ready" || receipt.commandId !== work.commandId || !receipt.outcome)
-    return false;
-  yield* endLostRunnerWorkSteps(q, runId, generation, at, true);
-  yield* enqueueJobOnceSteps(q, {
-    queue: PUBLICATION_RECOVERY_JOB,
-    jobKey: publicationRecoveryJobKey(runId, generation),
-    payload: { receiptId: receipt.id },
-    now: at,
-  });
-  return true;
 }
 
 export function* runnerWorkGenerationSteps(q: Q, runId: string): Steps<number | null> {
@@ -278,6 +224,27 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
       .set({ consumedSequence: sql`greatest(${work.consumedSequence}, ${cursor})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation))),
   );
+}
+
+export const PUBLICATION_RECOVERY_JOB = "recover_publication";
+
+export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: number, at: number) {
+  const { runnerWork: w } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({ commandId: w.commandId })
+      .from(w)
+      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt))),
+  );
+  const address = { runId, generation, kind: "candidate" as const, sequence: 0 };
+  const receipt = work ? yield* runBundleSteps(q, address) : null;
+  if (receipt?.status !== "ready" || receipt.commandId !== work?.commandId || !receipt.outcome)
+    return false;
+  yield* endLostRunnerWorkSteps(q, runId, generation, at, true);
+  const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
+  const job = { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload: { receiptId: receipt.id } };
+  yield* enqueueJobOnceSteps(q, { ...job, now: at });
+  return true;
 }
 
 export function* endLostRunnerWorkSteps(

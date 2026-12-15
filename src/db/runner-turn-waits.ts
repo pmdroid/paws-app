@@ -29,20 +29,10 @@ type NewRunnerTurnWait = {
   now: number;
 };
 
-export const PUBLICATION_RECOVERY_JOB = "recover_publication";
-
-export const publicationRecoveryJobKey = (runId: string, generation: number) =>
-  `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
-
 export function publicationRecoveringSql(q: Q) {
   const { runnerWork: w } = q.t;
-  return sql`(${w.lostAt} IS NOT NULL AND EXISTS (SELECT 1 FROM job tw
-    WHERE tw.job_key = ${JOB_KIND.runnerTurn} || ':' || ${w.runId} || ':' || ${w.generation}
-    AND tw.status IN ('pending', 'running')) AND EXISTS (SELECT 1 FROM job pr
-    WHERE pr.job_key = ${PUBLICATION_RECOVERY_JOB} || ':' || ${w.runId} || ':' || ${w.generation}
-    AND (pr.status IN ('pending', 'running') OR (pr.status = 'done' AND EXISTS (SELECT 1
-      FROM runner_result rr WHERE rr.run_id = ${w.runId} AND rr.generation = ${w.generation}
-      AND rr.command_id = ${w.commandId})))))`;
+  return sql`(${w.lostAt} IS NOT NULL AND EXISTS (SELECT 1 FROM job tw WHERE tw.status IN
+    ('pending', 'running') AND tw.job_key = ${JOB_KIND.runnerTurn} || ':' || ${w.runId} || ':' || ${w.generation}))`;
 }
 
 export function runnerTurnWaitKey(runId: string, generation: number): string {

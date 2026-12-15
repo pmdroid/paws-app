@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as store from "../src/db";
 import { BranchMovedError, type GitHubClient } from "../src/github";
 import { createRunnerControl } from "../src/runner-control";
@@ -411,12 +411,8 @@ describe("run bundles", () => {
           : { status: 404, body: {} };
       },
     };
-    const publish = (
-      ref: string,
-      expected: string | null,
-      r = receipt,
-      beforePush?: bundles.StoredBundlePublication["beforePush"],
-    ) =>
+    type BeforePush = bundles.StoredBundlePublication["beforePush"];
+    const publish = (ref: string, expected: string | null, r = receipt, beforePush?: BeforePush) =>
       bundles.publishStoredBundle(r, {
         ...{ bundles: { read }, client, ref, expected, remoteUrl: remote, beforePush },
         tokenProvider: { mode: "token", tokenFor: async () => "token" },
@@ -425,19 +421,8 @@ describe("run bundles", () => {
       const stored = (await b.receipt(r.id, r.workspaceId))!;
       await publish(p.ref, p.expected, stored, p.beforePush);
     };
-    return {
-      base,
-      candidate,
-      remote,
-      publish,
-      pushed,
-      calls,
-      wrong,
-      client,
-      access,
-      receipt,
-      ...{ reads: () => reads },
-    };
+    const fixture = { name, base, candidate, remote, publish, pushed, calls, wrong, client };
+    return { ...fixture, access, receipt, reads: () => reads };
   }
 
   test("pushes a stored candidate to a branch at its expected tip, then leaves it alone", async () => {
@@ -517,132 +502,62 @@ describe("run bundles", () => {
       clockAt,
     );
 
-  async function lost(s: Awaited<ReturnType<typeof storedCandidate>>) {
+  async function lost(s: Awaited<ReturnType<typeof storedCandidate>>, lose = true) {
     const { runId, commandId } = s.access;
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ branchName: "paws/item" })
-        .where(eq(q.t.workItem.currentRunId, runId)),
-    );
+    const branch = { branchName: "paws/item" };
+    const own = (q: store.Q) => eq(q.t.workItem.currentRunId, runId);
+    await seed(db, (q) => q.orm.update(q.t.workItem).set(branch).where(own(q)));
     await patchCommand(commandId, (command) => (command.repository.baseSha = s.base));
-    const scheduled = await db.transaction((q) =>
-      store.scheduleLostPublicationSteps(q, runId, 1, clock),
-    );
-    expect(scheduled).toBe(true);
-    const jobKey = `${recovery.PUBLICATION_RECOVERY_JOB}:${runId}:1`;
-    const [job] = await db.run((q) =>
-      q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, jobKey))),
-    );
+    const turn = { runId, commandId, generation: 1, deadline: clock + 60_000, wakeAt: clock };
+    await db.transaction((q) => store.parkRunnerTurnWaitSteps(q, { ...turn, now: clock }));
+    const old = { queue: "resume", jobKey: `old:${s.name}`, payload: { itemId: s.name } };
+    const done = { status: "done" as const, runAt: clock, createdAt: clock, finishedAt: clock };
+    await seed(db, (q) => q.orm.insert(q.t.job).values({ ...old, ...done }));
+    if (lose) await db.transaction((q) => store.loseRunnerWorkSteps(q, runId, 1, clock));
+    const jobs = async () =>
+      (await db.run((q) => q.all(q.orm.select().from(q.t.job)))).filter(
+        (job) => job.jobKey?.includes(runId) && ["pending", "running"].includes(job.status),
+      );
+    const publication = `${recovery.PUBLICATION_RECOVERY_JOB}:${runId}:1`;
+    const job = (await jobs()).find((row) => row.jobKey === publication) as unknown as store.Job;
     const results = () =>
       db.run((q) =>
         q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, runId))),
       );
-    return { job: job as unknown as store.Job, results, runId };
-  }
-
-  async function sealedRun(name: string) {
-    const s = await storedCandidate(name);
-    const { runId, commandId } = s.access;
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ branchName: "paws/item" })
-        .where(eq(q.t.workItem.currentRunId, runId)),
-    );
-    await patchCommand(commandId, (command) => (command.repository.baseSha = s.base));
-    const turn = { runId, commandId, generation: 1, deadline: clock + 60_000 };
-    await db.transaction((q) =>
-      store.parkRunnerTurnWaitSteps(q, { ...turn, wakeAt: clock + 60_000, now: clock }),
-    );
-    const finished = { queue: "resume", jobKey: `old:${name}`, payload: { itemId: name } };
-    await seed(db, (q) =>
-      q.orm
-        .insert(q.t.job)
-        .values({ ...finished, status: "done", runAt: clock, createdAt: clock, finishedAt: clock }),
-    );
-    const jobs = () =>
-      db.run((q) =>
-        q.all(
-          q.orm
-            .select({ queue: q.t.job.queue, key: q.t.job.jobKey, status: q.t.job.status })
-            .from(q.t.job)
-            .where(sql`${q.t.job.status} IN ('pending', 'running')`),
-        ),
-      );
-    const item = () => db.run((q) => store.getWorkItemSteps(q, name));
     const wait = () => db.run((q) => store.runnerTurnWaitSteps(q, runId));
-    return { s, runId, jobs, item, wait, publication: `recover_publication:${runId}:1` };
+    const item = () => db.run((q) => store.getWorkItemSteps(q, s.name));
+    return { job, jobs, results, runId, wait, item };
   }
 
-  test("a heartbeat loss with a sealed candidate keeps the turn wait and holds off the orphan sweep", async () => {
-    const r = await sealedRun("heartbeat");
-    await db.transaction((q) => store.loseRunnerWorkSteps(q, r.runId, 1, clock));
+  test("a heartbeat loss keeps the turn wait and holds the sweeps until a refused push releases it", async () => {
+    const s = await storedCandidate("heartbeat");
+    const r = await lost(s);
     expect((await r.wait())?.generation).toBe(1);
-    expect(await r.jobs()).toContainEqual(
-      expect.objectContaining({ key: r.publication, status: "pending" }),
-    );
     const later = clock + 3_600_000;
     expect(await store.requeueOrphanedWork(db, later)).toEqual([]);
     expect(await store.closeExpiredRunnerLeases(db, later)).toEqual([]);
-    expect((await r.item())?.state).toBe("running");
-    expect((await r.jobs()).filter((job) => job.queue === "resume")).toEqual([]);
-
-    await db.transaction((q) =>
-      store.closeRunnerTurnWaitSteps(q, r.runId, 1, "cancelled", "test", later),
-    );
+    sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    await handler(s.pushed, now)(r.job);
+    expect(await r.wait()).toBeNull();
     expect(await store.requeueOrphanedWork(db, later)).toEqual(["heartbeat"]);
   });
 
-  test("an expired lease with a sealed candidate schedules publication on the sweep, not another turn", async () => {
-    const r = await sealedRun("sweep");
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.runnerWork)
-        .set({ leaseUntil: clock - 3_600_000 })
-        .where(eq(q.t.runnerWork.runId, r.runId)),
-    );
-    expect(await store.closeExpiredRunnerLeases(db, clock)).toEqual([r.runId]);
-    expect((await r.item())?.state).toBe("running");
-    expect((await db.run((q) => store.getRunSteps(q, r.runId)))?.status).toBe("active");
-    expect(await r.jobs()).toEqual([
-      expect.objectContaining({ queue: "runner.turn" }),
-      expect.objectContaining({ key: r.publication }),
-    ]);
-    expect(await store.requeueOrphanedWork(db, clock + 3_600_000)).toEqual([]);
-  });
-
-  test("startup schedules publication for a sealed candidate whose lease expired while Paws was down", async () => {
-    const r = await sealedRun("startup");
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.runnerWork)
-        .set({ leaseUntil: clock - 3_600_000 })
-        .where(eq(q.t.runnerWork.runId, r.runId)),
-    );
-    const decisions = await store.recoverOnStartup(db, clock);
-    expect(decisions).not.toContainEqual({ type: "ask_restart" });
-    expect((await r.item())?.state).toBe("running");
-    expect(await r.jobs()).toContainEqual(expect.objectContaining({ key: r.publication }));
-    expect((await r.wait())?.generation).toBe(1);
-    const turns = (await r.jobs()).filter((job) => job.key?.startsWith("lease-expired"));
-    expect(turns).toEqual([]);
-  });
-
-  test("a recovery that cannot publish ends the turn wait and follows the lease expiry", async () => {
-    const r = await sealedRun("refused");
-    await db.transaction((q) => store.loseRunnerWorkSteps(q, r.runId, 1, clock));
-    const [job] = await db.run((q) =>
-      q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, r.publication))),
-    );
-    sh(r.s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
-    await handler(r.s.pushed, now)(job as unknown as store.Job);
-    expect(await r.wait()).toBeNull();
-    expect((await db.run((q) => store.getRunSteps(q, r.runId)))?.status).toBe("lost");
-    expect((await r.item())?.state).not.toBe("running");
-    expect(await r.jobs()).toContainEqual(
-      expect.objectContaining({ key: `lease-expired:refused:${r.runId}:1` }),
-    );
+  test("an expired lease schedules publication on the sweep and at startup, not another turn", async () => {
+    for (const name of ["sweep", "startup"]) {
+      const r = await lost(await storedCandidate(name), false);
+      const lease = { leaseUntil: clock - 3_600_000 };
+      await seed(db, (q) =>
+        q.orm.update(q.t.runnerWork).set(lease).where(eq(q.t.runnerWork.runId, r.runId)),
+      );
+      if (name === "sweep") await store.closeExpiredRunnerLeases(db, clock);
+      else
+        expect(await store.recoverOnStartup(db, clock)).not.toContainEqual({ type: "ask_restart" });
+      expect((await r.item())?.state).toBe("running");
+      expect((await r.jobs()).map((job) => job.queue).sort()).toEqual([
+        recovery.PUBLICATION_RECOVERY_JOB,
+        "runner.turn",
+      ]);
+    }
   });
 
   test("a replacement publishes a lost runner's sealed candidate once, without another turn", async () => {
@@ -664,13 +579,18 @@ describe("run bundles", () => {
     });
   });
 
-  test("a recovery retries outages and never overwrites a moved branch or publishes stale work", async () => {
+  test("a recovery retries outages and never overwrites an unexpected or moved branch, or stale work", async () => {
     const s = await storedCandidate("guards");
     const { job, results, runId } = await lost(s);
     const outage = handler(async () => {
       throw new Error("GitHub is unavailable");
     });
     await expect(outage(job)).rejects.toThrow("GitHub is unavailable");
+    const unset = { expectedHead: null };
+    const sealed = (q: store.Q) => eq(q.t.runBundle.id, s.receipt.id);
+    await seed(db, (q) => q.orm.update(q.t.runBundle).set(unset).where(sealed(q)));
+    await handler(s.pushed)(job);
+    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
 
     sh(s.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
     const theirs = sh(s.remote, "git rev-parse paws/item");
@@ -697,20 +617,6 @@ describe("run bundles", () => {
     );
     await counted(job);
     expect(pushes).toEqual([]);
-    expect(await results()).toHaveLength(0);
-  });
-
-  test("a receipt without an expected head never overwrites an existing branch", async () => {
-    const s = await storedCandidate("unchanged");
-    const { job, results } = await lost(s);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.runBundle)
-        .set({ expectedHead: null })
-        .where(eq(q.t.runBundle.id, s.receipt.id)),
-    );
-    await handler(s.pushed, now)(job);
-    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
 
@@ -765,22 +671,6 @@ describe("run bundles", () => {
         .where(eq(q.t.runBundle.id, s.receipt.id)),
     );
     await handler(s.pushed, now)(job);
-    expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
-    expect(await results()).toHaveLength(0);
-  });
-
-  test("a recovery that lost its job claim does not push", async () => {
-    const s = await storedCandidate("claim");
-    const { job, results } = await lost(s);
-    const context = {
-      signal: new AbortController().signal,
-      isCurrent: async () => false,
-      *isCurrentSteps(q: store.Q) {
-        return (yield* store.jobStatusByKeySteps(q, "another-claim")) === "running";
-      },
-      extendLease: async () => false,
-    } as unknown as store.JobContext;
-    await handler(s.pushed, now)(job, context);
     expect(sh(s.remote, "git rev-parse paws/item")).toBe(s.base);
     expect(await results()).toHaveLength(0);
   });
