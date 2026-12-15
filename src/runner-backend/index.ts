@@ -587,7 +587,7 @@ export function createRemoteAgentRunner(options: {
     limit: UsageLimit | undefined,
     move: HandoverMove,
     onEvent: RunAgentOptions["onEvent"],
-    runId: string,
+    runId: string | null,
   ) {
     for (;;) {
       const rejected: PlacementRefusal[] = [];
@@ -605,7 +605,7 @@ export function createRemoteAgentRunner(options: {
           move.waiting = true;
           const why = handoverWaitReason(move, rejected, error, placement.profile?.agent);
           // The runner card shows the reason Linear gets on the session's row.
-          if (move.from) {
+          if (move.from && runId) {
             const note = {
               runId,
               runnerId: move.from,
@@ -613,7 +613,9 @@ export function createRemoteAgentRunner(options: {
               reason: why,
               now: now(),
             };
-            await store.run((q) => noteRunnerSessionMoveSteps(q, note));
+            await store.run(function* (q) {
+              if (yield* getRunSteps(q, runId)) yield* noteRunnerSessionMoveSteps(q, note);
+            });
           }
           await onEvent?.({ type: "progress", text: await handoverWaitNotice(store, move, why) });
         }
@@ -995,12 +997,26 @@ export function createRemoteAgentRunner(options: {
         const isChecks = input.checksCommand !== undefined;
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        if (!move.from && !isChecks && !input.prepareOnly && input.role === "implementer") {
+        const mode = await store.run((q) => getTaskModeSteps(q, itemId));
+        const responseTask = isResponseTaskMode(mode);
+        // A Closeout review or check run: work that continues no session and runs while verifying.
+        const closeoutWork =
+          !responseTask && (isChecks || input.role === "reviewer" || input.checkpoint === false);
+        // Only a real implementer run tracks a `runner_session_move` row; Closeout checks,
+        // reviews, preflight probes, and other synthetic run IDs have no `run` row.
+        const sessionMoveRunId =
+          !closeoutWork &&
+          !input.prepareOnly &&
+          input.role === "implementer" &&
+          runId !== null &&
+          runId !== undefined &&
+          input.runId === runId
+            ? runId
+            : null;
+        if (!move.from && sessionMoveRunId) {
           const left = await store.run((q) => handedOverFromSteps(q, itemId, runId));
           if (left) Object.assign(move, left);
         }
-        const mode = await store.run((q) => getTaskModeSteps(q, itemId));
-        const responseTask = isResponseTaskMode(mode);
         // The control plane keeps no worktree for the item: its head is a ref in the bare mirror.
         const itemCandidate = (repository: { owner: string; repo: string }) => ({
           mirror: mirrorPath(input.pawsRoot, repository.owner, repository.repo),
@@ -1115,9 +1131,6 @@ export function createRemoteAgentRunner(options: {
             : {}),
           signal: input.signal,
         };
-        // A Closeout review or check run: work that continues no session and runs while verifying.
-        const closeoutWork =
-          !responseTask && (isChecks || input.role === "reviewer" || input.checkpoint === false);
         // Work a runner kept through a Paws restart is read from where it stopped. A response
         // task binds its Linear session again below, before any event is read.
         const attached = input.prepareOnly
@@ -1171,7 +1184,7 @@ export function createRemoteAgentRunner(options: {
                   limit,
                   move,
                   input.onEvent,
-                  input.runId,
+                  sessionMoveRunId,
                 )
               : select(itemId, placementRequest, limit).catch((error: unknown) => {
                   if (!input.prepareOnly || !interruption.unidentified.length) throw error;
@@ -1322,9 +1335,9 @@ export function createRemoteAgentRunner(options: {
         };
         try {
           await check();
-          if (chosen && move.from) {
+          if (chosen && move.from && sessionMoveRunId) {
             const from = move.from;
-            await owned((q) => clearRunnerSessionMoveSteps(q, input.runId, from));
+            await owned((q) => clearRunnerSessionMoveSteps(q, sessionMoveRunId, from));
           }
           const sessionBusy =
             session !== undefined &&
@@ -3536,9 +3549,9 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           }
-          if (complete.handedOver && assigned.type === "run") {
+          if (complete.handedOver && assigned.type === "run" && sessionMoveRunId) {
             const note = {
-              runId: assigned.runId,
+              runId: sessionMoveRunId,
               runnerId: selected.id,
               status: "stayed" as const,
               reason: "The session waits on its question, so it stays here until the team answers.",
