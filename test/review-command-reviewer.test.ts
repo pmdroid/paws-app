@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { reviewInstructions } from "../src/closeout-spec";
-import { createReviewCommandReviewer } from "../src/loop";
+import { createAcpCodexReviewer, createReviewCommandReviewer } from "../src/loop";
+import { RunnerCommandSchema } from "../src/runner-protocol";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -29,12 +30,13 @@ const finished: RunAgentResult = {
   identity: { session: "thread-1", model: "gpt-review", provider: "openai" },
 };
 
-function reviewer(outcome: RunAgentResult, text: string) {
+function reviewer(outcome: RunAgentResult, text: string, decisions?: readonly string[]) {
   const calls: RunAgentOptions[] = [];
   const review = createReviewCommandReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     brief: "Required output: `secret-brief`",
+    ...(decisions ? { decisions } : {}),
     profiles: async () => ({
       implementer: { agent: "claude", model: "opus" },
       reviewer: { agent: "codex", model: "gpt-review" },
@@ -113,4 +115,66 @@ test("a review command that fails or returns no findings array blocks the review
   await expect(reviewer(anonymous, "[]").review.review(request)).rejects.toThrow(
     "concrete session model",
   );
+});
+
+test("reviewers include human decisions in prompts and stay compatible with existing runner command schemas", async () => {
+  const decisions = ["Use existing Postgres table", "Skip backfill"];
+  const { review, calls } = reviewer(finished, "[]", decisions);
+  await review.review(request);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.prompt).toContain("# Decisions already made");
+  expect(calls[0]!.prompt).toContain("- Use existing Postgres table");
+  expect(calls[0]!.prompt).toContain("- Skip backfill");
+  expect(calls[0]!.reviewCommand?.brief).toContain("## Decisions already made");
+  expect(calls[0]!.reviewCommand?.brief).toContain("- Use existing Postgres table");
+  expect(calls[0]!.reviewCommand?.brief).toContain("## Issue context");
+  expect(calls[0]!.reviewCommand?.brief).toContain("Required output: `secret-brief`");
+
+  const parsed = RunnerCommandSchema.safeParse({
+    id: "command-1",
+    runnerId: "runner-1",
+    workspaceId: "workspace-1",
+    issuedAt: 1000,
+    expiresAt: 2000,
+    type: "review",
+    runId: "run-1",
+    itemId: "item-1",
+    generation: 1,
+    repository: {
+      owner: "acme",
+      repo: "widgets",
+      remoteUrl: "https://github.com/acme/widgets.git",
+      baseSha: head,
+    },
+    profile: { agent: "codex", model: "gpt-review" },
+    prompt: calls[0]!.prompt,
+    reviewCommand: calls[0]!.reviewCommand,
+  });
+  expect(parsed.success).toBe(true);
+
+  const acpCalls: RunAgentOptions[] = [];
+  const acpReview = createAcpCodexReviewer({
+    pawsRoot: "/tmp/unused",
+    launch: () => ({}),
+    brief: "Issue: PAS-777",
+    decisions,
+    profiles: async () => ({
+      implementer: { agent: "claude", model: "opus" },
+      reviewer: { agent: "grok", model: "grok-review" },
+    }),
+    async agentRunner(options) {
+      acpCalls.push(options);
+      await options.onEvent?.({
+        type: "session_update",
+        sessionId: "thread-2",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[]" } },
+      });
+      return finished;
+    },
+  });
+  await acpReview.review(request);
+  expect(acpCalls).toHaveLength(1);
+  expect(acpCalls[0]!.prompt).toContain("# Decisions already made");
+  expect(acpCalls[0]!.prompt).toContain("- Use existing Postgres table");
+  expect(acpCalls[0]!.prompt).toContain("- Skip backfill");
 });

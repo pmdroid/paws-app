@@ -82,15 +82,81 @@ export const REVIEW_INSTRUCTIONS_BYTES = 8 * 1024;
 
 const BRIEF_FLOOR_BYTES = 4 * 1024;
 
+const REVIEW_DECISIONS_BYTES = 2 * 1024;
+
+const REVIEW_DECISION_ENTRY_BYTES = 400;
+
+const REVIEW_DECISIONS_RULE =
+  "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them; still report concrete bugs within the chosen design.";
+
+function renderReviewDecisions(
+  decisions: readonly string[],
+  heading: "# Decisions already made" | "## Decisions already made",
+  limit = REVIEW_DECISIONS_BYTES,
+): string[] {
+  const cleaned = decisions
+    .map((entry) => entry.replace(/\s+/g, " ").trim())
+    .filter((entry) => entry.length > 0);
+  if (cleaned.length === 0) return [];
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (let index = cleaned.length - 1; index >= 0; index -= 1) {
+    const entry = cleaned[index]!;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    deduped.push(entry);
+  }
+  deduped.reverse();
+  const header = [heading, REVIEW_DECISIONS_RULE];
+  let remaining = limit - byteLength(header.join("\n"));
+  if (remaining <= 0) return [];
+  const kept: string[] = [];
+  for (let index = deduped.length - 1; index >= 0; index -= 1) {
+    const clipped = clipBytes(deduped[index]!, REVIEW_DECISION_ENTRY_BYTES, "…");
+    const line = `- ${clipped}`;
+    const needed = 1 + byteLength(line);
+    if (needed <= remaining) {
+      kept.push(line);
+      remaining -= needed;
+      continue;
+    }
+    if (kept.length === 0) {
+      const entryBudget = remaining - byteLength("\n- ");
+      if (entryBudget >= byteLength("…")) {
+        kept.push(`- ${clipBytes(clipped, entryBudget, "…")}`);
+      }
+    }
+    break;
+  }
+  if (kept.length === 0) return [];
+  kept.reverse();
+  return [...header, ...kept];
+}
+
+export function reviewBriefWithDecisions(
+  brief: string | undefined,
+  decisions: readonly string[] | undefined,
+): string | undefined {
+  const block = renderReviewDecisions(decisions ?? [], "## Decisions already made");
+  if (block.length === 0) return brief;
+  const text = brief?.trim() ?? "";
+  const rendered = block.join("\n");
+  if (!text) return rendered;
+  return `${rendered}\n\n## Issue context\n${text}`;
+}
+
 export function reviewInstructions(input: {
   brief?: string;
+  decisions?: readonly string[];
   earlier?: readonly EarlierFinding[];
 }): string {
   const brief = input.brief?.trim() ?? "";
+  const decisions = renderReviewDecisions(input.decisions ?? [], "# Decisions already made");
   const earlier = input.earlier ?? [];
   const render = (text: string, findings: readonly EarlierFinding[]) =>
     [
       ...(text ? ["# Issue brief", text, ""] : []),
+      ...(decisions.length > 0 ? [...decisions, ""] : []),
       "# Review rule",
       REVIEW_COMMAND_RULE,
       ...(findings.length > 0 ? ["", ...renderEarlierFindings(findings)] : []),
@@ -101,7 +167,7 @@ export function reviewInstructions(input: {
     kept -= 1;
   const findings = earlier.slice(0, kept);
   const room = REVIEW_INSTRUCTIONS_BYTES - byteLength(render("x", findings)) + 1;
-  return render(clipBytes(brief, room, "…"), findings);
+  return render(brief ? clipBytes(brief, Math.max(0, room), "…") : "", findings);
 }
 
 function byteLength(text: string): number {
@@ -111,6 +177,7 @@ function byteLength(text: string): number {
 function clipBytes(text: string, limit: number, suffix = ""): string {
   if (byteLength(text) <= limit) return text;
   const budget = limit - byteLength(suffix);
+  if (budget <= 0) return byteLength(suffix) <= limit ? suffix : "";
   let used = 0;
   let end = 0;
   for (const char of text) {

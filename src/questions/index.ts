@@ -1,4 +1,5 @@
 export { answerer, canAnswer, type AnswerableQuestion, type Answerer } from "./answerers";
+export { itemReviewDecisionsSteps } from "./review-decisions";
 export type { QuestionOption } from "./channel";
 export { elicitationBody, handoffNote } from "./note";
 export {

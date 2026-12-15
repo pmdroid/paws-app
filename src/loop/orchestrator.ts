@@ -771,6 +771,7 @@ import {
   acceptedVisualReviewsSteps,
   getQuestionSteps,
   isPawsAnswerKind,
+  itemReviewDecisionsSteps,
   pawsAnswerNote,
   getVisualReviewSteps,
   parseVisualReviewAnswer,
@@ -15369,6 +15370,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async agentDeps(item: WorkItemRecord): Promise<AcpAgentDeps> {
     const runId = item.currentRunId ?? item.id;
     const repository = await this.repositoryForItem(item);
+    const decisions = await this.store.run((q) => itemReviewDecisionsSteps(q, item.id));
     return {
       repository: repository ? `${repository.owner}/${repository.repo}` : undefined,
       pawsRoot: this.options.pawsRoot,
@@ -15386,6 +15388,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
       brief: await this.workContext(item),
+      ...(decisions.length > 0 ? { decisions } : {}),
     };
   }
 
