@@ -43,6 +43,7 @@ type Snapshot = {
   profiles: { implementer: AgentProfile; reviewer: AgentProfile };
   route?: Record<string, unknown>;
   routeDisabled?: string;
+  routeExceeded?: Record<string, unknown>;
 };
 
 type Change = {
@@ -183,6 +184,7 @@ async function fixture(routing = true) {
     start,
     publish,
     refresh,
+    runId: async () => (await getWorkItem(db, item.id))!.currentRunId!,
     lines: () => lines.filter((line) => line.startsWith("route")),
   };
 }
@@ -268,13 +270,25 @@ test("an unrouted item is never checked", async () => {
   expect(f.lines()).toEqual([]);
 });
 
-test("a profile refresh before the restart keeps the matched route, so recovery restarts", async () => {
+test("a recorded scope decision survives a refresh and restarts without measuring again", async () => {
   const f = await fixture();
   const first = await f.start();
-  const refreshed = await f.refresh({ ...first, routeDisabled: "scope_exceeded" });
-  expect(refreshed.route).toMatchObject({ name: "infra" });
+  const routeExceeded = {
+    runId: await f.runId(),
+    rule: "infra",
+    reason: "41 lines, over max_lines 40.",
+  };
+  const refreshed = await f.refresh({
+    ...first,
+    routeExceeded: { ...routeExceeded, implementer, reviewer },
+  });
+  expect(refreshed.route).toEqual({ none: "route infra disabled: scope exceeded" });
   expect(refreshed.routeDisabled).toBe("scope_exceeded");
-  const result = await f.publish({ "README.md": "a\n" }, { "src/a.ts": "a\n" });
+  const result = await f.publish({ "README.md": "a\n" }, { "infra/a.tf": "a\n" });
   expect(result.returned).toBe(true);
-  expect(result.resume).toMatchObject({ reason: "review", freshRun: true });
+  expect(String((result.resume as { handoff: string }).handoff)).toContain(routeExceeded.reason);
+  const next = await f.start();
+  expect(next.routeExceeded?.runId).toBe(routeExceeded.runId);
+  expect(await f.runId()).not.toBe(routeExceeded.runId);
+  expect(next.profiles).toMatchObject({ implementer, reviewer });
 });

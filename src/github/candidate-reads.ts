@@ -250,8 +250,12 @@ export async function readGitHubChangedLines(
   if (!Array.isArray(files) || files.length >= COMPARE_FILE_LIMIT)
     throw new Error("GitHub could not list every changed file");
   let lines = 0;
-  for (const file of files as { additions?: unknown; deletions?: unknown }[]) {
-    if (!Number.isSafeInteger(file.additions) || !Number.isSafeInteger(file.deletions))
+  for (const file of files as Record<string, unknown>[]) {
+    if (
+      !Number.isSafeInteger(file.additions) ||
+      !Number.isSafeInteger(file.deletions) ||
+      (typeof file.patch !== "string" && (file.status !== "renamed" || file.changes !== 0))
+    )
       throw new Error("GitHub did not count a file's changed lines");
     lines += (file.additions as number) + (file.deletions as number);
   }
