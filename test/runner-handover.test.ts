@@ -320,8 +320,6 @@ async function setup() {
       handedOver?: true;
       candidateSha?: string;
       handoverFailure?: "commit" | "snapshot" | "publication";
-      stopReason?: "end_turn" | "cancelled";
-      errorMessage?: string;
     },
   ) {
     await results.submit({
@@ -456,40 +454,6 @@ test("a fake runner handover leaves its WIP commit on the Paws side as the check
     commitSha: wip,
     turn: generation,
   });
-});
-
-test("a runner that can't read its own skills folder is excluded instead of failing the start", async () => {
-  const record = await context.item();
-  const stop = new AbortController();
-  const message =
-    "Run failed during agent: Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
-  const attempts = () =>
-    context.db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            runnerId: q.t.runFallbackAttempt.runnerId,
-            key: q.t.runFallbackAttempt.excludedKey,
-          })
-          .from(q.t.runFallbackAttempt)
-          .where(eq(q.t.runFallbackAttempt.runId, record.runId)),
-      ),
-    );
-  const turn = context.turn(
-    record,
-    async (command) => {
-      try {
-        await context.submit(command, { stopReason: "cancelled", errorMessage: message });
-        await waitFor(async () => (await attempts()).length > 0);
-      } finally {
-        stop.abort();
-      }
-    },
-    undefined,
-    stop.signal,
-  );
-  await expect(turn).rejects.toThrow();
-  expect(await attempts()).toEqual([{ runnerId: context.runnerId, key: context.runnerId }]);
 });
 
 test("a session waiting on ask_team hands over without losing its question", async () => {

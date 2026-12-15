@@ -3375,6 +3375,9 @@ export function createRemoteAgentRunner(options: {
             journal(`item ${itemId} runner ${selected.id} can't read its skills folder`);
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
+            move.from = selected.id;
+            move.repository = `${assigned.repository.owner}/${assigned.repository.repo}`;
+            move.waiting = false;
             throw new RetryableRunnerError(
               selected.id,
               complete.errorMessage!,

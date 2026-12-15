@@ -131,7 +131,7 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
 
   /** A directory under `home` that is ours to write: created for the owner, never a symlink. */
-  function ownedDirectory(home: string, relative: string, mode = 0o2770): string {
+  function ownedDirectory(home: string, relative: string, mode = 0o770): string {
     const gid = lstatSync(home).gid;
     let path = home;
     for (const part of relative.split("/")) {
@@ -149,7 +149,7 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
   function copyTree(from: string, to: string, gid: number) {
     mkdirSync(to, { mode: 0o750 });
-    share(to, gid, 0o2750);
+    share(to, gid, 0o750);
     for (const entry of readdirSync(from)) {
       const source = join(from, entry);
       const target = join(to, entry);
@@ -164,7 +164,10 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     const skills = join(home, ".paws-skills");
     try {
       if (!lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) return;
-      repairTree(skills, lstatSync(home).gid);
+      const gid = lstatSync(home).gid;
+      repairTree(skills, gid);
+      for (const shared of [skills, join(home, VERSIONS)])
+        if (lstatSync(shared, { throwIfNoEntry: false })?.isDirectory()) share(shared, gid, 0o770);
     } catch (error) {
       journalCaught(error, "skills.repairHome.repairTree", null);
       report(error);
@@ -215,14 +218,14 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     if (!existsSync(target)) {
       const name = `${id}.${randomUUID()}`;
       const staging = ownedDirectory(home, ".paws-skills");
-      ownedDirectory(home, `.paws-skills/${name}`, 0o2750);
+      ownedDirectory(home, `.paws-skills/${name}`, 0o750);
       try {
         for (const skill of state.desired)
           for (const agent of versionedAgents(skill))
             copyTree(
               bundlePath(skill.sha256),
               join(
-                ownedDirectory(home, `.paws-skills/${name}/${RUNNER_SKILL_FOLDERS[agent]}`, 0o2750),
+                ownedDirectory(home, `.paws-skills/${name}/${RUNNER_SKILL_FOLDERS[agent]}`, 0o750),
                 skill.name,
               ),
               lstatSync(home).gid,
@@ -439,7 +442,7 @@ function repairTree(path: string, gid: number): void {
   const info = lstatSync(path);
   if (info.isSymbolicLink()) return;
   if (!info.isDirectory()) return share(path, gid, sharedMode(info.mode));
-  share(path, gid, (info.mode & 0o770) | 0o2750);
+  share(path, gid, 0o750);
   for (const entry of readdirSync(path)) repairTree(join(path, entry), gid);
 }
 

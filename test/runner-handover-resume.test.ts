@@ -353,7 +353,12 @@ async function setup() {
   async function submit(
     command: RunCommand,
     runnerId: string,
-    extra: { handedOver?: true; candidateSha?: string },
+    extra: {
+      handedOver?: true;
+      candidateSha?: string;
+      stopReason?: "error";
+      errorMessage?: string;
+    },
   ) {
     await results.submit({
       runnerId,
@@ -812,6 +817,24 @@ test("a run that stops while it waits for a runner ends with the stop, not a fai
   const error = await running;
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).name).toBe("AbortError");
+});
+
+test("a runner that can't read its skills folder hands each start to another runner", async () => {
+  const { runners } = context;
+  const errorMessage =
+    "Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
+  for (let started = 0; started < 3; started++) {
+    const record = await context.item();
+    await setRunner(context.db, runners.b, { status: "paused" });
+    const { running } = context.turn(record, []);
+    const onA = (await context.next(runners.a)) as RunCommand;
+    await setRunner(context.db, runners.b, { status: "active" });
+    await context.submit(onA, runners.a, { stopReason: "error", errorMessage });
+    const onB = (await context.next(runners.b)) as RunCommand;
+    expect(onB.runId).toBe(record.runId);
+    await context.submit(onB, runners.b, { candidateSha: context.base });
+    expect(await running).toMatchObject({ stopReason: "end_turn" });
+  }
 });
 
 test("a session whose question was answered still moves to another runner", async () => {
