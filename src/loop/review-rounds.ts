@@ -67,17 +67,17 @@ export function newP1sTwoRoundsRunning(
 ): number | null {
   const decided = runs
     .filter((run) => run.decision !== null && run.decision !== "superseded")
-    .toSorted((a, b) => a.startedAt - b.startedAt);
+    .toSorted((a, b) => reviewedAt(a) - reviewedAt(b));
   const current = decided.findLast((run) => run.head === head);
   if (current === undefined) return null;
   const latest = new Map<string, CloseoutProgressRecord>();
+  const scope = (run: CloseoutProgressRecord) => [run.itemId, run.taskId, run.policyDigest];
   for (const run of decided)
-    if (run.taskId === current.taskId && run.policyDigest === current.policyDigest)
-      latest.set(run.head, run);
+    if (Bun.deepEquals(scope(run), scope(current))) latest.set(run.head, run);
   const rounds = [...latest.values()]
-    .filter((run) => since === null || run.startedAt > since)
+    .filter((run) => since === null || reviewedAt(run) > since)
     .filter((run) => reviews(run).length > 0)
-    .toSorted((a, b) => a.startedAt - b.startedAt);
+    .toSorted((a, b) => reviewedAt(a) - reviewedAt(b));
   if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
   const recent = rounds.slice(-3);
   if (recent.some((run) => reviews(run).some((step) => !step.findingLocations))) return null;
@@ -104,4 +104,8 @@ function reviews(run: CloseoutProgressRecord) {
       step.kind === "review" &&
       (step.state === "passed" || step.state === "failed" || step.state === "exhausted"),
   );
+}
+
+function reviewedAt(run: CloseoutProgressRecord) {
+  return Math.max(run.startedAt, ...reviews(run).map((step) => step.finishedAt ?? 0));
 }

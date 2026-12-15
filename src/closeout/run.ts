@@ -1106,7 +1106,7 @@ async function publishReviews(
         ...(found
           ? {
               findingSeverities: found.findings.map((finding) => finding.severity),
-              findingLocations: found.findings.map((finding) => finding.location),
+              findingLocations: found.findings.map((finding) => scrub(finding.location)),
             }
           : {}),
         failOn: failOn.get(item.id) ?? null,

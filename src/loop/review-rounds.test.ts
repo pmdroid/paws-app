@@ -393,4 +393,8 @@ test("rounds share the head run's task and policy, and the latest decided run pe
   const runs = [other, round("h2", 2, "P1@b.ts:2"), superseded, round("h3", 4, "P1@c.ts:3")];
   expect(detect(...runs)).toBe(2);
   expect(detect(...runs, round("h2", 5, "P1@c.ts:3"))).toBeNull();
+  const elsewhere = { ...round("h1", 1, "P1@a.ts:1"), itemId: "x" };
+  expect(detect(elsewhere, round("h2", 2, "P1@b.ts:2"))).toBeNull();
+  const again = round("h1", 1, "P1@a.ts:1", { finishedAt: 30 });
+  expect(newP1sTwoRoundsRunning([again, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBe(2);
 });
