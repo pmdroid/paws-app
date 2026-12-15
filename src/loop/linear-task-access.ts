@@ -268,7 +268,7 @@ export class LinearTaskAccess {
       const sessionId = item.sessionKey;
       if (sessionId === null || !(await accept(item, sessionId))) continue;
       try {
-        await this.assert(item, AbortSignal.timeout(10_000), { fresh: true });
+        await this.assertLatest(item, sessionId);
       } catch (error) {
         if (
           error instanceof LinearAccessRemovedError ||
@@ -284,6 +284,22 @@ export class LinearTaskAccess {
         }
         throw error;
       }
+    }
+  }
+
+  private async assertLatest(item: WorkItemRecord, sessionId: string): Promise<void> {
+    const generation = await this.sessionGeneration(sessionId);
+    try {
+      await this.assert(item, AbortSignal.timeout(10_000), { fresh: true });
+    } catch (error) {
+      if (
+        error instanceof LinearAccessRemovedError ||
+        (await this.sessionGeneration(sessionId)) === generation
+      )
+        throw error;
+      const latest = await this.store.run((q) => getWorkItemSteps(q, item.id));
+      if (latest === null) throw error;
+      await this.assert(latest, AbortSignal.timeout(10_000), { fresh: true });
     }
   }
 

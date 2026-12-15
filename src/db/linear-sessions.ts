@@ -402,6 +402,28 @@ export function* listPendingLinearTurnsSteps(q: Q, sessionId: string): Steps<Sto
   return rows.map(mapTurn);
 }
 
+export function* pendingLinearTurnAnnouncedSteps(
+  q: Q,
+  sessionId: string,
+  generation: number,
+): Steps<boolean> {
+  const { linearTurn } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ eventKey: linearTurn.eventKey })
+      .from(linearTurn)
+      .where(
+        and(
+          eq(linearTurn.sessionId, sessionId),
+          eq(linearTurn.state, "pending"),
+          eq(linearTurn.announcedGeneration, generation),
+        ),
+      )
+      .limit(1),
+  );
+  return row != null;
+}
+
 export async function listPendingLinearTurns(
   store: Db,
   sessionId: string,
