@@ -84,6 +84,7 @@ export * from "./closeout-bypass";
 export * from "./closeout-rounds";
 export * from "./ci-rounds";
 export * from "./untrusted-feedback";
+export * from "./untrusted-feedback-list";
 export * from "./ci-reruns";
 export * from "./rebase-returns";
 export * from "./merge-denials";

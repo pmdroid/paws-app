@@ -116,6 +116,7 @@ import {
   listQueuePositions,
   listRunsSteps,
   listTaskBlocksSteps,
+  listUntrustedFeedbackSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
   openQuestionKindsSteps,
@@ -358,9 +359,15 @@ type IssueScope = {
   dead: StatusDeadDelivery[];
 };
 
+const UNTRUSTED_FEEDBACK_SHOWN = 20;
+const UNTRUSTED_FEEDBACK_BODY_SHOWN = 1_000;
+
 /** One issue's sessions with `blocks` and the Risk card, before `toIssueDetail` names them. */
 type ItemDetail = IssueScope &
-  Pick<IssueDetailResponse, "followUps" | "filedFrom" | "ciRuns" | "issueVm"> & {
+  Pick<
+    IssueDetailResponse,
+    "followUps" | "filedFrom" | "ciRuns" | "issueVm" | "untrustedFeedback"
+  > & {
     id: string;
     issue: StatusItem;
     agentChecks: StatusAgentCheck[];
@@ -592,6 +599,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     dead: detail.dead ?? [],
     followUps: detail.followUps,
     ...(detail.filedFrom === undefined ? {} : { filedFrom: detail.filedFrom }),
+    ...(detail.untrustedFeedback?.length ? { untrustedFeedback: detail.untrustedFeedback } : {}),
   };
 }
 
@@ -689,6 +697,23 @@ async function readItemDetail(
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({
       ...run,
       failedJobs: failedJobs?.map(({ name, tests }) => ({ name, tests: tests ?? [] })) ?? [],
+    })),
+    untrustedFeedback: (
+      await store.run((q) =>
+        listUntrustedFeedbackSteps(
+          q,
+          records.map((record) => record.id),
+          UNTRUSTED_FEEDBACK_SHOWN,
+        ),
+      )
+    ).map((row) => ({
+      kind: row.kind,
+      authorLogin: row.authorLogin,
+      linked: row.linked,
+      permission: row.permission,
+      url: row.url,
+      body: row.body.slice(0, UNTRUSTED_FEEDBACK_BODY_SHOWN),
+      createdAt: iso(row.createdAt),
     })),
     ...(await followUpsFor(
       store,
