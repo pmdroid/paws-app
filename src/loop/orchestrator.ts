@@ -859,6 +859,7 @@ import {
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { StatusLines } from "./status-lines";
+import { sweepHandMerges } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -1351,6 +1352,7 @@ export class Orchestrator {
   private executionPass: Promise<void> | null = null;
   private executionAgain = false;
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
+  private readonly handMergeJournaled = new Map<string, number>();
   private readonly statusLines = new StatusLines(
     () => this.now(),
     (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
@@ -9277,6 +9279,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async mergedOutsideLane(
     item: WorkItemRecord,
     run?: MergeRun,
+    write = this.options.journal,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown"> {
     const pull =
       (await this.store.run((q) => getItemPullRequestSteps(q, item.id))) ??
@@ -9302,7 +9305,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         "orchestrator.mergedOutsideLane.readPullMerge",
         item.id,
         undefined,
-        this.options.journal,
+        write,
       );
       return null;
     });
@@ -11509,6 +11512,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return activity && { since: activity.since, running: activity.commands.size > 0 };
       },
       cancel: (id) => this.joinChangedItems([id]),
+      journal: this.options.journal ?? journal,
+    });
+  }
+
+  async sweepHandMerges(): Promise<string[]> {
+    return sweepHandMerges({
+      store: this.store,
+      read: (item, write) => this.mergedOutsideLane(item, undefined, write),
+      now: () => this.now(),
+      journaled: this.handMergeJournaled,
       journal: this.options.journal ?? journal,
     });
   }
