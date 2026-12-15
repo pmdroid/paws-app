@@ -3,9 +3,17 @@ import type { TaskMode } from "../core";
 import { type Q, type Db } from "./db";
 import type { PlanScope } from "./tasks";
 
+export type TaskScopeEstimate = {
+  paths: string[];
+  files: number;
+  lines: number;
+  confident: boolean;
+};
+
 export type StoredTaskClassification =
   | {
       mode: TaskMode;
+      estimate?: TaskScopeEstimate;
       repository?: boolean;
       redirect?: { taskKey: string; itemId: string };
       context?: string;
