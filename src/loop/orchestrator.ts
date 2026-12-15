@@ -55,6 +55,7 @@ import {
   deleteCancelledLinearTurnSteps,
   enqueueJobOnce,
   enqueueOutboxOnceSteps,
+  requeueDeadOutboxSteps,
   usageLimitLine,
   ensureLinearSessionSteps,
   gatherLinearComments,
@@ -13386,12 +13387,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async refusePrompt(sessionId: string, eventKey: string, reason: string): Promise<void> {
     const now = this.now();
-    await this.store.transaction(function* (q) {
+    const key = `prompt-refused:${eventKey}`;
+    const id = await this.store.transaction(function* (q) {
       yield* discardLinearTurnsSteps(q, sessionId, [eventKey]);
-      yield* enqueueOutboxOnceSteps(q, {
+      yield* requeueDeadOutboxSteps(q, key, now);
+      return yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
-        idempotencyKey: `prompt-refused:${eventKey}`,
+        idempotencyKey: key,
         payload: {
           sessionId,
           kind: "response",
@@ -13402,6 +13405,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
     });
     await this.flush();
+    if ((await this.store.run((q) => getOutboxSteps(q, id)))?.status !== "sent")
+      throw new Error("Paws hasn't sent the refusal reply to Linear yet; retrying.");
   }
 
   private async sessionPaused(sessionId: string): Promise<boolean> {

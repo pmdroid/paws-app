@@ -205,6 +205,16 @@ export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, p
   );
 }
 
+export function* requeueDeadOutboxSteps(q: Q, idempotencyKey: string, now: number) {
+  const { outbox } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(outbox)
+      .set({ status: "pending", attempts: 0, notBefore: now, error: null })
+      .where(and(eq(outbox.idempotencyKey, idempotencyKey), eq(outbox.status, "dead"))),
+  );
+}
+
 export function* linearOutboxRetryAfterSteps(q: Q, now: number) {
   return Math.max(0, Number(yield* readSettingSteps(q, LINEAR_OUTBOX_NOT_BEFORE)) - now);
 }

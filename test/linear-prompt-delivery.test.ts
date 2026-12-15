@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import { systemClock } from "../src/core";
 import {
   acceptLinearStop,
@@ -32,47 +33,31 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
-async function row(db: Db, dedupeKey: string) {
-  const rows = await db.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)));
-  return rows.find((entry) => entry.dedupeKey === dedupeKey);
-}
+const row = async (db: Db, k: string) =>
+  (await db.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).find((e) => e.dedupeKey === k);
 
 async function fixture(state: "merge_queue" | "verifying" | "awaiting_input", failures = 0) {
   const { db, close } = await tempStore();
   const item = await insertQueuedItem(db);
   const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+  const session = { sessionId: "session", teamId: "team" };
   await ensureLinearSession(db, { sessionId: "session", issueId: item.linearIssueId });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "human" });
   await activateLinearItem(db, "session", item.id);
-  await recordLinearInstallation(db, {
-    ...scope,
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: 1,
-  });
-  await requireLinearTaskDelegation(db, {
-    itemId: item.id,
-    issueId: item.linearIssueId,
-    teamId: "team",
-    appUserId: "app",
-    humanActorId: "human",
-  });
+  await recordLinearInstallation(db, { ...scope, ...session, observedAtMs: 1 });
+  const task = { issueId: item.linearIssueId, teamId: "team", appUserId: "app" };
+  await requireLinearTaskDelegation(db, { ...task, itemId: item.id, humanActorId: "human" });
   await beginImplementRun(db, item.id, 1);
   if (state === "merge_queue") await enterMergeQueue(db, item.id, { phase: "merge_queue" });
   else await applyWorkItemEvent(db, item.id, "turn_ended");
   if (state === "awaiting_input") await applyWorkItemEvent(db, item.id, "blocking_question");
   const access = createFakeLinearAccessReads({
     installation: scope,
-    sessions: [{ ...scope, sessionId: "session", issueId: item.linearIssueId, teamId: "team" }],
+    sessions: [{ ...scope, ...session, issueId: item.linearIssueId }],
     teams: ["team"],
   });
-  const lifecycle = createFakeLinearIssueLifecycle({
-    id: item.linearIssueId,
-    teamId: "team",
-    assigneeId: "human",
-    delegateId: "app",
-    stateType: "started",
-  });
+  const owner = { assigneeId: "human", delegateId: "app", stateType: "started" } as const;
+  const lifecycle = createFakeLinearIssueLifecycle({ ...owner, ...session, id: task.issueId });
   const tracker = createFakeTracker([]);
   const gate = new LinearTaskAccess(db, {
     access: access.adapter,
@@ -109,40 +94,26 @@ async function fixture(state: "merge_queue" | "verifying" | "awaiting_input", fa
   async function attempt(dedupeKey: string) {
     const before = (await row(db, dedupeKey))?.attempts ?? 0;
     intake.queue.wake();
-    await waitFor(
-      async () => {
-        const current = await row(db, dedupeKey);
-        return current?.handled === 1 || (current?.attempts ?? 0) > before;
-      },
-      { what: `${dedupeKey} to be delivered or scheduled for retry` },
-    );
+    await waitFor(async () => {
+      const current = await row(db, dedupeKey);
+      return current?.handled === 1 || (current?.attempts ?? 0) > before;
+    });
     await intake.queue.idle();
   }
-  return {
-    db,
-    item,
-    gate,
-    lifecycle,
-    clock,
-    attempt,
-    async deliver(event: AcceptedLinearEvent) {
-      await store.commit(event);
-      await attempt(event.dedupeKey);
-    },
-    async close() {
-      await intake.queue.stop();
-      await orchestrator.shutdown();
-      abort.abort();
-      await close();
-    },
-  };
+  async function deliver(event: AcceptedLinearEvent) {
+    await store.commit(event);
+    await attempt(event.dedupeKey);
+  }
+  async function stop() {
+    await intake.queue.stop();
+    await orchestrator.shutdown();
+    abort.abort();
+    await close();
+  }
+  return { db, item, gate, lifecycle, tracker, clock, attempt, deliver, close: stop };
 }
 
-function prompt(
-  issueId: string,
-  source: "webhook" | "poll",
-  createdAtMs = Date.now(),
-): AcceptedLinearEvent {
+function prompt(issueId: string, source: "webhook" | "poll", createdAtMs = Date.now()) {
   const body = "Please also rename the file.";
   return {
     dedupeKey: "activity:a1",
@@ -170,7 +141,7 @@ function prompt(
           }
         : { activityId: "a1", actorId: "human", body },
     ),
-  };
+  } satisfies AcceptedLinearEvent;
 }
 
 async function restartedWithFeedback(db: Db, itemId: string) {
@@ -222,18 +193,29 @@ test("an access reconcile that overlaps a prompt checks the newer generation ins
   }
 });
 
-test("a prompt that a Stop overtook gets one reply and is marked handled", async () => {
+test("a prompt that a Stop overtook stays unhandled until its one reply reaches Linear", async () => {
   const f = await fixture("merge_queue");
   try {
-    const sentAt = Date.now() - 1_000;
+    const send = f.tracker.postProgress;
+    f.tracker.postProgress = async () => {
+      f.tracker.postProgress = send;
+      throw new Error("Linear returned 503");
+    };
     await acceptLinearStop(f.db, "session", "stop-1", Date.now());
-    await f.deliver(prompt(f.item.linearIssueId, "webhook", sentAt));
-    await f.deliver({ ...prompt(f.item.linearIssueId, "poll", sentAt), dedupeKey: "poll:a1" });
-    expect((await row(f.db, "activity:a1"))?.handled).toBe(1);
+    await f.deliver(prompt(f.item.linearIssueId, "webhook", Date.now() - 1_000));
+    const failed = await row(f.db, "activity:a1");
+    expect(failed?.handled).toBe(0);
     const refusal = "Paws couldn't deliver this message: the session was stopped.";
-    const replies = (await listOutbox(f.db)).filter((e) => JSON.stringify(e).includes(refusal));
-    expect(replies.length).toBe(1);
-    expect(replies[0]!.orderingKey).toBeNull();
+    const replies = async () =>
+      (await listOutbox(f.db)).filter((e) => JSON.stringify(e).includes(refusal));
+    const { id } = (await replies())[0]!;
+    await f.db.run((q) =>
+      q.exec(q.orm.update(q.t.outbox).set({ status: "dead" }).where(eq(q.t.outbox.id, id))),
+    );
+    f.clock.now = failed!.nextAttemptAt! + 1;
+    await f.attempt("activity:a1");
+    expect((await row(f.db, "activity:a1"))?.handled).toBe(1);
+    expect((await replies()).map((e) => [e.status, e.orderingKey])).toEqual([["sent", null]]);
     expect((await getWorkItem(f.db, f.item.id))?.state).toBe("merge_queue");
   } finally {
     await f.close();
