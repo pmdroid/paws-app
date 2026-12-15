@@ -169,6 +169,7 @@ async function fixture(routing = true, agents = "") {
       ended: await snapshot(runId),
     };
   };
+  const runIdOf = async () => (await getWorkItem(db, item.id))!.currentRunId!;
   const refresh = async (previous: Snapshot) => {
     const runId = (await getWorkItem(db, item.id))!.currentRunId!;
     await internal.saveProfileSnapshot(runId, previous);
@@ -187,6 +188,7 @@ async function fixture(routing = true, agents = "") {
     start,
     publish,
     refresh,
+    save: async (next: Snapshot) => internal.saveProfileSnapshot(await runIdOf(), next),
     runId: async () => (await getWorkItem(db, item.id))!.currentRunId!,
     lines: () => lines.filter((line) => line.startsWith("route")),
   };
@@ -313,4 +315,13 @@ test("repository profiles keep their source after the scope restart, so a refres
   const refreshed = await f.refresh(next);
   expect(refreshed.profiles).toMatchObject(pair);
   expect(refreshed.route).toEqual({ none: "route infra disabled: scope exceeded" });
+});
+
+test("a refresh that refuses the route still checks the run's candidate against it", async () => {
+  const f = await fixture();
+  const first = await f.start();
+  await f.save({ ...first, profiles: { implementer, reviewer }, route: { none: "refused" } });
+  const result = await f.publish({ "README.md": "a\n" }, { "src/a.ts": "a\n" });
+  expect(result.returned).toBe(true);
+  expect(result.ended.routeDisabled).toBe("scope_exceeded");
 });

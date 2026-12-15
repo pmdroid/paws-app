@@ -11170,7 +11170,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const runId = item.currentRunId;
     const snapshot = runId ? await this.readProfileSnapshot(runId) : null;
     if (!runId || !snapshot) return false;
-    const route = snapshot.route;
+    const route = snapshot.scopeRoute ?? snapshot.route;
     let exceeded = snapshot.routeExceeded?.runId === runId ? snapshot.routeExceeded : undefined;
     if (!exceeded) {
       if (!route || "none" in route) return false;
@@ -15364,7 +15364,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async saveProfileSnapshot(runId: string, snapshot: ProfileSnapshot): Promise<void> {
     const now = this.now();
-    await this.store.run((q) => saveRunProfileSteps(q, runId, snapshot, now));
+    await this.store.transaction(function* (q) {
+      const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+      const matched = stored?.route && !("none" in stored.route) ? stored.route : undefined;
+      const scopeRoute = stored?.scopeRoute ?? matched;
+      const kept: ProfileSnapshot = {
+        ...snapshot,
+        ...(scopeRoute && !Bun.deepEquals(snapshot.route, scopeRoute) ? { scopeRoute } : {}),
+        ...(stored?.routeExceeded && !snapshot.routeExceeded
+          ? { routeDisabled: "scope_exceeded" as const, routeExceeded: stored.routeExceeded }
+          : {}),
+      };
+      yield* saveRunProfileSteps(q, runId, kept, now);
+    });
   }
 
   private agentSettingsKey(): string | null {
@@ -17091,16 +17103,17 @@ function profileDescription(profile: AgentProfile): string {
 
 type RouteSource = "label" | "repository" | "workspace" | "override" | "route";
 
+type MatchedRoute = RepositoryRoute & {
+  reasons: string[];
+  unrouted: AgentProfile;
+  unroutedSource?: RouteSource;
+};
+
 type ProfileSnapshot = ProfileSelection & {
   sources?: Record<ProfileRole, RouteSource> &
     Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
-  route?:
-    | (RepositoryRoute & {
-        reasons: string[];
-        unrouted: AgentProfile;
-        unroutedSource?: RouteSource;
-      })
-    | { none: string };
+  route?: MatchedRoute | { none: string };
+  scopeRoute?: MatchedRoute;
   routeDisabled?: "scope_exceeded";
   routeExceeded?: {
     runId: string;
