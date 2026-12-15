@@ -20,9 +20,10 @@ export async function spendOverBudget(
   limitUsd: number | undefined | (() => Promise<number | undefined>),
 ): Promise<Spend | null> {
   const { spend, asks } = await store.run(function* (q) {
-    const spend = yield* itemAgentSpendSteps(q, itemId);
-    const asks = (yield* listLinkAsksSteps(q, itemId)).filter((ask) => ask.rounds?.spend);
-    return { spend, asks };
+    return {
+      spend: yield* itemAgentSpendSteps(q, itemId),
+      asks: (yield* listLinkAsksSteps(q, itemId)).filter((ask) => ask.rounds?.spend),
+    };
   });
   if (spend.micros <= 0) return null;
   const latest = asks.at(-1);
