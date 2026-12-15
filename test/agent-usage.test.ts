@@ -1,6 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import { saveProviderUsageSteps, type Db } from "../src/db";
+import {
+  itemAgentSpendSteps,
+  recordAgentUsageSteps,
+  saveProviderUsageSteps,
+  type Db,
+} from "../src/db";
 import type { MetricsRecorder } from "../src/metrics";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -106,6 +111,39 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
+  test("item spend adds runs and agents and leaves out reviewer usage", async () => {
+    const { db, submit } = await fixture(connect);
+    const cost = (amount: number) => ({ usage: { cost: { amount, currency: "USD" } } });
+    await submit(runCommand(1), cost(10));
+    await submit({ ...runCommand(2), type: "review" } as RunnerCommand, {
+      ...cost(100),
+      role: "reviewer",
+    });
+    for (const [commandId, amount] of [
+      ["codex-1", 5],
+      ["codex-2", null],
+    ] as const)
+      await db.transaction((q) =>
+        recordAgentUsageSteps(q, () => undefined, {
+          runId: "run-2",
+          generation: null,
+          commandId,
+          itemId: "item",
+          workspaceId: "workspace",
+          repository: null,
+          agent: "codex",
+          model: null,
+          accountId: null,
+          observedAt: 2_000,
+          ...(amount === null ? {} : cost(amount)),
+        }),
+      );
+    expect(await db.run((q) => itemAgentSpendSteps(q, "item"))).toEqual({
+      micros: 15_000_000,
+      runs: 2,
+    });
+  });
+
   test("metrics count positive session deltas once per turn", async () => {
     const { submit, incrementUsage } = await fixture(connect);
     const first = {
