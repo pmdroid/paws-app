@@ -27,6 +27,7 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   moveStoredSessions: "moving stored sessions to a free runner",
   mcpServers: "MCP servers",
   slackAgent: "the Slack agent and connections",
+  pullRequestArtifacts: "pull request artifacts",
 };
 
 /**

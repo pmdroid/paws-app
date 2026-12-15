@@ -3,8 +3,10 @@ import { rmSync } from "node:fs";
 import {
   connectionSwitches,
   experimentalSettings,
+  parseExperimentalSettings,
   readSlackAgentGate,
   slackAgentRevisionCurrent,
+  storedExperimental,
   useSettingsStore,
 } from "../src/config";
 import {
@@ -62,6 +64,7 @@ test("members read experimental switches, only admins change them, and planning 
     moveStoredSessions: false,
     mcpServers: false,
     slackAgent: false,
+    pullRequestArtifacts: false,
     planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -74,6 +77,7 @@ test("members read experimental switches, only admins change them, and planning 
     moveStoredSessions: false,
     mcpServers: false,
     slackAgent: false,
+    pullRequestArtifacts: false,
     planningSessions: false,
   });
   expect(audits).toEqual([]);
@@ -84,6 +88,7 @@ test("members read experimental switches, only admins change them, and planning 
     moveStoredSessions: false,
     mcpServers: false,
     slackAgent: false,
+    pullRequestArtifacts: false,
     planningSessions: false,
   });
   expect(audits).toEqual([
@@ -128,6 +133,7 @@ test("members read experimental switches, only admins change them, and planning 
     moveStoredSessions: true,
     mcpServers: false,
     slackAgent: false,
+    pullRequestArtifacts: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);
@@ -250,4 +256,63 @@ test("MCP tools follow their own switch, native connections need the Slack agent
       customMcpConnections: true,
     },
   ]);
+});
+
+test("the pull request artifacts switch is off unless stored as true, and the route saves and audits it", async () => {
+  expect(storedExperimental({}).pullRequestArtifacts).toBe(false);
+  expect(storedExperimental({ experimental: {} }).pullRequestArtifacts).toBe(false);
+  expect(
+    storedExperimental({ experimental: { pull_request_artifacts: "true" } }).pullRequestArtifacts,
+  ).toBe(false);
+  expect(
+    storedExperimental({ experimental: { pull_request_artifacts: 1 } }).pullRequestArtifacts,
+  ).toBe(false);
+  expect(
+    storedExperimental({ experimental: { pull_request_artifacts: true } }).pullRequestArtifacts,
+  ).toBe(true);
+  expect(parseExperimentalSettings({ pullRequestArtifacts: true })).toEqual({
+    pullRequestArtifacts: true,
+  });
+  expect(() => parseExperimentalSettings({ pullRequestArtifacts: "yes" })).toThrow(
+    "pullRequestArtifacts",
+  );
+
+  const home = tempHome();
+  const { db, close } = await tempStore();
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  cleanups.push(close, () => {
+    settings.release();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const audits: string[] = [];
+  const put = async (body: unknown) =>
+    (await handleExperimentalSettingsRequest(
+      new Request("http://127.0.0.1:8787/api/settings/experimental", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+        body: JSON.stringify(body),
+      }),
+      {
+        home,
+        csrfToken: "csrf",
+        role: "admin",
+        audit: async (action, subject) => {
+          audits.push(`${action}: ${subject}`);
+        },
+      },
+    ))!;
+
+  expect((await put({ pullRequestArtifacts: 1 })).status).toBe(400);
+  const on = await put({ pullRequestArtifacts: true });
+  expect(on.status).toBe(200);
+  expect(await on.json()).toMatchObject({ pullRequestArtifacts: true, prLabelTool: false });
+  expect(experimentalSettings(home).pullRequestArtifacts).toBe(true);
+  expect(audits).toEqual([
+    "settings.experimental: Set pull request artifacts (experimental) from off to on",
+  ]);
+  await put({ pullRequestArtifacts: false });
+  expect(experimentalSettings(home).pullRequestArtifacts).toBe(false);
+  expect(audits.at(-1)).toBe(
+    "settings.experimental: Set pull request artifacts (experimental) from on to off",
+  );
 });
