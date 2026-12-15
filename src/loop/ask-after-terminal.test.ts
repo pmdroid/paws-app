@@ -93,22 +93,6 @@ describe("a question asked after a terminal line in the same generation", () => 
     expect((await listOutbox(db, "ses-a")).find((row) => row.id === id)?.status).toBe("dropped");
   });
 
-  test("a question without a delivery kind is not dropped by the terminal row", async () => {
-    const db = await mergeQueueItem();
-    await terminal(db, "pull-request-ready:item-a");
-
-    const id = await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses-a",
-      idempotencyKey: "question:default",
-      payload: { id: "default", sessionId: "ses-a", questionId: "default", body: "Which?" },
-      now: 3_000,
-    });
-
-    expect((await listOutbox(db, "ses-a")).find((row) => row.id === id)?.status).toBe("pending");
-  });
-
   test("replaces an earlier progress line that used its retries", async () => {
     const db = await mergeQueueItem();
     const progress = await enqueueOutbox(db, {

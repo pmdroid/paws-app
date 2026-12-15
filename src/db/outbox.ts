@@ -1111,7 +1111,8 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     row.orderingKey &&
     (delivery === "progress" ||
       (delivery === "critical" &&
-        ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? ""))) &&
+        (row.op === "elicitation" ||
+          ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? "")))) &&
     (yield* q.one(
       q.orm
         .select({ id: outbox.id })
