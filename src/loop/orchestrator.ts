@@ -8749,47 +8749,24 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const asks = all.filter((ask) => ask.kind === "rounds");
     const last = asks.at(-1);
     const at = last?.decision === "continue" && last.rounds?.early ? last.decidedAt : null;
-    const key = (run: (typeof runs)[number], step: (typeof run.steps)[number]) =>
-      `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`;
-    const before = new Set(
+    const attempts = (after: boolean) =>
       runs
-        .filter((run) => at !== null && run.startedAt <= at)
-        .flatMap((run) => run.steps.map((step) => key(run, step))),
-    );
-    const spent = runs.some(
-      (run) =>
-        at !== null &&
-        run.startedAt > at &&
-        run.steps.some(
-          (step) =>
-            step.kind === "review" &&
-            ["passed", "failed", "exhausted"].includes(step.state) &&
-            !before.has(key(run, step)),
-        ),
-    );
-    if (!asks.some((ask) => ask.headCommit === result.head)) {
-      try {
-        await this.pullCloseoutEvidence(item);
-        const { rounds } = await readReviewRounds(
-          itemPathId(item),
-          (await recoveryOptions(this.store, item.id)).retryBaseline,
-          this.options.pawsRoot,
-          await this.closeoutRoundOrder(item),
+        .filter((run) => at !== null && run.startedAt > at === after)
+        .flatMap((run) =>
+          run.steps
+            .filter(
+              (step) =>
+                step.kind === "review" && ["passed", "failed", "exhausted"].includes(step.state),
+            )
+            .map((step) => `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`),
         );
-        const heads = rounds.map((round) => round.head);
-        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, runs))
-          return { early: rounds.length };
-      } catch (caught) {
-        journalCaught(
-          caught,
-          "orchestrator.earlyReviewRounds",
-          item.id,
-          undefined,
-          this.options.journal,
-        );
-      }
-    }
-    return spent ? { early: null } : null;
+    const before = new Set(attempts(false));
+    const spent = attempts(true).some((attempt) => !before.has(attempt));
+    const since = asks.findLast((ask) => ask.decidedAt !== null && !ask.rounds?.early)?.decidedAt;
+    const early = asks.some((ask) => ask.headCommit === result.head)
+      ? null
+      : newP1sTwoRoundsRunning(runs, result.head, since ?? 0);
+    return early !== null ? { early } : spent ? { early: null } : null;
   }
 
   private async narrowBack(

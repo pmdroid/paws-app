@@ -331,9 +331,14 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
 test("two rounds running with new P1s use each round's judged failed reviews and locations", () => {
   const early = (...rounds: string[][]) =>
     newP1sTwoRoundsRunning(
-      rounds.map((_, index) => `h${index}`),
       rounds.map((round, index) => ({
-        ...{ head: `h${index}`, decision: "failed" },
+        ...{
+          head: `h${index}`,
+          base: "b",
+          policyDigest: "p",
+          decision: "failed",
+          startedAt: index,
+        },
         steps: round.map((line) => {
           const [id, state, severity, location, pre, failOn = "P1"] = line.split("|");
           const findings = `${severity} ${location}: worded ${index}\nacross lines`;
@@ -343,13 +348,16 @@ test("two rounds running with new P1s use each round's judged failed reviews and
           };
         }),
       })) as never,
+      `h${rounds.length - 1}`,
+      -1,
     );
-  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1|b.ts:2"])).toBe(true);
-  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1| a.ts:1 "])).toBe(false);
-  expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c:3"])).toBe(
-    false,
-  );
-  expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBe(false);
-  expect(early(["one|failed|P1|a.ts:1|pre"], ["one|failed|P1|b.ts:2"])).toBe(false);
-  expect(early(["one|failed|P1|a.ts:1||P0"], ["one|failed|P1|b.ts:2||P0"])).toBe(false);
+  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1|b.ts:2"])).toBe(2);
+  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1| a.ts:1 "])).toBeNull();
+  expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c:3"])).toBeNull();
+  expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBeNull();
+  expect(early(["one|failed|P1|a.ts:1|pre"], ["one|failed|P1|b.ts:2"])).toBeNull();
+  expect(early(["one|failed|P1|a.ts:1||P0"], ["one|failed|P1|b.ts:2||P0"])).toBeNull();
+  expect(
+    early(["a|passed|P2|same.ts:1", "b|failed|P1|x.ts:9"], ["a|failed|P1|same.ts:1"]),
+  ).toBeNull();
 });

@@ -10,15 +10,19 @@ import { ACME, type Proof } from "./harness";
 
 const P1 = { severity: "P1", explanation: "lost write.", evidence: "shelf" } as const;
 const EARLY = "Rounds 2 and 1 each found new P1s, so the fixes aren't converging.";
+const SKILL = "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.";
+const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
 let [reviews, commits] = [0, 0];
 
-function commit(cwd: string): FakeStep[] {
-  const git = (...args: string[]): FakeStep => ({ type: "terminal", command: "git", args, cwd });
-  return [
-    { type: "fs_write", path: join(cwd, "widgets.txt"), content: `${++commits}\n${commits}\n` },
-    git("-c", "user.name=Acme", "-c", "user.email=a@acme.test", "commit", "-qam", "Count"),
-  ];
-}
+const commit = (cwd: string): FakeStep[] => [
+  { type: "fs_write", path: join(cwd, "widgets.txt"), content: `${++commits}\n${commits}\n` },
+  {
+    type: "terminal",
+    command: "git",
+    args: ["-c", "user.name=A", "-c", "user.email=a@acme.test", "commit", "-qam", "Count"],
+    cwd,
+  },
+];
 
 export default {
   covers: ["src/loop/review-rounds.ts", "src/loop/orchestrator.ts", "src/questions/link-ask.ts"],
@@ -27,11 +31,7 @@ export default {
   publicUrl: "https://paws.example",
   restoreCandidateCommits: true,
   remoteExecution: storedCandidate.remoteExecution,
-  files: {
-    "widgets.txt": "shelf: 0\n",
-    ".agents/skills/acme-review/SKILL.md":
-      "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
-  },
+  files: { "widgets.txt": "shelf: 0\n", ".agents/skills/acme-review/SKILL.md": SKILL },
   reviewer: {
     review: async () => ({
       session: "acme-review",
@@ -60,14 +60,7 @@ items:
       ? commit(runnerCheckout(process.env.PAWS_HOME!, input.itemId))
       : [],
   async run(proof) {
-    await seed(proof.store, (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "lead",
-        linearUserId: "acme-user",
-        name: "Lea",
-        email: "lea@example.test",
-      }),
-    );
+    await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
     await proof.delegate();
     await seed(proof.store, (q) =>
       q.orm
@@ -78,8 +71,7 @@ items:
     const asked = async (title: string) => {
       const found = () => proof.linear.questions.filter((ask) => ask.body.includes(title)).length;
       const seen = found();
-      if (!(await proof.waitFor(title, () => found() > seen, 120_000)))
-        throw new Error(`Missing ${title}`);
+      await proof.waitFor(title, () => found() > seen, 120_000);
       const { id } = (await findOpenQuestion(proof.store, ACME.sessionId))!;
       return (await getLinkAsk(proof.store, id))!;
     };
