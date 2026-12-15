@@ -867,7 +867,7 @@ import {
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { StatusLines } from "./status-lines";
-import { sweepHandMerges } from "./hand-merges";
+import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -1360,7 +1360,7 @@ export class Orchestrator {
   private executionPass: Promise<void> | null = null;
   private executionAgain = false;
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
-  private readonly handMergeJournaled = new Map<string, number>();
+  private readonly handMergeSweep: HandMergeSweep = { after: null, journaled: new Map() };
   private readonly statusLines = new StatusLines(
     () => this.now(),
     (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
@@ -11686,7 +11686,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       store: this.store,
       read: (item, write) => this.mergedOutsideLane(item, undefined, write),
       now: () => this.now(),
-      journaled: this.handMergeJournaled,
+      state: this.handMergeSweep,
       journal: this.options.journal ?? journal,
     });
   }
