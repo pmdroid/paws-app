@@ -1,4 +1,15 @@
-import { and, asc, eq, exists, inArray, isNotNull, min, notExists, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
@@ -51,10 +62,37 @@ export function* listConfirmedRemoteMergesSteps(q: Q, itemIds: readonly string[]
   return new Map(rows.map((row) => [row.itemId, row]));
 }
 
-export function* listHandMergeCandidatesSteps(q: Q, limit: number): Steps<string[]> {
+export function* lockWorkItemStateSteps(q: Q, itemId: string): Steps<string | null> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ state: workItem.state })
+      .from(workItem)
+      .where(eq(workItem.id, itemId))
+      .for("update"),
+  );
+  return row?.state ?? null;
+}
+
+export function* listHandMergeCandidatesSteps(
+  q: Q,
+  limit: number,
+  after: { asked: number; id: string } | null,
+): Steps<{ id: string; asked: number }[]> {
   const { workItem, itemPullRequest, workItemLinkedPull, remoteMergeFact, question } = q.t;
-  const asked = min(question.createdAt);
-  const rows = yield* q.all(
+  const asked =
+    sql<number>`coalesce(min(${question.createdAt}), ${Number.MAX_SAFE_INTEGER})`.mapWith(Number);
+  const pull = (
+    table: typeof itemPullRequest | typeof workItemLinkedPull,
+    number: SQL | undefined,
+  ) =>
+    exists(
+      q.orm
+        .select({ one: sql`1` })
+        .from(table)
+        .where(and(eq(table.itemId, workItem.id), number)),
+    );
+  return yield* q.all(
     q.orm
       .select({ id: workItem.id, asked })
       .from(workItem)
@@ -63,25 +101,9 @@ export function* listHandMergeCandidatesSteps(q: Q, limit: number): Steps<string
         and(
           inArray(workItem.state, ["awaiting_input", "paused"]),
           eq(workItem.cancelRequested, 0),
-          isNotNull(workItem.acceptedHead),
           or(
-            exists(
-              q.orm
-                .select({ one: sql`1` })
-                .from(itemPullRequest)
-                .where(eq(itemPullRequest.itemId, workItem.id)),
-            ),
-            exists(
-              q.orm
-                .select({ one: sql`1` })
-                .from(workItemLinkedPull)
-                .where(
-                  and(
-                    eq(workItemLinkedPull.itemId, workItem.id),
-                    isNotNull(workItemLinkedPull.number),
-                  ),
-                ),
-            ),
+            pull(itemPullRequest, undefined),
+            pull(workItemLinkedPull, isNotNull(workItemLinkedPull.number)),
           ),
           notExists(
             q.orm
@@ -92,10 +114,10 @@ export function* listHandMergeCandidatesSteps(q: Q, limit: number): Steps<string
         ),
       )
       .groupBy(workItem.id)
-      .orderBy(sql`${asked} asc nulls last`, asc(workItem.id))
+      .having(after ? sql`(${asked}, ${workItem.id}) > (${after.asked}, ${after.id})` : undefined)
+      .orderBy(asked, asc(workItem.id))
       .limit(limit),
   );
-  return rows.map((row) => row.id);
 }
 
 export async function getConfirmedRemoteMerge(

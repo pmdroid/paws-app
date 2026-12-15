@@ -90,9 +90,8 @@ test("a pull request merged by hand while its item asks ends the item merged aft
       row.status === "pending" &&
       (row.payload as { itemId?: string }).itemId === item.id,
   )!;
-  h.state.handMerged.set(item.pull, "f".repeat(40));
-  expect(await h.pass(item.id, job.payload as Record<string, unknown>)).toEqual({ kind: "merged" });
-  await h.pass(item.id);
+  h.state.mergeReadUnknown = true;
+  await h.pass(item.id, job.payload as Record<string, unknown>);
   expect((await getWorkItem(h.db, item.id))?.state).toBe("merged");
   expect(
     (await listOutbox(h.db)).some(
