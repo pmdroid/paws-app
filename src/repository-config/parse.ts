@@ -3,6 +3,7 @@ import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
 import { repositoryAgentProfileSchema } from "../config";
+import { highRiskGlobError } from "../core";
 import { repositoryMergeSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
@@ -72,6 +73,60 @@ type ConfigDocument = {
   merge?: unknown;
 };
 
+type RepositoryRoute = {
+  name: string;
+  preset: string;
+  paths: string[];
+  maxFiles: number;
+  maxLines: number;
+  review: "full" | "security" | "none";
+};
+
+const routeSchema = z.strictObject({
+  name: z
+    .string()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-]*$/),
+  preset: z.string().min(1).max(40),
+  paths: z
+    .array(
+      z.string().superRefine((glob, context) => {
+        const error = highRiskGlobError(glob);
+        if (error !== null) context.addIssue({ code: "custom", message: error });
+      }),
+    )
+    .min(1)
+    .max(50),
+  max_files: z.number().int().min(1).max(100),
+  max_lines: z.number().int().min(1).max(2000),
+  review: z.enum(["full", "security", "none"]).default("full"),
+});
+
+const routingSchema = z
+  .array(routeSchema)
+  .max(20)
+  .superRefine((routes, context) => {
+    routes.forEach((route, index) => {
+      if (routes.findIndex((other) => other.name === route.name) !== index)
+        context.addIssue({
+          code: "custom",
+          path: [index, "name"],
+          message: `repeats the route name ${route.name}`,
+        });
+    });
+  })
+  .transform((routes): RepositoryRoute[] =>
+    routes.map((route) => ({
+      name: route.name,
+      preset: route.preset,
+      paths: route.paths,
+      maxFiles: route.max_files,
+      maxLines: route.max_lines,
+      review: route.review,
+    })),
+  );
+
 const agentsSchema = z.object({
   implementer: repositoryAgentProfileSchema.optional(),
   reviewer: repositoryAgentProfileSchema.optional(),
@@ -79,6 +134,7 @@ const agentsSchema = z.object({
     .extend({ agent: z.enum(["claude", "codex"]) })
     .optional(),
   helper: repositoryAgentProfileSchema.optional(),
+  routing: routingSchema.optional(),
   google_ai_plan: z.boolean().optional(),
 });
 
