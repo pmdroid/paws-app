@@ -19,7 +19,7 @@ import {
   type WorkItemState,
 } from "../core";
 import { applyDecisionSteps } from "./decisions";
-import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { emitJobReady, enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import {
   applyWorkItemEventSteps,
@@ -36,6 +36,7 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
+import { awaitLostPublicationSteps, PUBLICATION_RECOVERY_JOB } from "./runner-backend-reads";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import {
   claimRunFromSteps,
@@ -488,6 +489,9 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
        AND NOT ${progressJobSql(q)}
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
+       AND NOT EXISTS (SELECT 1 FROM job j WHERE j.queue = ${PUBLICATION_RECOVERY_JOB}
+         AND j.status IN ('pending', 'running')
+         AND starts_with(j.job_key, ${`${PUBLICATION_RECOVERY_JOB}:`} || i.current_run_id || ':'))
        AND (SELECT MAX(j.finished_at) FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)
          < ${now - ORPHAN_GRACE_MS}`,
       ),
@@ -687,7 +691,15 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
       ),
   );
   let armed = false;
+  const closed: string[] = [];
   for (const row of rows) {
+    const recovery = `${PUBLICATION_RECOVERY_JOB}:${row.runId}:${row.generation}`;
+    const fresh = (yield* jobStatusByKeySteps(q, recovery)) === null;
+    if (yield* awaitLostPublicationSteps(q, row.runId, row.generation, now)) {
+      armed ||= fresh;
+      continue;
+    }
+    closed.push(row.runId);
     const run = (yield* getRunSteps(q, row.runId))!;
     const item = yield* getWorkItemSteps(q, run.itemId);
     const current =
@@ -705,7 +717,7 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
     yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, row.runId)));
     if (current) armed = (yield* followExpiredLeaseSteps(q, item, row.generation, now)) || armed;
   }
-  return { ids: rows.map((row) => row.runId), armed };
+  return { ids: closed, armed };
 }
 
 export async function closeExpiredRunnerLeases(store: Db, now: number): Promise<string[]> {
