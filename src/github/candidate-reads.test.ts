@@ -364,15 +364,34 @@ test("stored candidate line counts come from compare and fail without a count", 
       files: [
         { additions: 3, deletions: 2, patch: "@@" },
         { additions: 0, deletions: 0, changes: 0, status: "renamed" },
+        {
+          additions: 0,
+          deletions: 0,
+          changes: 0,
+          status: "modified",
+          filename: "bin/run",
+          sha: "f1",
+        },
       ],
     },
+    { sha: "f1" },
   ]);
   expect(await readGitHubChangedLines(counted.repository, base, after)).toBe(5);
-  for (const file of [
-    { additions: 3, patch: "@@" },
-    { additions: 0, deletions: 0, status: "modified" },
+  expect(counted.calls.at(-1)).toContain(`/contents/bin/run?ref=${base}`);
+  const binary = {
+    additions: 0,
+    deletions: 0,
+    changes: 0,
+    status: "modified",
+    filename: "a.png",
+    sha: "f2",
+  };
+  for (const [file, ...more] of [
+    [{ additions: 3, patch: "@@" }],
+    [{ additions: 0, deletions: 0, status: "modified" }],
+    [binary, { sha: "f0" }],
   ]) {
-    const uncounted = fixture([{ files: [file] }]);
+    const uncounted = fixture([{ files: [file] }, ...more]);
     await expect(readGitHubChangedLines(uncounted.repository, base, after)).rejects.toThrow(
       "did not count",
     );

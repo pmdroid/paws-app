@@ -13,7 +13,13 @@ import { runGitHubGit } from "./auth";
 import { acquireOperationToken } from "./auth/provider";
 import { githubHttpsUrl } from "./branch";
 import { repoApiPath } from "./client";
-import { COMPARE_FILE_LIMIT, compareChangedPaths, readTree, repositoryGet } from "./compare";
+import {
+  COMPARE_FILE_LIMIT,
+  compareChangedPaths,
+  readTree,
+  repositoryGet,
+  type RepositoryGet,
+} from "./compare";
 import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
 
@@ -254,12 +260,20 @@ export async function readGitHubChangedLines(
     if (
       !Number.isSafeInteger(file.additions) ||
       !Number.isSafeInteger(file.deletions) ||
-      (typeof file.patch !== "string" && (file.status !== "renamed" || file.changes !== 0))
+      (typeof file.patch !== "string" && (file.changes !== 0 || !(await sameBlob(get, base, file))))
     )
       throw new Error("GitHub did not count a file's changed lines");
     lines += (file.additions as number) + (file.deletions as number);
   }
   return lines;
+}
+
+async function sameBlob(get: RepositoryGet, base: string, file: Record<string, unknown>) {
+  if (file.status === "renamed") return true;
+  if (file.status !== "modified" || typeof file.filename !== "string") return false;
+  const path = file.filename.split("/").map(encodeURIComponent).join("/");
+  const before = await get(`/contents/${path}?ref=${base}`);
+  return typeof file.sha === "string" && before.sha === file.sha;
 }
 
 export async function readGitHubCandidateRange(
