@@ -8727,8 +8727,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async askAtSpendBudget(item: WorkItemRecord, handoff?: string): Promise<boolean> {
-    const limit = (await this.repositoryLimits(item.id))?.item_spend_usd;
-    const spend = await spendOverBudget(this.store, item.id, limit);
+    const spend = await spendOverBudget(
+      this.store,
+      item.id,
+      async () => (await this.repositoryLimits(item.id))?.item_spend_usd,
+    );
     if (spend === null) return false;
     const started = await this.store.run((q) => closeoutHeadsStartedSteps(q, item.id));
     const latest = [...started].sort((a, b) => b[1] - a[1])[0]?.[0];
