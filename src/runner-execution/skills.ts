@@ -15,7 +15,6 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -74,7 +73,18 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   const holds = new Map<string, { home: string; folder?: string }>();
   let syncing: Promise<void> | undefined;
   let queued: readonly RunnerSkill[] | undefined;
-  for (const home of new Set([...agentHomes, ...Object.keys({ ...state.homes, ...state.folders })]))
+  const accountHomes = (root: string) => {
+    try {
+      return readdirSync(join(root, RUNNER_ACCOUNT_HOMES), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => join(root, RUNNER_ACCOUNT_HOMES, entry.name));
+    } catch (error) {
+      journalCaught(error, "skills.accountHomes.readdirSync", null, "optional file may be absent");
+      return [];
+    }
+  };
+  const known = Object.keys({ ...state.homes, ...state.folders });
+  for (const home of new Set([...agentHomes, ...agentHomes.flatMap(accountHomes), ...known]))
     repairHome(home);
 
   function report(error: unknown) {
@@ -165,13 +175,8 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
   function repairHome(home: string) {
     const skills = join(home, ".paws-skills");
-    const accounts = join(home, RUNNER_ACCOUNT_HOMES);
     try {
-      if (lstatSync(accounts, { throwIfNoEntry: false })?.isDirectory())
-        for (const entry of readdirSync(accounts, { withFileTypes: true }))
-          if (entry.isDirectory()) repairHome(join(accounts, entry.name));
       if (!lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) return;
-      if (realpathSync(home) !== home) throw new Error(`${home} is not a real folder.`);
       repairTree(skills, lstatSync(home).gid, new Set([skills, join(home, VERSIONS)]), home);
     } catch (error) {
       journalCaught(error, "skills.repairHome.repairTree", null);
@@ -220,7 +225,8 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   function buildFolder(home: string): void {
     const id = folderId();
     const target = join(ownedDirectory(home, VERSIONS), id);
-    if (!existsSync(target)) {
+    if (existsSync(target) && lstatSync(target).gid !== lstatSync(home).gid) repairHome(home);
+    else if (!existsSync(target)) {
       const name = `${id}.${randomUUID()}`;
       const staging = ownedDirectory(home, ".paws-skills");
       ownedDirectory(staging, name);
