@@ -18,6 +18,7 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
+  closeExpiredRunnerLeasesSteps,
   consumeWorkspaceBootstrap,
   getRun,
   getWorkItem,
@@ -34,7 +35,9 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
+  wakeRunWatches,
   type Db,
+  type Q,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -43,10 +46,11 @@ import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identi
 import { createRunnerPlacement } from "../src/runner-placement";
 import {
   RUNNER_LEASE_GRACE_MS,
+  RunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
 } from "../src/runner-protocol";
-import { createRunnerResults } from "../src/runner-results";
+import { createRunnerResults, recordRunnerResultSteps } from "../src/runner-results";
 import {
   createFakeRunnerTranscriptObjects,
   createRunnerTranscripts,
@@ -598,6 +602,93 @@ test("a Closeout check run keeps running through a Paws restart and its report i
     expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
     expect(await results(f)).toBe(1);
     expect(await ended(f)).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a restarted Paws attaches to lost work whose sealed candidate it is publishing", async () => {
+  const f = await fixture();
+  try {
+    const command = await shutDownMidCommand(f, f.checks, true);
+    if (command.type !== "run") throw new Error("expected a run command");
+    const at = Date.now();
+    await seed(
+      f.db,
+      (q) =>
+        q.orm.insert(q.t.runBundle).values({
+          id: "sealed",
+          workspaceId: f.workspaceId,
+          repository: "acme/fixture",
+          runId: f.run.id,
+          itemId: f.item.id,
+          commandId: command.id,
+          generation: command.generation,
+          kind: "candidate",
+          sequence: 0,
+          status: "ready",
+          reservedAt: at,
+          baseSha: f.base,
+          candidateSha: f.head,
+          outcome: { stopReason: "end_turn" },
+          createdAt: at,
+          readyAt: at,
+        }),
+      (q) =>
+        q.orm
+          .update(q.t.runnerWork)
+          .set({ leaseUntil: 0 })
+          .where(eq(q.t.runnerWork.runId, f.run.id)),
+    );
+    expect(await f.db.transaction((q) => closeExpiredRunnerLeasesSteps(q, at))).toEqual({
+      ids: [],
+      armed: true,
+    });
+    expect((await getRun(f.db, f.run.id))?.status).toBe("active");
+    await f.restart();
+
+    const commands = await f.commandCount();
+    const resumed = f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
+    const reserved = (q: Q) =>
+      q.one(
+        q.orm
+          .select({ runId: q.t.runnerReservation.runId })
+          .from(q.t.runnerReservation)
+          .where(eq(q.t.runnerReservation.runId, f.run.id)),
+      );
+    await f.until(async () => (await f.db.run(reserved)) !== undefined);
+    expect(f.placed).toHaveLength(1);
+    const result = RunnerResultSchema.parse({
+      executionId: workspaceId(),
+      commandId: command.id,
+      role: "implementer",
+      stopReason: "end_turn",
+      timedOut: false,
+      cancelled: false,
+      authRequired: false,
+      agentExited: true,
+      identity: { session: "sealed", model: "fixture", provider: "fixture" },
+      candidateSha: f.head,
+      closeoutReport: REPORT,
+    });
+    await f.db.transaction((q) =>
+      recordRunnerResultSteps(q, {
+        runId: f.run.id,
+        generation: command.generation,
+        runnerId: f.runnerId,
+        command,
+        result,
+        payload: JSON.stringify(result),
+        at: Date.now(),
+      }),
+    );
+    wakeRunWatches(f.db, f.run.id);
+
+    expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
+    expect(f.placed).toHaveLength(1);
+    expect(await f.commandCount()).toBe(commands);
+    expect(await f.commandCount("cancel")).toBe(0);
+    expect(await results(f)).toBe(1);
   } finally {
     await f.close();
   }

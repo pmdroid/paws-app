@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
@@ -157,6 +157,25 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
         ),
       ),
   );
+}
+
+export function* attachableRunnerWorkCommandSteps(
+  q: Q,
+  runId: string,
+  leaseCutoff: number,
+  at: number,
+) {
+  const leased = yield* leasedRunnerWorkCommandSteps(q, runId, leaseCutoff);
+  if (leased) return leased;
+  const { runnerWork: w } = q.t;
+  const lost = yield* q.one(
+    q.orm
+      .select({ generation: w.generation })
+      .from(w)
+      .where(and(eq(w.runId, runId), isNull(w.endedAt), isNotNull(w.lostAt))),
+  );
+  if (!lost || !(yield* awaitLostPublicationSteps(q, runId, lost.generation, at))) return undefined;
+  return yield* leasedRunnerWorkCommandSteps(q, runId, Number.MIN_SAFE_INTEGER);
 }
 
 export function* runnerWorkGenerationSteps(q: Q, runId: string): Steps<number | null> {

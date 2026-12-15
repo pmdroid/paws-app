@@ -35,7 +35,7 @@ import {
   deleteRunnerWorkGrantsSteps,
   recordRunHangSteps,
   itemStartedRunnerWorkSteps,
-  leasedRunnerWorkCommandSteps,
+  attachableRunnerWorkCommandSteps,
   runnerTurnWaitSteps,
   onlineMemberRunnersSteps,
   runnerHostVersionSteps,
@@ -885,8 +885,8 @@ export function createRemoteAgentRunner(options: {
   ) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
-    const row = await store.run((q) =>
-      leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now())),
+    const row = await store.transaction((q) =>
+      attachableRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()), now()),
     );
     if (!row) return undefined;
     const command = JSON.parse(
@@ -917,7 +917,12 @@ export function createRemoteAgentRunner(options: {
         }))
       )
         throw new RunnerCapacityWait([row.runnerId]);
-      const current = yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now()));
+      const current = yield* attachableRunnerWorkCommandSteps(
+        q,
+        runId,
+        runnerLeaseCutoff(now()),
+        now(),
+      );
       if (current?.generation === row.generation && !stale) return true;
       if (current?.generation === row.generation)
         yield* work.enqueueSteps(q, {
