@@ -190,6 +190,29 @@ export function* recordAgentUsageSteps(
   });
 }
 
+export function* itemAgentSpendSteps(
+  q: Q,
+  itemId: string,
+): Steps<{ micros: number; runs: number; lastAt: number | null }> {
+  const { agentUsage: u } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        micros: sql`coalesce(sum(${u.costMicros}), 0)`.mapWith(Number),
+        runs: sql`count(distinct ${u.runId})`.mapWith(Number),
+        lastAt: sql<string | number | null>`max(${u.observedAt})`,
+      })
+      .from(u)
+      .where(eq(u.itemId, itemId)),
+  );
+  const lastAt = row?.lastAt ?? null;
+  return {
+    micros: row?.micros ?? 0,
+    runs: row?.runs ?? 0,
+    lastAt: lastAt === null ? null : Number(lastAt),
+  };
+}
+
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,

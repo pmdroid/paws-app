@@ -45,6 +45,7 @@ export function linkAskChoices(
   head: string,
   checks: readonly string[] = [],
   split?: number,
+  spendUsd?: number,
 ): LinkAskChoice[] {
   const commit = shortCommit(head);
   const changes = { label: "Request changes", decision: "changes" } as const;
@@ -86,8 +87,12 @@ export function linkAskChoices(
       ];
     case "rounds":
       return [
-        { label: "Allow more rounds", decision: "continue" },
-        { label: "Rethink the approach", decision: "rethink" },
+        spendUsd === undefined
+          ? { label: "Allow more rounds", decision: "continue" }
+          : { label: `Keep going (+${usd(spendUsd)})`, decision: "continue" },
+        ...(spendUsd === undefined
+          ? [{ label: "Rethink the approach", decision: "rethink" as const }]
+          : []),
         ...(split ? [{ label: "Split the issue", decision: "split" as const }] : []),
         stop,
       ];
@@ -143,7 +148,10 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
       ? `sent the rule finding on ${commit} back to the agent in Paws`
       : `requested changes to ${commit} in Paws`;
   if (decision === "rethink") return "asked the agent to rethink the approach in Paws";
-  if (decision === "continue") return `allowed ${moreRounds(ask)} in Paws`;
+  if (decision === "continue")
+    return ask.rounds?.spend
+      ? `allowed ${usd(ask.rounds.spend.stepUsd)} more agent spend in Paws`
+      : `allowed ${moreRounds(ask)} in Paws`;
   if (decision === "split") return "asked the agent to split the issue in Paws";
   if (decision === "stop") return `stopped the work at ${commit} in Paws`;
   return {
@@ -206,7 +214,35 @@ export function linkAskHandoff(
   ].join("\n");
 }
 
+function spendHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance"): string {
+  const spend = ask.rounds!.spend!;
+  const reached = `This item's agent spend reached ${usd(spend.micros / 1e6)}.`;
+  if (decision === "split")
+    return `${reached} A person asked you to split this issue instead of continuing: call propose_split with at most ${ask.rounds?.split ?? 2} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`;
+  if (decision === "continue")
+    return `${reached} A person allowed ${usd(spend.stepUsd)} more: continue the work.`;
+  return `${reached} A person replied instead of choosing an option; the reply does not raise the budget.`;
+}
+
+function usd(amount: number): string {
+  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+}
+
+export function spendBudgetDetail(
+  spend: NonNullable<LinkAskRounds["spend"]>,
+  diff: { lines: number; files: number } | null,
+): string {
+  return `This item's agent spend is ${usd(spend.micros / 1e6)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}, at its ${usd(spend.budgetUsd)} budget.${diff ? ` The latest Closeout diff is ${diff.lines.toLocaleString("en-US")} ${diff.lines === 1 ? "line" : "lines"} in ${diff.files} ${diff.files === 1 ? "file" : "files"}.` : ""} Keep going, split the issue, or stop.`;
+}
+
 function roundsHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance", note: string): string {
+  if (ask.rounds?.spend)
+    return [
+      "Handoff from the previous session.",
+      spendHandoff(ask, decision),
+      ...(note ? [`Note from the person: ${note}`] : []),
+      ...(ask.rounds.handoff ? [ask.rounds.handoff] : []),
+    ].join("\n");
   const count = ask.rounds?.rounds.length ?? 0;
   const lead =
     decision === "split"
@@ -316,9 +352,13 @@ export function* openLinkAskSteps(
     }),
     {
       reason: `link:${input.kind}`,
-      options: linkAskChoices(input.kind, input.head, input.failedChecks, input.rounds?.split).map(
-        ({ label }) => label,
-      ),
+      options: linkAskChoices(
+        input.kind,
+        input.head,
+        input.failedChecks,
+        input.rounds?.split,
+        input.rounds?.spend?.stepUsd,
+      ).map(({ label }) => label),
       context: JSON.stringify({ link: input.link, label: LINK_ASK_ACTIONS[input.kind] }),
       now: input.now,
     },

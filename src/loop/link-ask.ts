@@ -71,6 +71,9 @@ export const LINK_ASK_NEEDS_PUBLIC_URL =
 export const REVIEW_ROUNDS_REPLY_NOTE =
   "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.";
 
+export const SPEND_REPLY_NOTE =
+  "A reply does not raise the agent spend budget, so Paws asks again. Choose Keep going, Split the issue or Stop.";
+
 const ENDED = new Set(["cancelled", "merged", "failed", "completed"]);
 
 /** Whether this Paws can hand out a link the delegator can open. */
@@ -248,6 +251,7 @@ export async function decideLinkAsk(
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !linkAsk.rounds?.split) return "rejected";
+    if (input.decision === "rethink" && linkAsk.rounds?.spend) return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
       return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
@@ -606,15 +610,17 @@ export async function guideLinkAsk(
       q,
       question.sessionId,
       item,
-      rethink
-        ? REVIEW_ROUNDS_REPLY_NOTE
-        : changes
-          ? VISUAL_REVIEW_REPLY_NOTE
-          : linkAsk.kind === "bypass" && BYPASS_REPLY.test(input.body)
-            ? `${BYPASS_REPLY_NOTE} ${linkAsk.link}`
-            : linkAsk.kind === "rule"
-              ? `${RULE_REPLY_NOTE} ${linkAsk.link}`
-              : LINK_ASK_REPLY,
+      linkAsk.rounds?.spend
+        ? SPEND_REPLY_NOTE
+        : rethink
+          ? REVIEW_ROUNDS_REPLY_NOTE
+          : changes
+            ? VISUAL_REVIEW_REPLY_NOTE
+            : linkAsk.kind === "bypass" && BYPASS_REPLY.test(input.body)
+              ? `${BYPASS_REPLY_NOTE} ${linkAsk.link}`
+              : linkAsk.kind === "rule"
+                ? `${RULE_REPLY_NOTE} ${linkAsk.link}`
+                : LINK_ASK_REPLY,
       `link-ask-guidance:${linkAsk.questionId}`,
       now,
     );
@@ -688,11 +694,12 @@ function* stopAfterRoundsSteps(
       ? yield* applyWorkItemEventSteps(q, item.id, "answer_received")
       : item;
   const rounds = linkAsk.rounds?.rounds.length ?? 0;
+  const spend = linkAsk.rounds?.spend;
   yield* failWorkItemSteps(
     q,
     resumed,
-    "closeout:review_rounds",
-    `Stopped after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
+    spend ? "agent_spend" : "closeout:review_rounds",
+    `Stopped ${spend ? `at its $${spend.budgetUsd} agent spend budget` : `after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}`}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
     now,
   );
 }

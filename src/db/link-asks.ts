@@ -58,6 +58,7 @@ export type LinkAskRounds = {
   /** The findings as the fixer gets them, for the restart. */
   handoff: string;
   split?: number;
+  spend?: { micros: number; budgetUsd: number; stepUsd: number; runs: number };
 };
 
 export type LinkAskClosed = "decided" | "guidance" | "head_moved" | "cancelled";

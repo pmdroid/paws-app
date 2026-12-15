@@ -13,6 +13,7 @@ export {
   linkAskReminderBody,
   linkAskTitle,
   reviewRoundsDetail,
+  spendBudgetDetail,
   openLinkAskSteps,
   removeLinkAskUrlSteps,
   shortCommit,

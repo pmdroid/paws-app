@@ -930,6 +930,7 @@ import {
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
 import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
+import { askSpendBudget, spendOverBudget } from "./spend-budget";
 import {
   candidateGrowth,
   candidateSize,
@@ -5477,6 +5478,7 @@ export class Orchestrator {
       return;
     }
     if (await this.stopped(item.id)) return;
+    if (await this.askAtSpendBudget(item, handoff)) return;
     const pathId = itemPathId(item);
     const branch = worktreeBranch(item);
     if (item.branchName !== branch) {
@@ -8722,6 +8724,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (question === null) return false;
     await this.flush();
     return true;
+  }
+
+  private async askAtSpendBudget(item: WorkItemRecord, handoff?: string): Promise<boolean> {
+    const limit = (await this.repositoryLimits(item.id))?.item_spend_usd;
+    const spend = await spendOverBudget(this.store, item.id, limit);
+    if (spend === null) return false;
+    const started = await this.store.run((q) => closeoutHeadsStartedSteps(q, item.id));
+    const latest = [...started].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const [diff] = latest
+      ? await this.candidateSizes(item, item.checkpoint?.baseSha ?? "", [latest])
+      : [];
+    const asked = await askSpendBudget(this.store, {
+      item,
+      spend,
+      head: latest ?? item.checkpoint?.wipCommit ?? "",
+      diff: diff ?? null,
+      handoff: handoff ?? "",
+      split: await splitLimit(this.store, this.tracker, item),
+      publicUrl: this.options.publicUrl ?? null,
+      now: this.now(),
+    });
+    if (asked) await this.flush();
+    return asked;
   }
 
   private async narrowBack(
