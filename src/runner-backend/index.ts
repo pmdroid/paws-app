@@ -2436,8 +2436,9 @@ export function createRemoteAgentRunner(options: {
           const closeoutProgress = input.closeoutProgress;
           const replayTo = cursor;
           let replayed = closeoutProgress ? 0 : replayTo;
-          const replay = async () => {
-            while (closeoutProgress && replayed < replayTo) {
+          const replayConsumed = async () => {
+            if (!closeoutProgress) return;
+            while (replayed < replayTo) {
               const events = await results.events(assigned.runId, assigned.generation, replayed);
               const consumed = events.filter((event) => event.sequence <= replayTo);
               if (consumed.length === 0) replayed = replayTo;
@@ -2629,7 +2630,7 @@ export function createRemoteAgentRunner(options: {
               );
             }
             if (questionError) throw questionError;
-            if (replayed < replayTo && (await unlessFenced(replay)) === FENCED) continue;
+            if (replayed < replayTo && (await unlessFenced(replayConsumed)) === FENCED) continue;
             const read = await unlessFenced(() =>
               results.read(assigned.runId, assigned.generation, assigned.id),
             );
