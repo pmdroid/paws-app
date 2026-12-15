@@ -602,6 +602,7 @@ import {
   rebaseReturnedForSteps,
   recordItemPullRequestSteps,
   recordRebaseReturnSteps,
+  newSevereFindingHeadsSteps,
   recordReviewFindingsSteps,
   rewritePendingLinearTurnSteps,
   runnerHoldsRunWorkSteps,
@@ -8465,7 +8466,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : undefined;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (!stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit) {
+    const fixing =
+      !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
+    let early: number | null = null;
+    if (fixing) {
       if (await this.askOverloadedTimeout(current, free)) return;
       const reviews = result?.reviewFindings ?? [];
       const repository = await this.repositoryForItem(item);
@@ -8500,6 +8504,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
+      early = await this.earlyReviewRounds(current, result);
+    }
+    if (fixing && early === null) {
+      const reviews = result?.reviewFindings ?? [];
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
       const rulecheck = result?.rulecheck;
@@ -8594,9 +8602,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
     await this.assertJobCurrent(item.id);
     if (
-      exhausted &&
-      checks.every((check) => check.state !== "exhausted" || check.kind === "review") &&
-      (await this.askReviewRounds(current, sessionId, result, context))
+      ((exhausted &&
+        checks.every((check) => check.state !== "exhausted" || check.kind === "review")) ||
+        early !== null) &&
+      (await this.askReviewRounds(current, sessionId, result, context, early))
     )
       return;
     const repository = await this.repositoryForItem(item);
@@ -8671,6 +8680,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     sessionId: string,
     result: GateResult | undefined,
     help: CloseoutHelp,
+    early: number | null = null,
   ): Promise<boolean> {
     if (!linkAskAvailable(this.options.publicUrl) || item.sessionKey !== sessionId) return false;
     await this.pullCloseoutEvidence(item);
@@ -8712,7 +8722,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const size = sizes.find((entry) => entry.head === round.head);
           return size ? { ...round, lines: size.lines, files: size.files } : round;
         }),
-        limit: reviewRoundLimit(exhausted?.message),
+        limit: early === null ? reviewRoundLimit(exhausted?.message) : 1,
+        ...(early === null ? {} : { early }),
         split: await splitLimit(this.store, this.tracker, item),
         handoff: result?.handoff ?? [help.summary, findings].filter(Boolean).join("\n"),
       },
@@ -8722,6 +8733,43 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (question === null) return false;
     await this.flush();
     return true;
+  }
+
+  private async earlyReviewRounds(
+    item: WorkItemRecord,
+    result: GateResult | undefined,
+  ): Promise<number | null> {
+    if (
+      !result?.reviewFindings?.length ||
+      !linkAskAvailable(this.options.publicUrl) ||
+      this.activitySession(item) === null
+    )
+      return null;
+    try {
+      await this.pullCloseoutEvidence(item);
+      const heads = (
+        await readReviewRounds(
+          itemPathId(item),
+          (await recoveryOptions(this.store, item.id)).retryBaseline,
+          this.options.pawsRoot,
+          await this.closeoutRoundOrder(item),
+        )
+      ).rounds.map((round) => round.head);
+      if (heads.length < 2 || heads.at(-1) !== result.head) return null;
+      const fresh = await this.store.run((q) =>
+        newSevereFindingHeadsSteps(q, item.id, heads.slice(-2)),
+      );
+      return fresh.size === 2 ? heads.length : null;
+    } catch (caught) {
+      journalCaught(
+        caught,
+        "orchestrator.earlyReviewRounds",
+        item.id,
+        undefined,
+        this.options.journal,
+      );
+      return null;
+    }
   }
 
   private async narrowBack(

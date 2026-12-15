@@ -65,7 +65,7 @@ export async function recoveryOptions(
     if (
       linkAsk.decision === "changes" ||
       linkAsk.decision === "rethink" ||
-      linkAsk.decision === "continue" ||
+      (linkAsk.decision === "continue" && !linkAsk.rounds?.early) ||
       linkAsk.decision === "split" ||
       linkAsk.closedReason === "guidance"
     )

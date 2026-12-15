@@ -41,6 +41,9 @@ export async function askReviewRounds(
       runId: item.currentRunId,
       kind: "rounds",
       head: input.help.head,
+      ...(input.rounds.early
+        ? { title: `Review rounds aren't converging on ${input.help.head.slice(0, 7)}.` }
+        : {}),
       detail: reviewRoundsDetail(input.rounds),
       ...(input.findings ? { findings: input.findings } : {}),
       rounds: input.rounds,
