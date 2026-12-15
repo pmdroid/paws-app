@@ -562,7 +562,14 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         input.onRejected?.({ runnerId: runner.id, code, detail });
       const helper =
         input.purpose === "helper"
-          ? yield* runnerHelperAvailabilitySteps(q, runner.id, at, !input.findingGroups)
+          ? yield* runnerHelperAvailabilitySteps(
+              q,
+              runner.id,
+              at,
+              !input.findingGroups,
+              false,
+              input.helperPurpose,
+            )
           : null;
       if (helper && !helper.available) {
         reject("helper already running or no free capacity", "no_free_capacity");

@@ -136,6 +136,7 @@ export function createRemoteSessionAgentRunner(options: {
           sessionId,
           itemId,
           ...(purpose === "finding_groups" ? { findingGroups: true } : {}),
+          helperPurpose: purpose,
           profile,
           role: input.role,
           purpose: "helper" as const,

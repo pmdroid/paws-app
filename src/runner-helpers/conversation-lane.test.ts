@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  beginImplementRun,
   consumeWorkspaceBootstrap,
+  insertQueuedItem,
   listRunnerOverview,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -68,7 +70,10 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
     privateKey: generateKeyPairSync("ed25519").privateKey,
     now: () => now,
   });
-  const dispatch = async (sessionId: string, purpose: "classify" | "conversation") =>
+  const dispatch = async (
+    sessionId: string,
+    purpose: "classify" | "select_repository" | "conversation",
+  ) =>
     (
       await helpers.dispatch({
         runnerId: "runner",
@@ -91,7 +96,16 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
     await closeDb();
     rmSync(root, { recursive: true, force: true });
   });
-  return { db, now, workspace: workspace.id, dispatch };
+  const fill = async () => {
+    await insertQueuedItem(db, { id: "busy", now, sessionKey: "busy-session" });
+    const { run } = await beginImplementRun(db, "busy", now);
+    await sqlRun(
+      db,
+      "INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,runner_fence,command_id,lease_until) VALUES(?,'runner',?,1,0,'busy',?)",
+      [run.id, workspace.id, now + 3_600_000],
+    );
+  };
+  return { db, now, workspace: workspace.id, dispatch, fill };
 }
 
 test("a classification helper and a conversation fill no work slots", async () => {
@@ -133,4 +147,13 @@ for (const [name, conversations] of [
     const { db, now, dispatch } = await fixture(conversations);
     expect((await runnerHelperAvailability(db, "runner", now, true, true)).available).toBe(false);
     await expect(dispatch("session-1", "conversation")).rejects.toThrow("Runner is busy");
+  });
+
+for (const purpose of ["classify", "select_repository"] as const)
+  test(`a full runner takes one ${purpose} helper at a time`, async () => {
+    const { db, now, dispatch, fill } = await fixture();
+    await fill();
+    expect(await runnerOccupancy(db, "runner", now)).toEqual({ capacity: 1, occupied: 1 });
+    expect((await dispatch("session-1", purpose)).purpose).toBe(purpose);
+    await expect(dispatch("session-2", "classify")).rejects.toThrow("Runner is busy");
   });
