@@ -6,7 +6,9 @@ import { loadSettings, resolveAgentProfiles } from "../config";
 import {
   JOB_KIND,
   RUNNER_CAPACITY_WAIT_MS,
+  RUNNER_UPGRADE_WAIT_MS,
   RunnerCapacityWait,
+  RunnerUpgradeWait,
   RunnerUnavailableError,
   placementWaitMs,
   resumeRetrySpreadMs,
@@ -101,8 +103,10 @@ export async function nextRunnerWait(
   const previous = runnerCapacityWait(job.payload);
   // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
   // its clock starts when the runners stop being offered.
-  const waited = previous && previous.runnerIds.length > 0 === busy ? previous : null;
-  if (!busy && !error.modelWait && waited && state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS)
+  const upgrade = error instanceof RunnerUpgradeWait;
+  const kept = previous && previous.runnerIds.length > 0 === busy;
+  const waited = kept && (!upgrade || previous.reason === error.message) ? previous : null;
+  if (!busy && !error.modelWait && waited && state.now() - waited.since >= waitLimitMs(upgrade))
     return null;
   return {
     since: waited?.since ?? state.now(),
@@ -112,9 +116,13 @@ export async function nextRunnerWait(
     ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
     online: waited?.online ?? (await state.store.run((q) => activeRunnerIdsSteps(q, state.now()))),
     ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
-    ...(error.modelWait ? { reason: error.message } : {}),
+    ...(error.modelWait || upgrade ? { reason: error.message } : {}),
+    ...(upgrade ? { upgrade } : {}),
   };
 }
+
+const waitLimitMs = (upgrade?: boolean) =>
+  upgrade ? RUNNER_UPGRADE_WAIT_MS : RUNNER_CAPACITY_WAIT_MS;
 
 export function runnerWaitMs(
   state: RunnerWaitState,
@@ -153,7 +161,7 @@ export async function waitingForRunnerSlot(
     item.cancelRequested ||
     !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
     state.shuttingDown() ||
-    (waited.runnerIds.length === 0 && state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||
+    (waited.runnerIds.length === 0 && state.now() - waited.since >= waitLimitMs(waited.upgrade)) ||
     state.now() - waited.since >= (waited.holdMs ?? Infinity)
   )
     return false;

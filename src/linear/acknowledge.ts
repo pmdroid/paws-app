@@ -1,6 +1,6 @@
 import { journal, journalCaught } from "../journal";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
-import { isTransient, RunnerSlotsBusyError, UserFacingError } from "../core";
+import { isTransient, RunnerSlotsBusyError, RunnerUpgradeWait, UserFacingError } from "../core";
 import { LinearRateLimitError } from "./budget";
 import { LinearEntityNotFoundError } from "./graphql";
 import type { AcceptedLinearEvent } from "./events";
@@ -156,7 +156,9 @@ export async function acknowledgeNewSession(
       return false;
     }
     const waiting =
-      error instanceof LinearIntakePendingError || error instanceof RunnerSlotsBusyError;
+      error instanceof LinearIntakePendingError ||
+      error instanceof RunnerSlotsBusyError ||
+      error instanceof RunnerUpgradeWait;
 
     if (
       event.sessionId !== null &&
