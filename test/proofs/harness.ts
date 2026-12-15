@@ -520,6 +520,7 @@ export type ProofContext = {
   pushToMain(path: string, content: string, message: string): Promise<void>;
   pushToBranch(branch: string, path: string, content: string, message: string): Promise<string>;
   checkPolicyBlocks(): Promise<void>;
+  sweepHandMerges(): Promise<string[]>;
   dispatch(): Promise<void>;
   deliverGitHub(event: string, body: unknown): Promise<boolean>;
   linkReviewers(logins: readonly string[]): Promise<void>;
@@ -895,6 +896,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       return git("-C", person, "rev-parse", "HEAD");
     },
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
+    sweepHandMerges: () => orchestrator.sweepHandMerges(),
     dispatch: () => orchestrator.reconcileExecution(),
     deliverGitHub: deliver,
     linkReviewers: async (logins) => linkReviewers(db, (await items())[0]!.id, logins),

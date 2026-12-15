@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, min, notExists, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 
 export type ConfirmedRemoteMerge = {
@@ -49,6 +49,53 @@ export function* listConfirmedRemoteMergesSteps(q: Q, itemIds: readonly string[]
       .where(inArray(remoteMergeFact.itemId, [...itemIds])),
   );
   return new Map(rows.map((row) => [row.itemId, row]));
+}
+
+export function* listHandMergeCandidatesSteps(q: Q, limit: number): Steps<string[]> {
+  const { workItem, itemPullRequest, workItemLinkedPull, remoteMergeFact, question } = q.t;
+  const asked = min(question.createdAt);
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: workItem.id, asked })
+      .from(workItem)
+      .leftJoin(question, and(eq(question.itemId, workItem.id), eq(question.status, "open")))
+      .where(
+        and(
+          inArray(workItem.state, ["awaiting_input", "paused"]),
+          eq(workItem.cancelRequested, 0),
+          isNotNull(workItem.acceptedHead),
+          or(
+            exists(
+              q.orm
+                .select({ one: sql`1` })
+                .from(itemPullRequest)
+                .where(eq(itemPullRequest.itemId, workItem.id)),
+            ),
+            exists(
+              q.orm
+                .select({ one: sql`1` })
+                .from(workItemLinkedPull)
+                .where(
+                  and(
+                    eq(workItemLinkedPull.itemId, workItem.id),
+                    isNotNull(workItemLinkedPull.number),
+                  ),
+                ),
+            ),
+          ),
+          notExists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(remoteMergeFact)
+              .where(eq(remoteMergeFact.itemId, workItem.id)),
+          ),
+        ),
+      )
+      .groupBy(workItem.id)
+      .orderBy(sql`${asked} asc nulls last`, asc(workItem.id))
+      .limit(limit),
+  );
+  return rows.map((row) => row.id);
 }
 
 export async function getConfirmedRemoteMerge(
