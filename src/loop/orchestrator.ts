@@ -32,6 +32,7 @@ import {
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
+import { routeChoiceSteps } from "./route-selection";
 import {
   bindWorkItemRepositorySteps,
   listPolicyOutagesSteps,
@@ -319,6 +320,7 @@ import {
   resolveRepositorySettings,
   type RepositoryConfig,
   type RepositoryConfigReader,
+  type RepositoryRoute,
 } from "../repository-config";
 import {
   resolveModelFamily,
@@ -11904,7 +11906,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer"] as const) {
       if (
         saved?.sources?.[role] === "override" ||
-        (saved?.sources?.[role] === "repository" &&
+        ((saved?.sources?.[role] === "repository" || saved?.sources?.[role] === "route") &&
           workspaceProfileAllowed(saved.profiles[role], allowed))
       )
         profiles[role] = saved.profiles[role];
@@ -12144,6 +12146,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...selection.sources,
         implementer: "override",
       };
+      if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
     const pending = previous?.settingsSwitch;
     const settingsSwitch =
@@ -12188,6 +12191,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return run;
     });
     for (const line of refusals) journal(line);
+    if (selection.route) journal(routeLine(item.id, selection.route));
     return created;
   }
 
@@ -12291,6 +12295,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     refusals?: string[],
   ): Steps<ProfileSnapshot> {
     refusals?.splice(0);
+    let route: ProfileSnapshot["route"];
     const { allowed, defaults } = readAgentSettings(config);
     const resolved = resolveAgentProfiles(config, labels);
     const problems = resolved.labelProblems?.length;
@@ -12359,20 +12364,92 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (allowed && preset && matches(requested.implementer, requested.reviewer))
         for (const role of roles) useDefault(role);
     }
+    const rules = repository?.error === undefined ? repository?.agents?.routing : undefined;
+    const kept = previous?.sources?.implementer === "route" ? previous.profiles.implementer : null;
+    let candidate:
+      | { profile: AgentProfile; rule?: RepositoryRoute; reasons?: string[] }
+      | undefined;
+    if (keepRepository) {
+      route = previous?.route;
+      if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
+      else if (kept) route = { none: WORKSPACE_PROFILE_REFUSAL };
+    } else if (!problems && rules?.length) {
+      const choice = yield* routeChoiceSteps(
+        q,
+        itemId,
+        rules,
+        readAgentSettings(config).presets,
+        repository?.merge?.highRiskPaths ?? [],
+      );
+      if ("none" in choice) {
+        route = { none: choice.none };
+        if (choice.unknownPreset) thoughts.push(`${choice.none}.`);
+      } else {
+        const validation = check("implementer", choice.profile);
+        const result = validation ? yield* validation : "no usable agent account";
+        if (typeof result === "string") {
+          route = { none: result };
+          const using = accepted.implementer ?? requested.implementer;
+          thoughts.push(
+            `\`.agents/paws.yaml\` routing rule ${choice.rule.name} asks for implementer ${profileDescription(choice.profile)}; ${result}. Using ${profileDescription(using)}.`,
+          );
+          refusals?.push(
+            `repository profile refused item=${itemId} role=implementer rule=${choice.rule.name} requested=${JSON.stringify(profileDescription(choice.profile))} reason=${JSON.stringify(result)} using=${JSON.stringify(profileDescription(using))}`,
+          );
+        } else candidate = { profile: result, rule: choice.rule, reasons: choice.reasons };
+      }
+    }
     const selection = yield* this.resolveProfileModelSteps(q, itemId, requested, previous, allowed);
+    const base = selection.profiles;
+    if (
+      !problems &&
+      matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)
+    ) {
+      if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
+        delete accepted.reviewer;
+      else {
+        delete accepted.implementer;
+        if (accepted.reviewer && matches(base.implementer, accepted.reviewer))
+          delete accepted.reviewer;
+      }
+    }
+    const unrouted = accepted.implementer ?? base.implementer;
+    let routed: { profile: AgentProfile; model?: string } | undefined;
+    if (candidate) {
+      const resolvedRoute = candidate.rule
+        ? yield* this.resolveProfileModelSteps(
+            q,
+            itemId,
+            { ...requested, implementer: candidate.profile },
+            previous,
+            allowed,
+          )
+        : undefined;
+      const profile = resolvedRoute?.profiles.implementer ?? candidate.profile;
+      const catalogs =
+        (this.options.modelCatalogs ? yield* this.options.modelCatalogs(q, itemId) : null) ?? [];
+      const effective = (entry: AgentProfile) => {
+        const known = resolveProfileModel(entry, catalogs, "reviewer");
+        return { ...known, model: known.model ?? catalogDefaultModel(entry.agent, catalogs) };
+      };
+      const sides = [effective(profile), effective(accepted.reviewer ?? base.reviewer)] as const;
+      if (sides.some(({ model }) => model === null)) route = { none: "model unknown" };
+      else if (matches(...sides)) route = { none: "the routed implementer matches the reviewer" };
+      else {
+        routed = {
+          profile,
+          model: resolvedRoute
+            ? resolvedRoute.requestedModels?.implementer
+            : previous?.requestedModels?.implementer,
+        };
+        if (candidate.rule)
+          route = { ...candidate.rule, reasons: candidate.reasons ?? [], unrouted };
+      }
+    }
     if (!problems) {
       const overridden: string[] = [];
-      const base = selection.profiles;
-      if (matches(accepted.implementer ?? base.implementer, accepted.reviewer ?? base.reviewer)) {
-        if (accepted.reviewer && !matches(accepted.implementer ?? base.implementer, base.reviewer))
-          delete accepted.reviewer;
-        else {
-          delete accepted.implementer;
-          if (accepted.reviewer && matches(base.implementer, accepted.reviewer))
-            delete accepted.reviewer;
-        }
-      }
       for (const role of roles) {
+        if (role === "implementer" && routed) continue;
         const profile = requests[role];
         const chosen = accepted[role];
         if (chosen) {
@@ -12399,6 +12476,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
         );
     }
+    if (routed) {
+      selection.profiles.implementer = routed.profile;
+      sources.implementer = "route";
+      const requestedModels = { ...selection.requestedModels, implementer: routed.model };
+      if (!routed.model) delete requestedModels.implementer;
+      selection.requestedModels = Object.keys(requestedModels).length ? requestedModels : undefined;
+    }
     const { reviewer, reviewerFallback } = selection.profiles;
     if (reviewerFallback?.agent === reviewer.agent) {
       delete selection.profiles.reviewerFallback;
@@ -12408,6 +12492,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return {
       ...selection,
       sources,
+      ...(route || previous?.route ? { route } : {}),
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
@@ -12484,6 +12569,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       resolved = resolveAgentProfiles(config, saved.profileLabels);
     }
     const problems = resolved.labelProblems ?? [];
+    const frozenRoute = saved.route;
     if (answered || problems.length > 0) {
       Object.assign(
         saved,
@@ -12497,6 +12583,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       saved.basis = this.agentSettingsKey();
       saved.profilesAt = this.now();
+      if (saved.route && !Bun.deepEquals(saved.route, frozenRoute))
+        journal(routeLine(item.id, saved.route));
     }
     if (problems.length > 0) {
       const body = profileLabelQuestion(
@@ -16848,6 +16936,13 @@ function defaultModel(
   catalogs: readonly ProfileModelCatalog[],
 ): string | null {
   if (agent !== "claude" && agent !== "codex") return null;
+  return catalogDefaultModel(agent, catalogs);
+}
+
+function catalogDefaultModel(
+  agent: AgentProfile["agent"],
+  catalogs: readonly ProfileModelCatalog[],
+): string | null {
   const catalog = catalogs.find((entry) => entry.agent === agent);
   const concrete = (id: string | null | undefined) =>
     id && !["default", "auto"].includes(id) ? id : null;
@@ -16858,6 +16953,12 @@ function defaultModel(
   );
 }
 
+function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>): string {
+  return "none" in route
+    ? `route item=${itemId} none reason=${JSON.stringify(route.none)}`
+    : `route item=${itemId} rule=${route.name} preset=${route.preset} review=${route.review}`;
+}
+
 function profileDescription(profile: AgentProfile): string {
   return [profile.agent, profile.model ?? "(default model)", profile.effort]
     .filter(Boolean)
@@ -16865,8 +16966,9 @@ function profileDescription(profile: AgentProfile): string {
 }
 
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override"> &
+  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override" | "route"> &
     Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
+  route?: (RepositoryRoute & { reasons: string[]; unrouted: AgentProfile }) | { none: string };
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;

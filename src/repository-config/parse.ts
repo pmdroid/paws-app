@@ -73,7 +73,7 @@ type ConfigDocument = {
   merge?: unknown;
 };
 
-type RepositoryRoute = {
+export type RepositoryRoute = {
   name: string;
   preset: string;
   paths: string[];
