@@ -1,8 +1,9 @@
-import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
 import { runBundleSteps } from "./run-bundles";
+import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerResultForCommandSteps } from "./runner-results";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -264,6 +265,30 @@ export function* awaitLostPublicationSteps(
   );
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
   return true;
+}
+
+export function* publicationHoldsRunSteps(
+  q: Q,
+  runId: string,
+  now: number,
+  generation?: number,
+): Steps<boolean> {
+  const { runnerWork: w } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({ generation: w.generation })
+      .from(w)
+      .where(
+        and(
+          eq(w.runId, runId),
+          generation === undefined ? undefined : eq(w.generation, generation),
+          isNull(w.endedAt),
+          or(isNotNull(w.lostAt), lte(w.leaseUntil, runnerLeaseCutoff(now))),
+        ),
+      )
+      .for("update"),
+  );
+  return work !== undefined && (yield* awaitLostPublicationSteps(q, runId, work.generation, now));
 }
 
 /** Ends lost work and its turn wait unless Paws is publishing its sealed candidate instead. */

@@ -6,10 +6,12 @@ import {
   claimRun,
   createRunWaker,
   enqueueJob,
+  getWorkItem,
   holdRunnerTurnWaitSteps,
   INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
+  PUBLICATION_RECOVERY_JOB,
   registerInstance,
   whileJobSlotReleased,
   runOwner,
@@ -22,6 +24,7 @@ import {
 } from "../src/db";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { RUNNER_TURN_WAIT_RECHECK_MS, runnerTurnWaitHandler } from "../src/runner-work";
+import { seed } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { waitFor } from "./wait-for";
 
@@ -296,6 +299,46 @@ test("after a dropped notification and a killed owner, another worker takes the 
     expect((await jobs.tick([JOB_KIND.runnerTurn]))?.queue).toBe(JOB_KIND.runnerTurn);
     expect(takeovers).toBe(1);
     expect(await resumes(f.db)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a takeover of lost work with a sealed candidate re-attaches and schedules its publication", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const dead = await registerInstance(f.db, {
+      role: "worker",
+      host: "gone-host",
+      version: null,
+      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
+    });
+    await claimRun(f.db, f.run.id, dead.id);
+    const { command } = await f.admit(1);
+    await seed(f.db, (q) =>
+      q.orm.insert(q.t.runBundle).values({
+        ...{ id: "bundle", workspaceId: f.workspaceId, repository: "fixture/repository" },
+        ...{ runId: f.run.id, itemId: f.item.id, commandId: command.id, generation: 1 },
+        ...{ kind: "candidate", sequence: 0, status: "ready", reservedAt: f.clock.at },
+        ...{ createdAt: f.clock.at, readyAt: f.clock.at, outcome: { stopReason: "end_turn" } },
+      }),
+    );
+    f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
+    const live = await registerInstance(f.db, {
+      role: "worker",
+      host: "live-host",
+      version: null,
+      now: f.clock.at,
+    });
+    const decisions = await takeOverGoneRuns(f.db, live.id, f.clock.at);
+    expect(decisions).toEqual([expect.objectContaining({ type: "resume", reattach: true })]);
+    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
+    expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
+      state: "running",
+      recoveryAttempts: 0,
+    });
+    const recoveries = (await listJobs(f.db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
+    expect(recoveries.map((j) => j.jobKey)).toEqual([`${PUBLICATION_RECOVERY_JOB}:${f.run.id}:1`]);
   } finally {
     await f.close();
   }
