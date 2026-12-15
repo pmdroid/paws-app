@@ -819,21 +819,46 @@ test("a run that stops while it waits for a runner ends with the stop, not a fai
   expect((error as Error).name).toBe("AbortError");
 });
 
-test("a runner that can't read its skills folder hands each start to another runner", async () => {
-  const { runners } = context;
+test("a runner that can't read its skills folder is refused until it recovers", async () => {
+  const { db, runners } = context;
   const errorMessage =
     "Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
-  for (let started = 0; started < 3; started++) {
-    const record = await context.item();
-    await setRunner(context.db, runners.b, { status: "paused" });
-    const { running } = context.turn(record, []);
+  const faults = () =>
+    db.run((q) =>
+      q.all(
+        q.orm
+          .select({ runnerId: q.t.agentAccountHealth.runnerId })
+          .from(q.t.agentAccountHealth)
+          .where(eq(q.t.agentAccountHealth.state, "runner_fault")),
+      ),
+    );
+  try {
+    const first = await context.item();
+    await setRunner(db, runners.b, { status: "paused" });
+    const firstTurn = context.turn(first, []);
     const onA = (await context.next(runners.a)) as RunCommand;
-    await setRunner(context.db, runners.b, { status: "active" });
+    await setRunner(db, runners.b, { status: "active" });
     await context.submit(onA, runners.a, { stopReason: "error", errorMessage });
+    const moved = (await context.next(runners.b)) as RunCommand;
+    expect(moved.runId).toBe(first.runId);
+    await context.submit(moved, runners.b, { candidateSha: context.base });
+    expect(await firstTurn.running).toMatchObject({ stopReason: "end_turn" });
+    expect(await faults()).toEqual([{ runnerId: runners.a }]);
+    const second = await context.item();
+    const secondTurn = context.turn(second, []);
     const onB = (await context.next(runners.b)) as RunCommand;
-    expect(onB.runId).toBe(record.runId);
+    expect(onB.runId).toBe(second.runId);
+    expect(await context.next(runners.a, 20)).toBeNull();
     await context.submit(onB, runners.b, { candidateSha: context.base });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
+    expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .delete(q.t.agentAccountHealth)
+          .where(eq(q.t.agentAccountHealth.state, "runner_fault")),
+      ),
+    );
   }
 });
 

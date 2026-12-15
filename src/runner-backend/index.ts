@@ -215,6 +215,7 @@ import {
   quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
   SESSION_GRACE_MS,
+  SKILLS_UNREADABLE,
   type PlacementAccount,
   type PlacementDisposition,
   type PlacementRefusal,
@@ -249,7 +250,6 @@ const RUN_LOST_THOUGHT = "The runner lost this run after it restarted; continuin
 const RUN_HUNG_THOUGHT = (minutes: number) =>
   `The agent sent nothing for ${minutes} minutes, so Paws stopped it; continuing from the branch.`;
 const RUN_LOST_MESSAGE = "The runner no longer runs this command.";
-const SKILLS_UNREADABLE = /\bEACCES\b[^\n]*\/\.paws-skills\//;
 const BELOW_MINIMUM_THOUGHT = `Runner below minimum version ${MINIMUM_RUNNER_VERSION.join(".")}: it did not finish this run within its limit, so Paws released it; continuing from the branch.`;
 export const restoredCheckpointNote = (sha: string) =>
   `This checkout holds the work saved at the last checkpoint (${sha.slice(0, 8)}) of the turn before this one, as uncommitted changes. Read git status and git diff, keep that work, and continue from it.`;
@@ -3375,10 +3375,6 @@ export function createRemoteAgentRunner(options: {
             journal(`item ${itemId} runner ${selected.id} can't read its skills folder`);
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
-            move.from = selected.id;
-            if (assigned.repository)
-              move.repository = `${assigned.repository.owner}/${assigned.repository.repo}`;
-            move.waiting = false;
             throw new RetryableRunnerError(
               selected.id,
               complete.errorMessage!,

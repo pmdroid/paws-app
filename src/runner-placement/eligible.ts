@@ -100,9 +100,13 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
             if (
               readiness.ready ||
               (readiness.reason === "auth-required" && readiness.until !== null) ||
-              ["busy", "exhausted", "provider-restricted", "unsupported-model"].includes(
-                readiness.reason,
-              )
+              [
+                "busy",
+                "exhausted",
+                "provider-restricted",
+                "unsupported-model",
+                "runner-fault",
+              ].includes(readiness.reason)
             )
               healthy = true;
             else if (readiness.reason === "auth-required") expired = true;

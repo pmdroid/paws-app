@@ -8,14 +8,15 @@ import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { type Q, type Db } from "./db";
 
-export type AccountHealthKind = "quota" | "auth" | "provider" | "model";
+export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "runner";
 export type AccountHealthState =
   | "ok"
   | "low"
   | "exhausted"
   | "auth_required"
   | "restricted"
-  | "unsupported_model";
+  | "unsupported_model"
+  | "runner_fault";
 export type AccountHealthSource = "result" | "login_check" | "sign_in" | "resume";
 
 export type AccountHealth = {
@@ -47,7 +48,7 @@ export type AccountObservation = {
   model?: string | null;
 } & (
   | { state: "exhausted"; resetsAt: number | null }
-  | { state: "low" | "auth_required" | "restricted" }
+  | { state: "low" | "auth_required" | "restricted" | "runner_fault" }
   | { state: "unsupported_model"; model: string }
   | { state: "ok"; clears: readonly AccountHealthKind[] }
 );
@@ -108,7 +109,8 @@ function* bindingForSteps(q: Q, bindingId: string) {
 function scopeOf(binding: Omit<Binding, "live">, kind: AccountHealthKind) {
   if (kind === "provider")
     return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
-  if (kind === "auth") return { scope: "binding" as const, scopeId: binding.id };
+  if (kind === "auth" || kind === "runner")
+    return { scope: "binding" as const, scopeId: binding.id };
   return binding.quotaScope === "account"
     ? { scope: "account" as const, scopeId: binding.accountId }
     : { scope: "binding" as const, scopeId: binding.id };
@@ -131,6 +133,7 @@ const KIND: Record<Exclude<AccountHealthState, "ok">, AccountHealthKind> = {
   auth_required: "auth",
   restricted: "provider",
   unsupported_model: "model",
+  runner_fault: "runner",
 };
 
 export function* recordAccountObservationSteps(q: Q, observation: AccountObservation) {
@@ -280,8 +283,8 @@ export function* bindingAccountHealthSteps(
       nextCheckAt: binding.agent === "claude" ? null : (failure.retryAt ?? null),
       failures: failure.failures,
     });
-  for (const kind of ["provider", "auth", "model", "quota"] as const) {
-    if (kind === "auth" && !binding.id) continue;
+  for (const kind of ["provider", "auth", "runner", "model", "quota"] as const) {
+    if ((kind === "auth" || kind === "runner") && !binding.id) continue;
     if (kind === "model" && !model) continue;
     const health = yield* rowSteps(
       q,

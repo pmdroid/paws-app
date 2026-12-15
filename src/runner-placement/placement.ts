@@ -85,7 +85,9 @@ const UNUSABLE_PIN = new Set([
   BINDING_REASON_TEXT.revoked,
   BINDING_REASON_TEXT.disabled,
   BINDING_REASON_TEXT["auth-required"],
+  BINDING_REASON_TEXT["runner-fault"],
 ]);
+const FAULTED_PIN = new Set([BINDING_REASON_TEXT["runner-fault"]]);
 
 const RETRYABLE_OUTCOMES = new Set([
   "heartbeat_lost",
@@ -344,6 +346,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     else if (kind === "quota")
       observations.push({ ...base, state: "exhausted", resetsAt: quota!.resetsAt });
     else if (kind === "provider") observations.push({ ...base, state: "restricted" });
+    else if (kind === "runner_fault") observations.push({ ...base, state: "runner_fault" });
     else if (kind === "model" && input.model)
       observations.push({ ...base, state: "unsupported_model", model: input.model });
     else if (kind === "ok")
@@ -354,8 +357,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         state: "ok",
         clears:
           input.prepare || quota?.state === "low"
-            ? ["auth", "provider", "model"]
-            : ["auth", "provider", "model", "quota"],
+            ? ["auth", "provider", "model", "runner"]
+            : ["auth", "provider", "model", "runner", "quota"],
       });
     if (quota?.state === "low" && kind !== "quota") observations.push({ ...base, state: "low" });
     for (const observation of observations) yield* recordAccountObservationSteps(q, observation);
@@ -466,7 +469,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     } else scopes.push(yield* eligibilitySteps(q, current));
     const agent = input.profile?.agent as RunnerCodingAgent | undefined;
     const pinnedFit =
-      agent !== undefined && pinnedReachable && input.role === "reviewer"
+      agent !== undefined && pinnedReachable
         ? yield* resolveRunnerAccountSteps(
             q,
             { id: pinnedRunnerId! },
@@ -476,7 +479,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               model: input.profile?.model,
               purpose: input.purpose,
               excludeBindingIds: input.excludeRunnerIds,
-              role: "reviewer",
+              role: input.role === "reviewer" ? "reviewer" : "implementer",
               at,
               itemId: input.itemId,
             },
@@ -503,7 +506,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       !(
         pinnedFit &&
         "reason" in pinnedFit &&
-        (pinnedFit.refusals ?? []).every((refusal) => UNUSABLE_PIN.has(refusal.reason))
+        (pinnedFit.refusals ?? []).every((refusal) =>
+          (input.role === "reviewer" ? UNUSABLE_PIN : FAULTED_PIN).has(refusal.reason),
+        )
       );
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>
       ownVm && hasLiveIssueVm(ownVm)
