@@ -350,7 +350,7 @@ function round(
   } as CloseoutStepRecord;
   return {
     ...{ id: head, itemId: "item", taskId: "task", base: "base", head, policyDigest: "p" },
-    ...{ policyPath: null, decision: "rejected", startedAt, updatedAt: 0, finishedAt: 0 },
+    ...{ policyPath: null, decision: "rejected", startedAt, updatedAt: 0, finishedAt: startedAt },
     steps: [step],
   };
 }
@@ -395,6 +395,13 @@ test("rounds share the head run's task and policy, and the latest decided run pe
   expect(detect(...runs, round("h2", 5, "P1@c.ts:3"))).toBeNull();
   const elsewhere = { ...round("h1", 1, "P1@a.ts:1"), itemId: "x" };
   expect(detect(elsewhere, round("h2", 2, "P1@b.ts:2"))).toBeNull();
-  const again = round("h1", 1, "P1@a.ts:1", { finishedAt: 30 });
-  expect(newP1sTwoRoundsRunning([again, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBe(2);
+  const again = (startedAt: number) => round("h1", 1, "P1@a.ts:1", { startedAt });
+  expect(newP1sTwoRoundsRunning([again(30), round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBe(2);
+  expect(newP1sTwoRoundsRunning([again(10), round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBeNull();
+  const resealed = { ...round("h1", 3, "P1@b.ts:2"), startedAt: 0, finishedAt: 9 };
+  expect(detect(round("h1", 2, "P1@a.ts:1"), resealed, round("h2", 4, "P1@b.ts:2"))).toBeNull();
+  const unsealed = { ...round("h1", 1, "P1@a.ts:1"), decision: "running" };
+  expect(detect(unsealed, round("h2", 2, "P1@b.ts:2"))).toBeNull();
+  const exhausted = round("h2", 2, "P1@b.ts:2", { state: "exhausted" });
+  expect(detect(round("h1", 1, "P1@a.ts:1"), exhausted)).toBeNull();
 });

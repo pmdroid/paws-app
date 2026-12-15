@@ -815,11 +815,11 @@ function reviewSnapshot(
               : null,
         };
     } catch {
-      return { findings: null, findingSeverities: null, findingLocations: null };
+      return { findings: null, findingSeverities: null };
     }
-    return { findings: null, findingSeverities: null, findingLocations: null };
+    return { findings: null, findingSeverities: null };
   }
-  return { findings: null, findingSeverities: null, findingLocations: null };
+  return { findings: null, findingSeverities: null };
 }
 
 function indexes(value: string | null): number[] | null {

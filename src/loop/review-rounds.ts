@@ -65,25 +65,23 @@ export function newP1sTwoRoundsRunning(
   head: string,
   since: number | null,
 ): number | null {
+  if (new Set(runs.map((run) => run.itemId)).size > 1) return null;
   const decided = runs
-    .filter((run) => run.decision !== null && run.decision !== "superseded")
-    .toSorted((a, b) => reviewedAt(a) - reviewedAt(b));
+    .filter((run) => ![null, "superseded", "running"].includes(run.decision))
+    .toSorted((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const current = decided.findLast((run) => run.head === head);
   if (current === undefined) return null;
-  const latest = new Map<string, CloseoutProgressRecord>();
-  const scope = (run: CloseoutProgressRecord) => [run.itemId, run.taskId, run.policyDigest];
-  for (const run of decided)
-    if (Bun.deepEquals(scope(run), scope(current))) latest.set(run.head, run);
-  const rounds = [...latest.values()]
-    .filter((run) => since === null || reviewedAt(run) > since)
-    .filter((run) => reviews(run).length > 0)
-    .toSorted((a, b) => reviewedAt(a) - reviewedAt(b));
+  const same = (run: CloseoutProgressRecord) =>
+    run.taskId === current.taskId && run.policyDigest === current.policyDigest;
+  const rounds = [...new Map(decided.filter(same).map((run) => [run.head, run])).values()]
+    .filter((run) => reviews(run).length > 0 && (since === null || reviewStart(run) > since))
+    .toSorted((a, b) => reviewStart(a) - reviewStart(b));
   if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
   const recent = rounds.slice(-3);
   if (recent.some((run) => reviews(run).some((step) => !step.findingLocations))) return null;
   const locations = (run: CloseoutProgressRecord | undefined, p1s: boolean) =>
     (run ? reviews(run) : [])
-      .filter((step) => !p1s || step.state === "failed" || step.state === "exhausted")
+      .filter((step) => !p1s || step.state === "failed")
       .flatMap((step) =>
         (step.findingLocations ?? []).filter(
           (_, at) =>
@@ -106,6 +104,6 @@ function reviews(run: CloseoutProgressRecord) {
   );
 }
 
-function reviewedAt(run: CloseoutProgressRecord) {
-  return Math.max(run.startedAt, ...reviews(run).map((step) => step.finishedAt ?? 0));
+function reviewStart(run: CloseoutProgressRecord) {
+  return Math.max(run.startedAt, ...reviews(run).map((step) => step.startedAt ?? 0));
 }
