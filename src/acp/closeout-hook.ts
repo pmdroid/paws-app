@@ -485,7 +485,8 @@ async function linkCodexEntry(source: string, target: string): Promise<void> {
   try {
     await symlink(source, target);
   } catch (error) {
-    if (errorCode(error) !== "EEXIST" || (await readlink(target)) !== source) throw error;
+    if (errorCode(error) !== "EEXIST") throw error;
+    if ((await lstat(target)).isSymbolicLink() && (await readlink(target)) !== source) throw error;
   }
 }
 
