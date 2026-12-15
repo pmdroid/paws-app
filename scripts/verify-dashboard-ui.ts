@@ -613,6 +613,9 @@ try {
   else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
+  } else if (args.includes("--issue-route")) {
+    await prepareDashboard();
+    await verifyIssueRoute();
   } else if (args.includes("--merge-ci")) await verifyMergeCi();
   else if (args.includes("--failover-context")) await verifyFailoverContext();
   else if (agentUpdatesOnly) await verifyAgentUpdates();
@@ -1082,6 +1085,31 @@ async function verifyIssueCi() {
     await closeout.evaluate((section) => section.scrollIntoView({ block: "start" }));
     expect(await ci.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(true);
     await page.screenshot({ path: join(out, `issue-ci-${width}x900.png`) });
+    await page.context().close();
+  }
+  expect(errors).toEqual([]);
+}
+
+async function verifyIssueRoute() {
+  const route = {
+    name: "docs",
+    preset: "cheap",
+    reasons: ["only docs paths"],
+    reviewSkipped: true,
+  };
+  for (const width of [1440, 390]) {
+    const page = await open(width);
+    await page.route("**/api/issues/PAS-1", async (r) => {
+      const json = await (await r.fetch()).json();
+      const runs = json.runs.map((run: object) => ({ ...run, route }));
+      await r.fulfill({ json: { ...json, runs } });
+    });
+    await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    const rail = page.getByRole("complementary", { name: "Issue properties" });
+    await expect(rail).toContainText("docs (preset cheap)");
+    await expect(rail).toContainText("Independent review skipped when the change fits the route");
+    await rail.getByText("docs (preset cheap)").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `issue-route-${width}.png`) });
     await page.context().close();
   }
   expect(errors).toEqual([]);

@@ -188,6 +188,7 @@ import {
   type StatusPullRequest,
   type StatusQuestion,
   type StatusRun,
+  type StatusRunRoute,
   type StatusSource,
   type StatusIntakeEntry,
   type StatusLinearBudget,
@@ -2018,6 +2019,16 @@ async function runsFor(
       profiles: yield* runProfilesSteps(q, ids),
     };
   });
+  const earlierIds = [...attempts].flatMap(([itemId, stored]) => {
+    const snapshot = reads.profiles.get(currents.get(itemId)!.id) as RouteSnapshot | undefined;
+    return snapshot?.routeDisabled &&
+      typeof (snapshot.route as { none?: unknown } | null)?.none === "string"
+      ? stored.map((run) => run.id).filter((id) => id !== currents.get(itemId)!.id)
+      : [];
+  });
+  const earlier = earlierIds.length
+    ? await store.run((q) => runProfilesSteps(q, earlierIds))
+    : new Map<string, unknown>();
   const runs: StatusRun[] = [];
   for (const [itemId, stored] of attempts) {
     const record = byItem.get(itemId)!;
@@ -2036,6 +2047,10 @@ async function runsFor(
     const setup = reads.setups.get(current.id) ?? null;
     const reviewer = runReviewer(pawsHome, current.id, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
+    const route = runRoute(
+      reads.profiles.get(current.id),
+      stored.map((run) => earlier.get(run.id)).reverse(),
+    );
     runs.push({
       id: first.id,
       attempts: stored.map((run) => run.id),
@@ -2064,9 +2079,66 @@ async function runsFor(
             },
           }
         : {}),
+      ...(route ? { route } : {}),
     });
   }
   return runs;
+}
+
+type RouteSnapshot = { route?: unknown; routeDisabled?: unknown } | null;
+
+function matchedRoute(route: unknown) {
+  const body = route as {
+    name?: unknown;
+    preset?: unknown;
+    review?: unknown;
+    reasons?: unknown;
+    unrouted?: { agent?: unknown; model?: unknown };
+  } | null;
+  if (typeof body?.name !== "string" || !body.name.trim()) return null;
+  if (typeof body.preset !== "string" || !body.preset.trim()) return null;
+  const reasons = Array.isArray(body.reasons)
+    ? body.reasons.filter(
+        (reason): reason is string => typeof reason === "string" && !!reason.trim(),
+      )
+    : [];
+  const agent = body.unrouted?.agent;
+  const model = body.unrouted?.model;
+  const unrouted =
+    typeof agent === "string" && agent.trim()
+      ? agentName(agent) + (typeof model === "string" && model.trim() ? ` ${model}` : "")
+      : "the default implementer";
+  return { name: body.name, preset: body.preset, reasons, review: body.review, unrouted };
+}
+
+function runRoute(stored: unknown, earlier: readonly unknown[]): StatusRunRoute | undefined {
+  if (typeof stored !== "object" || stored === null) return undefined;
+  const snapshot = stored as RouteSnapshot;
+  const disabled =
+    snapshot?.routeDisabled === "scope_exceeded"
+      ? "scope exceeded"
+      : snapshot?.routeDisabled === "escalated"
+        ? "person chose the default"
+        : null;
+  const route = snapshot?.route;
+  if (typeof route !== "object" || route === null) return undefined;
+  const none = (route as { none?: unknown }).none;
+  const matched =
+    matchedRoute(route) ??
+    (disabled && typeof none === "string"
+      ? (earlier
+          .map((entry) => matchedRoute((entry as RouteSnapshot)?.route))
+          .find((found) => found !== null) ?? null)
+      : null);
+  if (matched)
+    return {
+      name: matched.name,
+      preset: matched.preset,
+      reasons: matched.reasons,
+      reviewSkipped: !disabled && matched.review === "security",
+      ...(disabled ? { restarted: { on: matched.unrouted, reason: disabled } } : {}),
+    };
+  return typeof none === "string" && none.trim() ? { none } : undefined;
 }
 
 export function usagePauseOf(pause: UsagePause, generatedAt: string): StatusUsagePause {

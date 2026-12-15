@@ -549,6 +549,73 @@ describe("live status provider", () => {
     expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["Grok", "Claude"]);
   });
 
+  test("a run's stored route becomes the route fields, and partial snapshots show none", async () => {
+    const db = await database();
+    const matched = {
+      name: "docs",
+      preset: "cheap",
+      review: "security",
+      reasons: ["only docs paths"],
+      unrouted: { agent: "claude", model: "opus" },
+    };
+    const snapshots: [string, unknown, unknown?][] = [
+      ["ENG-1", { route: matched }],
+      ["ENG-2", { route: { none: "no rule matched" } }],
+      ["ENG-3", { route: matched, routeDisabled: "scope_exceeded" }],
+      ["ENG-4", { profiles: {} }],
+      ["ENG-5", { route: { name: 3, reasons: "x" } }],
+      ["ENG-6", "not a snapshot"],
+      [
+        "ENG-7",
+        { route: { none: "route docs disabled: scope exceeded" }, routeDisabled: "escalated" },
+        { route: matched },
+      ],
+    ];
+    for (const [id, snapshot, earlier] of snapshots) {
+      const item = await insertQueuedItem(db, { id, title: "Route", now: 1 });
+      const { run } = await beginImplementRun(db, item.id, 3);
+      await db.run((q) => saveRunProfileSteps(q, run.id, snapshot as object, 3));
+      if (earlier !== undefined) {
+        const values = {
+          id: `${id}-earlier`,
+          itemId: item.id,
+          kind: "implement",
+          agent: run.agent,
+          status: "ended",
+          createdAt: 2,
+          updatedAt: 2,
+        };
+        await seed(db, (q) => q.orm.insert(q.t.run).values(values));
+        await db.run((q) => saveRunProfileSteps(q, values.id, earlier as object, 2));
+      }
+    }
+    const provider = createLiveStatusProvider(db, {});
+    const route = async (id: string) => {
+      const issue = await provider.issue(id);
+      const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(issue)));
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.response.runs.find((run) => run.itemId === id)?.route;
+    };
+    expect(await route("ENG-1")).toEqual({
+      name: "docs",
+      preset: "cheap",
+      reasons: ["only docs paths"],
+      reviewSkipped: true,
+    });
+    expect(await route("ENG-2")).toEqual({ none: "no rule matched" });
+    expect(await route("ENG-3")).toEqual({
+      name: "docs",
+      preset: "cheap",
+      reasons: ["only docs paths"],
+      reviewSkipped: false,
+      restarted: { on: "Claude opus", reason: "scope exceeded" },
+    });
+    for (const id of ["ENG-4", "ENG-5", "ENG-6"]) expect(await route(id)).toBeUndefined();
+    expect(await route("ENG-7")).toMatchObject({
+      restarted: { on: "Claude opus", reason: "person chose the default" },
+    });
+  });
+
   test("missing or invalid saved reviewers do not invent a Codex reviewer or break status", async () => {
     const db = await database();
     const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));

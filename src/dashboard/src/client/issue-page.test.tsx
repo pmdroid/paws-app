@@ -274,6 +274,53 @@ describe("issue page", () => {
   }
 
   test.each([
+    [
+      { name: "docs", preset: "cheap", reasons: ["only docs paths"], reviewSkipped: false },
+      "docs (preset cheap)only docs paths",
+    ],
+    [{ none: "no rule matched" }, "none — no rule matched"],
+    [
+      {
+        name: "docs",
+        preset: "cheap",
+        reasons: [],
+        reviewSkipped: false,
+        restarted: { on: "Claude opus", reason: "scope exceeded" },
+      },
+      "docs, then restarted on Claude opus: scope exceeded",
+    ],
+    [
+      { name: "ui", preset: "cheap", reasons: [], reviewSkipped: true },
+      "ui (preset cheap)Independent review skipped when the change fits the route",
+    ],
+  ] as const)("the Route property renders %j", (route, text) => {
+    const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-101" });
+    const parsed = parseIssueDetailResponse(
+      JSON.parse(
+        JSON.stringify({ ...data.issue, runs: data.issue!.runs.map((run) => ({ ...run, route })) }),
+      ),
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    const html = render({
+      ...data,
+      phase: "ready",
+      error: null,
+      engineUrl: null,
+      issue: parsed.response,
+    }).content;
+    const root = new Window().document.createElement("main");
+    root.innerHTML = renderToStaticMarkup(createElement(Fragment, null, themedMarkup(html)));
+    const term = [...root.querySelectorAll(".issue-rail dt")].find(
+      (entry) => entry.textContent === "Route",
+    );
+    expect(term?.nextElementSibling?.textContent).toBe(text);
+  });
+
+  test("no Route property for a run without a route", () => {
+    expect(page(fullStatusFixture())).not.toContain("<dt>Route</dt>");
+  });
+
+  test.each([
     ["waiting", "Waiting", "queued"],
     ["requested", "Requested", "running"],
     ["creating", "Creating", "running"],

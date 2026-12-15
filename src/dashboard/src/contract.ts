@@ -383,7 +383,18 @@ export interface StatusRun {
   /** Present while the run waits for its agent's usage limit to reset. */
   usagePause?: StatusUsagePause;
   setup?: StatusRunSetup;
+  route?: StatusRunRoute;
 }
+
+export type StatusRunRoute =
+  | { none: string }
+  | {
+      name: string;
+      preset: string;
+      reasons: string[];
+      reviewSkipped: boolean;
+      restarted?: { on: string; reason: string };
+    };
 
 export interface StatusRunSetup {
   skills: { name: string; version: string; installing: boolean }[];
@@ -2359,6 +2370,30 @@ function readRun(input: unknown, index: number): StatusRun {
     ...(body.setup === undefined || body.setup === null
       ? {}
       : { setup: readRunSetup(body.setup, `${path}.setup`) }),
+    ...(body.route === undefined || body.route === null
+      ? {}
+      : { route: readRunRoute(body.route, `${path}.route`) }),
+  };
+}
+
+function readRunRoute(input: unknown, path: string): StatusRunRoute {
+  const body = object(input, path);
+  if (body.none !== undefined) return { none: text(body, "none", path) };
+  const restarted =
+    body.restarted === undefined ? undefined : object(body.restarted, `${path}.restarted`);
+  return {
+    name: text(body, "name", path),
+    preset: text(body, "preset", path),
+    reasons: stringArray(body, "reasons", path),
+    reviewSkipped: optionalBoolean(body, "reviewSkipped"),
+    ...(restarted
+      ? {
+          restarted: {
+            on: text(restarted, "on", `${path}.restarted`),
+            reason: text(restarted, "reason", `${path}.restarted`),
+          },
+        }
+      : {}),
   };
 }
 
