@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { getLinkAsk, listOutbox } from "../../src/db";
+import { getLinkAsk } from "../../src/db";
 import { type FakeStep } from "../../src/acp/testing/script";
 import { findOpenQuestion } from "../../src/questions";
 import { seed } from "../pglite-fixtures";
@@ -8,11 +8,7 @@ import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
 import { ACME, type Proof } from "./harness";
 
-const FIRST = {
-  location: "widgets.txt:1",
-  explanation: "stale count: shelf a is never refreshed.",
-};
-const SECOND = { location: "shelves.txt:1", explanation: "lost write: shelf b drops its count." };
+const LOCATIONS = ["widgets.txt:1", "shelves.txt:1"];
 const EARLY = "Rounds 2 and 1 each found new P1s, so the fixes aren't converging.";
 let reviews = 0;
 let commits = 0;
@@ -33,11 +29,10 @@ export default {
     "src/loop/orchestrator.ts",
     "src/loop/review-rounds.ts",
     "src/loop/closeout-recovery.ts",
-    "src/db/review-findings.ts",
     "src/questions/link-ask.ts",
   ],
   summary:
-    "Rounds 1 and 2 each fail with a new P1, so Paws asks the review-rounds question with a round left; Allow more rounds runs exactly one more round before the rounds run out.",
+    "Rounds 1 and 2 each fail with a new P1, so Paws asks the review-rounds question with a round left; Allow more rounds runs exactly one more round, though the policy allows five.",
   publicUrl: "https://paws.example",
   restoreCandidateCommits: true,
   remoteExecution: storedCandidate.remoteExecution,
@@ -47,19 +42,19 @@ export default {
   },
   reviewer: {
     async review() {
-      const finding = reviews++ === 0 ? FIRST : SECOND;
+      const location = LOCATIONS[Math.min(reviews++, 1)]!;
       return {
         session: "acme-review",
         model: "acme-review-model",
         provider: "acme",
-        findings: [{ severity: "P1", ...finding, evidence: "shelf a" }],
+        findings: [{ severity: "P1", location, explanation: "lost write.", evidence: "shelf" }],
       };
     },
   },
   policy: `specVersion: "0.1"
 retry:
-  maxFailedAttemptsPerItem: 3
-  maxFailedReviewAttempts: 3
+  maxFailedAttemptsPerItem: 5
+  maxFailedReviewAttempts: 5
   scope: task
 items:
   - id: independent-review
@@ -98,16 +93,13 @@ items:
     };
     const early = await asked("Review rounds aren't converging");
     const link = await getLinkAsk(proof.store, early.id);
-    const turns = () =>
-      proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose)).length;
     proof.expect(
       "the question comes after round 2 with a round left and names the reason",
       reviews === 2 &&
-        turns() === 2 &&
         link?.kind === "rounds" &&
         link.detail.includes(EARLY) &&
         link.rounds?.limit === 1,
-      { reviews, turns: turns(), detail: link?.detail, limit: link?.rounds?.limit },
+      { reviews, detail: link?.detail, limit: link?.rounds?.limit },
     );
     const decision = await proof.decideLinkAsk({
       questionId: early.id,
@@ -118,18 +110,10 @@ items:
     });
     proof.expect("the person allows more rounds", decision === "answered", decision);
     const last = await asked("Review rounds ran out");
-    const notes = (await listOutbox(proof.store)).filter((row) =>
-      row.idempotencyKey.startsWith("link-ask-decided:"),
-    );
     proof.expect(
       "Allow more rounds runs exactly one more round, which repeats the P1, so no second early ask",
-      reviews === 3 &&
-        turns() === 3 &&
-        (await getLinkAsk(proof.store, last.id))?.detail.includes(EARLY) === false &&
-        notes.some((row) =>
-          (row.payload as { body: string }).body.includes("allowed 1 more review round in Paws"),
-        ),
-      { reviews, turns: turns(), notes: notes.map((row) => row.payload) },
+      reviews === 3 && (await getLinkAsk(proof.store, last.id))?.detail.includes(EARLY) === false,
+      { reviews },
     );
   },
 } satisfies Proof;

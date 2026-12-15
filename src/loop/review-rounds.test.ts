@@ -15,7 +15,7 @@ import { getQuestion } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
 import { recoveryOptions } from "./closeout-recovery";
 import { decideLinkAsk, guideLinkAsk } from "./link-ask";
-import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
+import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -326,4 +326,31 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
       now: NOW + 200,
     }),
   ).toBe("rejected");
+});
+
+test("two rounds running with new P1s compare each round with the one before by location", () => {
+  const rounds = (...each: [string, string][][]) =>
+    newP1sTwoRoundsRunning(
+      each.map((findings, index) => ({
+        itemId: "independent-review",
+        head: `h${index + 1}`,
+        attempt: 1,
+        findings: findings.map(([severity, location]) => ({
+          severity: severity as "P1",
+          location,
+          explanation: `reworded in round ${index + 1}`,
+          evidence: "",
+        })),
+      })),
+      (head) => Number(head.slice(1)),
+    );
+  const a: [string, string] = ["P1", "src/a.ts:1"];
+  const b: [string, string] = ["P1", "src/b.ts:2"];
+  expect(rounds([a], [b])).toBe(true);
+  expect(rounds([a], [["P1", " src/a.ts:1 "]])).toBe(false);
+  expect(rounds([a], [a, ["P2", "src/c.ts:3"]])).toBe(false);
+  expect(rounds([["P0", "src/a.ts:1"]], [["P0", "src/b.ts:2"]])).toBe(false);
+  expect(rounds([["P2", "src/a.ts:1"]], [a, b])).toBe(false);
+  expect(rounds([a], [b], [a])).toBe(true);
+  expect(rounds([a])).toBe(false);
 });

@@ -4,7 +4,6 @@ import {
   getReviewFindingSteps,
   listReviewFindingsSteps,
   markReviewFindingFiledSteps,
-  newSevereFindingHeadsSteps,
   recordReviewFindingsSteps,
   reviewFindingItemsSteps,
   reviewFindingsByIdsSteps,
@@ -171,22 +170,5 @@ describePglite((open) => {
       expect(
         await db.run((q) => markReviewFindingFiledSteps(q, { ...filing, key: "missing" })),
       ).toBeNull();
-    }));
-  test("a round's new P1 counts only on the head that first reported it", () =>
-    withDb(async (db) => {
-      const p1 = (location: string) => finding(location, { severity: "P1", why: "meets failOn" });
-      const fresh = (heads: string[]) => db.run((q) => newSevereFindingHeadsSteps(q, "A", heads));
-      await record(db, "A", "r1", 10, [p1("src/a.ts:1")]);
-      await record(db, "A", "r2", 20, [p1("src/a.ts:1")]);
-      expect([...(await fresh(["r1", "r2"]))]).toEqual(["r1"]);
-      await record(db, "A", "r3", 30, [p1("src/a.ts:1"), finding("src/c.ts:1")]);
-      expect([...(await fresh(["r2", "r3"]))]).toEqual([]);
-      await record(db, "A", "r4", 40, [p1("src/b.ts:2")]);
-      await record(db, "A", "r5", 50, [p1("src/d.ts:3")]);
-      expect(await fresh(["r4", "r5"])).toEqual(new Set(["r4", "r5"]));
-      expect(await db.run((q) => newSevereFindingHeadsSteps(q, "B", ["r4", "r5"]))).toEqual(
-        new Set(),
-      );
-      expect(await fresh([])).toEqual(new Set());
     }));
 });

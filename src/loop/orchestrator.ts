@@ -339,6 +339,7 @@ import {
   bugClass,
   snapshotRetryBaseline,
   storedReviewFindings,
+  taskReviewRecords,
   loggedSessionCloseout,
   readTaskSessionCloseout,
   sessionCloseoutPath,
@@ -596,13 +597,13 @@ import {
   carriedAcceptForSteps,
   latestRunningAnswerSteps,
   listCloseoutRecoveriesSteps,
+  listLinkAsksSteps,
   listCloseoutRoundsSteps,
   listInFlightItemsSteps,
   listOpenPolicyBlocksSteps,
   rebaseReturnedForSteps,
   recordItemPullRequestSteps,
   recordRebaseReturnSteps,
-  newSevereFindingHeadsSteps,
   recordReviewFindingsSteps,
   rewritePendingLinearTurnSteps,
   runnerHoldsRunWorkSteps,
@@ -930,7 +931,7 @@ import {
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
-import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
+import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
 import {
   candidateGrowth,
   candidateSize,
@@ -8468,7 +8469,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const limit = await this.fixRoundLimit(item);
     const fixing =
       !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
-    let early: number | null = null;
+    let stop: { early: number | null } | null = null;
     if (fixing) {
       if (await this.askOverloadedTimeout(current, free)) return;
       const reviews = result?.reviewFindings ?? [];
@@ -8504,9 +8505,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
-      early = await this.earlyReviewRounds(current, result);
+      stop = await this.earlyReviewRounds(current, result);
     }
-    if (fixing && early === null) {
+    if (fixing && stop === null) {
       const reviews = result?.reviewFindings ?? [];
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
@@ -8604,8 +8605,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (
       ((exhausted &&
         checks.every((check) => check.state !== "exhausted" || check.kind === "review")) ||
-        early !== null) &&
-      (await this.askReviewRounds(current, sessionId, result, context, early))
+        stop !== null) &&
+      (await this.askReviewRounds(current, sessionId, result, context, stop?.early ?? null))
     )
       return;
     const repository = await this.repositoryForItem(item);
@@ -8738,7 +8739,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async earlyReviewRounds(
     item: WorkItemRecord,
     result: GateResult | undefined,
-  ): Promise<number | null> {
+  ): Promise<{ early: number | null } | null> {
     if (
       !result?.reviewFindings?.length ||
       !linkAskAvailable(this.options.publicUrl) ||
@@ -8747,19 +8748,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return null;
     try {
       await this.pullCloseoutEvidence(item);
-      const heads = (
-        await readReviewRounds(
-          itemPathId(item),
-          (await recoveryOptions(this.store, item.id)).retryBaseline,
-          this.options.pawsRoot,
-          await this.closeoutRoundOrder(item),
-        )
-      ).rounds.map((round) => round.head);
-      if (heads.length < 2 || heads.at(-1) !== result.head) return null;
-      const fresh = await this.store.run((q) =>
-        newSevereFindingHeadsSteps(q, item.id, heads.slice(-2)),
+      const order = await this.closeoutRoundOrder(item);
+      const { rounds } = await readReviewRounds(
+        itemPathId(item),
+        (await recoveryOptions(this.store, item.id)).retryBaseline,
+        this.options.pawsRoot,
+        order,
       );
-      return fresh.size === 2 ? heads.length : null;
+      if (rounds.at(-1)?.head !== result.head) return null;
+      const records = await taskReviewRecords(itemPathId(item), this.options.pawsRoot);
+      if (rounds.length >= 2 && newP1sTwoRoundsRunning(records, order))
+        return { early: rounds.length };
+      const decided = (await this.store.run((q) => listLinkAsksSteps(q, item.id))).findLast(
+        (ask) => ask.decision !== null,
+      );
+      return decided?.decision === "continue" &&
+        decided.rounds?.early &&
+        decided.headCommit !== result.head
+        ? { early: null }
+        : null;
     } catch (caught) {
       journalCaught(
         caught,

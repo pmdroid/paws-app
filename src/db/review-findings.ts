@@ -260,28 +260,6 @@ function* linkItem(
   return false;
 }
 
-export function* newSevereFindingHeadsSteps(
-  q: Q,
-  itemId: string,
-  heads: readonly string[],
-): Steps<Set<string>> {
-  const { reviewFinding } = q.t;
-  if (heads.length === 0) return new Set();
-  const rows = yield* q.all(
-    q.orm
-      .selectDistinct({ head: reviewFinding.firstHead })
-      .from(reviewFinding)
-      .where(
-        and(
-          eq(reviewFinding.firstItemId, itemId),
-          inArray(reviewFinding.severity, ["P0", "P1"]),
-          inArray(reviewFinding.firstHead, [...heads]),
-        ),
-      ),
-  );
-  return new Set(rows.map((row) => row.head));
-}
-
 /** The findings that match `filter`, newest last seen first. */
 export function* listReviewFindingsSteps(
   q: Q,

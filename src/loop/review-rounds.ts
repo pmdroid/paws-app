@@ -7,6 +7,7 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
+import type { taskReviewRecords } from "../closeout";
 import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
@@ -15,6 +16,34 @@ import { askWithLinkSteps } from "./link-ask";
 export function reviewRoundLimit(detail: string | null | undefined): number | null {
   const match = /of (\d+) allowed failed review attempts/.exec(detail ?? "");
   return match ? Number(match[1]) : null;
+}
+
+type ReviewRecord = Awaited<ReturnType<typeof taskReviewRecords>>[number];
+
+/** Whether the last two review rounds each reported a P1 at a location the round before did not report. */
+export function newP1sTwoRoundsRunning(
+  records: readonly ReviewRecord[],
+  order: (head: string) => number,
+): boolean {
+  const latest = new Map<string, ReviewRecord>();
+  for (const record of records) {
+    const key = `${record.head} ${record.itemId}`;
+    if ((latest.get(key)?.attempt ?? 0) <= record.attempt) latest.set(key, record);
+  }
+  const heads = [...new Set(records.map((record) => record.head))].sort(
+    (left, right) => order(left) - order(right),
+  );
+  const findings = (index: number) =>
+    [...latest.values()]
+      .filter((record) => record.head === heads[index])
+      .flatMap((record) => record.findings);
+  const fresh = (index: number) => {
+    const before = new Set(findings(index - 1).map((finding) => finding.location.trim()));
+    return findings(index).some(
+      (finding) => finding.severity === "P1" && !before.has(finding.location.trim()),
+    );
+  };
+  return heads.length >= 2 && fresh(heads.length - 1) && fresh(heads.length - 2);
 }
 
 /**

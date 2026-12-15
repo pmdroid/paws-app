@@ -170,8 +170,9 @@ export function linkAskDecidedNote(
 /** "4 more review rounds", or "more review rounds" when the policy limit is unknown. */
 function moreRounds(ask: LinkAsk): string {
   const limit = ask.rounds?.limit ?? null;
-  if (limit === null) return "more review rounds";
-  return `${limit} more review ${limit === 1 ? "round" : "rounds"}`;
+  return limit === null
+    ? "more review rounds"
+    : `${limit} more review round${limit === 1 ? "" : "s"}`;
 }
 
 /** The handoff the agent gets when a decision or a guidance reply sends the item back. */
