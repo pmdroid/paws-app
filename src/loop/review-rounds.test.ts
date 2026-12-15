@@ -328,30 +328,42 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
   ).toBe("rejected");
 });
 
-test("two rounds running with new P1s compare each failed review's finding keys", () => {
+test("two rounds running with new P1s use each round's judged failed reviews and locations", () => {
   const early = (...rounds: string[][]) =>
     newP1sTwoRoundsRunning(
-      rounds.flatMap((lines, index) =>
-        ["one", "two"].map((itemId) => ({
-          itemId,
-          head: `h${index}`,
-          attempt: 1,
-          findings: lines
-            .map((line) => line.split("|") as ["P1", string, string, string?])
-            .filter(([, , , review = "one"]) => review === itemId)
-            .map(([severity, location, explanation]) => ({
-              severity,
-              location,
-              explanation,
-              evidence: "",
-            })),
-        })),
-      ),
       rounds.map((_, index) => `h${index}`),
-      ["one", "two"],
+      rounds.flatMap((lines, index) =>
+        lines.map((line, attempt) => {
+          const [id, state, , , pre] = line.split("|");
+          return {
+            head: `h${index}`,
+            id: id!,
+            attempt: attempt + 1,
+            state: state as "failed",
+            failOn: "P1" as const,
+            preExisting: pre ? [0] : [],
+            finishedAt: index,
+          };
+        }),
+      ),
+      rounds.flatMap((lines, index) =>
+        lines.map((line, attempt) => {
+          const [itemId, , severity, location] = line.split("|");
+          const finding = { severity: severity as "P1", location: location!, evidence: "" };
+          return {
+            itemId: itemId!,
+            head: `h${index}`,
+            attempt: attempt + 1,
+            findings: [{ ...finding, explanation: `worded ${index}` }],
+          };
+        }),
+      ),
     );
-  expect(early(["P1|a.ts:1|lost write"], ["P1|a.ts:1|stale read"])).toBe(true);
-  expect(early(["P1|a.ts:1|lost write"], ["P1|a.ts:1:5|Lost write"])).toBe(false);
-  expect(early(["P1|a.ts:1|lost"], ["P1|a.ts:1|lost", "P2|c.ts:3|slow"])).toBe(false);
-  expect(early(["P1|a.ts:1|lost"], ["P1|a.ts:1|lost|two"])).toBe(true);
+  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1|b.ts:2"])).toBe(true);
+  expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1| a.ts:1 "])).toBe(false);
+  expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c.ts:3"])).toBe(
+    false,
+  );
+  expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBe(false);
+  expect(early(["one|failed|P1|a.ts:1|pre"], ["one|failed|P1|b.ts:2"])).toBe(false);
 });

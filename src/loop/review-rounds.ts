@@ -3,15 +3,16 @@ import {
   getWorkItemSteps,
   saveCheckpointSteps,
   saveCloseoutRecoverySteps,
+  type JudgedReviewStep,
   type LinkAskRounds,
   type WorkItemRecord,
   type Db,
 } from "../db";
 import type { taskReviewRecords } from "../closeout";
-import { reviewFindingKey } from "../core";
 import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
+import { acceptedReviewRecords } from "./open-findings";
 
 /** The rounds a Keep going grants, read from the exhausted check: "4 of 4 allowed failed review attempts used." */
 export function reviewRoundLimit(detail: string | null | undefined): number | null {
@@ -20,31 +21,26 @@ export function reviewRoundLimit(detail: string | null | undefined): number | nu
 }
 
 export function newP1sTwoRoundsRunning(
-  records: Awaited<ReturnType<typeof taskReviewRecords>>,
   heads: readonly string[],
-  reviews: readonly string[],
+  steps: readonly JudgedReviewStep[],
+  records: Awaited<ReturnType<typeof taskReviewRecords>>,
 ): boolean {
-  const latest = new Map<string, (typeof records)[number]>();
-  for (const record of records.filter((entry) => reviews.includes(entry.itemId))) {
-    const key = `${record.head} ${record.itemId}`;
-    if ((latest.get(key)?.attempt ?? 0) <= record.attempt) latest.set(key, record);
-  }
+  const latest = new Map(steps.map((step) => [`${step.head} ${step.id}`, step]));
   const rounds = heads.map((head) =>
-    [...latest.values()]
-      .filter((record) => record.head === head)
-      .flatMap((record) =>
-        record.findings.map(
-          ({ severity, location, explanation }) =>
-            [
-              severity,
-              record.itemId + reviewFindingKey({ repository: "", location, text: explanation }),
-            ] as const,
-        ),
+    acceptedReviewRecords(
+      [...latest.values()].filter(
+        (step) => step.head === head && (step.state === "failed" || step.state === "exhausted"),
       ),
+      records.filter((record) => record.head === head),
+    ).flatMap(({ review, record }) =>
+      record.findings.filter((_, index) => !review.preExisting?.includes(index)),
+    ),
   );
   const fresh = (index: number) =>
     rounds[index]!.some(
-      ([level, key]) => level === "P1" && !rounds[index - 1]?.some((p) => p[1] === key),
+      (finding) =>
+        finding.severity === "P1" &&
+        !rounds[index - 1]?.some((prior) => prior.location.trim() === finding.location.trim()),
     );
   return rounds.length >= 2 && fresh(rounds.length - 1) && fresh(rounds.length - 2);
 }

@@ -597,6 +597,7 @@ import {
   carriedAcceptForSteps,
   latestRunningAnswerSteps,
   listCloseoutRecoveriesSteps,
+  judgedReviewStepsSteps,
   listLinkAsksSteps,
   listCloseoutRoundsSteps,
   listInFlightItemsSteps,
@@ -8505,7 +8506,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
-      stop = await this.earlyReviewRounds(current, result, judgedReviews);
+      stop = await this.earlyReviewRounds(current, result);
     }
     if (fixing && stop === null) {
       const reviews = result?.reviewFindings ?? [];
@@ -8739,16 +8740,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async earlyReviewRounds(
     item: WorkItemRecord,
     result: GateResult | undefined,
-    judged: { id: string; failOn?: string | null }[],
   ): Promise<{ early: number | null } | null> {
     if (!result || !linkAskAvailable(this.options.publicUrl) || this.activitySession(item) === null)
       return null;
-    const reviews = judged.filter((review) => review.failOn !== "P0").map((review) => review.id);
-    const checks = (result.decision?.items ?? []).filter((check) => check.kind === "review");
-    const passed = checks.length > 0 && checks.every((check) => check.state === "passed");
     try {
-      const asks = await this.store.run((q) => listLinkAsksSteps(q, item.id));
-      if (reviews.length > 0 && !asks.some((ask) => ask.headCommit === result.head)) {
+      const [asks, steps] = await this.store.run(function* (q) {
+        return [yield* listLinkAsksSteps(q, item.id), yield* judgedReviewStepsSteps(q, item.id)];
+      });
+      if (!asks.some((ask) => ask.headCommit === result.head)) {
         await this.pullCloseoutEvidence(item);
         const { rounds } = await readReviewRounds(
           itemPathId(item),
@@ -8758,11 +8757,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
         const heads = rounds.map((round) => round.head);
         const records = await taskReviewRecords(itemPathId(item), this.options.pawsRoot);
-        if (rounds.at(-1)?.head === result.head && newP1sTwoRoundsRunning(records, heads, reviews))
+        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, steps, records))
           return { early: rounds.length };
       }
-      const last = asks.findLast((ask) => ask.decision !== null);
-      return last?.decision === "continue" && last.rounds?.early && !passed
+      const last = asks.findLast((ask) => ask.decidedAt !== null);
+      const granted = last?.decision === "continue" && last.rounds?.early ? last.decidedAt! : null;
+      return granted !== null && steps.some((step) => (step.finishedAt ?? 0) > granted)
         ? { early: null }
         : null;
     } catch (caught) {
