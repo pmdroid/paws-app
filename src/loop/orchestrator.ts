@@ -77,6 +77,8 @@ import {
   linearActivitiesListedAtSteps,
   linearOutboxKeyedSteps,
   listBlockedConversationsSteps,
+  outboxKeyStatusSteps,
+  requeueDeadOutboxSteps,
   listLinearActivitySnapshotsSteps,
   listPendingLinearTurnsSteps,
   pendingLinearTurnAnnouncedSteps,
@@ -1886,6 +1888,8 @@ export class Orchestrator {
           );
         }
         const turn = await recordTurn(this.sessionActivityState(), event);
+        if (turn?.state === "cancelled" && (await this.refusedByStop(sessionId, turn)))
+          return await this.refusePrompt(sessionId, turn.eventKey);
         if (turn?.state !== "pending") return;
         event = {
           ...event,
@@ -1983,6 +1987,34 @@ export class Orchestrator {
       else this.requestExecution();
     }
     await this.flush();
+  }
+
+  private async refusedByStop(
+    sessionId: string,
+    turn: { eventKey: string; createdAtMs: number },
+  ): Promise<boolean> {
+    const session = await this.store.run((q) => getLinearSessionSteps(q, sessionId));
+    if (session?.stoppedAt != null && turn.createdAtMs <= session.stoppedAt) return true;
+    const key = `${PROMPT_REFUSED_KEY}${turn.eventKey}`;
+    return (await this.store.run((q) => outboxKeyStatusSteps(q, key))) !== null;
+  }
+
+  private async refusePrompt(sessionId: string, eventKey: string): Promise<void> {
+    const key = `${PROMPT_REFUSED_KEY}${eventKey}`;
+    const now = this.now();
+    await this.store.transaction(function* (q) {
+      yield* requeueDeadOutboxSteps(q, key, now);
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        idempotencyKey: key,
+        payload: { sessionId, kind: "response", body: PROMPT_REFUSED, id: crypto.randomUUID() },
+        now,
+      });
+    });
+    await this.flush();
+    if ((await this.store.run((q) => outboxKeyStatusSteps(q, key))) !== "sent")
+      throw new Error("Paws hasn't told Linear yet that this message wasn't delivered.");
   }
 
   private async projectPlanPrompt(
@@ -16776,6 +16808,9 @@ const RATE_LIMIT_RETRY_MS = 5_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
+const PROMPT_REFUSED_KEY = "prompt-refused:";
+const PROMPT_REFUSED =
+  "Paws couldn't deliver this message: the session was stopped. Send it again or resume the item.";
 const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;

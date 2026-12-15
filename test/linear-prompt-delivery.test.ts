@@ -8,8 +8,11 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
+  enqueueOutbox,
   ensureLinearSession,
+  getLinearSession,
   getWorkItem,
+  insertQuestionRowSteps,
   insertQueuedItem,
   JobLoop,
   listJobs,
@@ -138,6 +141,28 @@ async function fixture(
     });
     await intake.queue.idle();
   };
+  const event = (
+    activityId: string,
+    body: string,
+    updatedAtMs: number,
+    source: "webhook" | "poll" = "webhook",
+  ) => ({
+    dedupeKey: `activity:${activityId}`,
+    deliveryId: source === "webhook" ? `delivery-${activityId}` : null,
+    source,
+    action: "prompted" as const,
+    sessionId: "session",
+    issueId,
+    activityId,
+    body,
+    signal: null as string | null,
+    updatedAtMs,
+    payload: JSON.stringify({
+      type: "AgentSessionEvent",
+      ...scope,
+      agentSession: { id: "session", issue: { id: issueId, team: { id: "team" } } },
+    }),
+  });
   const resumes = async () =>
     (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume && job.status === "pending");
   return {
@@ -151,24 +176,11 @@ async function fixture(
     state: async () => (await getWorkItem(db, item.id))?.state,
     handoff: async () =>
       ((await resumes())[0]?.payload as { handoff?: string } | undefined)?.handoff ?? "",
+    stop: async () => {
+      await orchestrator.onLinearEvent({ ...event("s1", "", clock + 1), signal: "stop" });
+    },
     deliver: async (body: string, source: "webhook" | "poll" = "webhook") => {
-      await inbox.commit({
-        dedupeKey: "activity:a1",
-        deliveryId: source === "webhook" ? "delivery-a1" : null,
-        source,
-        action: "prompted",
-        sessionId: "session",
-        issueId,
-        activityId: "a1",
-        body,
-        signal: null,
-        updatedAtMs: clock,
-        payload: JSON.stringify({
-          type: "AgentSessionEvent",
-          ...scope,
-          agentSession: { id: "session", issue: { id: issueId, team: { id: "team" } } },
-        }),
-      });
+      await inbox.commit(event("a1", body, clock, source));
       await settle();
     },
     retry: async () => {
@@ -276,6 +288,116 @@ test("a prompt from an unauthorised author is still refused", async () => {
     expect(await f.resumes()).toEqual([]);
     expect(await listPendingLinearTurns(f.db, "session")).toEqual([]);
     expect(f.tracker.progress).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
+
+const REFUSAL =
+  "Paws couldn't deliver this message: the session was stopped. Send it again or resume the item.";
+const refusals = (f: { tracker: { progress: readonly { body?: string }[] } }) =>
+  f.tracker.progress.filter((update) => update.body === REFUSAL);
+
+test("a prompt that a Stop refused gets one reply before its row is handled", async () => {
+  const f = await fixture("merge_queue");
+  try {
+    await f.stop();
+    expect(await f.state()).toBe("paused");
+    await f.deliver("Rename the helper");
+    expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
+    expect(refusals(f)).toHaveLength(1);
+    expect(await f.state()).toBe("paused");
+    expect(await f.resumes()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
+
+const refusalRow = (db: Db, status: "dead" | null = null) =>
+  db.run(function* (q) {
+    const where = eq(q.t.outbox.idempotencyKey, "prompt-refused:activity:a1");
+    if (status) yield* q.exec(q.orm.update(q.t.outbox).set({ status }).where(where));
+    return (yield* q.all(q.orm.select().from(q.t.outbox).where(where))).map((row) => ({
+      status: row.status,
+      orderingKey: row.orderingKey,
+    }));
+  });
+
+test.each([false, true])(
+  "a refusal whose first send fails and then dies is sent once on the next attempt (resumed between: %p)",
+  async (resumed) => {
+    const f = await fixture("merge_queue");
+    try {
+      const post = f.tracker.postProgress.bind(f.tracker);
+      let failures = 0;
+      f.tracker.postProgress = async (update, options) => {
+        if (update.body === REFUSAL && failures++ === 0) throw new Error("Linear returned 503");
+        return post(update, options);
+      };
+      await f.stop();
+      await f.deliver("Rename the helper");
+      expect(await f.row()).toMatchObject({ handled: 0, attempts: 1 });
+      expect(refusals(f)).toEqual([]);
+      expect(await refusalRow(f.db, "dead")).toEqual([{ status: "dead", orderingKey: null }]);
+      if (resumed) {
+        await advanceLinearSessionGeneration(f.db, "session");
+        expect((await getLinearSession(f.db, "session"))?.stoppedAt).toBeNull();
+      }
+      await f.retry();
+      expect(await f.row()).toMatchObject({ handled: 1, attempts: 1 });
+      expect(failures).toBe(2);
+      expect(refusals(f)).toHaveLength(1);
+      expect(await refusalRow(f.db)).toEqual([{ status: "sent", orderingKey: null }]);
+      expect(await f.state()).toBe("paused");
+      expect(await f.resumes()).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  20_000,
+);
+
+test("a Stop on an item waiting on a sent elicitation still delivers the refusal and keeps the question open", async () => {
+  const f = await fixture("awaiting_input");
+  try {
+    await f.db.run((q) =>
+      insertQuestionRowSteps(q, {
+        id: "question-1",
+        itemId: f.item.id,
+        runId: null,
+        sessionId: "session",
+        kind: "blocking",
+        reason: "blocking_question",
+        body: "Which name?",
+        context: null,
+        options: null,
+        status: "open",
+        createdAt: 1,
+      }),
+    );
+    const id = await enqueueOutbox(f.db, {
+      target: "linear",
+      op: "elicitation",
+      orderingKey: "session",
+      idempotencyKey: "question:question-1",
+      payload: { sessionId: "session", questionId: "question-1", body: "Which name?" },
+    });
+    await f.db.run((q) =>
+      q.exec(q.orm.update(q.t.outbox).set({ status: "sent" }).where(eq(q.t.outbox.id, id))),
+    );
+    await f.stop();
+    await f.deliver("Rename the helper");
+    expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
+    expect(refusals(f)).toHaveLength(1);
+    const open = await f.db.run((q) =>
+      q.one(
+        q.orm
+          .select({ status: q.t.question.status })
+          .from(q.t.question)
+          .where(eq(q.t.question.id, "question-1")),
+      ),
+    );
+    expect(open?.status).toBe("open");
   } finally {
     await f.close();
   }

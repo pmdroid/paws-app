@@ -196,7 +196,10 @@ export async function deliverLinearOutbox(
   if (message.op === "activity") {
     const sessionId = readString(payload, "sessionId") ?? orderingKey ?? "";
     const key = message.idempotencyKey;
-    if (store && !/^(command:stop:|risk-approval:(?:decided|reply):|paws-answer:)/.test(key)) {
+    if (
+      store &&
+      !/^(command:stop:|risk-approval:(?:decided|reply):|paws-answer:|prompt-refused:)/.test(key)
+    ) {
       const waiting = await store.run(function* (q) {
         if (!(yield* sentOpenElicitationSteps(q, sessionId))) return false;
         const answerEvent = /^(?:link-ask-reply:|turn:ack:)(.+)$/.exec(key)?.[1];
