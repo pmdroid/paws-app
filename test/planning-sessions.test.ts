@@ -191,6 +191,7 @@ const TODAY = [
   'For answer or artifact, add "repository":true when the request requires reading or running a configured repository, such as explaining its code or taking a screenshot of its app. Otherwise omit repository. Do not choose code solely because repository context is required.',
   "clarify: the requested outcome is ambiguous and a question is needed before choosing a mode.",
   'For every mode except clarify, add "understood": one sentence of at most 280 characters, starting "I understand this as a request to", that restates the requested outcome. Base it only on the request. Never say or suggest that code was read, a cause was found, or a time was estimated. Do not include names of people, links, or secrets.',
+  'For code, you may add "estimate": {"paths":["..."],"files":n,"lines":n,"confident":true|false} with the expected changed files and lines. Name only repository-relative files the request itself names or clearly implies. Set "confident" false when the request names no files or the size is a guess. Never read the repository.',
   "Do not perform the task, use tools, edit files, or include reasoning in the output.",
 ].join("\n\n");
 

@@ -2,7 +2,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertSafeSegment, runAgent } from "../acp";
 import type { AgentProfile } from "../config";
-import { TASK_MODES, type TaskMode } from "../core";
+import { highRiskGlobError, TASK_MODES, type TaskMode } from "../core";
+import type { TaskScopeEstimate } from "../db";
 import { journal } from "../journal";
 import type { AgentLaunch } from "./agents";
 import { fitPrompt, RUNNER_PROMPT_LIMIT, type PromptPart } from "./prompt-fit";
@@ -10,7 +11,13 @@ import { fitPrompt, RUNNER_PROMPT_LIMIT, type PromptPart } from "./prompt-fit";
 const JSON_ONLY = "\n\nAnswer with the JSON object only.";
 
 export type TaskClassification =
-  | { mode: TaskMode; repository?: boolean; understood?: string; planScope?: "project" }
+  | {
+      mode: TaskMode;
+      repository?: boolean;
+      understood?: string;
+      planScope?: "project";
+      estimate?: TaskScopeEstimate;
+    }
   | { mode: "clarify"; question: string };
 
 function understoodSentence(value: unknown): string | undefined {
@@ -19,6 +26,30 @@ function understoodSentence(value: unknown): string | undefined {
   if (sentence.length < 1 || sentence.length > 280 || /[\r\n\u2028\u2029]/.test(sentence))
     return undefined;
   return sentence;
+}
+
+function count(value: unknown, max: number): number | undefined {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max
+    ? (value as number)
+    : undefined;
+}
+
+function scopeEstimate(value: unknown): TaskScopeEstimate | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const input = value as Record<string, unknown>;
+  const { paths, confident } = input;
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50) return undefined;
+  if (
+    !paths.every(
+      (path) => typeof path === "string" && path.isWellFormed() && highRiskGlobError(path) === null,
+    )
+  )
+    return undefined;
+  const files = count(input.files, 1000);
+  const lines = count(input.lines, 100_000);
+  if (files === undefined || lines === undefined || typeof confident !== "boolean")
+    return undefined;
+  return { paths: [...(paths as string[])], files, lines, confident };
 }
 
 function firstObject(text: string): string | undefined {
@@ -87,11 +118,13 @@ function classification(value: unknown, planning: boolean): TaskClassification {
     if (input.repository !== undefined && typeof input.repository !== "boolean")
       throw new Error("Repository context must be a boolean");
     const understood = understoodSentence(input.understood);
+    const estimate = input.mode === "code" ? scopeEstimate(input.estimate) : undefined;
     // A plan reads the repository it splits work for and labels the sub-issues with it.
     return {
       mode: input.mode as TaskMode,
       ...(input.repository === true || input.mode === "plan" ? { repository: true } : {}),
       ...(understood ? { understood } : {}),
+      ...(estimate ? { estimate } : {}),
     };
   }
   if (input.mode === "clarify" && typeof input.question === "string" && input.question.trim())
@@ -110,6 +143,8 @@ const MODES = [
 ];
 const UNDERSTOOD =
   'add "understood": one sentence of at most 280 characters, starting "I understand this as a request to", that restates the requested outcome. Base it only on the request. Never say or suggest that code was read, a cause was found, or a time was estimated. Do not include names of people, links, or secrets.';
+const ESTIMATE =
+  'For code, you may add "estimate": {"paths":["..."],"files":n,"lines":n,"confident":true|false} with the expected changed files and lines. Name only repository-relative files the request itself names or clearly implies. Set "confident" false when the request names no files or the size is a guess. Never read the repository.';
 const NO_TASK =
   "Do not perform the task, use tools, edit files, or include reasoning in the output.";
 
@@ -119,6 +154,7 @@ const classifierInstructions = [
   ...MODES,
   "clarify: the requested outcome is ambiguous and a question is needed before choosing a mode.",
   `For every mode except clarify, ${UNDERSTOOD}`,
+  ESTIMATE,
   NO_TASK,
 ];
 
@@ -128,6 +164,7 @@ const planningInstructions = [
   ...MODES,
   "planning: an idea to brainstorm or shape into a project, or a request too vague to act on. Splitting or breaking down an existing issue into sub-issues is plan, not planning.",
   `For every mode, ${UNDERSTOOD}`,
+  ESTIMATE,
   NO_TASK,
 ];
 
