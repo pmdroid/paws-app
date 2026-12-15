@@ -21,13 +21,12 @@ afterEach(async () => {
   for (const world of worlds.splice(0)) await world.close();
 });
 
-async function lostRun(sealed: boolean, recovery?: string) {
+async function lostRun(sealed: boolean) {
   const w = await World.seeded(["running"]);
   worlds.push(w);
   const runId = (await getWorkItem(w.db, ID))!.currentRunId!;
   await leaseRunnerWork(w.db, runId, w.now);
   if (sealed) await sealCandidate(w.db, runId, w.now);
-  if (recovery) await recoveryJob(w.db, runId, recovery, w.now);
   w.advance(JOB_LEASE_MS + MINUTE + SETTLE_MS);
   return { w, runId };
 }
@@ -102,9 +101,17 @@ test("lease expiry without a sealed candidate ends the work as before", async ()
 });
 
 test("lease expiry ends the work once a dead recovery no longer stands", async () => {
-  const { w, runId } = await lostRun(true, "dead");
+  const { w, runId } = await lostRun(true);
+  await w.sweep();
+  const [standing] = await recoveries(w.db);
+  expect(standing?.status).toBe("pending");
+  expect((await getRun(w.db, runId))?.status).toBe("active");
+  expect(await leaseExpiries(w.db)).toHaveLength(0);
+  await setJob(w.db, standing!.id, "dead", w.now);
   await w.settle();
-  expect(await recoveries(w.db)).toHaveLength(1);
+  expect((await recoveries(w.db)).map((row) => [row.id, row.status])).toEqual([
+    [standing!.id, "dead"],
+  ]);
   expect((await getRun(w.db, runId))?.status).toBe("lost");
   expect((await openWork(w.db, runId)).endedAt).not.toBeNull();
   expect(await leaseExpiries(w.db)).toHaveLength(1);

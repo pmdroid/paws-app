@@ -267,7 +267,12 @@ export function* awaitLostPublicationSteps(
   return true;
 }
 
-export function* publicationHoldsRunSteps(q: Q, runId: string, now: number): Steps<boolean> {
+export function* publicationHoldsRunSteps(
+  q: Q,
+  runId: string,
+  now: number,
+  generation?: number,
+): Steps<boolean> {
   const { runnerWork: w } = q.t;
   const work = yield* q.one(
     q.orm
@@ -276,10 +281,12 @@ export function* publicationHoldsRunSteps(q: Q, runId: string, now: number): Ste
       .where(
         and(
           eq(w.runId, runId),
+          generation === undefined ? undefined : eq(w.generation, generation),
           isNull(w.endedAt),
           or(isNotNull(w.lostAt), lte(w.leaseUntil, runnerLeaseCutoff(now))),
         ),
-      ),
+      )
+      .for("update"),
   );
   return work !== undefined && (yield* awaitLostPublicationSteps(q, runId, work.generation, now));
 }

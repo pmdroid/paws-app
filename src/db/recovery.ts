@@ -36,11 +36,7 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
-import {
-  awaitLostPublicationSteps,
-  publicationHoldsRunSteps,
-  PUBLICATION_RECOVERY_JOB,
-} from "./runner-backend-reads";
+import { publicationHoldsRunSteps, PUBLICATION_RECOVERY_JOB } from "./runner-backend-reads";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import {
   claimRunFromSteps,
@@ -697,7 +693,7 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
   let armed = false;
   const closed: string[] = [];
   for (const row of rows) {
-    if (yield* awaitLostPublicationSteps(q, row.runId, row.generation, now)) continue;
+    if (yield* publicationHoldsRunSteps(q, row.runId, now, row.generation)) continue;
     closed.push(row.runId);
     const run = (yield* getRunSteps(q, row.runId))!;
     const item = yield* getWorkItemSteps(q, run.itemId);
