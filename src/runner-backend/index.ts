@@ -481,13 +481,8 @@ export function createRemoteAgentRunner(options: {
       throw !offered.length && upgrades.length
         ? new RunnerUpgradeWait(upgrades, others)
         : new RunnerCapacityWait([], undefined, placementReasons);
-    if (
-      !busy.length &&
-      !offered.length &&
-      rejected.length &&
-      rejected.every(({ detail }) => detail === BINDING_REASON_TEXT["runner-fault"])
-    )
-      throw new RunnerCapacityWait([], undefined, placementReasons);
+    if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
+      throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
     const refused =
       offered.length === 0 && placement.role === "implementer" && placement.purpose !== "helper"
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)

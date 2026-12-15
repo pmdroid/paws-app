@@ -1797,6 +1797,7 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
     expect(rejected).toContainEqual(
       expect.objectContaining({
         runnerId: "second",
+        code: "runner_fault",
         detail: "runner can't read the agent account's skills folder",
       }),
     );

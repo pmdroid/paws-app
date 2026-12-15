@@ -83,6 +83,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
   busy: "account_concurrency_limit",
   exhausted: "quota_cooldown",
   model: "model_not_offered",
+  "runner-fault": "runner_fault",
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {

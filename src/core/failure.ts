@@ -171,6 +171,7 @@ export class RunnerCapacityWait extends Error {
     readonly modelWait = false,
     readonly accountLimits: readonly RunnerAccountLimit[] = [],
     readonly modelProbe?: { agent: string; runnerIds: readonly string[] },
+    readonly runnerFault = false,
   ) {
     super(
       runnerIds.length

@@ -17059,7 +17059,7 @@ const VERIFICATION_OWNER_POLL_MS = 5_000;
 const RUNNER_UPGRADE_WAIT_MS = 30 * 60_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
-  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered".split(
+  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered runner_fault".split(
     " ",
   ) as PlacementRefusalCode[];
 

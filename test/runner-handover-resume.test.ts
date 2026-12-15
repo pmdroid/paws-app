@@ -890,6 +890,7 @@ test("with a skills fault on the only runner the turn waits for it without a usa
     await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
     const waited = await first.running;
     expect(waited).toBeInstanceOf(RunnerCapacityWait);
+    expect((waited as RunnerCapacityWait).runnerFault).toBe(true);
     expect((waited as Error).message).toContain("can't read the agent account's skills folder");
     expect(notices.some((notice) => /usage limit|quota/i.test(notice))).toBe(false);
     await expireSkillsFaults(db);

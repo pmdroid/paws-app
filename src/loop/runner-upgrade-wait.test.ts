@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { RUNNER_UPGRADE_WAIT_MS, RunnerUpgradeWait } from "../core";
+import { RUNNER_UPGRADE_WAIT_MS, RunnerCapacityWait, RunnerUpgradeWait } from "../core";
 import type { Job, RunnerCapacityWaitState } from "../db";
 import { tempStore } from "../../test/pglite";
 import type { OrchestratorOptions } from "./orchestrator";
@@ -50,4 +50,29 @@ test("an upgrade still reporting the same version after six hours stops waiting"
 test("an upgrade to a new version starts a fresh six hours", async () => {
   const wait = await next(upgrading("0.1.140"), since(RUNNER_UPGRADE_WAIT_MS, "0.1.139"));
   expect(wait).toMatchObject({ since: at, attempt: 0, upgrade: true });
+});
+
+test("a runner fault wait outlasts the capacity limit and keeps its reason", async () => {
+  const fault = new RunnerCapacityWait(
+    [],
+    undefined,
+    ["A: runner can't read the agent account's skills folder"],
+    false,
+    [],
+    undefined,
+    true,
+  );
+  const previous = {
+    since: at - 5 * 60 * 60_000,
+    attempt: 3,
+    runnerIds: [],
+    online: [],
+    runnerFault: true,
+    reason: fault.message,
+  };
+  expect(await next(fault, previous)).toMatchObject({ ...previous, attempt: 4 });
+  expect(await next(new RunnerCapacityWait([]), previous)).toMatchObject({
+    since: at,
+    attempt: 0,
+  });
 });

@@ -12,6 +12,7 @@ export type PlacementRefusalCode =
   | "paused"
   | "upgrading"
   | "pinned_elsewhere"
+  | "runner_fault"
   | "other";
 
 export type ItemRunnerVerdict = {
