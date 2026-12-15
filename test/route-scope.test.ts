@@ -19,7 +19,7 @@ import {
   syncSteps,
   type WorkItemRecord,
 } from "../src/db";
-import { useMemorySettings, type AgentProfile } from "../src/config";
+import { loadSettings, useMemorySettings, type AgentProfile } from "../src/config";
 import { setJournalSink } from "../src/journal";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
@@ -98,7 +98,14 @@ async function fixture(routing = true) {
     classifyRisk(
       ...args: [WorkItemRecord, string, typeof repository, unknown, AbortSignal, string]
     ): Promise<Omit<Change, "base" | "head">>;
-    routeScopeReturned(item: WorkItemRecord, worktree: string, change: Change): Promise<boolean>;
+    routeScopeReturned(
+      item: WorkItemRecord,
+      worktree: string,
+      binding: typeof repository,
+      change: Change,
+    ): Promise<boolean>;
+    selectRunProfiles(...args: [string, unknown, undefined, unknown, Snapshot]): Promise<Snapshot>;
+    saveProfileSnapshot(runId: string, snapshot: Snapshot): Promise<void>;
   };
   const snapshot = async (runId: string) =>
     (await db.run((q) => getRunProfileSteps(q, runId))) as Snapshot;
@@ -145,7 +152,7 @@ async function fixture(routing = true) {
       head,
     );
     const runId = current.currentRunId!;
-    const returned = await internal.routeScopeReturned(current, dir, {
+    const returned = await internal.routeScopeReturned(current, dir, repository, {
       base,
       head,
       ...classified,
@@ -159,9 +166,23 @@ async function fixture(routing = true) {
       ended: await snapshot(runId),
     };
   };
+  const refresh = async (previous: Snapshot) => {
+    const runId = (await getWorkItem(db, item.id))!.currentRunId!;
+    await internal.saveProfileSnapshot(runId, previous);
+    const next = await internal.selectRunProfiles(
+      item.id,
+      loadSettings(root),
+      undefined,
+      parseRepositoryConfig(`version: 1\n${yaml}`),
+      previous,
+    );
+    await internal.saveProfileSnapshot(runId, { ...previous, ...next });
+    return snapshot(runId);
+  };
   return {
     start,
     publish,
+    refresh,
     lines: () => lines.filter((line) => line.startsWith("route")),
   };
 }
@@ -192,6 +213,12 @@ test.each([
     { "infra/secret.tf": "a\n" },
     { ".paws/high-risk-paths": "infra/secret.tf\n" },
     "infra/secret.tf is a high-risk path.",
+  ],
+  [
+    "a change git can't count",
+    { "infra/a.tf": "a\n" },
+    { ".gitattributes": "infra/** -diff\n" },
+    "The changed lines could not be read.",
   ],
 ] as const)("%s restarts on the unrouted implementer", async (_name, head, base, reason) => {
   const f = await fixture();
@@ -239,4 +266,15 @@ test("an unrouted item is never checked", async () => {
   expect(result.returned).toBe(false);
   expect(result.state).toBe("merge_queue");
   expect(f.lines()).toEqual([]);
+});
+
+test("a profile refresh before the restart keeps the matched route, so recovery restarts", async () => {
+  const f = await fixture();
+  const first = await f.start();
+  const refreshed = await f.refresh({ ...first, routeDisabled: "scope_exceeded" });
+  expect(refreshed.route).toMatchObject({ name: "infra" });
+  expect(refreshed.routeDisabled).toBe("scope_exceeded");
+  const result = await f.publish({ "README.md": "a\n" }, { "src/a.ts": "a\n" });
+  expect(result.returned).toBe(true);
+  expect(result.resume).toMatchObject({ reason: "review", freshRun: true });
 });

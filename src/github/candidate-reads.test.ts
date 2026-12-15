@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubChangedLines,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -355,4 +356,20 @@ test("a remote member commit is on the branch and GitHub records the member, or 
   expect(await check("diverged", webFlow, true)).toBe(false);
   expect(await check("ahead", { id: 7, login: "other" }, true)).toBe(false);
   expect(await check("ahead", webFlow, true, [])).toBe(false);
+});
+
+test("stored candidate line counts come from compare and fail without a count", async () => {
+  const counted = fixture([
+    {
+      files: [
+        { additions: 3, deletions: 2 },
+        { additions: 1, deletions: 0 },
+      ],
+    },
+  ]);
+  expect(await readGitHubChangedLines(counted.repository, base, after)).toBe(6);
+  const uncounted = fixture([{ files: [{ additions: 3 }] }]);
+  await expect(readGitHubChangedLines(uncounted.repository, base, after)).rejects.toThrow(
+    "did not count",
+  );
 });

@@ -239,6 +239,7 @@ export {
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubChangedLines,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
 } from "./candidate-reads";

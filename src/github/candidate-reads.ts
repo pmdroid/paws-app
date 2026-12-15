@@ -13,7 +13,7 @@ import { runGitHubGit } from "./auth";
 import { acquireOperationToken } from "./auth/provider";
 import { githubHttpsUrl } from "./branch";
 import { repoApiPath } from "./client";
-import { compareChangedPaths, readTree, repositoryGet } from "./compare";
+import { COMPARE_FILE_LIMIT, compareChangedPaths, readTree, repositoryGet } from "./compare";
 import { gitEnv } from "./git";
 import type { GitHubGitRepository } from "./git-reader";
 
@@ -234,6 +234,28 @@ export async function readGitHubChangedPathsAtHead(
     signal: AbortSignal.timeout(60_000),
   });
   return (await compareChangedPaths(get, base, head, undefined, false)).paths;
+}
+
+export async function readGitHubChangedLines(
+  repository: GitHubGitRepository,
+  base: string,
+  head: string,
+): Promise<number> {
+  const get = repositoryGet({
+    ...repository,
+    token: await acquireOperationToken(repository, "pr"),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const { files } = await get(`/compare/${base}...${head}?per_page=1`);
+  if (!Array.isArray(files) || files.length >= COMPARE_FILE_LIMIT)
+    throw new Error("GitHub could not list every changed file");
+  let lines = 0;
+  for (const file of files as { additions?: unknown; deletions?: unknown }[]) {
+    if (!Number.isSafeInteger(file.additions) || !Number.isSafeInteger(file.deletions))
+      throw new Error("GitHub did not count a file's changed lines");
+    lines += (file.additions as number) + (file.deletions as number);
+  }
+  return lines;
 }
 
 export async function readGitHubCandidateRange(

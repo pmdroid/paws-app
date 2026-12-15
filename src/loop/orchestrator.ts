@@ -662,6 +662,7 @@ import {
   readOpenPullHead,
   createGitHubGitReader,
   readGitHubCandidateRange,
+  readGitHubChangedLines,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -9460,7 +9461,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (await this.refusedLinearInputs(item, repository, worktree, base, candidateHead))
       return { kind: "returned" };
     run.publicationCandidate = { sha: candidateHead, baseSha: base };
-    const { risk, changed } = await this.classifyRisk(
+    const {
+      risk,
+      changed,
+      range: classified,
+    } = await this.classifyRisk(
       item,
       worktree,
       repository,
@@ -9469,7 +9474,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ref,
     );
     if (await this.stopped(item.id)) return { kind: "obsolete" };
-    if (await this.routeScopeReturned(item, worktree, { base, head: candidateHead, changed, risk }))
+    if (
+      await this.routeScopeReturned(item, worktree, repository, {
+        ...(classified ?? { base, head: candidateHead }),
+        changed,
+        risk,
+      })
+    )
       return { kind: "returned" };
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
@@ -9773,7 +9784,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     candidate: { sha: string; baseSha: string } | undefined,
     signal: AbortSignal,
     ref: string,
-  ): Promise<{ risk: RiskClassification | null; changed: string[] | null }> {
+  ): Promise<{
+    risk: RiskClassification | null;
+    changed: string[] | null;
+    range?: { base: string; head: string; stored: boolean };
+  }> {
     try {
       return await this.classifyHeadRisk(item, worktree, repository, candidate, ref);
     } catch (error) {
@@ -9790,7 +9805,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
     ref: string,
-  ): Promise<{ risk: RiskClassification; changed: string[] }> {
+  ): Promise<{
+    risk: RiskClassification;
+    changed: string[];
+    range: { base: string; head: string; stored: boolean };
+  }> {
     const run = (args: string[]) => git(["-C", worktree, ...args]);
     const range = this.storedCandidates() ? await this.storedCandidateRange(item, ref) : null;
     const head = range?.head ?? (await run(["rev-parse", ref])).trim();
@@ -9825,7 +9844,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         classifiedAt: this.now(),
       }),
     );
-    return { risk, changed };
+    return { risk, changed, range: { base, head, stored: range !== null } };
   }
 
   private async riskPaths(
@@ -11139,9 +11158,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async routeScopeReturned(
     item: WorkItemRecord,
     worktree: string,
+    repository: RepositoryBinding,
     change: {
       base: string;
       head: string;
+      stored?: boolean;
       changed: string[] | null;
       risk: RiskClassification | null;
     },
@@ -11150,21 +11171,28 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const snapshot = runId ? await this.readProfileSnapshot(runId) : null;
     const route = snapshot?.route;
     if (!runId || !snapshot || !route || "none" in route) return false;
-    const lines = await git([
-      "-C",
-      worktree,
-      "diff",
-      "--numstat",
-      "--no-renames",
-      change.base,
-      change.head,
-      "--",
-    ])
-      .then(numstatLines)
-      .catch((error: unknown) => {
-        journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
-        return null;
-      });
+    const github = change.stored ? this.githubForRepository(repository) : null;
+    const lines = await (
+      github
+        ? readGitHubChangedLines(
+            { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+            change.base,
+            change.head,
+          )
+        : git([
+            "-C",
+            worktree,
+            "diff",
+            "--numstat",
+            "--no-renames",
+            change.base,
+            change.head,
+            "--",
+          ]).then(numstatLines)
+    ).catch((error: unknown) => {
+      journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
+      return null;
+    });
     const reason = routeScopeExceeded({ route, ...change, lines });
     if (reason === null) return false;
     journal(`route exceeded item=${item.id} rule=${route.name} reason=${JSON.stringify(reason)}`);
@@ -12420,12 +12448,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ? previous
       : yield* this.currentSnapshotSteps(q, itemId);
     const routeDisabled = disabled?.routeDisabled;
+    const was = disabled?.route;
+    const exceeded = routeDisabled && was && "name" in was ? was : undefined;
     if (routeDisabled) {
-      const was = disabled.route;
       route =
-        was && "name" in was
-          ? { none: `route ${was.name} disabled: scope exceeded` }
-          : (was ?? { none: "route disabled: scope exceeded" });
+        exceeded && disabled === previous
+          ? exceeded
+          : exceeded
+            ? { none: `route ${exceeded.name} disabled: scope exceeded` }
+            : (was ?? { none: "route disabled: scope exceeded" });
     } else if (keepRepository) {
       route = previous?.route;
       if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
@@ -12533,6 +12564,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
         );
     }
+    const pair = exceeded && disabled !== previous && !problems ? disabled : undefined;
+    const unroutedPair = pair
+      ? ([
+          ["implementer", exceeded!.unrouted],
+          ["reviewer", pair.profiles.reviewer],
+        ] as const)
+      : [];
+    if (
+      pair &&
+      !matches(exceeded!.unrouted, pair.profiles.reviewer) &&
+      unroutedPair.every(([, profile]) => workspaceProfileAllowed(profile, allowed))
+    )
+      for (const [role, profile] of unroutedPair) {
+        selection.profiles[role] = profile;
+        sources[role] = role === "reviewer" ? (pair.sources?.reviewer ?? "workspace") : "workspace";
+        delete selection.requestedModels?.[role];
+      }
     if (routed) {
       selection.profiles.implementer = routed.profile;
       sources.implementer = "route";

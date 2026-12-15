@@ -15,12 +15,12 @@ export function routeScopeExceeded(input: {
   return fit.fits ? null : fit.reason;
 }
 
-export function numstatLines(output: string): number {
-  return output
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .reduce((sum, line) => {
-      const [added = "", removed = ""] = line.split("\t");
-      return sum + (Number(added) || 0) + (Number(removed) || 0);
-    }, 0);
+export function numstatLines(output: string): number | null {
+  let sum = 0;
+  for (const line of output.split("\n").filter((entry) => entry.trim() !== "")) {
+    const [added = "", removed = ""] = line.split("\t");
+    if (!/^\d+$/.test(added) || !/^\d+$/.test(removed)) return null;
+    sum += Number(added) + Number(removed);
+  }
+  return sum;
 }
