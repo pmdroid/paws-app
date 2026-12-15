@@ -277,7 +277,7 @@ export async function probeRunnerSessionHelpers(
     };
     await coordinator.work.assign(workCommand);
     await coordinator.helpers.finish(selected.command.id);
-    await assert.rejects(coordinator.helpers.dispatch(input), /busy/);
+    await assert.rejects(coordinator.helpers.dispatch({ ...input, purpose: "consult" }), /busy/);
     await coordinator.work.finish(run.id, 1);
     observe("an open helper leaves the agent slot free", true, {
       helperThenRunAccepted: true,
