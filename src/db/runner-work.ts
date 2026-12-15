@@ -19,6 +19,7 @@ import {
 import { type Q, type Steps, type Db } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
+import { scheduleLostPublicationSteps } from "./runner-backend-reads";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -654,6 +655,7 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
 
 /** Ends work its runner no longer reports. */
 export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
+  if (yield* scheduleLostPublicationSteps(q, runId, generation, at)) return;
   const { runnerWork: w } = q.t;
   yield* q.exec(
     q.orm

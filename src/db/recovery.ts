@@ -36,7 +36,14 @@ import {
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
 import { mergeCallInFlightSteps } from "./remote-merges";
+import {
+  lostRunnerWorkCommandSteps,
+  runnerWorkGenerationSteps,
+  scheduleLostPublicationSteps,
+} from "./runner-backend-reads";
 import { ensureRestartQuestionSteps } from "./restart-hold";
+import { closeRunnerTurnWaitSteps, publicationRecoveringSql } from "./runner-turn-waits";
+import { runnerWorkAssignmentSteps } from "./runner-work";
 import {
   claimRunFromSteps,
   getRunSteps,
@@ -416,8 +423,16 @@ function* runnerHoldsWorkSteps(q: Q, item: WorkItemRecord, now: number) {
   return (
     (item.state === "running" || item.state === "verifying") &&
     item.currentRunId !== null &&
-    (yield* runnerHoldsRunWorkSteps(q, item.currentRunId, now, item.cancelRequested))
+    ((yield* runnerHoldsRunWorkSteps(q, item.currentRunId, now, item.cancelRequested)) ||
+      (yield* publicationHoldsWorkSteps(q, item, item.currentRunId, now)))
   );
+}
+
+function* publicationHoldsWorkSteps(q: Q, item: WorkItemRecord, runId: string, now: number) {
+  if (item.cancelRequested || item.state !== "running") return false;
+  if ((yield* lostRunnerWorkCommandSteps(q, runId)) !== undefined) return true;
+  const generation = yield* runnerWorkGenerationSteps(q, runId);
+  return generation !== null && (yield* scheduleLostPublicationSteps(q, runId, generation, now));
 }
 
 const ORPHAN_GRACE_MS = 5 * 60_000;
@@ -488,6 +503,8 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
        AND NOT ${progressJobSql(q)}
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
+       AND NOT EXISTS (SELECT 1 FROM runner_work WHERE runner_work.run_id = i.current_run_id
+         AND ${publicationRecoveringSql(q)})
        AND (SELECT MAX(j.finished_at) FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)
          < ${now - ORPHAN_GRACE_MS}`,
       ),
@@ -667,7 +684,6 @@ export async function requeueOrphanedWork(store: Db, now: number): Promise<strin
  * lease-expiry transition atomically with the run and slot cleanup.
  */
 export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<RecoveryResult> {
-  const { runnerWork, runnerWorkGrant } = q.t;
   const cutoff = runnerLeaseCutoff(now);
   const rows = yield* q.all(
     q.orm
@@ -688,24 +704,57 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
   );
   let armed = false;
   for (const row of rows) {
-    const run = (yield* getRunSteps(q, row.runId))!;
-    const item = yield* getWorkItemSteps(q, run.itemId);
-    const current =
-      item?.currentRunId === row.runId &&
-      ["running", "verifying", "merge_queue"].includes(item.state);
-    if (current && !keepsVerification(item))
-      yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
-    yield* markRunSteps(q, row.runId, "lost", now);
-    yield* q.exec(
-      q.orm
-        .update(runnerWork)
-        .set({ endedAt: now })
-        .where(and(eq(runnerWork.runId, row.runId), isNull(runnerWork.endedAt))),
-    );
-    yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, row.runId)));
-    if (current) armed = (yield* followExpiredLeaseSteps(q, item, row.generation, now)) || armed;
+    if (yield* scheduleLostPublicationSteps(q, row.runId, row.generation, now)) {
+      armed = true;
+      continue;
+    }
+    armed = (yield* expireRunnerWorkSteps(q, row, now)) || armed;
   }
   return { ids: rows.map((row) => row.runId), armed };
+}
+
+function* expireRunnerWorkSteps(
+  q: Q,
+  row: { runId: string; generation: number },
+  now: number,
+): Steps<boolean> {
+  const { runnerWork, runnerWorkGrant } = q.t;
+  const run = (yield* getRunSteps(q, row.runId))!;
+  const item = yield* getWorkItemSteps(q, run.itemId);
+  const current =
+    item?.currentRunId === row.runId &&
+    ["running", "verifying", "merge_queue"].includes(item.state);
+  if (current && !keepsVerification(item))
+    yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
+  yield* markRunSteps(q, row.runId, "lost", now);
+  yield* q.exec(
+    q.orm
+      .update(runnerWork)
+      .set({ endedAt: now })
+      .where(and(eq(runnerWork.runId, row.runId), isNull(runnerWork.endedAt))),
+  );
+  yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, row.runId)));
+  return current ? yield* followExpiredLeaseSteps(q, item, row.generation, now) : false;
+}
+
+export function* expireUnpublishedLostWorkSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  now: number,
+): Steps<boolean> {
+  const run = yield* getRunSteps(q, runId);
+  const work = yield* runnerWorkAssignmentSteps(q, runId);
+  if (
+    !run ||
+    !["active", "provisioning"].includes(run.status) ||
+    work?.generation !== generation ||
+    work.endedAt === null ||
+    (yield* jobOwnsProgressSteps(q, run.itemId, now))
+  )
+    return false;
+  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", now);
+  return yield* expireRunnerWorkSteps(q, { runId, generation }, now);
 }
 
 export async function closeExpiredRunnerLeases(store: Db, now: number): Promise<string[]> {
