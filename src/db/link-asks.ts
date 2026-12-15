@@ -336,6 +336,25 @@ export function* approvedSpendCeilingSteps(q: Q, itemId: string): Steps<number> 
   return row?.micros ?? 0;
 }
 
+export function* openSpendSplitSteps(q: Q, itemId: string): Steps<boolean> {
+  const { linkAsk } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ questionId: linkAsk.questionId })
+      .from(linkAsk)
+      .where(
+        and(
+          eq(linkAsk.itemId, itemId),
+          eq(linkAsk.kind, "spend"),
+          eq(linkAsk.decision, "split"),
+          sql`${linkAsk.spend}->>'splitTaken' IS NULL`,
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
 export function* takeSpendSplitTurnSteps(q: Q, itemId: string): Steps<void> {
   const { linkAsk } = q.t;
   yield* q.exec(

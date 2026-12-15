@@ -24,6 +24,7 @@ import {
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
   recordLinkAskDecisionSteps,
+  moveFixRoundsSteps,
   reenqueueJobSteps,
   saveCheckpointSteps,
   type LinkAsk,
@@ -711,9 +712,10 @@ function* resumeHeldTurnSteps(
   const job = yield* reenqueueJobSteps(q, {
     queue: held.queue,
     jobKey: `resume:spend:${linkAsk.questionId}`,
-    payload: { ...(held.payload as object), fixRounds: 0 },
+    payload: held.jobKey ? held.payload : { ...(held.payload as object), fixRounds: 0 },
     now,
   });
+  if (held.jobKey) yield* moveFixRoundsSteps(q, held.jobKey);
   return job.armed;
 }
 

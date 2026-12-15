@@ -2453,6 +2453,7 @@ export async function questionsFor(
                       limit: linkAsk.rounds.limit,
                     },
                   }),
+              ...(linkAsk.spend?.split ? { split: true } : {}),
             },
           }
         : {}),

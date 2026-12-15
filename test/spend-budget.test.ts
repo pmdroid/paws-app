@@ -94,6 +94,9 @@ describePglite((connect) => {
     expect(question?.options).toEqual(["Keep going (+$60)", "Stop"]);
     expect(question?.body).toContain("Agent spend so far is $60 across 2 runs.");
 
+    await seed(db, (q) =>
+      q.orm.insert(q.t.job).values({ ...held, status: "done", runAt: 1, createdAt: 1 }),
+    );
     expect(await decide("continue")).toBe("answered");
     expect(await state()).toBe("queued");
     const job = await db.run((q) =>
@@ -107,8 +110,13 @@ describePglite((connect) => {
     expect(job).toMatchObject({
       queue: "resume",
       status: "pending",
-      payload: { ...payload, fixRounds: 0 },
+      payload,
     });
+    expect(
+      await db.run((q) =>
+        q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, held.jobKey))),
+      ),
+    ).toMatchObject({ payload: { ...payload, fixRounds: 0 } });
     expect((await db.run((q) => latestRestartEventSteps(q, "item")))?.reason).toBe("findings");
 
     await spend(59);
@@ -133,13 +141,12 @@ describePglite((connect) => {
       "Split the issue",
       "Stop",
     ]);
-    const asked = (await findOpenQuestion(db, "session"))!;
     expect(await decide("split")).toBe("answered");
     expect(await state()).toBe("queued");
-    const split = { ...held, jobKey: `resume:link-ask:${asked.id}` };
-    expect(await hold(2, split)).toBe(false);
+    expect(await hold(2)).toBe(false);
+    expect(await hold(2)).toBe(false);
     await db.run((q) => takeSpendSplitTurnSteps(q, "item"));
-    expect(await hold(2, split)).toBe(true);
+    expect(await hold(2)).toBe(true);
     expect(await decide("stop")).toBe("answered");
     expect(await state()).toBe("failed");
   });

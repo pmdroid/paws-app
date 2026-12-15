@@ -30,7 +30,7 @@ async function migratedBefore(dir: string, tag: string) {
   return { store: postgresDb(pg), close: () => client.close() };
 }
 
-test("usage whose command was pruned before the upgrade counts and is reported as unclassified", async () => {
+test("usage whose command was pruned before the upgrade is left out of the total and reported as unclassified", async () => {
   const dir = join(tempHome(), "pglite");
   const old = await migratedBefore(dir, "0150_item_spend_budget");
   for (const [id, agent] of [
@@ -45,8 +45,8 @@ test("usage whose command was pruned before the upgrade counts and is reported a
   const migrated = await openPawsStore({ url: null, pgliteDir: dir });
   try {
     expect(await migrated.store.run((q) => itemAgentSpendSteps(q, "item"))).toEqual({
-      micros: 100_000_000,
-      runs: 1,
+      micros: 0,
+      runs: 0,
       unknownMicros: 100_000_000,
     });
   } finally {

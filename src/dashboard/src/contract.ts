@@ -451,6 +451,8 @@ export interface StatusLinkAsk {
   bypass?: StatusBypassAsk;
   /** On the `rounds` kind: the failed review rounds and the findings still open. */
   rounds?: StatusReviewRounds;
+  /** On the `spend` kind: whether the item can still be split. */
+  split?: boolean;
   /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
 }
@@ -2486,6 +2488,7 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       ? {}
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
+    ...(body.split === true ? { split: true } : {}),
   };
 }
 

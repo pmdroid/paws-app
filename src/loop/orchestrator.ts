@@ -5770,7 +5770,6 @@ export class Orchestrator {
 
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
       const turnStart = await transcriptOffset(transcript);
-      await this.store.run((q) => takeSpendSplitTurnSteps(q, item.id));
       workBefore = await workMark(this.sessionActivityState(), item.id);
       const executed = await executeItem({
         role: "implementer",
@@ -5801,7 +5800,7 @@ export class Orchestrator {
         closeoutProgress: this.agentCloseoutHook(item, run.id),
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(draft ? { pullRequestDraft: draft } : {}),
-        prepareInputFiles: this.prepareInputFiles(item, run.id),
+        prepareInputFiles: this.launchInputFiles(item, run.id),
         onEvent: (event, origin) => {
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
@@ -15171,6 +15170,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       },
       { id: actorId },
     );
+  }
+
+  private launchInputFiles(item: WorkItemRecord, turnId: string) {
+    const prepare = this.prepareInputFiles(item, turnId);
+    return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {
+      await this.store.run((q) => takeSpendSplitTurnSteps(q, item.id));
+      return prepare ? prepare(input) : { prompt: input.prompt, inputFiles: [] };
+    };
   }
 
   private prepareInputFiles(item: WorkItemRecord, turnId: string) {
