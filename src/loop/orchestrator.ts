@@ -4703,6 +4703,7 @@ export class Orchestrator {
   }
 
   private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
+    if (!(await itemOverSpendBudget(this.store, item.id, 1))) return false;
     const repository = await this.repositoryForItem(item);
     const usd = repository
       ? (await this.readRepositoryFile(item.id, repository)).limits?.item_spend_usd
