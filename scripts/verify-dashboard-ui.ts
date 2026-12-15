@@ -1097,18 +1097,21 @@ async function verifyIssueRoute() {
     reasons: ["only docs paths"],
     reviewSkipped: true,
   };
-  const page = await open(1440);
-  await page.route("**/api/issues/PAS-1", async (r) => {
-    const json = await (await r.fetch()).json();
-    const runs = json.runs.map((run: object) => ({ ...run, route }));
-    await r.fulfill({ json: { ...json, runs } });
-  });
-  await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-  const rail = page.getByRole("complementary", { name: "Issue properties" });
-  await expect(rail).toContainText("docs (preset cheap)");
-  await expect(rail).toContainText("Independent review skipped when the change fits the route");
-  await page.screenshot({ path: join(out, "issue-route-1440x900.png") });
-  await page.context().close();
+  for (const width of [1440, 390]) {
+    const page = await open(width);
+    await page.route("**/api/issues/PAS-1", async (r) => {
+      const json = await (await r.fetch()).json();
+      const runs = json.runs.map((run: object) => ({ ...run, route }));
+      await r.fulfill({ json: { ...json, runs } });
+    });
+    await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    const rail = page.getByRole("complementary", { name: "Issue properties" });
+    await expect(rail).toContainText("docs (preset cheap)");
+    await expect(rail).toContainText("Independent review skipped when the change fits the route");
+    await rail.getByText("docs (preset cheap)").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, `issue-route-${width}.png`) });
+    await page.context().close();
+  }
   expect(errors).toEqual([]);
 }
 
