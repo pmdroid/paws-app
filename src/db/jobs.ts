@@ -1140,21 +1140,27 @@ export function* releaseParkedJobSteps(
     isNull(jsonField(job.payload, "policyReadRetry")),
     or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
   );
-  const saved = yield* q.one(
+  const lock = yield* q.one(
     q.orm
-      .select({ payload: jsonText(job.payload) })
-      .from(job)
-      .where(free),
+      .select({
+        held: drizzleSql<boolean>`pg_try_advisory_xact_lock(hashtextextended(${"job-claim"}, 0))`,
+      })
+      .from(drizzleSql`(SELECT 1) AS lock_scope`),
   );
-  if (!saved) return false;
-  const { capacityWait: _wait, ...payload } = JSON.parse(saved.payload) as Record<string, unknown>;
+  if (!lock?.held) return false;
   const released = yield* q.all(
     q.orm
       .update(job)
       .set(
         cancel
           ? { status: "cancelled", finishedAt: now, lockedBy: null, lockedUntil: null }
-          : { status: "pending", payload, runAt: now, lockedBy: null, lockedUntil: null },
+          : {
+              status: "pending",
+              payload: drizzleSql`${job.payload} - 'capacityWait'`,
+              runAt: now,
+              lockedBy: null,
+              lockedUntil: null,
+            },
       )
       .where(free)
       .returning({ id: job.id }),

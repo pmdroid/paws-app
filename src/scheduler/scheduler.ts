@@ -754,7 +754,7 @@ async function admit(
       yield* reportDependencyCycles(q, items, admission, options.sessionFor, now, inputs);
     const saved = yield* listSchedulerAdmissionsSteps(q);
     const held: Admission[] = [];
-    const parkedNoRunner: typeof saved = [];
+    const releasable: typeof saved = [];
     for (const row of saved) {
       const item = byId.get(row.itemId);
       if (
@@ -772,7 +772,7 @@ async function admit(
         const current = footprint(item, options);
         if (current.repositoryKey === row.repositoryKey || row.capacityWait !== null) {
           held.push(current);
-          if (options.issueVm && row.capacityWait !== null) parkedNoRunner.push(row);
+          if (options.issueVm) releasable.push(row);
           continue;
         }
       }
@@ -984,10 +984,11 @@ async function admit(
         free -= 1;
       }
     }
-    for (const row of parkedNoRunner) {
+    for (const row of releasable) {
       const verdicts = yield* verdictsFor(row.itemId);
       if (!verdicts || verdicts.issueVmsOff) continue;
       if ((yield* runnerAvailability(row.itemId)).kind !== "no_runner") continue;
+      if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, row.itemId))) continue;
       if (!(yield* releaseParkedJobSteps(q, row.jobId, now, row.queue === JOB_KIND.start)))
         continue;
       held.splice(
@@ -1439,11 +1440,10 @@ async function admit(
       if (order.find((entry) => entry.item.id === item.id)?.capped) continue;
       const outcome = yield* outcomeFor(item.id);
       const verdicts = runnerVerdictsOnly(outcome);
-      if (verdicts?.issueVmsOff) continue;
       const availability = yield* runnerAvailability(item.id);
       if (availability.kind !== "no_runner" && availability.kind !== "blocked") continue;
       const isHeld = held.some((entry) => entry.itemId === item.id);
-      if (isHeld && !parkedNoRunner.some((row) => row.itemId === item.id)) continue;
+      if (isHeld && !releasable.some((row) => row.itemId === item.id)) continue;
       const reason = isHeld
         ? "held"
         : setup.has(item.id)
