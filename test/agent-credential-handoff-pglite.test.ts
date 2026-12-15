@@ -447,7 +447,9 @@ describePglite((connect) => {
     await seed(db, (q) => q.orm.update(q.t.agentAccountBinding).set({ removedAt: null }));
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: NOW }));
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
-    await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: null, leaseUntil: NOW - 1 }));
+    await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: null, lostAt: NOW }));
+    await expect(work.currentCredential("new", stored)).rejects.toThrow();
+    await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ lostAt: null, leaseUntil: NOW - 1 }));
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
     await seed(db, (q) =>
       q.orm.update(q.t.runnerWork).set({ leaseUntil: NOW + 60_000, runnerFence: 1 }),

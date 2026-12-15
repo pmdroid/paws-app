@@ -19,6 +19,7 @@ import {
 import { type Q, type Steps, type Db } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
+import { awaitLostPublicationSteps } from "./runner-backend-reads";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -415,6 +416,7 @@ export type RunnerAssignment = {
   leaseUntil: number;
   lastSequence: number;
   endedAt: number | null;
+  lostAt?: number | null;
 };
 
 function assignmentColumns(w: Q["t"]["runnerWork"]) {
@@ -428,6 +430,7 @@ function assignmentColumns(w: Q["t"]["runnerWork"]) {
     leaseUntil: w.leaseUntil,
     lastSequence: w.lastSequence,
     endedAt: w.endedAt,
+    lostAt: w.lostAt,
   };
 }
 
@@ -444,7 +447,7 @@ export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<Runne
     q.orm
       .select(assignmentColumns(w))
       .from(w)
-      .where(and(eq(w.runnerId, runnerId), isNull(w.endedAt))),
+      .where(and(eq(w.runnerId, runnerId), isNull(w.endedAt), isNull(w.lostAt))),
   );
 }
 
@@ -654,6 +657,7 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
 
 /** Ends work its runner no longer reports. */
 export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
+  if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return;
   const { runnerWork: w } = q.t;
   yield* q.exec(
     q.orm

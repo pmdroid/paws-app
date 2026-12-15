@@ -1256,6 +1256,7 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const work = yield* liveSteps(q, input.runnerId, input.runId, input.generation, now());
         if (work.commandId !== input.commandId) throw new Error("Run command changed.");
+        if (work.lostAt != null) throw new RunnerWorkFencedError("Lost runner work is fenced.");
         const token = workspaceSecret();
         const leaseUntil =
           work.leaseUntil > now() ? work.leaseUntil : yield* renewSteps(q, work, now());

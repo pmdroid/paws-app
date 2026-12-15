@@ -1126,6 +1126,7 @@ export function* activeAccountRunnerWorkSteps(
                 eq(w.runnerFence, r.fence),
                 eq(command.generation, w.generation),
                 isNull(w.endedAt),
+                isNull(w.lostAt),
                 gt(w.leaseUntil, now),
                 gt(command.expiresAt, now),
               ),

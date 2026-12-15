@@ -78,6 +78,12 @@ export async function probeRunnerCandidate(
     candidateSha,
     networkRemote: calls[0]!.at(-2),
   });
+  const fetched = calls.length;
+  await fetchRunnerCandidate(input);
+  assert.equal(calls.length, fetched);
+  observe("a candidate the ref already holds imports again without a fetch", true, {
+    head: candidateSha,
+  });
   await moveTo(baseSha);
   await assert.rejects(
     fetchRunnerCandidate({ ...input, candidateSha: unrelated, branch: "unrelated" }),

@@ -24,6 +24,7 @@ import {
   questionRowByIdSteps,
   anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
+  awaitLostPublicationSteps,
   getRunSteps,
   releaseTestPermit,
   takeTestPermitSteps,
@@ -43,6 +44,7 @@ import {
   runnerOnlineSteps,
   runnerWorkGenerationSteps,
   runnerWorkLivenessSteps,
+  runnerWorkAssignmentSteps,
   runnerWorkUnreachableSteps,
   runWaitsOnQuestionSteps,
   setRunnerWorkCursorSteps,
@@ -2489,6 +2491,23 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           };
+          let recovering = false;
+          const awaitingPublication = async () =>
+            (recovering = await owned(function* (q) {
+              const { runId: lostRunId, generation } = assigned;
+              if (yield* awaitLostPublicationSteps(q, lostRunId, generation, now())) return true;
+              const open = yield* runnerWorkAssignmentSteps(q, lostRunId);
+              if (open?.generation === generation && open.lostAt != null && open.endedAt === null)
+                yield* endLostRunnerWorkSteps(q, lostRunId, generation, now(), false);
+              return false;
+            }));
+          const pause = () =>
+            whileJobSlotReleased(() =>
+              watch.wait(
+                recovering ? runCheckMs : Math.min(runCheckMs, Math.max(0, deadline - now())),
+                signal,
+              ),
+            );
           const releasedBelowMinimum = async () => {
             const version = await store.run((q) => runnerHostVersionSteps(q, selected.id));
             if (
@@ -2499,7 +2518,10 @@ export function createRemoteAgentRunner(options: {
               return null;
             const at = now();
             const released = await owned(function* (q) {
-              yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
+              if (yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at)) {
+                recovering = true;
+                return null;
+              }
               return (
                 options.placement &&
                 (yield* options.placement.finishedSteps(q, {
@@ -2530,8 +2552,10 @@ export function createRemoteAgentRunner(options: {
           };
           using watch = waker.watch(assigned.runId);
           // One pass always runs once the deadline is reached, so a result stored before it is read.
-          for (let pastDeadline = false; !pastDeadline;) {
-            pastDeadline = now() >= deadline;
+          for (let pastDeadline = false; ;) {
+            if (now() >= deadline && !recovering && (await liveness())?.lostAt != null)
+              await awaitingPublication();
+            pastDeadline = now() >= deadline && !recovering;
             await check();
             signal.throwIfAborted();
             try {
@@ -2539,8 +2563,16 @@ export function createRemoteAgentRunner(options: {
             } catch (error) {
               if (!(error instanceof RunnerWorkFencedError) || !options.placement) throw error;
               signal.throwIfAborted();
+              if (await awaitingPublication()) {
+                await pause();
+                continue;
+              }
               const released = now() >= deadline ? await releasedBelowMinimum() : null;
               if (released) throw released;
+              if (recovering) {
+                await pause();
+                continue;
+              }
               // The runner's heartbeat no longer names this work, so it is gone, not just quiet.
               if ((await liveness())?.lostAt != null) {
                 const recovered = await owned(function* (q) {
@@ -3117,13 +3149,19 @@ export function createRemoteAgentRunner(options: {
               pastDeadline = false;
               continue;
             }
-            if (pastDeadline) break;
+            if (pastDeadline) {
+              const released = await releasedBelowMinimum();
+              if (released) throw released;
+              if (!recovering) break;
+              pastDeadline = false;
+            }
             // A long silence is checked against the runner. A question waits on a person, so its
             // wait is not silence. A runner that still names the command in its heartbeat keeps a
             // quiet tool call until the hung bound, where the agent is stopped all the same.
             if (question) heardAt = now();
             if (
               options.placement &&
+              !recovering &&
               now() - heardAt >= silentRunMs &&
               !(await unreachableWithAuthority())
             ) {
@@ -3133,9 +3171,11 @@ export function createRemoteAgentRunner(options: {
               if (unconfirmed || now() - heardAt >= hungRunMs) {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
-                const { recovered, hangs } = await owned(function* (q) {
-                  yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at);
+                const { recovered, hangs, waits } = await owned(function* (q) {
+                  if (yield* endLostRunnerWorkSteps(q, assigned.runId, assigned.generation, at))
+                    return { waits: true, recovered: null, hangs: null };
                   return {
+                    waits: false,
                     hangs:
                       !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
@@ -3151,6 +3191,14 @@ export function createRemoteAgentRunner(options: {
                       })),
                   };
                 });
+                if (waits) {
+                  recovering = true;
+                  journal(
+                    `item ${itemId} run ${assigned.runId} generation ${assigned.generation} lost on runner ${selected.id}; publishing its sealed candidate`,
+                  );
+                  await pause();
+                  continue;
+                }
                 if (hangs && hangs.count >= HANG_ASK_AFTER) {
                   journal(
                     `item ${itemId} run ${assigned.runId} generation ${assigned.generation} hung on runner ${selected.id} after ${minutes} minutes: ${hangs.count} consecutive hangs, asking the team`,
@@ -3169,8 +3217,10 @@ export function createRemoteAgentRunner(options: {
             }
             if (
               options.placement &&
+              !recovering &&
               (await heartbeatLost()) &&
-              !(await unreachableWithAuthority())
+              !(await unreachableWithAuthority()) &&
+              !(await awaitingPublication())
             ) {
               const lost = await owned(function* (q) {
                 return (
@@ -3192,13 +3242,9 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
               );
             }
-            await whileJobSlotReleased(() =>
-              watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal),
-            );
+            await pause();
           }
           if (!complete) {
-            const released = await releasedBelowMinimum();
-            if (released) throw released;
             timedOut = true;
             if (assigned.type === "run" && assigned.checkpoint !== false)
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
@@ -3214,7 +3260,8 @@ export function createRemoteAgentRunner(options: {
           }
           if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
             throw new Error("Remote response task returned code work");
-          if (assigned.type !== "checks" && options.transcripts) {
+          const lost = (await liveness())?.lostAt != null;
+          if (assigned.type !== "checks" && options.transcripts && !lost) {
             await work.currentAsync(assigned.runId, assigned.generation);
             const bytes = await options.transcripts.download(
               assigned.runId,
@@ -3293,7 +3340,8 @@ export function createRemoteAgentRunner(options: {
             if (assigned.type !== "run" || !input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
-              if ((await candidateHead(assigned.repository)) !== baseSha)
+              const head = await candidateHead(assigned.repository);
+              if (head !== baseSha && head !== complete.candidateSha)
                 throw new Error("Runner candidate base changed.");
               const github = storedCandidates(assigned.repository);
               const bases = mainSha ? [baseSha!, mainSha] : [baseSha!];
@@ -3529,7 +3577,7 @@ export function createRemoteAgentRunner(options: {
               const { runId: supersededRun, generation } = command;
               await owned(function* (q) {
                 const at = now();
-                yield* endLostRunnerWorkSteps(q, supersededRun, generation, at);
+                yield* endLostRunnerWorkSteps(q, supersededRun, generation, at, false);
                 if ((yield* getRunSteps(q, supersededRun))?.status === "active")
                   yield* markRunSteps(q, supersededRun, "lost", at);
               });

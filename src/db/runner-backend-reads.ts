@@ -1,8 +1,9 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import { enqueueJobOnceSteps } from "./jobs";
+import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
 import { runBundleSteps } from "./run-bundles";
+import { runnerResultForCommandSteps } from "./runner-results";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
@@ -237,19 +238,53 @@ export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: n
   const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
   const payload = { receiptId: receipt.id };
   yield* enqueueJobOnceSteps(q, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload, now: at });
-  return true;
+  const status = yield* jobStatusByKeySteps(q, jobKey);
+  if (status === "pending" || status === "running") return true;
+  return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;
 }
 
-export function* endLostRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
+/**
+ * Lost work whose sealed candidate Paws publishes itself stays open, marked lost, with its turn
+ * wait, so the recorded result settles the turn and a restarted Paws can re-attach to it. True
+ * while that recovery stands; the recovery ends the work when it refuses or skips the push.
+ */
+export function* awaitLostPublicationSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  at: number,
+): Steps<boolean> {
+  if (!(yield* scheduleLostPublicationSteps(q, runId, generation, at))) return false;
   const { runnerWork: work, runnerWorkGrant: grant } = q.t;
   yield* q.exec(
     q.orm
       .update(work)
-      .set({ endedAt: at, lostAt: at })
+      .set({ lostAt: sql`COALESCE(${work.lostAt}, ${at})` })
+      .where(and(eq(work.runId, runId), eq(work.generation, generation))),
+  );
+  yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
+  return true;
+}
+
+/** Ends lost work and its turn wait unless Paws is publishing its sealed candidate instead. */
+export function* endLostRunnerWorkSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  at: number,
+  recover = true,
+): Steps<boolean> {
+  if (recover && (yield* awaitLostPublicationSteps(q, runId, generation, at))) return true;
+  const { runnerWork: work, runnerWorkGrant: grant } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(work)
+      .set({ endedAt: at, lostAt: sql`COALESCE(${work.lostAt}, ${at})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation), isNull(work.endedAt))),
   );
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
+  return false;
 }
 
 export function* runWaitsOnQuestionSteps(q: Q, runId: string): Steps<boolean> {

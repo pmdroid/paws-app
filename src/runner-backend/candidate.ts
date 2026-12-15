@@ -102,6 +102,10 @@ export async function fetchRunnerCandidate(input: {
       throw new Error("Runner candidate base changed.");
   };
   await run(["check-ref-format", `refs/heads/${input.branch}`]);
+  const bases = input.mainSha ? [input.baseSha, input.mainSha] : [input.baseSha];
+  const held = (await run(["rev-parse", "--verify", `${input.ref}^{commit}`])).trim();
+  if (held === input.candidateSha && held !== input.baseSha)
+    return assertDescendsFromAny(run, bases, input.candidateSha);
   await unchanged();
   if (input.candidateSha === input.baseSha) return;
   try {
@@ -118,11 +122,7 @@ export async function fetchRunnerCandidate(input: {
     input.signal.throwIfAborted();
     const tip = (await run(["rev-parse", "--verify", `${scratch}^{commit}`])).trim();
     if (tip !== input.candidateSha) throw new CandidateMismatch(tip);
-    await assertDescendsFromAny(
-      run,
-      input.mainSha ? [input.baseSha, input.mainSha] : [input.baseSha],
-      input.candidateSha,
-    );
+    await assertDescendsFromAny(run, bases, input.candidateSha);
     await unchanged();
     input.signal.throwIfAborted();
     await run(["update-ref", input.ref, input.candidateSha, input.baseSha]);
