@@ -247,7 +247,7 @@ import { journal, journalCaught } from "../journal";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
-import { DEFAULT_ITEM_SPEND_USD, holdForSpend, itemOverSpendBudget } from "./spend-budget";
+import { holdForSpend, itemOverSpendBudget, spendBudgetMicros } from "./spend-budget";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
 import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
@@ -4708,7 +4708,7 @@ export class Orchestrator {
     const usd = repository
       ? (await this.readRepositoryFile(item.id, repository)).limits?.item_spend_usd
       : undefined;
-    const budgetMicros = Math.round((usd ?? DEFAULT_ITEM_SPEND_USD) * 1_000_000);
+    const budgetMicros = spendBudgetMicros(usd);
     if (!(await itemOverSpendBudget(this.store, item.id, budgetMicros))) return false;
     const base = item.checkpoint?.baseSha ?? "";
     const head = item.checkpoint?.wipCommit ?? "";
@@ -4718,7 +4718,6 @@ export class Orchestrator {
       split: await splitLimit(this.store, this.tracker, item),
       size: head ? (await this.candidateSizes(item, base, [head]))[0] : undefined,
       held: { queue: job.queue, jobKey: job.jobKey, payload: job.payload },
-      publicUrl: this.options.publicUrl ?? null,
       now: this.now(),
     });
     if (held) await this.flush();

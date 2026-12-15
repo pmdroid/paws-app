@@ -7,7 +7,7 @@ import {
   type Db,
 } from "../src/db";
 import { decideLinkAsk } from "../src/loop";
-import { holdForSpend, itemOverSpendBudget } from "../src/loop/spend-budget";
+import { holdForSpend, itemOverSpendBudget, spendBudgetMicros } from "../src/loop/spend-budget";
 import { findOpenQuestion } from "../src/questions";
 import {
   describePglite,
@@ -56,14 +56,13 @@ async function fixture(connect: () => Promise<PgliteTestDb>) {
         usage: { cost: { amount, currency: "USD" } },
       }),
     );
-  const hold = (split = 0) =>
+  const hold = (split = 0, job = held) =>
     holdForSpend(db, {
       itemId: "item",
       budgetMicros: BUDGET,
       split,
       size: undefined,
-      held,
-      publicUrl: null,
+      held: job,
       now: 10,
     });
   const decide = async (decision: "continue" | "split" | "stop") =>
@@ -96,7 +95,12 @@ describePglite((connect) => {
     expect(await decide("continue")).toBe("answered");
     expect(await state()).toBe("queued");
     const job = await db.run((q) =>
-      q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, held.jobKey))),
+      q.one(
+        q.orm
+          .select()
+          .from(q.t.job)
+          .where(eq(q.t.job.jobKey, `resume:spend:${question!.id}`)),
+      ),
     );
     expect(job).toMatchObject({ queue: "resume", status: "pending", payload });
     expect((await db.run((q) => latestRestartEventSteps(q, "item")))?.reason).toBe("findings");
@@ -108,6 +112,12 @@ describePglite((connect) => {
     expect(await itemOverSpendBudget(db, "item", 100_000_000)).toBe(false);
   });
 
+  test("the budget rounds to the cent and 0 turns it off", () => {
+    expect([spendBudgetMicros(undefined), spendBudgetMicros(0), spendBudgetMicros(0.001)]).toEqual([
+      60_000_000, 0, 10_000,
+    ]);
+  });
+
   test("Split allows one turn and Stop ends the item", async () => {
     const { db, spend, hold, decide, state } = await fixture(connect);
     await spend(60);
@@ -117,9 +127,10 @@ describePglite((connect) => {
       "Split the issue",
       "Stop",
     ]);
+    const asked = (await findOpenQuestion(db, "session"))!;
     expect(await decide("split")).toBe("answered");
     expect(await state()).toBe("queued");
-    expect(await hold(2)).toBe(false);
+    expect(await hold(2, { ...held, jobKey: `resume:link-ask:${asked.id}` })).toBe(false);
     expect(await hold(2)).toBe(true);
     expect(await decide("stop")).toBe("answered");
     expect(await state()).toBe("failed");

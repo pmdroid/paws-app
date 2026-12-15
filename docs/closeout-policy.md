@@ -150,15 +150,15 @@ Unknown keys, out-of-range values, invalid package names and malformed YAML inva
 
 Every key in `limits` is optional and accepts a whole number, except `item_spend_usd`, which accepts any number.
 
-| Key                      | Range    | When omitted                                                                                                                      |
-| ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `ci_fix_attempts`        | 1–10     | Uses workspace `[merge] ci_fix_attempts` when set. Otherwise uses the Closeout fix-round budget, which defaults to 3.             |
-| `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit. |
-| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                             |
-| `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                        |
-| `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                            |
-| `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                             |
-| `item_spend_usd`         | 0–10,000 | Holds an item before its next agent turn once its agent spend reaches $60 and asks to keep going, split or stop. 0 turns it off.  |
+| Key                      | Range    | When omitted                                                                                                                                                    |
+| ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci_fix_attempts`        | 1–10     | Uses workspace `[merge] ci_fix_attempts` when set. Otherwise uses the Closeout fix-round budget, which defaults to 3.                                           |
+| `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                               |
+| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                           |
+| `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                      |
+| `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                          |
+| `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                           |
+| `item_spend_usd`         | 0–10,000 | Holds an item before its next agent turn once its agent spend reaches $60 and asks in Linear to keep going, split or stop. Rounded to the cent; 0 turns it off. |
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 

@@ -333,22 +333,3 @@ export function* grantedItemSpendSteps(q: Q, itemId: string): Steps<number> {
   );
   return row?.micros ?? 0;
 }
-
-export function* takeSpendSplitTurnSteps(q: Q, itemId: string): Steps<boolean> {
-  const { linkAsk } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(linkAsk)
-      .set({ spend: sql`${linkAsk.spend} || '{"splitTaken":true}'::jsonb` })
-      .where(
-        and(
-          eq(linkAsk.itemId, itemId),
-          eq(linkAsk.kind, "spend"),
-          eq(linkAsk.decision, "split"),
-          sql`${linkAsk.spend}->>'splitTaken' IS NULL`,
-        ),
-      )
-      .returning({ questionId: linkAsk.questionId }),
-  );
-  return rows.length > 0;
-}

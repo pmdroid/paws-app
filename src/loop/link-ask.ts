@@ -710,7 +710,7 @@ function* resumeHeldTurnSteps(
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
   const job = yield* reenqueueJobSteps(q, {
     queue: held.queue,
-    jobKey: held.jobKey ?? `resume:spend:${linkAsk.questionId}`,
+    jobKey: `resume:spend:${linkAsk.questionId}`,
     payload: held.payload,
     now,
   });

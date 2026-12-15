@@ -1,33 +1,59 @@
 import { eq } from "drizzle-orm";
 import { recordAgentUsageSteps, syncWorkspaceMember, workItemForSessionSteps } from "../../src/db";
+import { createCloseoutGate } from "../../src/closeout";
 import { seed } from "../pglite-fixtures";
 import fixRound from "./closeout-fix-round";
 import { ACME, type ProofContext, type Proof } from "./harness";
 
-let usage: { proof: ProofContext; itemId: string; count: number } | null = null;
+let current: ProofContext | null = null;
+let recorded: Promise<unknown> = Promise.resolve();
 
-async function spend(agent: string, amount: number, review = false) {
-  if (usage === null) return;
-  const { proof, itemId } = usage;
-  usage.count += 1;
-  const commandId = `proof-usage-${usage.count}`;
-  const runId = await proof.itemRunId();
-  await proof.store.transaction((q) =>
-    recordAgentUsageSteps(q, () => {}, {
-      runId,
-      generation: null,
-      commandId,
-      itemId,
-      workspaceId: "proof-workspace",
-      repository: ACME.repository,
-      agent,
-      model: null,
-      accountId: null,
-      observedAt: Date.now(),
-      review,
-      usage: { cost: { amount, currency: "USD" } },
+async function spendDuringTurn(proof: ProofContext) {
+  await seed(proof.store, (q) =>
+    q.orm.insert(q.t.workspaceUser).values({
+      id: "pascal",
+      linearUserId: "acme-user",
+      name: "Pascal",
+      email: "pascal@example.test",
     }),
   );
+  await syncWorkspaceMember(proof.store, {
+    workspaceId: "workspace",
+    userId: "pascal",
+    active: true,
+    role: "member",
+    teamIds: ["team"],
+    now: Date.now(),
+  });
+  const item = await proof.store.run((q) => workItemForSessionSteps(q, ACME.sessionId));
+  await seed(proof.store, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({ delegatedBy: "acme-user" })
+      .where(eq(q.t.workItem.id, item!.id)),
+  );
+  const runId = await proof.itemRunId();
+  for (const [agent, amount, review] of [
+    ["claude", 59, false],
+    ["codex", 1, false],
+    ["claude", 100, true],
+  ] as const)
+    await proof.store.transaction((q) =>
+      recordAgentUsageSteps(q, () => {}, {
+        runId,
+        generation: null,
+        commandId: `proof-usage-${agent}-${amount}`,
+        itemId: item!.id,
+        workspaceId: "proof-workspace",
+        repository: ACME.repository,
+        agent,
+        model: null,
+        accountId: null,
+        observedAt: Date.now(),
+        review,
+        usage: { cost: { amount, currency: "USD" } },
+      }),
+    );
 }
 
 const asked = (body: string) => body.includes("agent spend budget");
@@ -42,42 +68,18 @@ export default {
     "src/db/link-asks.ts",
   ],
   summary:
-    "At $59 the first turn starts. Once spend reaches $60 the fix turn is held and Linear asks to keep going, split or stop. Keep going (+$60) runs the held fix with its findings, and the item merges without asking again.",
+    "The implement turn records $59 and $1 from two agents and $100 of reviewer spend before Closeout. At $60 the fix turn is held and Linear asks to keep going, split or stop. Keep going (+$60) runs the held fix with its findings, and the item merges without asking again.",
   agent: (input) => {
-    if (input.purpose === "implement")
-      void Promise.all([spend("codex", 1), spend("claude", 100, true)]);
+    if (input.purpose === "implement" && current) recorded = spendDuringTurn(current);
     return fixRound.agent(input);
   },
+  closeoutGate: (options) => {
+    const gate = createCloseoutGate(options);
+    return { ...gate, run: async (input) => (await recorded, gate.run(input)) };
+  },
   async run(proof) {
+    current = proof;
     await proof.delegate();
-    await seed(proof.store, (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "pascal",
-        linearUserId: "acme-user",
-        name: "Pascal",
-        email: "pascal@example.test",
-      }),
-    );
-    await syncWorkspaceMember(proof.store, {
-      workspaceId: "workspace",
-      userId: "pascal",
-      active: true,
-      role: "member",
-      teamIds: ["team"],
-      now: Date.now(),
-    });
-    await proof.waitFor("the item is recorded", async () => {
-      const item = await proof.store.run((q) => workItemForSessionSteps(q, ACME.sessionId));
-      if (item) usage ??= { proof, itemId: item.id, count: 0 };
-      return item !== null;
-    });
-    await seed(proof.store, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "acme-user" })
-        .where(eq(q.t.workItem.id, usage!.itemId)),
-    );
-    await spend("claude", 59);
     const held = await proof.waitFor(
       "the fix turn is held at $60",
       async () =>
@@ -87,7 +89,7 @@ export default {
     );
     const question = proof.linear.questions.find(({ body }) => asked(body));
     proof.expect(
-      "at $59 the implement turn ran, and at $60 Paws asked with Keep going, Split and Stop and started no fix turn",
+      "at $60 from two agents, with reviewer spend left out, Paws asked with Keep going, Split and Stop and started no fix turn",
       held &&
         proof.launches.length === 1 &&
         proof.launches[0]!.purpose === "implement" &&
