@@ -18,7 +18,17 @@ import {
 import { RUNNER_ONLINE_MS } from "./eligible";
 import { quotaSignal, type QuotaSignal } from "../core";
 
-export type AgentFailureKind = "ok" | "quota" | "auth" | "provider" | "model" | "runner" | "task";
+export type AgentFailureKind =
+  | "ok"
+  | "quota"
+  | "auth"
+  | "provider"
+  | "model"
+  | "runner_fault"
+  | "runner"
+  | "task";
+
+export const SKILLS_UNREADABLE = /\bEACCES\b[^\n]*\/\.paws-skills\//;
 
 export type AgentFailure = { kind: AgentFailureKind; quota: QuotaSignal | null };
 
@@ -39,6 +49,7 @@ export function classifyAgentFailure(input: {
   if (quota?.state === "exhausted") return { kind: "quota", quota };
   if (PROVIDER_RESTRICTED.test(message.slice(0, 16_384))) return { kind: "provider", quota };
   if (MODEL_UNSUPPORTED.test(message.slice(0, 16_384))) return { kind: "model", quota };
+  if (SKILLS_UNREADABLE.test(message.slice(0, 16_384))) return { kind: "runner_fault", quota };
   if (input.failure && input.failure !== "error") return { kind: "runner", quota };
   if (
     !input.failure &&
@@ -63,7 +74,8 @@ export type BindingUnavailableReason =
   | "auth-required"
   | "exhausted"
   | "provider-restricted"
-  | "unsupported-model";
+  | "unsupported-model"
+  | "runner-fault";
 
 export type BindingReadiness =
   | { ready: true; low: boolean; revalidating: boolean }
@@ -76,6 +88,7 @@ const BLOCKS: Partial<Record<AccountHealth["state"], BindingUnavailableReason>> 
   auth_required: "auth-required",
   restricted: "provider-restricted",
   unsupported_model: "unsupported-model",
+  runner_fault: "runner-fault",
 };
 
 function* healthBlockSteps(
@@ -183,6 +196,7 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   exhausted: "agent account quota cooldown",
   "provider-restricted": "agent provider restricted",
   "unsupported-model": "model unavailable to the agent account",
+  "runner-fault": "runner can't read the agent account's skills folder",
 };
 
 export function quotaOnlyRefusal(codes: readonly string[]): boolean {

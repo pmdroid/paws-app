@@ -104,9 +104,18 @@ export async function nextRunnerWait(
   // A busy runner is waited for without limit. Only a wait with no runner offered runs out, and
   // its clock starts when the runners stop being offered.
   const upgrade = error instanceof RunnerUpgradeWait;
-  const kept = previous && previous.runnerIds.length > 0 === busy;
+  const kept =
+    previous &&
+    previous.runnerIds.length > 0 === busy &&
+    Boolean(previous.runnerFault) === error.runnerFault;
   const waited = kept && (!upgrade || previous.reason === error.message) ? previous : null;
-  if (!busy && !error.modelWait && waited && state.now() - waited.since >= waitLimitMs(upgrade))
+  if (
+    !busy &&
+    !error.modelWait &&
+    !error.runnerFault &&
+    waited &&
+    state.now() - waited.since >= waitLimitMs(upgrade)
+  )
     return null;
   return {
     since: waited?.since ?? state.now(),
@@ -116,8 +125,9 @@ export async function nextRunnerWait(
     ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
     online: waited?.online ?? (await state.store.run((q) => activeRunnerIdsSteps(q, state.now()))),
     ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
-    ...(error.modelWait || upgrade ? { reason: error.message } : {}),
+    ...(error.modelWait || upgrade || error.runnerFault ? { reason: error.message } : {}),
     ...(upgrade ? { upgrade } : {}),
+    ...(error.runnerFault ? { runnerFault: true } : {}),
   };
 }
 
@@ -161,7 +171,9 @@ export async function waitingForRunnerSlot(
     item.cancelRequested ||
     !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
     state.shuttingDown() ||
-    (waited.runnerIds.length === 0 && state.now() - waited.since >= waitLimitMs(waited.upgrade)) ||
+    (waited.runnerIds.length === 0 &&
+      !waited.runnerFault &&
+      state.now() - waited.since >= waitLimitMs(waited.upgrade)) ||
     state.now() - waited.since >= (waited.holdMs ?? Infinity)
   )
     return false;

@@ -1752,6 +1752,7 @@ export type RunnerCapacityWaitState = {
   modelProbe?: RunnerCapacityWait["modelProbe"];
   reason?: string;
   upgrade?: boolean;
+  runnerFault?: boolean;
 };
 
 export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | null {
@@ -1772,6 +1773,7 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
         ...(typeof wait.reason === "string" ? { reason: wait.reason } : {}),
         ...(wait.upgrade === true ? { upgrade: true } : {}),
+        ...(wait.runnerFault === true ? { runnerFault: true } : {}),
       }
     : null;
 }

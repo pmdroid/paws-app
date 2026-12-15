@@ -353,7 +353,12 @@ async function setup() {
   async function submit(
     command: RunCommand,
     runnerId: string,
-    extra: { handedOver?: true; candidateSha?: string },
+    extra: {
+      handedOver?: true;
+      candidateSha?: string;
+      stopReason?: "error";
+      errorMessage?: string;
+    },
   ) {
     await results.submit({
       runnerId,
@@ -812,6 +817,92 @@ test("a run that stops while it waits for a runner ends with the stop, not a fai
   const error = await running;
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).name).toBe("AbortError");
+});
+
+const SKILLS_FAULT =
+  "Run failed during agent: Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
+
+function skillsFaults(db: Db) {
+  return db.run((q) =>
+    q.all(
+      q.orm
+        .select({ runnerId: q.t.agentAccountHealth.runnerId })
+        .from(q.t.agentAccountHealth)
+        .where(eq(q.t.agentAccountHealth.state, "runner_fault")),
+    ),
+  );
+}
+
+function expireSkillsFaults(db: Db) {
+  return db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.agentAccountHealth)
+        .set({ observedAt: context.now - 2, nextCheckAt: context.now - 1 })
+        .where(eq(q.t.agentAccountHealth.state, "runner_fault")),
+    ),
+  );
+}
+
+async function faultOnA() {
+  const { db, runners } = context;
+  const record = await context.item();
+  const notices: string[] = [];
+  await setRunner(db, runners.b, { status: "paused" });
+  const first = context.turn(record, notices);
+  const onA = (await context.next(runners.a)) as RunCommand;
+  return { record, notices, first, onA };
+}
+
+test("a runner that can't read its skills folder is refused until its health row clears", async () => {
+  const { db, runners } = context;
+  const { record, first, onA } = await faultOnA();
+  await setRunner(db, runners.b, { status: "active" });
+  await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
+  const moved = (await context.next(runners.b)) as RunCommand;
+  expect(moved.runId).toBe(record.runId);
+  await context.submit(moved, runners.b, { candidateSha: context.base });
+  expect(await first.running).toMatchObject({ stopReason: "end_turn" });
+  expect(await skillsFaults(db)).toEqual([{ runnerId: runners.a }]);
+  const second = await context.item();
+  const secondTurn = context.turn(second, []);
+  const onB = (await context.next(runners.b)) as RunCommand;
+  expect(onB.runId).toBe(second.runId);
+  expect(await context.next(runners.a, 20)).toBeNull();
+  await context.submit(onB, runners.b, { candidateSha: context.base });
+  expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
+  await expireSkillsFaults(db);
+  const third = await context.item();
+  await setRunner(db, runners.b, { status: "paused" });
+  const thirdTurn = context.turn(third, []);
+  const backOnA = (await context.next(runners.a)) as RunCommand;
+  expect(backOnA.runId).toBe(third.runId);
+  await context.submit(backOnA, runners.a, { candidateSha: context.base });
+  expect(await thirdTurn.running).toMatchObject({ stopReason: "end_turn" });
+  expect(await skillsFaults(db)).toEqual([]);
+});
+
+test("with a skills fault on the only runner the turn waits for it without a usage-limit pause", async () => {
+  const { db, runners } = context;
+  const { record, notices, first, onA } = await faultOnA();
+  try {
+    await setRunner(db, runners.b, { revokedAt: context.now, status: "revoked" });
+    await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
+    const waited = await first.running;
+    expect(waited).toBeInstanceOf(RunnerCapacityWait);
+    expect((waited as RunnerCapacityWait).runnerFault).toBe(true);
+    expect((waited as Error).message).toContain("can't read the agent account's skills folder");
+    expect(notices.some((notice) => /usage limit|quota/i.test(notice))).toBe(false);
+    await expireSkillsFaults(db);
+    const again = context.turn(record, []);
+    const repaired = (await context.next(runners.a)) as RunCommand;
+    expect(repaired.runId).toBe(record.runId);
+    await context.submit(repaired, runners.a, { candidateSha: context.base });
+    expect(await again.running).toMatchObject({ stopReason: "end_turn" });
+    expect(await skillsFaults(db)).toEqual([]);
+  } finally {
+    await setRunner(db, runners.b, { revokedAt: null, status: "active" });
+  }
 });
 
 test("a session whose question was answered still moves to another runner", async () => {
