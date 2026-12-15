@@ -53,7 +53,7 @@ type Change = {
   risk: RiskClassification | null;
 };
 
-async function fixture(routing = true) {
+async function fixture(routing = true, agents = "") {
   const { db, close } = await tempStore();
   const root = tempHome();
   const dir = tempHome();
@@ -73,7 +73,7 @@ async function fixture(routing = true) {
   });
   const clock = new FakeClock(1000);
   const yaml = routing
-    ? `agents:\n  routing:\n    - { name: infra, preset: small, paths: ["infra/**"], max_files: 2, max_lines: 40 }\n`
+    ? `agents:\n${agents}  routing:\n    - { name: infra, preset: small, paths: ["infra/**"], max_files: 2, max_lines: 40 }\n`
     : "";
   const orchestrator = new Orchestrator({
     tracker: createFakeTracker(),
@@ -105,7 +105,9 @@ async function fixture(routing = true) {
       binding: typeof repository,
       change: Change,
     ): Promise<boolean>;
-    selectRunProfiles(...args: [string, unknown, undefined, unknown, Snapshot]): Promise<Snapshot>;
+    selectRunProfiles(
+      ...args: [string, unknown, undefined, unknown, Snapshot, boolean]
+    ): Promise<Snapshot>;
     saveProfileSnapshot(runId: string, snapshot: Snapshot): Promise<void>;
   };
   const snapshot = async (runId: string) =>
@@ -176,6 +178,7 @@ async function fixture(routing = true) {
       undefined,
       parseRepositoryConfig(`version: 1\n${yaml}`),
       previous,
+      true,
     );
     await internal.saveProfileSnapshot(runId, { ...previous, ...next });
     return snapshot(runId);
@@ -291,4 +294,23 @@ test("a recorded scope decision survives a refresh and restarts without measurin
   expect(next.routeExceeded?.runId).toBe(routeExceeded.runId);
   expect(await f.runId()).not.toBe(routeExceeded.runId);
   expect(next.profiles).toMatchObject({ implementer, reviewer });
+});
+
+test("repository profiles keep their source after the scope restart, so a refresh keeps them", async () => {
+  const pair = {
+    implementer: { agent: "grok", model: "big" },
+    reviewer: { agent: "codex", model: "max" },
+  };
+  const f = await fixture(
+    true,
+    `  implementer: { agent: grok, model: big }\n  reviewer: { agent: codex, model: max }\n`,
+  );
+  expect((await f.start()).profiles).toMatchObject({ implementer: small, reviewer: pair.reviewer });
+  const result = await f.publish({ "README.md": "a\n" }, { "src/a.ts": "a\n" });
+  expect(result.returned).toBe(true);
+  const next = await f.start(true);
+  expect(next.profiles).toMatchObject(pair);
+  const refreshed = await f.refresh(next);
+  expect(refreshed.profiles).toMatchObject(pair);
+  expect(refreshed.route).toEqual({ none: "route infra disabled: scope exceeded" });
 });

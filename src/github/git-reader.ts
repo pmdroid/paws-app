@@ -233,7 +233,7 @@ export function createGitHubGitReader(options: {
         );
         return { ok: true, paths: compared.paths };
       } catch (caught) {
-        return failure(caught);
+        return caught instanceof GitHubHttpError ? readFailure(caught) : failure(caught);
       }
     },
     async compare(repo, base, head) {

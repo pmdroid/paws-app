@@ -11198,6 +11198,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         reason,
         implementer: route.unrouted,
         reviewer: snapshot.profiles.reviewer,
+        sources: {
+          implementer: route.unroutedSource ?? "workspace",
+          reviewer: snapshot.sources?.reviewer ?? "workspace",
+        },
       };
       journal(`route exceeded item=${item.id} rule=${route.name} reason=${JSON.stringify(reason)}`);
       await this.assertJobCurrent(item.id);
@@ -12535,7 +12539,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             : previous?.requestedModels?.implementer,
         };
         if (candidate.rule)
-          route = { ...candidate.rule, reasons: candidate.reasons ?? [], unrouted };
+          route = {
+            ...candidate.rule,
+            reasons: candidate.reasons ?? [],
+            unrouted,
+            unroutedSource: accepted.implementer ? "repository" : sources.implementer,
+          };
       }
     }
     if (!problems) {
@@ -12578,7 +12587,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     )
       for (const role of roles) {
         selection.profiles[role] = exceeded[role];
-        sources[role] = "workspace";
+        sources[role] = exceeded.sources?.[role] ?? "workspace";
         delete selection.requestedModels?.[role];
       }
     if (routed) {
@@ -17080,10 +17089,18 @@ function profileDescription(profile: AgentProfile): string {
     .join(" ");
 }
 
+type RouteSource = "label" | "repository" | "workspace" | "override" | "route";
+
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override" | "route"> &
+  sources?: Record<ProfileRole, RouteSource> &
     Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
-  route?: (RepositoryRoute & { reasons: string[]; unrouted: AgentProfile }) | { none: string };
+  route?:
+    | (RepositoryRoute & {
+        reasons: string[];
+        unrouted: AgentProfile;
+        unroutedSource?: RouteSource;
+      })
+    | { none: string };
   routeDisabled?: "scope_exceeded";
   routeExceeded?: {
     runId: string;
@@ -17091,6 +17108,7 @@ type ProfileSnapshot = ProfileSelection & {
     reason: string;
     implementer: AgentProfile;
     reviewer: AgentProfile;
+    sources?: Record<ProfileRole, RouteSource>;
   };
   mainCommit?: string | null;
   profileThoughts?: string[];

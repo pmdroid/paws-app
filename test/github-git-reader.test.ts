@@ -1,4 +1,5 @@
 import { candidateSize } from "../src/loop/narrow-back";
+import { isTransient } from "../src/core";
 import { classifyPathsRisk, gitHubRiskInputs } from "../src/loop/candidate-risk";
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -466,6 +467,18 @@ test("remote risk classification reads changed paths and the base policy without
   expect(risk.paths).toEqual([".paws/high-risk-paths", "src/app.ts"]);
   expect(calls.some((path) => path.includes(`/git/trees/${base}`))).toBe(true);
   expect(calls.some((path) => path.includes("/git/blobs/"))).toBe(true);
+});
+
+test("a GitHub outage while reading risk inputs is retried, not classified", async () => {
+  const outcome = async (kind: "unavailable" | "invalid") =>
+    gitHubRiskInputs(
+      { changedPaths: async () => ({ ok: false, stderr: "HTTP 503", kind }) } as never,
+      MIRROR,
+      "a".repeat(40),
+      "b".repeat(40),
+    ).catch((error: unknown) => error);
+  expect(isTransient(await outcome("unavailable"))).toBe(true);
+  expect(isTransient(await outcome("invalid"))).toBe(false);
 });
 
 test("production reader locates inspection checkouts by their stored item binding", async () => {
