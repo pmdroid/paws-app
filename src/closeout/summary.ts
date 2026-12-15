@@ -123,8 +123,10 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
   const visible: string[] = [];
   const passed: string[] = [];
   const skipped = new Map<string, string[]>();
+  const routed = routeSkipLines(result.decision?.items ?? []);
   let skippedCount = 0;
   for (const { id, kind, state, attempt, message } of result.decision?.items ?? []) {
+    if (kind === "review" && state === "skipped" && ROUTE_SKIP.test(message)) continue;
     if (kind === "rulecheck" && message.includes("\n")) {
       visible.push(message.replaceAll("<", "&lt;").replaceAll("\n", "  \n"));
     } else if (state === "passed") {
@@ -147,6 +149,7 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
     sections.push(
       `<details><summary>${passed.length} checks passed</summary>\n\n| Check | Result |\n| --- | --- |\n${passed.join("\n")}\n\n</details>`,
     );
+  if (routed.length) sections.push(routed.join("\n"));
   if (skippedCount) {
     const groups = Array.from(skipped, ([message, ids]) => {
       const label = message.charAt(0).toUpperCase() + message.slice(1);
@@ -157,6 +160,19 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
     );
   }
   return sections.join("\n\n");
+}
+
+const ROUTE_SKIP = /^skipped by route `?([^`\s]+)`?( \(review: none\))?$/;
+
+export function routeSkipLines(
+  items: readonly { id: string; kind: string; state: string; message: string }[],
+): string[] {
+  return items.flatMap(({ id, kind, state, message }) => {
+    const match = kind === "review" && state === "skipped" ? ROUTE_SKIP.exec(message) : null;
+    if (!match) return [];
+    const review = id === "independent-review" ? "Independent review" : `Review \`${id}\``;
+    return [`${review} skipped by route \`${match[1]}\`${match[2] ?? ""}.`];
+  });
 }
 
 function tableCell(text: string): string {

@@ -54,6 +54,7 @@ import {
   type EvidenceRecord,
   type TurnPass,
   type CarriedPass,
+  type CloseoutRoute,
   type SinceRun,
   type PullRequestDraft,
 } from "../closeout-spec";
@@ -87,6 +88,7 @@ export type EvaluateInput = {
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
   policyAtBase?: boolean;
+  route?: CloseoutRoute;
 };
 
 export type Evaluation = {
@@ -136,6 +138,7 @@ export type GateInput = {
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
   policyAtBase?: boolean;
+  route?: CloseoutRoute;
 };
 
 /**
@@ -258,6 +261,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       repo: decisionRepo(input),
       base: input.base,
       ...policyAt(input),
+      ...routeOf(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -328,6 +332,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       repo: decisionRepo(input),
       base: input.base,
       ...policyAt(input),
+      ...routeOf(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -446,6 +451,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
       repo: decisionRepo(input),
       base: input.base,
       ...policyAt(input),
+      ...routeOf(input),
       head: input.head,
       gate: CLOSEOUT_GATE,
       task: input.taskId,
@@ -778,6 +784,7 @@ async function startParallelReviews(
         repo: decisionRepo(input),
         base: input.base,
         ...policyAt(input),
+        ...routeOf(input),
         head: input.head,
         gate: CLOSEOUT_GATE,
         task: input.taskId,
@@ -961,6 +968,7 @@ async function addReviewEvidence(
           repo: decisionRepo(input),
           base: input.base,
           ...policyAt(input),
+          ...routeOf(input),
           head: input.head,
           gate: CLOSEOUT_GATE,
           task: input.taskId,
@@ -1346,6 +1354,10 @@ function assertTaskId(taskId: string): string | null {
 }
 
 type DecisionSource = { worktree: string; mirror?: CloseoutMirror };
+
+function routeOf(input: Pick<EvaluateInput, "route">): { route?: CloseoutRoute } {
+  return input.route ? { route: input.route } : {};
+}
 
 function policyAt(input: Pick<EvaluateInput, "base" | "policyAtBase">): { policyCommit?: string } {
   return input.policyAtBase ? { policyCommit: input.base } : {};

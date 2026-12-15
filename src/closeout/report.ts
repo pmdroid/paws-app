@@ -1,5 +1,6 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { routeSkipLines } from "./summary";
 import type { DecisionDocument, GateResult } from "./types";
 
 export interface VerdictRecorder {
@@ -10,7 +11,9 @@ export async function writeVerdictReport(reportDir: string, result: GateResult):
   await mkdir(reportDir, { recursive: true });
   const verdictPath = path.join(reportDir, "closeout-verdict.json");
   const decisionPath = path.join(reportDir, "closeout-decision.json");
-  await writeFile(verdictPath, `${JSON.stringify(result, null, 2)}\n`);
+  const notes = routeSkipLines(result.decision?.items ?? []);
+  const report = notes.length ? { ...result, notes } : result;
+  await writeFile(verdictPath, `${JSON.stringify(report, null, 2)}\n`);
   if (result.decision) {
     await writeFile(decisionPath, `${JSON.stringify(result.decision, null, 2)}\n`);
   }

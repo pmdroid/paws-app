@@ -38,12 +38,14 @@ import { anyPathMatches } from "./policy/paths";
 import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
+import type { CloseoutRoute } from "./evaluate/route";
 import { earlierFindings } from "./review/earlier";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
   changedLineRanges,
   changedLines,
   changedPaths as diffPaths,
+  highRiskGlobsAt,
   DIFF_OUTPUT_BYTES,
   git,
   resolveCommit,
@@ -134,6 +136,7 @@ export type DecisionInput = {
   /** Visual reviews of those files, for `approval: human` requirements. */
   approvals?: readonly EvidenceApproval[];
   policyCommit?: string;
+  route?: CloseoutRoute;
 };
 
 export type RunRequest = {
@@ -163,6 +166,7 @@ export type RunRequest = {
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
   policyCommit?: string;
+  route?: CloseoutRoute;
 };
 
 export type ReviewIntake = Reviewer;
@@ -1285,7 +1289,15 @@ async function finish(
       input.trust,
     );
   }
-  const paths = await readChangedPaths(input.repo, policy, input.gate, base, head, input.env);
+  const paths = await readChangedPaths(
+    input.repo,
+    policy,
+    input.gate,
+    base,
+    head,
+    input.env,
+    input.route !== undefined,
+  );
   if (!paths.ok) {
     return evaluate(
       policy,
@@ -1302,8 +1314,13 @@ async function finish(
     paths.paths,
     input.env,
   );
-  const lines = policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
-    ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
+  const lines =
+    input.route !== undefined ||
+    policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
+      ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
+      : undefined;
+  const routeGlobs = input.route
+    ? await highRiskGlobsAt(input.repo, base, scrubCommandEnv(input.env))
     : undefined;
   const lineRanges = await reviewLineRanges(input, policy, snapshot.records, base, head);
   const published =
@@ -1337,6 +1354,8 @@ async function finish(
       head,
       ...(paths.paths !== undefined ? { changedPaths: paths.paths } : {}),
       ...(lines !== undefined ? { changedLines: lines } : {}),
+      ...(input.route ? { route: input.route } : {}),
+      ...(routeGlobs !== undefined ? { routeHighRiskGlobs: routeGlobs } : {}),
       ...(lineRanges !== undefined ? { changedLineRanges: lineRanges } : {}),
       ...(published !== undefined ? { published } : {}),
       ...(approvals !== undefined ? { approvals } : {}),
@@ -1501,6 +1520,8 @@ function requestOf(
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
   if (extra.approvals !== undefined) request.approvals = extra.approvals;
+  if (extra.route !== undefined) request.route = extra.route;
+  if (extra.routeHighRiskGlobs !== undefined) request.routeHighRiskGlobs = extra.routeHighRiskGlobs;
   return request;
 }
 
@@ -1511,10 +1532,11 @@ async function readChangedPaths(
   base: string,
   head: string,
   env: NodeJS.ProcessEnv | undefined,
+  routed = false,
 ): Promise<{ ok: true; paths?: string[] } | { ok: false; message: string }> {
-  if (!needsPaths(policy, gate)) return { ok: true };
+  if (!needsPaths(policy, gate) && !routed) return { ok: true };
   const diff = await trustedChangedPaths(repo, base, head, env);
-  if (!diff.ok) return diff;
+  if (!diff.ok) return routed && !needsPaths(policy, gate) ? { ok: true } : diff;
   return { ok: true, paths: diff.paths };
 }
 
