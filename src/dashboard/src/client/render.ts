@@ -91,6 +91,7 @@ import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
 import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
+import { runRouteValue } from "./run-route";
 import { renderQuestions } from "./questions";
 import { dashboardPath } from "../../../dashboard-links";
 
@@ -656,6 +657,7 @@ function issueProperties(
         "Agent",
         esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),
       ],
+      ...(run?.route ? [["Route", runRouteValue(run.route)] as const] : []),
       [
         "Runner",
         snapshot.issueVm
