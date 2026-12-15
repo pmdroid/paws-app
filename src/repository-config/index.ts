@@ -3,6 +3,7 @@ export {
   REPOSITORY_CONFIG_PATH,
   type RepositoryConfig,
   type RepositoryProbe,
+  type RepositoryRoute,
   type RepositoryRulecheck,
   type RepositoryVm,
   type RepositoryVmResources,

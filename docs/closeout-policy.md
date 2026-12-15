@@ -153,6 +153,16 @@ Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulechec
 
 Use the optional `agents` section to choose an `implementer`, a `reviewer`, a `reviewer_fallback`, or a `helper`. Each profile requires an `agent` of `claude`, `codex`, `grok` or `opencode`. You can also set `model`, `effort` and the boolean `fast`. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. A helper can use any of the four agents.
 
+Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. Each rule has a `name` (lowercase letters, digits and dashes), a workspace `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
+
+```yaml
+agents:
+  routing:
+    - { name: infra, preset: small, paths: ["terraform/**"], max_files: 3, max_lines: 150 }
+```
+
+When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the file is invalid, when the rule's preset doesn't exist, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer, fallback and helper stay as they would be. A run keeps its route for retries. Removing a rule affects only new runs.
+
 Set `agents.google_ai_plan: false` to keep the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. Paws then never places the repository's items on such an account, even when it is the only free one. When the key is omitted, these accounts are allowed.
 
 The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
@@ -178,4 +188,4 @@ merge:
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
-Repository profiles take precedence over Linear presets, service environment defaults and built-in defaults, in that order. Presets cover the implementer and reviewer only. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.
+For the implementer, a matching route comes first. Repository profiles take precedence over Linear presets, service environment defaults and built-in defaults, in that order. Presets cover the implementer and reviewer only. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.
