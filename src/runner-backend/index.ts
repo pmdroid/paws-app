@@ -3859,3 +3859,9 @@ export {
   repositorySummaryAllowedSteps,
   type RepositorySummaries,
 } from "./repository-summary";
+export {
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
+  type PublishReceipt,
+  type RunScope,
+} from "./publication-recovery";

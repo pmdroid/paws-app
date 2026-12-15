@@ -584,6 +584,9 @@ import {
   createFindingGroupHelper,
   fetchRunnerCandidate,
   type GitHubCommits,
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
+  type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
   storedSessionMoveSteps,
@@ -2344,6 +2347,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
+      created.jobs.register(PUBLICATION_RECOVERY_JOB, async (job, context) => {
+        const authority = await runnerReady;
+        const bundles = authority?.runBundles;
+        if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
+        const publish: PublishReceipt = async (stored, push) => {
+          const receipt = await bundles.receipt(stored.id, stored.workspaceId);
+          if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
+          const [owner = "", repo = ""] = receipt.repository.split("/");
+          const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
+          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
+          if (!binding) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
+          await publishStoredBundle(receipt, { ...binding, bundles, ...push });
+        };
+        await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
+          authority.work.scopeSteps(q, runId, workspaceId),
+        )(job, context);
+      });
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });

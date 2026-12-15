@@ -1,6 +1,8 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { enqueueJobOnceSteps } from "./jobs";
 import { jsonText } from "./json-text";
+import { runBundleSteps } from "./run-bundles";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
@@ -216,6 +218,26 @@ export function* setRunnerWorkCursorSteps(q: Q, runId: string, generation: numbe
       .set({ consumedSequence: sql`greatest(${work.consumedSequence}, ${cursor})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation))),
   );
+}
+
+export const PUBLICATION_RECOVERY_JOB = "recover_publication";
+
+export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: number, at: number) {
+  const { runnerWork: w } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({ commandId: w.commandId })
+      .from(w)
+      .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt))),
+  );
+  const address = { runId, generation, kind: "candidate" as const, sequence: 0 };
+  const receipt = work && (yield* runBundleSteps(q, address));
+  if (receipt?.status !== "ready" || receipt.commandId !== work?.commandId || !receipt.outcome)
+    return false;
+  const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
+  const payload = { receiptId: receipt.id };
+  yield* enqueueJobOnceSteps(q, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload, now: at });
+  return true;
 }
 
 export function* endLostRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
