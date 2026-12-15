@@ -2616,13 +2616,13 @@ export function createRemoteAgentRunner(options: {
               );
             }
             if (questionError) throw questionError;
-            let replay: Awaited<ReturnType<typeof results.events>> | typeof FENCED = [];
+            let consumedPage: Awaited<ReturnType<typeof results.events>> | typeof FENCED = [];
             while (replayed < replayTo) {
-              replay = await unlessFenced(() =>
+              consumedPage = await unlessFenced(() =>
                 results.events(assigned.runId, assigned.generation, replayed),
               );
-              if (replay === FENCED) break;
-              const consumed = replay.filter((event) => event.sequence <= replayTo);
+              if (consumedPage === FENCED) break;
+              const consumed = consumedPage.filter((event) => event.sequence <= replayTo);
               if (consumed.length === 0) replayed = replayTo;
               for (const row of consumed) {
                 if (row.event.type === "closeout") {
@@ -2632,7 +2632,7 @@ export function createRemoteAgentRunner(options: {
                 replayed = row.sequence;
               }
             }
-            if (replay === FENCED) continue;
+            if (consumedPage === FENCED) continue;
             const read = await unlessFenced(() =>
               results.read(assigned.runId, assigned.generation, assigned.id),
             );
