@@ -447,7 +447,6 @@ describePglite((connect) => {
     await seed(db, (q) => q.orm.update(q.t.agentAccountBinding).set({ removedAt: null }));
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: NOW }));
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
-    // Lost work awaiting publication recovery keeps its lease but no longer gets sign-ins.
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: null, lostAt: NOW }));
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ lostAt: null, leaseUntil: NOW - 1 }));

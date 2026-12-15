@@ -238,8 +238,6 @@ export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: n
   const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
   const payload = { receiptId: receipt.id };
   yield* enqueueJobOnceSteps(q, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload, now: at });
-  // A recovery that stopped without recording a result, even one whose retries ran out, no
-  // longer stands, so the lost work ends and the turn runs again.
   const status = yield* jobStatusByKeySteps(q, jobKey);
   if (status === "pending" || status === "running") return true;
   return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;

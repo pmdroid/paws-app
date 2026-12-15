@@ -447,7 +447,6 @@ export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<Runne
     q.orm
       .select(assignmentColumns(w))
       .from(w)
-      // Lost work stays open only while Paws publishes its candidate; the runner no longer has it.
       .where(and(eq(w.runnerId, runnerId), isNull(w.endedAt), isNull(w.lostAt))),
   );
 }

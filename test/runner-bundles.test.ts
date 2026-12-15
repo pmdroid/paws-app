@@ -586,7 +586,6 @@ describe("run bundles", () => {
     const { runId, commandId } = r.access;
     const wait = { runId, commandId, generation: 1, deadline: clock + 60_000, wakeAt: clock };
     await db.transaction((q) => store.parkRunnerTurnWaitSteps(q, { ...wait, now: clock }));
-    // The heartbeat that no longer names the work finds recovery already scheduled.
     await db.transaction((q) => store.loseRunnerWorkSteps(q, runId, 1, clock));
     const awaiting = () =>
       db.transaction((q) => store.awaitLostPublicationSteps(q, runId, 1, clock));
@@ -600,17 +599,14 @@ describe("run bundles", () => {
 
   test("lost work waits for its published result, which a restarted Paws attaches to", async () => {
     const r = await waitingTurn("attach");
-    // The hung-run and live-wait paths ask after the heartbeat scheduled recovery: they wait.
     expect(await r.awaiting()).toBe(true);
     expect(await r.workRow()).toMatchObject({ endedAt: null, lostAt: clock });
     expect(await r.turnWait()).toMatchObject({ commandId: r.access.commandId, resultReady: false });
-    // A reconnecting runner gets no new grant for it, so it cannot submit a result of its own.
     const grant = work.issueGrant({ ...r.access, generation: 1 });
     await expect(grant).rejects.toThrow("fenced");
     await r.run();
     expect(r.tip()).toBe(r.candidate);
     expect(await r.awaiting()).toBe(true);
-    // Past every lease, a replacement process still finds the work and its recorded result.
     expect(await r.turnWait()).toMatchObject({ commandId: r.access.commandId, resultReady: true });
     const leased = (q: store.Q) =>
       store.leasedRunnerWorkCommandSteps(q, r.runId, Number.MAX_SAFE_INTEGER);

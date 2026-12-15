@@ -103,7 +103,6 @@ export async function fetchRunnerCandidate(input: {
   };
   await run(["check-ref-format", `refs/heads/${input.branch}`]);
   const bases = input.mainSha ? [input.baseSha, input.mainSha] : [input.baseSha];
-  // A restarted Paws may already have adopted this exact candidate from the branch tip.
   const held = (await run(["rev-parse", "--verify", `${input.ref}^{commit}`])).trim();
   if (held === input.candidateSha && held !== input.baseSha)
     return assertDescendsFromAny(run, bases, input.candidateSha);

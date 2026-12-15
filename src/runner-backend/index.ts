@@ -2491,10 +2491,7 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           };
-          // Paws publishes a lost run's sealed candidate itself; the turn then waits for that result.
-          // A recovery that stopped without a result ends the lost work for the retry below.
           let recovering = false;
-          let releaseChecked = false;
           const awaitingPublication = async () =>
             (recovering = await owned(function* (q) {
               const { runId: lostRunId, generation } = assigned;
@@ -2504,7 +2501,6 @@ export function createRemoteAgentRunner(options: {
                 yield* endLostRunnerWorkSteps(q, lostRunId, generation, now(), false);
               return false;
             }));
-          // Publication recovery outlives the turn's deadline: it ends with a result or ends the work.
           const pause = () =>
             whileJobSlotReleased(() =>
               watch.wait(
@@ -2556,9 +2552,7 @@ export function createRemoteAgentRunner(options: {
           };
           using watch = waker.watch(assigned.runId);
           // One pass always runs once the deadline is reached, so a result stored before it is read.
-          for (let pastDeadline = false; !pastDeadline;) {
-            // Work a heartbeat already marked lost may be awaiting its publication, so the turn
-            // waits for that instead of timing out while the lease is still valid.
+          for (let pastDeadline = false; ;) {
             if (now() >= deadline && !recovering && (await liveness())?.lostAt != null)
               await awaitingPublication();
             pastDeadline = now() >= deadline && !recovering;
@@ -2575,6 +2569,10 @@ export function createRemoteAgentRunner(options: {
               }
               const released = now() >= deadline ? await releasedBelowMinimum() : null;
               if (released) throw released;
+              if (recovering) {
+                await pause();
+                continue;
+              }
               // The runner's heartbeat no longer names this work, so it is gone, not just quiet.
               if ((await liveness())?.lostAt != null) {
                 const recovered = await owned(function* (q) {
@@ -3151,7 +3149,12 @@ export function createRemoteAgentRunner(options: {
               pastDeadline = false;
               continue;
             }
-            if (pastDeadline) break;
+            if (pastDeadline) {
+              const released = await releasedBelowMinimum();
+              if (released) throw released;
+              if (!recovering) break;
+              pastDeadline = false;
+            }
             // A long silence is checked against the runner. A question waits on a person, so its
             // wait is not silence. A runner that still names the command in its heartbeat keeps a
             // quiet tool call until the hung bound, where the agent is stopped all the same.
@@ -3239,18 +3242,9 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
               );
             }
-            if (pastDeadline) {
-              releaseChecked = true;
-              const released = await releasedBelowMinimum();
-              if (released) throw released;
-              // Releasing an old runner may hand its sealed candidate to publication recovery.
-              if (recovering) pastDeadline = false;
-            }
             await pause();
           }
           if (!complete) {
-            const released = releaseChecked ? null : await releasedBelowMinimum();
-            if (released) throw released;
             timedOut = true;
             if (assigned.type === "run" && assigned.checkpoint !== false)
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
@@ -3266,7 +3260,6 @@ export function createRemoteAgentRunner(options: {
           }
           if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
             throw new Error("Remote response task returned code work");
-          // A recovered result has no transcript from the lost runner to add.
           const lost = (await liveness())?.lostAt != null;
           if (assigned.type !== "checks" && options.transcripts && !lost) {
             await work.currentAsync(assigned.runId, assigned.generation);
@@ -3347,7 +3340,6 @@ export function createRemoteAgentRunner(options: {
             if (assigned.type !== "run" || !input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
-              // A restarted Paws may already have adopted the recovered candidate from the branch.
               const head = await candidateHead(assigned.repository);
               if (head !== baseSha && head !== complete.candidateSha)
                 throw new Error("Runner candidate base changed.");

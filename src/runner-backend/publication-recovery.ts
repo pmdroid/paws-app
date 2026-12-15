@@ -126,8 +126,6 @@ export function publicationRecoveryHandler(
     const label = `publication recovery run=${receipt.runId} generation=${receipt.generation}`;
     const recorded = (q: Q) => runnerResultForCommandSteps(q, key, receipt.commandId);
     if ((await store.run(recorded)) !== null) return;
-    // Without a push the lost work ends with its turn wait, so the lost-runner retry runs the turn.
-    // A handler that lost its claim, or one racing a recorded result, leaves the work alone.
     const giveUp = async (why: string) => {
       const ended = await store.transaction(function* (q) {
         if (!(yield* context.isCurrentSteps(q)) || (yield* recorded(q)) !== null) return false;

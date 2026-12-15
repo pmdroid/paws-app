@@ -80,6 +80,7 @@ type Fault =
   | "deadline"
   | "sealed"
   | "sealed-deadline"
+  | "sealed-below-minimum"
   | "sealed-refused";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
@@ -143,6 +144,15 @@ test("a runner lost after sealing its candidate gets it published once with no s
 
 test("a lost run whose publication outlasts its turn deadline waits for it instead of timing out", async () => {
   const result = await runRemoteFault("sealed-deadline");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.pushes, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a run released below the minimum at its deadline waits for its sealed candidate's publication", async () => {
+  const result = await runRemoteFault("sealed-below-minimum");
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
   expect(result.pushes, result.detail).toBe(1);
@@ -628,7 +638,6 @@ async function runRemoteFault(fault: Fault) {
             },
           }),
         }),
-    // Default mirrors: the candidate comes into the local mirror from the published branch.
     async fetchCandidate({ mirror: into, ref, branch }) {
       if (!sealed) throw new Error("Runner faults use stored candidates");
       await git(["--git-dir", into, "fetch", "-q", origin, `+refs/heads/${branch}:${ref}`]);
@@ -708,7 +717,8 @@ async function runRemoteFault(fault: Fault) {
               },
               ...((fault === "below-minimum-expired" ||
                 fault === "deadline" ||
-                fault === "sealed-deadline") &&
+                fault === "sealed-deadline" ||
+                fault === "sealed-below-minimum") &&
               runner.faultedAttempts === 0
                 ? { timeoutMs: 1_500 }
                 : {}),
@@ -877,12 +887,10 @@ async function runRemoteFault(fault: Fault) {
       event: { type: "checkpoint", reason: "interval", sha },
     });
   }
-  // The recovery job runs only after the lost turn's deadline has passed.
   let holdRecoveryUntil = 0;
   const loop = (async () => {
     while (!runner.stopped) {
       await recover();
-      // Another worker slot runs the recovery while the item's turn waits for its result.
       if (sealed && Date.now() >= holdRecoveryUntil) await jobs.tick([PUBLICATION_RECOVERY_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
@@ -1007,7 +1015,6 @@ async function runRemoteFault(fault: Fault) {
         if (command.type !== "run") continue;
         runner.turns++;
         if (sealed && runner.faulty) {
-          // The runner seals its candidate, then restarts without the command before it pushes.
           runner.faultedAttempts++;
           runner.faulty = false;
           const grant = { runnerId, runId: command.runId, commandId: command.id };
@@ -1029,6 +1036,11 @@ async function runRemoteFault(fault: Fault) {
           });
           const { branchName } = (await getWorkItem(db, command.itemId))!;
           if (fault === "sealed-deadline") holdRecoveryUntil = Date.now() + 3_000;
+          if (fault === "sealed-below-minimum") {
+            await recordRunnerHostStatus(db, runnerId, { runnerVersion: "0.1.0" }, Date.now());
+            live.set(command.id, { command, at: Date.now(), stuck: true });
+            continue;
+          }
           if (fault === "sealed-refused")
             await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, main]);
           await db.run((q) =>
