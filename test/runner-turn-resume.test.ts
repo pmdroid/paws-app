@@ -1,18 +1,23 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   claimNextJob,
   claimRun,
   createRunWaker,
   enqueueJob,
+  finishRunnerWorkSteps,
   getWorkItem,
   holdRunnerTurnWaitSteps,
+  insertRunnerResultSteps,
   INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
   PUBLICATION_RECOVERY_JOB,
+  publicationHeldWorkSteps,
   registerInstance,
+  reopenPublishedRunnerWorkSteps,
   whileJobSlotReleased,
   runOwner,
   runnerTurnWaitClaimedSteps,
@@ -339,6 +344,60 @@ test("a takeover of lost work with a sealed candidate re-attaches and schedules 
     });
     const recoveries = (await listJobs(f.db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
     expect(recoveries.map((j) => j.jobKey)).toEqual([`${PUBLICATION_RECOVERY_JOB}:${f.run.id}:1`]);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("the publication hold is read-only, spares a runner within its lease, and reopens ended work once", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { command, result } = await f.admit(1);
+    await seed(f.db, (q) =>
+      q.orm.insert(q.t.runBundle).values({
+        ...{ id: "bundle", workspaceId: f.workspaceId, repository: "fixture/repository" },
+        ...{ runId: f.run.id, itemId: f.item.id, commandId: command.id, generation: 1 },
+        ...{ kind: "candidate", sequence: 0, status: "ready", reservedAt: f.clock.at },
+        ...{ createdAt: f.clock.at, readyAt: f.clock.at, outcome: { stopReason: "end_turn" } },
+      }),
+    );
+    const held = () => f.db.run((q) => publicationHeldWorkSteps(q, f.run.id, f.clock.at));
+    const grants = () => f.db.run((q) => q.all(q.orm.select().from(q.t.runnerWorkGrant)));
+    const recoveries = async () =>
+      (await listJobs(f.db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
+    expect(await held()).toBeNull();
+    f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
+    expect(await held()).toMatchObject({ generation: 1, endedAt: null });
+    expect(await grants()).toHaveLength(1);
+    expect(await recoveries()).toEqual([]);
+
+    const payload = JSON.stringify(result);
+    const row = { runId: f.run.id, generation: 1, commandId: command.id, receivedAt: f.clock.at };
+    await f.db.transaction((q) => insertRunnerResultSteps(q, { ...row, payload }));
+    await f.db.transaction((q) => finishRunnerWorkSteps(q, f.run.id, 1, f.clock.at));
+    expect(await held()).toBeNull();
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.runnerWork)
+        .set({ lostAt: f.clock.at })
+        .where(eq(q.t.runnerWork.runId, f.run.id)),
+    );
+    const ended = (await held())!;
+    expect(ended).toMatchObject({ endedAt: f.clock.at, teardownConfirmedAt: f.clock.at });
+    const marks = { endedAt: ended.endedAt!, teardownConfirmedAt: ended.teardownConfirmedAt };
+    const reopen = () =>
+      f.db.transaction((q) => reopenPublishedRunnerWorkSteps(q, f.run.id, 1, marks));
+    await seed(f.db, (q) =>
+      q.orm.update(q.t.workItem).set({ cancelRequested: 1 }).where(eq(q.t.workItem.id, f.item.id)),
+    );
+    expect(await reopen()).toBe(false);
+    await seed(f.db, (q) =>
+      q.orm.update(q.t.workItem).set({ cancelRequested: 0 }).where(eq(q.t.workItem.id, f.item.id)),
+    );
+    expect(await reopen()).toBe(true);
+    expect(await reopen()).toBe(false);
+    expect(await held()).toMatchObject({ endedAt: null, teardownConfirmedAt: null });
+    expect(await recoveries()).toEqual([]);
   } finally {
     await f.close();
   }

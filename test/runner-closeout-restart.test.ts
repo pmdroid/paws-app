@@ -19,14 +19,17 @@ import {
   bindLinearSessionTask,
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
+  enqueueJob,
   getRun,
   getWorkItem,
   insertQueuedItem,
+  insertRunnerResultSteps,
   listJobs,
   listRunnerOverview,
   markRunSteps,
   openPawsStore,
   prepareShutdown,
+  PUBLICATION_RECOVERY_JOB,
   putWorkspaceUser,
   recordLinearInstallation,
   recoverOnStartup,
@@ -34,6 +37,7 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
+  wakeRunWatches,
   type Db,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
@@ -527,6 +531,11 @@ const results = async (f: Fixture) =>
     )
   ).length;
 
+const workRow = async (f: Fixture) =>
+  f.db.run((q) =>
+    q.one(q.orm.select().from(q.t.runnerWork).where(eq(q.t.runnerWork.runId, f.run.id))),
+  );
+
 const ended = async (f: Fixture) => {
   const [row] = await f.db.run((q) =>
     q.all(
@@ -598,6 +607,67 @@ test("a Closeout check run keeps running through a Paws restart and its report i
     expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
     expect(await results(f)).toBe(1);
     expect(await ended(f)).not.toBeNull();
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a takeover of expired work with a pending publication replays Closeout progress once and sends no cancel", async () => {
+  const f = await fixture();
+  try {
+    const command = await shutDownMidCommand(f, f.checks, true);
+    await f.expireRunnerLease();
+    const at = Date.now();
+    await seed(
+      f.db,
+      (q) =>
+        q.orm
+          .update(q.t.runnerWork)
+          .set({ leaseUntil: at - RUNNER_LEASE_GRACE_MS - 1 })
+          .where(eq(q.t.runnerWork.runId, f.run.id)),
+      (q) =>
+        q.orm.insert(q.t.runBundle).values({
+          ...{ id: "bundle", workspaceId: f.workspaceId, repository: "acme/fixture" },
+          ...{ runId: f.run.id, itemId: f.item.id, commandId: command.id, generation: 1 },
+          ...{ kind: "candidate", sequence: 0, status: "ready", reservedAt: at },
+          ...{ createdAt: at, readyAt: at, outcome: { stopReason: "end_turn" } },
+        }),
+    );
+    const jobKey = `${PUBLICATION_RECOVERY_JOB}:${f.run.id}:1`;
+    await enqueueJob(f.db, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload: {} });
+    const restored: string[] = [];
+    const resumed = f.services.backend.forItem(f.item.id)({
+      ...f.checks(new AbortController().signal),
+      closeoutProgress: {
+        record: async (event) => {
+          if (event.type === "started") restored.push(event.id);
+        },
+      },
+    });
+    await waitFor(async () => (await workRow(f))?.lostAt != null);
+    expect(restored).toEqual([]);
+    const result: RunnerResult = {
+      executionId: workspaceId(),
+      commandId: command.id,
+      role: "implementer",
+      stopReason: "end_turn",
+      timedOut: false,
+      cancelled: false,
+      authRequired: false,
+      agentExited: true,
+      candidateSha: f.head,
+      closeoutReport: REPORT,
+    };
+    const row = { runId: f.run.id, generation: 1, commandId: command.id, receivedAt: at };
+    await f.db.transaction((q) =>
+      insertRunnerResultSteps(q, { ...row, payload: JSON.stringify(result) }),
+    );
+    wakeRunWatches(f.db, f.run.id);
+    expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
+    expect(restored).toEqual(["long-test"]);
+    expect(f.placed).toHaveLength(1);
+    expect(await f.commandCount("cancel")).toBe(0);
+    expect(await results(f)).toBe(1);
   } finally {
     await f.close();
   }

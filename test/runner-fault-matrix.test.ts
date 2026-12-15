@@ -16,6 +16,8 @@ import {
   bindLinearSessionTask,
   consumeWorkspaceBootstrap,
   getWorkItem,
+  heartbeatInstance,
+  INSTANCE_DEAD_MS,
   listJobs,
   listRuns,
   listWorkItems,
@@ -25,6 +27,11 @@ import {
   releaseRunnerReservationSteps,
   reserveRunnerSlot,
   resumeUsagePauseNow,
+  runnerReservationHolder,
+  saveRunProfileSteps,
+  runnerTurnWaitSteps,
+  takeOverGoneRuns,
+  wakeRunnerTurnWaitSteps,
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
@@ -49,7 +56,7 @@ import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identi
 import { createRunnerPlacement, eligibleRunnersSteps } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -81,7 +88,8 @@ type Fault =
   | "sealed"
   | "sealed-deadline"
   | "sealed-below-minimum"
-  | "sealed-refused";
+  | "sealed-refused"
+  | "sealed-restart";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
 const SILENT_RUN_MS = 300;
@@ -157,6 +165,19 @@ test("a run released below the minimum at its deadline waits for its sealed cand
   expect(result.errors, result.detail).toEqual([]);
   expect(result.pushes, result.detail).toBe(1);
   expect(result.turns, result.detail).toBe(1);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a worker that stops after scheduling publication hands the turn to another worker, which attaches with the runner offline", async () => {
+  const result = await runRemoteFault("sealed-restart");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.takeOvers, result.detail).toBe(1);
+  expect(result.issueVmChecks, result.detail).toBe(0);
+  expect(result.pushes, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+  expect(result.results, result.detail).toBe(1);
+  expect(result.thoughts, result.detail).not.toContain(RUN_LOST);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
@@ -550,6 +571,8 @@ async function runRemoteFault(fault: Fault) {
     recovered: null as { restore: string | undefined; prompt: string } | null,
     pushes: 0,
     turns: 0,
+    takeOvers: 0,
+    issueVmChecks: 0,
   };
   const sealed = fault.startsWith("sealed");
   // The work this fake runner names in its heartbeat, for faults where the runner reports it.
@@ -594,75 +617,6 @@ async function runRemoteFault(fault: Fault) {
       undefined,
       terminated,
     );
-  const instanceId = await runnerFixtureInstance(db, clockNow());
-  const backend = createRemoteAgentRunner({
-    store: db,
-    instanceId,
-    now: clockNow,
-    work,
-    results: {
-      ...results,
-      async read(runId, generation, commandId) {
-        const entry = live.get(commandId);
-        if (entry?.advanced) entry.checked = true;
-        if (entry?.confirmed && !entry.advanced && !entry.stuck) {
-          entry.advanced = true;
-          const at = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
-          await advanceRunnerFixtureInstance(db, instanceId, at);
-          clock.held = at;
-        }
-        return results.read(runId, generation, commandId);
-      },
-    },
-    health,
-    placement: createRunnerPlacement({ store: db, now: clockNow }),
-    pollIntervalMs: 5,
-    ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
-    ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
-    ...(sealed
-      ? {}
-      : {
-          storedCandidates: () => ({
-            ref: gitRef,
-            async contains(tip, sha) {
-              return git(["--git-dir", origin, "merge-base", "--is-ancestor", sha, tip]).then(
-                () => true,
-                () => false,
-              );
-            },
-            async commit(sha) {
-              const [subject, parents] = (
-                await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
-              ).split("\n");
-              return { subject: subject!, parents: parents?.split(" ") ?? [] };
-            },
-          }),
-        }),
-    async fetchCandidate({ mirror: into, ref, branch }) {
-      if (!sealed) throw new Error("Runner faults use stored candidates");
-      await git(["--git-dir", into, "fetch", "-q", origin, `+refs/heads/${branch}:${ref}`]);
-    },
-    async checkpointBot() {
-      if (fault === "busy" && runner.faulty) {
-        runner.faultedAttempts++;
-        await seedRun(db, "occupant", (await listWorkItems(db))[0]!.id);
-        await reserveRunnerSlot(db, { runId: "occupant", runnerId, instanceId, now: clockNow() });
-      }
-      if (fault === "linear-503" && runner.faulty) {
-        runner.faultedAttempts++;
-        await createLinearClient({
-          auth: {
-            hasToken: async () => true,
-            ensureFresh: async () => "synthetic-linear-token",
-            forceRefresh: async () => "synthetic-linear-token",
-          },
-          fetch: async () => new Response("", { status: 503 }),
-        }).query("query { viewer { id } }");
-      }
-      return { appId: "1", login: "paws[bot]", id: 1 };
-    },
-  });
-
   const objects = createFakeRunFileObjects();
   const bundles = createRunBundles({ db, work, objects, key: randomBytes(32) });
   const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
@@ -681,76 +635,160 @@ async function runRemoteFault(fault: Fault) {
       subIssues: [],
     },
   ]);
-  const jobs = new JobLoop(db, systemClock);
-  jobs.register(
-    PUBLICATION_RECOVERY_JOB,
-    publicationRecoveryHandler(db, publish, (q, id, ws) => work.scopeSteps(q, id, ws), clockNow),
+  const recovery = publicationRecoveryHandler(
+    db,
+    publish,
+    (q, id, ws) => work.scopeSteps(q, id, ws),
+    clockNow,
   );
   const outbox = new OutboxDispatcher(db, systemClock);
   let reviews = 0;
-  const orchestrator = attachOrchestrator({
-    store: db,
-    jobs,
-    outbox,
-    pawsRoot: root,
-    home: root,
-    tracker,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
-    githubMirrors: sealed,
-    githubForRepository: () => binding,
-    retryBaseMs: 10,
-    placementPollMs: 5,
-    launch() {
-      return { command: "/forbidden-local-agent", args: [] };
-    },
-    remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
+  function startWorker(instanceId: string, offlineIssueVm = false) {
+    const backend = createRemoteAgentRunner({
+      store: db,
+      instanceId,
+      now: clockNow,
+      work,
+      results: {
+        ...results,
+        async read(runId, generation, commandId) {
+          const entry = live.get(commandId);
+          if (entry?.advanced) entry.checked = true;
+          if (entry?.confirmed && !entry.advanced && !entry.stuck) {
+            entry.advanced = true;
+            const at = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
+            await advanceRunnerFixtureInstance(db, instanceId, at);
+            clock.held = at;
+          }
+          return results.read(runId, generation, commandId);
+        },
       },
-      agentForItem(itemId) {
-        return async (options: RunAgentOptions): Promise<RunAgentResult> => {
-          if (options.role === "implementer")
-            return backend.forItem(itemId)({
-              ...options,
-              async networkGit() {
-                throw new Error("Runner faults use the fixture GitHub API");
+      health,
+      placement: createRunnerPlacement({ store: db, now: clockNow }),
+      pollIntervalMs: 5,
+      ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
+      ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
+      ...(sealed
+        ? {}
+        : {
+            storedCandidates: () => ({
+              ref: gitRef,
+              async contains(tip, sha) {
+                return git(["--git-dir", origin, "merge-base", "--is-ancestor", sha, tip]).then(
+                  () => true,
+                  () => false,
+                );
               },
-              ...((fault === "below-minimum-expired" ||
-                fault === "deadline" ||
-                fault === "sealed-deadline" ||
-                fault === "sealed-below-minimum") &&
-              runner.faultedAttempts === 0
-                ? { timeoutMs: 1_500 }
-                : {}),
-            });
-          const sessionId = `review-${++reviews}`;
-          if (!options.prepareOnly)
-            await options.onEvent?.({
-              type: "session_update",
-              sessionId,
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "[]" },
+              async commit(sha) {
+                const [subject, parents] = (
+                  await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
+                ).split("\n");
+                return { subject: subject!, parents: parents?.split(" ") ?? [] };
               },
-            });
-          return {
-            role: options.role,
-            sessionId,
-            identity: {
-              session: sessionId,
-              model: "fixture-review-model",
-              provider: providerFor(options.profile!.agent),
+            }),
+          }),
+      async fetchCandidate({ mirror: into, ref, branch }) {
+        if (!sealed) throw new Error("Runner faults use stored candidates");
+        await git(["--git-dir", into, "fetch", "-q", origin, `+refs/heads/${branch}:${ref}`]);
+      },
+      async checkpointBot() {
+        if (fault === "busy" && runner.faulty) {
+          runner.faultedAttempts++;
+          await seedRun(db, "occupant", (await listWorkItems(db))[0]!.id);
+          await reserveRunnerSlot(db, { runId: "occupant", runnerId, instanceId, now: clockNow() });
+        }
+        if (fault === "linear-503" && runner.faulty) {
+          runner.faultedAttempts++;
+          await createLinearClient({
+            auth: {
+              hasToken: async () => true,
+              ensureFresh: async () => "synthetic-linear-token",
+              forceRefresh: async () => "synthetic-linear-token",
             },
-            stopReason: "end_turn",
-            timedOut: false,
-            cancelled: false,
-            authRequired: false,
-            agentExited: true,
-          };
-        };
+            fetch: async () => new Response("", { status: 503 }),
+          }).query("query { viewer { id } }");
+        }
+        return { appId: "1", login: "paws[bot]", id: 1 };
       },
-    },
-  });
+    });
+
+    const jobs = new JobLoop(db, systemClock);
+    if (fault !== "sealed-restart") jobs.register(PUBLICATION_RECOVERY_JOB, recovery);
+    const orchestrator = attachOrchestrator({
+      store: db,
+      ...(fault === "sealed-restart" ? { instanceId } : {}),
+      ...(offlineIssueVm && {
+        // oxlint-disable-next-line require-yield
+        *issueVm() {
+          runner.issueVmChecks++;
+          return { wait: "Waiting for its issue VM runner to come online" };
+        },
+      }),
+      jobs,
+      outbox,
+      pawsRoot: root,
+      home: root,
+      tracker,
+      repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+      githubMirrors: sealed,
+      githubForRepository: () => binding,
+      retryBaseMs: 10,
+      placementPollMs: 5,
+      launch() {
+        return { command: "/forbidden-local-agent", args: [] };
+      },
+      remoteExecution: {
+        agentForSession() {
+          throw new Error("This fixture does not request a routing helper");
+        },
+        agentForItem(itemId) {
+          return async (options: RunAgentOptions): Promise<RunAgentResult> => {
+            if (options.role === "implementer")
+              return backend.forItem(itemId)({
+                ...options,
+                async networkGit() {
+                  throw new Error("Runner faults use the fixture GitHub API");
+                },
+                ...((fault === "below-minimum-expired" ||
+                  fault === "deadline" ||
+                  fault === "sealed-deadline" ||
+                  fault === "sealed-below-minimum") &&
+                runner.faultedAttempts === 0
+                  ? { timeoutMs: 1_500 }
+                  : {}),
+              });
+            const sessionId = `review-${++reviews}`;
+            if (!options.prepareOnly)
+              await options.onEvent?.({
+                type: "session_update",
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "[]" },
+                },
+              });
+            return {
+              role: options.role,
+              sessionId,
+              identity: {
+                session: sessionId,
+                model: "fixture-review-model",
+                provider: providerFor(options.profile!.agent),
+              },
+              stopReason: "end_turn",
+              timedOut: false,
+              cancelled: false,
+              authRequired: false,
+              agentExited: true,
+            };
+          };
+        },
+      },
+    });
+
+    return { instanceId, jobs, orchestrator };
+  }
+  let worker = startWorker(await runnerFixtureInstance(db, clockNow()));
 
   if (fault === "unpaired") await db.run((q) => runnerRow(q, { status: "paused" }));
   let recovering: Promise<void> | null = null;
@@ -797,7 +835,7 @@ async function runRemoteFault(fault: Fault) {
     ))!.state;
     if (fault === "busy")
       await db.transaction(function* (q) {
-        yield* releaseRunnerReservationSteps(q, "occupant", instanceId);
+        yield* releaseRunnerReservationSteps(q, "occupant", worker.instanceId);
         yield* q.exec(q.orm.delete(q.t.run).where(eq(q.t.run.id, "occupant")));
       });
     runner.heldSlots = (await db.run((q) =>
@@ -888,10 +926,52 @@ async function runRemoteFault(fault: Fault) {
     });
   }
   let holdRecoveryUntil = 0;
+  const restart = { stopped: false, recovering: false };
+  async function stopFirstWorker() {
+    const recoveries = (await listJobs(db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
+    if (restart.stopped || recoveries.length === 0) return;
+    restart.stopped = true;
+    runner.stale = true;
+    await worker.orchestrator.shutdown().catch(() => undefined);
+    await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
+    const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
+    next.jobs.register(
+      JOB_KIND.runnerTurn,
+      runnerTurnWaitHandler(db, {
+        instanceId: next.instanceId,
+        takeOver: (only) => {
+          runner.takeOvers++;
+          return takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
+        },
+      }),
+    );
+    worker = next;
+    const runId = (await listRuns(db))[0]!.id;
+    await expireLease(runId, 120_000, 1 + RUNNER_LEASE_GRACE_MS);
+    await db.run(function* (q) {
+      const kept = q.orm.select().from(q.t.runProfile).where(eq(q.t.runProfile.runId, runId));
+      const { candidate: _, ...snapshot } = (yield* q.one(kept))!.snapshot as object & {
+        candidate?: unknown;
+      };
+      yield* saveRunProfileSteps(q, runId, snapshot, Date.now());
+    });
+    const wait = (await db.run((q) => runnerTurnWaitSteps(q, runId)))!;
+    await db.transaction((q) => wakeRunnerTurnWaitSteps(q, wait, Date.now()));
+  }
+  async function recoverAfterAttach() {
+    const runId = (await listRuns(db))[0]?.id;
+    if (restart.recovering || !runId) return;
+    if ((await runnerReservationHolder(db, runId, Date.now())) !== worker.instanceId) return;
+    restart.recovering = true;
+    worker.jobs.register(PUBLICATION_RECOVERY_JOB, recovery);
+  }
   const loop = (async () => {
     while (!runner.stopped) {
       await recover();
-      if (sealed && Date.now() >= holdRecoveryUntil) await jobs.tick([PUBLICATION_RECOVERY_JOB]);
+      if (fault === "sealed-restart") await stopFirstWorker();
+      if (restart.stopped) await recoverAfterAttach();
+      if (sealed && Date.now() >= holdRecoveryUntil && (!restart.stopped || restart.recovering))
+        await worker.jobs.tick([PUBLICATION_RECOVERY_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
         unreachable = undefined;
@@ -1168,7 +1248,7 @@ async function runRemoteFault(fault: Fault) {
         locate: (path) => (path === mirror ? { ...binding, owner: "acme", repo: "fixture" } : null),
       }),
     );
-    await orchestrator.onLinearEvent({
+    await worker.orchestrator.onLinearEvent({
       dedupeKey: "created:issue",
       deliveryId: null,
       source: "webhook",
@@ -1204,7 +1284,7 @@ async function runRemoteFault(fault: Fault) {
       tracker,
       lifecycle,
     });
-    await orchestrator.reconcileExecution();
+    await worker.orchestrator.reconcileExecution();
     const deadline = Date.now() + 45_000;
     while (
       Date.now() < deadline &&
@@ -1212,7 +1292,7 @@ async function runRemoteFault(fault: Fault) {
         (await getWorkItem(db, item.id))?.state ?? "",
       )
     ) {
-      const ran = await jobs.tick();
+      const ran = await worker.jobs.tick();
       await recover();
       if (ran === null) {
         await outbox.tick();
@@ -1243,6 +1323,9 @@ async function runRemoteFault(fault: Fault) {
       recovered: runner.recovered,
       pushes: runner.pushes,
       turns: runner.turns,
+      takeOvers: runner.takeOvers,
+      issueVmChecks: runner.issueVmChecks,
+      results: (await db.run((q) => q.all(q.orm.select().from(q.t.runnerResult)))).length,
       questions: await db.run((q) =>
         q.all(
           q.orm
@@ -1270,12 +1353,13 @@ async function runRemoteFault(fault: Fault) {
         ),
         progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
         faultedAttempts: runner.faultedAttempts,
+        takeOvers: runner.takeOvers,
       }),
     };
   } finally {
     runner.stopped = true;
     await loop;
-    await orchestrator.shutdown().catch(() => undefined);
+    await worker.orchestrator.shutdown().catch(() => undefined);
     useGitReader(null);
     await close();
     rmSync(root, { recursive: true, force: true });
