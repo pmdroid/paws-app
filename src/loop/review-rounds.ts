@@ -8,6 +8,7 @@ import {
   type Db,
 } from "../db";
 import type { taskReviewRecords } from "../closeout";
+import { reviewFindingKey } from "../core";
 import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
@@ -18,32 +19,34 @@ export function reviewRoundLimit(detail: string | null | undefined): number | nu
   return match ? Number(match[1]) : null;
 }
 
-type ReviewRecord = Awaited<ReturnType<typeof taskReviewRecords>>[number];
-
-/** Whether the last two review rounds each reported a P1 at a location the round before did not report. */
 export function newP1sTwoRoundsRunning(
-  records: readonly ReviewRecord[],
-  order: (head: string) => number,
+  records: Awaited<ReturnType<typeof taskReviewRecords>>,
+  heads: readonly string[],
+  reviews: readonly string[],
 ): boolean {
-  const latest = new Map<string, ReviewRecord>();
-  for (const record of records) {
+  const latest = new Map<string, (typeof records)[number]>();
+  for (const record of records.filter((entry) => reviews.includes(entry.itemId))) {
     const key = `${record.head} ${record.itemId}`;
     if ((latest.get(key)?.attempt ?? 0) <= record.attempt) latest.set(key, record);
   }
-  const heads = [...new Set(records.map((record) => record.head))].sort(
-    (left, right) => order(left) - order(right),
-  );
-  const findings = (index: number) =>
+  const rounds = heads.map((head) =>
     [...latest.values()]
-      .filter((record) => record.head === heads[index])
-      .flatMap((record) => record.findings);
-  const fresh = (index: number) => {
-    const before = new Set(findings(index - 1).map((finding) => finding.location.trim()));
-    return findings(index).some(
-      (finding) => finding.severity === "P1" && !before.has(finding.location.trim()),
+      .filter((record) => record.head === head)
+      .flatMap((record) =>
+        record.findings.map(
+          ({ severity, location, explanation }) =>
+            [
+              severity,
+              record.itemId + reviewFindingKey({ repository: "", location, text: explanation }),
+            ] as const,
+        ),
+      ),
+  );
+  const fresh = (index: number) =>
+    rounds[index]!.some(
+      ([level, key]) => level === "P1" && !rounds[index - 1]?.some((p) => p[1] === key),
     );
-  };
-  return heads.length >= 2 && fresh(heads.length - 1) && fresh(heads.length - 2);
+  return rounds.length >= 2 && fresh(rounds.length - 1) && fresh(rounds.length - 2);
 }
 
 /**
