@@ -615,19 +615,10 @@ export async function reviewRecordsAt(
 export async function taskReviewRecords(
   taskId: string,
   pawsHome?: string,
-): Promise<
-  Array<{
-    itemId: string;
-    head: string;
-    policyDigest: string;
-    attempt: number;
-    findings: Finding[];
-  }>
-> {
+): Promise<Array<{ itemId: string; head: string; attempt: number; findings: Finding[] }>> {
   const records = await reviewRecordsSince(evidencePath(taskId, pawsHome), []);
   return records.map((record) => ({
     itemId: record.itemId,
-    policyDigest: record.policyDigest,
     head: record.head,
     attempt: record.attempt,
     findings: record.findings.map((finding) => ({

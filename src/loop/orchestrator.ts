@@ -339,7 +339,6 @@ import {
   bugClass,
   snapshotRetryBaseline,
   storedReviewFindings,
-  taskReviewRecords,
   loggedSessionCloseout,
   readTaskSessionCloseout,
   sessionCloseoutPath,
@@ -8610,6 +8609,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (await this.askReviewRounds(current, sessionId, result, context, stop?.early ?? null))
     )
       return;
+    if (stop?.early)
+      context.summary = `${context.summary}\n\nRounds ${stop.early} and ${stop.early - 1} each found new P1s, so the fixes aren't converging.`;
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? `${repository.owner}/${repository.repo}` : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
@@ -8776,8 +8777,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           await this.closeoutRoundOrder(item),
         );
         const heads = rounds.map((round) => round.head);
-        const records = await taskReviewRecords(itemPathId(item), this.options.pawsRoot);
-        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, runs, records))
+        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, runs))
           return { early: rounds.length };
       } catch (caught) {
         journalCaught(

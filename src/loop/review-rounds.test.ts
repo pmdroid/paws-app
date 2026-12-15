@@ -329,34 +329,21 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
 });
 
 test("two rounds running with new P1s use each round's judged failed reviews and locations", () => {
-  const early = (...rounds: string[][]) => {
-    const lines = rounds.flatMap((round, index) =>
-      round.map((line, at) => [`h${index}`, at + 1, ...line.split("|")] as const),
-    );
-    return newP1sTwoRoundsRunning(
+  const early = (...rounds: string[][]) =>
+    newP1sTwoRoundsRunning(
       rounds.map((_, index) => `h${index}`),
       rounds.map((round, index) => ({
-        ...{ head: `h${index}`, decision: "failed", policyDigest: "p" },
-        steps: round.map((line, at) => {
-          const [id, state, , , pre, failOn = "P1"] = line.split("|");
+        ...{ head: `h${index}`, decision: "failed" },
+        steps: round.map((line) => {
+          const [id, state, severity, location, pre, failOn = "P1"] = line.split("|");
+          const findings = `${severity} ${location}: worded ${index}\nacross lines`;
           return {
-            id,
-            attempt: at + 1,
-            kind: "review",
-            state,
-            failOn,
+            ...{ id, kind: "review", state, failOn, findings, findingSeverities: [severity] },
             preExisting: pre ? [0] : [],
           };
         }),
       })) as never,
-      lines.map(([head, attempt, itemId, , severity, location]) => ({
-        ...{ head, attempt, itemId: itemId!, policyDigest: "p" },
-        findings: [
-          { severity: severity as "P1", location: location!, explanation: head, evidence: "" },
-        ],
-      })),
     );
-  };
   expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1|b.ts:2"])).toBe(true);
   expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1| a.ts:1 "])).toBe(false);
   expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c:3"])).toBe(

@@ -8,11 +8,9 @@ import {
   type WorkItemRecord,
   type Db,
 } from "../db";
-import type { taskReviewRecords } from "../closeout";
 import { reviewRoundsDetail, type StoredQuestion } from "../questions";
 import type { CloseoutHelp } from "./closeout-help";
 import { askWithLinkSteps } from "./link-ask";
-import { acceptedReviewRecords } from "./open-findings";
 
 /** The rounds a Keep going grants, read from the exhausted check: "4 of 4 allowed failed review attempts used." */
 export function reviewRoundLimit(detail: string | null | undefined): number | null {
@@ -23,29 +21,31 @@ export function reviewRoundLimit(detail: string | null | undefined): number | nu
 export function newP1sTwoRoundsRunning(
   heads: readonly string[],
   runs: readonly CloseoutProgressRecord[],
-  records: Awaited<ReturnType<typeof taskReviewRecords>>,
 ): boolean {
   const latest = new Map(
     runs
       .filter((run) => run.decision !== null && run.decision !== "superseded")
       .map((run) => [run.head, run]),
   );
-  const rounds = heads.map((head) => {
-    const run = latest.get(head);
-    return acceptedReviewRecords(
-      (run?.steps ?? []).filter(
+  const rounds = heads.map((head) =>
+    (latest.get(head)?.steps ?? [])
+      .filter(
         (step) => step.kind === "review" && (step.state === "failed" || step.state === "exhausted"),
+      )
+      .flatMap((step) =>
+        (step.findings ?? "").split(/\n(?=P[0-3] )/).flatMap((line, index) => {
+          const severity = step.findingSeverities?.[index];
+          const location = /^P[0-3] (.*?): /s.exec(line)?.[1];
+          return severity &&
+            location !== undefined &&
+            step.failOn &&
+            severity <= step.failOn &&
+            !step.preExisting?.includes(index)
+            ? [{ severity, location }]
+            : [];
+        }),
       ),
-      records.filter((record) => record.head === head && record.policyDigest === run?.policyDigest),
-    ).flatMap(({ review, record }) =>
-      record.findings.filter(
-        (finding, index) =>
-          !review.preExisting?.includes(index) &&
-          review.failOn != null &&
-          finding.severity <= review.failOn,
-      ),
-    );
-  });
+  );
   const fresh = (index: number) =>
     rounds[index]!.some(
       (finding) =>
@@ -79,6 +79,9 @@ export async function askReviewRounds(
       runId: item.currentRunId,
       kind: "rounds",
       head: input.help.head,
+      ...(input.rounds.early
+        ? { title: `Review rounds aren't converging on ${input.help.head.slice(0, 7)}.` }
+        : {}),
       detail: reviewRoundsDetail(input.rounds),
       ...(input.findings ? { findings: input.findings } : {}),
       rounds: input.rounds,
