@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  chownSync,
   constants,
   copyFileSync,
   existsSync,
@@ -63,6 +64,12 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   const statePath = join(options.root, "state.json");
   mkdirSync(bundles, { recursive: true, mode: 0o700 });
   let state = readState();
+  for (const home of new Set([
+    ...agentHomes,
+    ...Object.keys(state.homes),
+    ...Object.keys(state.folders ?? {}),
+  ]))
+    repairHome(home);
   const holds = new Map<string, { home: string; folder?: string }>();
   let syncing: Promise<void> | undefined;
   let queued: readonly RunnerSkill[] | undefined;
@@ -124,12 +131,14 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
 
   /** A directory under `home` that is ours to write: created for the owner, never a symlink. */
-  function ownedDirectory(home: string, relative: string): string {
+  function ownedDirectory(home: string, relative: string, mode = 0o2770): string {
+    const gid = lstatSync(home).gid;
     let path = home;
     for (const part of relative.split("/")) {
       path = join(path, part);
       try {
         mkdirSync(path, { mode: 0o770 });
+        share(path, gid, mode);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         journalCaught(error, "skills.ownedDirectory.mkdirSync", null, "path may already exist");
@@ -138,16 +147,27 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     }
     return path;
   }
-  function copyTree(from: string, to: string) {
+  function copyTree(from: string, to: string, gid: number) {
     mkdirSync(to, { mode: 0o750 });
+    share(to, gid, 0o2750);
     for (const entry of readdirSync(from)) {
       const source = join(from, entry);
       const target = join(to, entry);
-      if (lstatSync(source).isDirectory()) copyTree(source, target);
+      if (lstatSync(source).isDirectory()) copyTree(source, target, gid);
       else {
         copyFileSync(source, target, constants.COPYFILE_EXCL);
-        chmodSync(target, sharedMode(lstatSync(source).mode));
+        share(target, gid, sharedMode(lstatSync(source).mode));
       }
+    }
+  }
+  function repairHome(home: string) {
+    const skills = join(home, ".paws-skills");
+    try {
+      if (!lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) return;
+      repairTree(skills, lstatSync(home).gid);
+    } catch (error) {
+      journalCaught(error, "skills.repairHome.repairTree", null);
+      report(error);
     }
   }
   /**
@@ -159,7 +179,7 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     const folder = ownedDirectory(home, RUNNER_SKILL_FOLDERS[agent]);
     const staged = join(staging, `${skill.name}.${randomUUID()}`);
     try {
-      copyTree(bundlePath(skill.sha256), staged);
+      copyTree(bundlePath(skill.sha256), staged, lstatSync(home).gid);
       removeFolder(home, agent, skill.name);
       renameSync(staged, join(folder, skill.name));
     } finally {
@@ -195,13 +215,17 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     if (!existsSync(target)) {
       const name = `${id}.${randomUUID()}`;
       const staging = ownedDirectory(home, ".paws-skills");
-      ownedDirectory(staging, name);
+      ownedDirectory(home, `.paws-skills/${name}`, 0o2750);
       try {
         for (const skill of state.desired)
           for (const agent of versionedAgents(skill))
             copyTree(
               bundlePath(skill.sha256),
-              join(ownedDirectory(staging, `${name}/${RUNNER_SKILL_FOLDERS[agent]}`), skill.name),
+              join(
+                ownedDirectory(home, `.paws-skills/${name}/${RUNNER_SKILL_FOLDERS[agent]}`, 0o2750),
+                skill.name,
+              ),
+              lstatSync(home).gid,
             );
         renameSync(join(staging, name), target);
       } finally {
@@ -399,6 +423,24 @@ function versionedAgents(skill: RunnerSkill): RunnerSkillAgent[] {
 
 function sharedMode(mode: number): number {
   return mode & 0o111 ? 0o750 : 0o640;
+}
+
+function share(path: string, gid: number, mode: number): void {
+  try {
+    chownSync(path, -1, gid);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    journalCaught(error, "skills.share.chownSync", null, "runner is not in the home's group");
+  }
+  chmodSync(path, mode);
+}
+
+function repairTree(path: string, gid: number): void {
+  const info = lstatSync(path);
+  if (info.isSymbolicLink()) return;
+  if (!info.isDirectory()) return share(path, gid, sharedMode(info.mode));
+  share(path, gid, (info.mode & 0o770) | 0o2750);
+  for (const entry of readdirSync(path)) repairTree(join(path, entry), gid);
 }
 
 function shareTree(path: string): void {

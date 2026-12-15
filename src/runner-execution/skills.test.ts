@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
   chmodSync,
+  chownSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -36,6 +37,15 @@ const keepsSetgid = (() => {
     rmSync(probe, { recursive: true, force: true });
   }
 })();
+const otherGroup = process.getgroups?.().find((gid) => gid !== owner.gid);
+
+function readableTree(path: string, gid: number): string[] {
+  const info = statSync(path);
+  const wrong =
+    info.gid !== gid || (info.mode & (info.isDirectory() ? 0o2050 : 0o040)) === 0 ? [path] : [];
+  if (!info.isDirectory()) return wrong;
+  return [...wrong, ...readdirSync(path).flatMap((entry) => readableTree(join(path, entry), gid))];
+}
 
 async function bundle(
   name: string,
@@ -404,5 +414,43 @@ describe("runner skill installer", () => {
     );
     await open().sync([skill]);
     expect(mode(join(installed, "scripts/run.sh"))).toBe(0o750);
+  });
+
+  test.skipIf(!keepsSetgid || otherGroup === undefined)(
+    "builds the Claude and Codex folders in the home's group under a restrictive umask",
+    async () => {
+      const { installer, served, home, skills, errors } = setup([homeA]);
+      chownSync(home(homeA), -1, otherGroup!);
+      const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+      served.set("impeccable@2.4.1", bytes);
+      const umask = process.umask(0o077);
+      try {
+        await installer.sync([skill]);
+      } finally {
+        process.umask(umask);
+      }
+      expect(errors).toEqual([]);
+      const set = skills(home(homeA));
+      for (const folder of [".claude/skills", ".codex/skills"])
+        expect(readdirSync(join(set, folder))).toEqual(["impeccable"]);
+      expect(readableTree(join(home(homeA), ".paws-skills"), otherGroup!)).toEqual([]);
+      expect(mode(set)).toBe(0o2750);
+      expect(mode(join(home(homeA), ".paws-skills/versions"))).toBe(0o2770);
+    },
+  );
+
+  test("repairs a 0700 version folder when the runner starts", async () => {
+    const { installer, open, served, home, skills } = setup([homeA]);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    await installer.sync([skill]);
+    const set = skills(home(homeA));
+    for (const path of [set, join(set, ".codex/skills"), join(set, ".claude/skills")])
+      chmodSync(path, 0o700);
+    chmodSync(join(set, ".codex/skills/impeccable/SKILL.md"), 0o600);
+    open();
+    expect(readableTree(join(home(homeA), ".paws-skills"), owner.gid)).toEqual([]);
+    expect(mode(set) & 0o777).toBe(0o750);
+    expect(mode(join(set, ".codex/skills/impeccable/SKILL.md"))).toBe(0o640);
   });
 });
