@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -193,6 +194,22 @@ describe("runner skill installer", () => {
         expect(existsSync(join(skills(base), folder, "impeccable"))).toBe(false);
     expect(existsSync(join(home(homeA), ".claude/skills/own"))).toBe(true);
     expect(installer.installed()).toEqual([]);
+  });
+
+  test("repairs account homes missing from its state and leaves symlinked ones alone", () => {
+    const { open, home, state } = setup([homeA]);
+    const accounts = join(home(homeA), ".paws-accounts");
+    const outside = join(state, "..", "outside");
+    const folders = [join(accounts, "b1"), outside].map((base) => {
+      const folder = join(base, ".paws-skills/versions/x/.codex");
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      chmodSync(folder, 0o700);
+      return folder;
+    });
+    symlinkSync(outside, join(accounts, "b2"));
+    rmSync(join(state, "state.json"), { force: true });
+    open();
+    expect(folders.map((folder) => mode(folder) & 0o777)).toEqual([0o750, 0o700]);
   });
 
   test.skipIf(!keepsSetgid)(
@@ -446,7 +463,7 @@ describe("runner skill installer", () => {
     const { installer, served, home, skills } = setup([homeA]);
     chmodSync(home(homeA), 0o750);
     chownSync(home(homeA), -1, 65534);
-    for (const ancestor of [join(home(homeA), ".."), join(home(homeA), "../..")])
+    for (const ancestor of [join(home(homeA), ".."), join(home(homeA), "../.."), tmpdir()])
       chmodSync(ancestor, 0o711);
     const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
     served.set("impeccable@2.4.1", bytes);
@@ -481,15 +498,18 @@ describe("runner skill installer", () => {
     const set = skills(home(homeA));
     for (const path of [join(home(homeA), ".paws-skills/versions"), set]) chmodSync(path, 0o2770);
     chmodSync(join(set, ".codex"), 0o2700);
-    const original = fs.chmodSync;
-    const chmod = spyOn(fs, "chmodSync").mockImplementation((path, wanted) => {
+    chmodSync(join(set, ".claude"), 0o2755);
+    const original = fs.fchmodSync;
+    const chmod = spyOn(fs, "fchmodSync").mockImplementation((fd, wanted) => {
       if (Number(wanted) & 0o2000) throw Object.assign(new Error("refused"), { code: "EPERM" });
-      original(path, wanted);
+      original(fd, wanted);
     });
     open();
     chmod.mockRestore();
     expect(errors).toEqual([]);
     const versions = join(home(homeA), ".paws-skills/versions");
-    expect([versions, set, join(set, ".codex")].map(mode)).toEqual([0o2770, 0o2770, 0o750]);
+    expect([versions, set, join(set, ".codex"), join(set, ".claude")].map(mode)).toEqual([
+      0o2770, 0o2770, 0o750, 0o750,
+    ]);
   });
 });
