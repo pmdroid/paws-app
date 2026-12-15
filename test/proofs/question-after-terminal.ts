@@ -38,10 +38,15 @@ export default {
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
-    const shown = await proof.waitFor("the question reaches Linear", async () =>
-      proof.linear.questions.some((q) => q.body.includes(FAILURE)),
+    const elicitations = async () =>
+      (await listOutbox(proof.store, session)).filter((row) => row.op === "elicitation");
+    const shown = await proof.waitFor(
+      "the question reaches Linear and its delivery is recorded",
+      async () =>
+        proof.linear.questions.some((q) => q.body.includes(FAILURE)) &&
+        (await elicitations()).some((row) => row.status === "sent"),
     );
-    const rows = (await listOutbox(proof.store, session)).filter((row) => row.op === "elicitation");
+    const rows = await elicitations();
     proof.expect(
       "the question after the terminal response is delivered, not dropped by the session fence",
       shown && rows.length === 1 && rows[0]!.status === "sent" && rows[0]!.delivery === "ordered",

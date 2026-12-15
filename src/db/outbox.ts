@@ -1111,8 +1111,7 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     row.orderingKey &&
     (delivery === "progress" ||
       (delivery === "critical" &&
-        (row.op === "elicitation" ||
-          ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? "")))) &&
+        ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? ""))) &&
     (yield* q.one(
       q.orm
         .select({ id: outbox.id })
@@ -1223,7 +1222,10 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     !inserted ||
     blocked ||
     !row.orderingKey ||
-    !["critical", "terminal", "stop"].includes(delivery)
+    !(
+      ["critical", "terminal", "stop"].includes(delivery) ||
+      (delivery === "ordered" && row.op === "elicitation")
+    )
   )
     return inserted?.id ?? null;
   const supersedesCritical =
