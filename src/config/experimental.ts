@@ -11,6 +11,7 @@ export type ExperimentalSettings = {
   moveStoredSessions: boolean;
   mcpServers: boolean;
   slackAgent: boolean;
+  pullRequestArtifacts: boolean;
 };
 
 const KEYS = {
@@ -19,6 +20,7 @@ const KEYS = {
   moveStoredSessions: "move_stored_sessions",
   mcpServers: "mcp_servers",
   slackAgent: "slack_agent",
+  pullRequestArtifacts: "pull_request_artifacts",
 } as const;
 
 /** Counts every change of `slack_agent`, so work stamped before a change never runs after it. */
@@ -43,6 +45,7 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
     moveStoredSessions: table[KEYS.moveStoredSessions] === true,
     mcpServers: table[KEYS.mcpServers] === true,
     slackAgent: table[KEYS.slackAgent] === true,
+    pullRequestArtifacts: table[KEYS.pullRequestArtifacts] === true,
   };
 }
 
@@ -62,7 +65,7 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
     entries.some(([key, enabled]) => !Object.hasOwn(KEYS, key) || typeof enabled !== "boolean")
   )
     throw new Error(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers or slackAgent, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, slackAgent or pullRequestArtifacts, true or false",
     );
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
@@ -84,6 +87,7 @@ export async function writeExperimentalSettings(
         [KEYS.moveStoredSessions]: after.moveStoredSessions,
         [KEYS.mcpServers]: after.mcpServers,
         [KEYS.slackAgent]: after.slackAgent,
+        [KEYS.pullRequestArtifacts]: after.pullRequestArtifacts,
         ...(before.slackAgent !== after.slackAgent
           ? { [SLACK_AGENT_REVISION]: revision + 1 }
           : revision > 0
