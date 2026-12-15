@@ -231,6 +231,7 @@ import {
   getTaskModeSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  publicationHeldWorkSteps,
   listWorkItemEventRowsSteps,
   isWorkItemRepositoryQuestionSteps,
   saveLinearSessionContextSteps,
@@ -4508,7 +4509,7 @@ export class Orchestrator {
     const issueVmWait = "Wait for the repository's issue VM.";
     const { issueVm } = this.options;
     const placeIssueVm =
-      issueVm && !readString(payload, "admissionRunnerId")
+      issueVm && !readString(payload, "admissionRunnerId") && !(await this.heldByPublication(item))
         ? (current: WorkItemRecord, ownFirst = false) =>
             prepareIssueVm(this.issueVmPlacementState(), current, issueVm, ownFirst)
         : undefined;
@@ -5620,7 +5621,10 @@ export class Orchestrator {
       try {
         const remote = Boolean(this.options.remoteExecution);
         const early = remote ? await this.adoptBranchArrivals(item, controller.signal) : "";
-        if (!(await this.readProfileSnapshot(run.id))?.candidate)
+        if (
+          !(await this.readProfileSnapshot(run.id))?.candidate &&
+          !(await this.heldByPublication(item))
+        )
           await this.preflight(item, run.id, profiles, controller.signal, activity.onEvent);
         const arrived = remote ? early : await this.adoptBranchArrivals(item, controller.signal);
         if (arrived) prompt = `${arrived}\n\n${prompt}`;
@@ -8954,6 +8958,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *ownedHereSteps(q: Q, runId: string): Steps<boolean> {
     const instanceId = this.options.instanceId;
     return instanceId !== undefined && (yield* runOwnerSteps(q, runId)) === instanceId;
+  }
+
+  private async heldByPublication(item: WorkItemRecord): Promise<boolean> {
+    const runId = item.currentRunId;
+    if (!this.options.remoteExecution || item.state !== "running" || runId === null) return false;
+    const now = this.now();
+    return (await this.store.run((q) => publicationHeldWorkSteps(q, runId, now))) !== null;
   }
 
   private *reattachableSteps(q: Q, item: WorkItemRecord): Steps<boolean> {

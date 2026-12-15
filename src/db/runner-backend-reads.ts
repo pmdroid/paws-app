@@ -291,6 +291,113 @@ export function* publicationHoldsRunSteps(
   return work !== undefined && (yield* awaitLostPublicationSteps(q, runId, work.generation, now));
 }
 
+export function* publicationHeldWorkSteps(q: Q, runId: string, now: number) {
+  const { runnerWork: w } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({
+        generation: w.generation,
+        commandId: w.commandId,
+        leaseUntil: w.leaseUntil,
+        lostAt: w.lostAt,
+        endedAt: w.endedAt,
+        teardownConfirmedAt: w.teardownConfirmedAt,
+      })
+      .from(w)
+      .where(eq(w.runId, runId)),
+  );
+  if (!work) return null;
+  const key = { runId, generation: work.generation };
+  const receipt = yield* runBundleSteps(q, { ...key, kind: "candidate", sequence: 0 });
+  if (receipt?.status !== "ready" || receipt.commandId !== work.commandId || !receipt.outcome)
+    return null;
+  const recorded = (yield* runnerResultForCommandSteps(q, key, work.commandId)) !== null;
+  if (work.endedAt !== null) return work.lostAt !== null && recorded ? work : null;
+  if (work.lostAt === null && work.leaseUntil > runnerLeaseCutoff(now)) return null;
+  const status = yield* jobStatusByKeySteps(
+    q,
+    `${PUBLICATION_RECOVERY_JOB}:${runId}:${work.generation}`,
+  );
+  return status === null || status === "pending" || status === "running" || recorded ? work : null;
+}
+
+export function* attachableRunnerWorkCommandSteps(q: Q, runId: string, now: number) {
+  const leased = yield* leasedRunnerWorkCommandSteps(q, runId, runnerLeaseCutoff(now));
+  if (leased) return { ...leased, published: false, ended: null };
+  const held = yield* publicationHeldWorkSteps(q, runId, now);
+  if (!held) return undefined;
+  const { runnerWork: w, runnerCommand: c } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        runnerId: w.runnerId,
+        workspaceId: w.workspaceId,
+        envelope: jsonText(c.envelope),
+        cursor: w.consumedSequence,
+        generation: w.generation,
+      })
+      .from(w)
+      .innerJoin(c, eq(c.id, w.commandId))
+      .where(and(eq(w.runId, runId), eq(w.generation, held.generation))),
+  );
+  if (!row) return undefined;
+  const { endedAt, teardownConfirmedAt } = held;
+  const reopen = endedAt === null ? null : { endedAt, teardownConfirmedAt };
+  return { ...row, published: true, ended: reopen };
+}
+
+export function* reopenPublishedRunnerWorkSteps(
+  q: Q,
+  runId: string,
+  generation: number,
+  ended: { endedAt: number; teardownConfirmedAt: number | null },
+): Steps<boolean> {
+  const { workItem: item, run, runnerWork: w } = q.t;
+  const owner = yield* q.one(
+    q.orm.select({ itemId: run.itemId }).from(run).where(eq(run.id, runId)),
+  );
+  if (!owner) return false;
+  const current = yield* q.one(
+    q.orm
+      .select({
+        state: item.state,
+        currentRunId: item.currentRunId,
+        cancelRequested: item.cancelRequested,
+      })
+      .from(item)
+      .where(eq(item.id, owner.itemId))
+      .for("update"),
+  );
+  const locked = yield* q.one(
+    q.orm.select({ status: run.status }).from(run).where(eq(run.id, runId)).for("update"),
+  );
+  if (
+    current?.state !== "running" ||
+    current.currentRunId !== runId ||
+    current.cancelRequested !== 0 ||
+    locked?.status !== "active"
+  )
+    return false;
+  const reopened = yield* q.all(
+    q.orm
+      .update(w)
+      .set({ endedAt: null, teardownConfirmedAt: null })
+      .where(
+        and(
+          eq(w.runId, runId),
+          eq(w.generation, generation),
+          isNotNull(w.lostAt),
+          eq(w.endedAt, ended.endedAt),
+          ended.teardownConfirmedAt === null
+            ? isNull(w.teardownConfirmedAt)
+            : eq(w.teardownConfirmedAt, ended.teardownConfirmedAt),
+        ),
+      )
+      .returning({ runId: w.runId }),
+  );
+  return reopened.length === 1;
+}
+
 /** Ends lost work and its turn wait unless Paws is publishing its sealed candidate instead. */
 export function* endLostRunnerWorkSteps(
   q: Q,
