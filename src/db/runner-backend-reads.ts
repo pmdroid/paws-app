@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
@@ -167,15 +167,65 @@ export function* attachableRunnerWorkCommandSteps(
 ) {
   const leased = yield* leasedRunnerWorkCommandSteps(q, runId, leaseCutoff);
   if (leased) return leased;
-  const { runnerWork: w } = q.t;
-  const lost = yield* q.one(
-    q.orm
-      .select({ generation: w.generation })
-      .from(w)
-      .where(and(eq(w.runId, runId), isNull(w.endedAt), isNotNull(w.lostAt))),
-  );
-  if (!lost || !(yield* awaitLostPublicationSteps(q, runId, lost.generation, at))) return undefined;
+  const work = yield* publicationWorkSteps(q, runId);
+  if (!work || !(yield* publicationHoldsWorkSteps(q, work, at))) return undefined;
+  if (work.endedAt !== null) {
+    const { runnerWork: w } = q.t;
+    yield* q.exec(
+      q.orm
+        .update(w)
+        .set({ endedAt: null, teardownConfirmedAt: null })
+        .where(and(eq(w.runId, runId), eq(w.generation, work.generation))),
+    );
+  }
   return yield* leasedRunnerWorkCommandSteps(q, runId, Number.MIN_SAFE_INTEGER);
+}
+
+export function* publicationHoldsRunSteps(q: Q, runId: string, at: number): Steps<boolean> {
+  const work = yield* publicationWorkSteps(q, runId);
+  return work !== undefined && (yield* publicationHoldsWorkSteps(q, work, at));
+}
+
+type PublicationWork = {
+  runId: string;
+  generation: number;
+  commandId: string;
+  endedAt: number | null;
+  lostAt: number | null;
+};
+
+function* publicationWorkSteps(q: Q, runId: string) {
+  const { runnerWork: w } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({
+        runId: w.runId,
+        generation: w.generation,
+        commandId: w.commandId,
+        endedAt: w.endedAt,
+        lostAt: w.lostAt,
+      })
+      .from(w)
+      .where(eq(w.runId, runId)),
+  );
+}
+
+function* publicationHoldsWorkSteps(q: Q, work: PublicationWork, at: number): Steps<boolean> {
+  if (work.endedAt === null)
+    return yield* awaitLostPublicationSteps(q, work.runId, work.generation, at);
+  if (work.lostAt === null) return false;
+  const jobKey = `${PUBLICATION_RECOVERY_JOB}:${work.runId}:${work.generation}`;
+  if ((yield* jobStatusByKeySteps(q, jobKey)) !== "done") return false;
+  const { workItem: i } = q.t;
+  const running = yield* q.one(
+    q.orm
+      .select({ id: i.id })
+      .from(i)
+      .where(and(eq(i.currentRunId, work.runId), eq(i.state, "running"))),
+  );
+  return (
+    running !== undefined && (yield* runnerResultForCommandSteps(q, work, work.commandId)) !== null
+  );
 }
 
 export function* runnerWorkGenerationSteps(q: Q, runId: string): Steps<number | null> {

@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
+  attachableRunnerWorkCommandSteps,
   claimNextJob,
   claimRun,
   createRunWaker,
   enqueueJob,
+  getRun,
+  getWorkItem,
   holdRunnerTurnWaitSteps,
   INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
+  PUBLICATION_RECOVERY_JOB,
   registerInstance,
   whileJobSlotReleased,
   runOwner,
@@ -21,6 +26,7 @@ import {
   type Db,
 } from "../src/db";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
+import { recordRunnerResultSteps } from "../src/runner-results";
 import { RUNNER_TURN_WAIT_RECHECK_MS, runnerTurnWaitHandler } from "../src/runner-work";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { waitFor } from "./wait-for";
@@ -430,6 +436,142 @@ test("a late result, a cancelled wait and a lapsed lease cannot advance the curr
       ),
     ).toBe(false);
     expect((await turnWait(f.db, f.run.id, 2))?.status).toBe("cancelled");
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+async function lostSealedRun(f: Awaited<ReturnType<typeof runnerWorkFixture>>) {
+  const dead = await registerInstance(f.db, {
+    role: "worker",
+    host: "gone-host",
+    version: null,
+    now: f.clock.at - 2 * INSTANCE_DEAD_MS,
+  });
+  await claimRun(f.db, f.run.id, dead.id);
+  const admitted = await f.admit(1);
+  await f.db.transaction(function* (q) {
+    yield* q.exec(q.orm.execute(sql`SET LOCAL session_replication_role = replica`));
+    yield* q.exec(
+      q.orm.insert(q.t.runBundle).values({
+        id: "sealed",
+        workspaceId: f.workspaceId,
+        repository: "fixture/repository",
+        runId: f.run.id,
+        itemId: f.item.id,
+        commandId: admitted.command.id,
+        generation: 1,
+        kind: "candidate",
+        sequence: 0,
+        status: "ready",
+        reservedAt: f.clock.at,
+        baseSha: "a".repeat(40),
+        candidateSha: "b".repeat(40),
+        outcome: { stopReason: "end_turn" },
+        createdAt: f.clock.at,
+        readyAt: f.clock.at,
+      }),
+    );
+    yield* q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "running", recoveryAttempts: 1, resumedAt: f.clock.at })
+        .where(eq(q.t.workItem.id, f.item.id)),
+    );
+    yield* q.exec(
+      q.orm.update(q.t.runnerWork).set({ leaseUntil: 0 }).where(eq(q.t.runnerWork.runId, f.run.id)),
+    );
+  });
+  const live = await registerInstance(f.db, {
+    role: "worker",
+    host: "live-host",
+    version: null,
+    now: f.clock.at,
+  });
+  return { ...admitted, live };
+}
+
+const recoveryKey = (runId: string) => `${PUBLICATION_RECOVERY_JOB}:${runId}:1`;
+
+test("a takeover keeps a run whose sealed candidate Paws is publishing, without spending a restart", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { live } = await lostSealedRun(f);
+    expect(await takeOverGoneRuns(f.db, live.id, f.clock.at)).toEqual([
+      expect.objectContaining({ type: "resume", reattach: true }),
+    ]);
+    expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
+      state: "running",
+      recoveryAttempts: 1,
+    });
+    expect((await getRun(f.db, f.run.id))?.status).toBe("active");
+    const recoveries = (await listJobs(f.db)).filter(
+      (job) => job.queue === PUBLICATION_RECOVERY_JOB,
+    );
+    expect(recoveries.map((job) => job.jobKey)).toEqual([recoveryKey(f.run.id)]);
+    expect((await resumes(f.db)).map((job) => job.payload)).toEqual([
+      expect.objectContaining({ itemId: f.item.id, reason: "process_restart" }),
+    ]);
+    expect((await listJobs(f.db)).some((job) => job.queue === "item.ask")).toBe(false);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a published result the stopped worker finished but never applied is attached to again", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { live, command, result } = await lostSealedRun(f);
+    expect(
+      await f.db.transaction((q) =>
+        attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
+      ),
+    ).toBeDefined();
+    await f.db.transaction((q) =>
+      recordRunnerResultSteps(q, {
+        runnerId: f.runnerId,
+        runId: f.run.id,
+        generation: 1,
+        command,
+        result,
+        payload: JSON.stringify(result),
+        at: f.clock.at,
+      }),
+    );
+    await f.db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.job)
+          .set({ status: "done", finishedAt: f.clock.at })
+          .where(eq(q.t.job.jobKey, recoveryKey(f.run.id))),
+      ),
+    );
+    await f.work.finish(f.run.id, 1);
+
+    expect(await takeOverGoneRuns(f.db, live.id, f.clock.at)).toEqual([
+      expect.objectContaining({ type: "resume", reattach: true }),
+    ]);
+    expect((await getWorkItem(f.db, f.item.id))?.state).toBe("running");
+    const attached = await f.db.transaction((q) =>
+      attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
+    );
+    expect(attached?.generation).toBe(1);
+    expect((await f.results.read(f.run.id, 1, command.id))?.candidateSha).toBe("b".repeat(40));
+    await f.work.finish(f.run.id, 1);
+
+    await f.db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "verifying" })
+          .where(eq(q.t.workItem.id, f.item.id)),
+      ),
+    );
+    expect(
+      await f.db.transaction((q) =>
+        attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
+      ),
+    ).toBeUndefined();
   } finally {
     await f.close();
   }
