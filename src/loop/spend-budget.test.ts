@@ -70,9 +70,17 @@ async function spend(db: Db, usd: number | null, agent = "claude", commandId = `
 async function ask(db: Db, limit?: number) {
   const over = await spendOverBudget(db, "PAS-1", limit);
   if (over === null) return null;
-  const item = (await getWorkItem(db, "PAS-1"))!;
+  const current = (await getWorkItem(db, "PAS-1"))!;
   const diff = { lines: 793, files: 12 };
-  const input = { item, spend: over, head: "", diff, handoff: "Fix it.", split: 3, now: NOW };
+  const input = {
+    item: current,
+    spend: over,
+    head: "",
+    diff,
+    handoff: "Fix it.",
+    split: 3,
+    now: NOW,
+  };
   await askSpendBudget(db, { ...input, publicUrl: "https://paws.example/" });
   return (await findOpenQuestion(db, "ses_1"))!;
 }
