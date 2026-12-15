@@ -16,8 +16,13 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { answerQuestionSteps, cancelItemQuestionsSteps, removeLinkAskUrlSteps } from "../questions";
-import { mergeAcceptedWorkSteps } from "./accepted-work";
+import {
+  answerQuestionSteps,
+  cancelItemQuestionsSteps,
+  cancelQuestionSteps,
+  getQuestionSteps,
+  removeLinkAskUrlSteps,
+} from "../questions";
 
 export const HAND_MERGE_SWEEP_JOB = "merge.hand-merge.sweep";
 export const HAND_MERGE_SWEEP_MS = 5 * 60_000;
@@ -25,6 +30,15 @@ export const HAND_MERGE_NOTE = "The pull request was merged on GitHub.";
 const SWEEP_LIMIT = 50;
 const READS_AT_ONCE = 10;
 const JOURNAL_EVERY_MS = 60 * 60_000;
+const READ_LIMIT_MS = 30_000;
+
+async function within<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("GitHub read timed out")), READ_LIMIT_MS);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 type Merge = Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt">;
 type Read = (
@@ -60,7 +74,7 @@ export async function sweepHandMerges(input: {
     };
     try {
       const item = await input.store.run((q) => getWorkItemSteps(q, id));
-      const merge = item && (await input.read(item, write));
+      const merge = item && (await within(input.read(item, write)));
       if (merge === "unknown") write(`item ${id} hand-merge check: GitHub read failed`);
       if (!merge || merge === "unknown") return;
       const now = input.now();
@@ -87,18 +101,20 @@ export async function sweepHandMerges(input: {
 function* enterHandMergedSteps(q: Q, itemId: string, merge: Merge, now: number): Steps<boolean> {
   const state = yield* lockWorkItemStateSteps(q, itemId);
   if (state !== "awaiting_input" && state !== "paused") return false;
-  const item = (yield* getWorkItemSteps(q, itemId))!;
-  if (item.cancelRequested) return false;
-  if (item.acceptedHead === null || !(yield* mergeAcceptedWorkSteps(q, itemId, { now }))) {
-    yield* applyWorkItemEventSteps(q, itemId, "closeout_accepted", { now });
-    yield* enqueueJobOnceSteps(q, {
-      queue: JOB_KIND.merge,
-      jobKey: `merge:${itemId}:hand-merged`,
-      payload: { itemId, summary: HAND_MERGE_NOTE, head: merge.mergeSha },
-      now,
-    });
-  }
-  yield* recordConfirmedRemoteMergeSteps(q, { ...merge, itemId, confirmedAt: now });
+  if ((yield* getWorkItemSteps(q, itemId))!.cancelRequested) return false;
+  const questions = [];
+  for (const { id } of yield* activeItemQuestionsSteps(q, itemId))
+    questions.push((yield* getQuestionSteps(q, id))!);
+  for (const question of questions)
+    if (question.status === "queued") yield* cancelQuestionSteps(q, question.id, now);
+  for (const question of questions)
+    if (question.status === "open")
+      yield* answerQuestionSteps(q, question.id, {
+        answer: HAND_MERGE_NOTE,
+        answeredBy: "paws",
+        now,
+      });
+  yield* cancelItemQuestionsSteps(q, itemId, now);
   for (const ask of yield* openLinkAsksSteps(q, itemId)) {
     yield* closeLinkAskSteps(q, ask.questionId, {
       reason: "cancelled",
@@ -107,12 +123,13 @@ function* enterHandMergedSteps(q: Q, itemId: string, merge: Merge, now: number):
     });
     yield* removeLinkAskUrlSteps(q, ask.questionId, now);
   }
-  for (const question of yield* activeItemQuestionsSteps(q, itemId))
-    yield* answerQuestionSteps(q, question.id, {
-      answer: HAND_MERGE_NOTE,
-      answeredBy: "paws",
-      now,
-    });
-  yield* cancelItemQuestionsSteps(q, itemId, now);
+  yield* applyWorkItemEventSteps(q, itemId, "closeout_accepted", { now });
+  yield* recordConfirmedRemoteMergeSteps(q, { ...merge, itemId, confirmedAt: now });
+  yield* enqueueJobOnceSteps(q, {
+    queue: JOB_KIND.merge,
+    jobKey: `merge:${itemId}:hand-merged`,
+    payload: { itemId, summary: HAND_MERGE_NOTE, head: merge.mergeSha },
+    now,
+  });
   return true;
 }

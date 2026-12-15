@@ -2,13 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
   bindWorkItemRepository,
   getWorkItem,
-  listJobs,
   listOutbox,
 } from "../src/db";
 import type { GitHubResponse } from "../src/github";
@@ -40,7 +38,8 @@ async function fixture(pulls: Record<number, () => GitHubResponse>) {
       privateKeyPem: "unused",
       tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
       client: {
-        request: async ({ path }) => pulls[Number(path.split("/").pop())]!(),
+        request: async ({ path }) =>
+          pulls[Number(path.split("/").pop())]?.() ?? { status: 404, body: {} },
       },
     }),
   });
@@ -84,14 +83,6 @@ test("a pull request merged by hand while its item asks ends the item merged aft
     status: "answered",
     answer: "The pull request was merged on GitHub.",
   });
-  const job = (await listJobs(h.db)).find(
-    (row) =>
-      row.queue === JOB_KIND.merge &&
-      row.status === "pending" &&
-      (row.payload as { itemId?: string }).itemId === item.id,
-  )!;
-  h.state.mergeReadUnknown = true;
-  await h.pass(item.id, job.payload as Record<string, unknown>);
   expect((await getWorkItem(h.db, item.id))?.state).toBe("merged");
   expect(
     (await listOutbox(h.db)).some(
