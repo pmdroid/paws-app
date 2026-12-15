@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { RunnerCapacityWait, RunnerRepositoryRefused } from "../src/core";
+import { RunnerCapacityWait, RunnerRepositoryRefused, RunnerUpgradeWait } from "../src/core";
 import { beginImplementRun, recordFallbackAttemptSteps, type Db } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerHealth } from "../src/runner-health";
@@ -12,6 +12,11 @@ import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const UPGRADING = { code: "upgrading", detail: "claude is updating on this runner" } as const;
+const HOST_UPGRADE = {
+  code: "upgrading",
+  detail: "upgrading to 0.1.139",
+  eligibilityReason: "upgrading",
+} as const;
 const profile = { agent: "claude" as const, model: "opus" };
 
 let close: (() => Promise<void>) | undefined;
@@ -115,6 +120,22 @@ test("an upgrading runner holds the start when the only other runner failed the 
   });
   expect(error).toBeInstanceOf(RunnerCapacityWait);
   expect((error as Error).message).toContain("claude is updating on this runner");
+});
+
+test("a runner upgrading its host names the runner and the version it waits for", async () => {
+  const error = await start(({ a, b }) => [
+    { runnerId: a, ...HOST_UPGRADE },
+    {
+      runnerId: b,
+      code: "auth_expired",
+      detail: "auth-expired",
+      eligibilityReason: "auth-expired",
+    },
+  ]);
+  expect(error).toBeInstanceOf(RunnerUpgradeWait);
+  expect((error as Error).message).toBe(
+    "Waiting for pascal-paws-1 to finish upgrading to 0.1.139. It switches when its running work ends. pascal-paws-2: auth-expired.",
+  );
 });
 
 test("a mix of upgrading and full runners holds the start", async () => {

@@ -158,6 +158,8 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  RUNNER_UPGRADE_WAIT_MS,
+  RunnerUpgradeWait,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
