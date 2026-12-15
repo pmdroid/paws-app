@@ -625,7 +625,7 @@ describe("run bundles", () => {
     expect((await r.item())?.state).toBe("running");
     expect(await r.jobs()).toContainEqual(expect.objectContaining({ key: r.publication }));
     expect((await r.wait())?.generation).toBe(1);
-    const turns = (await r.jobs()).filter((job) => job.key.startsWith("lease-expired"));
+    const turns = (await r.jobs()).filter((job) => job.key?.startsWith("lease-expired"));
     expect(turns).toEqual([]);
   });
 
