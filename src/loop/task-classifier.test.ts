@@ -44,6 +44,7 @@ test("an estimate on answer mode is dropped", () => {
 
 test.each([
   ["a non-integer lines", { ...estimate, lines: 12.5 }],
+  ["a lone surrogate path", { ...estimate, paths: ["src/\ud800.ts"] }],
   ["51 paths", { ...estimate, paths: Array.from({ length: 51 }, (_, i) => `src/${i}.ts`) }],
   ["a ../x path", { ...estimate, paths: ["../x"] }],
   ["no paths", { ...estimate, paths: [] }],

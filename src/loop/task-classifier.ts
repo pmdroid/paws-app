@@ -39,7 +39,11 @@ function scopeEstimate(value: unknown): TaskScopeEstimate | undefined {
   const input = value as Record<string, unknown>;
   const { paths, confident } = input;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50) return undefined;
-  if (!paths.every((path) => typeof path === "string" && highRiskGlobError(path) === null))
+  if (
+    !paths.every(
+      (path) => typeof path === "string" && path.isWellFormed() && highRiskGlobError(path) === null,
+    )
+  )
     return undefined;
   const files = count(input.files, 1000);
   const lines = count(input.lines, 100_000);
