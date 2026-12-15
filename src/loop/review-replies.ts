@@ -361,16 +361,23 @@ export async function postReviewReplies(
     unpostedReviewRepliesSteps(q, input.itemId, input.pullNumber),
   );
   let threads: Promise<readonly ReviewThread[]> | null = null;
-  const read = () => (threads ??= github.threads?.(input.pullNumber) ?? Promise.resolve([]));
+  const read = () =>
+    (threads ??= (github.threads?.(input.pullNumber) ?? Promise.resolve([])).catch(
+      (error: unknown) => {
+        errors.push(error);
+        return [];
+      },
+    ));
   for (const reply of replies) {
     try {
+      const thread = await replyThread(reply, read);
       const body = replyBody(reply, input.head);
-      if (reply.target === "thread" && reply.commentId !== null)
-        await github.replyToReviewComment(input.pullNumber, reply.commentId, body);
+      const commentId = thread?.commentId ?? reply.commentId;
+      if (reply.target === "thread" && commentId !== null)
+        await github.replyToReviewComment(input.pullNumber, commentId, body);
       else await github.commentOnPullRequest(input.pullNumber, quoted(reply, body));
       await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), false));
       posted += 1;
-      const thread = await replyThread(reply, read);
       if (thread !== null && closes(thread)) {
         await github.resolveReviewThread(thread.threadId);
         await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), true));
@@ -394,7 +401,8 @@ async function replyThread(
     candidate.comments.some((comment) => comment.databaseId === reply.commentId),
   );
   if (thread?.id === undefined) return null;
-  return { ...reply, threadId: thread.id, authorBot: openerBot(thread) };
+  const commentId = thread.comments[0]?.databaseId ?? reply.commentId;
+  return { ...reply, threadId: thread.id, commentId, authorBot: openerBot(thread) };
 }
 
 function closes(reply: ReviewReplyRecord): boolean {

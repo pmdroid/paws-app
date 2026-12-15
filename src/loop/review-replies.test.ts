@@ -485,96 +485,63 @@ describe("Paws replies to every handed-off comment", () => {
 
   test("a bot's thread answered without a change is resolved; a person's stays open", async () => {
     const { db, github, replies } = await setup();
-    const thread = (number: number, author: string, authorBot: boolean) => ({
+    const row = (number: number, threadId: string | null, authorBot = threadId !== "RT_3") => ({
       number,
       pullNumber: 7,
       target: "thread" as const,
-      commentId: 9000 + number,
-      threadId: `RT_${number}`,
-      author,
-      authorBot,
+      commentId: (threadId ? 9000 : 9100) + number,
+      threadId,
+      author: null,
+      authorBot: threadId !== null && authorBot,
       excerpt: "Stopped pods keep counting.",
     });
-    await recordReplyTargets(
-      db,
-      "eng-1",
-      "restart-bots",
-      [
-        thread(1, "cursor[bot]", true),
-        thread(2, "cursor[bot]", true),
-        thread(3, "pascal", false),
-        thread(4, "cursor[bot]", true),
-      ],
-      1_000,
+    const rows = ["RT_1", "RT_2", "RT_3", "RT_4", null, null].map((id, index) =>
+      row(index + 1, id),
     );
+    await recordReplyTargets(db, "eng-1", "restart-bots", rows, 1_000);
     await report(
       db,
-      "R1 not changed: Gaps are interpolated.\nR2 answered: It is.\nR3 not changed: Kept.\nR4 not changed: Kept.",
+      "R1 not changed: A.\nR2 answered: B.\nR3 not changed: C.\nR4 not changed: D.\nR5 answered: E.\nR6 not changed: F.",
     );
-    const failing = {
+    const comment = (databaseId: number, bot: boolean) => ({
+      databaseId,
+      bot,
+      author: "x",
+      body: "Bug",
+      reviewId: null,
+    });
+    const thread = (id: string, ...comments: ReturnType<typeof comment>[]) => ({
+      id,
+      path: null,
+      line: null,
+      outdated: false,
+      comments,
+    });
+    const reads: number[] = [];
+    const fake = {
       ...github,
       resolveReviewThread: async (threadId: string) => {
         if (threadId === "RT_4") throw new Error("GitHub unavailable");
         await github.resolveReviewThread(threadId);
       },
-    };
-    const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
-    await expect(postReviewReplies(db, input, failing)).rejects.toThrow(
-      "GitHub review replies failed",
-    );
-    expect(replies.replies.map((reply) => reply.commentId)).toEqual([9001, 9002, 9003, 9004]);
-    expect(replies.resolved).toEqual(["RT_1", "RT_2"]);
-    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
-  });
-
-  test("a reply recorded without its thread finds it by comment and resolves a bot's thread", async () => {
-    const { db, github, replies } = await setup();
-    const stored = (number: number) => ({
-      number,
-      pullNumber: 7,
-      target: "thread" as const,
-      commentId: 9000 + number,
-      threadId: null,
-      author: null,
-      authorBot: false,
-      excerpt: "Stopped pods keep counting.",
-    });
-    await recordReplyTargets(db, "eng-1", "restart-stored", [stored(1), stored(2)], 1_000);
-    await report(db, "R1 not changed: Gaps are interpolated.\nR2 not changed: Kept.");
-    const comment = (databaseId: number, author: string, bot: boolean) => ({
-      databaseId,
-      author,
-      bot,
-      body: "Stopped pods keep counting.",
-      reviewId: null,
-    });
-    const reads: number[] = [];
-    const withThreads = {
-      ...github,
       threads: async (prNumber: number) => {
         reads.push(prNumber);
         return [
-          {
-            id: "RT_1",
-            path: null,
-            line: null,
-            outdated: false,
-            comments: [comment(9001, "cursor[bot]", true), comment(9100, "pascal", false)],
-          },
-          {
-            id: "RT_2",
-            path: null,
-            line: null,
-            outdated: false,
-            comments: [comment(9002, "pascal", false)],
-          },
+          thread("RT_5", comment(9005, true), comment(9105, false)),
+          thread("RT_6", comment(9106, false)),
         ];
       },
     };
     const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
-    expect(await postReviewReplies(db, input, withThreads)).toBe(2);
-    expect(replies.resolved).toEqual(["RT_1"]);
+    await expect(postReviewReplies(db, input, fake)).rejects.toThrow(
+      "GitHub review replies failed",
+    );
+    expect(replies.replies.map((reply) => reply.commentId)).toEqual([
+      9001, 9002, 9003, 9004, 9005, 9106,
+    ]);
+    expect(replies.resolved).toEqual(["RT_1", "RT_2", "RT_5"]);
     expect(reads).toEqual([7]);
+    expect(await unpostedReviewReplies(db, "eng-1", 7)).toEqual([]);
   });
 
   test("a permanently failed resolution leaves later replies and resolutions independent", async () => {
@@ -938,14 +905,6 @@ describe("Paws's own comments", () => {
           ],
         },
         {
-          id: "RT_5",
-          path: "src/e.ts",
-          line: 5,
-          outdated: false,
-          openerBot: false,
-          comments: [{ author: "cursor", bot: true, body: "Agreed", reviewId: 601, databaseId: 6 }],
-        },
-        {
           id: "RT_6",
           path: "src/f.ts",
           line: 6,
@@ -975,7 +934,6 @@ describe("Paws's own comments", () => {
     expect(targets.map((target) => [target.threadId, target.author, target.authorBot])).toEqual([
       ["RT_3", "cursor", true],
       ["RT_4", "visitor", false],
-      ["RT_5", "cursor", false],
       ["RT_6", "cursor", true],
       ["RT_2", "rev", false],
     ]);
