@@ -225,7 +225,7 @@ function spendHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance"): str
 }
 
 function usd(amount: number): string {
-  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 6, useGrouping: false })}`;
 }
 
 export function spendBudgetDetail(

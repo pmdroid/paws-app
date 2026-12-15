@@ -51,12 +51,18 @@ async function item() {
 }
 
 let usage = 0;
-async function spend(db: Db, usd: number | null, agent = "claude", commandId = `usage-${++usage}`) {
+async function spend(
+  db: Db,
+  usd: number | null,
+  agent = "claude",
+  runId = "run-a",
+  commandId = `cmd-${usage + 1}`,
+) {
   await seed(db, (q) =>
     q.orm.insert(q.t.agentUsage).values({
       id: `usage-${++usage}`,
       commandId,
-      runId: `run-${usage % 2}`,
+      runId,
       itemId: "PAS-1",
       workspaceId: "ws",
       agent,
@@ -67,7 +73,7 @@ async function spend(db: Db, usd: number | null, agent = "claude", commandId = `
   );
 }
 
-async function ask(db: Db, limit?: number) {
+async function ask(db: Db, limit?: number, publicUrl: string | null = "https://paws.example/") {
   const over = await spendOverBudget(db, "PAS-1", limit);
   if (over === null) return null;
   const current = (await getWorkItem(db, "PAS-1"))!;
@@ -81,7 +87,7 @@ async function ask(db: Db, limit?: number) {
     split: 3,
     now: NOW,
   };
-  await askSpendBudget(db, { ...input, publicUrl: "https://paws.example/" });
+  await askSpendBudget(db, { ...input, publicUrl });
   return (await findOpenQuestion(db, "ses_1"))!;
 }
 
@@ -98,9 +104,9 @@ const decide = (db: Db, questionId: string, decision: "continue" | "split" | "st
 test("a queued item at $59 starts and at $60 asks in awaiting_input, without reviewer spend", async () => {
   const db = await item();
   await spend(db, 30, "claude");
-  await spend(db, 29, "codex");
+  await spend(db, 29, "codex", "run-b");
   await spend(db, null);
-  await spend(db, 5, "claude", "review-1");
+  await spend(db, 5, "claude", "run-a", "review-1");
   expect(await ask(db)).toBeNull();
   await spend(db, 1);
   const question = await ask(db);
@@ -143,4 +149,11 @@ test("item_spend_usd 0 never asks", async () => {
   const db = await item();
   await spend(db, 5000);
   expect(await spendOverBudget(db, "PAS-1", 0)).toBeNull();
+});
+
+test("without a dashboard link the item still waits on a question in Linear", async () => {
+  const db = await item();
+  await spend(db, 60);
+  expect(await ask(db, undefined, null)).toMatchObject({ kind: "agent", reason: "spend_budget" });
+  expect((await getWorkItem(db, "PAS-1"))?.state).toBe("awaiting_input");
 });

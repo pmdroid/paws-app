@@ -2479,7 +2479,7 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
   return {
     kind: oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`),
-    head: text(body, "head", path),
+    head: string(body, "head", path),
     title: text(body, "title", path),
     detail: string(body, "detail", path),
     link: text(body, "link", path),

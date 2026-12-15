@@ -10,6 +10,7 @@ import {
 } from "../db";
 import { spendBudgetDetail } from "../questions";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
+import { askSteps } from "./operations";
 
 export const DEFAULT_ITEM_SPEND_USD = 60;
 
@@ -59,13 +60,24 @@ export async function askSpendBudget(
     now: number;
   },
 ): Promise<boolean> {
-  if (!linkAskAvailable(input.publicUrl) || input.item.sessionKey === null) return false;
+  if (input.item.sessionKey === null) return false;
   const asked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, input.item.id);
     if (item === null || item.state === "cancelled" || item.cancelRequested) return false;
+    const current =
+      item.state === "queued" ? yield* applyWorkItemEventSteps(q, item.id, "dispatched") : item;
+    if (!linkAskAvailable(input.publicUrl)) {
+      yield* askSteps(
+        q,
+        { itemId: item.id, runId: item.currentRunId, sessionId: input.item.sessionKey! },
+        "agent",
+        `This item reached its agent spend budget. ${spendBudgetDetail(input.spend, input.diff)} Keep going and Split need a dashboard link: set PAWS_PUBLIC_URL, or raise limits.item_spend_usd in .agents/paws.yaml and reply here. Stop the item to end it.`,
+        { reason: "spend_budget", now: input.now },
+      );
+      return true;
+    }
     yield* askWithLinkSteps(q, {
-      item:
-        item.state === "queued" ? yield* applyWorkItemEventSteps(q, item.id, "dispatched") : item,
+      item: current,
       runId: item.currentRunId,
       kind: "rounds",
       head: input.head,
