@@ -1,15 +1,19 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
   chmodSync,
+  chownSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -404,5 +408,72 @@ describe("runner skill installer", () => {
     );
     await open().sync([skill]);
     expect(mode(join(installed, "scripts/run.sh"))).toBe(0o750);
+  });
+  test.skipIf(owner.uid !== 0)("a member of the home's group lists the Codex skills", async () => {
+    const as = { uid: 65534, gid: 65534, encoding: "utf8" } as const;
+    if (spawnSync("true", [], as).error) return;
+    const previous = process.env.TMPDIR;
+    roots.push((process.env.TMPDIR = mkdtempSync("/tmp/paws-skills-user-")));
+    const { installer, served, home, skills } = setup([homeA]);
+    for (const dir of [process.env.TMPDIR, join(home(homeA), ".."), join(home(homeA), "../..")])
+      chmodSync(dir, 0o711);
+    process.env.TMPDIR = previous;
+    chownSync(home(homeA), -1, 65534);
+    chmodSync(home(homeA), 0o750);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    const umask = process.umask(0o077);
+    await installer.sync([skill]).finally(() => process.umask(umask));
+    const codex = join(skills(home(homeA)), ".codex/skills");
+    expect(spawnSync("ls", [codex], as).stdout.trim()).toBe("impeccable");
+    expect(spawnSync("cat", [join(codex, "impeccable/SKILL.md")], as).stdout).toContain("v1");
+  });
+
+  test("repairs every account home at startup without leaving it", async () => {
+    const { installer, open, served, home, skills, state, errors } = setup([homeA]);
+    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
+    served.set("impeccable@2.4.1", bytes);
+    const umask = process.umask(0o077);
+    await installer.sync([skill]).finally(() => process.umask(umask));
+    const set = skills(home(homeA));
+    const entries = ["", ...readdirSync(set, { recursive: true }).map(String)];
+    expect(entries.filter((entry) => (mode(join(set, entry)) & 0o060) !== 0o040)).toEqual([]);
+    const [accounts, outside] = [join(home(homeA), ".paws-accounts"), join(state, "../outside")];
+    const bound = join(accounts, "b1/.paws-skills/versions/x");
+    for (const dir of [bound, outside]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "f"), "");
+    }
+    linkSync(join(outside, "f"), join(set, "linked"));
+    symlinkSync(outside, join(accounts, "b2"));
+    writeFileSync(join(set, "stale"), "");
+    const file = join(set, ".codex/skills/impeccable/SKILL.md");
+    const cases = [
+      [join(set, "../.."), 0o2770, keepsSetgid ? 0o2770 : 0o770],
+      [set, 0o700, 0o750],
+      [join(set, "stale"), 0, 0o640],
+      [join(set, ".claude"), 0o2755, 0o750],
+      [file, 0o600, 0o640],
+      [bound, 0o700, 0o750],
+      [outside, 0o700, 0o700],
+      [join(outside, "f"), 0o600, 0o600],
+    ] as const;
+    for (const [path, before] of cases) chmodSync(path, before);
+    rmSync(join(state, "state.json"));
+    const original = fs.chmodSync;
+    const chmod = spyOn(fs, "chmodSync").mockImplementation((path, wanted) => {
+      if (Number(wanted) & 0o2000) throw Object.assign(new Error("refused"), { code: "EPERM" });
+      original(path, wanted);
+    });
+    open();
+    chmod.mockRestore();
+    expect(errors).toEqual([]);
+    expect(cases.map(([path]) => mode(path))).toEqual(cases.map(([, , after]) => after));
+    const group = process.getgroups!().find((gid) => gid !== owner.gid);
+    if (group === undefined) return;
+    chownSync(home(homeA), -1, group);
+    rmSync(set, { recursive: true });
+    installer.prepareHome(home(homeA));
+    expect([statSync(file).gid, statSync(join(set, "..")).gid]).toEqual([group, group]);
   });
 });
