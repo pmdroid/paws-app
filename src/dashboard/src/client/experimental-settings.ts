@@ -8,6 +8,7 @@ type Flags = {
   planningSessions: boolean;
   prLabelTool: boolean;
   linkedPullRequests: boolean;
+  pullRequestArtifacts: boolean;
   moveStoredSessions: boolean;
   mcpServers?: boolean;
   slackAgent?: boolean;
@@ -104,6 +105,13 @@ export function createExperimentalSettings() {
             hint: "When the Linear issue links an open pull request in the same repository, Paws works on that pull request instead of opening a new one.",
             on: flags.linkedPullRequests,
             save: flag("linkedPullRequests", "Continue linked pull requests"),
+          },
+          {
+            id: "pull-request-artifacts",
+            label: "Pull request artifacts",
+            hint: "Paws publishes its Closeout report, checks and evidence as an artifact on the pull request's Artifacts tab, and the description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
+            on: flags.pullRequestArtifacts === true,
+            save: flag("pullRequestArtifacts", "Pull request artifacts"),
           },
           {
             id: "move-stored-sessions",
