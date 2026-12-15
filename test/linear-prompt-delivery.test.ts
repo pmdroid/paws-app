@@ -27,7 +27,6 @@ import {
   createFakeTracker,
   createInboxStore,
   createLinearIntake,
-  type AcceptedLinearEvent,
   type IntakeDecision,
 } from "../src/linear";
 import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
