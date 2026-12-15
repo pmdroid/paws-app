@@ -479,7 +479,7 @@ test("a GitHub outage while reading risk inputs is retried, not classified", asy
     ).catch((error: unknown) => error);
   expect(isTransient(await outcome("unavailable"))).toBe(true);
   expect(isTransient(await outcome("invalid"))).toBe(false);
-  const filled = await gitHubRiskInputs(
+  const failedFill = await gitHubRiskInputs(
     {
       changedPaths: async () => ({ ok: true, paths: ["a.ts"] }),
       listBlobs: async () => ({ ok: false, stderr: "not read from GitHub yet" }),
@@ -489,7 +489,7 @@ test("a GitHub outage while reading risk inputs is retried, not classified", asy
     "a".repeat(40),
     "b".repeat(40),
   ).catch((error: unknown) => error);
-  expect(isTransient(filled)).toBe(true);
+  expect(isTransient(failedFill)).toBe(true);
 });
 
 test("production reader locates inspection checkouts by their stored item binding", async () => {
