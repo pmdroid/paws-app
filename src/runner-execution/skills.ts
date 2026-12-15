@@ -2,12 +2,11 @@ import { journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  chownSync,
   closeSync,
   constants,
   copyFileSync,
   existsSync,
-  fchmodSync,
-  fchownSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -75,9 +74,14 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   let queued: readonly RunnerSkill[] | undefined;
   const accountHomes = (root: string) => {
     try {
-      return readdirSync(join(root, RUNNER_ACCOUNT_HOMES), { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => join(root, RUNNER_ACCOUNT_HOMES, entry.name));
+      const fd = openSync(join(root, RUNNER_ACCOUNT_HOMES), pinned | constants.O_DIRECTORY);
+      try {
+        return readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(root, RUNNER_ACCOUNT_HOMES, entry.name));
+      } finally {
+        closeSync(fd);
+      }
     } catch (error) {
       journalCaught(error, "skills.accountHomes.readdirSync", null, "optional file may be absent");
       return [];
@@ -160,13 +164,14 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     }
     return path;
   }
-  function copyTree(from: string, to: string, gid = lstatSync(dirname(to)).gid) {
+  function copyTree(from: string, to: string) {
+    const gid = lstatSync(dirname(to)).gid;
     mkdirSync(to, { mode: 0o750 });
     share(to, gid, 0o750);
     for (const entry of readdirSync(from)) {
       const source = join(from, entry);
       const target = join(to, entry);
-      if (lstatSync(source).isDirectory()) copyTree(source, target, gid);
+      if (lstatSync(source).isDirectory()) copyTree(source, target);
       else {
         copyFileSync(source, target, constants.COPYFILE_EXCL);
         share(target, gid, sharedMode(lstatSync(source).mode));
@@ -176,11 +181,9 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   function repairHome(home: string) {
     const skills = join(home, ".paws-skills");
     try {
-      if (!lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) return;
       repairTree(skills, lstatSync(home).gid, new Set([skills, join(home, VERSIONS)]), home);
     } catch (error) {
-      journalCaught(error, "skills.repairHome.repairTree", null);
-      report(error);
+      journalCaught(error, "skills.repairHome.repairTree", null, "skills may be absent");
     }
   }
   /**
@@ -225,8 +228,8 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   function buildFolder(home: string): void {
     const id = folderId();
     const target = join(ownedDirectory(home, VERSIONS), id);
-    if (existsSync(target) && lstatSync(target).gid !== lstatSync(home).gid) repairHome(home);
-    else if (!existsSync(target)) {
+    repairHome(home);
+    if (!existsSync(target)) {
       const name = `${id}.${randomUUID()}`;
       const staging = ownedDirectory(home, ".paws-skills");
       ownedDirectory(staging, name);
@@ -442,14 +445,15 @@ function shareTree(path: string): void {
   for (const entry of readdirSync(path)) shareTree(join(path, entry));
 }
 
-const noFollow = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const pinned = 0o10000000 | constants.O_NOFOLLOW;
 
 function share(path: string, gid: number, mode: number, open?: number): void {
-  const fd = open ?? openSync(path, noFollow);
+  const fd = open ?? openSync(path, pinned);
+  const at = `/proc/self/fd/${fd}`;
   try {
     if (fstatSync(fd).gid !== gid)
       try {
-        fchownSync(fd, -1, gid);
+        chownSync(at, -1, gid);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
         journalCaught(error, "skills.share.fchownSync", null, "runner is not in the home's group");
@@ -458,11 +462,11 @@ function share(path: string, gid: number, mode: number, open?: number): void {
     const wanted = info.isDirectory() ? mode | 0o2000 : mode;
     if ((info.mode & 0o7777) === wanted) return;
     try {
-      fchmodSync(fd, wanted);
+      chmodSync(at, wanted);
     } catch (error) {
       if (wanted === mode || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
       journalCaught(error, "skills.share.fchmodSync", null, "service refuses setgid");
-      if ((info.mode & 0o7777) !== 0o2770) fchmodSync(fd, mode);
+      if ((info.mode & 0o7777) !== 0o2770) chmodSync(at, mode);
     }
   } finally {
     if (open === undefined) closeSync(fd);
@@ -470,7 +474,7 @@ function share(path: string, gid: number, mode: number, open?: number): void {
 }
 
 function repairTree(at: string, gid: number, writable: ReadonlySet<string>, home: string): void {
-  const fd = openSync(at, noFollow);
+  const fd = openSync(at, pinned);
   try {
     const [real, info] = [readlinkSync(`/proc/self/fd/${fd}`), fstatSync(fd)];
     if (!`${real}/`.startsWith(`${home}/`)) throw new Error(`${real} is outside its home.`);

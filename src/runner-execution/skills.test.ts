@@ -439,40 +439,41 @@ describe("runner skill installer", () => {
     const entries = ["", ...readdirSync(set, { recursive: true }).map(String)];
     expect(entries.filter((entry) => (mode(join(set, entry)) & 0o060) !== 0o040)).toEqual([]);
     const [accounts, outside] = [join(home(homeA), ".paws-accounts"), join(state, "../outside")];
-    for (const dir of [join(accounts, "b1/.paws-skills/x"), outside]) {
+    const bound = join(accounts, "b1/.paws-skills/versions/x");
+    for (const dir of [bound, outside]) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "f"), "");
     }
     linkSync(join(outside, "f"), join(set, "linked"));
     symlinkSync(outside, join(accounts, "b2"));
-    mkdirSync(join(accounts, "b1/.paws-accounts"), { mode: 0 });
-    writeFileSync(join(set, "stale"), "", { mode: 0 });
+    writeFileSync(join(set, "stale"), "");
     const file = join(set, ".codex/skills/impeccable/SKILL.md");
     const cases = [
-      [set, 0o2770, keepsSetgid ? 0o2770 : 0o750],
-      [join(set, ".codex"), 0o700, 0o750],
+      [join(set, "../.."), 0o2770, keepsSetgid ? 0o2770 : 0o770],
+      [set, 0o700, 0o750],
+      [join(set, "stale"), 0, 0o640],
       [join(set, ".claude"), 0o2755, 0o750],
       [file, 0o600, 0o640],
-      [join(accounts, "b1/.paws-skills/x"), 0o700, 0o750],
+      [bound, 0o700, 0o750],
       [outside, 0o700, 0o700],
       [join(outside, "f"), 0o600, 0o600],
     ] as const;
     for (const [path, before] of cases) chmodSync(path, before);
     rmSync(join(state, "state.json"));
-    const original = fs.fchmodSync;
-    const chmod = spyOn(fs, "fchmodSync").mockImplementation((fd, wanted) => {
+    const original = fs.chmodSync;
+    const chmod = spyOn(fs, "chmodSync").mockImplementation((path, wanted) => {
       if (Number(wanted) & 0o2000) throw Object.assign(new Error("refused"), { code: "EPERM" });
-      original(fd, wanted);
+      original(path, wanted);
     });
     open();
     chmod.mockRestore();
-    chmodSync(join(accounts, "b1/.paws-accounts"), 0o700);
     expect(errors).toEqual([]);
     expect(cases.map(([path]) => mode(path))).toEqual(cases.map(([, , after]) => after));
     const group = process.getgroups!().find((gid) => gid !== owner.gid);
     if (group === undefined) return;
     chownSync(home(homeA), -1, group);
+    rmSync(set, { recursive: true });
     installer.prepareHome(home(homeA));
-    expect(statSync(file).gid).toBe(group);
+    expect([statSync(file).gid, statSync(join(set, "..")).gid]).toEqual([group, group]);
   });
 });
