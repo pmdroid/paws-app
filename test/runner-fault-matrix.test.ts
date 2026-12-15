@@ -1,8 +1,8 @@
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -28,14 +28,21 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createGitHubGitReader, type GitHubClient } from "../src/github";
+import { BranchMovedError, createGitHubGitReader, type GitHubClient } from "../src/github";
 import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,
   createLinearClient,
 } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
-import { createRemoteAgentRunner } from "../src/runner-backend";
+import {
+  createRemoteAgentRunner,
+  PUBLICATION_RECOVERY_JOB,
+  publicationRecoveryHandler,
+  type PublishReceipt,
+} from "../src/runner-backend";
+import { createRunBundles } from "../src/runner-bundles";
+import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
@@ -70,7 +77,9 @@ type Fault =
   | "silent-hung-always"
   | "below-minimum-finish"
   | "below-minimum-expired"
-  | "deadline";
+  | "deadline"
+  | "sealed"
+  | "sealed-refused";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
 const SILENT_RUN_MS = 300;
@@ -118,6 +127,29 @@ test("a run whose runner restarted without it is lost on the next heartbeat and 
     result.detail,
   ).toEqual([RUN_LOST]);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a runner lost after sealing its candidate gets it published once with no second turn, with default mirrors", async () => {
+  const result = await runRemoteFault("sealed");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.faultedAttempts, result.detail).toBe(1);
+  expect(result.pushes, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+  expect(result.thoughts, result.detail).not.toContain(RUN_LOST);
+  expect(result.runs, result.detail).toEqual(["implement:ended"]);
+}, 60_000);
+
+test("a refused publication of a lost run's candidate reruns its turn once", async () => {
+  const result = await runRemoteFault("sealed-refused");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.pushes, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(2);
+  expect(
+    result.thoughts.filter((body) => body === RUN_LOST),
+    result.detail,
+  ).toEqual([RUN_LOST]);
 }, 60_000);
 
 test("a runner that loses each attempt asks after three attempts", async () => {
@@ -363,6 +395,7 @@ async function runRemoteFault(fault: Fault) {
   const candidateSha = await git(["-C", source, "rev-parse", "HEAD"]);
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", "--bare", origin, mirror]);
+  await git(["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", main]);
   const gitRef = (name: string) =>
     git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", name]).catch(() => null);
   const github: GitHubClient = {
@@ -495,7 +528,10 @@ async function runRemoteFault(fault: Fault) {
     checkpointSha: null as string | null,
     stopCheckpoint: null as boolean | null,
     recovered: null as { restore: string | undefined; prompt: string } | null,
+    pushes: 0,
+    turns: 0,
   };
+  const sealed = fault.startsWith("sealed");
   // The work this fake runner names in its heartbeat, for faults where the runner reports it.
   const reporting =
     fault === "restarted" ||
@@ -503,6 +539,7 @@ async function runRemoteFault(fault: Fault) {
     fault === "silent-live" ||
     fault === "below-minimum-expired" ||
     fault === "deadline" ||
+    sealed ||
     hung;
   const live = new Map<
     string,
@@ -562,23 +599,29 @@ async function runRemoteFault(fault: Fault) {
     pollIntervalMs: 5,
     ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
     ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
-    storedCandidates: () => ({
-      ref: gitRef,
-      async contains(tip, sha) {
-        return git(["--git-dir", origin, "merge-base", "--is-ancestor", sha, tip]).then(
-          () => true,
-          () => false,
-        );
-      },
-      async commit(sha) {
-        const [subject, parents] = (
-          await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
-        ).split("\n");
-        return { subject: subject!, parents: parents?.split(" ") ?? [] };
-      },
-    }),
-    async fetchCandidate() {
-      throw new Error("Runner faults use stored candidates");
+    ...(sealed
+      ? {}
+      : {
+          storedCandidates: () => ({
+            ref: gitRef,
+            async contains(tip, sha) {
+              return git(["--git-dir", origin, "merge-base", "--is-ancestor", sha, tip]).then(
+                () => true,
+                () => false,
+              );
+            },
+            async commit(sha) {
+              const [subject, parents] = (
+                await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
+              ).split("\n");
+              return { subject: subject!, parents: parents?.split(" ") ?? [] };
+            },
+          }),
+        }),
+    // Default mirrors: the candidate comes into the local mirror from the published branch.
+    async fetchCandidate({ mirror: into, ref, branch }) {
+      if (!sealed) throw new Error("Runner faults use stored candidates");
+      await git(["--git-dir", into, "fetch", "-q", origin, `+refs/heads/${branch}:${ref}`]);
     },
     async checkpointBot() {
       if (fault === "busy" && runner.faulty) {
@@ -601,6 +644,15 @@ async function runRemoteFault(fault: Fault) {
     },
   });
 
+  const objects = createFakeRunFileObjects();
+  const bundles = createRunBundles({ db, work, objects, key: randomBytes(32) });
+  const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
+    runner.pushes++;
+    const tip = await gitRef(`refs/heads/${ref}`);
+    if (tip !== expected && tip !== stored.candidateSha) throw new BranchMovedError(ref, tip);
+    await beforePush({ git: (args) => git(["-C", source, ...args]) });
+    await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
+  };
   const tracker = createFakeTracker([
     {
       linearIssueId: "issue",
@@ -611,6 +663,10 @@ async function runRemoteFault(fault: Fault) {
     },
   ]);
   const jobs = new JobLoop(db, systemClock);
+  jobs.register(
+    PUBLICATION_RECOVERY_JOB,
+    publicationRecoveryHandler(db, publish, (q, id, ws) => work.scopeSteps(q, id, ws), clockNow),
+  );
   const outbox = new OutboxDispatcher(db, systemClock);
   let reviews = 0;
   const orchestrator = attachOrchestrator({
@@ -621,7 +677,7 @@ async function runRemoteFault(fault: Fault) {
     home: root,
     tracker,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
-    githubMirrors: false,
+    githubMirrors: sealed,
     githubForRepository: () => binding,
     retryBaseMs: 10,
     placementPollMs: 5,
@@ -812,6 +868,8 @@ async function runRemoteFault(fault: Fault) {
   const loop = (async () => {
     while (!runner.stopped) {
       await recover();
+      // Another worker slot runs the recovery while the item's turn waits for its result.
+      if (sealed) await jobs.tick([PUBLICATION_RECOVERY_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
         unreachable = undefined;
@@ -933,6 +991,41 @@ async function runRemoteFault(fault: Fault) {
             });
         }
         if (command.type !== "run") continue;
+        runner.turns++;
+        if (sealed && runner.faulty) {
+          // The runner seals its candidate, then restarts without the command before it pushes.
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          const grant = { runnerId, runId: command.runId, commandId: command.id };
+          const access = {
+            ...grant,
+            token: (await work.issueGrant({ ...grant, generation: command.generation })).token,
+          };
+          const file = join(root, `${command.id}.bundle`);
+          await git(["-C", source, "bundle", "create", "-q", file, `${main}..main`]);
+          const bytes = readFileSync(file);
+          const sha256 = createHash("sha256").update(bytes).digest("hex");
+          const at = { generation: command.generation, kind: "candidate" as const, sequence: 0 };
+          const data = bytes.toString("base64");
+          await bundles.upload(access, { ...at, offset: 0, sha256, data });
+          await bundles.finish(access, {
+            ...{ ...at, sizeBytes: bytes.length, sha256, baseSha: command.repository.baseSha },
+            ...{ candidateSha, expectedHead: null },
+            outcome: { ...receipt(command), closeoutReport: passedReport(candidateSha) },
+          });
+          const { branchName } = (await getWorkItem(db, command.itemId))!;
+          if (fault === "sealed-refused")
+            await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, main]);
+          await db.run((q) =>
+            q.exec(
+              q.orm
+                .update(q.t.runnerCommand)
+                .set({ acknowledgedAt: Date.now() - 2 * RUNNER_LIVE_GRACE_MS })
+                .where(eq(q.t.runnerCommand.id, command.id)),
+            ),
+          );
+          continue;
+        }
         if (fault === "fenced" && runner.faulty) {
           if (runner.faultedAttempts === 2) {
             await checkpoint(command);
@@ -1121,6 +1214,8 @@ async function runRemoteFault(fault: Fault) {
       checkpointSha: runner.checkpointSha,
       stopCheckpoint: runner.stopCheckpoint,
       recovered: runner.recovered,
+      pushes: runner.pushes,
+      turns: runner.turns,
       questions: await db.run((q) =>
         q.all(
           q.orm

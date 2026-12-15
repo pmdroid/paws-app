@@ -581,6 +581,52 @@ describe("run bundles", () => {
     return { ...s, run, results, commands, claim, pushes, tip, runId };
   }
 
+  async function waitingTurn(name: string) {
+    const r = await lostCandidate(name);
+    const { runId, commandId } = r.access;
+    const wait = { runId, commandId, generation: 1, deadline: clock + 60_000, wakeAt: clock };
+    await db.transaction((q) => store.parkRunnerTurnWaitSteps(q, { ...wait, now: clock }));
+    // The heartbeat that no longer names the work finds recovery already scheduled.
+    await db.transaction((q) => store.loseRunnerWorkSteps(q, runId, 1, clock));
+    const awaiting = () =>
+      db.transaction((q) => store.awaitLostPublicationSteps(q, runId, 1, clock));
+    const turnWait = () => db.run((q) => store.runnerTurnWaitSteps(q, runId));
+    const workRow = () =>
+      db.run((q) =>
+        q.one(q.orm.select().from(q.t.runnerWork).where(eq(q.t.runnerWork.runId, runId))),
+      );
+    return { ...r, awaiting, turnWait, workRow };
+  }
+
+  test("lost work waits for its published result, which a restarted Paws attaches to", async () => {
+    const r = await waitingTurn("attach");
+    // The hung-run and live-wait paths ask after the heartbeat scheduled recovery: they wait.
+    expect(await r.awaiting()).toBe(true);
+    expect(await r.workRow()).toMatchObject({ endedAt: null, lostAt: clock });
+    expect(await r.turnWait()).toMatchObject({ commandId: r.access.commandId, resultReady: false });
+    await r.run();
+    expect(r.tip()).toBe(r.candidate);
+    expect(await r.awaiting()).toBe(true);
+    // Past every lease, a replacement process still finds the work and its recorded result.
+    expect(await r.turnWait()).toMatchObject({ commandId: r.access.commandId, resultReady: true });
+    const leased = (q: store.Q) =>
+      store.leasedRunnerWorkCommandSteps(q, r.runId, Number.MAX_SAFE_INTEGER);
+    expect(await db.run(leased)).toMatchObject({ generation: 1 });
+  });
+
+  test("a refused push ends the lost work and its turn wait, so the turn runs again", async () => {
+    const r = await waitingTurn("refused");
+    sh(r.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    await r.run();
+    expect(r.pushes).toHaveLength(1);
+    expect(await r.awaiting()).toBe(false);
+    expect(await r.turnWait()).toBeNull();
+    const waitKey = store.runnerTurnWaitKey(r.runId, 1);
+    expect(await db.run((q) => store.jobStatusByKeySteps(q, waitKey))).toBe("cancelled");
+    expect(await r.workRow()).toMatchObject({ endedAt: clock, lostAt: clock });
+    expect(await r.results()).toHaveLength(0);
+  });
+
   test("recover_publication pushes a sealed candidate once and records its result once", async () => {
     const r = await lostCandidate("recover");
     const before = await r.commands();

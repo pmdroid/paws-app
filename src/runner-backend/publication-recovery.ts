@@ -6,6 +6,7 @@ import {
 } from "../core";
 import {
   emitJobReady,
+  endLostRunnerWorkSteps,
   getRunSteps,
   getWorkItemSteps,
   PUBLICATION_RECOVERY_JOB,
@@ -125,8 +126,16 @@ export function publicationRecoveryHandler(
     const label = `publication recovery run=${receipt.runId} generation=${receipt.generation}`;
     const recorded = (q: Q) => runnerResultForCommandSteps(q, key, receipt.commandId);
     if ((await store.run(recorded)) !== null) return;
+    // Without a push the lost work ends with its turn wait, so the lost-runner retry runs the turn.
+    const giveUp = async (why: string) => {
+      await store.transaction((q) =>
+        endLostRunnerWorkSteps(q, receipt.runId, receipt.generation, now(), false),
+      );
+      wakeRunWatches(store, receipt.runId);
+      journal(`${label} ${why}`);
+    };
     const current = await store.run((q) => currentSteps(q, receipt, scope));
-    if (current === null) return journal(`${label} skipped: the run is no longer current`);
+    if (current === null) return giveUp("skipped: the run is no longer current");
     const { branch, command } = current;
     const beforePush = async (history: CandidateHistory) => {
       await checkHistory(command, head, history).catch((error: unknown) => {
@@ -144,7 +153,7 @@ export function publicationRecoveryHandler(
     } catch (error) {
       if (!(error instanceof BranchMovedError) && !(error instanceof PublicationRefused))
         throw error;
-      return journal(`${label} did not publish ${branch}: ${error.message}`);
+      return giveUp(`did not publish ${branch}: ${error.message}`);
     }
     const result = RunnerResultSchema.parse({ ...(receipt.outcome as object), candidateSha: head });
     const payload = JSON.stringify(result);
