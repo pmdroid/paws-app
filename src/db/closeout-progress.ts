@@ -953,37 +953,6 @@ export function* failedCloseoutReviewsSteps(
   return { taskId: run.taskId, head: run.head, reviews };
 }
 
-export type JudgedReviewStep = Pick<
-  CloseoutStepRecord,
-  "id" | "attempt" | "state" | "failOn" | "preExisting" | "finishedAt"
-> & { head: string };
-
-export function* judgedReviewStepsSteps(q: Q, itemId: string): Steps<JudgedReviewStep[]> {
-  const { closeoutProgress: run, closeoutStep: step } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        head: run.head,
-        id: step.stepId,
-        attempt: step.attempt,
-        state: step.state,
-        failOn: step.reviewFailOn,
-        preExisting: step.reviewPreExisting,
-        finishedAt: step.finishedAt,
-      })
-      .from(step)
-      .innerJoin(run, eq(step.progressId, run.id))
-      .where(and(eq(run.itemId, itemId), eq(step.kind, "review")))
-      .orderBy(run.updatedAt, run.id),
-  );
-  return rows.map((row) => ({
-    ...row,
-    state: row.state as CloseoutStepWrite["state"],
-    failOn: row.failOn as CloseoutStepWrite["failOn"],
-    preExisting: indexes(row.preExisting),
-  }));
-}
-
 export function* latestCloseoutProgressMarkerSteps(q: Q, itemId: string) {
   const { closeoutProgress: c } = q.t;
   const row = yield* q.one(

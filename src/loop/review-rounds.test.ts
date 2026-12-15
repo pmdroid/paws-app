@@ -329,39 +329,30 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
 });
 
 test("two rounds running with new P1s use each round's judged failed reviews and locations", () => {
-  const early = (...rounds: string[][]) =>
-    newP1sTwoRoundsRunning(
-      rounds.map((_, index) => `h${index}`),
-      rounds.flatMap((lines, index) =>
-        lines.map((line, attempt) => {
-          const [id, state, , , pre] = line.split("|");
-          return {
-            head: `h${index}`,
-            id: id!,
-            attempt: attempt + 1,
-            state: state as "failed",
-            failOn: "P1" as const,
-            preExisting: pre ? [0] : [],
-            finishedAt: index,
-          };
-        }),
-      ),
-      rounds.flatMap((lines, index) =>
-        lines.map((line, attempt) => {
-          const [itemId, , severity, location] = line.split("|");
-          const finding = { severity: severity as "P1", location: location!, evidence: "" };
-          return {
-            itemId: itemId!,
-            head: `h${index}`,
-            attempt: attempt + 1,
-            findings: [{ ...finding, explanation: `worded ${index}` }],
-          };
-        }),
-      ),
+  const early = (...rounds: string[][]) => {
+    const lines = rounds.flatMap((round, index) =>
+      round.map((line, at) => [`h${index}`, at + 1, ...line.split("|")] as const),
     );
+    return newP1sTwoRoundsRunning(
+      rounds.map((_, index) => `h${index}`),
+      rounds.map((round, index) => ({
+        head: `h${index}`,
+        steps: round.map((line, at) => {
+          const [id, state, , , pre] = line.split("|");
+          return { id, attempt: at + 1, kind: "review", state, preExisting: pre ? [0] : [] };
+        }),
+      })) as never,
+      lines.map(([head, attempt, itemId, , severity, location]) => ({
+        ...{ head, attempt, itemId: itemId! },
+        findings: [
+          { severity: severity as "P1", location: location!, explanation: head, evidence: "" },
+        ],
+      })),
+    );
+  };
   expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1|b.ts:2"])).toBe(true);
   expect(early(["one|failed|P1|a.ts:1"], ["two|failed|P1| a.ts:1 "])).toBe(false);
-  expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c.ts:3"])).toBe(
+  expect(early(["one|failed|P1|a.ts:1"], ["one|failed|P1|a.ts:1", "two|failed|P2|c:3"])).toBe(
     false,
   );
   expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBe(false);

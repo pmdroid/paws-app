@@ -3,7 +3,7 @@ import {
   getWorkItemSteps,
   saveCheckpointSteps,
   saveCloseoutRecoverySteps,
-  type JudgedReviewStep,
+  type CloseoutProgressRecord,
   type LinkAskRounds,
   type WorkItemRecord,
   type Db,
@@ -22,14 +22,21 @@ export function reviewRoundLimit(detail: string | null | undefined): number | nu
 
 export function newP1sTwoRoundsRunning(
   heads: readonly string[],
-  steps: readonly JudgedReviewStep[],
+  runs: readonly CloseoutProgressRecord[],
   records: Awaited<ReturnType<typeof taskReviewRecords>>,
 ): boolean {
-  const latest = new Map(steps.map((step) => [`${step.head} ${step.id}`, step]));
+  const latest = new Map(
+    runs.flatMap((run) =>
+      run.steps.map((step) => [`${run.head} ${step.id}`, { ...step, head: run.head }]),
+    ),
+  );
   const rounds = heads.map((head) =>
     acceptedReviewRecords(
       [...latest.values()].filter(
-        (step) => step.head === head && (step.state === "failed" || step.state === "exhausted"),
+        (step) =>
+          step.head === head &&
+          step.kind === "review" &&
+          (step.state === "failed" || step.state === "exhausted"),
       ),
       records.filter((record) => record.head === head),
     ).flatMap(({ review, record }) =>
@@ -69,9 +76,6 @@ export async function askReviewRounds(
       runId: item.currentRunId,
       kind: "rounds",
       head: input.help.head,
-      ...(input.rounds.early
-        ? { title: `Review rounds aren't converging on ${input.help.head.slice(0, 7)}.` }
-        : {}),
       detail: reviewRoundsDetail(input.rounds),
       ...(input.findings ? { findings: input.findings } : {}),
       rounds: input.rounds,

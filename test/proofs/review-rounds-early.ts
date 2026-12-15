@@ -8,19 +8,15 @@ import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
 import { ACME, type Proof } from "./harness";
 
-const LOCATIONS = ["widgets.txt:1", "shelves.txt:1"];
+const P1 = { severity: "P1", explanation: "lost write.", evidence: "shelf" } as const;
 const EARLY = "Rounds 2 and 1 each found new P1s, so the fixes aren't converging.";
-let reviews = 0;
-let commits = 0;
+let [reviews, commits] = [0, 0];
 
 function commit(cwd: string): FakeStep[] {
-  commits += 1;
   const git = (...args: string[]): FakeStep => ({ type: "terminal", command: "git", args, cwd });
   return [
-    { type: "fs_write", path: join(cwd, "widgets.txt"), content: `shelf a: ${commits}\n` },
-    { type: "fs_write", path: join(cwd, "shelves.txt"), content: `shelf b: ${commits}\n` },
-    git("add", "-A"),
-    git("-c", "user.name=Acme", "-c", "user.email=a@acme.test", "commit", "-qm", "Count"),
+    { type: "fs_write", path: join(cwd, "widgets.txt"), content: `${++commits}\n${commits}\n` },
+    git("-c", "user.name=Acme", "-c", "user.email=a@acme.test", "commit", "-qam", "Count"),
   ];
 }
 
@@ -32,19 +28,17 @@ export default {
   restoreCandidateCommits: true,
   remoteExecution: storedCandidate.remoteExecution,
   files: {
+    "widgets.txt": "shelf: 0\n",
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
   },
   reviewer: {
-    async review() {
-      const location = LOCATIONS[Math.min(reviews++, 1)]!;
-      return {
-        session: "acme-review",
-        model: "acme-review-model",
-        provider: "acme",
-        findings: [{ severity: "P1", location, explanation: "lost write.", evidence: "shelf" }],
-      };
-    },
+    review: async () => ({
+      session: "acme-review",
+      model: "acme-review-model",
+      provider: "acme",
+      findings: [{ ...P1, location: reviews++ === 0 ? "widgets.txt:1" : "widgets.txt:2" }],
+    }),
   },
   policy: `specVersion: "0.1"
 retry:
@@ -82,12 +76,14 @@ items:
         .where(eq(q.t.workItem.linearIdentifier, ACME.identifier)),
     );
     const asked = async (title: string) => {
-      const found = () => proof.linear.questions.some((ask) => ask.body.includes(title));
-      if (!(await proof.waitFor(title, found, 120_000))) throw new Error(`Missing ${title}`);
+      const found = () => proof.linear.questions.filter((ask) => ask.body.includes(title)).length;
+      const seen = found();
+      if (!(await proof.waitFor(title, () => found() > seen, 120_000)))
+        throw new Error(`Missing ${title}`);
       const { id } = (await findOpenQuestion(proof.store, ACME.sessionId))!;
       return (await getLinkAsk(proof.store, id))!;
     };
-    const early = await asked("Review rounds aren't converging");
+    const early = await asked(EARLY);
     proof.expect(
       "the question comes after round 2 with a round left and names the reason",
       reviews === 2 && early.detail.includes(EARLY) && early.rounds?.limit === 1,

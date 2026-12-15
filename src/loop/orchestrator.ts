@@ -597,8 +597,8 @@ import {
   carriedAcceptForSteps,
   latestRunningAnswerSteps,
   listCloseoutRecoveriesSteps,
-  judgedReviewStepsSteps,
   listLinkAsksSteps,
+  listCloseoutProgressSteps,
   listCloseoutRoundsSteps,
   listInFlightItemsSteps,
   listOpenPolicyBlocksSteps,
@@ -8744,9 +8744,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!result || !linkAskAvailable(this.options.publicUrl) || this.activitySession(item) === null)
       return null;
     try {
-      const [asks, steps] = await this.store.run(function* (q) {
-        return [yield* listLinkAsksSteps(q, item.id), yield* judgedReviewStepsSteps(q, item.id)];
+      const [all, steps] = await this.store.run(function* (q) {
+        return [
+          yield* listLinkAsksSteps(q, item.id),
+          yield* listCloseoutProgressSteps(q, [item.id]),
+        ];
       });
+      const asks = all.filter((ask) => ask.kind === "rounds");
       if (!asks.some((ask) => ask.headCommit === result.head)) {
         await this.pullCloseoutEvidence(item);
         const { rounds } = await readReviewRounds(
@@ -8760,11 +8764,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, steps, records))
           return { early: rounds.length };
       }
-      const last = asks.findLast((ask) => ask.decidedAt !== null);
-      const granted = last?.decision === "continue" && last.rounds?.early ? last.decidedAt! : null;
-      return granted !== null && steps.some((step) => (step.finishedAt ?? 0) > granted)
-        ? { early: null }
-        : null;
+      const last = asks.at(-1);
+      return last?.decision === "continue" && last.rounds?.early ? { early: null } : null;
     } catch (caught) {
       journalCaught(
         caught,
