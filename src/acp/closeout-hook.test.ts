@@ -1234,6 +1234,23 @@ function callTool(
   });
 }
 
+test("a later turn keeps a file Codex wrote over a linked entry in the run's home", async () => {
+  const root = temp();
+  const source = join(root, "source-codex");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "turn_metadata_1.sqlite"), "shared");
+  const runDirectory = join(root, "run");
+  const install = () => installCodexRunHome({ runDirectory, sourceEnv: { CODEX_HOME: source } });
+  const overlay = (await install()).CODEX_HOME ?? "";
+  const entry = join(overlay, "turn_metadata_1.sqlite");
+  rmSync(entry);
+  writeFileSync(entry, "this run");
+  await install();
+  expect(lstatSync(entry).isSymbolicLink()).toBe(false);
+  expect(readFileSync(entry, "utf8")).toBe("this run");
+  expect(readFileSync(join(source, "turn_metadata_1.sqlite"), "utf8")).toBe("shared");
+});
+
 test("overlay propagates unexpected source errors without logging them twice", async () => {
   const root = temp();
   const source = join(root, "source");
