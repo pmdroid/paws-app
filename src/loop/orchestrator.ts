@@ -79,6 +79,7 @@ import {
   listBlockedConversationsSteps,
   listLinearActivitySnapshotsSteps,
   listPendingLinearTurnsSteps,
+  pendingLinearTurnAnnouncedSteps,
   markJobAwakeWait,
   clearCiWait,
   recordLocalTestSteps,
@@ -13601,12 +13602,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !current ||
         current.state === "cancelled" ||
         alreadyQueued(current) ||
-        (yield* getLinearSessionGenerationSteps(q, sessionId)) !== generation ||
         (current.cancelRequested && !before?.cancelRequested)
       )
         return false;
       const pending = yield* listPendingLinearTurnsSteps(q, sessionId);
       if (!pending.length) return false;
+      const latest = yield* getLinearSessionGenerationSteps(q, sessionId);
+      if (latest !== generation) {
+        if (
+          (yield* getLinearSessionSteps(q, sessionId))?.stoppedAt != null ||
+          (yield* pendingLinearTurnAnnouncedSteps(q, sessionId, latest))
+        )
+          return false;
+        throw new LinearIntakePendingError(
+          "Paws is still preparing your update and will deliver it shortly.",
+        );
+      }
       const moved =
         current.version !== before?.version ||
         ((yield* getItemBranchStateSteps(q, target.id))?.head ?? null) !== branchHead;
