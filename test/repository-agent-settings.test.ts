@@ -15,6 +15,71 @@ test("agents.google_ai_plan accepts only a boolean", () => {
   );
 });
 
+const rule = (extra = "") =>
+  `    - { name: config-only, preset: small, paths: ["**/*.yaml"], max_files: 3, max_lines: 40${extra} }`;
+
+const routing = (...rules: string[]) =>
+  parseRepositoryConfig(["version: 1", "agents:", "  routing:", ...rules].join("\n"));
+
+test("agents.routing parses with camelCased keys and review defaulting to full", () => {
+  const file = routing(
+    rule(),
+    `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, review: security }`,
+  );
+  expect(file).toEqual({
+    vm: { packages: [] },
+    agents: {
+      routing: [
+        {
+          name: "config-only",
+          preset: "small",
+          paths: ["**/*.yaml"],
+          maxFiles: 3,
+          maxLines: 40,
+          review: "full",
+        },
+        {
+          name: "infra",
+          preset: "Small Model",
+          paths: ["terraform/**/*.tfvars"],
+          maxFiles: 1,
+          maxLines: 2000,
+          review: "security",
+        },
+      ],
+    },
+  });
+  expect(routing(rule(", review: none")).agents?.routing?.[0]?.review).toBe("none");
+  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: true }").agents).toEqual({
+    google_ai_plan: true,
+  });
+});
+
+test("an invalid agents.routing rule invalidates the file with its path", () => {
+  const invalid = (file: ReturnType<typeof routing>) =>
+    file.error?.replace("`.agents/paws.yaml` is invalid: ", "");
+  expect(invalid(routing(rule(), rule()))).toBe(
+    "/agents/routing/1/name repeats the route name config-only",
+  );
+  expect(invalid(routing(rule().replace('"**/*.yaml"', '"../x.yaml"')))).toBe(
+    "/agents/routing/0/paths/0 must stay in the repository",
+  );
+  expect(invalid(routing(rule().replace("max_files: 3", "max_files: 0")))).toStartWith(
+    "/agents/routing/0/max_files ",
+  );
+  expect(invalid(routing(rule().replace(", max_lines: 40", "")))).toStartWith(
+    "/agents/routing/0/max_lines ",
+  );
+  expect(invalid(routing(rule(", review: skip")))).toStartWith("/agents/routing/0/review ");
+  const many = Array.from({ length: 21 }, (_, index) =>
+    rule().replace("config-only", `rule-${index}`),
+  );
+  expect(invalid(routing(...many))).toStartWith("/agents/routing ");
+  expect(invalid(routing(rule(", model: opus")))).toBe(
+    '/agents/routing/0 Unrecognized key: "model"',
+  );
+});
+
 test("repository agent settings GET and PUT return the server's 404 for an admin", async () => {
   const fixture = await startDashboardFixture({
     readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),

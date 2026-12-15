@@ -222,6 +222,7 @@ export {
   type RiskMatch,
   type RiskTier,
 } from "./risk";
+export { routeFits } from "./route";
 export {
   findingPlace,
   normalizeFindingText,
