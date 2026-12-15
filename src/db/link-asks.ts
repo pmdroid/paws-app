@@ -38,7 +38,7 @@ export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]>
   question: ["answer"],
   rounds: ["rethink", "continue", "split", "stop"],
   rule: ["approve", "changes"],
-  spend: ["continue", "split", "stop"],
+  spend: ["continue", "stop"],
 };
 
 /** Decisions that need a note: what to change, or the answer. */
@@ -71,8 +71,6 @@ export type LinkAskRounds = {
 export type LinkAskSpend = {
   grantMicros: number;
   ceilingMicros: number;
-  split?: number;
-  splitTaken?: boolean;
   held: { queue: string; jobKey: string | null; payload: unknown };
 };
 
@@ -334,40 +332,4 @@ export function* approvedSpendCeilingSteps(q: Q, itemId: string): Steps<number> 
       ),
   );
   return row?.micros ?? 0;
-}
-
-export function* openSpendSplitSteps(q: Q, itemId: string): Steps<boolean> {
-  const { linkAsk } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ questionId: linkAsk.questionId })
-      .from(linkAsk)
-      .where(
-        and(
-          eq(linkAsk.itemId, itemId),
-          eq(linkAsk.kind, "spend"),
-          eq(linkAsk.decision, "split"),
-          sql`${linkAsk.spend}->>'splitTaken' IS NULL`,
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-export function* takeSpendSplitTurnSteps(q: Q, itemId: string): Steps<void> {
-  const { linkAsk } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(linkAsk)
-      .set({ spend: sql`${linkAsk.spend} || '{"splitTaken":true}'::jsonb` })
-      .where(
-        and(
-          eq(linkAsk.itemId, itemId),
-          eq(linkAsk.kind, "spend"),
-          eq(linkAsk.decision, "split"),
-          sql`${linkAsk.spend}->>'splitTaken' IS NULL`,
-        ),
-      ),
-  );
 }

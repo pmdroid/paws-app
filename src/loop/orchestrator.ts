@@ -241,14 +241,13 @@ import {
   isWorkItemRepositoryQuestionSteps,
   saveLinearSessionContextSteps,
   settleLinearCommentsSteps,
-  takeSpendSplitTurnSteps,
   workItemForSessionSteps,
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
-import { holdForSpend, itemOverSpendBudget, spendBudgetMicros } from "./spend-budget";
+import { holdForSpend, spendBudgetMicros } from "./spend-budget";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
 import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
@@ -4704,20 +4703,18 @@ export class Orchestrator {
   }
 
   private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
-    if (!(await itemOverSpendBudget(this.store, item.id, 1))) return false;
     const repository = await this.repositoryForItem(item);
-    const usd = repository
-      ? (await this.readRepositoryFile(item.id, repository)).limits?.item_spend_usd
-      : undefined;
-    const budgetMicros = spendBudgetMicros(usd);
-    if (!(await itemOverSpendBudget(this.store, item.id, budgetMicros))) return false;
-    const base = item.checkpoint?.baseSha ?? "";
-    const head = item.checkpoint?.wipCommit ?? "";
+    const file = repository ? await this.readRepositoryFile(item.id, repository) : null;
+    if (file?.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    const head = item.checkpoint?.wipCommit;
     const held = await holdForSpend(this.store, {
       itemId: item.id,
-      budgetMicros,
-      split: await splitLimit(this.store, this.tracker, item),
-      size: head ? (await this.candidateSizes(item, base, [head]))[0] : undefined,
+      budgetMicros: spendBudgetMicros(file?.limits?.item_spend_usd),
+      size: async () =>
+        head
+          ? (await this.candidateSizes(item, item.checkpoint?.baseSha ?? "", [head]))[0]
+          : undefined,
       held: { queue: job.queue, jobKey: job.jobKey, payload: job.payload },
       publicUrl: this.options.publicUrl ?? null,
       now: this.now(),
@@ -5800,7 +5797,7 @@ export class Orchestrator {
         closeoutProgress: this.agentCloseoutHook(item, run.id),
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(draft ? { pullRequestDraft: draft } : {}),
-        prepareInputFiles: this.launchInputFiles(item, run.id),
+        prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
@@ -15170,14 +15167,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       },
       { id: actorId },
     );
-  }
-
-  private launchInputFiles(item: WorkItemRecord, turnId: string) {
-    const prepare = this.prepareInputFiles(item, turnId);
-    return async (input: { workspace: string; prompt: string; signal: AbortSignal }) => {
-      await this.store.run((q) => takeSpendSplitTurnSteps(q, item.id));
-      return prepare ? prepare(input) : { prompt: input.prompt, inputFiles: [] };
-    };
   }
 
   private prepareInputFiles(item: WorkItemRecord, turnId: string) {

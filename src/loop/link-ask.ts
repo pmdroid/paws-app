@@ -16,7 +16,6 @@ import {
   failWorkItemSteps,
   getLinkAskSteps,
   getWorkItemSteps,
-  latestRestartEventSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
   LINK_ASK_DECISIONS,
@@ -24,7 +23,6 @@ import {
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
   recordLinkAskDecisionSteps,
-  moveFixRoundsSteps,
   reenqueueJobSteps,
   saveCheckpointSteps,
   type LinkAsk,
@@ -255,8 +253,7 @@ export async function decideLinkAsk(
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
-    if (input.decision === "split" && !(linkAsk.rounds?.split ?? linkAsk.spend?.split))
-      return "rejected";
+    if (input.decision === "split" && !linkAsk.rounds?.split) return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
       return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
@@ -697,13 +694,9 @@ function* resumeHeldTurnSteps(
   const held = linkAsk.spend?.held;
   if (!held || item.state !== "awaiting_input") return false;
   yield* setQuestionHandoffVersionSteps(q, linkAsk.questionId, 0);
-  const reason = (held.payload as { reason?: RestartReason }).reason;
   yield* applyWorkItemEventSteps(q, item.id, "restart", {
     kind: "restart",
-    reason:
-      reason ??
-      ((yield* latestRestartEventSteps(q, item.id))?.reason as RestartReason | undefined) ??
-      "answer",
+    reason: (held.payload as { reason?: RestartReason }).reason ?? "answer",
     payloadDigest: linkAsk.questionId,
     now,
   });
@@ -712,10 +705,9 @@ function* resumeHeldTurnSteps(
   const job = yield* reenqueueJobSteps(q, {
     queue: held.queue,
     jobKey: `resume:spend:${linkAsk.questionId}`,
-    payload: held.jobKey ? held.payload : { ...(held.payload as object), fixRounds: 0 },
+    payload: { ...(held.payload as object), fixRounds: 0 },
     now,
   });
-  if (held.jobKey) yield* moveFixRoundsSteps(q, held.jobKey);
   return job.armed;
 }
 

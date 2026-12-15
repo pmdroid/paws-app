@@ -100,16 +100,13 @@ export function linkAskChoices(
     case "spend":
       return [
         { label: `Keep going (+${dollars(spend?.grantMicros ?? 0)})`, decision: "continue" },
-        ...(spend?.split ? [{ label: "Split the issue", decision: "split" as const }] : []),
         stop,
       ];
   }
 }
 
 export function dollars(micros: number): string {
-  const amount = micros / 1_000_000;
-  if (Number.isInteger(amount)) return `$${amount}`;
-  return `$${micros % 10_000 === 0 ? amount.toFixed(2) : amount.toFixed(6).replace(/0+$/, "")}`;
+  return `$${Number((micros / 1_000_000).toFixed(6))}`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
@@ -208,8 +205,6 @@ export function linkAskHandoff(
   const note = input.note?.trim() ?? "";
   // A reply in Linear on a rounds ask is Rethink the approach with the reply as the note.
   if (ask.kind === "rounds") return roundsHandoff(ask, input.decision, note);
-  if (ask.kind === "spend" && input.decision === "split")
-    return `Handoff from the previous session.\nThis item reached its agent spend budget. A person asked you to split this issue: call propose_split with at most ${ask.spend?.split ?? 2} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`;
   const lead =
     input.decision === "guidance"
       ? `A person replied in Linear while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`

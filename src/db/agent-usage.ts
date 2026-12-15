@@ -197,17 +197,13 @@ export function* itemAgentSpendSteps(q: Q, itemId: string) {
   const row = yield* q.one(
     q.orm
       .select({
-        micros: sql`coalesce(sum(${u.costMicros}) FILTER (WHERE ${u.review} IS FALSE), 0)`.mapWith(
-          Number,
-        ),
-        runs: sql`count(distinct ${u.runId}) FILTER (WHERE ${u.review} IS FALSE)`.mapWith(Number),
-        unknownMicros:
-          sql`coalesce(sum(${u.costMicros}) FILTER (WHERE ${u.review} IS NULL), 0)`.mapWith(Number),
+        micros: sql`coalesce(sum(${u.costMicros}), 0)`.mapWith(Number),
+        runs: sql`count(distinct ${u.runId})`.mapWith(Number),
       })
       .from(u)
       .where(and(eq(u.itemId, itemId), sql`${u.review} IS NOT TRUE`)),
   );
-  return row ?? { micros: 0, runs: 0, unknownMicros: 0 };
+  return row ?? { micros: 0, runs: 0 };
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {

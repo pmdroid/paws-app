@@ -305,13 +305,3 @@ function* turnInterruptedSinceSteps(q: Q, itemId: string, since: number): Steps<
   );
   return settledExit === undefined;
 }
-
-export function* moveFixRoundsSteps(q: Q, jobKey: string): Steps<void> {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({ payload: sql`${job.payload} || '{"fixRounds":0}'::jsonb` })
-      .where(eq(job.jobKey, jobKey)),
-  );
-}
