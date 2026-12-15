@@ -88,6 +88,12 @@ export {
   updatePullRequestText,
 } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
+export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
+export type {
+  FakePullRequestArtifact,
+  FakePullRequestArtifacts,
+  PublishPullRequestArtifactInput,
+} from "./pull-artifacts";
 export { EVIDENCE_REF, EVIDENCE_REF_ATTEMPTS, storeEvidenceFiles } from "./evidence-ref";
 export type { StoredEvidenceFiles } from "./evidence-ref";
 export {
