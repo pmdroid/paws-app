@@ -32,14 +32,12 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
-type State = "merge_queue" | "verifying" | "awaiting_input";
-
 async function row(db: Db, dedupeKey: string) {
   const rows = await db.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)));
   return rows.find((entry) => entry.dedupeKey === dedupeKey);
 }
 
-async function fixture(state: State, failures = 0) {
+async function fixture(state: "merge_queue" | "verifying" | "awaiting_input", failures = 0) {
   const { db, close } = await tempStore();
   const item = await insertQueuedItem(db);
   const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
@@ -179,7 +177,8 @@ async function restartedWithFeedback(db: Db, itemId: string) {
   const jobs = await db.run((q) => q.all(q.orm.select().from(q.t.job)));
   return (
     (await getWorkItem(db, itemId))?.state === "queued" &&
-    jobs.some((job) => JSON.stringify(job.payload).includes('"reason":"follow_up"'))
+    jobs.some((job) => JSON.stringify(job.payload).includes('"reason":"follow_up"')) &&
+    JSON.stringify(jobs).includes("Please also rename the file.")
   );
 }
 
@@ -206,13 +205,10 @@ test("an access reconcile that overlaps a prompt checks the newer generation ins
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const inspect = f.lifecycle.inspect;
-    let first = true;
     f.lifecycle.inspect = async (id, options) => {
-      if (first) {
-        first = false;
-        entered.resolve();
-        await release.promise;
-      }
+      f.lifecycle.inspect = inspect;
+      entered.resolve();
+      await release.promise;
       return inspect(id, options);
     };
     const reconciling = f.gate.reconcile(f.item.linearIssueId);
@@ -234,13 +230,10 @@ test("a prompt that a Stop overtook gets one reply and is marked handled", async
     await f.deliver(prompt(f.item.linearIssueId, "webhook", sentAt));
     await f.deliver({ ...prompt(f.item.linearIssueId, "poll", sentAt), dedupeKey: "poll:a1" });
     expect((await row(f.db, "activity:a1"))?.handled).toBe(1);
-    const replies = (await listOutbox(f.db)).filter((entry) =>
-      String((entry.payload as { body?: unknown }).body).startsWith(
-        "Paws couldn't deliver this message: the session was stopped.",
-      ),
-    );
+    const refusal = "Paws couldn't deliver this message: the session was stopped.";
+    const replies = (await listOutbox(f.db)).filter((e) => JSON.stringify(e).includes(refusal));
     expect(replies.length).toBe(1);
-    expect(replies[0]!.delivery).toBe("stop");
+    expect(replies[0]!.orderingKey).toBeNull();
     expect((await getWorkItem(f.db, f.item.id))?.state).toBe("merge_queue");
   } finally {
     await f.close();
@@ -252,9 +245,7 @@ test("a prompt refused by a transient error stays unhandled and is delivered on 
   try {
     await f.deliver(prompt(f.item.linearIssueId, "webhook"));
     const failed = await row(f.db, "activity:a1");
-    expect(failed?.handled).toBe(0);
-    expect(failed?.attempts).toBe(1);
-    expect(failed?.lastError).toBe("Linear read timed out");
+    expect(failed).toMatchObject({ handled: 0, attempts: 1, lastError: "Linear read timed out" });
     f.clock.now = failed!.nextAttemptAt! + 1;
     await f.attempt("activity:a1");
     expect((await row(f.db, "activity:a1"))?.handled).toBe(1);

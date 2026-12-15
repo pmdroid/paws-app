@@ -13387,14 +13387,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async refusePrompt(sessionId: string, eventKey: string, reason: string): Promise<void> {
     const now = this.now();
     await this.store.transaction(function* (q) {
-      const stopped = (yield* getLinearSessionSteps(q, sessionId))?.stoppedAt != null;
       yield* discardLinearTurnsSteps(q, sessionId, [eventKey]);
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
-        orderingKey: sessionId,
         idempotencyKey: `prompt-refused:${eventKey}`,
-        ...(stopped ? { delivery: "stop" as const } : {}),
         payload: {
           sessionId,
           kind: "response",

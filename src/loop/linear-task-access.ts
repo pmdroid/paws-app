@@ -267,27 +267,24 @@ export class LinearTaskAccess {
       if (["cancelled", "completed", "merged", "failed"].includes(item.state)) continue;
       const sessionId = item.sessionKey;
       if (sessionId === null || !(await accept(item, sessionId))) continue;
-      for (let attempt = 1; ; attempt++) {
-        const generation = await this.sessionGeneration(sessionId);
-        try {
-          await this.assert(item, AbortSignal.timeout(10_000), { fresh: true });
-          break;
-        } catch (error) {
-          if (
-            error instanceof LinearAccessRemovedError ||
-            (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "cancelled"
-          ) {
-            journalCaught(
-              error,
-              "linear-task-access.reconcileItems.assert",
-              item.id,
-              "work-item access removed or item cancelled",
-            );
-            break;
-          }
-          if (attempt < 3 && (await this.sessionGeneration(sessionId)) !== generation) continue;
-          throw error;
+      const generation = await this.sessionGeneration(sessionId);
+      try {
+        await this.assert(item, AbortSignal.timeout(10_000), { fresh: true });
+      } catch (error) {
+        if (
+          error instanceof LinearAccessRemovedError ||
+          (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "cancelled"
+        ) {
+          journalCaught(
+            error,
+            "linear-task-access.reconcileItems.assert",
+            item.id,
+            "work-item access removed or item cancelled",
+          );
+          continue;
         }
+        if ((await this.sessionGeneration(sessionId)) === generation) throw error;
+        await this.assert(item, AbortSignal.timeout(10_000), { fresh: true });
       }
     }
   }
