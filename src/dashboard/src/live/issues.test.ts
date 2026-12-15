@@ -127,4 +127,42 @@ describe("issue resources", () => {
     );
     expect(detail.blocks).toEqual([]);
   });
+
+  test("the detail carries the 20 newest untrusted feedback rows and omits the field without any", async () => {
+    const db = await database();
+    await insertQueuedItem(db, { id: "ENG-9", title: "Feedback", now: NOW - 100_000 });
+    const live = provider(db);
+    expect(await live.issue("ENG-9")).not.toHaveProperty("untrustedFeedback");
+    const row = (index: number) => ({
+      id: `F${String(index).padStart(3, "0")}`,
+      itemId: "ENG-9",
+      repository: "acme/one",
+      pullNumber: 7,
+      kind: "review",
+      githubId: index,
+      authorLogin: "outsider",
+      linked: index % 2 === 0,
+      permission: index % 2 === 0 ? "read" : null,
+      url: `https://github.com/acme/one/pull/7#review-${index}`,
+      body: "x".repeat(1_500),
+      createdAt: NOW - 50_000 + index * 1_000,
+    });
+    await seed(db, (q) =>
+      q.orm.insert(q.t.untrustedPullFeedback).values(Array.from({ length: 22 }, (_, i) => row(i))),
+    );
+    const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(await live.issue("ENG-9"))));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const feedback = parsed.response.untrustedFeedback!;
+    expect(feedback).toHaveLength(20);
+    expect(feedback[0]).toEqual({
+      kind: "review",
+      authorLogin: "outsider",
+      linked: false,
+      permission: null,
+      url: "https://github.com/acme/one/pull/7#review-21",
+      body: "x".repeat(1_000),
+      createdAt: new Date(NOW - 50_000 + 21_000).toISOString(),
+    });
+    expect(feedback.at(-1)?.url).toEndWith("#review-2");
+  });
 });

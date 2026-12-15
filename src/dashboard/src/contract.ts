@@ -937,6 +937,24 @@ export interface IssueDetailResponse {
   dead: StatusDeadDelivery[];
   followUps: StatusFollowUp[];
   filedFrom?: StatusFiledFrom;
+  untrustedFeedback?: StatusUntrustedFeedback[];
+}
+
+const UNTRUSTED_FEEDBACK_KINDS = [
+  "review",
+  "review_comment",
+  "issue_comment",
+  "review_reply",
+] as const;
+
+export interface StatusUntrustedFeedback {
+  kind: (typeof UNTRUSTED_FEEDBACK_KINDS)[number];
+  authorLogin: string | null;
+  linked: boolean;
+  permission: string | null;
+  url: string | null;
+  body: string;
+  createdAt: string;
 }
 
 export interface StatusFollowUp {
@@ -1132,6 +1150,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
         ...(body.filedFrom === undefined
           ? {}
           : { filedFrom: readFiledFrom(body.filedFrom, `${path}.filedFrom`) }),
+        ...(body.untrustedFeedback === undefined
+          ? {}
+          : { untrustedFeedback: list("untrustedFeedback", readUntrustedFeedback) }),
       };
     },
     "contract.parseIssueDetailResponse",
@@ -1946,6 +1967,19 @@ function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   const identifier = text(body, "identifier", path);
   if (body.title === undefined) return { identifier };
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
+}
+
+function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFeedback {
+  const body = object(input, path);
+  return {
+    kind: oneOf(string(body, "kind", path), UNTRUSTED_FEEDBACK_KINDS, `${path}.kind`),
+    authorLogin: optionalText(body, "authorLogin"),
+    linked: boolean(body, "linked", path),
+    permission: optionalText(body, "permission"),
+    url: optionalText(body, "url"),
+    body: string(body, "body", path),
+    createdAt: dateString(body, "createdAt", path),
+  };
 }
 
 function readLinearBudget(input: unknown, path: string): StatusLinearBudget {

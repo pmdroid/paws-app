@@ -89,7 +89,7 @@ import { journey, journeyStepper } from "./journey";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { LINK_ASK_ANCHORS, linkAskCard, riskCarryOverCard } from "./link-ask";
-import { detailLine, detailGlyph, timeInState } from "./issue-detail";
+import { detailLine, detailGlyph, timeInState, untrustedFeedbackSection } from "./issue-detail";
 import { riskCard } from "./risk";
 import { renderQuestions } from "./questions";
 import { dashboardPath } from "../../../dashboard-links";
@@ -485,6 +485,7 @@ function issuePage(
     ${usageWaitLine(item)}
     ${queueNotice(item, snapshot.generatedAt)}
     ${deadDeliveriesSection(snapshot, item.id)}
+    ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
     ${
       asked.length
         ? `<div id="issue-questions">${asked
