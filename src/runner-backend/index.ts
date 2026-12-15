@@ -922,6 +922,7 @@ export function createRemoteAgentRunner(options: {
         runId,
         runnerLeaseCutoff(now()),
         now(),
+        row.endedAt,
       );
       if (current?.generation === row.generation && !stale) return true;
       if (current?.generation === row.generation)
@@ -2432,21 +2433,23 @@ export function createRemoteAgentRunner(options: {
           let restore = "restore" in placed ? placed.restore : undefined;
           const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
           let cursor = attached?.cursor ?? 0;
-          if (input.closeoutProgress && cursor > 0) {
-            let replayed = 0;
-            while (replayed < cursor) {
+          const closeoutProgress = input.closeoutProgress;
+          const replayTo = cursor;
+          let replayed = closeoutProgress ? 0 : replayTo;
+          const replay = async () => {
+            while (closeoutProgress && replayed < replayTo) {
               const events = await results.events(assigned.runId, assigned.generation, replayed);
-              const consumed = events.filter((event) => event.sequence <= cursor);
-              if (consumed.length === 0) break;
+              const consumed = events.filter((event) => event.sequence <= replayTo);
+              if (consumed.length === 0) replayed = replayTo;
               for (const row of consumed) {
                 if (row.event.type === "closeout") {
                   await check();
-                  await input.closeoutProgress.record(scrub(row.event.progress));
+                  await closeoutProgress.record(scrub(row.event.progress));
                 }
                 replayed = row.sequence;
               }
             }
-          }
+          };
           let complete: RunnerResult | null = null;
           let disposition: PlacementDisposition | undefined;
           let heardAt = now();
@@ -2626,6 +2629,7 @@ export function createRemoteAgentRunner(options: {
               );
             }
             if (questionError) throw questionError;
+            if (replayed < replayTo && (await unlessFenced(replay)) === FENCED) continue;
             const read = await unlessFenced(() =>
               results.read(assigned.runId, assigned.generation, assigned.id),
             );

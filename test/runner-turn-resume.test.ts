@@ -538,24 +538,30 @@ test("a published result the stopped worker finished but never applied is attach
         at: f.clock.at,
       }),
     );
-    await f.db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.job)
-          .set({ status: "done", finishedAt: f.clock.at })
-          .where(eq(q.t.job.jobKey, recoveryKey(f.run.id))),
-      ),
-    );
     await f.work.finish(f.run.id, 1);
+    expect((await listJobs(f.db)).find((job) => job.jobKey === recoveryKey(f.run.id))?.status).toBe(
+      "pending",
+    );
 
     expect(await takeOverGoneRuns(f.db, live.id, f.clock.at)).toEqual([
       expect.objectContaining({ type: "resume", reattach: true }),
     ]);
     expect((await getWorkItem(f.db, f.item.id))?.state).toBe("running");
-    const attached = await f.db.transaction((q) =>
+    const seen = await f.db.transaction((q) =>
       attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
     );
-    expect(attached?.generation).toBe(1);
+    const endedAt = seen?.endedAt ?? null;
+    expect(seen?.generation).toBe(1);
+    expect(endedAt).not.toBeNull();
+    expect(
+      await f.db.transaction((q) =>
+        attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at, endedAt! - 1),
+      ),
+    ).toBeUndefined();
+    const attached = await f.db.transaction((q) =>
+      attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at, endedAt),
+    );
+    expect(attached).toMatchObject({ generation: 1, endedAt: null });
     expect((await f.results.read(f.run.id, 1, command.id))?.candidateSha).toBe("b".repeat(40));
     await f.work.finish(f.run.id, 1);
 

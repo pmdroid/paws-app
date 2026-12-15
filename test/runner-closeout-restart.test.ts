@@ -37,7 +37,6 @@ import {
   saveCheckpoint,
   wakeRunWatches,
   type Db,
-  type Q,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -648,15 +647,18 @@ test("a restarted Paws attaches to lost work whose sealed candidate it is publis
     await f.restart();
 
     const commands = await f.commandCount();
-    const resumed = f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
-    const reserved = (q: Q) =>
-      q.one(
-        q.orm
-          .select({ runId: q.t.runnerReservation.runId })
-          .from(q.t.runnerReservation)
-          .where(eq(q.t.runnerReservation.runId, f.run.id)),
-      );
-    await f.until(async () => (await f.db.run(reserved)) !== undefined);
+    const restored: string[] = [];
+    const resumed = f.services.backend.forItem(f.item.id)({
+      ...f.checks(new AbortController().signal),
+      closeoutProgress: {
+        record: async (event) => {
+          if (event.type === "started") restored.push(event.id);
+        },
+      },
+    });
+    await f.until(() => wakeRunWatches(f.db, f.run.id));
+    expect(await f.consumed()).toBe(1);
+    expect(restored).toEqual([]);
     expect(f.placed).toHaveLength(1);
     const result = RunnerResultSchema.parse({
       executionId: workspaceId(),
@@ -685,6 +687,7 @@ test("a restarted Paws attaches to lost work whose sealed candidate it is publis
     wakeRunWatches(f.db, f.run.id);
 
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
+    expect(restored).toEqual(["long-test"]);
     expect(f.placed).toHaveLength(1);
     expect(await f.commandCount()).toBe(commands);
     expect(await f.commandCount("cancel")).toBe(0);

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, ne, sql, type SQL } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
@@ -135,7 +135,21 @@ export function* runnerOnlineSteps(q: Q, runnerId: string, seenAfter: number): S
 }
 
 export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: number) {
-  const { runnerWork: w, runnerCommand: c, runnerResult: r } = q.t;
+  const { runnerWork: w, runnerResult: r } = q.t;
+  return yield* runnerWorkCommandSteps(
+    q,
+    and(
+      eq(w.runId, runId),
+      isNull(w.endedAt),
+      sql`(${w.leaseUntil} > ${leaseCutoff} OR EXISTS (SELECT 1 FROM ${r}
+        WHERE ${r.runId} = ${w.runId} AND ${r.generation} = ${w.generation}
+        AND ${r.commandId} = ${w.commandId}))`,
+    ),
+  );
+}
+
+function* runnerWorkCommandSteps(q: Q, where: SQL | undefined) {
+  const { runnerWork: w, runnerCommand: c } = q.t;
   return yield* q.one(
     q.orm
       .select({
@@ -147,15 +161,7 @@ export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: 
       })
       .from(w)
       .innerJoin(c, eq(c.id, w.commandId))
-      .where(
-        and(
-          eq(w.runId, runId),
-          isNull(w.endedAt),
-          sql`(${w.leaseUntil} > ${leaseCutoff} OR EXISTS (SELECT 1 FROM ${r}
-            WHERE ${r.runId} = ${w.runId} AND ${r.generation} = ${w.generation}
-            AND ${r.commandId} = ${w.commandId}))`,
-        ),
-      ),
+      .where(where),
   );
 }
 
@@ -164,21 +170,29 @@ export function* attachableRunnerWorkCommandSteps(
   runId: string,
   leaseCutoff: number,
   at: number,
+  reopen?: number | null,
 ) {
   const leased = yield* leasedRunnerWorkCommandSteps(q, runId, leaseCutoff);
-  if (leased) return leased;
+  if (leased) return { ...leased, endedAt: null };
   const work = yield* publicationWorkSteps(q, runId);
   if (!work || !(yield* publicationHoldsWorkSteps(q, work, at))) return undefined;
-  if (work.endedAt !== null) {
-    const { runnerWork: w } = q.t;
-    yield* q.exec(
+  if (reopen !== undefined && reopen !== work.endedAt) return undefined;
+  const { runnerWork: w } = q.t;
+  if (reopen != null) {
+    const reopened = yield* q.all(
       q.orm
         .update(w)
         .set({ endedAt: null, teardownConfirmedAt: null })
-        .where(and(eq(w.runId, runId), eq(w.generation, work.generation))),
+        .where(and(eq(w.runId, runId), eq(w.generation, work.generation), eq(w.endedAt, reopen)))
+        .returning({ runId: w.runId }),
     );
+    if (reopened.length === 0) return undefined;
   }
-  return yield* leasedRunnerWorkCommandSteps(q, runId, Number.MIN_SAFE_INTEGER);
+  const row = yield* runnerWorkCommandSteps(
+    q,
+    and(eq(w.runId, runId), eq(w.generation, work.generation)),
+  );
+  return row && { ...row, endedAt: reopen === undefined ? work.endedAt : null };
 }
 
 export function* publicationHoldsRunSteps(q: Q, runId: string, at: number): Steps<boolean> {
@@ -215,7 +229,7 @@ function* publicationHoldsWorkSteps(q: Q, work: PublicationWork, at: number): St
     return yield* awaitLostPublicationSteps(q, work.runId, work.generation, at);
   if (work.lostAt === null) return false;
   const jobKey = `${PUBLICATION_RECOVERY_JOB}:${work.runId}:${work.generation}`;
-  if ((yield* jobStatusByKeySteps(q, jobKey)) !== "done") return false;
+  if ((yield* jobStatusByKeySteps(q, jobKey)) === null) return false;
   const { workItem: i } = q.t;
   const running = yield* q.one(
     q.orm
