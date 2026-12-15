@@ -29,6 +29,7 @@ import {
   workspaceForOrganizationSteps,
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
+  itemAgentSpendSteps,
 } from "../db";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -4703,6 +4704,7 @@ export class Orchestrator {
   }
 
   private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
+    if (!(await this.store.run((q) => itemAgentSpendSteps(q, item.id))).micros) return false;
     const repository = await this.repositoryForItem(item);
     const file = repository ? await this.readRepositoryFile(item.id, repository) : null;
     if (file?.kind === "unavailable")
