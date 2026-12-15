@@ -2435,7 +2435,7 @@ export async function questionsFor(
       context: [reads.waiting.get(record.id) ?? "", linkAsk ? "" : parsed.context]
         .filter((part) => part !== "")
         .join("\n\n"),
-      ...(linkAsk && linkAsk.closedAt === null
+      ...(linkAsk && linkAsk.closedAt === null && linkAsk.kind !== "spend"
         ? {
             linkAsk: {
               kind: linkAsk.kind,

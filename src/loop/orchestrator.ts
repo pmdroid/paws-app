@@ -247,6 +247,7 @@ import { journal, journalCaught } from "../journal";
 import { LINEAR_TOOLS_NOTE, linearToolScope, linearToolsFor, type HostTools } from "./linear-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
+import { DEFAULT_ITEM_SPEND_USD, holdForSpend, itemOverSpendBudget } from "./spend-budget";
 import { joinHostTools, joinWithinLimits, repositoryNote, repositoryTools } from "./repositories";
 import { mcpHostTools, type McpConnection } from "../mcp-servers";
 import { connectionToolsFor, readsPublishable, type ConnectionTools } from "./connection-tools";
@@ -4671,6 +4672,7 @@ export class Orchestrator {
         );
         return undefined;
       });
+      if (await this.holdForSpend(item, job)) return;
       await this.runItem(item, handoff, freshRun(item));
     } catch (error) {
       if (
@@ -4698,6 +4700,28 @@ export class Orchestrator {
       await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
+  }
+
+  private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
+    const repository = await this.repositoryForItem(item);
+    const usd = repository
+      ? (await this.readRepositoryFile(item.id, repository)).limits?.item_spend_usd
+      : undefined;
+    const budgetMicros = Math.round((usd ?? DEFAULT_ITEM_SPEND_USD) * 1_000_000);
+    if (!(await itemOverSpendBudget(this.store, item.id, budgetMicros))) return false;
+    const base = item.checkpoint?.baseSha ?? "";
+    const head = item.checkpoint?.wipCommit ?? "";
+    const held = await holdForSpend(this.store, {
+      itemId: item.id,
+      budgetMicros,
+      split: await splitLimit(this.store, this.tracker, item),
+      size: head ? (await this.candidateSizes(item, base, [head]))[0] : undefined,
+      held: { queue: job.queue, jobKey: job.jobKey, payload: job.payload },
+      publicUrl: this.options.publicUrl ?? null,
+      now: this.now(),
+    });
+    if (held) await this.flush();
+    return held;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {

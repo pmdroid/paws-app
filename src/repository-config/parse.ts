@@ -35,6 +35,7 @@ type RepositoryLimits = {
   turn_recoveries?: number;
   stop_hook_refusals?: number;
   closeout_unavailable?: number;
+  item_spend_usd?: number;
 };
 
 export type RepositoryMerge = {

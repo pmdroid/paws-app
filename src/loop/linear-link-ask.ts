@@ -83,7 +83,9 @@ export async function answerLinearLinkAsk(
             .filter(({ approvedAt }) => approvedAt === null)
             .map(({ checkId }) => checkId)
         : [];
-    const choices = ask ? linkAskChoices(ask.kind, ask.headCommit, checks, ask.rounds?.split) : [];
+    const choices = ask
+      ? linkAskChoices(ask.kind, ask.headCommit, checks, ask.rounds?.split, ask.spend)
+      : [];
     const ownNote = pending != null && pending.author === author;
     const choice = choices.find(({ label }) => label === (ownNote ? pending.label : body));
     if (!ask || (!choice && ask.kind !== "question")) {

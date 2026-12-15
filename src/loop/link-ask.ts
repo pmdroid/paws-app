@@ -1,5 +1,5 @@
 import { askSteps, restartSteps } from "./operations";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type RestartReason } from "../core";
 import {
   outboxKeyExistsSteps,
   setQuestionHandoffVersionSteps,
@@ -16,6 +16,7 @@ import {
   failWorkItemSteps,
   getLinkAskSteps,
   getWorkItemSteps,
+  latestRestartEventSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
   LINK_ASK_DECISIONS,
@@ -23,12 +24,14 @@ import {
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
   recordLinkAskDecisionSteps,
+  reenqueueJobSteps,
   saveCheckpointSteps,
   type LinkAsk,
   type LinkAskDecision,
   type LinkAskKind,
   type VisualReviewMark,
   type LinkAskRounds,
+  type LinkAskSpend,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -105,13 +108,15 @@ type AskWithLink = {
   rounds?: LinkAskRounds;
   findings?: string;
   failedChecks?: readonly string[];
+  spend?: LinkAskSpend;
 };
 
 export function* askWithLinkSteps(
   q: Q,
   input: AskWithLink,
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  if (!linkAskAvailable(input.publicUrl)) throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
+  const linked = linkAskAvailable(input.publicUrl);
+  if (!linked && input.kind !== "spend") throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
   if (item.sessionKey === null) throw new Error("Question owner is stale");
   const answerers = [
@@ -132,13 +137,14 @@ export function* askWithLinkSteps(
     asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
     kind: input.kind,
     head: input.head,
-    link: linkAskUrl(input.publicUrl!, item, input.kind),
+    link: linked ? linkAskUrl(input.publicUrl!, item, input.kind) : "",
     ...(input.title === undefined ? {} : { title: input.title }),
     detail: input.detail,
     answerers,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
     ...(input.findings ? { findings: input.findings } : {}),
     failedChecks: input.failedChecks,
+    ...(input.spend ? { spend: input.spend } : {}),
     now: input.now,
   });
   yield* enqueueJobOnceSteps(q, {
@@ -248,7 +254,8 @@ export async function decideLinkAsk(
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
-    if (input.decision === "split" && !linkAsk.rounds?.split) return "rejected";
+    if (input.decision === "split" && !(linkAsk.rounds?.split ?? linkAsk.spend?.split))
+      return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
       return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
@@ -355,6 +362,10 @@ export async function decideLinkAsk(
       const result = yield* effect(q, linkAsk, current, now);
       jobReady = result.jobReady;
       if (result.applied) return "answered";
+    }
+    if (linkAsk.kind === "spend" && input.decision === "continue") {
+      jobReady = yield* resumeHeldTurnSteps(q, linkAsk, current, now);
+      return "answered";
     }
     if (input.decision === "stop") {
       if (linkAsk.kind !== "rounds")
@@ -674,6 +685,36 @@ export async function closeLinkAsksOnHead(
     }
     return moved.length;
   });
+}
+
+function* resumeHeldTurnSteps(
+  q: Q,
+  linkAsk: LinkAsk,
+  item: WorkItemRecord,
+  now: number,
+): Steps<boolean> {
+  const held = linkAsk.spend?.held;
+  if (!held || item.state !== "awaiting_input") return false;
+  yield* setQuestionHandoffVersionSteps(q, linkAsk.questionId, 0);
+  const reason = (held.payload as { reason?: RestartReason }).reason;
+  yield* applyWorkItemEventSteps(q, item.id, "restart", {
+    kind: "restart",
+    reason:
+      reason ??
+      ((yield* latestRestartEventSteps(q, item.id))?.reason as RestartReason | undefined) ??
+      "answer",
+    payloadDigest: linkAsk.questionId,
+    now,
+  });
+  if (item.checkpoint)
+    yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
+  const job = yield* reenqueueJobSteps(q, {
+    queue: held.queue,
+    jobKey: held.jobKey ?? `resume:spend:${linkAsk.questionId}`,
+    payload: held.payload,
+    now,
+  });
+  return job.armed;
 }
 
 /** Stop on a rounds ask: the item fails as asked, and the branch keeps the work. */

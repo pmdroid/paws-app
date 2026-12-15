@@ -222,6 +222,7 @@ const CRITERIA_LINK_ASKS: Record<LinkAskKind, boolean> = {
   question: false,
   rounds: true,
   rule: true,
+  spend: false,
 };
 
 /** The criteria scope retires candidate/plan decisions and preserves unrelated holds. */

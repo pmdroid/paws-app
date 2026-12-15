@@ -8,6 +8,7 @@ export {
   LINK_ASK_REPLY,
   linkAskBody,
   linkAskChoices,
+  dollars,
   linkAskDecidedNote,
   linkAskHandoff,
   linkAskReminderBody,

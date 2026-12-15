@@ -8,6 +8,7 @@ import {
   type LinkAskDecision,
   type LinkAskKind,
   type LinkAskRounds,
+  type LinkAskSpend,
 } from "../db";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { getQuestionSteps, type StoredQuestion } from "./store";
@@ -20,6 +21,7 @@ export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   question: "Answer question",
   rounds: "Answer question",
   rule: "Review rule",
+  spend: "Answer question",
 };
 
 /** The card on the item page each kind opens: `/dashboard/issues/PAS-633#closeout`. */
@@ -30,6 +32,7 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   question: "question",
   rounds: "review-rounds",
   rule: "rule",
+  spend: "spend-budget",
 };
 
 export const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
@@ -45,6 +48,7 @@ export function linkAskChoices(
   head: string,
   checks: readonly string[] = [],
   split?: number,
+  spend?: LinkAskSpend | null,
 ): LinkAskChoice[] {
   const commit = shortCommit(head);
   const changes = { label: "Request changes", decision: "changes" } as const;
@@ -93,7 +97,18 @@ export function linkAskChoices(
       ];
     case "question":
       return [stop];
+    case "spend":
+      return [
+        { label: `Keep going (+${dollars(spend?.grantMicros ?? 0)})`, decision: "continue" },
+        ...(spend?.split ? [{ label: "Split the issue", decision: "split" as const }] : []),
+        stop,
+      ];
   }
+}
+
+export function dollars(micros: number): string {
+  const amount = micros / 1_000_000;
+  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
@@ -114,6 +129,8 @@ export function linkAskTitle(kind: LinkAskKind, head: string): string {
       return `Review rounds ran out on ${commit}.`;
     case "rule":
       return `A rule broke on ${commit} and needs your decision.`;
+    case "spend":
+      return "This item reached its agent spend budget.";
   }
 }
 
@@ -121,7 +138,7 @@ export function linkAskTitle(kind: LinkAskKind, head: string): string {
 export function linkAskBody(input: { title: string; detail: string; link: string }): string {
   return [
     `**${input.title}**${input.detail.trim() ? `\n${input.detail.trim()}` : ""}`,
-    `Decide in Paws: ${input.link}`,
+    ...(input.link ? [`Decide in Paws: ${input.link}`] : []),
     LINK_ASK_REPLY,
   ].join("\n\n");
 }
@@ -129,7 +146,7 @@ export function linkAskBody(input: { title: string; detail: string; link: string
 export function linkAskReminderBody(ask: LinkAsk): string {
   return [
     `**Still waiting for your decision on ${shortCommit(ask.headCommit)}.**`,
-    `Decide in Paws: ${ask.link}`,
+    ...(ask.link ? [`Decide in Paws: ${ask.link}`] : []),
     LINK_ASK_REPLY,
   ].join("\n\n");
 }
@@ -143,7 +160,10 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
       ? `sent the rule finding on ${commit} back to the agent in Paws`
       : `requested changes to ${commit} in Paws`;
   if (decision === "rethink") return "asked the agent to rethink the approach in Paws";
-  if (decision === "continue") return `allowed ${moreRounds(ask)} in Paws`;
+  if (decision === "continue")
+    return ask.spend
+      ? `allowed ${dollars(ask.spend.grantMicros)} more agent spend`
+      : `allowed ${moreRounds(ask)} in Paws`;
   if (decision === "split") return "asked the agent to split the issue in Paws";
   if (decision === "stop") return `stopped the work at ${commit} in Paws`;
   return {
@@ -153,6 +173,7 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
     question: "answered in Paws",
     rounds: "answered in Paws",
     rule: `approved the rule break on ${commit} in Paws`,
+    spend: "answered in Paws",
   }[ask.kind];
 }
 
@@ -186,6 +207,8 @@ export function linkAskHandoff(
   const note = input.note?.trim() ?? "";
   // A reply in Linear on a rounds ask is Rethink the approach with the reply as the note.
   if (ask.kind === "rounds") return roundsHandoff(ask, input.decision, note);
+  if (ask.kind === "spend" && input.decision === "split")
+    return `Handoff from the previous session.\nThis item reached its agent spend budget. A person asked you to split this issue: call propose_split with at most ${ask.spend?.split ?? 2} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`;
   const lead =
     input.decision === "guidance"
       ? `A person replied in Linear while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`
@@ -289,6 +312,7 @@ type OpenLinkAsk = {
   rounds?: LinkAskRounds;
   findings?: string;
   failedChecks?: readonly string[];
+  spend?: LinkAskSpend;
   now: number;
 };
 
@@ -316,9 +340,13 @@ export function* openLinkAskSteps(
     }),
     {
       reason: `link:${input.kind}`,
-      options: linkAskChoices(input.kind, input.head, input.failedChecks, input.rounds?.split).map(
-        ({ label }) => label,
-      ),
+      options: linkAskChoices(
+        input.kind,
+        input.head,
+        input.failedChecks,
+        input.rounds?.split,
+        input.spend,
+      ).map(({ label }) => label),
       context: JSON.stringify({ link: input.link, label: LINK_ASK_ACTIONS[input.kind] }),
       now: input.now,
     },
@@ -334,6 +362,7 @@ export function* openLinkAskSteps(
     answerers: [...new Set(input.answerers.filter((id) => id.trim() !== ""))],
     createdAt: input.now,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
+    ...(input.spend === undefined ? {} : { spend: input.spend }),
   });
   return { question, linkAsk };
 }
@@ -357,7 +386,7 @@ export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number)
 export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): Steps<void> {
   const ask = yield* getLinkAskSteps(q, questionId);
   const sessionId = (yield* getQuestionSteps(q, questionId))?.sessionId;
-  if (ask === null || sessionId === undefined) return;
+  if (ask === null || !ask.link || sessionId === undefined) return;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.session.links",
@@ -372,7 +401,7 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
 function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {
   // Paws writes this context itself in openLinkAskSteps.
   const context = JSON.parse(question.context ?? "{}") as { link?: unknown; label?: unknown };
-  return typeof context.link === "string" && typeof context.label === "string"
+  return typeof context.link === "string" && context.link && typeof context.label === "string"
     ? { label: context.label, url: context.link }
     : null;
 }
