@@ -136,6 +136,7 @@ export function* listSchedulerAdmissionsSteps(q: Q) {
         jobId: schedulerAdmission.jobId,
         repositoryKey: schedulerAdmission.repositoryKey,
         sessionId: schedulerAdmission.sessionId,
+        queue: job.queue,
         status: job.status,
         lockedUntil: job.lockedUntil,
         runnerId: jsonField(job.payload, "admissionRunnerId"),

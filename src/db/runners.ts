@@ -929,6 +929,17 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
   return revoked ? certificates.map((row) => row.fingerprint) : [];
 }
 
+export function* drainingRunnerIdsSteps(q: Q): Steps<Set<string>> {
+  const { runner } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: runner.id })
+      .from(runner)
+      .where(and(eq(runner.status, "draining"), isNull(runner.revokedAt))),
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
 export function* drainRunnerOutOfMemorySteps(
   q: Q,
   input: { runnerId: string; runId: string; now: number },

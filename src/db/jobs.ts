@@ -1128,6 +1128,40 @@ export function* cancelPendingItemJobsSteps(q: Q, queue: string, itemId: string,
   );
 }
 
+export function* releaseParkedJobSteps(
+  q: Q,
+  id: number,
+  now: number,
+  cancel: boolean,
+): Steps<boolean> {
+  const { job } = q.t;
+  const free = and(
+    eq(job.id, id),
+    isNull(jsonField(job.payload, "policyReadRetry")),
+    or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
+  );
+  const saved = yield* q.one(
+    q.orm
+      .select({ payload: jsonText(job.payload) })
+      .from(job)
+      .where(free),
+  );
+  if (!saved) return false;
+  const { capacityWait: _wait, ...payload } = JSON.parse(saved.payload) as Record<string, unknown>;
+  const released = yield* q.all(
+    q.orm
+      .update(job)
+      .set(
+        cancel
+          ? { status: "cancelled", finishedAt: now, lockedBy: null, lockedUntil: null }
+          : { status: "pending", payload, runAt: now, lockedBy: null, lockedUntil: null },
+      )
+      .where(free)
+      .returning({ id: job.id }),
+  );
+  return released.length > 0;
+}
+
 export function* cancelAdmittedJobSteps(q: Q, id: number, now: number) {
   const { job } = q.t;
   yield* q.exec(

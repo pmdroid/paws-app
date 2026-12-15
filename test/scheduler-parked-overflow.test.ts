@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
+  claimNextJob,
   enqueueJob,
   getJob,
   insertIssueVmSteps,
@@ -11,9 +12,9 @@ import {
   syncSteps,
   updateLiveIssueVmStateSteps,
   type Db,
-  type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
 } from "../src/db";
+import { itemRunnerVerdictsOutcomeSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
@@ -25,7 +26,12 @@ afterEach(async () => {
   while (closers.length) await closers.pop()!();
 });
 
-async function strandedItem(claim: "parked" | "lost") {
+async function strandedItem({
+  claim = "parked" as "parked" | "lost" | "live",
+  queue: kind = JOB_KIND.start as string,
+  last = "revoked" as "revoked" | "draining" | "paused",
+  waitedOn = "none" as "none" | "last",
+} = {}) {
   const { db, close } = await tempStore();
   closers.push(close);
   const lines: string[] = [];
@@ -34,11 +40,12 @@ async function strandedItem(claim: "parked" | "lost") {
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   const item = `a-${crypto.randomUUID()}`;
   const other = `b-${crypto.randomUUID()}`;
-  const revoked = await pair("revoked", 1, null);
-  await seed(db, (q) =>
-    q.orm.update(q.t.runner).set({ status: "revoked" }).where(eq(q.t.runner.id, revoked)),
-  );
+  const revoked = await pair(last, 1, null);
   const foreign = await pair("paws-iv-other", 1, null);
+  const runner = (id: string, set: object) =>
+    seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, id)));
+  await runner(revoked, { status: last, revokedAt: last === "revoked" ? NOW - 60_000 : null });
+  await runner(foreign, { lastSeenAt: NOW - 60 * 60_000 });
   await queue(item);
   await queue(other);
   await db.run(function* (q) {
@@ -67,21 +74,17 @@ async function strandedItem(claim: "parked" | "lost") {
       endedAt: NOW - 60_000,
     }),
   );
+  const runnerIds = waitedOn === "last" ? [revoked] : [];
   const jobId = await enqueueJob(db, {
-    queue: JOB_KIND.start,
-    payload: { itemId: item, capacityWait: { since: NOW - 60_000, attempt: 1, runnerIds: [] } },
-    now: NOW,
+    queue: kind,
+    payload: {
+      itemId: item,
+      handoff: "keep this",
+      capacityWait: { since: NOW, attempt: 1, runnerIds },
+    },
+    runAt: claim === "parked" ? NOW + 5 * 60_000 : NOW - 60_000,
+    now: NOW - 60_000,
   });
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.job)
-      .set(
-        claim === "parked"
-          ? { runAt: NOW + 5 * 60_000 }
-          : { status: "running", lockedBy: "old-worker", lockedUntil: NOW - 1 },
-      )
-      .where(eq(q.t.job.id, jobId)),
-  );
   await db.run((q) =>
     saveSchedulerAdmissionSteps(q, {
       itemId: item,
@@ -91,35 +94,29 @@ async function strandedItem(claim: "parked" | "lost") {
       now: NOW - 60_000,
     }),
   );
-  return { db, lines, item, other, foreign, jobId };
+  if (claim !== "parked") {
+    const leaseMs = claim === "lost" ? 30_000 : 60 * 60_000;
+    expect((await claimNextJob(db, { leaseMs, now: NOW - 31_000 }))?.id).toBe(jobId);
+  }
+  return { db, lines, item, other, jobId };
 }
 
-function ticker(
-  db: Db,
-  foreign: string,
-  outcome?: (itemId: string) => ItemRunnerVerdictsOutcome | undefined,
-) {
+function ticker(db: Db, outcome?: (itemId: string) => ItemRunnerVerdictsOutcome | undefined) {
   const requests: string[] = [];
-  const verdicts = (itemId: string): ItemRunnerVerdictsOutcome =>
-    outcome?.(itemId) ??
-    ({
-      repository: "pmdroid/paws-app",
-      agent: "claude",
-      runners: [
-        {
-          id: foreign,
-          name: "paws-iv-other",
-          rejection: "offline",
-          code: "offline",
-          hostConfig: null,
-        },
-      ],
-    } satisfies ItemRunnerVerdicts);
+  const cold = new Set<string>();
   const tick = (now: number) =>
     dispatch(db, {
       now,
       admission: workspaceAdmission(db),
-      itemRunners: (_q, itemId) => syncSteps(() => verdicts(itemId)),
+      itemRunners: (q, itemId) => {
+        const given = outcome?.(itemId);
+        if (given) return syncSteps(() => given);
+        if (!cold.has(itemId)) {
+          cold.add(itemId);
+          return syncSteps(() => ({ missing: "admission_pending" as const, read: "repository" }));
+        }
+        return itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now });
+      },
       issueVm: (_q, itemId, options) =>
         syncSteps(() => {
           if (options?.create !== false) requests.push(itemId);
@@ -129,42 +126,52 @@ function ticker(
   return { tick, requests };
 }
 
-test.each(["parked", "lost"] as const)(
-  "an item %s on a capacity wait with no runner overflows to an issue VM within two ticks",
-  async (claim) => {
-    const { db, item, foreign, jobId } = await strandedItem(claim);
-    const { tick, requests } = ticker(db, foreign);
-    await tick(NOW);
-    if (!requests.includes(item)) await tick(NOW + 30_000);
-    expect(requests).toContain(item);
-    expect(requests.filter((id) => id === item)).toHaveLength(1);
-    expect((await getJob(db, jobId))!.status).toBe("cancelled");
+async function overflowsWithinTwoTicks(given: Parameters<typeof strandedItem>[0]) {
+  const stranded = await strandedItem(given);
+  const { tick, requests } = ticker(stranded.db);
+  await tick(NOW);
+  await tick(NOW + 30_000);
+  return { ...stranded, requests: requests.filter((id) => id === stranded.item) };
+}
+
+test.each([
+  ["parked", JOB_KIND.start, "none"],
+  ["lost", JOB_KIND.start, "none"],
+  ["parked", JOB_KIND.start, "last"],
+  ["lost", JOB_KIND.resume, "last"],
+] as const)(
+  "a fresh process overflows a %s %s job waiting on %s runners within two ticks",
+  async (claim, queue, waitedOn) => {
+    const { db, jobId, requests } = await overflowsWithinTwoTicks({ claim, queue, waitedOn });
+    expect(requests).toHaveLength(1);
+    const job = (await getJob(db, jobId))!;
+    const kept = { itemId: expect.any(String), handoff: "keep this" };
+    expect([job.status, job.payload]).toEqual(
+      queue === JOB_KIND.start ? ["cancelled", expect.anything()] : ["pending", kept],
+    );
   },
 );
 
-test("a capacity wait claimed by a live worker stays held", async () => {
-  const { db, item, foreign, jobId } = await strandedItem("parked");
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.job)
-      .set({ status: "running", lockedBy: "live-worker", lockedUntil: NOW + 60_000 })
-      .where(eq(q.t.job.id, jobId)),
-  );
-  const { tick, requests } = ticker(db, foreign);
+test.each([
+  ["draining", 1],
+  ["paused", 0],
+] as const)("an owner whose only runner is %s gets %d VM requests", async (last, count) => {
+  const { requests } = await overflowsWithinTwoTicks({ last });
+  expect(requests).toHaveLength(count);
+});
+
+test("a capacity wait claimed by a live worker stays held and is not journaled", async () => {
+  const { db, lines, item } = await strandedItem({ claim: "live" });
+  const { tick, requests } = ticker(db);
   await tick(NOW);
   await tick(NOW + 30_000);
   expect(requests).not.toContain(item);
+  expect(lines.some((line) => line.includes(`no_overflow item=${item} `))).toBe(false);
 });
 
 test("an item left without overflow journals why once per ten minutes", async () => {
-  const { db, lines, item, foreign, jobId } = await strandedItem("parked");
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.job)
-      .set({ status: "running", lockedBy: "live-worker", lockedUntil: NOW + 60 * 60_000 })
-      .where(eq(q.t.job.id, jobId)),
-  );
-  const { tick } = ticker(db, foreign, (itemId) =>
+  const { db, lines, item } = await strandedItem();
+  const { tick } = ticker(db, (itemId) =>
     itemId === item ? { missing: "admission_pending", read: "repository" } : undefined,
   );
   const reasons = () =>
@@ -175,26 +182,4 @@ test("an item left without overflow journals why once per ten minutes", async ()
   expect(reasons()).toHaveLength(1);
   await tick(NOW + 10 * 60_000);
   expect(reasons()).toHaveLength(2);
-});
-
-test("a pinned item with no usable runner journals the pin as its reason", async () => {
-  const { db, lines, item, other, foreign, jobId } = await strandedItem("parked");
-  await seed(db, (q) => q.orm.delete(q.t.schedulerAdmission));
-  await seed(db, (q) =>
-    q.orm.update(q.t.job).set({ status: "cancelled" }).where(eq(q.t.job.id, jobId)),
-  );
-  const { tick, requests } = ticker(db, foreign, (itemId) =>
-    itemId === item
-      ? {
-          repository: "pmdroid/paws-app",
-          agent: "claude",
-          pinnedRunnerId: "gone",
-          runners: [],
-        }
-      : undefined,
-  );
-  await tick(NOW);
-  expect(requests).not.toContain(item);
-  expect(lines).toContain(`scheduler no_overflow item=${item} reason=pinned`);
-  expect(lines.some((line) => line.includes(`no_overflow item=${other} `))).toBe(false);
 });

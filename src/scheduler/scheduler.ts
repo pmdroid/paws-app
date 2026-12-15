@@ -23,6 +23,8 @@ import {
   itemLinearIdentifierSteps,
   hasLiveIssueVm,
   issueVmRunnersSteps,
+  drainingRunnerIdsSteps,
+  releaseParkedJobSteps,
   modelsNotProbedReason,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
@@ -770,13 +772,7 @@ async function admit(
         const current = footprint(item, options);
         if (current.repositoryKey === row.repositoryKey || row.capacityWait !== null) {
           held.push(current);
-          if (
-            options.issueVm &&
-            row.capacityWait !== null &&
-            runnerCapacityWait({ capacityWait: JSON.parse(row.capacityWait) })?.runnerIds.length ===
-              0
-          )
-            parkedNoRunner.push(row);
+          if (options.issueVm && row.capacityWait !== null) parkedNoRunner.push(row);
           continue;
         }
       }
@@ -839,6 +835,7 @@ async function admit(
     };
     const answers = new Map<string, ItemRunnerVerdictsOutcome | null>();
     let vmOwners: { itemId: string; runnerId: string }[] | null = null;
+    let draining: Set<string> | null = null;
     function* outcomeFor(itemId: string): Steps<ItemRunnerVerdictsOutcome | null> {
       if (!options.itemRunners) return null;
       if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
@@ -883,9 +880,11 @@ async function admit(
       }
       if (anyEligible) return { kind: "full" };
       vmOwners ??= yield* issueVmRunnersSteps(q);
-      const foreign = new Set(
-        vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
-      );
+      draining ??= yield* drainingRunnerIdsSteps(q);
+      const foreign = new Set([
+        ...draining,
+        ...vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
+      ]);
       const usable = verdicts.runners.filter((runner) => !foreign.has(runner.id));
       return usable.length === 0 && !verdicts.waitingForMoreMemory
         ? { kind: "no_runner" }
@@ -989,11 +988,12 @@ async function admit(
       const verdicts = yield* verdictsFor(row.itemId);
       if (!verdicts || verdicts.issueVmsOff) continue;
       if ((yield* runnerAvailability(row.itemId)).kind !== "no_runner") continue;
+      if (!(yield* releaseParkedJobSteps(q, row.jobId, now, row.queue === JOB_KIND.start)))
+        continue;
       held.splice(
         held.findIndex((entry) => entry.itemId === row.itemId),
         1,
       );
-      yield* cancelAdmittedJobSteps(q, row.jobId, now);
       yield* dropSchedulerAdmissionSteps(q, row.itemId);
     }
     const reserved = items.filter(
@@ -1442,7 +1442,9 @@ async function admit(
       if (verdicts?.issueVmsOff) continue;
       const availability = yield* runnerAvailability(item.id);
       if (availability.kind !== "no_runner" && availability.kind !== "blocked") continue;
-      const reason = held.some((entry) => entry.itemId === item.id)
+      const isHeld = held.some((entry) => entry.itemId === item.id);
+      if (isHeld && !parkedNoRunner.some((row) => row.itemId === item.id)) continue;
+      const reason = isHeld
         ? "held"
         : setup.has(item.id)
           ? "setup"

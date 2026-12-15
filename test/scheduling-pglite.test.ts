@@ -85,6 +85,7 @@ describePglite((connect) => {
         jobId: 7,
         repositoryKey: "acme/app",
         sessionId: null,
+        queue: "item.start",
         status: "running",
         lockedUntil: 500,
         runnerId: null,
