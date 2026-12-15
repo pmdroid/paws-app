@@ -1128,6 +1128,46 @@ export function* cancelPendingItemJobsSteps(q: Q, queue: string, itemId: string,
   );
 }
 
+export function* releaseParkedJobSteps(
+  q: Q,
+  id: number,
+  now: number,
+  cancel: boolean,
+): Steps<boolean> {
+  const { job } = q.t;
+  const free = and(
+    eq(job.id, id),
+    isNull(jsonField(job.payload, "policyReadRetry")),
+    or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
+  );
+  const lock = yield* q.one(
+    q.orm
+      .select({
+        held: drizzleSql<boolean>`pg_try_advisory_xact_lock(hashtextextended(${"job-claim"}, 0))`,
+      })
+      .from(drizzleSql`(SELECT 1) AS lock_scope`),
+  );
+  if (!lock?.held) return false;
+  const released = yield* q.all(
+    q.orm
+      .update(job)
+      .set(
+        cancel
+          ? { status: "cancelled", finishedAt: now, lockedBy: null, lockedUntil: null }
+          : {
+              status: "pending",
+              payload: drizzleSql`${job.payload} - 'capacityWait'`,
+              runAt: now,
+              lockedBy: null,
+              lockedUntil: null,
+            },
+      )
+      .where(free)
+      .returning({ id: job.id }),
+  );
+  return released.length > 0;
+}
+
 export function* cancelAdmittedJobSteps(q: Q, id: number, now: number) {
   const { job } = q.t;
   yield* q.exec(

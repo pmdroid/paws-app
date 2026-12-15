@@ -23,6 +23,8 @@ import {
   itemLinearIdentifierSteps,
   hasLiveIssueVm,
   issueVmRunnersSteps,
+  drainingRunnerIdsSteps,
+  releaseParkedJobSteps,
   modelsNotProbedReason,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
@@ -107,6 +109,8 @@ const VM_STARTING = "Waiting for its issue VM to start.";
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 const OVERFLOW_JOURNAL_MS = 60_000;
 const overflowJournaled = new WeakMap<Db, Map<string, number>>();
+const NO_OVERFLOW_JOURNAL_MS = 10 * 60_000;
+const noOverflowJournaled = new WeakMap<Db, Map<string, number>>();
 const KEEP_VM = new Error("keep the issue VM");
 type Item = SchedulerItem;
 type Admission = {
@@ -750,6 +754,7 @@ async function admit(
       yield* reportDependencyCycles(q, items, admission, options.sessionFor, now, inputs);
     const saved = yield* listSchedulerAdmissionsSteps(q);
     const held: Admission[] = [];
+    const releasable: typeof saved = [];
     for (const row of saved) {
       const item = byId.get(row.itemId);
       if (
@@ -767,6 +772,7 @@ async function admit(
         const current = footprint(item, options);
         if (current.repositoryKey === row.repositoryKey || row.capacityWait !== null) {
           held.push(current);
+          if (options.issueVm) releasable.push(row);
           continue;
         }
       }
@@ -829,6 +835,7 @@ async function admit(
     };
     const answers = new Map<string, ItemRunnerVerdictsOutcome | null>();
     let vmOwners: { itemId: string; runnerId: string }[] | null = null;
+    let draining: Set<string> | null = null;
     function* outcomeFor(itemId: string): Steps<ItemRunnerVerdictsOutcome | null> {
       if (!options.itemRunners) return null;
       if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
@@ -873,9 +880,11 @@ async function admit(
       }
       if (anyEligible) return { kind: "full" };
       vmOwners ??= yield* issueVmRunnersSteps(q);
-      const foreign = new Set(
-        vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
-      );
+      draining ??= yield* drainingRunnerIdsSteps(q);
+      const foreign = new Set([
+        ...draining,
+        ...vmOwners.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId),
+      ]);
       const usable = verdicts.runners.filter((runner) => !foreign.has(runner.id));
       return usable.length === 0 && !verdicts.waitingForMoreMemory
         ? { kind: "no_runner" }
@@ -974,6 +983,21 @@ async function admit(
         yield* runPendingJobNowSteps(q, pin.jobId, now);
         free -= 1;
       }
+    }
+    for (const row of releasable) {
+      const outcome = yield* outcomeFor(row.itemId);
+      const verdicts = runnerVerdictsOnly(outcome);
+      const intake = runnerVerdictsMissing(outcome)?.missing === "vm_intake";
+      if (verdicts ? verdicts.issueVmsOff : !intake) continue;
+      if ((yield* runnerAvailability(row.itemId)).kind !== "no_runner") continue;
+      if (hasLiveIssueVm(yield* latestItemIssueVmSteps(q, row.itemId))) continue;
+      if (!(yield* releaseParkedJobSteps(q, row.jobId, now, row.queue === JOB_KIND.start)))
+        continue;
+      held.splice(
+        held.findIndex((entry) => entry.itemId === row.itemId),
+        1,
+      );
+      yield* dropSchedulerAdmissionSteps(q, row.itemId);
     }
     const reserved = items.filter(
       (item) =>
@@ -1104,6 +1128,7 @@ async function admit(
       return probe !== null;
     }
     const overflows = new Map<string, string>();
+    const overflowTried = new Set<string>();
     function* overflowLine(item: Item, availability: RunnerAvailability): Steps<string> {
       const runners = runnerVerdictsOnly(answers.get(item.id))?.runners ?? [];
       const runnerId =
@@ -1307,6 +1332,7 @@ async function admit(
         continue;
       }
       if (canOverflowToVm) {
+        overflowTried.add(item.id);
         const journaledAt = overflowJournaled.get(store)?.get(item.id);
         if (journaledAt === undefined || journaledAt <= now - OVERFLOW_JOURNAL_MS)
           overflows.set(item.id, yield* overflowLine(item, availability));
@@ -1409,6 +1435,31 @@ async function admit(
         !overlaps.has(item.id) &&
         !vmWaits.has(item.id),
     );
+    const noOverflow = new Map<string, string>();
+    for (const item of options.issueVm ? candidates : []) {
+      if (admitted.includes(item.id) || overflowTried.has(item.id) || item.planning) continue;
+      if (vmWaits.has(item.id) || overlaps.has(item.id) || vms.get(item.id)) continue;
+      if (order.find((entry) => entry.item.id === item.id)?.capped) continue;
+      const outcome = yield* outcomeFor(item.id);
+      const verdicts = runnerVerdictsOnly(outcome);
+      const availability = yield* runnerAvailability(item.id);
+      if (availability.kind !== "no_runner" && availability.kind !== "blocked") continue;
+      const isHeld = held.some((entry) => entry.itemId === item.id);
+      if (isHeld && !releasable.some((row) => row.itemId === item.id)) continue;
+      const reason = isHeld
+        ? "held"
+        : setup.has(item.id)
+          ? "setup"
+          : runnerVerdictsMissing(outcome)?.missing === "admission_pending"
+            ? "admission_pending"
+            : verdicts?.pinnedRunnerId
+              ? "pinned"
+              : `availability=${availability.kind}`;
+      noOverflow.set(
+        item.id,
+        `scheduler no_overflow item=${item.identifier ?? item.id} reason=${reason}`,
+      );
+    }
     const runnerReminders = new Map<string, string>();
     const missingVerdicts = new Map<string, RunnerVerdictsMissing>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
@@ -1615,6 +1666,7 @@ async function admit(
       skips,
       deadlocks,
       overflows,
+      noOverflow,
       released,
     };
   });
@@ -1639,6 +1691,15 @@ async function admit(
   overflowJournaled.set(store, overflowed);
   for (const [itemId, at] of overflowed)
     if (at <= now - OVERFLOW_JOURNAL_MS) overflowed.delete(itemId);
+  const skippedOverflow = noOverflowJournaled.get(store) ?? new Map<string, number>();
+  noOverflowJournaled.set(store, skippedOverflow);
+  for (const [itemId, at] of skippedOverflow)
+    if (at <= now - NO_OVERFLOW_JOURNAL_MS) skippedOverflow.delete(itemId);
+  for (const [itemId, line] of result.noOverflow) {
+    if (skippedOverflow.has(itemId)) continue;
+    skippedOverflow.set(itemId, now);
+    journal(line);
+  }
   for (const [itemId, line] of result.overflows) {
     if (overflowed.has(itemId)) continue;
     overflowed.set(itemId, now);
