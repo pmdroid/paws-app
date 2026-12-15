@@ -21,10 +21,12 @@ import {
   runnerTurnWaitClaimedSteps,
   runnerTurnWaitKey,
   runnerTurnWaitSteps,
+  syncSteps,
   takeOverGoneRuns,
   wakeRunnerTurnWaitSteps,
   type Db,
 } from "../src/db";
+import { prepareIssueVm, type IssueVmPlacementState } from "../src/loop/issue-vm-placement";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { recordRunnerResultSteps } from "../src/runner-results";
 import { RUNNER_TURN_WAIT_RECHECK_MS, runnerTurnWaitHandler } from "../src/runner-work";
@@ -578,6 +580,73 @@ test("a published result the stopped worker finished but never applied is attach
         attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
       ),
     ).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a resume for a run whose sealed candidate Paws is publishing skips its issue VM wait", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    await lostSealedRun(f);
+    const asked: string[] = [];
+    const state = { store: f.db, options: {}, now: () => f.clock.at } as IssueVmPlacementState;
+    const item = (await getWorkItem(f.db, f.item.id))!;
+    const prepared = await prepareIssueVm(state, item, (_q, itemId) =>
+      syncSteps(() => {
+        asked.push(itemId);
+        return { wait: "Waiting for its issue VM runner to come online" };
+      }),
+    );
+    expect(prepared).toBeNull();
+    expect(asked).toEqual([]);
+    expect((await getRun(f.db, f.run.id))?.status).toBe("active");
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test("a halted run's ended work is not reopened for its recorded result", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { command, result } = await lostSealedRun(f);
+    await f.db.transaction((q) =>
+      attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
+    );
+    await f.db.transaction((q) =>
+      recordRunnerResultSteps(q, {
+        runnerId: f.runnerId,
+        runId: f.run.id,
+        generation: 1,
+        command,
+        result,
+        payload: JSON.stringify(result),
+        at: f.clock.at,
+      }),
+    );
+    await f.work.finish(f.run.id, 1);
+    const seen = await f.db.transaction((q) =>
+      attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at),
+    );
+    const endedAt = seen?.endedAt ?? null;
+    expect(endedAt).not.toBeNull();
+    await f.db.run((q) =>
+      q.exec(q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, f.run.id))),
+    );
+    expect(
+      await f.db.transaction((q) =>
+        attachableRunnerWorkCommandSteps(q, f.run.id, f.clock.at, f.clock.at, endedAt),
+      ),
+    ).toBeUndefined();
+    const work = await f.db.run((q) =>
+      q.one(
+        q.orm
+          .select({ endedAt: q.t.runnerWork.endedAt })
+          .from(q.t.runnerWork)
+          .where(eq(q.t.runnerWork.runId, f.run.id)),
+      ),
+    );
+    expect(work?.endedAt).toBe(endedAt);
   } finally {
     await f.close();
   }

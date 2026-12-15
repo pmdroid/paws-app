@@ -174,16 +174,43 @@ export function* attachableRunnerWorkCommandSteps(
 ) {
   const leased = yield* leasedRunnerWorkCommandSteps(q, runId, leaseCutoff);
   if (leased) return { ...leased, endedAt: null };
+  const { runnerWork: w, workItem: i, run: r } = q.t;
+  if (reopen != null) {
+    const held = yield* q.one(
+      q.orm
+        .select({ id: i.id })
+        .from(i)
+        .innerJoin(r, eq(r.id, i.currentRunId))
+        .where(
+          and(
+            eq(i.currentRunId, runId),
+            eq(i.state, "running"),
+            eq(i.cancelRequested, 0),
+            eq(r.status, "active"),
+          ),
+        )
+        .for("update"),
+    );
+    if (!held) return undefined;
+  }
   const work = yield* publicationWorkSteps(q, runId);
   if (!work || !(yield* publicationHoldsWorkSteps(q, work, at))) return undefined;
   if (reopen !== undefined && reopen !== work.endedAt) return undefined;
-  const { runnerWork: w } = q.t;
   if (reopen != null) {
     const reopened = yield* q.all(
       q.orm
         .update(w)
         .set({ endedAt: null, teardownConfirmedAt: null })
-        .where(and(eq(w.runId, runId), eq(w.generation, work.generation), eq(w.endedAt, reopen)))
+        .where(
+          and(
+            eq(w.runId, runId),
+            eq(w.generation, work.generation),
+            eq(w.endedAt, reopen),
+            work.teardownConfirmedAt === null
+              ? isNull(w.teardownConfirmedAt)
+              : eq(w.teardownConfirmedAt, work.teardownConfirmedAt),
+          ),
+        )
         .returning({ runId: w.runId }),
     );
     if (reopened.length === 0) return undefined;
@@ -206,6 +233,7 @@ type PublicationWork = {
   commandId: string;
   endedAt: number | null;
   lostAt: number | null;
+  teardownConfirmedAt: number | null;
 };
 
 function* publicationWorkSteps(q: Q, runId: string) {
@@ -218,6 +246,7 @@ function* publicationWorkSteps(q: Q, runId: string) {
         commandId: w.commandId,
         endedAt: w.endedAt,
         lostAt: w.lostAt,
+        teardownConfirmedAt: w.teardownConfirmedAt,
       })
       .from(w)
       .where(eq(w.runId, runId)),

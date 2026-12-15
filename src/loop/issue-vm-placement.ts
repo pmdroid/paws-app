@@ -7,6 +7,7 @@ import {
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
+  publicationHoldsRunSteps,
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceUserIdForLinearUserSteps,
@@ -123,6 +124,14 @@ export async function prepareIssueVm(
   issueVm: NonNullable<Options["issueVm"]>,
   ownFirst = false,
 ) {
+  const runId = item.currentRunId;
+  if (
+    item.state === "running" &&
+    runId !== null &&
+    !item.cancelRequested &&
+    (await state.store.transaction((q) => publicationHoldsRunSteps(q, runId, state.now())))
+  )
+    return null;
   const config = loadSettings(state.options.pawsRoot);
   if (
     ((state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
