@@ -5,6 +5,7 @@ import {
   exists,
   inArray,
   isNotNull,
+  isNull,
   notExists,
   or,
   sql,
@@ -96,7 +97,14 @@ export function* listHandMergeCandidatesSteps(
     q.orm
       .select({ id: workItem.id, asked })
       .from(workItem)
-      .leftJoin(question, and(eq(question.itemId, workItem.id), eq(question.status, "open")))
+      .leftJoin(
+        question,
+        and(
+          eq(question.itemId, workItem.id),
+          eq(question.status, "open"),
+          isNull(question.cancelledAt),
+        ),
+      )
       .where(
         and(
           inArray(workItem.state, ["awaiting_input", "paused"]),

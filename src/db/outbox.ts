@@ -1341,6 +1341,10 @@ function* lockFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   );
 }
 
+export function* outboxSessionStoppedSteps(q: Q, target: OutboxTarget, orderingKey: string) {
+  return (yield* getFenceSteps(q, target, orderingKey)).stopped;
+}
+
 function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
   const { outboxSessionFence: fence } = q.t;
   const row = yield* q.one(
