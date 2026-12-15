@@ -37,6 +37,7 @@ import {
   createCloseoutSession,
   workspacePolicyFiles,
   type CloseoutFocus,
+  type CloseoutRoute,
   type CloseoutSession,
   type CloseoutSessionEvent,
   type PolicyFilesLoad,
@@ -257,6 +258,7 @@ interface HostToolBridgeOptions {
   fromCi?: readonly string[];
   carried?: readonly string[];
   closeoutFocus?: CloseoutFocus;
+  closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];
@@ -373,6 +375,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           fromCi: options.fromCi,
           carried: options.carried,
           ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
+          ...(options.closeoutRoute ? { route: options.closeoutRoute } : {}),
           pullRequest: async () => finish.draft,
           allowCommand(argv) {
             authorizeCloseout(argv, worktreePath, options.commandGuard);

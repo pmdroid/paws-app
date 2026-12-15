@@ -4,6 +4,7 @@ import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
   CloseoutFocus,
+  CloseoutRoute,
   CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
@@ -138,6 +139,7 @@ export interface RunAgentOptions {
   }) => Promise<void>;
   testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
+  closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];

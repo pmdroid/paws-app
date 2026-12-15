@@ -759,6 +759,33 @@ test("run commands parse a Closeout focus with and without since", () => {
   ).toBe(false);
 });
 
+test("run and checks commands carry a Closeout route and refuse a malformed one", () => {
+  const closeoutRoute = {
+    name: "config-only",
+    review: "security" as const,
+    paths: ["config/**"],
+    maxFiles: 2,
+    maxLines: 10,
+    highRiskGlobs: ["infra/**"],
+  };
+  for (const command of [run, checks]) {
+    expect(RunnerCommandSchema.parse({ ...command, closeoutRoute })).toEqual({
+      ...command,
+      closeoutRoute,
+    } as RunnerCommand);
+    for (const refused of [
+      { ...closeoutRoute, extra: true },
+      { ...closeoutRoute, paths: Array.from({ length: 51 }, (_, i) => `p${i}/**`) },
+      { ...closeoutRoute, paths: [] },
+      { ...closeoutRoute, name: "Config Only" },
+      { ...closeoutRoute, maxLines: 2001 },
+    ])
+      expect(RunnerCommandSchema.safeParse({ ...command, closeoutRoute: refused }).success).toBe(
+        false,
+      );
+  }
+});
+
 test("run commands accept optional Closeout skip lists", () => {
   expect(RunnerCommandSchema.parse(run)).toEqual(run);
   const withSkips = { ...run, fromCi: ["test"], carried: ["lint"] };

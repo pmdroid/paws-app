@@ -12,6 +12,7 @@ import { checkOwnLogin, runAgent, withTimeout } from "./run";
 import { createUpdateLimiter } from "./ask-team";
 import { loadDeploymentDefaults, useMemorySettings } from "../config";
 import { setJournalSink } from "../journal";
+import * as closeoutSpec from "../closeout-spec";
 import { createAcpPromptLifecycle } from "./lifecycle";
 import type { ArtifactSnapshot, PublishArtifactContext } from "./artifacts";
 import type { FakeResult, FakeScript, FakeStep } from "./testing/script";
@@ -1084,6 +1085,52 @@ test("a read-only session offers list_checks without run_check", async () => {
   const trace = await readResult(files.resultPath);
   expect(trace.tools).toEqual(["ask_team", "list_checks"]);
 });
+
+for (const readOnly of [false, true]) {
+  test(`a ${readOnly ? "read-only" : "writing"} turn ${readOnly ? "keeps its" : "passes the"} Closeout route ${readOnly ? "from" : "to"} the hook session`, async () => {
+    const layout = await layoutRepo();
+    const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
+    const route = {
+      name: "config-only",
+      review: "security" as const,
+      paths: ["config/**"],
+      maxFiles: 2,
+      maxLines: 10,
+      highRiskGlobs: [],
+    };
+    const sessions: closeoutSpec.CloseoutSessionOptions[] = [];
+    const create = closeoutSpec.createCloseoutSession;
+    const spy = spyOn(closeoutSpec, "createCloseoutSession").mockImplementation(
+      (worktree, options) => {
+        sessions.push(options);
+        return create(worktree, options);
+      },
+    );
+    try {
+      await runAgent({
+        role: "implementer",
+        itemId: "ENG-1",
+        runId: `run-closeout-route-${readOnly}`,
+        prompt: "Answer.",
+        readOnly,
+        worktreePath: layout.worktree,
+        pawsRoot: layout.pawsRoot,
+        home: layout.home,
+        command: process.execPath,
+        args: fakeAgentArgs(files),
+        env: agentEnv(),
+        checkpoint: false,
+        askTeam: { ask: async () => ({ answer: "yes" }) },
+        closeoutRoute: route,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(sessions).toHaveLength(1);
+    if (readOnly) expect("route" in sessions[0]!).toBe(false);
+    else expect(sessions[0]!.route).toEqual(route);
+  });
+}
 
 test("run_check refuses a command the terminal guard denies", async () => {
   const layout = await layoutRepo();

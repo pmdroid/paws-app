@@ -251,6 +251,20 @@ const closeoutFields = {
       since: z.array(z.string().min(1).max(200)).max(200).optional(),
     })
     .optional(),
+  closeoutRoute: z
+    .strictObject({
+      name: z
+        .string()
+        .min(1)
+        .max(40)
+        .regex(/^[a-z0-9][a-z0-9-]*$/),
+      review: z.enum(["security", "none"]),
+      paths: z.array(z.string().min(1).max(300)).min(1).max(50),
+      maxFiles: z.number().int().min(1).max(100),
+      maxLines: z.number().int().min(1).max(2000),
+      highRiskGlobs: z.array(z.string().min(1).max(300)).max(500),
+    })
+    .optional(),
   pullRequestDraft: z
     .strictObject({
       title: oneLine(256),
