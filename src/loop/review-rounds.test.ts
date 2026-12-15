@@ -336,14 +336,21 @@ test("two rounds running with new P1s use each round's judged failed reviews and
     return newP1sTwoRoundsRunning(
       rounds.map((_, index) => `h${index}`),
       rounds.map((round, index) => ({
-        head: `h${index}`,
+        ...{ head: `h${index}`, decision: "failed", policyDigest: "p" },
         steps: round.map((line, at) => {
-          const [id, state, , , pre] = line.split("|");
-          return { id, attempt: at + 1, kind: "review", state, preExisting: pre ? [0] : [] };
+          const [id, state, , , pre, failOn = "P1"] = line.split("|");
+          return {
+            id,
+            attempt: at + 1,
+            kind: "review",
+            state,
+            failOn,
+            preExisting: pre ? [0] : [],
+          };
         }),
       })) as never,
       lines.map(([head, attempt, itemId, , severity, location]) => ({
-        ...{ head, attempt, itemId: itemId! },
+        ...{ head, attempt, itemId: itemId!, policyDigest: "p" },
         findings: [
           { severity: severity as "P1", location: location!, explanation: head, evidence: "" },
         ],
@@ -357,4 +364,5 @@ test("two rounds running with new P1s use each round's judged failed reviews and
   );
   expect(early(["one|passed|P1|a.ts:1"], ["one|failed|P1|b.ts:2"])).toBe(false);
   expect(early(["one|failed|P1|a.ts:1|pre"], ["one|failed|P1|b.ts:2"])).toBe(false);
+  expect(early(["one|failed|P1|a.ts:1||P0"], ["one|failed|P1|b.ts:2||P0"])).toBe(false);
 });

@@ -8663,7 +8663,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? "reviewer_fault"
         : rules.length > 0
           ? "rule_approval"
-          : !rulecheckUnjudged && !missingPolicy && (exhausted || rounds >= limit)
+          : !rulecheckUnjudged && !missingPolicy && (exhausted || rounds >= limit || stop !== null)
             ? "budget_spent"
             : result?.outcome === "blocked"
               ? "blocked_check"
@@ -8741,17 +8741,33 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     result: GateResult | undefined,
   ): Promise<{ early: number | null } | null> {
-    if (!result || !linkAskAvailable(this.options.publicUrl) || this.activitySession(item) === null)
-      return null;
-    try {
-      const [all, steps] = await this.store.run(function* (q) {
-        return [
-          yield* listLinkAsksSteps(q, item.id),
-          yield* listCloseoutProgressSteps(q, [item.id]),
-        ];
-      });
-      const asks = all.filter((ask) => ask.kind === "rounds");
-      if (!asks.some((ask) => ask.headCommit === result.head)) {
+    if (!result || this.activitySession(item) === null) return null;
+    const [all, runs] = await this.store.run(function* (q) {
+      return [yield* listLinkAsksSteps(q, item.id), yield* listCloseoutProgressSteps(q, [item.id])];
+    });
+    const asks = all.filter((ask) => ask.kind === "rounds");
+    const last = asks.at(-1);
+    const at = last?.decision === "continue" && last.rounds?.early ? last.decidedAt : null;
+    const key = (run: (typeof runs)[number], step: (typeof run.steps)[number]) =>
+      `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`;
+    const before = new Set(
+      runs
+        .filter((run) => at !== null && run.startedAt <= at)
+        .flatMap((run) => run.steps.map((step) => key(run, step))),
+    );
+    const spent = runs.some(
+      (run) =>
+        at !== null &&
+        run.startedAt > at &&
+        run.steps.some(
+          (step) =>
+            step.kind === "review" &&
+            ["passed", "failed", "exhausted"].includes(step.state) &&
+            !before.has(key(run, step)),
+        ),
+    );
+    if (!asks.some((ask) => ask.headCommit === result.head)) {
+      try {
         await this.pullCloseoutEvidence(item);
         const { rounds } = await readReviewRounds(
           itemPathId(item),
@@ -8761,21 +8777,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
         const heads = rounds.map((round) => round.head);
         const records = await taskReviewRecords(itemPathId(item), this.options.pawsRoot);
-        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, steps, records))
+        if (heads.at(-1) === result.head && newP1sTwoRoundsRunning(heads, runs, records))
           return { early: rounds.length };
+      } catch (caught) {
+        journalCaught(
+          caught,
+          "orchestrator.earlyReviewRounds",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
       }
-      const last = asks.at(-1);
-      return last?.decision === "continue" && last.rounds?.early ? { early: null } : null;
-    } catch (caught) {
-      journalCaught(
-        caught,
-        "orchestrator.earlyReviewRounds",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-      return null;
     }
+    return spent ? { early: null } : null;
   }
 
   private async narrowBack(

@@ -26,23 +26,26 @@ export function newP1sTwoRoundsRunning(
   records: Awaited<ReturnType<typeof taskReviewRecords>>,
 ): boolean {
   const latest = new Map(
-    runs.flatMap((run) =>
-      run.steps.map((step) => [`${run.head} ${step.id}`, { ...step, head: run.head }]),
-    ),
+    runs
+      .filter((run) => run.decision !== null && run.decision !== "superseded")
+      .map((run) => [run.head, run]),
   );
-  const rounds = heads.map((head) =>
-    acceptedReviewRecords(
-      [...latest.values()].filter(
-        (step) =>
-          step.head === head &&
-          step.kind === "review" &&
-          (step.state === "failed" || step.state === "exhausted"),
+  const rounds = heads.map((head) => {
+    const run = latest.get(head);
+    return acceptedReviewRecords(
+      (run?.steps ?? []).filter(
+        (step) => step.kind === "review" && (step.state === "failed" || step.state === "exhausted"),
       ),
-      records.filter((record) => record.head === head),
+      records.filter((record) => record.head === head && record.policyDigest === run?.policyDigest),
     ).flatMap(({ review, record }) =>
-      record.findings.filter((_, index) => !review.preExisting?.includes(index)),
-    ),
-  );
+      record.findings.filter(
+        (finding, index) =>
+          !review.preExisting?.includes(index) &&
+          review.failOn != null &&
+          finding.severity <= review.failOn,
+      ),
+    );
+  });
   const fresh = (index: number) =>
     rounds[index]!.some(
       (finding) =>
