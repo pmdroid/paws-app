@@ -416,6 +416,7 @@ export type RunnerAssignment = {
   leaseUntil: number;
   lastSequence: number;
   endedAt: number | null;
+  lostAt?: number | null;
 };
 
 function assignmentColumns(w: Q["t"]["runnerWork"]) {
@@ -429,6 +430,7 @@ function assignmentColumns(w: Q["t"]["runnerWork"]) {
     leaseUntil: w.leaseUntil,
     lastSequence: w.lastSequence,
     endedAt: w.endedAt,
+    lostAt: w.lostAt,
   };
 }
 

@@ -44,6 +44,7 @@ import {
   runnerOnlineSteps,
   runnerWorkGenerationSteps,
   runnerWorkLivenessSteps,
+  runnerWorkAssignmentSteps,
   runnerWorkUnreachableSteps,
   runWaitsOnQuestionSteps,
   setRunnerWorkCursorSteps,
@@ -2491,14 +2492,24 @@ export function createRemoteAgentRunner(options: {
             );
           };
           // Paws publishes a lost run's sealed candidate itself; the turn then waits for that result.
+          // A recovery that stopped without a result ends the lost work for the retry below.
           let recovering = false;
           const awaitingPublication = async () =>
-            (recovering = await owned((q) =>
-              awaitLostPublicationSteps(q, assigned.runId, assigned.generation, now()),
-            ));
+            (recovering = await owned(function* (q) {
+              const { runId, generation } = assigned;
+              if (yield* awaitLostPublicationSteps(q, runId, generation, now())) return true;
+              const open = yield* runnerWorkAssignmentSteps(q, runId);
+              if (open?.generation === generation && open.lostAt != null && open.endedAt === null)
+                yield* endLostRunnerWorkSteps(q, runId, generation, now(), false);
+              return false;
+            }));
+          // Publication recovery outlives the turn's deadline: it ends with a result or ends the work.
           const pause = () =>
             whileJobSlotReleased(() =>
-              watch.wait(Math.min(runCheckMs, Math.max(0, deadline - now())), signal),
+              watch.wait(
+                recovering ? runCheckMs : Math.min(runCheckMs, Math.max(0, deadline - now())),
+                signal,
+              ),
             );
           const releasedBelowMinimum = async () => {
             const version = await store.run((q) => runnerHostVersionSteps(q, selected.id));
@@ -2543,7 +2554,7 @@ export function createRemoteAgentRunner(options: {
           using watch = waker.watch(assigned.runId);
           // One pass always runs once the deadline is reached, so a result stored before it is read.
           for (let pastDeadline = false; !pastDeadline;) {
-            pastDeadline = now() >= deadline;
+            pastDeadline = now() >= deadline && !recovering;
             await check();
             signal.throwIfAborted();
             try {
@@ -3322,7 +3333,9 @@ export function createRemoteAgentRunner(options: {
             if (assigned.type !== "run" || !input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
-              if ((await candidateHead(assigned.repository)) !== baseSha)
+              // A restarted Paws may already have adopted the recovered candidate from the branch.
+              const head = await candidateHead(assigned.repository);
+              if (head !== baseSha && head !== complete.candidateSha)
                 throw new Error("Runner candidate base changed.");
               const github = storedCandidates(assigned.repository);
               const bases = mainSha ? [baseSha!, mainSha] : [baseSha!];

@@ -127,12 +127,15 @@ export function publicationRecoveryHandler(
     const recorded = (q: Q) => runnerResultForCommandSteps(q, key, receipt.commandId);
     if ((await store.run(recorded)) !== null) return;
     // Without a push the lost work ends with its turn wait, so the lost-runner retry runs the turn.
+    // A handler that lost its claim, or one racing a recorded result, leaves the work alone.
     const giveUp = async (why: string) => {
-      await store.transaction((q) =>
-        endLostRunnerWorkSteps(q, receipt.runId, receipt.generation, now(), false),
-      );
+      const ended = await store.transaction(function* (q) {
+        if (!(yield* context.isCurrentSteps(q)) || (yield* recorded(q)) !== null) return false;
+        yield* endLostRunnerWorkSteps(q, receipt.runId, receipt.generation, now(), false);
+        return true;
+      });
       wakeRunWatches(store, receipt.runId);
-      journal(`${label} ${why}`);
+      journal(`${label} ${why}${ended ? "" : "; the claim changed or a result was recorded"}`);
     };
     const current = await store.run((q) => currentSteps(q, receipt, scope));
     if (current === null) return giveUp("skipped: the run is no longer current");

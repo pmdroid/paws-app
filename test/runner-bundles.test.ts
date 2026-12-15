@@ -604,6 +604,9 @@ describe("run bundles", () => {
     expect(await r.awaiting()).toBe(true);
     expect(await r.workRow()).toMatchObject({ endedAt: null, lostAt: clock });
     expect(await r.turnWait()).toMatchObject({ commandId: r.access.commandId, resultReady: false });
+    // A reconnecting runner gets no new grant for it, so it cannot submit a result of its own.
+    const grant = work.issueGrant({ ...r.access, generation: 1 });
+    await expect(grant).rejects.toThrow("fenced");
     await r.run();
     expect(r.tip()).toBe(r.candidate);
     expect(await r.awaiting()).toBe(true);
@@ -623,6 +626,23 @@ describe("run bundles", () => {
     expect(await r.turnWait()).toBeNull();
     const waitKey = store.runnerTurnWaitKey(r.runId, 1);
     expect(await db.run((q) => store.jobStatusByKeySteps(q, waitKey))).toBe("cancelled");
+    expect(await r.workRow()).toMatchObject({ endedAt: clock, lostAt: clock });
+    expect(await r.results()).toHaveLength(0);
+  });
+
+  test("a stale claim leaves lost work alone, and a recovery whose retries ran out releases it", async () => {
+    const r = await waitingTurn("dead");
+    sh(r.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
+    r.claim.current = false;
+    await r.run();
+    expect(await r.workRow()).toMatchObject({ endedAt: null, lostAt: clock });
+    expect(await r.awaiting()).toBe(true);
+    const jobKey = `${recovery.PUBLICATION_RECOVERY_JOB}:${r.runId}:1`;
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ status: "dead" }).where(eq(q.t.job.jobKey, jobKey))),
+    );
+    expect(await r.awaiting()).toBe(false);
+    await db.transaction((q) => store.loseRunnerWorkSteps(q, r.runId, 1, clock));
     expect(await r.workRow()).toMatchObject({ endedAt: clock, lostAt: clock });
     expect(await r.results()).toHaveLength(0);
   });

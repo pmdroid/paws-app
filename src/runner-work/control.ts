@@ -380,6 +380,8 @@ export function createRunnerWork(options: {
       work.generation !== generation ||
       work.runnerFence !== identity.fence ||
       work.endedAt !== null ||
+      // Lost work awaiting publication recovery issues no grant: its runner no longer runs it.
+      work.lostAt != null ||
       (lapsed &&
         (work.leaseUntil + RUNNER_LEASE_GRACE_MS <= at ||
           // Whether the runner's latest heartbeat named this run among the work it still runs.

@@ -1,8 +1,9 @@
 import { and, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import { enqueueJobOnceSteps } from "./jobs";
+import { enqueueJobOnceSteps, jobStatusByKeySteps } from "./jobs";
 import { jsonText } from "./json-text";
 import { runBundleSteps } from "./run-bundles";
+import { runnerResultForCommandSteps } from "./runner-results";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { workspaceMemberUsableWhere } from "./workspace";
 
@@ -237,7 +238,11 @@ export function* scheduleLostPublicationSteps(q: Q, runId: string, generation: n
   const jobKey = `${PUBLICATION_RECOVERY_JOB}:${runId}:${generation}`;
   const payload = { receiptId: receipt.id };
   yield* enqueueJobOnceSteps(q, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload, now: at });
-  return true;
+  // A recovery that stopped without recording a result, even one whose retries ran out, no
+  // longer stands, so the lost work ends and the turn runs again.
+  const status = yield* jobStatusByKeySteps(q, jobKey);
+  if (status === "pending" || status === "running") return true;
+  return (yield* runnerResultForCommandSteps(q, { runId, generation }, work.commandId)) !== null;
 }
 
 /**
