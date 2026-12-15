@@ -398,6 +398,7 @@ export function createRunnerHelpers(options: {
       now(),
       input.purpose !== "finding_groups",
       conversation,
+      input.purpose,
     );
     if (availability.held) throw new RunnerHelperBusyError(input.runnerId);
     if (!availability.available) throw new RunnerHelperBusyError();

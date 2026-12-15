@@ -283,7 +283,7 @@ test("a helper waits while task work fills the runner and starts once a slot fre
   const f = await fixture();
   await fillRunner(f);
   let settled = false;
-  const pending = f.backend.forSession("session", "classify")(f.input);
+  const pending = f.backend.forSession("session", "consult")(f.input);
   void pending.then(
     () => (settled = true),
     () => (settled = true),
@@ -308,7 +308,7 @@ test("a helper waits while task work fills the runner and starts once a slot fre
 test("a helper still blocked by task work at its deadline reports the runner slots as busy", async () => {
   const f = await fixture();
   await fillRunner(f);
-  const pending = f.backend.forSession("session", "classify")(f.input);
+  const pending = f.backend.forSession("session", "consult")(f.input);
   await Bun.sleep(10);
   // The runner stays online for the whole wait; only its slots are taken.
   await sqlRun(f.db, "UPDATE runner SET last_seen_at=last_seen_at+60000");
@@ -1386,7 +1386,7 @@ test("capacity-only rejections wait in the helper lane instead of failing", asyn
   const pending = f.backend
     .forSession(
       "session",
-      "classify",
+      "consult",
     )(f.input)
     .catch((error: unknown) => error);
   await Bun.sleep(20);
@@ -1397,6 +1397,19 @@ test("capacity-only rejections wait in the helper lane instead of failing", asyn
   expect((error as Error).message).toBe(HELPER_LANE_BUSY);
   expect((await sqlRows(f.db, "SELECT 1 FROM runner_helper"))[0] ?? null).toBeNull();
 });
+
+test.each(["classify", "select_repository"] as const)(
+  "%s goes to a full runner when no other helper holds its lane",
+  async (purpose) => {
+    const f = await answerTask();
+    await f.fill("runner");
+    await f.fill("goldbox");
+    const pending = f.backend.forSession("session", purpose)(f.input);
+    expect((await f.dispatched()).purpose).toBe(purpose);
+    await f.reply();
+    expect((await pending).stopReason).toBe("end_turn");
+  },
+);
 
 test("a helper no runner can take names each runner's reason", async () => {
   const f = await fixture((db) => ({

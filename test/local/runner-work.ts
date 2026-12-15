@@ -732,9 +732,9 @@ export async function probeRunnerWork(
       const helperInput = {
         runnerId: firstRunner,
         sessionId: "fixture-session",
-        purpose: "classify" as const,
+        purpose: "consult" as const,
         profile: command.profile,
-        prompt: "Classify this request.",
+        prompt: "Consult on this request.",
       };
       await assert.rejects(helpers.dispatch(helperInput), /busy/);
       await work.finish(winner.runId, 1);

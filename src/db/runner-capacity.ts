@@ -861,6 +861,7 @@ export function* runnerHelperAvailabilitySteps(
   now: number,
   foreground: boolean,
   conversation = false,
+  purpose?: string,
 ) {
   const { runnerHelper } = q.t;
   if (conversation) {
@@ -903,8 +904,9 @@ export function* runnerHelperAvailabilitySteps(
   }).length;
   const { occupied, capacity } = yield* runnerOccupancySteps(q, runnerId, now);
   const held = rows.length > maintenance || (yield* runnerSignInWaitingSteps(q, runnerId, now));
+  const slotless = purpose === "classify" || purpose === "select_repository";
   return {
-    available: !held && occupied < capacity,
+    available: !held && (slotless || occupied < capacity),
     preempts: maintenance > 0,
     held,
   };
