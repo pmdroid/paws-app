@@ -611,9 +611,8 @@ describe("live status provider", () => {
       restarted: { on: "Claude opus", reason: "scope exceeded" },
     });
     for (const id of ["ENG-4", "ENG-5", "ENG-6"]) expect(await route(id)).toBeUndefined();
-    expect((await route("ENG-7"))?.restarted).toEqual({
-      on: "Claude opus",
-      reason: "person chose the default",
+    expect(await route("ENG-7")).toMatchObject({
+      restarted: { on: "Claude opus", reason: "person chose the default" },
     });
   });
 
