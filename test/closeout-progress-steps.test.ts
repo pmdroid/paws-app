@@ -219,6 +219,24 @@ describePglite((open) => {
     }
   });
 
+  test("a review's finding locations read back beside its severities", async () => {
+    const { db, close } = await open();
+    try {
+      const findings = "P1 a.ts:1: lost write\nP1 x.ts:9: not a finding\nP2 b.ts:2: slow";
+      const review = step("review", { kind: "review", findings, findingSeverities: ["P1", "P2"] });
+      await upsert(db, "h1", { ...review, findingLocations: ["a.ts:1", "b.ts:2"] }, 1);
+      await upsert(db, "h2", review, 2);
+      expect((await progress(db, "h1"))?.steps[0]).toMatchObject({
+        findings,
+        findingSeverities: ["P1", "P2"],
+        findingLocations: ["a.ts:1", "b.ts:2"],
+      });
+      expect((await progress(db, "h2"))?.steps[0]?.findingLocations).toBeNull();
+    } finally {
+      await close();
+    }
+  });
+
   test("a review's snapshot, marks and accepted runs read back", async () => {
     const { db, close } = await open();
     try {

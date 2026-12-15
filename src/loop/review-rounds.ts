@@ -3,6 +3,7 @@ import {
   getWorkItemSteps,
   saveCheckpointSteps,
   saveCloseoutRecoverySteps,
+  type CloseoutProgressRecord,
   type LinkAskRounds,
   type WorkItemRecord,
   type Db,
@@ -57,4 +58,50 @@ export async function askReviewRounds(
   });
   if (asked !== null) emitJobReady(store);
   return asked;
+}
+
+export function newP1sTwoRoundsRunning(
+  runs: readonly CloseoutProgressRecord[],
+  head: string,
+  since: number | null,
+): number | null {
+  const decided = runs
+    .filter((run) => run.decision !== null && run.decision !== "superseded")
+    .toSorted((a, b) => a.startedAt - b.startedAt);
+  const current = decided.findLast((run) => run.head === head);
+  if (current === undefined) return null;
+  const latest = new Map<string, CloseoutProgressRecord>();
+  for (const run of decided)
+    if (run.taskId === current.taskId && run.policyDigest === current.policyDigest)
+      latest.set(run.head, run);
+  const rounds = [...latest.values()]
+    .filter((run) => since === null || run.startedAt > since)
+    .filter((run) => reviews(run).length > 0)
+    .toSorted((a, b) => a.startedAt - b.startedAt);
+  if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
+  const recent = rounds.slice(-3);
+  if (recent.some((run) => reviews(run).some((step) => !step.findingLocations))) return null;
+  const locations = (run: CloseoutProgressRecord | undefined, p1s: boolean) =>
+    (run ? reviews(run) : [])
+      .filter((step) => !p1s || step.state === "failed" || step.state === "exhausted")
+      .flatMap((step) =>
+        (step.findingLocations ?? []).filter(
+          (_, at) =>
+            !p1s || (step.findingSeverities?.[at] === "P1" && !step.preExisting?.includes(at)),
+        ),
+      )
+      .map((location) => location.trim());
+  const fresh = (index: number) => {
+    const seen = new Set(locations(rounds[index - 1], false));
+    return locations(rounds[index], true).some((location) => !seen.has(location));
+  };
+  return fresh(rounds.length - 1) && fresh(rounds.length - 2) ? rounds.length : null;
+}
+
+function reviews(run: CloseoutProgressRecord) {
+  return run.steps.filter(
+    (step) =>
+      step.kind === "review" &&
+      (step.state === "passed" || step.state === "failed" || step.state === "exhausted"),
+  );
 }

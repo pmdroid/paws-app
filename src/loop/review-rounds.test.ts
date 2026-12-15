@@ -9,13 +9,15 @@ import {
   insertQueuedItem,
   listJobs,
   listOutbox,
+  type CloseoutProgressRecord,
+  type CloseoutStepRecord,
   type LinkAskRounds,
 } from "../db";
 import { getQuestion } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
 import { recoveryOptions } from "./closeout-recovery";
 import { decideLinkAsk, guideLinkAsk } from "./link-ask";
-import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
+import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -326,4 +328,69 @@ test("a reply in Linear is Rethink the approach with the reply as the note", asy
       now: NOW + 200,
     }),
   ).toBe("rejected");
+});
+
+function round(
+  head: string,
+  startedAt: number,
+  spec: string,
+  extra: Partial<CloseoutStepRecord> = {},
+): CloseoutProgressRecord {
+  const found = spec.split(" ").map((entry) => entry.split("@") as [string, string]);
+  const step = {
+    id: "independent-review",
+    kind: "review",
+    state: "failed",
+    findings: found.map(([severity, location]) => `${severity} ${location}: x`).join("\n"),
+    findingSeverities: found.map(([severity]) => severity.slice(0, 2)),
+    findingLocations: found.map(([, location]) => location),
+    preExisting: found.flatMap(([severity], index) => (severity.endsWith("*") ? [index] : [])),
+    failOn: "P1",
+    ...extra,
+  } as CloseoutStepRecord;
+  return {
+    ...{ id: head, itemId: "item", taskId: "task", base: "base", head, policyDigest: "p" },
+    ...{ policyPath: null, decision: "rejected", startedAt, updatedAt: 0, finishedAt: 0 },
+    steps: [step],
+  };
+}
+
+const detect = (...runs: CloseoutProgressRecord[]) =>
+  newP1sTwoRoundsRunning(runs, runs.at(-1)!.head, null);
+
+test("two failed rounds in a row count only when each adds a P1 at a new location", () => {
+  const a = round("h1", 1, "P1@a.ts:1");
+  const padded = { findingLocations: [" a.ts:1 "] };
+  const passed = round("h2", 2, "P2@x.ts:1", { state: "passed" });
+  const legacy = round("h1", 1, "P1@a.ts:1", { findingLocations: null });
+  expect(detect(a, round("h2", 2, "P1@b.ts:2"))).toBe(2);
+  expect(newP1sTwoRoundsRunning([a, round("h2", 2, "P1@b.ts:2")], "h1", null)).toBeNull();
+  expect(detect(a, round("h2", 2, "P1@a.ts:1", padded))).toBeNull();
+  expect(detect(a, round("h2", 2, "P1@a.ts:1 P2@c.ts:3"))).toBeNull();
+  expect(detect(a, passed, round("h3", 3, "P1@b.ts:2"))).toBeNull();
+  expect(detect(a, round("h2", 2, "P0@z.ts:1 P1*@b.ts:2"))).toBeNull();
+  expect(detect(a, round("h2", 2, "P0@z.ts:1 P1@b.ts:2", { failOn: "P0" }))).toBe(2);
+  expect(detect(legacy, round("h2", 2, "P1@b.ts:2"))).toBeNull();
+});
+
+test("an explanation line that looks like a finding creates no finding", () => {
+  const findings = "P1 a.ts:1: lost\nP1 x.ts:9: looks like a header\nP1 b.ts:2: wrong";
+  const second = round("h2", 2, "P1@a.ts:1 P1@b.ts:2", { findings });
+  expect(detect(round("h1", 1, "P1@a.ts:1 P1@b.ts:2"), second)).toBeNull();
+});
+
+test("rounds at or before the reset are dropped from the count and the comparison", () => {
+  const runs = [round("h1", 1, "P1@a.ts:1"), round("h2", 2, "P1@b.ts:2")];
+  runs.push(round("h3", 4, "P1@b.ts:2"), round("h4", 5, "P1@c.ts:3"));
+  expect(detect(...runs.slice(0, 3))).toBeNull();
+  expect(newP1sTwoRoundsRunning(runs, "h4", 3)).toBe(2);
+  expect(newP1sTwoRoundsRunning(runs, "h4", 4)).toBeNull();
+});
+
+test("rounds share the head run's task and policy, and the latest decided run per head wins", () => {
+  const other = { ...round("h1", 1, "P1@a.ts:1"), taskId: "other" };
+  const superseded = { ...round("h2", 3, "P1@a.ts:1"), decision: "superseded" };
+  const runs = [other, round("h2", 2, "P1@b.ts:2"), superseded, round("h3", 4, "P1@c.ts:3")];
+  expect(detect(...runs)).toBe(2);
+  expect(detect(...runs, round("h2", 5, "P1@c.ts:3"))).toBeNull();
 });

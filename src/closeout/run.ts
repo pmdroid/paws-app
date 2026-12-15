@@ -1035,7 +1035,10 @@ async function noteReview(
   attempt: number | null,
   reviewEvidencePath: string | null = null,
   measured?: { durationMs: number; tokens: number | null },
-  marks?: Pick<CloseoutProgressStep, "failOn" | "preExisting" | "findingSeverities">,
+  marks?: Pick<
+    CloseoutProgressStep,
+    "failOn" | "preExisting" | "findingSeverities" | "findingLocations"
+  >,
 ): Promise<void> {
   const running = state === "running" || state === "pending";
   await input.progress?.step(identity, {
@@ -1100,7 +1103,12 @@ async function publishReviews(
       reviewEvidencePath,
       metrics.get(item.id),
       {
-        ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
+        ...(found
+          ? {
+              findingSeverities: found.findings.map((finding) => finding.severity),
+              findingLocations: found.findings.map((finding) => finding.location),
+            }
+          : {}),
         failOn: failOn.get(item.id) ?? null,
         preExisting: found ? preExistingIndexes(found) : null,
       },
