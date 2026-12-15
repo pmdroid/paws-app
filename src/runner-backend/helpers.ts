@@ -14,6 +14,7 @@ import {
   RunnerCommandRejectedError,
   RunnerSlotsBusyError,
   RunnerUnavailableError,
+  RunnerUpgradeWait,
   systemClock,
   UserFacingError,
 } from "../core";
@@ -131,6 +132,7 @@ export function createRemoteSessionAgentRunner(options: {
         const note = (runnerId: string, reason: string) =>
           reasons.set(runnerId, (reasons.get(runnerId) ?? new Set()).add(reason));
         const held = new Set<string>();
+        const upgrading = new Map<string, string>();
         let slotBusy = false;
         const request = {
           sessionId,
@@ -149,6 +151,7 @@ export function createRemoteSessionAgentRunner(options: {
           reasons.clear();
           slotBusy = false;
           held.clear();
+          upgrading.clear();
           const open =
             purpose === "classify" || purpose === "select_repository"
               ? await store.run((q) => options.helpers.openSteps(q, sessionId))
@@ -179,6 +182,10 @@ export function createRemoteSessionAgentRunner(options: {
                       !isInRunnerScope(refusal.eligibilityReason)
                     )
                       return;
+                    if (refusal.eligibilityReason === "upgrading") {
+                      upgrading.set(runnerId, refusal.detail);
+                      return;
+                    }
                     note(runnerId, refusal.detail.replaceAll("-", " "));
                     if (code === "upgrading" || isBusyRefusal(refusal)) {
                       slotBusy = true;
@@ -280,9 +287,21 @@ export function createRemoteSessionAgentRunner(options: {
           }
           if (command) break;
           if (purpose !== "finding_groups") for (const runnerId of held) noteHeld(runnerId);
+          const waiting = slotBusy || upgrading.size > 0;
           if (slotBusy && now() >= waitUntil) throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
-          if (slotBusy) await laneWait(true);
-          if (!slotBusy) {
+          if (waiting && now() >= waitUntil) {
+            const names = async (runnerId: string) =>
+              (await store.run((q) => getRunnerSteps(q, runnerId)))?.name ?? runnerId;
+            const upgrades: { runner: string; detail: string }[] = [];
+            for (const [runnerId, detail] of upgrading)
+              upgrades.push({ runner: await names(runnerId), detail });
+            const others: string[] = [];
+            for (const [runnerId, why] of reasons)
+              others.push(`${await names(runnerId)}: ${[...why].join(", ")}`);
+            throw new RunnerUpgradeWait(upgrades, others);
+          }
+          if (waiting) await laneWait(true);
+          if (!waiting) {
             if (canFallBack) throw new HelperProfileUnavailable();
             const runnerCooldown = await earliestCooldown(cooling, profile.agent);
             const cooldown = [...(runnerCooldown ? [runnerCooldown] : []), ...checks].sort(

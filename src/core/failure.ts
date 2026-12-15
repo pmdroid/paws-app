@@ -182,6 +182,26 @@ export class RunnerCapacityWait extends Error {
   }
 }
 
+export const RUNNER_UPGRADE_WAIT_MS = 6 * 60 * 60_000;
+
+export class RunnerUpgradeWait extends RunnerCapacityWait {
+  constructor(
+    upgrading: readonly { runner: string; detail: string }[],
+    others: readonly string[] = [],
+  ) {
+    super([]);
+    this.message = [
+      ...[...upgrading]
+        .sort((a, b) => a.runner.localeCompare(b.runner))
+        .map(
+          ({ runner, detail }) =>
+            `Waiting for ${runner} to finish ${detail}. It switches when its running work ends.`,
+        ),
+      ...(others.length ? [`${others.join("; ")}.`] : []),
+    ].join(" ");
+  }
+}
+
 export class RunnerModelUnavailable extends RunnerCapacityWait {
   constructor(
     readonly role: "implementer" | "reviewer",

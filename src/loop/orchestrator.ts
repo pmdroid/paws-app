@@ -426,6 +426,7 @@ import {
   type RepositoryBinding,
   PawsShutdown,
   RunnerSlotsBusyError,
+  RunnerUpgradeWait,
   assertQuestionOwner,
   AgentServiceError,
   isAgentServiceError,
@@ -2369,7 +2370,10 @@ export class Orchestrator {
               request: (signal) => this.classificationRequest(sessionId, snapshot, signal, options),
             })
             .catch((error: unknown) => {
-              if (error instanceof RunnerSlotsBusyError && !savedRequest) {
+              if (
+                (error instanceof RunnerSlotsBusyError || error instanceof RunnerUpgradeWait) &&
+                !savedRequest
+              ) {
                 journalCaught(
                   error,
                   "orchestrator.intakeLinearTask.plan",

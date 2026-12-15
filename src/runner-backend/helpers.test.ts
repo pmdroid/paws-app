@@ -23,7 +23,12 @@ import {
   syncSteps,
   type Db,
 } from "../db";
-import { RunnerCommandRejectedError, RunnerSlotsBusyError, UserFacingError } from "../core";
+import {
+  RunnerCommandRejectedError,
+  RunnerSlotsBusyError,
+  RunnerUpgradeWait,
+  UserFacingError,
+} from "../core";
 import { DEFAULT_RUN_TIMEOUT_MS, recoverAcpConversation, type RunAgentOptions } from "../acp";
 import { createRunnerHelpers } from "../runner-helpers";
 import { RUNNER_LIVE_GRACE_MS } from "../runner-protocol";
@@ -1410,6 +1415,75 @@ test.each(["classify", "select_repository"] as const)(
     expect((await pending).stopReason).toBe("end_turn");
   },
 );
+
+const UPGRADE_LINE = (runner: string, version: string) =>
+  `Waiting for ${runner} to finish upgrading to ${version}. It switches when its running work ends.`;
+
+const upgrade = (f: Awaited<ReturnType<typeof answerTask>>, runnerId: string, to: string | null) =>
+  recordRunnerHostStatus(
+    f.db,
+    runnerId,
+    { runnerVersion: CURRENT_RUNNER_RELEASE, ...(to ? { upgradingTo: to } : {}) },
+    Date.now(),
+  );
+
+async function pastLaneWait(
+  f: Awaited<ReturnType<typeof answerTask>>,
+  purpose: "classify" | "select_repository" | "consult",
+) {
+  let settled: { value: unknown } | undefined;
+  void f.backend
+    .forSession(
+      "session",
+      purpose,
+    )(f.input)
+    .then(undefined, (error: unknown) => error)
+    .then((value) => (settled = { value }));
+  await waitFor(async () => {
+    if (settled) return true;
+    await sqlRun(f.db, "UPDATE runner SET last_seen_at=last_seen_at+60000");
+    f.advance(60_000);
+    return false;
+  });
+  return settled!.value;
+}
+
+test.each(["classify", "select_repository"] as const)(
+  "%s on upgrading runners waits for the upgrade instead of the helper lane",
+  async (purpose) => {
+    const f = await answerTask();
+    await upgrade(f, "runner", "0.1.139");
+    await upgrade(f, "goldbox", "0.1.140");
+    const error = await pastLaneWait(f, purpose);
+    expect(error).toBeInstanceOf(RunnerUpgradeWait);
+    expect((error as Error).message).toBe(
+      `${UPGRADE_LINE("agentbox", "0.1.139")} ${UPGRADE_LINE("goldbox", "0.1.140")}`,
+    );
+    await upgrade(f, "runner", null);
+    const pending = f.backend.forSession("session", purpose)(f.input);
+    expect((await f.dispatched()).runnerId).toBe("runner");
+    await f.reply();
+    expect((await pending).stopReason).toBe("end_turn");
+  },
+);
+
+test("an upgrading runner beside one that can't be waited for names both", async () => {
+  const f = await answerTask();
+  await upgrade(f, "runner", "0.1.139");
+  await sqlRun(f.db, "UPDATE runner SET status='paused' WHERE id='goldbox'");
+  const error = await pastLaneWait(f, "classify");
+  expect(error).toBeInstanceOf(RunnerUpgradeWait);
+  expect((error as Error).message).toBe(`${UPGRADE_LINE("agentbox", "0.1.139")} goldbox: paused.`);
+});
+
+test("an upgrading runner beside a busy helper lane keeps the busy lane message", async () => {
+  const f = await answerTask();
+  await upgrade(f, "runner", "0.1.139");
+  await f.fill("goldbox");
+  const error = await pastLaneWait(f, "consult");
+  expect(error).toBeInstanceOf(RunnerSlotsBusyError);
+  expect((error as Error).message).toBe(HELPER_LANE_BUSY);
+});
 
 test("a helper no runner can take names each runner's reason", async () => {
   const f = await fixture((db) => ({
