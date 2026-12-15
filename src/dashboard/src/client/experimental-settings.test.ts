@@ -23,6 +23,7 @@ const SWITCHES = [
   "planning-sessions",
   "pr-label-tool",
   "linked-pull-requests",
+  "pull-request-artifacts",
   "move-stored-sessions",
   "mcp-servers",
   "slack-agent",
@@ -118,6 +119,13 @@ test("an admin sees every switch with its stored value and each sends its own PU
     body: { linkedPullRequests: true },
   });
   expect(
+    await flip(root, "pull-request-artifacts", "Pull request artifacts setting saved."),
+  ).toEqual({
+    method: "PUT",
+    path: "/api/settings/experimental",
+    body: { pullRequestArtifacts: true },
+  });
+  expect(
     await flip(root, "move-stored-sessions", "Move waiting work to a free runner setting saved."),
   ).toEqual({
     method: "PUT",
@@ -167,7 +175,7 @@ test("standalone VMs is hidden while exe.dev is turned off", async () => {
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
   const root = await mounted();
   const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(6);
+  expect(shown.length).toBe(7);
   expect(shown.every((input) => input.disabled)).toBe(true);
   expect(root.querySelector("#experimental-admin")?.textContent).toBe(
     "Only a workspace admin can change this.",

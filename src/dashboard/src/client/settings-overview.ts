@@ -37,6 +37,7 @@ const SWITCH_NAMES: Record<string, string> = {
   planningSessions: "Planning sessions",
   prLabelTool: "Pull request label tool",
   linkedPullRequests: "Continue linked pull requests",
+  pullRequestArtifacts: "Pull request artifacts",
   moveStoredSessions: "Move waiting work to a free runner",
   mcpServers: "MCP servers",
   slackAgent: "Slack agent and connections",
