@@ -269,9 +269,10 @@ export async function readGitHubChangedLines(
 }
 
 async function sameBlob(get: RepositoryGet, base: string, file: Record<string, unknown>) {
-  if (file.status === "renamed") return true;
-  if (file.status !== "modified" || typeof file.filename !== "string") return false;
-  const path = file.filename.split("/").map(encodeURIComponent).join("/");
+  const name = file.status === "renamed" ? file.previous_filename : file.filename;
+  if ((file.status !== "modified" && file.status !== "renamed") || typeof name !== "string")
+    return false;
+  const path = name.split("/").map(encodeURIComponent).join("/");
   const before = await get(`/contents/${path}?ref=${base}`);
   return typeof file.sha === "string" && before.sha === file.sha;
 }
