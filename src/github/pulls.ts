@@ -12,6 +12,7 @@ import { commentOnPullRequest } from "./review-replies";
 import {
   BranchMovedError,
   GitCommandError,
+  GitHubHttpError,
   NothingToPublishError,
   ClosedPullAtHeadError,
   MergedPullAtHeadError,
@@ -145,15 +146,27 @@ export async function openPullRequest(
       })
     : null;
   if (dropped?.merged) throw mergedAt(dropped);
-  if (dropped) throw new ClosedPullAtHeadError(branch, dropped.number as number);
   const stored =
     input.head && input.storedPull !== undefined
-      ? await readPull(input, token, input.storedPull).catch((error: unknown) => {
-          journalCaught(error, "github.openPullRequest.storedPull", input.issue, "opening it");
-          return null;
-        })
+      ? await readPull(input, token, input.storedPull)
       : null;
-  if (stored && mergedAtHead(stored, input.head)) throw mergedAt(stored);
+  if (stored && mergedAtHead(input, stored, input.head)) throw mergedAt(stored);
+  if (dropped) throw new ClosedPullAtHeadError(branch, dropped.number as number);
+  const update = async (number: number) => {
+    await assertPullRequestPublishable(input, number);
+    const patched = await input.client.request({
+      method: "PATCH",
+      path: repoApiPath(input.owner, input.repo, `/pulls/${number}`),
+      token,
+      body: input.title ? { title: input.title, body: text.body } : { body: text.body },
+    });
+    if (patched.status !== 200)
+      throw new Error(`pull request update failed with status ${patched.status}`);
+    const shown = text.evidence === input.evidence ? {} : { evidence: text.evidence };
+    return { ...pullFrom(patched.body, text.body), ...shown };
+  };
+  if (stored?.state === "open" && isRecord(stored.head) && stored.head.sha === input.head)
+    return update(input.storedPull!);
   const create = async (as: string, body: string) => {
     try {
       await assertPullRequestPublishable(input);
@@ -196,16 +209,7 @@ export async function openPullRequest(
   if (created.status === 422) {
     const existing = await findOpenPull(input, token, branch);
     if (!existing) throw new Error("pull request already exists but could not be read");
-    await assertPullRequestPublishable(input, existing.number);
-    const patched = await input.client.request({
-      method: "PATCH",
-      path: repoApiPath(input.owner, input.repo, `/pulls/${existing.number}`),
-      token,
-      body: input.title ? { title: input.title, body } : { body },
-    });
-    if (patched.status !== 200)
-      throw new Error(`pull request update failed with status ${patched.status}`);
-    return { ...pullFrom(patched.body, body), ...shown };
+    return update(existing.number);
   }
   throw new Error(`opening the pull request failed with status ${created.status}`);
 }
@@ -326,15 +330,23 @@ async function closedPullAt(
       isRecord(pull.head) &&
       pull.head.sha === head,
   );
-  const merged = atHead.find((pull) => mergedAtHead(pull, head));
+  const merged = atHead.find((pull) => mergedAtHead(input, pull, head));
   if (merged) return { ...merged, merged: true };
   const dropped = atHead.find((pull) => pull.merged_at == null);
   return dropped ? { ...dropped, merged: false } : null;
 }
 
-function mergedAtHead(pull: Record<string, unknown>, head: string | undefined): boolean {
+function mergedAtHead(
+  target: { owner: string; repo: string },
+  pull: Record<string, unknown>,
+  head: string | undefined,
+): boolean {
   return (
     (pull.merged === true || typeof pull.merged_at === "string") &&
+    isRecord(pull.base) &&
+    pull.base.ref === "main" &&
+    isRecord(pull.base.repo) &&
+    pull.base.repo.full_name === `${target.owner}/${target.repo}` &&
     isRecord(pull.head) &&
     head !== undefined &&
     pull.head.sha === head
@@ -353,13 +365,14 @@ async function readPull(
   input: { owner: string; repo: string; client: GitHubClient },
   token: string,
   number: number,
-): Promise<Record<string, unknown> | null> {
+): Promise<Record<string, unknown>> {
   const read = await input.client.request({
     method: "GET",
     path: repoApiPath(input.owner, input.repo, `/pulls/${number}`),
     token,
   });
-  return read.status === 200 && isRecord(read.body) ? read.body : null;
+  if (read.status !== 200 || !isRecord(read.body)) throw new GitHubHttpError(read);
+  return read.body;
 }
 
 async function findOpenPull(
@@ -461,7 +474,7 @@ async function openLinkedPull(
   });
   if (read.status !== 200 || !isRecord(read.body))
     throw new Error(`reading pull request #${input.number} failed with status ${read.status}`);
-  if (read.body.state !== "open" && mergedAtHead(read.body, input.head))
+  if (read.body.state !== "open" && mergedAtHead(input, read.body, input.head))
     throw mergedAt({ ...read.body, number: input.number });
   if (read.body.state !== "open")
     throw new ClosedPullAtHeadError(input.branch ?? `#${input.number}`, input.number);

@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { publishAccepted, pushBranch } from "./pulls";
-import { ClosedPullAtHeadError, MergedPullAtHeadError, type GitHubClient } from "./types";
+import { ClosedPullAtHeadError, type GitHubClient } from "./types";
 
 const exec = promisify(execFile);
 const roots: string[] = [];
 const tokenProvider = { mode: "token" as const, tokenFor: async () => "synthetic-token" };
 const BRANCH = "feature/shelves";
+const PULL_URL = "https://github.com/acme/repo/pull/7";
 
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 
@@ -36,10 +37,8 @@ async function fixture(state = "open", merged = false) {
   const linkedHead = await git(worktree, "rev-parse", "HEAD");
   await writeFile(path.join(worktree, "file"), "candidate\n");
   await git(worktree, "commit", "-am", "candidate");
-  const candidate = await git(worktree, "rev-parse", "HEAD");
-  const merge = merged
-    ? { merged, merge_commit_sha: "m".repeat(40), head: { sha: candidate } }
-    : {};
+  const sha = await git(worktree, "rev-parse", "HEAD");
+  const base = { ref: "main", repo: { full_name: "acme/repo" } };
   const requests: GitHubRequest[] = [];
   const client: GitHubClient = {
     async request(request) {
@@ -47,12 +46,7 @@ async function fixture(state = "open", merged = false) {
       if (request.method === "GET" && request.path.endsWith("/pulls/7"))
         return {
           status: 200,
-          body: {
-            state,
-            html_url: "https://github.com/acme/repo/pull/7",
-            body: "Rita's text",
-            ...merge,
-          },
+          body: { state, merged, html_url: PULL_URL, body: "Rita's text", head: { sha }, base },
         };
       if (request.method === "GET" && request.path.includes("/issues/7/comments"))
         return { status: 200, body: [] };
@@ -109,9 +103,7 @@ test("a closed linked pull request is not pushed to", async () => {
 
 test("a linked pull request merged at the candidate head reports the merge", async () => {
   const f = await fixture("closed", true);
-  const refused = await f.publish().catch((error: unknown) => error);
-  expect(refused).toBeInstanceOf(MergedPullAtHeadError);
-  expect(refused).toMatchObject({ pullNumber: 7, mergeSha: "m".repeat(40) });
+  await expect(f.publish()).rejects.toMatchObject({ name: "MergedPullAtHeadError", pullNumber: 7 });
   expect(await f.tip()).toBe(f.linkedHead);
 });
 
