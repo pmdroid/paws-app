@@ -212,6 +212,7 @@ import {
 import {
   BINDING_REASON_TEXT,
   isInRunnerScope,
+  largerMemoryMoveSteps,
   sessionHolderSteps,
   handedOverFromSteps,
   runRunnerSteps,
@@ -510,10 +511,13 @@ export function createRemoteAgentRunner(options: {
       .filter(({ code }) => code === "model_not_offered")
       .map(({ runnerId }) => runnerId);
     const modelWait = Boolean(busy.length === 0 && agent && model && modelProbeRunners.length);
+    const checksOomMoved = Boolean(placement.checks && placement.handedOverFrom);
     if (
       (resetsAt === null || heldForSession || busy.length > 0) &&
       (busy.length > 0 ||
-        (offered.length === 0 && (await store.run((q) => anyActiveRunnerSteps(q)))))
+        (!checksOomMoved &&
+          offered.length === 0 &&
+          (await store.run((q) => anyActiveRunnerSteps(q)))))
     )
       throw new RunnerCapacityWait(
         busy,
@@ -563,7 +567,11 @@ export function createRemoteAgentRunner(options: {
         limit.runnerId,
         readyRunners,
       );
-    if (placement.checks) throw new RunnerCapacityWait(busy, undefined, placementReasons);
+    if (
+      placement.checks &&
+      (!checksOomMoved || rejected.some((refusal) => refusal.detail === ALREADY_PLACING.detail))
+    )
+      throw new RunnerCapacityWait(busy, undefined, placementReasons);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
         `No available paired runner can access this Linear task repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
@@ -1066,8 +1074,16 @@ export function createRemoteAgentRunner(options: {
           profile && holder?.agent === profile.agent && holder.bindingId !== null
             ? { runnerId: holder.runnerId, bindingId: holder.bindingId }
             : undefined;
+        const checksOomMove =
+          isChecks && input.checksLargerThanRunnerId
+            ? await store.run((q) => largerMemoryMoveSteps(q, input.checksLargerThanRunnerId!))
+            : null;
+        if (isChecks && input.checksLargerThanRunnerId && !checksOomMove)
+          throw new RunnerUnavailableError(
+            `No paired runner has more memory than ${await runnerName(input.checksLargerThanRunnerId)}`,
+          );
         const { pinnedRunnerId, preferRunnerId } =
-          !input.prepareOnly && runId
+          !input.prepareOnly && runId && !checksOomMove
             ? await store.run((q) =>
                 runRunnerSteps(q, {
                   itemId,
@@ -1086,10 +1102,18 @@ export function createRemoteAgentRunner(options: {
           ...(profile ? { profile } : {}),
           role: input.role,
           purpose: input.prepareOnly ? "prepare" : "work",
-          excludeRunnerIds: move.exclude ? [...excluded, ...move.exclude] : excluded,
+          excludeRunnerIds: checksOomMove
+            ? [...excluded, ...checksOomMove.exclude]
+            : move.exclude
+              ? [...excluded, ...move.exclude]
+              : excluded,
           ...(pinnedRunnerId ? { pinnedRunnerId } : {}),
           ...(preferRunnerId ? { preferRunnerId } : {}),
-          ...(move.from ? { handedOverFrom: move.from } : {}),
+          ...(checksOomMove
+            ? { handedOverFrom: checksOomMove.from, skipAdmission: true }
+            : move.from
+              ? { handedOverFrom: move.from }
+              : {}),
           ...(session ? { session } : {}),
           // A moved run prefers a runner that can continue its saved agent session.
           ...(profile &&
@@ -1135,6 +1159,7 @@ export function createRemoteAgentRunner(options: {
               input.githubRead?.prompt,
               isChecks
                 ? (open) =>
+                    open.runnerId !== input.checksLargerThanRunnerId &&
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
                     Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&

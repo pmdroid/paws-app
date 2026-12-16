@@ -203,4 +203,10 @@ export {
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";
 
-export { handedOverFromSteps, sessionHolderSteps, runRunnerSteps } from "./session";
+export {
+  checksOomRetrySteps,
+  handedOverFromSteps,
+  largerMemoryMoveSteps,
+  sessionHolderSteps,
+  runRunnerSteps,
+} from "./session";

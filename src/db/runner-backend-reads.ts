@@ -454,6 +454,30 @@ export function* lastRunResultSteps(q: Q, itemId: string) {
   );
 }
 
+export function* checkResultsForItemSteps(q: Q, itemId: string, since?: number) {
+  const { runnerResult: result, runnerCommand: command, run } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        runnerId: command.runnerId,
+        envelope: jsonText(command.envelope),
+        payload: jsonText(result.payload),
+        receivedAt: result.receivedAt,
+      })
+      .from(result)
+      .innerJoin(command, eq(command.id, result.commandId))
+      .innerJoin(run, eq(run.id, result.runId))
+      .where(
+        and(
+          eq(run.itemId, itemId),
+          eq(command.kind, "check"),
+          ...(since !== undefined ? [gt(result.receivedAt, since)] : []),
+        ),
+      )
+      .orderBy(sql`${result.receivedAt} DESC`, sql`${result.generation} DESC`),
+  );
+}
+
 export function* usageLimitResetSteps(
   q: Q,
   agent: string,

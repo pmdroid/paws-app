@@ -11,7 +11,15 @@ import {
   type ProfileLabels,
   type ProfileRole,
 } from "./item-reads";
-import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
+import {
+  checksOomRetrySteps,
+  itemOwnerScopeSteps,
+  largerMemoryMoveSteps,
+  PlacementUnavailableError,
+  quotaOnlyRefusal,
+  RUNNER_ONLINE_MS,
+  type RunnerPlacement,
+} from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   getCandidatePathsSteps,
@@ -607,6 +615,7 @@ import {
   rewritePendingLinearTurnSteps,
   runnerHoldsRunWorkSteps,
   largerRunnerIdsSteps,
+  onlineMemberRunnersSteps,
   runPlacementCommandSteps,
   runnerLoadSteps,
   savePullRequestTextSteps,
@@ -7257,6 +7266,35 @@ export class Orchestrator {
 
   private readonly checksActivity = new Map<string, { since: number; commands: Set<string> }>();
 
+  private *largerChecksMoveSteps(
+    q: Q,
+    itemId: string,
+    runnerId: string,
+    now: number,
+  ): Steps<{ from: string; larger: string[]; exclude: string[] } | null> {
+    const move = yield* largerMemoryMoveSteps(q, runnerId);
+    if (!move) return null;
+    const preview = this.options.intakePlacement?.previewSteps;
+    if (preview) {
+      try {
+        const candidates = yield* preview(q, {
+          itemId,
+          role: "implementer",
+          purpose: "work",
+          handedOverFrom: move.from,
+          excludeRunnerIds: move.exclude,
+          skipAdmission: true,
+        });
+        return candidates.some((runner) => move.larger.includes(runner.id)) ? move : null;
+      } catch (error) {
+        if (error instanceof PlacementUnavailableError) return null;
+        throw error;
+      }
+    }
+    const online = yield* onlineMemberRunnersSteps(q, now - RUNNER_ONLINE_MS);
+    return online.some((runner) => move.larger.includes(runner.id)) ? move : null;
+  }
+
   private async runRunnerCloseout(
     item: WorkItemRecord,
     deps: AcpAgentDeps,
@@ -7291,64 +7329,132 @@ export class Orchestrator {
     let reason = "remote execution is unavailable";
     if (runner) {
       await assertCurrent();
-      const lane = this.testLane(item, input, skipped, deps.signal);
-      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, lane.need);
-      input.report(
-        `Running the Closeout checks for ${item.linearIdentifier} on its runner at ${short}.`,
-      );
-      const draft = await this.savedDraft(item.id);
-      const checksRunId = `checks-command-${itemPathId(item)}-${short}-1${probe}`;
-      try {
-        const options: RunAgentOptions = {
-          repository: deps.repository,
-          role: "implementer",
-          itemId: itemPathId(item),
-          runId: checksRunId,
-          prompt: "",
-          checksCommand: {
-            rulecheckMode: input.rulecheckMode,
-            ...(input.testRetries ? { testRetries: input.testRetries } : {}),
-          },
-          worktreePath: runnerWorkspace(this.runnerWaitState(), checksRunId),
-          pawsRoot: this.options.pawsRoot,
-          checkpoint: false,
-          closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
-          testLane: lane.wait,
-          testNeed: lane.need,
-          onEvent: () => {
-            const activity = this.checksActivity.get(item.id);
-            if (activity) activity.since = this.now();
-          },
-          fromCi: input.fromCi,
-          carried: input.carried,
-          ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
-          ...(input.since
-            ? {
-                closeoutFocus: {
-                  scope: "failed" as const,
-                  head: input.since.head,
-                  policyDigest: input.since.policyDigest,
-                  passed: [],
-                  since: input.since.ids,
-                },
-              }
-            : {}),
-          ...(draft ? { pullRequestDraft: draft } : {}),
-          mainSha: input.base,
-          ...(input.policy ? { commitPolicy: input.policy } : {}),
-          ...(deps.home ? { home: deps.home } : {}),
-          ...(deps.signal ? { signal: deps.signal } : {}),
-        };
-        const trusted = await this.trustedRunInputs(item, options);
-        this.checksActivity.set(item.id, { since: this.now(), commands: new Set<string>() });
-        let result: RunAgentResult;
-        try {
-          result = await runner({ ...options, ...trusted });
-        } finally {
-          this.checksActivity.delete(item.id);
-          await lane.release();
+      const priorOom = await this.store.run((q) => checksOomRetrySteps(q, item.id, head));
+      let retryFromRunnerId: string | undefined;
+      if (priorOom) {
+        const available =
+          priorOom.status === "retry"
+            ? await this.store.run((q) =>
+                this.largerChecksMoveSteps(q, item.id, priorOom.from, this.now()),
+              )
+            : null;
+        if (!available) {
+          incrementCounter("closeout.checks_without_results", {});
+          return priorOom.errorMessage ?? "the runner ran out of memory";
         }
-        if (lane.failed !== undefined) throw lane.failed;
+        retryFromRunnerId = available.from;
+      }
+      const draft = await this.savedDraft(item.id);
+      const execute = async (attempt: number, largerThanRunnerId?: string) => {
+        const lane = this.testLane(item, input, skipped, deps.signal);
+        let placedRunnerId: string | undefined;
+        try {
+          if (!largerThanRunnerId)
+            await this.waitForTaskRunner(
+              item,
+              head,
+              input.stepId,
+              deps.signal,
+              assertCurrent,
+              lane.need,
+            );
+          input.report(
+            largerThanRunnerId
+              ? `The runner ran out of memory running Closeout checks for ${item.linearIdentifier} at ${short}; retrying on a runner with more memory.`
+              : `Running the Closeout checks for ${item.linearIdentifier} on its runner at ${short}.`,
+          );
+          const checksRunId = `checks-command-${itemPathId(item)}-${short}-${attempt}${probe}`;
+          const options: RunAgentOptions = {
+            repository: deps.repository,
+            role: "implementer",
+            itemId: itemPathId(item),
+            runId: checksRunId,
+            prompt: "",
+            checksCommand: {
+              rulecheckMode: input.rulecheckMode,
+              ...(input.testRetries ? { testRetries: input.testRetries } : {}),
+            },
+            ...(largerThanRunnerId ? { checksLargerThanRunnerId: largerThanRunnerId } : {}),
+            worktreePath: runnerWorkspace(this.runnerWaitState(), checksRunId),
+            pawsRoot: this.options.pawsRoot,
+            checkpoint: false,
+            closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
+            testLane: async (placed) => {
+              placedRunnerId = placed.runnerId;
+              await lane.wait(placed);
+            },
+            testNeed: lane.need,
+            onEvent: () => {
+              const activity = this.checksActivity.get(item.id);
+              if (activity) activity.since = this.now();
+            },
+            fromCi: input.fromCi,
+            carried: input.carried,
+            ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
+            ...(input.since
+              ? {
+                  closeoutFocus: {
+                    scope: "failed" as const,
+                    head: input.since.head,
+                    policyDigest: input.since.policyDigest,
+                    passed: [],
+                    since: input.since.ids,
+                  },
+                }
+              : {}),
+            ...(draft ? { pullRequestDraft: draft } : {}),
+            mainSha: input.base,
+            ...(input.policy ? { commitPolicy: input.policy } : {}),
+            ...(deps.home ? { home: deps.home } : {}),
+            ...(deps.signal ? { signal: deps.signal } : {}),
+          };
+          const trusted = await this.trustedRunInputs(item, options);
+          this.checksActivity.set(item.id, { since: this.now(), commands: new Set<string>() });
+          let result: RunAgentResult;
+          try {
+            result = await runner({ ...options, ...trusted });
+          } finally {
+            this.checksActivity.delete(item.id);
+            await lane.release();
+          }
+          if (lane.failed !== undefined) throw lane.failed;
+          return { result, placedRunnerId };
+        } catch (error) {
+          await lane.release();
+          if (lane.failed !== undefined) throw lane.failed;
+          throw error;
+        }
+      };
+      try {
+        let { result, placedRunnerId } = await execute(
+          retryFromRunnerId ? 2 : 1,
+          retryFromRunnerId,
+        );
+        if (
+          !retryFromRunnerId &&
+          !result.cancelled &&
+          result.failureReason === OUT_OF_MEMORY_REASON
+        ) {
+          await assertCurrent();
+          const failedRunnerId =
+            placedRunnerId ??
+            (item.currentRunId
+              ? (await this.store.run((q) => runPlacementCommandSteps(q, item.currentRunId!)))
+                  ?.runnerId
+              : undefined);
+          const move =
+            failedRunnerId !== undefined
+              ? await this.store.run((q) =>
+                  this.largerChecksMoveSteps(q, item.id, failedRunnerId, this.now()),
+                )
+              : null;
+          if (move) {
+            (this.options.journal ?? journal)(
+              `closeout oom auto-retry item=${item.id} run=${item.currentRunId ?? head} runner=${move.from}`,
+            );
+            ({ result } = await execute(2, move.from));
+          }
+        }
         if (input.rulecheck && result.closeoutReport)
           result = {
             ...result,
@@ -7406,8 +7512,6 @@ export class Orchestrator {
           return;
         }
       } catch (error) {
-        await lane.release();
-        if (lane.failed !== undefined) throw lane.failed;
         await assertCurrent();
         if (deps.signal?.aborted || error instanceof RunnerCapacityWait || recoveryBudgetIn(error))
           throw error;

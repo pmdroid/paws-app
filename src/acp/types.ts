@@ -122,6 +122,11 @@ export interface RunAgentOptions {
   /** Run the agent in a sandboxed unit; `writable` is the one worktree folder it may write. */
   sandbox?: { writable?: string };
   checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries">;
+  /**
+   * For a Closeout `checksCommand` retrying after runner OOM: move off this runner onto one with
+   * strictly more memory, excluding all runners without more memory.
+   */
+  checksLargerThanRunnerId?: string;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];

@@ -1,7 +1,9 @@
 import {
   answeredRunQuestionSteps,
+  checkResultsForItemSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
+  lastAnsweredItemQuestionAtSteps,
   latestItemIssueVmSteps,
   largerRunnerIdsSteps,
   lastRunResultSteps,
@@ -224,4 +226,83 @@ function* movedForMemorySteps(q: Q, itemId: string) {
     restarts.at(-1)?.payloadDigest ===
     createHash("sha256").update(OUT_OF_MEMORY_MOVE_BODY).digest("hex")
   );
+}
+
+/**
+ * Workspace runners with strictly more memory than `runnerId`, and the other workspace runners
+ * to exclude so placement picks only a larger runner. Returns null when `runnerId`'s memory is
+ * unknown or no runner in its workspace has more memory.
+ */
+export function* largerMemoryMoveSteps(
+  q: Q,
+  runnerId: string,
+): Steps<{ from: string; larger: string[]; exclude: string[] } | null> {
+  const larger = yield* largerRunnerIdsSteps(q, runnerId);
+  if (!larger || larger.length === 0) return null;
+  const bigger = new Set(larger);
+  const exclude = (yield* workspaceRunnerIdsSteps(q, runnerId)).filter(
+    (id) => id !== runnerId && !bigger.has(id),
+  );
+  return { from: runnerId, larger, exclude };
+}
+
+/**
+ * Whether Closeout checks for `itemId` (and `head`, when given) stopped for out-of-memory since
+ * the item's last answered question: `"retry"` after the first OOM when a larger runner exists in
+ * the workspace, `"exhausted"` after a second OOM or when no larger runner exists, or null when
+ * the latest check did not OOM.
+ */
+export function* checksOomRetrySteps(
+  q: Q,
+  itemId: string,
+  head?: string,
+): Steps<
+  | {
+      status: "retry";
+      from: string;
+      larger: string[];
+      exclude: string[];
+      errorMessage?: string;
+    }
+  | {
+      status: "exhausted";
+      errorMessage?: string;
+    }
+  | null
+> {
+  const since = yield* lastAnsweredItemQuestionAtSteps(q, itemId);
+  const rows = yield* checkResultsForItemSteps(q, itemId, since ?? undefined);
+  const matching =
+    head === undefined
+      ? rows
+      : rows.filter((row) => {
+          const command = JSON.parse(
+            Buffer.from(
+              (JSON.parse(row.envelope) as { payload: string }).payload,
+              "base64url",
+            ).toString("utf8"),
+          ) as { repository?: { baseSha?: string } };
+          return command.repository?.baseSha === head;
+        });
+  if (matching.length === 0) return null;
+  const latest = matching[0]!;
+  const latestResult = JSON.parse(latest.payload) as {
+    failureReason?: string;
+    errorMessage?: string;
+  };
+  if (latestResult.failureReason !== OUT_OF_MEMORY_REASON) return null;
+  const errorMessage = latestResult.errorMessage;
+  const oomCount = matching.filter(
+    (row) =>
+      (JSON.parse(row.payload) as { failureReason?: string }).failureReason ===
+      OUT_OF_MEMORY_REASON,
+  ).length;
+  if (oomCount !== 1) return { status: "exhausted", ...(errorMessage ? { errorMessage } : {}) };
+  const move = yield* largerMemoryMoveSteps(q, latest.runnerId);
+  if (!move) return { status: "exhausted", ...(errorMessage ? { errorMessage } : {}) };
+  return {
+    status: "retry",
+    ...move,
+    ...(errorMessage ? { errorMessage } : {}),
+  };
 }

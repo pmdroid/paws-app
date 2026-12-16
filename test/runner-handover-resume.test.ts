@@ -13,7 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
+import {
+  JOB_KIND,
+  OUT_OF_MEMORY_REASON,
+  PawsShutdown,
+  RunnerCapacityWait,
+  RunnerUnavailableError,
+} from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
@@ -44,7 +50,11 @@ import { askSteps } from "../src/loop";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
+import {
+  checksOomRetrySteps,
+  createRunnerPlacement,
+  runRunnerSteps,
+} from "../src/runner-placement";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
@@ -358,6 +368,7 @@ async function setup() {
       candidateSha?: string;
       stopReason?: "error";
       errorMessage?: string;
+      failureReason?: "out_of_memory" | "worker_stalled";
     },
   ) {
     await results.submit({
@@ -1227,6 +1238,203 @@ test.each([
     );
   } finally {
     restore();
+  }
+});
+
+test("a checks command retrying after runner OOM moves to a larger runner, waits if it is busy, and leaves the session pin on its runner", async () => {
+  const { db, runners } = context;
+  const setMemory = (runnerId: string, memoryGb: number | null) =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ memoryTotalBytes: memoryGb === null ? null : memoryGb * 1024 ** 3 })
+          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+      ),
+    );
+  const { record, running, onA } = await runningOnA();
+  await finish(onA, running);
+  await setMemory(runners.a, 8);
+  await setMemory(runners.b, 32);
+  await setWorkItem(db, record.id, { state: "verifying" });
+  const checks = () =>
+    context.backend
+      .forItem(record.id)({
+        role: "implementer",
+        itemId: `display-${record.id}`,
+        runId: `checks-command-${record.id}-oom-retry`,
+        prompt: "",
+        checksCommand: { rulecheckMode: "shadow" },
+        checksLargerThanRunnerId: runners.a,
+        checkpoint: false,
+        mainSha: context.base,
+        worktreePath: join(context.root, "workspace"),
+        pawsRoot: context.root,
+        networkGit: async () => "",
+        signal: new AbortController().signal,
+      })
+      .catch((error: unknown) => error);
+  try {
+    const other = await context.item();
+    await setRunner(db, runners.a, { status: "paused" });
+    const busy = context.turn(other, []);
+    let onB = await context.next(runners.b);
+    while (onB?.type !== "run" || onB.runId !== other.runId) onB = await context.next(runners.b);
+    await setRunner(db, runners.a, { status: "active" });
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
+    );
+    const waited = await checks();
+    expect(waited).toBeInstanceOf(RunnerCapacityWait);
+    expect((waited as RunnerCapacityWait).runnerIds).toEqual([runners.b]);
+    expect(await context.next(runners.a, 1)).toBeNull();
+    await context.submit(onB, runners.b, { candidateSha: context.base });
+    expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
+    await endRun(db, other.runId);
+    await checksOn(runners.b, record.runId, checks());
+    expect(
+      await db.run((q) =>
+        runRunnerSteps(q, {
+          itemId: record.id,
+          runId: record.runId,
+          continuesSession: true,
+          sessionRunnerId: runners.a,
+        }),
+      ),
+    ).toEqual({ pinnedRunnerId: runners.a });
+  } finally {
+    await setMemory(runners.a, null);
+    await setMemory(runners.b, null);
+  }
+});
+
+test("a checks command retrying after runner OOM fails with RunnerUnavailableError when no larger runner is eligible", async () => {
+  const { db, runners } = context;
+  const setMemory = (runnerId: string, memoryGb: number | null) =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ memoryTotalBytes: memoryGb === null ? null : memoryGb * 1024 ** 3 })
+          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+      ),
+    );
+  const { record, running, onA } = await runningOnA();
+  await finish(onA, running);
+  await setWorkItem(db, record.id, { state: "verifying" });
+  const checks = () =>
+    context.backend
+      .forItem(record.id)({
+        role: "implementer",
+        itemId: `display-${record.id}`,
+        runId: `checks-command-${record.id}-oom-none`,
+        prompt: "",
+        checksCommand: { rulecheckMode: "shadow" },
+        checksLargerThanRunnerId: runners.a,
+        checkpoint: false,
+        mainSha: context.base,
+        worktreePath: join(context.root, "workspace"),
+        pawsRoot: context.root,
+        networkGit: async () => "",
+        signal: new AbortController().signal,
+      })
+      .catch((error: unknown) => error);
+  try {
+    await setMemory(runners.a, 8);
+    await setMemory(runners.b, 8);
+    expect(await checks()).toBeInstanceOf(RunnerUnavailableError);
+    await setMemory(runners.b, 32);
+    await setRunner(db, runners.b, { status: "paused" });
+    expect(await checks()).toBeInstanceOf(RunnerUnavailableError);
+  } finally {
+    await setRunner(db, runners.b, { status: "active" });
+    await setMemory(runners.a, null);
+    await setMemory(runners.b, null);
+  }
+});
+
+test("checksOomRetrySteps retries once after a checks OOM, stops after a second OOM, and resets after an answered question", async () => {
+  const { db, runners } = context;
+  const setMemory = (runnerId: string, memoryGb: number | null) =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.runnerHostStatus)
+          .set({ memoryTotalBytes: memoryGb === null ? null : memoryGb * 1024 ** 3 })
+          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
+      ),
+    );
+  const { record, running, onA } = await runningOnA();
+  await finish(onA, running);
+  await setMemory(runners.a, 8);
+  await setMemory(runners.b, 32);
+  await setWorkItem(db, record.id, { state: "verifying" });
+  const runChecks = (largerThan?: string) =>
+    context.backend.forItem(record.id)({
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: `checks-command-${record.id}-${largerThan ? "2" : "1"}`,
+      prompt: "",
+      checksCommand: { rulecheckMode: "shadow" },
+      ...(largerThan ? { checksLargerThanRunnerId: largerThan } : {}),
+      checkpoint: false,
+      mainSha: context.base,
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      signal: new AbortController().signal,
+    });
+  try {
+    const first = runChecks();
+    const firstCmd = await nextChecks(runners.a);
+    await context.submit(firstCmd, runners.a, {
+      stopReason: "error",
+      failureReason: OUT_OF_MEMORY_REASON,
+      errorMessage: "the runner ran out of memory during phase mise",
+    });
+    expect(await first).toMatchObject({ failureReason: OUT_OF_MEMORY_REASON });
+    expect(await db.run((q) => checksOomRetrySteps(q, record.id, context.base))).toMatchObject({
+      status: "retry",
+      from: runners.a,
+      larger: [runners.b],
+      exclude: [],
+    });
+
+    const second = runChecks(runners.a);
+    const secondCmd = await nextChecks(runners.b);
+    await context.submit(secondCmd, runners.b, {
+      stopReason: "error",
+      failureReason: OUT_OF_MEMORY_REASON,
+      errorMessage: "the runner ran out of memory during phase verify",
+    });
+    expect(await second).toMatchObject({ failureReason: OUT_OF_MEMORY_REASON });
+    expect(await db.run((q) => checksOomRetrySteps(q, record.id, context.base))).toEqual({
+      status: "exhausted",
+      errorMessage: "the runner ran out of memory during phase verify",
+    });
+
+    const answeredAt = Date.now() + 1_000;
+    await db.transaction((q) =>
+      q.exec(
+        q.orm.insert(q.t.question).values({
+          id: `q-retry-${record.id}`,
+          itemId: record.id,
+          runId: record.runId,
+          sessionId: `ses-${record.id}`,
+          kind: "closeout-help",
+          reason: "blocked_check",
+          body: "Retry Closeout?",
+          status: "answered",
+          answer: "Retry Closeout",
+          createdAt: answeredAt - 10,
+          answeredAt,
+        }),
+      ),
+    );
+    expect(await db.run((q) => checksOomRetrySteps(q, record.id, context.base))).toBeNull();
+  } finally {
+    await setMemory(runners.a, null);
+    await setMemory(runners.b, null);
   }
 });
 
