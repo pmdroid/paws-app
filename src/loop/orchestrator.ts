@@ -7071,9 +7071,13 @@ export class Orchestrator {
     let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     let loggedRunnerFallback = false;
-    const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
+    const runnerResults = (
+      commit: string,
+      stepId?: string,
+      deferred: readonly string[] = [],
+    ): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
-      const key = `${commit}${later ? `:${stepId}` : ""}`;
+      const key = `${commit}${later ? `:${stepId}` : ""}${deferred.length ? ` ${deferred.join(" ")}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
         if (decide && !loggedRunnerFallback) {
@@ -7129,6 +7133,7 @@ export class Orchestrator {
                     ...new Set([
                       ...carried.map((entry) => entry.id),
                       ...turned.filter((id) => id.length <= 200),
+                      ...deferred,
                     ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
@@ -7155,7 +7160,7 @@ export class Orchestrator {
                 )) ||
               !sessionCloseoutResult(await savedReport(commit, request.argv), request)
             ) {
-              const reason = await runnerResults(commit, request.itemId);
+              const reason = await runnerResults(commit, request.itemId, request.deferred);
               if (reason)
                 throw new Error(
                   `The Closeout checks could not run on the runner for commit ${commit.slice(0, 7)}: ${reason}. No check failed; they have no result for this commit. Reply once the runner is back to try again.`,
