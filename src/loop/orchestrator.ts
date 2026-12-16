@@ -9762,40 +9762,42 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       live.controller.signal,
       run.publicationCandidate,
     );
-    const obsolete = await this.store.run(function* (q) {
-      return (
-        (yield* stoppedSteps(q)) ||
-        (yield* getWorkItemSteps(q, item.id))?.state === "awaiting_input"
-      );
-    });
-    if (obsolete) return { kind: "obsolete" };
+    const obsolete = () =>
+      this.store.run(function* (q) {
+        return (
+          (yield* stoppedSteps(q)) ||
+          (yield* getWorkItemSteps(q, item.id))?.state === "awaiting_input"
+        );
+      });
+    if (await obsolete()) return { kind: "obsolete" };
     if (!published.published)
       return { kind: "failed", reason: "publish", message: published.reason };
     const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
-    const shown =
-      !item.linkedPull &&
-      storedExperimental(await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])))
-        .pullRequestArtifacts
-        ? await publishCloseoutArtifact({
-            pull: {
-              client: github.client,
-              ...this.gitHubCredentials(github),
-              owner: repository.owner,
-              repo: repository.repo,
-              number: published.pull.number,
-              signal: live.controller.signal,
-            },
-            itemId: item.id,
-            issue: item.linearIdentifier,
-            head: published.head,
-            title,
-            ...(description === undefined ? {} : { description }),
-            report,
-            shown: published.pull.evidence ?? evidence,
-            publishable: this.pullRequestPublishable(item.id),
-            ...(this.options.journal ? { journal: this.options.journal } : {}),
-          })
-        : (published.pull.evidence ?? evidence);
+    const shown = storedExperimental(
+      await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
+    ).pullRequestArtifacts
+      ? await publishCloseoutArtifact({
+          pull: {
+            client: github.client,
+            ...this.gitHubCredentials(github),
+            owner: repository.owner,
+            repo: repository.repo,
+            number: published.pull.number,
+            signal: live.controller.signal,
+          },
+          itemId: item.id,
+          issue: item.linearIdentifier,
+          head: published.head,
+          title,
+          ...(description === undefined ? {} : { description }),
+          linked: Boolean(item.linkedPull),
+          report,
+          shown: published.pull.evidence ?? evidence,
+          publishable: this.pullRequestPublishable(item.id),
+          ...(this.options.journal ? { journal: this.options.journal } : {}),
+        })
+      : (published.pull.evidence ?? evidence);
+    if (await obsolete()) return { kind: "obsolete" };
     const now = () => this.now();
     await this.store.run(function* (q) {
       if (newPublication)
