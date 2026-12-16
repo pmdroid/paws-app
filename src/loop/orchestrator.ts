@@ -6479,7 +6479,7 @@ export class Orchestrator {
     const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    const spent = rounds < limit && (await this.earlyReviewRounds(item, result)) !== null;
+    const spent = (await this.earlyReviewRounds(item, result)) !== null;
     if (rounds >= limit || spent) {
       await this.askCloseoutHelp(
         item,
