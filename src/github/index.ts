@@ -94,6 +94,14 @@ export type {
   FakePullRequestArtifacts,
   PublishPullRequestArtifactInput,
 } from "./pull-artifacts";
+export {
+  createFakePullRequestArtifactAttachments,
+  uploadPullRequestArtifactAttachment,
+} from "./pull-artifact-attachments";
+export type {
+  FakePullRequestArtifactAttachments,
+  UploadPullRequestArtifactAttachmentInput,
+} from "./pull-artifact-attachments";
 export { EVIDENCE_REF, EVIDENCE_REF_ATTEMPTS, storeEvidenceFiles } from "./evidence-ref";
 export type { StoredEvidenceFiles } from "./evidence-ref";
 export {
