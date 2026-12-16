@@ -292,21 +292,39 @@ export async function changedRepositoryConfigError(
   base: string,
   head: string,
 ): Promise<string | undefined> {
+  const path = REPOSITORY_CONFIG_PATH;
   const input = { repo, git: gitReader };
-  const blob = async (commit: string) => {
-    const listed = await filled(input, () =>
-      gitReader.listBlobs(repo, commit, REPOSITORY_CONFIG_PATH),
+  const unreadable = (commit: string, retryAfterMs?: number) =>
+    new PolicyReadUnavailable(
+      `could not read ${path} at ${commit.slice(0, 7)}`,
+      retryAfterMs,
+      path,
     );
-    return listed.ok
-      ? (listed.blobs.find((entry) => entry.path === REPOSITORY_CONFIG_PATH)?.object ?? null)
-      : undefined;
+  const objects = async (commit: string) => {
+    const listed = await filled(input, () => gitReader.listBlobs(repo, commit, path));
+    if (!listed.ok) throw unreadable(commit, listed.retryAfterMs);
+    return listed.blobs.map((entry) => `${entry.mode} ${entry.object} ${entry.path}`).join("\n");
   };
-  const after = await blob(head);
-  if (!after || (await blob(base)) === after) return undefined;
-  const read = await filled(input, () => loadFileAt(input, head, REPOSITORY_CONFIG_PATH));
-  if (!read.ok || read.bytes === null) return undefined;
+  const compared = await gitReader.changedPaths?.(repo, base, head);
+  if (compared && !compared.ok) throw unreadable(head, compared.retryAfterMs);
+  if (
+    compared &&
+    !compared.paths.some((changed) => changed === path || changed.startsWith(`${path}/`))
+  )
+    return undefined;
+  if (!compared) {
+    const fork = await git(repo, ["merge-base", base, head], definedEnv(process.env));
+    if (!fork.ok) throw unreadable(head);
+    if ((await objects(fork.stdout.toString("utf8").trim())) === (await objects(head)))
+      return undefined;
+  }
+  const read = await filled(input, () => loadFileAt(input, head, path));
+  if (!read.ok && read.message === `could not read ${path}`)
+    throw unreadable(head, read.retryAfterMs);
+  if (!read.ok) return read.message;
+  if (read.bytes === null) return undefined;
   const text = decodeUtf8(read.bytes);
-  if (text === undefined) return `\`${REPOSITORY_CONFIG_PATH}\` is not UTF-8 text`;
+  if (text === undefined) return `\`${path}\` is not UTF-8 text`;
   return parseRepositoryConfig(text, "all").error;
 }
 

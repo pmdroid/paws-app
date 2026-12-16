@@ -6454,32 +6454,22 @@ export class Orchestrator {
     }
   }
 
-  private async repositoryConfigError(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<string | undefined> {
-    const repository = await this.repositoryForItem(item);
-    const repo =
-      this.options.remoteExecution && repository
-        ? mirrorPath(this.options.pawsRoot, repository.owner, repository.repo)
-        : worktree;
-    return changedRepositoryConfigError(repo, base, head);
-  }
-
   private async refuseRepositoryConfig(
     item: WorkItemRecord,
     worktree: string,
     base: string,
     head: string,
   ): Promise<boolean> {
-    const error = await this.repositoryConfigError(item, worktree, base, head);
+    const repository = await this.repositoryForItem(item);
+    const error = await changedRepositoryConfigError(
+      this.options.remoteExecution && repository
+        ? mirrorPath(this.options.pawsRoot, repository.owner, repository.repo)
+        : worktree,
+      base,
+      head,
+    );
     if (error === undefined) return false;
     const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
-    this.options.journal?.(
-      `item ${item.linearIdentifier} not accepted at ${head.slice(0, 7)}: ${error}`,
-    );
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
     if (rounds >= limit) {

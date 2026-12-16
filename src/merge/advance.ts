@@ -156,7 +156,6 @@ export type MergeCapabilities = OrderCapabilities & {
     worktree: string,
     heads: { base: string; head: string },
   ): MergeResultPolicyError | undefined | Promise<MergeResultPolicyError | undefined>;
-  /** The parser's error for `.agents/paws.yaml` at `head` when S changes it and it fails to parse. */
   repositoryConfigError?(
     item: WorkItemRecord,
     worktree: string,
