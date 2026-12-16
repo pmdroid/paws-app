@@ -11937,7 +11937,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async dispatch(): Promise<void> {
     if (this.options.executes === false) return;
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
-    const placement = this.issueVmPlacementState();
+    const placement = {
+      ...this.issueVmPlacementState(),
+      admissionProfilesSteps: this.tickProfilesSteps(),
+    };
     let config: ReturnType<typeof loadSettings> | null = null;
     let merge: MergeSettings | null = null;
     try {
@@ -12130,6 +12133,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (await this.store.run((q) => this.admissionProfilesSteps(q, item, config)))?.implementer
         .agent ?? resolveAgentProfiles(config).implementer.agent
     );
+  }
+
+  private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
+    const read = new Map<string, AgentProfiles>();
+    const admissionProfilesSteps = this.admissionProfilesSteps.bind(this);
+    return function* (q, item, config) {
+      const key = `${item.id}:${item.version}`;
+      const known = read.get(key);
+      if (known) return known;
+      const profiles = yield* admissionProfilesSteps(q, item, config);
+      if (profiles) read.set(key, profiles);
+      return profiles;
+    };
   }
 
   private *admissionProfilesSteps(
