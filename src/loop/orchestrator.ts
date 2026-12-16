@@ -8578,7 +8578,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
-      stop = await this.earlyReviewRounds(current, result);
+      stop = await this.earlyReviewRounds(current, result, true);
+    } else if (failed || exhausted) {
+      stop = await this.earlyReviewRounds(current, result, false);
     }
     if (fixing && stop === null) {
       const reviews = result?.reviewFindings ?? [];
@@ -8814,6 +8816,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async earlyReviewRounds(
     item: WorkItemRecord,
     result: GateResult | undefined,
+    detect: boolean,
   ): Promise<{ early: number | null } | null> {
     if (!result || this.activitySession(item) === null) return null;
     const [all, runs] = await this.store.run(function* (q) {
@@ -8823,16 +8826,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const last = asks.at(-1);
     const at = last?.decision === "continue" && last.rounds?.early ? last.decidedAt : null;
     const attempts = (after: boolean) =>
-      runs
-        .filter((run) => at !== null && run.startedAt > at === after)
-        .flatMap((run) =>
-          run.steps
-            .filter(
-              (step) =>
-                step.kind === "review" && ["passed", "failed", "exhausted"].includes(step.state),
-            )
-            .map((step) => `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`),
-        );
+      runs.flatMap((run) =>
+        run.steps
+          .filter(
+            (step) =>
+              at !== null &&
+              step.kind === "review" &&
+              ["passed", "failed", "exhausted"].includes(step.state) &&
+              (step.finishedAt ?? 0) > at === after,
+          )
+          .map((step) => `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`),
+      );
     const before = new Set(attempts(false));
     const spent = attempts(true).some((attempt) => !before.has(attempt));
     const since = asks.findLast(
@@ -8842,7 +8846,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (check) => check.kind === "review" && check.state === "failed",
     );
     const early =
-      !reviewFailed || asks.some((ask) => ask.headCommit === result.head)
+      !detect || !reviewFailed || asks.some((ask) => ask.headCommit === result.head)
         ? null
         : newP1sTwoRoundsRunning(runs, item.id, result.head, since ?? null);
     return early !== null ? { early } : spent ? { early: null } : null;
