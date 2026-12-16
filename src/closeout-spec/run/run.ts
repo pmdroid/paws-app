@@ -149,6 +149,7 @@ export type CloseoutRunInput = {
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: (check: string, reason: keyof typeof REUSE_REJECTION, detail: string) => void;
+  onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
 };
@@ -214,6 +215,13 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       ...classifyRules(gate, changed, input, base, head, records),
       ...classifyAll(steps, commands, changed, input, base, head, records),
     ];
+    input.onTurnReused?.(
+      actions.flatMap((action) =>
+        action.kind === "turn" && !action.rule && action.item.kind === "command"
+          ? [action.item.id]
+          : [],
+      ),
+    );
     const identity = progressIdentity(input, base, head);
     const previous = input.commandRunner
       ? undefined
@@ -631,25 +639,6 @@ export function reusableProbeChecks(
         : undefined;
     })
     .filter((id) => id !== undefined);
-}
-
-export function reusableTurnChecks(
-  policy: Pick<ResolvedPolicyPresent, "setup" | "items" | "digest">,
-  passes: readonly TurnPass[],
-  base: string,
-  head: string,
-): string[] {
-  const accepted = (item: Runnable) =>
-    passes.some(
-      (pass) =>
-        pass.id === item.id &&
-        !reuseRejection(pass, base, head, policy.digest, item.exec.join(" ")),
-    );
-  if (!policy.setup.filter((step) => step.gate === "beforePR").every(accepted)) return [];
-  return policy.items
-    .filter(isCommand)
-    .filter((item) => item.gate === "beforePR" && accepted(item))
-    .map((item) => item.id);
 }
 
 function skips(actions: readonly Action[]): CommandDisposition[] {

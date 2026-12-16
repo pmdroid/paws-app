@@ -370,7 +370,6 @@ import {
   PolicyReadUnavailable,
   trustedPolicyFiles,
   trustedProbePassIds,
-  trustedTurnPassIds,
   trustedRulecheckPass,
   RULECHECK_REUSED,
   rulecheckPasses,
@@ -7017,7 +7016,7 @@ export class Orchestrator {
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
-    let carriedTurn: Promise<string[]> | undefined;
+    let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     let loggedRunnerFallback = false;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
@@ -7040,23 +7039,13 @@ export class Orchestrator {
                 head,
               ))
             : Promise.resolve([]);
-        const turnChecks =
-          commit === head
-            ? (carriedTurn ??= trustedTurnPassIds(
-                mirror?.path ?? worktree,
-                fromTurn,
-                base,
-                head,
-                checkoutExclusions,
-              ))
-            : Promise.resolve([]);
         const rulecheck =
           commit === head && rulecheckScheduled && mirror
             ? (carriedRulecheck ??= trustedRulecheckPass(mirror.path, fromTurn, base, head).then(
                 (pass) => (pass ? reusableRulecheck(pass.stdout, rulecheckMode) : undefined),
               ))
             : Promise.resolve(undefined);
-        checks = Promise.all([probes, rulecheck, turnChecks]).then(([ids, reused, turned]) =>
+        checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
           this.runRunnerCloseout(item, deps, {
             worktree,
             base,
@@ -7085,7 +7074,10 @@ export class Orchestrator {
             carried:
               commit === head
                 ? [
-                    ...new Set([...carried.map((entry) => entry.id), ...turned]),
+                    ...new Set([
+                      ...carried.map((entry) => entry.id),
+                      ...turned.filter((id) => id.length <= 200),
+                    ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
                   ]
@@ -7205,6 +7197,9 @@ export class Orchestrator {
         return github ? ciFailureDetails(github, repository, ci, deps.signal) : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
+      onTurnReused: (ids) => {
+        turned = ids;
+      },
       ...(carried.length > 0 ? { carried } : {}),
       ...(since ? { since } : {}),
       ...(commands ? { commandRunner: commands, policyAtBase: true } : {}),

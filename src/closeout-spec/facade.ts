@@ -56,7 +56,6 @@ import { RULECHECK_CHECK_ID, rulecheckTreeDigest } from "./run/rulecheck";
 import type { CloseoutProgress } from "./run/progress";
 import {
   reusableProbeChecks,
-  reusableTurnChecks,
   runCloseoutCommands,
   type CloseoutCommandPort,
   type CloseoutRunInput,
@@ -163,6 +162,7 @@ export type RunRequest = {
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: CloseoutRunInput["onReuseRejected"];
+  onTurnReused?: CloseoutRunInput["onTurnReused"];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
@@ -364,19 +364,6 @@ export async function trustedProbePassIds(
   return reusableProbeChecks(loaded.policy, passes, base, head)
     .filter((id) => id.length <= limit)
     .slice(0, Math.max(0, limit - reserved));
-}
-
-export async function trustedTurnPassIds(
-  repo: string,
-  passes: readonly TurnPass[],
-  base: string,
-  head: string,
-  checkoutExclusions: readonly string[] = [],
-): Promise<string[]> {
-  if (!passes.some((pass) => !pass.rejected && pass.head === head)) return [];
-  const loaded = await loadOrigin(repo, checkoutExclusions, gitReader, base);
-  if (!loaded.ok || loaded.policy.source === "none") return [];
-  return reusableTurnChecks(loaded.policy, passes, base, head);
 }
 
 export async function trustedOriginMain(
@@ -1048,6 +1035,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       rejections.set(check, detail);
       input.onReuseRejected?.(check, reason, detail);
     },
+    ...(input.onTurnReused ? { onTurnReused: input.onTurnReused } : {}),
     changedLineRanges: await reviewLineRanges(
       input,
       loaded.policy,

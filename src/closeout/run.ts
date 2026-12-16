@@ -84,6 +84,7 @@ export type EvaluateInput = {
   /** Command checks taken from green CI at `head` instead of running. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
+  onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
@@ -134,6 +135,7 @@ export type GateInput = {
   /** Command checks taken from green CI at `head` instead of running. */
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
+  onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: () => Promise<PullRequestDraft | undefined>;
@@ -274,6 +276,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
+      ...(input.onTurnReused ? { onTurnReused: input.onTurnReused } : {}),
       onReuseRejected(check, reason, detail) {
         incrementCounter("closeout.reuse_rejected", { check, reason });
         reuseRejections.set(check, detail);
