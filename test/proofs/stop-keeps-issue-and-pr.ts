@@ -10,7 +10,7 @@ export default {
     "src/loop/orchestrator.ts",
   ],
   summary:
-    "A Linear stop while the pull request waits in the merge queue pauses the item and leaves the issue status and the pull request as they were.",
+    "A Linear stop while the pull request waits in the merge queue pauses the item and leaves the issue status and the pull request as they were. A prompt sent just before the stop gets one reply in the session instead of being dropped.",
   ciPending: true,
   agent: (input) => [
     { type: "fs_write", path: join(input.worktree, "widgets.txt"), content: "12\n" },
@@ -28,6 +28,7 @@ export default {
       await proof.itemState(),
     );
     const statusesBefore = proof.linear.statuses.length;
+    const sentAt = Date.now();
     await proof.stopInLinear();
     await proof.waitFor(
       "the stop is applied",
@@ -39,6 +40,15 @@ export default {
       "the stop pauses the item",
       (await proof.itemState()) === "paused",
       await proof.itemState(),
+    );
+    await proof.answerInLinear("Rename the helper", undefined, undefined, sentAt);
+    const replies = proof.linear.progress.filter((update) =>
+      update.body?.startsWith("Paws couldn't deliver this message: the session was stopped."),
+    );
+    proof.expect(
+      "a prompt sent before the stop gets one reply and the item stays paused",
+      replies.length === 1 && (await proof.itemState()) === "paused",
+      { replies, state: await proof.itemState() },
     );
     const changes = proof.linear.statuses.slice(statusesBefore);
     proof.expect(

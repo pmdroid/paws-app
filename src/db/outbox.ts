@@ -1542,6 +1542,29 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   return row !== undefined;
 }
 
+export function* outboxKeyStatusSteps(q: Q, idempotencyKey: string) {
+  const { outbox } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ status: outbox.status })
+      .from(outbox)
+      .where(eq(outbox.idempotencyKey, idempotencyKey)),
+  );
+  return (row?.status as OutboxStatus | undefined) ?? null;
+}
+
+export function* requeueDeadOutboxSteps(q: Q, idempotencyKey: string, now: number) {
+  const { outbox } = q.t;
+  const revived = yield* q.one(
+    q.orm
+      .update(outbox)
+      .set({ status: "pending", attempts: 0, notBefore: now, error: null })
+      .where(and(eq(outbox.idempotencyKey, idempotencyKey), eq(outbox.status, "dead")))
+      .returning({ id: outbox.id }),
+  );
+  if (revived) outboxReadyAt(q, now);
+}
+
 export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: string) {
   const { outbox } = q.t;
   yield* q.exec(

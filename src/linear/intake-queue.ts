@@ -202,7 +202,12 @@ export function createIntakeQueue(options: {
             return;
           }
           const newer =
-            event.action === "prompted" ? await store.newerDuplicatePrompt(event.dedupeKey) : null;
+            event.action === "prompted"
+              ? await store.newerDuplicatePrompt(
+                  event.dedupeKey,
+                  event.activityCreatedAtMs ?? event.updatedAtMs,
+                )
+              : null;
           if (newer !== null) {
             outcome = "coalesced";
             journal(`linear intake ${event.dedupeKey} coalesced into ${newer}`);

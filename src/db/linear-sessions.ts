@@ -6,6 +6,7 @@ import {
   eq,
   exists,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -720,6 +721,23 @@ export function* acceptLinearStopSteps(
     q.orm.insert(q.t.linearStopReceipt).values({ sessionId, eventKey, generation, createdAt: now }),
   );
   return generation;
+}
+
+export function* linearStoppedSinceSteps(q: Q, sessionId: string, createdAtMs: number) {
+  const { linearStopReceipt } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ one: sql`1` })
+      .from(linearStopReceipt)
+      .where(
+        and(
+          eq(linearStopReceipt.sessionId, sessionId),
+          gte(linearStopReceipt.createdAt, createdAtMs),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
 }
 
 export async function acceptLinearStop(
