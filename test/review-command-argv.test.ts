@@ -56,38 +56,39 @@ test("instructions stay under 8 KiB and keep the latest round's findings when tr
   expect(roomy).toContain("src/app.ts:0 ");
 });
 
-test("Codex reviews with codex exec, the output schema and a prompt naming the range", () => {
+test("Codex reviews with codex exec review without --output-schema and formats via exec resume", () => {
   const instructions = reviewInstructions({ brief });
   const argv = reviewArgv({ agent: "codex", ...common, effort: "high", instructions });
   const prompt = `Review the code changes from base commit ${base} to head commit ${head}. Run \`git diff ${base}..${head}\` to inspect them. Provide prioritized, actionable findings.`;
   expect(argv).toEqual([
     "codex",
     "exec",
+    "review",
     "--model",
     "review-model",
     "-c",
     "model_reasoning_effort=high",
     "--json",
-    "--output-schema",
-    "/tmp/s.json",
     `${prompt}\n\n${instructions}`,
   ]);
-  expect(argv).not.toContain("review");
   expect(argv).not.toContain("--base");
+  expect(argv).not.toContain("--output-schema");
   expect(argv.at(-1)).toContain(base);
   expect(argv.at(-1)).toContain(head);
   expect(argv.at(-1)).toContain(REVIEW_COMMAND_RULE);
 
-  expect(reviewArgv({ agent: "codex", ...common })).toEqual([
+  const withoutInstructions = reviewArgv({ agent: "codex", ...common });
+  expect(withoutInstructions).toEqual([
     "codex",
     "exec",
+    "review",
+    "--base",
+    base,
     "--model",
     "review-model",
     "--json",
-    "--output-schema",
-    "/tmp/s.json",
-    prompt,
   ]);
+  expect(withoutInstructions).not.toContain("--output-schema");
 
   expect(
     reaskArgv({ agent: "codex", ...common, session: "thread-1", prompt: "Return the findings." }),
