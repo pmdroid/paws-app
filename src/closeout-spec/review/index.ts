@@ -9,6 +9,7 @@ export {
   REVIEW_COMMAND_TIMEOUT_MS,
   REVIEW_INSTRUCTIONS_BYTES,
   reviewArgv,
+  reviewBriefWithDecisions,
   reviewInstructions,
   reviewProvider,
 } from "./command";

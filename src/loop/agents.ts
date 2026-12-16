@@ -16,6 +16,7 @@ import type { CodexReviewer, ReviewResult } from "../closeout";
 import {
   FINDING_FORMAT,
   parseFindings as parseReviewFindings,
+  reviewBriefWithDecisions,
   reviewInstructions,
   type CloseoutFocus,
   type Finding,
@@ -62,6 +63,7 @@ export type AcpAgentDeps = {
   home?: string;
   launch: AgentLaunch;
   brief?: string;
+  decisions?: readonly string[];
   signal?: AbortSignal;
   onCleanupFailure?: () => void | Promise<void>;
   agentRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
@@ -178,7 +180,11 @@ export function createAcpCodexReviewer(deps: AcpAgentDeps): CodexReviewer {
               `Review the changes from base ${request.base} to head ${request.head}: run \`git diff ${request.base}...${request.head}\`.`,
             ]
           : []),
-        reviewInstructions({ brief: deps.brief, earlier: request.earlier }),
+        reviewInstructions({
+          brief: deps.brief,
+          decisions: deps.decisions,
+          earlier: request.earlier,
+        }),
         request.prompt ?? "Review the change.",
         `Task ${request.taskId}, item ${request.itemId}.`,
         `Base ${request.base}, head ${request.head}.`,
@@ -299,10 +305,15 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
     async review(request): Promise<ReviewResult> {
       await deps.checkReviewer?.();
       const profiles = await deps.profiles?.();
+      const reviewBrief = reviewBriefWithDecisions(deps.brief, deps.decisions);
       const prompt = [
         `Review ${request.base}..${request.head} with the agent's review command.`,
         "",
-        reviewInstructions({ brief: deps.brief, earlier: request.earlier }),
+        reviewInstructions({
+          brief: deps.brief,
+          decisions: deps.decisions,
+          earlier: request.earlier,
+        }),
       ].join("\n");
       const launch = deps.launch({
         role: "reviewer",
@@ -330,7 +341,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): CodexReviewer {
         mainSha: request.base,
         reviewCommand: {
           base: request.base,
-          ...(deps.brief ? { brief: deps.brief } : {}),
+          ...(reviewBrief ? { brief: reviewBrief } : {}),
           ...(request.earlier?.length ? { earlier: request.earlier } : {}),
         },
         ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),

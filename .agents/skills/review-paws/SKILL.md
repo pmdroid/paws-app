@@ -7,6 +7,8 @@ Review the supplied base and candidate commits without changing the implementati
 
 Trace changed behavior through its callers and tests. Report only concrete defects that a reachable input, state, or sequence of events triggers in the candidate. Do not report speculative edge cases, style preferences, or rewrites unrelated to the change.
 
+Treat any choices listed under `Decisions already made` in the review instructions as settled human scope and design decisions. Do not raise a blocking P1 (or any finding) that contradicts or re-litigates those decisions; still report concrete bugs, broken invariants, or security defects within the chosen design.
+
 Check these rules when the change touches them:
 
 - Modules import each other only through their `index.ts`.

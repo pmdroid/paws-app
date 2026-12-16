@@ -180,6 +180,7 @@ export {
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
   reviewArgv,
+  reviewBriefWithDecisions,
   reviewInstructions,
   runReviewCommand,
 } from "./review/index";

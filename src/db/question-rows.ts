@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -303,6 +303,47 @@ export function* activeItemQuestionsSteps(q: Q, itemId: string): Steps<ActiveIte
           isNull(question.cancelledAt),
         ),
       ),
+  );
+}
+
+export type AnsweredReviewDecisionRow = {
+  id: string;
+  kind: string;
+  reason: string | null;
+  options: string | null;
+  answer: string | null;
+  answeredBy: string | null;
+  answeredAt: number | null;
+};
+
+export function* answeredReviewDecisionRowsSteps(
+  q: Q,
+  itemId: string,
+): Steps<AnsweredReviewDecisionRow[]> {
+  const { question } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: question.id,
+        kind: question.kind,
+        reason: question.reason,
+        options: jsonText(question.options) as SQL<string | null>,
+        answer: question.answer,
+        answeredBy: question.answeredBy,
+        answeredAt: question.answeredAt,
+      })
+      .from(question)
+      .where(
+        and(
+          eq(question.itemId, itemId),
+          eq(question.status, "answered"),
+          isNull(question.cancelledAt),
+          isNotNull(question.answer),
+          isNotNull(question.answeredBy),
+          inArray(question.kind, ["agent", "clarification"]),
+        ),
+      )
+      .orderBy(asc(question.answeredAt), asc(question.id)),
   );
 }
 

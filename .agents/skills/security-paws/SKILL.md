@@ -7,6 +7,8 @@ Review the supplied base and candidate commits without changing the implementati
 
 This review runs only when the candidate changes a high-risk path. It runs beside the general review, so do not report ordinary bugs, style, or test gaps. Report a finding only when the change creates a concrete risk under one of the rules below, or removes or weakens a check that enforced one. Name the input or caller that reaches it. Report any suspected real credential as P0 without repeating its value.
 
+Treat any choices listed under `Decisions already made` in the review instructions as settled human scope and design decisions. Do not raise a blocking P1 that contradicts or re-litigates a settled scope or design choice; still report concrete security rule violations, exploitable bypasses, or leaked secrets within the chosen design.
+
 ## Rules
 
 ### Secret storage
