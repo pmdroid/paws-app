@@ -4,6 +4,7 @@ import {
   issueResource,
   mergeQueueOf,
   overviewOf,
+  questionCardFixture,
 } from "../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import {
@@ -11,6 +12,7 @@ import {
   parseIssueListResponse,
   parseMergeQueueResponse,
   parseOverviewResponse,
+  parseQuestionDetailResponse,
   type StatusCurrentPhase,
 } from "./contract";
 
@@ -136,4 +138,22 @@ describe("current phase", () => {
     const [row] = readAll({ ...phase, holder: "PAS-9", runnerId: "secret" });
     expect(Object.keys(row!).sort()).toEqual(["code", "kind", "lastSignalAt", "since", "text"]);
   });
+});
+
+test("a spend ask asked before the first commit and without a public link decodes", () => {
+  const linkAsk = {
+    kind: "spend" as const,
+    head: "",
+    title: "Budget",
+    detail: "Spent $60.",
+    link: "",
+  };
+  const question = { ...questionCardFixture("q-1"), linkAsk };
+  const generatedAt = new Date().toISOString();
+  const parsed = parseQuestionDetailResponse({ source: "live", generatedAt, question });
+  expect(parsed.ok && parsed.response.question.linkAsk).toEqual(linkAsk);
+  const risk = { ...question, linkAsk: { ...linkAsk, kind: "risk" as const } };
+  expect(parseQuestionDetailResponse({ source: "live", generatedAt, question: risk }).ok).toBe(
+    false,
+  );
 });

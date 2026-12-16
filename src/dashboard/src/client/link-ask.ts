@@ -16,6 +16,7 @@ export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   question: "Answer question",
   rounds: "Answer question",
   rule: "Review rule",
+  spend: "Answer question",
 };
 
 /** The card's id on the item page; Linear links to `/dashboard/issues/<id>#<anchor>`. */
@@ -26,6 +27,7 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   question: "question",
   rounds: "review-rounds",
   rule: "rule",
+  spend: "spend-budget",
 };
 
 const HEADINGS: Record<LinkAskKind, string> = {
@@ -35,6 +37,7 @@ const HEADINGS: Record<LinkAskKind, string> = {
   question: "Question",
   rounds: "Review rounds",
   rule: "Rule break",
+  spend: "Agent spend budget",
 };
 
 const NOTE_LABELS: Record<LinkAskKind, string> = {
@@ -44,6 +47,7 @@ const NOTE_LABELS: Record<LinkAskKind, string> = {
   question: "Your answer",
   rounds: "Note for the agent (optional)",
   rule: "Reason: why the rule may break, or what the agent should change",
+  spend: "Note for the agent (optional)",
 };
 
 /** What a reply in Linear does for each kind, under the card. */
@@ -54,9 +58,10 @@ const LINEAR_REPLY: Record<LinkAskKind, string> = {
   question: "A reply in Linear only sends the agent guidance.",
   rounds: "A reply in Linear counts as Rethink the approach, with the reply as the note.",
   rule: "A reply in Linear sends the finding back to the agent and never approves the break.",
+  spend: "Choose Keep going or Stop in Linear; any other reply only sends the agent guidance.",
 };
 
-const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds">, string> = {
+const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds" | "spend">, string> = {
   bypass: "Bypass",
   screenshots: "Accept screens",
   risk: "Approve",
@@ -83,6 +88,7 @@ export function linkAskCard(question: StatusQuestion): string {
   if (ask.kind === "bypass" && ask.bypass) return bypassCard(question, ask.bypass);
   if (ask.kind === "risk" && ask.risk) return riskCard(question, ask.risk);
   if (ask.kind === "rule" && ask.bypass) return ruleCard(question, ask.bypass);
+  if (ask.kind === "spend") return "";
   const id = question.id;
   const busy = pending.has(id);
   const disabled = busy ? ' disabled=""' : "";

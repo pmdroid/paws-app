@@ -1,10 +1,18 @@
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import type { RestartReason } from "../core";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import type { linkAsk as linkAskTable } from "./schema-pg";
 
 /** What a link ask wants a signed-in person to decide on the item page. */
-export type LinkAskKind = "bypass" | "screenshots" | "risk" | "question" | "rounds" | "rule";
+export type LinkAskKind =
+  | "bypass"
+  | "screenshots"
+  | "risk"
+  | "question"
+  | "rounds"
+  | "rule"
+  | "spend";
 
 /**
  * `approve` bypasses, accepts or approves (on `rule`, the break of a rule set to
@@ -31,6 +39,7 @@ export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]>
   question: ["answer"],
   rounds: ["rethink", "continue", "split", "stop"],
   rule: ["approve", "changes"],
+  spend: ["continue", "stop"],
 };
 
 /** Decisions that need a note: what to change, or the answer. */
@@ -64,6 +73,21 @@ export type LinkAskRounds = {
   seen?: string[];
 };
 
+export type LinkAskSpend = {
+  spentUsd: number;
+  runs: number;
+  budgetUsd: number;
+  stepUsd: number;
+  grantedUsd: number;
+  diff?: { lines: number; files: number };
+  held: {
+    reason: RestartReason;
+    handoff: string;
+    payload: Record<string, unknown>;
+    fixRecords?: string[];
+  };
+};
+
 export type LinkAskClosed = "decided" | "guidance" | "head_moved" | "cancelled";
 
 /** A question answered on the item page, bound to one head commit. Keyed by its question. */
@@ -86,6 +110,7 @@ export type LinkAsk = {
   closedAt: number | null;
   /** Set on the `rounds` kind only. */
   rounds: LinkAskRounds | null;
+  spend: LinkAskSpend | null;
   pendingLinearChoice: typeof linkAskTable.$inferSelect.pendingLinearChoice;
 };
 
@@ -98,8 +123,9 @@ type LinkAskInput = Omit<
   | "closedReason"
   | "closedAt"
   | "rounds"
+  | "spend"
   | "pendingLinearChoice"
-> & { rounds?: LinkAskRounds };
+> & { rounds?: LinkAskRounds; spend?: LinkAskSpend };
 
 export function* insertLinkAskSteps(q: Q, input: LinkAskInput) {
   const { linkAsk } = q.t;
@@ -115,6 +141,7 @@ export function* insertLinkAskSteps(q: Q, input: LinkAskInput) {
       answerers: input.answerers,
       createdAt: input.createdAt,
       rounds: input.rounds === undefined ? null : input.rounds,
+      spend: input.spend ?? null,
     }),
   );
   return (yield* getLinkAskSteps(q, input.questionId))!;
@@ -131,6 +158,7 @@ function selectLinkAsks(q: Q) {
       ...getTableColumns(linkAsk),
       answerers: jsonText(linkAsk.answerers),
       rounds: sql<string | null>`${jsonText(linkAsk.rounds)}`,
+      spend: sql<string | null>`${jsonText(linkAsk.spend)}`,
     })
     .from(linkAsk);
 }
@@ -272,9 +300,10 @@ export async function closeLinkAsk(
   return store.run((q) => closeLinkAskSteps(q, questionId, input));
 }
 
-type LinkAskRow = Omit<typeof linkAskTable.$inferSelect, "answerers" | "rounds"> & {
+type LinkAskRow = Omit<typeof linkAskTable.$inferSelect, "answerers" | "rounds" | "spend"> & {
   answerers: string;
   rounds: string | null;
+  spend: string | null;
 };
 
 function mapLinkAsk(row: LinkAskRow): LinkAsk {
@@ -296,5 +325,17 @@ function mapLinkAsk(row: LinkAskRow): LinkAsk {
     closedAt: row.closedAt,
     pendingLinearChoice: row.pendingLinearChoice,
     rounds: row.rounds === null ? null : (JSON.parse(row.rounds) as LinkAskRounds),
+    spend: row.spend === null ? null : (JSON.parse(row.spend) as LinkAskSpend),
   };
+}
+
+export function* grantSpendSteps(q: Q, ask: LinkAsk): Steps<number> {
+  const granted = ask.spend!.grantedUsd + ask.spend!.stepUsd;
+  yield* q.exec(
+    q.orm
+      .update(q.t.linkAsk)
+      .set({ spend: { ...ask.spend, grantedUsd: granted } })
+      .where(eq(q.t.linkAsk.questionId, ask.questionId)),
+  );
+  return granted;
 }

@@ -32,7 +32,7 @@ import { postNoteSteps } from "./visual-review";
 
 const NO_LONGER_WAITING = "This decision is no longer waiting.";
 const ASK_FOR_NOTE = "Write why (or what to change). Reply `cancel` to choose again.";
-const COMMIT_CHOICE = /^(?:Approve |Accept the screens of |Bypass )/;
+const COMMIT_CHOICE = /^(?:Approve |Accept the screens of |Bypass |Keep going \(\+\$)/;
 
 export function* closedLinearChoiceSteps(q: Q, sessionId: string, body: string, itemId?: string) {
   if (!COMMIT_CHOICE.test(body)) return null;
@@ -83,7 +83,9 @@ export async function answerLinearLinkAsk(
             .filter(({ approvedAt }) => approvedAt === null)
             .map(({ checkId }) => checkId)
         : [];
-    const choices = ask ? linkAskChoices(ask.kind, ask.headCommit, checks, ask.rounds) : [];
+    const choices = ask
+      ? linkAskChoices(ask.kind, ask.headCommit, checks, ask.rounds, ask.spend)
+      : [];
     const ownNote = pending != null && pending.author === author;
     const choice = choices.find(({ label }) => label === (ownNote ? pending.label : body));
     if (!ask || (!choice && ask.kind !== "question")) {

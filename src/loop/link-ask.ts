@@ -16,19 +16,23 @@ import {
   failWorkItemSteps,
   getLinkAskSteps,
   getWorkItemSteps,
+  grantSpendSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
+  openFixRecordsSteps,
   openLinkAsksSteps,
   schedulingProjectLeadSteps,
   recordLinkAskDecisionSteps,
+  reopenAskedFixRecordsSteps,
   saveCheckpointSteps,
   type LinkAsk,
   type LinkAskDecision,
   type LinkAskKind,
   type VisualReviewMark,
   type LinkAskRounds,
+  type LinkAskSpend,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -105,13 +109,15 @@ type AskWithLink = {
   rounds?: LinkAskRounds;
   findings?: string;
   failedChecks?: readonly string[];
+  spend?: LinkAskSpend;
 };
 
 export function* askWithLinkSteps(
   q: Q,
   input: AskWithLink,
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  if (!linkAskAvailable(input.publicUrl)) throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
+  if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend")
+    throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
   if (item.sessionKey === null) throw new Error("Question owner is stale");
   const answerers = [
@@ -132,13 +138,24 @@ export function* askWithLinkSteps(
     asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
     kind: input.kind,
     head: input.head,
-    link: linkAskUrl(input.publicUrl!, item, input.kind),
+    link: input.kind === "spend" ? "" : linkAskUrl(input.publicUrl!, item, input.kind),
     ...(input.title === undefined ? {} : { title: input.title }),
     detail: input.detail,
     answerers,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
     ...(input.findings ? { findings: input.findings } : {}),
     failedChecks: input.failedChecks,
+    ...(input.spend
+      ? {
+          spend: {
+            ...input.spend,
+            held: {
+              ...input.spend.held,
+              fixRecords: (yield* openFixRecordsSteps(q, item.id)).map(({ id }) => id),
+            },
+          },
+        }
+      : {}),
     now: input.now,
   });
   yield* enqueueJobOnceSteps(q, {
@@ -356,8 +373,12 @@ export async function decideLinkAsk(
       jobReady = result.jobReady;
       if (result.applied) return "answered";
     }
+    if (linkAsk.kind === "spend" && input.decision === "continue") {
+      jobReady = yield* keepGoingSteps(q, linkAsk, current, note, now);
+      return "answered";
+    }
     if (input.decision === "stop") {
-      if (linkAsk.kind !== "rounds")
+      if (linkAsk.kind !== "rounds" && linkAsk.kind !== "spend")
         yield* failWorkItemSteps(
           q,
           current,
@@ -692,10 +713,38 @@ function* stopAfterRoundsSteps(
   yield* failWorkItemSteps(
     q,
     resumed,
-    "closeout:review_rounds",
-    `Stopped after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
+    linkAsk.spend ? "spend_budget" : "closeout:review_rounds",
+    `Stopped ${linkAsk.spend ? "at the agent spend budget" : `after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}`}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
     now,
   );
+}
+
+function* keepGoingSteps(
+  q: Q,
+  linkAsk: LinkAsk,
+  item: WorkItemRecord,
+  note: string | null,
+  now: number,
+): Steps<boolean> {
+  const held = linkAsk.spend!.held;
+  const restarted = yield* restartSteps(q, item, {
+    reason: held.reason,
+    body: [held.handoff, ...(note?.trim() ? [`Note from the person: ${note.trim()}`] : [])].join(
+      "\n",
+    ),
+    carried: held.payload,
+    jobKey: `resume:spend:${linkAsk.questionId}`,
+    now,
+  });
+  if (restarted === null) return false;
+  yield* grantSpendSteps(q, linkAsk);
+  yield* reopenAskedFixRecordsSteps(q, held.fixRecords ?? []);
+  yield* setQuestionHandoffVersionSteps(
+    q,
+    linkAsk.questionId,
+    (yield* getWorkItemSteps(q, item.id))!.version,
+  );
+  return restarted.armed;
 }
 
 function* handBackSteps(
