@@ -494,7 +494,9 @@ function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
     (action) =>
       action.item.kind === "command" && (action.kind === "run" || action.kind === "later"),
   );
-  return commandsRun
+  return commandsRun ||
+    input.deferredDetail === undefined ||
+    !kept.some((action) => action.kind === "deferred")
     ? kept
     : kept.map((action) =>
         action.kind === "run" ? { kind: "deferred", item: action.item } : action,
