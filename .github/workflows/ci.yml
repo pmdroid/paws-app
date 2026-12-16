@@ -306,7 +306,7 @@ jobs:
           packages() { sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y rpm createrepo-c gnupg; }
           packages || { sleep 60; packages; }
       - run: python3 -I -B test/local/linux-release-test.py deploy/linux/release.py ControlPlaneRpmTests ControlPlaneDebTests
-      - run: bash deploy/linux/test-rpm.sh public.ecr.aws/docker/library/fedora:latest quay.io/rockylinux/rockylinux:9 public.ecr.aws/docker/library/almalinux:9
+      - run: bash deploy/linux/test-rpm.sh quay.io/fedora/fedora:latest quay.io/rockylinux/rockylinux:9 quay.io/almalinuxorg/almalinux:9
 
   ci-result:
     runs-on: ubuntu-latest
