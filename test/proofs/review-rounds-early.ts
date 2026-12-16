@@ -88,9 +88,12 @@ items:
       });
     const early = await asked(EARLY);
     proof.expect(
-      "the question comes after round 2 with rounds left and names the reason",
-      reviews === 2 && early.detail.includes(EARLY) && early.rounds?.early === 2,
-      { reviews, detail: early.detail },
+      "the question comes after round 2 with rounds left and its title and detail name the reason",
+      reviews === 2 &&
+        early.detail.includes(EARLY) &&
+        early.title.startsWith("The fixes on") &&
+        early.rounds?.early === 2,
+      { reviews, title: early.title, detail: early.detail },
     );
     await answer(early.questionId, "continue");
     const third = await asked(THIRD);

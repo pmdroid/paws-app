@@ -308,7 +308,11 @@ export function* openLinkAskSteps(
   q: Q,
   input: OpenLinkAsk & { ask?: LinkAskSteps },
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  const title = input.title ?? linkAskTitle(input.kind, input.head);
+  const title =
+    input.title ??
+    (input.rounds?.early
+      ? `The fixes on ${shortCommit(input.head)} aren't converging.`
+      : linkAskTitle(input.kind, input.head));
   const { question } = yield* (input.ask ?? askQuestionSteps)(
     q,
     input.asker,
