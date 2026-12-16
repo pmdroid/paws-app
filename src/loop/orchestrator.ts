@@ -9488,30 +9488,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { github, repository, ...open, signal };
   }
 
-  private async mergedAtHead(
-    item: WorkItemRecord,
-    repository: RepositoryBinding,
-    merged: MergedPullAtHeadError,
-  ): Promise<MergeStep> {
-    const confirmedAt = this.now();
-    await this.store.transaction(function* (q) {
-      yield* recordConfirmedRemoteMergeSteps(q, {
-        itemId: item.id,
-        repositoryOwner: repository.owner,
-        repositoryName: repository.repo,
-        pullNumber: merged.pullNumber,
-        pullUrl: merged.url,
-        mergeSha: merged.mergeSha,
-        confirmedAt,
-      });
-      yield* leaveMergeQueueSteps(q, item.id);
-    });
-    this.options.journal?.(
-      `item ${item.linearIdentifier} merged outside the merge lane: #${merged.pullNumber} at ${merged.mergeSha ?? "unknown commit"}`,
-    );
-    return { kind: "merged" };
-  }
-
   private async publishForMerge(
     item: WorkItemRecord,
     run: MergeRun,
@@ -9736,6 +9712,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       worktree,
       expected: lease.expected,
       ...(storedCandidate ? { candidate: candidateHead } : ref === "HEAD" ? {} : { ref }),
+      head: candidateHead,
       issue: item.linearIdentifier,
       branchKey: taskBranchKey(item),
       ...linkedBranch(item),
@@ -9759,8 +9736,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? error
         : this.branchMoved(item, error),
     );
-    if (published instanceof MergedPullAtHeadError)
-      return this.mergedAtHead(item, repository, published);
+    if (published instanceof MergedPullAtHeadError) {
+      const { pullNumber, url: pullUrl, mergeSha } = published;
+      const merge = { itemId: item.id, pullNumber, pullUrl, mergeSha, confirmedAt: this.now() };
+      await this.store.transaction(function* (q) {
+        const owner = { repositoryOwner: repository.owner, repositoryName: repository.repo };
+        yield* recordConfirmedRemoteMergeSteps(q, { ...merge, ...owner });
+        yield* leaveMergeQueueSteps(q, item.id);
+      });
+      return { kind: "merged" };
+    }
     if (published instanceof PullRequestWithheldError)
       return this.askWithheldPullRequest(
         item,

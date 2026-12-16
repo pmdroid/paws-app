@@ -62,6 +62,7 @@ async function fixture(state = "open", merged = false) {
       evidence: "Closeout: accepted",
       worktree,
       expected: linkedHead,
+      head: sha,
       issue: "ENG-7",
       branch: BRANCH,
       linkedPull: 7,

@@ -145,12 +145,21 @@ export async function openPullRequest(
         return null;
       })
     : null;
-  if (dropped?.merged) throw mergedAt(dropped);
-  const stored =
+  const read =
     input.head && input.storedPull !== undefined
-      ? await readPull(input, token, input.storedPull)
+      ? await input.client.request({
+          method: "GET",
+          path: repoApiPath(input.owner, input.repo, `/pulls/${input.storedPull}`),
+          token,
+        })
       : null;
+  if (read && (read.status !== 200 || !isRecord(read.body))) throw new GitHubHttpError(read);
+  const stored = read?.body as Record<string, unknown> | undefined;
+  const ours = stored && onMain(input, stored) && isRecord(stored.head) ? stored.head : null;
   if (stored && mergedAtHead(input, stored, input.head)) throw mergedAt(stored);
+  if (dropped && mergedAtHead(input, dropped, input.head)) throw mergedAt(dropped);
+  if (stored?.state === "closed" && ours?.sha === input.head)
+    throw new ClosedPullAtHeadError(branch, input.storedPull!);
   if (dropped) throw new ClosedPullAtHeadError(branch, dropped.number as number);
   const update = async (number: number) => {
     await assertPullRequestPublishable(input, number);
@@ -165,8 +174,7 @@ export async function openPullRequest(
     const shown = text.evidence === input.evidence ? {} : { evidence: text.evidence };
     return { ...pullFrom(patched.body, text.body), ...shown };
   };
-  if (stored?.state === "open" && isRecord(stored.head) && stored.head.sha === input.head)
-    return update(input.storedPull!);
+  if (stored?.state === "open" && ours?.ref === branch) return update(input.storedPull!);
   const create = async (as: string, body: string) => {
     try {
       await assertPullRequestPublishable(input);
@@ -316,7 +324,7 @@ async function closedPullAt(
   token: string,
   branch: string,
   head: string,
-): Promise<(Record<string, unknown> & { merged: boolean }) | null> {
+): Promise<Record<string, unknown> | null> {
   const listed = await input.client.request({
     method: "GET",
     path: `${repoApiPath(input.owner, input.repo, "/pulls")}?head=${encodeURIComponent(`${input.owner}:${branch}`)}&state=closed&base=main&per_page=100`,
@@ -331,9 +339,7 @@ async function closedPullAt(
       pull.head.sha === head,
   );
   const merged = atHead.find((pull) => mergedAtHead(input, pull, head));
-  if (merged) return { ...merged, merged: true };
-  const dropped = atHead.find((pull) => pull.merged_at == null);
-  return dropped ? { ...dropped, merged: false } : null;
+  return merged ?? atHead.find((pull) => pull.merged_at == null) ?? null;
 }
 
 function mergedAtHead(
@@ -343,14 +349,17 @@ function mergedAtHead(
 ): boolean {
   return (
     (pull.merged === true || typeof pull.merged_at === "string") &&
-    isRecord(pull.base) &&
-    pull.base.ref === "main" &&
-    isRecord(pull.base.repo) &&
-    pull.base.repo.full_name === `${target.owner}/${target.repo}` &&
+    onMain(target, pull) &&
     isRecord(pull.head) &&
     head !== undefined &&
     pull.head.sha === head
   );
+}
+
+function onMain(target: { owner: string; repo: string }, pull: Record<string, unknown>): boolean {
+  const base = isRecord(pull.base) ? pull.base : {};
+  const name = isRecord(base.repo) ? String(base.repo.full_name).toLowerCase() : null;
+  return base.ref === "main" && name === `${target.owner}/${target.repo}`.toLowerCase();
 }
 
 function mergedAt(pull: Record<string, unknown>): MergedPullAtHeadError {
@@ -359,20 +368,6 @@ function mergedAt(pull: Record<string, unknown>): MergedPullAtHeadError {
     typeof pull.merge_commit_sha === "string" ? pull.merge_commit_sha : null,
     typeof pull.html_url === "string" ? pull.html_url : null,
   );
-}
-
-async function readPull(
-  input: { owner: string; repo: string; client: GitHubClient },
-  token: string,
-  number: number,
-): Promise<Record<string, unknown>> {
-  const read = await input.client.request({
-    method: "GET",
-    path: repoApiPath(input.owner, input.repo, `/pulls/${number}`),
-    token,
-  });
-  if (read.status !== 200 || !isRecord(read.body)) throw new GitHubHttpError(read);
-  return read.body;
 }
 
 async function findOpenPull(
@@ -415,6 +410,7 @@ export async function publishAccepted(
     worktree: string;
     ref?: string;
     candidate?: string;
+    head?: string;
     expected: string | null;
     issue: string;
     branchKey?: string;
@@ -436,18 +432,7 @@ export async function publishAccepted(
     return { published: false, reason: "closeout did not accept" };
   }
   const linked = input.linkedPull;
-  if (linked !== undefined)
-    await openLinkedPull({
-      ...input,
-      number: linked,
-      head:
-        input.candidate ??
-        (await git(
-          input.worktree,
-          ["rev-parse", input.ref ?? "HEAD"],
-          input.gitExec ?? defaultGitExec(),
-        )),
-    });
+  if (linked !== undefined) await openLinkedPull({ ...input, number: linked });
   const pushed = await pushBranch(input);
   const pull =
     linked === undefined

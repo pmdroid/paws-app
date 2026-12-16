@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { openPullRequest } from "./pulls";
-import { ClosedPullAtHeadError, MergedPullAtHeadError, type GitHubClient } from "./types";
+import { ClosedPullAtHeadError, type GitHubClient } from "./types";
 
 type Pull = { number: number; merged_at: string | null; head: { sha: string } };
 const main = { ref: "main", repo: { full_name: "acme/app" } };
@@ -20,7 +20,7 @@ function github(closed: Pull[], stored?: Record<string, unknown>, status = 200) 
       throw new Error(`Unexpected ${method} ${path}`);
     },
   };
-  return { client, posts };
+  return { client, posts, closed };
 }
 
 const open = (client: GitHubClient, storedPull?: number) =>
@@ -58,11 +58,14 @@ const at = (sha: string, base = main) => ({ ...merged, head: { sha }, base });
 test("a pull request merged into main at the same head is not opened again", async () => {
   const listed = github([{ ...merged, number: 19, head: { sha: "abc123" } }]);
   await expect(open(listed.client)).rejects.toMatchObject({ pullNumber: 19 });
-  for (const closed of [[], [{ number: 5, merged_at: null, head: { sha: "abc123" } }]]) {
-    const fake = github(closed, at("abc123"));
-    const refused = await open(fake.client, 17).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(MergedPullAtHeadError);
-    expect(refused).toMatchObject({ pullNumber: 17, mergeSha: "574112d" });
+  for (const closed of [
+    [],
+    [{ number: 5, merged_at: null, head: { sha: "abc123" } }],
+    listed.closed,
+  ]) {
+    const fake = github(closed, at("abc123", { ...main, repo: { full_name: "ACME/App" } }));
+    const refused = open(fake.client, 17);
+    await expect(refused).rejects.toMatchObject({ pullNumber: 17, mergeSha: "574112d" });
     expect([...listed.posts, ...fake.posts]).toHaveLength(0);
   }
 });
@@ -70,9 +73,12 @@ test("a pull request merged into main at the same head is not opened again", asy
 test("the stored pull request decides only when it merged into main at this head", async () => {
   for (const stored of [at("old999"), at("abc123", { ...main, ref: "release" })])
     expect((await open(github([], stored).client, 17)).number).toBe(9);
-  const tracked = github([], { ...at("abc123"), merged_at: null, state: "open" });
+  const head = { sha: "old999", ref: "paws/ACME-12" };
+  const tracked = github([], { ...at("abc123"), merged_at: null, state: "open", head });
   expect((await open(tracked.client, 17)).number).toBe(17);
+  const dropped = github([], { ...at("abc123"), merged_at: null, state: "closed" });
+  await expect(open(dropped.client, 17)).rejects.toBeInstanceOf(ClosedPullAtHeadError);
   const unread = github([], at("abc123"), 503);
   await expect(open(unread.client, 17)).rejects.toThrow("503");
-  expect([...tracked.posts, ...unread.posts]).toHaveLength(0);
+  expect([...tracked.posts, ...dropped.posts, ...unread.posts]).toHaveLength(0);
 });
