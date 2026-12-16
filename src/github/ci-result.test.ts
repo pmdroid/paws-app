@@ -201,6 +201,25 @@ test.each([
   ["a job without steps data", [{ conclusion: "failure", steps: null }], "repository"],
   ["a cancelled job", [{ ...atContainers, conclusion: "cancelled" }], "repository"],
   ["no failed jobs", [], "repository"],
+  [
+    "a cleanup step ran after the setup failure",
+    [{ ...atContainers, steps: [...atContainers.steps, step("Run upload-artifact", "success")] }],
+    "infrastructure",
+  ],
+  [
+    "a repository step passed before Complete job failed",
+    [
+      {
+        conclusion: "failure",
+        steps: [setUp, step("Run bun test", "success"), step("Complete job")],
+      },
+    ],
+    "repository",
+  ],
 ] as const)("classifyCiFailure: %s", (_name, jobs, expected) => {
   expect(classifyCiFailure(jobs)).toBe(expected);
+});
+
+test("classifyCiFailure: unreadable jobs fail safe to repository", () => {
+  expect(classifyCiFailure(null)).toBe("repository");
 });

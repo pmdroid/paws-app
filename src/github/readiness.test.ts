@@ -535,7 +535,6 @@ test("a failing check names the checks still running for the lane to wait", asyn
       failedChecks: [
         { name: "build", url: "https://ci.example/build", logTail: null, failsOnBase: false },
       ],
-      failedJobs: [{ conclusion, steps: null }],
       checks: [ci("build", "failed"), ci("lint", "running"), ci("legacy", "passed")],
       checksForWait: [
         { ...ci("build", "failed"), required: false },
@@ -983,7 +982,6 @@ test("a failing Actions check carries the tail of its job log; another falls bac
       token: "synthetic-token-1",
       accept: "text",
     },
-    { path: "/repos/owner/repo/actions/jobs/4242", token: "synthetic-token-1", accept: undefined },
   ]);
   expect(result.outcome).toBe("ci_failed");
   const tail = [

@@ -9,7 +9,6 @@ import {
   type GitHubTokenProvider,
 } from "./auth";
 import { githubCaller } from "./call-metrics";
-import type { CiJobStep } from "./ci-result";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";
 
@@ -173,7 +172,6 @@ export type Readiness = (
   waitingChecks?: { name: string; url: string | null }[];
   onlyCancelled?: true;
   failedActions?: string[];
-  failedJobs?: { conclusion: string | null; steps: CiJobStep[] | null }[];
   /** Set when CI is green and only unresolved review threads hold the merge. */
   unresolvedThreads?: number;
   /** Every check on the head with its conclusion, set when CI is green. */
@@ -940,14 +938,8 @@ async function withLogTails(
       : [],
   );
   const tails = new Map(read.map((check) => [check.name, check.logTail]));
-  const failedNames = new Set((ci.failedChecks ?? []).map((check) => check.name));
-  const failedJobs = [];
-  for (const check of checks)
-    if (failedNames.has(check.name) && FAILED.has(check.result ?? ""))
-      failedJobs.push({ conclusion: check.result, steps: await readJobSteps(input, token, check) });
   return {
     ...ci,
-    failedJobs,
     failedChecks: (ci.failedChecks ?? []).map((check) => ({
       ...check,
       logTail: tails.get(check.name) ?? null,
@@ -955,31 +947,6 @@ async function withLogTails(
     checks: read,
     ...(failedActions.length > 0 ? { failedActions } : {}),
   };
-}
-
-const jobStepsSchema = z.object({
-  steps: z.array(z.object({ name: z.string(), conclusion: z.string().nullable() })),
-});
-
-async function readJobSteps(
-  input: ReadinessInput,
-  token: string,
-  check: Check,
-): Promise<CiJobStep[] | null> {
-  if (check.actionsJob === null) return null;
-  try {
-    const response = await input.client.request({
-      method: "GET",
-      path: repoApiPath(input.owner, input.repo, `/actions/jobs/${check.actionsJob}`),
-      token,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const parsed = jobStepsSchema.safeParse(response.body);
-    return response.status === 200 && parsed.success ? parsed.data.steps : null;
-  } catch (error) {
-    journalCaught(error, "readiness.readJobSteps", null);
-    return null;
-  }
 }
 
 /** The job log for GitHub Actions, otherwise the check's summary text. */

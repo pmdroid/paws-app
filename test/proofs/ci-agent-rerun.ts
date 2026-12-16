@@ -49,8 +49,14 @@ export async function startWithFailedCi(
     detailsUrl: "https://github.com/acme/widgets/actions/runs/42/job/1",
   };
   let reruns = 0;
+  let jobHead = "";
   github.client.request = async (call) => {
-    if (steps && call.path.endsWith("/actions/jobs/1")) return { status: 200, body: { steps } };
+    const head = (call.body as { variables?: { head?: string } } | undefined)?.variables?.head;
+    if (head) jobHead = head;
+    if (steps && call.path.includes("/actions/runs/42/jobs?")) {
+      const job = { head_sha: jobHead, status: "completed", conclusion: "failure", steps };
+      return { status: 200, body: { total_count: 1, jobs: [job] } };
+    }
     if (call.path.includes("/check-runs?"))
       return {
         status: 200,

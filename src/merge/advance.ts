@@ -44,6 +44,7 @@ import {
   type GitExec,
   type GitHubBinding,
   classifyCiFailure,
+  failedRunJobs,
   type PullFacts,
   type RebaseResult,
   type SerialMergeInput,
@@ -223,6 +224,7 @@ async function rerunCiForMerge(
     turn.pull,
     publication,
   );
+  if (infrastructure === "restart") return null;
   if (infrastructure) return infrastructure;
   const limit = await caps.ciRerunLimit?.(item);
   if (await store.run((q) => ciRerunLimitReachedSteps(q, item.id, head, "automatic", limit)))
@@ -275,15 +277,25 @@ async function rerunInfrastructureFailure(
   item: WorkItemRecord,
   caps: MergeCapabilities,
   { readiness, head, base }: PullFacts,
-  { github, pull, repository, signal }: MergePublication,
-): Promise<MergeStep | null> {
-  if (classifyCiFailure(readiness.failedJobs ?? []) !== "infrastructure") return null;
+  { github, repository, signal }: MergePublication,
+): Promise<MergeStep | "restart" | null> {
+  const runs = (readiness.failedChecks ?? []).map((check) =>
+    Number(/\/actions\/runs\/(\d+)(?:\/|$)/.exec(check.url ?? "")?.[1]),
+  );
+  if (runs.length === 0 || runs.some((run) => !run)) return null;
+  const runIds = [...new Set(runs)];
+  const request = { ...github, ...repository, signal };
+  const jobs = await failedRunJobs(request, head, runIds).catch((error: unknown) => {
+    journalCaught(error, "advance.failedRunJobs", item.id);
+    return null;
+  });
+  if (classifyCiFailure(jobs) !== "infrastructure") return null;
   const result = await rerunItemCi({
     store,
     itemId: item.id,
     label: item.linearIdentifier,
     reason: "CI failed before running repository code",
-    github: { ...github, ...repository, signal, prNumber: pull.number },
+    github: { ...request, candidate: { head, runs: runIds } },
     now: caps.now,
     journal,
     limit: INFRASTRUCTURE_RERUNS,
@@ -293,7 +305,7 @@ async function rerunInfrastructureFailure(
     return null;
   });
   if (await caps.stopped()) return { kind: "obsolete" };
-  if (!result?.rerun) return null;
+  if (!result?.rerun) return "restart";
   const message = `Re-ran CI jobs that failed while setting up on ${head.slice(0, 7)}.`;
   const key = `${item.id}:ci-infrastructure-rerun:${head}:${result.rerun.runIds.join(",")}`;
   await store.run((q) => caps.voice.status(q, item, message, key));
