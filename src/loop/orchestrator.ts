@@ -601,6 +601,8 @@ import {
   completeMergedItemSteps,
   failedCloseoutReviewsSteps,
   getLinkAskSteps,
+  listLinkAsksSteps,
+  listCloseoutProgressSteps,
   getPublishedHeadSteps,
   carriedAcceptForSteps,
   latestRunningAnswerSteps,
@@ -943,7 +945,7 @@ import {
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
-import { askReviewRounds, reviewRoundLimit } from "./review-rounds";
+import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
 import {
   candidateGrowth,
   candidateSize,
@@ -6367,7 +6369,7 @@ export class Orchestrator {
       if (
         verdict.decision === "accepted" &&
         !verdict.exhausted &&
-        (await this.refuseRepositoryConfig(after, worktree, base, head))
+        (await this.refuseRepositoryConfig(after, worktree, base, head, verdict.result))
       )
         return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
@@ -6463,6 +6465,7 @@ export class Orchestrator {
     worktree: string,
     base: string,
     head: string,
+    result?: GateResult,
   ): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
     const error = await changedRepositoryConfigError(
@@ -6476,8 +6479,17 @@ export class Orchestrator {
     const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (rounds >= limit) {
-      await this.askCloseoutHelp(item, undefined, lead);
+    const spent = (await this.earlyReviewRounds(item, result)) !== null;
+    if (rounds >= limit || spent) {
+      await this.askCloseoutHelp(
+        item,
+        spent ? result : undefined,
+        lead,
+        undefined,
+        false,
+        false,
+        spent,
+      );
       return true;
     }
     const reads = await this.readPendingFeedback(item);
@@ -8546,6 +8558,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     reviewerFault?: { base: string; head: string },
     preparation = false,
     fromTurn = false,
+    spent = false,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -8599,8 +8612,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       : undefined;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (!stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit) {
-      if (await this.askOverloadedTimeout(current, free)) return;
+    const fixing =
+      !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
+    const stop =
+      spent || checks.some((check) => check.state !== "passed" && check.state !== "skipped")
+        ? await this.earlyReviewRounds(
+            current,
+            result,
+            checks.some((check) => check.kind === "review" && check.state === "exhausted"),
+          )
+        : null;
+    if (fixing) {
+      if (stop === null && (await this.askOverloadedTimeout(current, free))) return;
       const reviews = result?.reviewFindings ?? [];
       const repository = await this.repositoryForItem(item);
       const judgedReviews =
@@ -8634,6 +8657,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
+    }
+    if (fixing && stop === null) {
+      const reviews = result?.reviewFindings ?? [];
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
       const rulecheck = result?.rulecheck;
@@ -8728,11 +8754,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
     await this.assertJobCurrent(item.id);
     if (
-      exhausted &&
-      checks.every((check) => check.state !== "exhausted" || check.kind === "review") &&
-      (await this.askReviewRounds(current, sessionId, result, context))
+      ((exhausted &&
+        checks.every((check) => check.state !== "exhausted" || check.kind === "review")) ||
+        stop !== null) &&
+      (await this.askReviewRounds(current, sessionId, result, context, stop))
     )
       return;
+    if (stop?.early)
+      context.summary = `${context.summary}\n\nRounds ${stop.early} and ${stop.early - 1} each found new P1s, so the fixes aren't converging.`;
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? `${repository.owner}/${repository.repo}` : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
@@ -8786,7 +8815,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? "reviewer_fault"
         : rules.length > 0
           ? "rule_approval"
-          : !rulecheckUnjudged && !missingPolicy && (exhausted || rounds >= limit)
+          : !rulecheckUnjudged && !missingPolicy && (exhausted || rounds >= limit || stop !== null)
             ? "budget_spent"
             : result?.outcome === "blocked"
               ? "blocked_check"
@@ -8805,6 +8834,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     sessionId: string,
     result: GateResult | undefined,
     help: CloseoutHelp,
+    stop: { early: number | null; seen: string[] } | null = null,
   ): Promise<boolean> {
     if (!linkAskAvailable(this.options.publicUrl) || item.sessionKey !== sessionId) return false;
     await this.pullCloseoutEvidence(item);
@@ -8846,7 +8876,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const size = sizes.find((entry) => entry.head === round.head);
           return size ? { ...round, lines: size.lines, files: size.files } : round;
         }),
-        limit: reviewRoundLimit(exhausted?.message),
+        limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
+        ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
         split: await splitLimit(this.store, this.tracker, item),
         handoff: result?.handoff ?? [help.summary, findings].filter(Boolean).join("\n"),
       },
@@ -8856,6 +8887,41 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (question === null) return false;
     await this.flush();
     return true;
+  }
+
+  private async earlyReviewRounds(
+    item: WorkItemRecord,
+    result: GateResult | undefined,
+    reviewExhausted = false,
+  ): Promise<{ early: number | null; seen: string[] } | null> {
+    if (!result || this.activitySession(item) === null) return null;
+    const [all, runs] = await this.store.run(function* (q) {
+      return [yield* listLinkAsksSteps(q, item.id), yield* listCloseoutProgressSteps(q, [item.id])];
+    });
+    const asks = all.filter((ask) => ask.kind === "rounds");
+    const last = asks.at(-1);
+    const seen = runs.flatMap((run) =>
+      run.steps
+        .filter(
+          (step) =>
+            step.kind === "review" &&
+            step.attempt > 0 &&
+            !["pending", "running", "skipped"].includes(step.state),
+        )
+        .map((step) => `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`),
+    );
+    const granted = last?.decision === "continue" ? last.rounds?.seen : undefined;
+    const spent = granted !== undefined && seen.some((key) => !granted.includes(key));
+    const since = asks.findLast(
+      (ask) => ask.decidedAt !== null && !(ask.rounds?.early && ask.decision === "continue"),
+    )?.decidedAt;
+    const early =
+      !reviewExhausted &&
+      result.decision?.items.some((check) => check.kind === "review" && check.state === "failed") &&
+      !asks.some((ask) => ask.headCommit === result.head)
+        ? newP1sTwoRoundsRunning(runs, item.id, result.head, since ?? null)
+        : null;
+    return early ? { early, seen } : spent ? { early: null, seen } : null;
   }
 
   private async narrowBack(

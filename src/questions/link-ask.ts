@@ -170,6 +170,7 @@ export function linkAskDecidedNote(
 /** "4 more review rounds", or "more review rounds" when the policy limit is unknown. */
 function moreRounds(ask: LinkAsk): string {
   const limit = ask.rounds?.limit ?? null;
+  if (limit === 1) return "1 more review round";
   return limit === null ? "more review rounds" : `${limit} more review rounds`;
 }
 
@@ -233,7 +234,10 @@ export function reviewRoundsDetail(rounds: LinkAskRounds): string {
       : open > 0
         ? ` ${open === 1 ? "The open finding" : "Open findings"}: ${openFindings(rounds)}.`
         : "";
-  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.`;
+  const early = rounds.early
+    ? ` Rounds ${rounds.early} and ${rounds.early - 1} each found new P1s, so the fixes aren't converging.`
+    : "";
+  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.`;
 }
 
 function recurringClass(rounds: LinkAskRounds): string | null {
@@ -304,7 +308,11 @@ export function* openLinkAskSteps(
   q: Q,
   input: OpenLinkAsk & { ask?: LinkAskSteps },
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
-  const title = input.title ?? linkAskTitle(input.kind, input.head);
+  const title =
+    input.title ??
+    (input.rounds?.early
+      ? `The fixes on ${shortCommit(input.head)} aren't converging.`
+      : linkAskTitle(input.kind, input.head));
   const { question } = yield* (input.ask ?? askQuestionSteps)(
     q,
     input.asker,
