@@ -608,6 +608,9 @@ describe("closeout progress backend", () => {
       expect(step?.findings).toContain("retry budget spent");
       expect(step?.startedAt).not.toBeNull();
       expect(step?.finishedAt).toBeGreaterThan(step?.startedAt ?? 0);
+      await evaluateCandidate(evalInput(repo, createDbCloseoutProgress(db, "item-1")));
+      const kept = (await listCloseoutProgress(db))[0]?.steps.find((s) => s.kind === "review");
+      expect(kept).toMatchObject({ state: "exhausted", findingLocations: ["src/export.ts"] });
     } finally {
       await repo.cleanup();
     }

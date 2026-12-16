@@ -72,7 +72,7 @@ export function newP1sTwoRoundsRunning(
     .toSorted((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const current = decided.findLast((run) => run.head === head);
   if (current === undefined) return null;
-  const key = (run: CloseoutProgressRecord) => [run.taskId, run.policyDigest].join();
+  const key = (run: CloseoutProgressRecord) => [run.taskId || run.base, run.policyDigest].join();
   const scoped = decided.filter((run) => key(run) === key(current));
   const rounds = [...new Map(scoped.map((run) => [run.head, run])).values()]
     .filter((run) => reviews(run).length > 0 && run.startedAt > (since ?? -1))

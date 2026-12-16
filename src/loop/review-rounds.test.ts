@@ -383,6 +383,9 @@ test("rounds share the head run's item, task and policy, and the latest decided 
   const runs = [other, round("h2", 2, "P1@b.ts:2"), superseded, round("h3", 4, "P1@c.ts:3")];
   expect(detect(...runs)).toBe(2);
   expect(detect(...runs, round("h2", 5, "P1@c.ts:3"))).toBeNull();
+  const b2 = { ...round("h2", 2, "P1@b.ts:2"), taskId: "", base: "b2" };
+  expect(detect({ ...round("h1", 1, "P1@a.ts:1"), taskId: "" }, b2)).toBeNull();
+  expect(detect({ ...round("h1", 1, "P1@a.ts:1"), taskId: "", base: "b2" }, b2)).toBe(2);
   const elsewhere = (run: CloseoutProgressRecord) => ({ ...run, itemId: "x" });
   const own = series("a", "a", "b");
   const later = elsewhere(round("h1", 9, "P1@c.ts:3"));
