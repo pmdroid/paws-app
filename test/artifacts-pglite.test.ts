@@ -39,6 +39,7 @@ function artifact(id: string, sha256: string): StoredArtifact {
     state: "pending",
     assetUrl: null,
     objectKey: null,
+    pullRequest: false,
   };
 }
 

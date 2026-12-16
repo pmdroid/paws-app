@@ -58,11 +58,13 @@ export const RunnerArtifactSchema = z
     sizeBytes: z.number().int().nonnegative().max(RUNNER_ARTIFACT_LIMITS.video),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     attachToIssue: z.boolean(),
+    pullRequest: z.boolean().optional(),
     evidence: z
       .object({
         checkId: z.string().regex(/^[A-Za-z0-9][\w.-]{0,127}$/),
         attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         headCommit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+        baseline: z.boolean().optional(),
       })
       .optional(),
   })

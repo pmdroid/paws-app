@@ -131,6 +131,7 @@ export const evidence = pgTable(
     headCommit: text("head_commit").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     assetUrl: text("asset_url"),
+    baseline: boolean().default(false).notNull(),
   },
   (table) => [
     index("evidence_item").on(table.itemId, table.createdAt),
