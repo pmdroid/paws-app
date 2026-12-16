@@ -657,12 +657,11 @@ test("an unhandled Stop replay after reopen preserves a newer explicit task", as
     expect(current.state).toBe("queued");
     await f.reopen();
     const store = createInboxStore(f.db);
-    await store.commit({ ...stop, source: "poll", dedupeKey: "activity:stop-activity:stop" });
+    expect(
+      await store.commit({ ...stop, source: "poll", dedupeKey: "activity:stop-activity:stop" }),
+    ).toEqual({ inserted: false, handled: true });
     const pending = await store.listUnhandled();
-    expect(pending.map((row) => row.dedupeKey).sort()).toEqual([
-      "activity:stop-activity:stop",
-      "durable-stop",
-    ]);
+    expect(pending.map((row) => row.dedupeKey)).toEqual(["durable-stop"]);
     for (const row of pending) {
       await f.orchestrator.onLinearEvent(row);
       await store.markHandled(row.dedupeKey);
