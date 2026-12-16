@@ -103,10 +103,6 @@ export type PolicyCommand = {
   dir?: string;
   resources?: TestResources;
   parallel?: boolean;
-  /**
-   * Paws extension. Cheap enough to run every round. Only has an effect when the policy has
-   * `review_first`: then the agent's turn waits only for these commands.
-   */
   fast?: boolean;
 };
 
@@ -284,7 +280,6 @@ export type RerunPolicy = {
   ci?: { run: RerunCiMode };
 };
 
-/** Paws extension. Present turns on review-first ordering. `since_reviews` names reviews. */
 export type ReviewFirstPolicy = { since_reviews?: string[] };
 
 /**
