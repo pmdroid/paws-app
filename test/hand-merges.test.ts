@@ -6,6 +6,7 @@ import { JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  applyLinearCommand,
   bindWorkItemRepository,
   getWorkItem,
   listOutbox,
@@ -124,4 +125,18 @@ test("the merge job finishes from the sweep's saved merge when its own GitHub re
   expect(await settle(item.id)).toBe("merged");
   expect(await findOpenQuestion(h.db, `ses-${item.id}`)).toBeNull();
   expect(h.github.merged).toEqual([]);
+});
+
+test("a Stop after the sweep re-entered the item still finishes it as merged", async () => {
+  const { h, orchestrator, ask, settle } = await handMergeSetup({ 1: () => mergedPull(1) });
+  const { item } = await ask("ACME-1");
+  expect(await orchestrator.sweepHandMerges()).toEqual([item.id]);
+  const stop = {
+    type: "stop",
+    itemId: item.id,
+    source: "linear",
+    requestedAt: h.clock.now(),
+  } as const;
+  expect(await applyLinearCommand(h.db, stop)).toEqual({ applied: false });
+  expect(await settle(item.id)).toBe("merged");
 });
