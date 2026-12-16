@@ -146,12 +146,13 @@ export const linkAsk = pgTable(
     closedAt: bigint("closed_at", { mode: "number" }),
     rounds: jsonb(),
     pendingLinearChoice: jsonb("pending_linear_choice").$type<{ author: string; label: string }>(),
+    spend: jsonb(),
   },
   (table) => [
     index("link_ask_item_open").on(table.itemId, table.closedAt),
     check(
       "link_ask_check_1",
-      sql`kind IN ('bypass', 'screenshots', 'risk', 'question', 'rounds', 'rule')`,
+      sql`kind IN ('bypass', 'screenshots', 'risk', 'question', 'rounds', 'rule', 'spend')`,
     ),
     check(
       "link_ask_check_3",

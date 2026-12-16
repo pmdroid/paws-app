@@ -432,6 +432,7 @@ export const LINK_ASK_KINDS = [
   "question",
   "rounds",
   "rule",
+  "spend",
 ] as const;
 export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
@@ -2474,12 +2475,14 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
 
 function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
   const body = object(input, path);
+  const kind = oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`);
+  const loose = kind === "spend" ? string : text;
   return {
-    kind: oneOf(string(body, "kind", path), LINK_ASK_KINDS, `${path}.kind`),
-    head: text(body, "head", path),
+    kind,
+    head: loose(body, "head", path),
     title: text(body, "title", path),
     detail: string(body, "detail", path),
-    link: text(body, "link", path),
+    link: loose(body, "link", path),
     ...(body.bypass === undefined ? {} : { bypass: readBypassAsk(body.bypass, `${path}.bypass`) }),
     ...(body.rounds === undefined
       ? {}

@@ -491,7 +491,7 @@ function issuePage(
       asked.length
         ? `<div id="issue-questions">${asked
             .map((question) =>
-              question.linkAsk
+              question.linkAsk && question.linkAsk.kind !== "spend"
                 ? linkAskCard(question)
                 : `<section class="issue-line-section"><h2>${esc(question.title)}</h2>${detailLine(`<span></span><span>${esc(plainTask(question.body))}</span>`)}<div class="row wrap">${linkList(question.links)}</div></section>`,
             )

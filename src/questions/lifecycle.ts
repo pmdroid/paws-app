@@ -221,6 +221,7 @@ const CRITERIA_LINK_ASKS: Record<LinkAskKind, boolean> = {
   risk: true,
   question: false,
   rounds: true,
+  spend: true,
   rule: true,
 };
 

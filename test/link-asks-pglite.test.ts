@@ -66,6 +66,7 @@ describePglite((open) => {
       closedReason: null,
       closedAt: null,
       rounds,
+      spend: null,
     });
     await db.run((q) => insertLinkAskSteps(q, ask("q1", 5)));
     await db.run((q) => insertLinkAskSteps(q, ask("q0", 9)));
