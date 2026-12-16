@@ -23,9 +23,11 @@ function setup(linked = false) {
   const artifacts = createFakePullRequestArtifacts();
   const patches: { title: string; body: string }[] = [];
   const journal: string[] = [];
-  const comment = { id: 8, body: "" };
+  const comments = [{ id: 0, body: "Looks good" }];
   const publish = (head: string) => {
-    comment.body ||= `full report\n\n<!-- paws:published:${head} -->`;
+    const marker = `<!-- paws:published:${head} -->`;
+    if (!comments.some((each) => each.body.includes(marker)))
+      comments.push({ id: comments.length, body: `full report\n\n${marker}` });
     return publishCloseoutArtifact({
       pull: {
         tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
@@ -38,8 +40,10 @@ function setup(linked = false) {
               return { status: 200, body: {} };
             }
             if (request.method === "GET" && request.path.includes("/issues/12/comments"))
-              return { status: 200, body: [{ id: 7, body: "Looks good" }, { ...comment }] };
-            comment.body = (request.body as { body: string }).body;
+              return { status: 200, body: comments.map((each) => ({ ...each })) };
+            comments[Number(request.path.split("/").pop())]!.body = (
+              request.body as { body: string }
+            ).body;
             return { status: 200, body: {} };
           },
         },
@@ -58,7 +62,7 @@ function setup(linked = false) {
       journal: (line) => journal.push(line),
     });
   };
-  return { artifacts, patches, journal, comment, publish };
+  return { artifacts, patches, journal, comments, publish };
 }
 
 const URL = "https://github.com/acme/monorepo/pull/12/artifacts/Paws%20Closeout";
@@ -101,16 +105,21 @@ test("two heads update one artifact with the same link, and a refused third keep
   expect(f.journal).toEqual([expect.stringContaining("orchestrator.pullRequestArtifact")]);
 });
 
-test("a linked pull request gets the short result in Paws' comment, and a later refusal restores the full report", async () => {
+test("a linked pull request keeps one linked report comment, and a later refusal restores the full report", async () => {
   const f = setup(true);
-  const head = "c".repeat(40);
-  const comment = (evidence: string) =>
+  const comment = (evidence: string, head: string) =>
     `${publishedPullRequestBody({ issue: "DEP-686", description: "What/why", evidence }).trim()}\n\n<!-- paws:published:${head} -->`;
-  expect(await f.publish(head)).toBe(SHORT);
+  expect(await f.publish("c".repeat(40))).toBe(SHORT);
+  expect(await f.publish("d".repeat(40))).toBe(SHORT);
   expect(f.patches).toEqual([]);
-  expect(f.comment.body).toBe(comment(SHORT));
+  const superseded = SHORT.replace(
+    `[Closeout report](<${URL}>)`,
+    "superseded by a later Closeout report",
+  );
+  expect(f.comments[1]!.body).toBe(comment(superseded, "c".repeat(40)));
+  expect(f.comments[2]!.body).toBe(comment(SHORT, "d".repeat(40)));
   f.artifacts.answer = { status: 403 };
-  expect(await f.publish(head)).toBe(closeoutEvidence(REPORT));
-  expect(f.comment.body).toBe(comment(closeoutEvidence(REPORT)));
+  expect(await f.publish("d".repeat(40))).toBe(closeoutEvidence(REPORT));
+  expect(f.comments[2]!.body).toBe(comment(closeoutEvidence(REPORT), "d".repeat(40)));
   expect(f.journal).toHaveLength(1);
 });

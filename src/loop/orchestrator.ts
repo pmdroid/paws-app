@@ -9740,7 +9740,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           issue: item.linearIdentifier,
           head: published.head,
           title,
-          ...(description === undefined ? {} : { description }),
+          ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
           linked: Boolean(item.linkedPull),
           report,
           shown: published.pull.evidence ?? evidence,
