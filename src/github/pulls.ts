@@ -12,8 +12,10 @@ import { commentOnPullRequest } from "./review-replies";
 import {
   BranchMovedError,
   GitCommandError,
+  GitHubHttpError,
   NothingToPublishError,
   ClosedPullAtHeadError,
+  MergedPullAtHeadError,
   type GitExec,
   type GitHubClient,
   type OpenedPull,
@@ -104,6 +106,7 @@ export async function openPullRequest(
     reviewer?: string;
     member?: PullRequestMember;
     head?: string;
+    storedPull?: number;
     client: GitHubClient;
     publishable?: () => Promise<boolean>;
   } & GitHubCredentialInput,
@@ -142,7 +145,36 @@ export async function openPullRequest(
         return null;
       })
     : null;
-  if (dropped !== null) throw new ClosedPullAtHeadError(branch, dropped);
+  const read =
+    input.head && input.storedPull !== undefined
+      ? await input.client.request({
+          method: "GET",
+          path: repoApiPath(input.owner, input.repo, `/pulls/${input.storedPull}`),
+          token,
+        })
+      : null;
+  if (read && (read.status !== 200 || !isRecord(read.body))) throw new GitHubHttpError(read);
+  const stored = read?.body as Record<string, unknown> | undefined;
+  const ours = stored && onMain(input, stored) && isRecord(stored.head) ? stored.head : null;
+  if (stored && mergedAtHead(input, stored, input.head)) throw mergedAt(stored);
+  if (dropped && mergedAtHead(input, dropped, input.head)) throw mergedAt(dropped);
+  if (stored?.state === "closed" && ours?.sha === input.head)
+    throw new ClosedPullAtHeadError(branch, input.storedPull!);
+  if (dropped) throw new ClosedPullAtHeadError(branch, dropped.number as number);
+  const update = async (number: number) => {
+    await assertPullRequestPublishable(input, number);
+    const patched = await input.client.request({
+      method: "PATCH",
+      path: repoApiPath(input.owner, input.repo, `/pulls/${number}`),
+      token,
+      body: input.title ? { title: input.title, body: text.body } : { body: text.body },
+    });
+    if (patched.status !== 200)
+      throw new Error(`pull request update failed with status ${patched.status}`);
+    const shown = text.evidence === input.evidence ? {} : { evidence: text.evidence };
+    return { ...pullFrom(patched.body, text.body), ...shown };
+  };
+  if (stored?.state === "open" && ours?.ref === branch) return update(input.storedPull!);
   const create = async (as: string, body: string) => {
     try {
       await assertPullRequestPublishable(input);
@@ -185,16 +217,7 @@ export async function openPullRequest(
   if (created.status === 422) {
     const existing = await findOpenPull(input, token, branch);
     if (!existing) throw new Error("pull request already exists but could not be read");
-    await assertPullRequestPublishable(input, existing.number);
-    const patched = await input.client.request({
-      method: "PATCH",
-      path: repoApiPath(input.owner, input.repo, `/pulls/${existing.number}`),
-      token,
-      body: input.title ? { title: input.title, body } : { body },
-    });
-    if (patched.status !== 200)
-      throw new Error(`pull request update failed with status ${patched.status}`);
-    return { ...pullFrom(patched.body, body), ...shown };
+    return update(existing.number);
   }
   throw new Error(`opening the pull request failed with status ${created.status}`);
 }
@@ -301,22 +324,50 @@ async function closedPullAt(
   token: string,
   branch: string,
   head: string,
-): Promise<number | null> {
+): Promise<Record<string, unknown> | null> {
   const listed = await input.client.request({
     method: "GET",
     path: `${repoApiPath(input.owner, input.repo, "/pulls")}?head=${encodeURIComponent(`${input.owner}:${branch}`)}&state=closed&base=main&per_page=100`,
     token,
   });
   if (listed.status !== 200 || !Array.isArray(listed.body)) return null;
-  const dropped = listed.body.find(
-    (pull) =>
+  const atHead = listed.body.filter(
+    (pull): pull is Record<string, unknown> =>
       isRecord(pull) &&
       typeof pull.number === "number" &&
-      pull.merged_at == null &&
       isRecord(pull.head) &&
       pull.head.sha === head,
   );
-  return isRecord(dropped) ? (dropped.number as number) : null;
+  const merged = atHead.find((pull) => mergedAtHead(input, pull, head));
+  return merged ?? atHead.find((pull) => pull.merged_at == null) ?? null;
+}
+
+function mergedAtHead(
+  target: { owner: string; repo: string },
+  pull: Record<string, unknown>,
+  head: string | undefined,
+): boolean {
+  return (
+    (pull.merged === true || typeof pull.merged_at === "string") &&
+    onMain(target, pull) &&
+    isRecord(pull.head) &&
+    head !== undefined &&
+    pull.head.sha === head
+  );
+}
+
+function onMain(target: { owner: string; repo: string }, pull: Record<string, unknown>): boolean {
+  const base = isRecord(pull.base) ? pull.base : {};
+  const name = isRecord(base.repo) ? String(base.repo.full_name).toLowerCase() : null;
+  return base.ref === "main" && name === `${target.owner}/${target.repo}`.toLowerCase();
+}
+
+function mergedAt(pull: Record<string, unknown>): MergedPullAtHeadError {
+  return new MergedPullAtHeadError(
+    pull.number as number,
+    typeof pull.merge_commit_sha === "string" ? pull.merge_commit_sha : null,
+    typeof pull.html_url === "string" ? pull.html_url : null,
+  );
 }
 
 async function findOpenPull(
@@ -359,6 +410,7 @@ export async function publishAccepted(
     worktree: string;
     ref?: string;
     candidate?: string;
+    head?: string;
     expected: string | null;
     issue: string;
     branchKey?: string;
@@ -395,6 +447,7 @@ async function openLinkedPull(
     repo: string;
     number: number;
     branch?: string;
+    head?: string;
     client: GitHubClient;
   } & GitHubCredentialInput,
 ): Promise<Record<string, unknown>> {
@@ -406,6 +459,8 @@ async function openLinkedPull(
   });
   if (read.status !== 200 || !isRecord(read.body))
     throw new Error(`reading pull request #${input.number} failed with status ${read.status}`);
+  if (read.body.state !== "open" && mergedAtHead(input, read.body, input.head))
+    throw mergedAt({ ...read.body, number: input.number });
   if (read.body.state !== "open")
     throw new ClosedPullAtHeadError(input.branch ?? `#${input.number}`, input.number);
   return read.body;

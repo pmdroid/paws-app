@@ -475,6 +475,8 @@ export async function probeRunnerOrchestration(
                         body: (request.body as { body: string }).body,
                       },
                     };
+                  if (request.method === "GET" && request.path.endsWith("/pulls/1"))
+                    return { status: 200, body: { state: "open" } };
                   if (request.method === "POST" && request.path.endsWith("/labels"))
                     return { status: 201, body: { name: "paws" } };
                   const branch = /\/git\/ref\/(heads\/paws\/.+)$/.exec(request.path)?.[1];

@@ -11,6 +11,7 @@ const exec = promisify(execFile);
 const roots: string[] = [];
 const tokenProvider = { mode: "token" as const, tokenFor: async () => "synthetic-token" };
 const BRANCH = "feature/shelves";
+const PULL_URL = "https://github.com/acme/repo/pull/7";
 
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 
@@ -18,7 +19,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(state = "open") {
+async function fixture(state = "open", merged = false) {
   const root = await mkdtemp(path.join(tmpdir(), "paws-linked-publication-"));
   roots.push(root);
   const worktree = path.join(root, "candidate");
@@ -36,6 +37,8 @@ async function fixture(state = "open") {
   const linkedHead = await git(worktree, "rev-parse", "HEAD");
   await writeFile(path.join(worktree, "file"), "candidate\n");
   await git(worktree, "commit", "-am", "candidate");
+  const sha = await git(worktree, "rev-parse", "HEAD");
+  const base = { ref: "main", repo: { full_name: "acme/repo" } };
   const requests: GitHubRequest[] = [];
   const client: GitHubClient = {
     async request(request) {
@@ -43,7 +46,7 @@ async function fixture(state = "open") {
       if (request.method === "GET" && request.path.endsWith("/pulls/7"))
         return {
           status: 200,
-          body: { state, html_url: "https://github.com/acme/repo/pull/7", body: "Rita's text" },
+          body: { state, merged, html_url: PULL_URL, body: "Rita's text", head: { sha }, base },
         };
       if (request.method === "GET" && request.path.includes("/issues/7/comments"))
         return { status: 200, body: [] };
@@ -59,6 +62,7 @@ async function fixture(state = "open") {
       evidence: "Closeout: accepted",
       worktree,
       expected: linkedHead,
+      head: sha,
       issue: "ENG-7",
       branch: BRANCH,
       linkedPull: 7,
@@ -95,6 +99,12 @@ test("publishing a linked pull request pushes its branch and comments instead of
 test("a closed linked pull request is not pushed to", async () => {
   const f = await fixture("closed");
   await expect(f.publish()).rejects.toBeInstanceOf(ClosedPullAtHeadError);
+  expect(await f.tip()).toBe(f.linkedHead);
+});
+
+test("a linked pull request merged at the candidate head reports the merge", async () => {
+  const f = await fixture("closed", true);
+  await expect(f.publish()).rejects.toMatchObject({ name: "MergedPullAtHeadError", pullNumber: 7 });
   expect(await f.tip()).toBe(f.linkedHead);
 });
 

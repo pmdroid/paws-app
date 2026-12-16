@@ -157,6 +157,17 @@ export class ClosedPullAtHeadError extends NothingToPublishError {
   }
 }
 
+export class MergedPullAtHeadError extends Error {
+  constructor(
+    readonly pullNumber: number,
+    readonly mergeSha: string | null,
+    readonly url: string | null = null,
+  ) {
+    super(`PR #${pullNumber} was already merged at this head`);
+    this.name = "MergedPullAtHeadError";
+  }
+}
+
 export class PullRequestWithheldError extends Error {
   constructor(readonly pullNumber: number | null = null) {
     super("Paws withheld the pull request text because access to a Connections read changed");
