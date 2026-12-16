@@ -78,13 +78,12 @@ function answered(response: GitHubResponse, field: string, doing: string): strin
     string,
     unknown
   >;
-  if (response.status !== 200 && response.status !== 201) {
-    const message = typeof body.message === "string" ? body.message : "";
-    throw new Error(`GitHub answered ${response.status} ${doing}${message ? `: ${message}` : ""}`);
-  }
+  const message = typeof body.message === "string" ? `: ${body.message}` : "";
+  if (response.status !== 200 && response.status !== 201)
+    throw new Error(`GitHub answered ${response.status} ${doing}${message}`);
   const value = body[field];
   if (typeof value !== "string" || value === "")
-    throw new Error(`GitHub answered ${response.status} without ${field} ${doing}`);
+    throw new Error(`GitHub answered ${response.status} without ${field} ${doing}${message}`);
   return value;
 }
 

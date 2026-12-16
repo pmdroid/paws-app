@@ -83,9 +83,9 @@ test.each([
 
 test("a grant answer without upload_token throws and skips the upload", async () => {
   const { fake, upload } = setup();
-  fake.grantAnswer = { status: 201 };
+  fake.grantAnswer = { status: 201, message: "Grant pending" };
   await expect(upload("a.png", "image/png", new Uint8Array([1]))).rejects.toThrow(
-    "without upload_token",
+    'without upload_token granting an upload for "a.png": Grant pending',
   );
   expect(fake.calls).toEqual(["grant"]);
 });

@@ -47,6 +47,7 @@ export function createFetchGitHubClient(
               ? (body as Uint8Array<ArrayBuffer>)
               : JSON.stringify(body),
         signal,
+        ...(uploads ? { redirect: "manual" as const } : {}),
       });
       const text = await response.text();
       let parsed: unknown = {};

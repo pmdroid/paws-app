@@ -159,6 +159,7 @@ test("an uploads request goes to uploads.github.com with the raw bytes", async (
   });
   expect(sent[0]?.url).toBe("https://uploads.github.com/user-attachments/assets?name=a.png");
   expect(sent[0]?.init?.body).toBe(bytes);
+  expect(sent[0]?.init?.redirect).toBe("manual");
   expect(sent[0]?.init?.headers).toMatchObject({
     Accept: "application/vnd.github+json",
     "Content-Type": "application/octet-stream",
