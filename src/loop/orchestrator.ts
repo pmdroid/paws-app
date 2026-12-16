@@ -6369,7 +6369,7 @@ export class Orchestrator {
       if (
         verdict.decision === "accepted" &&
         !verdict.exhausted &&
-        (await this.refuseRepositoryConfig(after, worktree, base, head))
+        (await this.refuseRepositoryConfig(after, worktree, base, head, verdict.result))
       )
         return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
@@ -6465,6 +6465,7 @@ export class Orchestrator {
     worktree: string,
     base: string,
     head: string,
+    result?: GateResult,
   ): Promise<boolean> {
     const repository = await this.repositoryForItem(item);
     const error = await changedRepositoryConfigError(
@@ -6478,7 +6479,7 @@ export class Orchestrator {
     const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (rounds >= limit) {
+    if (rounds >= limit || (await this.earlyReviewRounds(item, result)) !== null) {
       await this.askCloseoutHelp(item, undefined, lead);
       return true;
     }
@@ -8592,9 +8593,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const limit = await this.fixRoundLimit(item);
     const fixing =
       !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
-    const stop = checks.some((check) => check.state !== "passed" && check.state !== "skipped")
-      ? await this.earlyReviewRounds(current, result)
-      : null;
+    const stop =
+      checks.some((check) => check.state !== "passed" && check.state !== "skipped") &&
+      !checks.some((check) => check.kind === "review" && check.state === "exhausted")
+        ? await this.earlyReviewRounds(current, result)
+        : null;
     if (fixing) {
       if (stop === null && (await this.askOverloadedTimeout(current, free))) return;
       const reviews = result?.reviewFindings ?? [];
@@ -8876,7 +8879,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       run.steps
         .filter(
           (step) =>
-            step.kind === "review" && !["pending", "running", "skipped"].includes(step.state),
+            step.kind === "review" &&
+            step.attempt > 0 &&
+            !["pending", "running", "skipped"].includes(step.state),
         )
         .map((step) => `${run.head} ${run.policyDigest} ${step.id} ${step.attempt}`),
     );
