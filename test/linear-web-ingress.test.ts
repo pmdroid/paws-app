@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { asc } from "drizzle-orm";
-import { openPawsStore, type Db } from "../src/db";
+import { acceptLinearStopSteps, openPawsStore, type Db } from "../src/db";
 import {
   createInboxStore,
   createIntakeQueue,
@@ -334,7 +334,7 @@ test("a claim that fails once leaves the event for a replay after the backoff in
   }
 });
 
-function stopPoller(db: Db, delivered: string[], seen: () => boolean) {
+function stopPoller(db: Db, delivered: string[], seen: () => boolean, refused = "") {
   return startCatchUpPoller({
     source: {
       poll: async () => ({
@@ -361,17 +361,22 @@ function stopPoller(db: Db, delivered: string[], seen: () => boolean) {
     store: createInboxStore(db),
     onEvent: async (event: AcceptedLinearEvent) => {
       delivered.push(event.dedupeKey);
+      if (event.dedupeKey === refused) return false;
+      const receipt = JSON.stringify(["activity", event.activityId]);
+      await db.transaction((q) => acceptLinearStopSteps(q, event.sessionId!, receipt, Date.now()));
+      return true;
     },
     timer: false,
   });
 }
 
-for (const order of ["webhook first", "poll first", "poll only"] as const)
+for (const order of ["webhook first", "poll first", "poll only", "webhook refused"] as const)
   test(`a stop the web replica and the worker poller both see is delivered once (${order})`, async () => {
     const { web, workers, close } = await cluster();
     const delivered: string[] = [];
     let polled = order === "webhook first";
-    const poller = stopPoller(workers[0], delivered, () => polled);
+    const refused = order === "webhook refused" ? "activity:acme-stop" : "";
+    const poller = stopPoller(workers[0], delivered, () => polled, refused);
     const webhook = async () => {
       const linear = await webReplica(web);
       const response = await handleLinearWebhook(
@@ -382,14 +387,19 @@ for (const order of ["webhook first", "poll first", "poll only"] as const)
       expect(response.status).toBe(200);
     };
     try {
-      if (order === "webhook first") await webhook();
+      if (order === "webhook first" || order === "webhook refused") await webhook();
       polled = true;
       await poller.pollNow();
       if (order === "poll first") await webhook();
       await poller.pollNow();
       await poller.replayUnhandled();
       expect({ delivered, unhandled: await createInboxStore(web).listUnhandled() }).toEqual({
-        delivered: [order === "webhook first" ? "activity:acme-stop" : "activity:acme-stop:stop"],
+        delivered: {
+          "webhook first": ["activity:acme-stop"],
+          "poll first": ["activity:acme-stop:stop"],
+          "poll only": ["activity:acme-stop:stop"],
+          "webhook refused": ["activity:acme-stop", "activity:acme-stop:stop"],
+        }[order],
         unhandled: [],
       });
     } finally {
