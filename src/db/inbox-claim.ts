@@ -142,6 +142,17 @@ export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
           eq(later.sessionId, inboxEvent.sessionId),
           sql`${later.body} IS NOT DISTINCT FROM ${inboxEvent.body}`,
           sql`${later.signal} IS NOT DISTINCT FROM ${inboxEvent.signal}`,
+          notExists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(q.t.outbox)
+              .where(
+                and(
+                  eq(q.t.outbox.idempotencyKey, sql`'prompt-refused:' || ${inboxEvent.dedupeKey}`),
+                  ne(q.t.outbox.status, "sent"),
+                ),
+              ),
+          ),
           or(
             lt(inboxEvent.receivedAt, later.receivedAt),
             and(

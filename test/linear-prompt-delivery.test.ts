@@ -183,6 +183,9 @@ async function fixture(
       await inbox.commit(event("a1", body, clock, source));
       await settle();
     },
+    commit: async (activityId: string, body: string) => {
+      await inbox.commit(event(activityId, body, clock + 2));
+    },
     retry: async () => {
       clock = (await row()).nextAttemptAt!;
       await settle();
@@ -357,47 +360,89 @@ test.each([false, true])(
   20_000,
 );
 
-test("a Stop on an item waiting on a sent elicitation still delivers the refusal and keeps the question open", async () => {
-  const f = await fixture("awaiting_input");
+test.each(["blocking", "link"] as const)(
+  "a Stop on an item waiting on a sent %s elicitation still delivers the refusal and keeps the question open",
+  async (kind) => {
+    const f = await fixture("awaiting_input");
+    try {
+      await f.db.run((q) =>
+        insertQuestionRowSteps(q, {
+          id: "question-1",
+          itemId: f.item.id,
+          runId: null,
+          sessionId: "session",
+          kind,
+          reason: "blocking_question",
+          body: "Which name?",
+          context: null,
+          options: null,
+          status: "open",
+          createdAt: 1,
+        }),
+      );
+      const id = await enqueueOutbox(f.db, {
+        target: "linear",
+        op: "elicitation",
+        orderingKey: "session",
+        idempotencyKey: "question:question-1",
+        payload: { sessionId: "session", questionId: "question-1", body: "Which name?" },
+      });
+      await f.db.run((q) =>
+        q.exec(q.orm.update(q.t.outbox).set({ status: "sent" }).where(eq(q.t.outbox.id, id))),
+      );
+      await f.stop();
+      await f.deliver("Rename the helper");
+      expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
+      expect(refusals(f)).toHaveLength(1);
+      const open = await f.db.run((q) =>
+        q.one(
+          q.orm
+            .select({ status: q.t.question.status })
+            .from(q.t.question)
+            .where(eq(q.t.question.id, "question-1")),
+        ),
+      );
+      expect(open?.status).toBe("open");
+      expect(await f.state()).toBe("paused");
+      expect(await f.resumes()).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  20_000,
+);
+
+test("a prompt created before a Stop is refused after the item was resumed", async () => {
+  const f = await fixture("merge_queue");
   try {
-    await f.db.run((q) =>
-      insertQuestionRowSteps(q, {
-        id: "question-1",
-        itemId: f.item.id,
-        runId: null,
-        sessionId: "session",
-        kind: "blocking",
-        reason: "blocking_question",
-        body: "Which name?",
-        context: null,
-        options: null,
-        status: "open",
-        createdAt: 1,
-      }),
-    );
-    const id = await enqueueOutbox(f.db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "session",
-      idempotencyKey: "question:question-1",
-      payload: { sessionId: "session", questionId: "question-1", body: "Which name?" },
-    });
-    await f.db.run((q) =>
-      q.exec(q.orm.update(q.t.outbox).set({ status: "sent" }).where(eq(q.t.outbox.id, id))),
-    );
     await f.stop();
+    await advanceLinearSessionGeneration(f.db, "session");
     await f.deliver("Rename the helper");
     expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
     expect(refusals(f)).toHaveLength(1);
-    const open = await f.db.run((q) =>
-      q.one(
-        q.orm
-          .select({ status: q.t.question.status })
-          .from(q.t.question)
-          .where(eq(q.t.question.id, "question-1")),
-      ),
-    );
-    expect(open?.status).toBe("open");
+    expect(await f.resumes()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
+
+test("the same text sent again does not mark a prompt handled while its refusal is unsent", async () => {
+  const f = await fixture("merge_queue");
+  try {
+    const post = f.tracker.postProgress.bind(f.tracker);
+    let failures = 0;
+    f.tracker.postProgress = async (update, options) => {
+      if (update.body === REFUSAL && failures++ === 0) throw new Error("Linear returned 503");
+      return post(update, options);
+    };
+    await f.stop();
+    await f.deliver("Rename the helper");
+    await refusalRow(f.db, "dead");
+    await f.commit("a2", "Rename the helper");
+    await f.retry();
+    expect(await f.row()).toMatchObject({ handled: 1 });
+    expect(await refusalRow(f.db)).toEqual([{ status: "sent", orderingKey: null }]);
+    expect(refusals(f)).toHaveLength(1);
   } finally {
     await f.close();
   }

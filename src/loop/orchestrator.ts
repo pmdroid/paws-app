@@ -77,6 +77,7 @@ import {
   linearActivitiesListedAtSteps,
   linearOutboxKeyedSteps,
   listBlockedConversationsSteps,
+  linearStoppedSinceSteps,
   outboxKeyStatusSteps,
   requeueDeadOutboxSteps,
   listLinearActivitySnapshotsSteps,
@@ -1572,6 +1573,12 @@ export class Orchestrator {
       event.sessionId &&
       event.body !== null &&
       openQuestion?.kind !== "link" &&
+      !(await this.promptPredatesStop(
+        event.sessionId,
+        "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
+          ? event.activityCreatedAtMs
+          : event.updatedAtMs,
+      )) &&
       !(
         prompt &&
         (await this.store.run((q) => closedLinearChoiceSteps(q, prompt.sessionId, prompt.body)))
@@ -1888,7 +1895,7 @@ export class Orchestrator {
           );
         }
         const turn = await recordTurn(this.sessionActivityState(), event);
-        if (turn?.state === "cancelled" && (await this.refusedByStop(sessionId, turn)))
+        if (turn && turn.state !== "applied" && (await this.refusedByStop(sessionId, turn)))
           return await this.refusePrompt(sessionId, turn.eventKey);
         if (turn?.state !== "pending") return;
         event = {
@@ -1993,16 +2000,24 @@ export class Orchestrator {
     sessionId: string,
     turn: { eventKey: string; createdAtMs: number },
   ): Promise<boolean> {
-    const session = await this.store.run((q) => getLinearSessionSteps(q, sessionId));
-    if (session?.stoppedAt != null && turn.createdAtMs <= session.stoppedAt) return true;
+    if (await this.promptPredatesStop(sessionId, turn.createdAtMs)) return true;
     const key = `${PROMPT_REFUSED_KEY}${turn.eventKey}`;
     return (await this.store.run((q) => outboxKeyStatusSteps(q, key))) !== null;
+  }
+
+  private async promptPredatesStop(sessionId: string, createdAtMs: number): Promise<boolean> {
+    return await this.store.run(function* (q) {
+      const session = yield* getLinearSessionSteps(q, sessionId);
+      if (session?.stoppedAt != null && createdAtMs <= session.stoppedAt) return true;
+      return yield* linearStoppedSinceSteps(q, sessionId, createdAtMs);
+    });
   }
 
   private async refusePrompt(sessionId: string, eventKey: string): Promise<void> {
     const key = `${PROMPT_REFUSED_KEY}${eventKey}`;
     const now = this.now();
     await this.store.transaction(function* (q) {
+      yield* discardLinearTurnsSteps(q, sessionId, [eventKey]);
       yield* requeueDeadOutboxSteps(q, key, now);
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
@@ -3414,9 +3429,12 @@ export class Orchestrator {
     context.signal.throwIfAborted();
     const tracker = this.tracker;
     if (tracker === null) throw new Error("Linear is not connected");
+    const refusal = message.idempotencyKey.startsWith(PROMPT_REFUSED_KEY);
+    const orderingKey =
+      message.orderingKey ?? (refusal ? readString(message.payload, "sessionId") : null);
     if (
       this.options.linearAccess &&
-      message.orderingKey &&
+      orderingKey &&
       message.op !== "catchup" &&
       message.op !== "linear.catchup"
     ) {
@@ -3425,7 +3443,7 @@ export class Orchestrator {
         message.op === "linear.remaining_issues" && payloadItemId
           ? ((await this.store.run((q) => getWorkItemSteps(q, payloadItemId)))?.sessionKey ??
             payloadItemId)
-          : message.orderingKey;
+          : orderingKey;
       const itemId =
         payloadItemId ?? (await this.store.run((q) => workItemForSessionSteps(q, sessionId)))?.id;
       const issueId =
@@ -3454,7 +3472,7 @@ export class Orchestrator {
         await this.options.linearAccess.assertDelivery(sessionId, context.signal, {
           itemId,
           issueId,
-          stop: message.delivery === "stop",
+          stop: message.delivery === "stop" || refusal,
           fresh: message.op === "status" || message.delivery === "terminal",
           isCurrent: context.isCurrent,
         });
