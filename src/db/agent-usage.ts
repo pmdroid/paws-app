@@ -28,6 +28,7 @@ type AgentTurnUsage = {
   model: string | null;
   accountId: string | null;
   observedAt: number;
+  review?: boolean;
   agentLimits?: RunnerAgentLimit[];
   usage?: {
     tokens?: Partial<Record<(typeof COUNTERS)[number], number>>;
@@ -167,6 +168,7 @@ export function* recordAgentUsageSteps(
         cumTotalTokens: cumulative("total"),
         cumCostMicros: costMicros ?? (restarted ? null : (before?.cost ?? null)),
         reported: usage !== undefined,
+        review: turn.review ?? false,
         observedAt: turn.observedAt,
       })
       .onConflictDoNothing()
@@ -188,6 +190,20 @@ export function* recordAgentUsageSteps(
     if (costDelta !== null && costDelta > 0n)
       increment("agent.cost_micros", labels, Number(costDelta));
   });
+}
+
+export function* itemAgentSpendSteps(q: Q, itemId: string) {
+  const u = q.t.agentUsage;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        micros: sql`coalesce(sum(${u.costMicros}), 0)`.mapWith(Number),
+        runs: sql`count(distinct ${u.runId})`.mapWith(Number),
+      })
+      .from(u)
+      .where(and(eq(u.itemId, itemId), sql`${u.review} is not true`)),
+  );
+  return row ?? { micros: 0, runs: 0 };
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
