@@ -241,7 +241,7 @@ export function reviewRoundsDetail(rounds: LinkAskRounds): string {
   const early = rounds.early
     ? ` Rounds ${rounds.early} and ${rounds.early - 1} each found new P1s, so the fixes aren't converging.`
     : "";
-  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.${rounds.split && rounds.recommendSplit ? ` Recommended: split. ${rounds.recommendSplit}` : ""}`;
+  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.${rounds.split && rounds.recommendSplit ? `\n\nRecommended: split. ${rounds.recommendSplit}` : ""}`;
 }
 
 function recurringClass(rounds: LinkAskRounds): string | null {

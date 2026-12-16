@@ -80,7 +80,7 @@ export function newP1sInLatestRound(
   head: string,
 ): boolean {
   const rounds = reviewedRounds(runs, itemId, head, null);
-  return rounds !== null && newP1s(rounds, rounds.length - 1);
+  return rounds !== null && newP1s(rounds, rounds.length - 1, ["failed", "exhausted"]);
 }
 
 /** Over this many changed lines in the latest round, the rounds question recommends Split. */
@@ -121,7 +121,12 @@ function reviewedRounds(
   return rounds.at(-1) === current ? rounds : null;
 }
 
-function newP1s(rounds: readonly CloseoutProgressRecord[], index: number): boolean {
+/** `exhausted` counts too for the budget-ending round, which Closeout publishes with its findings. */
+function newP1s(
+  rounds: readonly CloseoutProgressRecord[],
+  index: number,
+  counted: readonly string[] = ["failed"],
+): boolean {
   const seen = (rounds[index - 1]?.steps ?? [])
     .filter((step) => step.kind === "review")
     .flatMap(
@@ -131,7 +136,7 @@ function newP1s(rounds: readonly CloseoutProgressRecord[], index: number): boole
   const known = new Set(seen.map((location) => location!.trim()));
   return reviews(rounds[index]).some(
     (step) =>
-      step.state === "failed" &&
+      counted.includes(step.state) &&
       step.findingLocations?.some(
         (location, at) =>
           location !== null &&

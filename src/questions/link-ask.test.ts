@@ -56,7 +56,7 @@ test("a recommended Split leads the options with the same labels, and the detail
   );
   const reason = "The last round's diff is 840 lines.";
   expect(reviewRoundsDetail({ ...ROUNDS, split: 3, recommendSplit: reason })).toEndWith(
-    `split the issue, or stop. Recommended: split. ${reason}`,
+    `split the issue, or stop.\n\nRecommended: split. ${reason}`,
   );
   expect(reviewRoundsDetail({ ...ROUNDS, recommendSplit: reason })).toEndWith("or stop.");
 });

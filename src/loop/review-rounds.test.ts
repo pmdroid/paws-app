@@ -445,9 +445,13 @@ test("Split is recommended over 600 lines or after new P1s, and only when Split 
   expect(recommend(undefined, true)).toBe("The last round found new P1s.");
   expect(recommend(undefined, false)).toBeUndefined();
   expect(recommend(840, true, 0)).toBeUndefined();
+  const exhausted = (head: string, at: number, spec: string) =>
+    round(head, at, spec, { state: "exhausted" });
   const fresh = (...runs: CloseoutProgressRecord[]) =>
     newP1sInLatestRound(runs, "item", runs.at(-1)!.head);
   expect(fresh(...series("a", "b"))).toBe(true);
   expect(fresh(...series("a", "a"))).toBe(false);
+  // The budget-ending round is published as exhausted with its findings.
+  expect(fresh(round("h1", 1, "P1@a.ts:1"), exhausted("h2", 2, "P1@b.ts:2"))).toBe(true);
   expect(fresh(round("h1", 1, "P1@a.ts:1"), round("h2", 2, "P1@a.ts:1 P2@c.ts:3"))).toBe(false);
 });
