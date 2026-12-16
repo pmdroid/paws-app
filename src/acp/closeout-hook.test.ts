@@ -1288,13 +1288,16 @@ test("with review_first the turn waits only for fast commands", async () => {
         "    kind: command",
         "    gate: beforePR",
         '    exec: ["true"]',
-        "    timeoutSeconds: 30",
+        "    timeoutSeconds: 120",
         "    fast: true",
         "  - id: behaviors-changed",
         "    kind: command",
         "    gate: beforePR",
-        '    exec: ["true"]',
-        "    timeoutSeconds: 30",
+        '    exec: ["false"]',
+        "    timeoutSeconds: 60",
+        ...(reviewFirst
+          ? ["  - id: screenshot", "    kind: evidence", "    gate: beforePR", "    media: [image]"]
+          : []),
         "",
       ].join("\n"),
     );
@@ -1305,7 +1308,7 @@ test("with review_first the turn waits only for fast commands", async () => {
     pending: string[];
     required: { id: string; fast?: boolean }[];
   };
-  expect(plain.pending).toEqual(["lint", "behaviors-changed"]);
+  expect(plain.pending).toEqual(["behaviors-changed", "lint"]);
   expect(plain.required.map(({ id, fast }) => [id, fast])).toEqual([
     ["lint", true],
     ["behaviors-changed", false],
@@ -1323,5 +1326,17 @@ test("with review_first the turn waits only for fast commands", async () => {
   expect(await finish()).not.toBe("{}");
   expect(await session.run("lint")).toBe("lint passed.");
   expect((JSON.parse(await session.report()) as { pending: string[] }).pending).toEqual([]);
+  expect(await finish()).toBe("{}");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect(await session.run("behaviors-changed")).toContain("behaviors-changed failed");
+  }
+  const after = JSON.parse(await session.report()) as {
+    pending: string[];
+    blocked: string | null;
+    required: { id: string; status: string }[];
+  };
+  expect(after.pending).toEqual([]);
+  expect(after.blocked).toBeNull();
+  expect(after.required.find((item) => item.id === "behaviors-changed")?.status).toBe("exhausted");
   expect(await finish()).toBe("{}");
 });

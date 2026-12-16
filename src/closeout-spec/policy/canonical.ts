@@ -82,6 +82,7 @@ export function recheckDigest(policy: {
   const body = {
     items: items.map((item) => {
       const json = requirementJson(item);
+      delete json.fast;
       if (item.kind !== "review" || "supported" in item) return json;
       const dir = item.skill.slice(0, item.skill.lastIndexOf("/") + 1);
       return {

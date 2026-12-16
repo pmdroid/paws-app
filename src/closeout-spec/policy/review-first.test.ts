@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { recheckDigest } from "./canonical";
 import { parsePolicy } from "./document";
 import { loadMemoryPolicy, PUBLIC_POLICY_PATH } from "./resolve";
 
@@ -64,6 +65,14 @@ describe("review_first and fast", () => {
     expect(
       policy(`review_first:\n  since_reviews: [independent-review]\n${ITEMS}`).digest,
     ).not.toBe(policy(`review_first: {}\n${ITEMS}`).digest);
+  });
+
+  test("fast alone keeps the recheck digest, so accepted work stays accepted", () => {
+    const marked = ITEMS.replace("    fast: true\n", "    fast: true\n    recheck: true\n");
+    expect(recheckDigest(policy(marked))).not.toBe("");
+    expect(recheckDigest(policy(marked))).toBe(
+      recheckDigest(policy(marked.replace("    fast: true\n", ""))),
+    );
   });
 
   test("review_first without a fast command or with an unknown review is refused", () => {

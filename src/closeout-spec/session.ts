@@ -894,6 +894,7 @@ function reportOf(
     blocker !== undefined &&
     item.id !== blocker &&
     (item.kind === "command" || item.kind === "setup") &&
+    holdsTurn(prepared, item) &&
     ["missing", "stale"].includes(status(item));
   const required = prepared.required.map((item) => {
     const state = memory.get(item.id);
@@ -932,13 +933,12 @@ function reportOf(
         : {}),
     };
   });
-  const reviewFirst = prepared.policy.review_first !== undefined;
   const pending = prepared.required
     .filter(
       (item) =>
         item.kind !== "review" &&
         item.kind !== "preview" &&
-        !(reviewFirst && (item.kind === "command" || item.kind === "rule") && item.fast !== true) &&
+        holdsTurn(prepared, item) &&
         !prepared.skipped.has(item.id) &&
         !deferredNow(item) &&
         !(blockerExhausted && waiting(item)) &&
@@ -949,7 +949,9 @@ function reportOf(
     .map((item) => item.id)
     .sort((left, right) => rank(order, left) - rank(order, right));
   const exhausted = prepared.required.filter(
-    (item) => statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max) === "exhausted",
+    (item) =>
+      holdsTurn(prepared, item) &&
+      statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max) === "exhausted",
   );
   const blocked =
     exhausted.length === 0 || max === null
@@ -1237,6 +1239,11 @@ function commandsPassed(
     );
 }
 
+function holdsTurn(prepared: Extract<Prepared, { kind: "ready" }>, item: Listed): boolean {
+  if (prepared.policy.review_first === undefined) return true;
+  return item.kind === "setup" || (item.kind === "command" && item.fast === true);
+}
+
 function commandPhases(
   prepared: Extract<Prepared, { kind: "ready" }>,
   memory: Map<string, ItemMemory>,
@@ -1246,6 +1253,7 @@ function commandPhases(
     (item) =>
       item.kind === "command" &&
       item.exec &&
+      holdsTurn(prepared, item) &&
       !prepared.skipped.has(item.id) &&
       !isDeferred(prepared, memory, item),
   );
@@ -1395,7 +1403,8 @@ async function runId(
     return result;
   };
   if (item.kind === "command") {
-    for (const phase of keepGoing ? [] : commandPhases(prepared, memory)) {
+    const ordered = !keepGoing && holdsTurn(prepared, item);
+    for (const phase of ordered ? commandPhases(prepared, memory) : []) {
       if (phase.includes(item)) break;
       const stuck = phase.find((step) => statusOf(memory.get(step.id), max) === "exhausted");
       if (stuck)
