@@ -7073,7 +7073,7 @@ export class Orchestrator {
             },
             rulesFirst,
             rulecheckScheduled: rulecheckScheduled && commit !== base,
-            rulecheckMode,
+            rulecheckMode: excluded.length ? "shadow" : rulecheckMode,
             ...(heldCheck === undefined || reverifyJobId === undefined
               ? {}
               : { probeJobId: reverifyJobId }),

@@ -222,3 +222,38 @@ test("a preview waiting for a person does not hold back the slow check", async (
   expect(result.outcome).not.toBe("accepted");
   expect(result.decision?.items.find((item) => item.id === "slow")?.state).toBe("passed");
 });
+
+test("a pending preview still lets a failed fast check and a finding come back in one handoff", async () => {
+  const { result } = await gate(true, { findings: [p2], failing: ["lint"] }, fixture(true, true));
+  expect(result.decision?.decision).toBe("rejected");
+  expect(result.handoff).toContain("lint");
+  expect(result.handoff).toContain("src.ts:1");
+});
+
+test("a bypass cannot waive a deferred Rulecheck that has no verdict", async () => {
+  const first = await gate(true, {}, fixture(true, true));
+  const fx = first.fx;
+  const unjudged = Promise.resolve<RulecheckEvaluation>({
+    outcome: "unjudged",
+    findings: [],
+    version: null,
+    stderrTail: "",
+    reason: "runner gone",
+    mode: "enforce",
+  });
+  const bypass: CloseoutBypass = {
+    questionId: "question",
+    taskId: "PAS-4059",
+    base: fx.base,
+    head: fx.head,
+    policyDigest: first.result.decision?.policy.digest ?? "",
+    checkIds: ["preview"],
+    actor: "person",
+    reason: "the preview was checked by hand",
+  };
+  const second = await gate(true, {}, fx, [bypass], unjudged);
+  expect(second.result.outcome).not.toBe("accepted");
+  expect(second.result.decision?.items.find((item) => item.id === "rulecheck")?.state).toBe(
+    "missing",
+  );
+});

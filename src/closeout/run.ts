@@ -175,9 +175,9 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
     throw error;
   }
   const late = input.rulecheck ? undefined : await input.rulecheckLater;
-  const evaluation = recordRulecheck(
-    late ? { ...input, rulecheck: late } : input,
-    applyBypasses(native, input.bypasses ?? []),
+  const evaluation = applyBypasses(
+    recordRulecheck(late ? { ...input, rulecheck: late } : input, native),
+    input.bypasses ?? [],
   );
   await seal(input.progress, evaluation.outcome);
   return evaluation;
@@ -1391,7 +1391,7 @@ function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument
 }
 
 function heldBack(document: DecisionDocument, later: ReadonlySet<string>): DecisionDocument {
-  return redecided(
+  const held = redecided(
     document,
     document.items.map((item) =>
       later.has(item.id) && (item.state === "missing" || item.state === "stale")
@@ -1399,6 +1399,13 @@ function heldBack(document: DecisionDocument, later: ReadonlySet<string>): Decis
         : item,
     ),
   );
+  const awaitsPerson = (item: CloseoutItem) =>
+    (item.kind === "evidence" || item.kind === "preview") && item.state === "missing";
+  return held.decision === "blocked" &&
+    held.items.some((item) => item.state === "failed") &&
+    held.items.every((item) => !BLOCKING_STATES.includes(item.state) || awaitsPerson(item))
+    ? { ...held, decision: "rejected" }
+    : held;
 }
 
 function redecided(document: DecisionDocument, items: DecisionDocument["items"]): DecisionDocument {
