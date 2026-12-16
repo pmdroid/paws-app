@@ -539,10 +539,11 @@ describe("closeout progress backend", () => {
               findings: [
                 {
                   severity: "P0" as const,
-                  location: "src/export.ts",
+                  location: "src/export.ts ghp_abcdefghijklmnopqrstuvwxyz",
                   explanation: "header row is missing",
                   evidence: "the export file has no header row",
                 },
+                { severity: "P1" as const, location: "a.ts", explanation: "x", evidence: "y" },
               ],
             };
           },
@@ -554,7 +555,8 @@ describe("closeout progress backend", () => {
       expect(row?.decision).toBe("rejected");
       expect(step).toMatchObject({ state: "failed", attempt: 1 });
       expect(step?.findings).toContain("header row is missing");
-      expect(step?.findingSeverities).toEqual(["P0"]);
+      expect(step?.findingSeverities).toEqual(["P0", "P1"]);
+      expect(step?.findingLocations).toEqual([null, "a.ts"]);
       expect(step?.evidencePath).toContain("/adversarial-review/1.json");
       expect(
         await readFile(evidenceFile(repo.pawsHome, step?.evidencePath ?? ""), "utf8"),
@@ -606,6 +608,9 @@ describe("closeout progress backend", () => {
       expect(step?.findings).toContain("retry budget spent");
       expect(step?.startedAt).not.toBeNull();
       expect(step?.finishedAt).toBeGreaterThan(step?.startedAt ?? 0);
+      await evaluateCandidate(evalInput(repo, createDbCloseoutProgress(db, "item-1")));
+      const kept = (await listCloseoutProgress(db))[0]?.steps.find((s) => s.kind === "review");
+      expect(kept).toMatchObject({ state: "exhausted", findingLocations: ["src/export.ts"] });
     } finally {
       await repo.cleanup();
     }
