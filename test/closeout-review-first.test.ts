@@ -202,7 +202,13 @@ test("a deferred Rulecheck lets the review start first and its findings join the
   const fx = fixture(true);
   const pending = gate(true, {}, fx, [], later);
   const finding = { path: "src.ts", line: 1, column: 1, ruleId: "no-change", remediation: "Undo" };
-  ruled({ outcome: "findings", findings: [finding], version: "1", stderrTail: "", mode: "enforce" });
+  ruled({
+    outcome: "findings",
+    findings: [finding],
+    version: "1",
+    stderrTail: "",
+    mode: "enforce",
+  });
   const { result, events } = await pending;
   expect(events).toContain("review done");
   expect(result.decision?.decision).toBe("rejected");
