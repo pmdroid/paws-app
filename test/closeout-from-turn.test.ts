@@ -5,9 +5,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate } from "../src/closeout";
+import { loggedSessionCloseout, runCloseoutGate } from "../src/closeout";
 import {
   createCloseoutSession,
+  trustedTurnPassIds,
   workspacePolicyFiles,
   type CloseoutSessionEvent,
   type TurnPass,
@@ -54,7 +55,30 @@ function policy(root: string): string {
   ].join("\n");
 }
 
-async function seed() {
+const THIRTEEN = Array.from({ length: 13 }, (_, index) => `check-${index + 1}`);
+
+function thirteen(root: string): string {
+  const mark = (id: string) =>
+    JSON.stringify(["sh", "-c", `echo ${id} >> ${path.join(root, "ran")}`]);
+  return [
+    'specVersion: "0.1"',
+    "setup:",
+    "  - id: install",
+    `    exec: ${mark("install")}`,
+    "    timeoutSeconds: 30",
+    "items:",
+    ...THIRTEEN.flatMap((id) => [
+      `  - id: ${id}`,
+      "    kind: command",
+      "    gate: beforePR",
+      `    exec: ${mark(id)}`,
+      "    timeoutSeconds: 30",
+    ]),
+    "",
+  ].join("\n");
+}
+
+async function seed(closeout = policy) {
   const root = mkdtempSync(path.join(tmpdir(), "paws-from-turn-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -65,7 +89,7 @@ async function seed() {
   await exec("git", ["init", "--bare", "-b", "main", path.join(root, "origin.git")]);
   await exec("git", ["clone", path.join(root, "origin.git"), dir]);
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
-  await writeFile(path.join(dir, ".agents/closeout.yaml"), policy(root));
+  await writeFile(path.join(dir, ".agents/closeout.yaml"), closeout(root));
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);
@@ -184,6 +208,57 @@ test("a pass on an uncommitted change is not kept", async () => {
   await writeFile(path.join(repo.root, "ok"), "");
   await writeFile(path.join(repo.dir, "draft.txt"), "acme draft\n");
   expect(await turn(repo.dir, ["lint"])).toEqual([]);
+}, 60_000);
+
+test("the runner skips the checks reused from the turn at this head and runs the rest", async () => {
+  const repo = await seed(thirteen);
+  const passes = (await turn(repo.dir, THIRTEEN)).map((pass) =>
+    pass.id === "check-13" ? { ...pass, rejected: "dirty" as const } : pass,
+  );
+  repo.ran();
+  const carried = await trustedTurnPassIds(repo.dir, passes, repo.input.base, repo.head);
+  expect(carried).toEqual(THIRTEEN.slice(0, 12));
+
+  const runner = createCloseoutSession(repo.dir, {
+    policy: async () => workspacePolicyFiles(repo.dir),
+    carried,
+  });
+  const report = await runner.runRemaining();
+  expect(repo.ran()).toEqual(["install", "check-13"]);
+
+  const result = await runCloseoutGate({
+    ...repo.input,
+    fromTurn: passes,
+    policyAtBase: true,
+    commandRunner: { runLogged: async (request) => loggedSessionCloseout(report, request) },
+  });
+  expect(result.outcome).toBe("accepted");
+  expect(repo.ran()).toEqual([]);
+  expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
+    ...THIRTEEN.slice(0, 12).map((id) => ({
+      id,
+      kind: "command" as const,
+      state: "passed" as const,
+      attempt: 1,
+      message: REUSED,
+    })),
+    {
+      id: "check-13",
+      kind: "command",
+      state: "passed",
+      attempt: 1,
+      message: "exited 0 In-turn reuse rejected because the in-turn worktree was dirty.",
+    },
+  ]);
+}, 60_000);
+
+test("an in-turn pass for an older head is not carried to the runner", async () => {
+  const repo = await seed(thirteen);
+  const passes = await turn(repo.dir, THIRTEEN);
+  await writeFile(path.join(repo.dir, "later.txt"), "acme later\n");
+  const head = await commit(repo.dir, "later");
+  expect(await trustedTurnPassIds(repo.dir, passes, repo.input.base, repo.head)).toHaveLength(13);
+  expect(await trustedTurnPassIds(repo.dir, passes, repo.input.base, head)).toEqual([]);
 }, 60_000);
 
 async function commit(dir: string, message: string): Promise<string> {
