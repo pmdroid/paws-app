@@ -86,7 +86,6 @@ describePglite((open) => {
         startedAt: 1,
         updatedAt: 3,
         finishedAt: 2,
-        evaluationStartedAt: null,
         steps: [],
       });
       expect(await db.run((q) => closeoutPolicyDigestsSteps(q, "item", "h1"))).toEqual({
@@ -96,7 +95,6 @@ describePglite((open) => {
       });
       await ensure(4, true);
       expect(await progress(db, "h1")).toMatchObject({ decision: null, finishedAt: null });
-      expect((await progress(db, "h1"))?.evaluationStartedAt).toBe(4);
       expect(await progress(db, "h2")).toBeNull();
     } finally {
       await close();
@@ -226,10 +224,13 @@ describePglite((open) => {
     try {
       const findings = "P1 a.ts:1: lost write\nP1 x.ts:9: not a finding\nP2 b.ts:2: slow";
       const review = step("review", { kind: "review", findings, findingSeverities: ["P1", "P2"] });
-      await upsert(db, "h1", { ...review, findingLocations: ["a.ts:1", "b.ts:2"] }, 1);
+      const located = { ...review, findingLocations: ["a.ts:1", "b.ts:2"] };
+      await upsert(db, "h1", { ...located, evaluatedAt: 7 }, 1);
+      await upsert(db, "h1", located, 3);
       await upsert(db, "h2", review, 2);
       const read = (await progress(db, "h1"))?.steps[0];
-      expect([read?.findings, read?.findingLocations]).toEqual([findings, ["a.ts:1", "b.ts:2"]]);
+      const back = [read?.findings, read?.findingLocations, read?.evaluatedAt];
+      expect(back).toEqual([findings, ["a.ts:1", "b.ts:2"], 7]);
       expect((await progress(db, "h2"))?.steps[0]?.findingLocations).toBeNull();
     } finally {
       await close();

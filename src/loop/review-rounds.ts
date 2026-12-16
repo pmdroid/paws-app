@@ -71,37 +71,36 @@ export function newP1sTwoRoundsRunning(
   const current = decided.findLast((run) => run.head === head);
   if (current === undefined) return null;
   const key = (run: CloseoutProgressRecord) => [run.itemId, run.taskId, run.policyDigest].join();
-  const after = (at: number | null | undefined) => (at ?? Infinity) > (since ?? -1);
-  const latest = [...new Map(decided.map((run) => [run.head, run])).values()].filter(
-    (run) => key(run) === key(current) && reviews(run).length > 0 && after(run.finishedAt),
-  );
-  if (latest.some((run) => run.evaluationStartedAt == null)) return null;
-  const rounds = latest
-    .filter((run) => after(run.evaluationStartedAt))
-    .toSorted((a, b) => a.evaluationStartedAt! - b.evaluationStartedAt!);
+  const scoped = decided.filter((run) => key(run) === key(current));
+  const rounds = [...new Map(scoped.map((run) => [run.head, run])).values()]
+    .filter((run) => reviews(run).length > 0 && started(run) > (since ?? -1))
+    .toSorted((a, b) => started(a) - started(b));
   if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
-  const unknown = (run: CloseoutProgressRecord) =>
-    reviews(run).some((step) => step.findingLocations?.includes(null) !== false);
-  if (rounds.slice(-3).some(unknown)) return null;
-  const locations = (run: CloseoutProgressRecord | undefined, p1s: boolean) =>
-    (run ? reviews(run) : [])
-      .filter((step) => !p1s || step.state === "failed")
-      .flatMap((step) =>
-        step
-          .findingLocations!.filter(
-            (_, at) =>
-              !p1s || (step.findingSeverities?.[at] === "P1" && !step.preExisting?.includes(at)),
-          )
-          .map((location) => location!.trim()),
-      );
   const fresh = (index: number) => {
-    const seen = new Set(locations(rounds[index - 1], false));
-    return locations(rounds[index], true).some((location) => !seen.has(location));
+    const seen = reviews(rounds[index - 1]).flatMap((step) => step.findingLocations ?? [null]);
+    if (seen.includes(null)) return false;
+    const known = new Set(seen.map((location) => location!.trim()));
+    return reviews(rounds[index]).some(
+      (step) =>
+        step.state === "failed" &&
+        step.findingLocations?.some(
+          (location, at) =>
+            location !== null &&
+            step.findingSeverities?.[at] === "P1" &&
+            !step.preExisting?.includes(at) &&
+            !known.has(location.trim()),
+        ),
+    );
   };
   return fresh(rounds.length - 1) && fresh(rounds.length - 2) ? rounds.length : null;
 }
 
-function reviews(run: CloseoutProgressRecord) {
+function started(run: CloseoutProgressRecord) {
+  const known = reviews(run).flatMap((step) => step.evaluatedAt ?? []);
+  return known.length > 0 ? Math.max(...known) : run.startedAt;
+}
+
+function reviews(run?: CloseoutProgressRecord) {
   const done = ["passed", "failed", "exhausted"];
-  return run.steps.filter((step) => step.kind === "review" && done.includes(step.state));
+  return (run?.steps ?? []).filter((step) => step.kind === "review" && done.includes(step.state));
 }

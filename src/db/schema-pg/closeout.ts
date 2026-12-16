@@ -31,7 +31,6 @@ export const closeoutProgress = pgTable(
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
     finishedAt: bigint("finished_at", { mode: "number" }),
     recheckDigest: text("recheck_digest"),
-    evaluationStartedAt: bigint("evaluation_started_at", { mode: "number" }),
   },
   (table) => [index("closeout_progress_item").on(table.itemId, table.updatedAt)],
 );

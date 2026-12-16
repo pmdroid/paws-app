@@ -61,6 +61,7 @@ export type CloseoutStepWrite = {
   findings: string | null;
   findingSeverities?: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
   findingLocations?: readonly (string | null)[] | null;
+  evaluatedAt?: number | null;
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;
@@ -88,7 +89,6 @@ export type CloseoutProgressRecord = CloseoutProgressIdentity & {
   itemId: string;
   decision: string | null;
   startedAt: number;
-  evaluationStartedAt?: number | null;
   updatedAt: number;
   finishedAt: number | null;
   steps: CloseoutStepRecord[];
@@ -160,7 +160,6 @@ export function* ensureCloseoutProgressSteps(
         startedAt: now,
         updatedAt: now,
         finishedAt: null,
-        evaluationStartedAt: reset ? now : null,
       })
       .onConflictDoUpdate({
         target: closeoutProgress.id,
@@ -169,7 +168,7 @@ export function* ensureCloseoutProgressSteps(
           base: identity.base,
           policyPath: sql`COALESCE(${identity.policyPath}, ${closeoutProgress.policyPath})`,
           recheckDigest: sql`COALESCE(${identity.recheckDigest ?? null}, ${closeoutProgress.recheckDigest})`,
-          ...(reset ? { decision: null, finishedAt: null, evaluationStartedAt: now } : {}),
+          ...(reset ? { decision: null, finishedAt: null } : {}),
         },
       }),
   );
@@ -299,6 +298,9 @@ function findingsFor(existing: ExistingStep | null, step: CloseoutStepWrite): st
       text: step.findings,
       severities: step.findingSeverities,
       ...(step.findingLocations ? { locations: step.findingLocations } : {}),
+      startedAt:
+        step.evaluatedAt ??
+        (existing ? reviewSnapshot({ ...existing, kind: "review" }).evaluatedAt : null),
     });
   if (step.kind === "review" && step.attempt > (existing?.attempt ?? 0)) return step.findings;
   if (step.findings !== null) return step.findings;
@@ -736,7 +738,6 @@ function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRec
     policyPath: run.policyPath,
     decision: run.decision,
     startedAt: run.startedAt,
-    evaluationStartedAt: run.evaluationStartedAt,
     updatedAt: run.updatedAt,
     finishedAt: run.finishedAt,
     steps: steps.map(mapStep),
@@ -791,7 +792,7 @@ export function pointerOf(row: {
 
 function reviewSnapshot(
   row: Pick<StepRow, "kind" | "attempt" | "findings">,
-): Pick<CloseoutStepRecord, "findings" | "findingSeverities" | "findingLocations"> {
+): Pick<CloseoutStepRecord, "findings" | "findingSeverities" | "findingLocations" | "evaluatedAt"> {
   if (row.kind !== "review") return { findings: row.findings };
   if (row.findings?.startsWith("{")) {
     try {
@@ -815,6 +816,7 @@ function reviewSnapshot(
             value.locations.every((l) => l === null || typeof l === "string")
               ? value.locations
               : null,
+          evaluatedAt: typeof value.startedAt === "number" ? value.startedAt : null,
         };
     } catch {
       return { findings: null, findingSeverities: null };
