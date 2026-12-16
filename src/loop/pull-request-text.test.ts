@@ -31,8 +31,10 @@ async function fixture(
     patch?: Promise<void>;
     state?: string;
     savedDescription?: string;
+    evidence?: string;
   } = {},
 ) {
+  const evidence = options.evidence ?? EVIDENCE;
   const { db, close } = await tempStore();
   closeStores.push(close);
   const tracker = createFakeTracker([
@@ -53,7 +55,7 @@ async function fixture(
   const published = publishedPullRequestBody({
     issue: "DEP-686",
     description: "Old",
-    evidence: EVIDENCE,
+    evidence,
   });
   if (options.pull !== false)
     await recordItemPullRequest(db, {
@@ -71,9 +73,9 @@ async function fixture(
         body: publishedPullRequestBody({
           issue: "DEP-686",
           description: "Old",
-          evidence: EVIDENCE,
+          evidence,
         }),
-        evidence: EVIDENCE,
+        evidence,
       },
       1,
     );
@@ -160,6 +162,19 @@ test("a saved title reaches the open pull request without a push", async () => {
   expect(sent.body.startsWith("Fixes DEP-686\n\nNew description\n\n")).toBe(true);
   expect(sent.body).toContain(EVIDENCE);
   expect(await getPullRequestText(f.db, f.itemId)).toMatchObject({ title: draft.title });
+});
+
+test("a draft update keeps the short Closeout headline and its report link as published", async () => {
+  const evidence = [
+    "**Closeout: accepted** at `474f2d1b` (base `0a1b2c3d`) · 0 fix attempts · 1 evaluations · normal · [Closeout report](<https://github.com/acme/monorepo/pull/12/artifacts/Paws%20Closeout>)",
+    "Credit: reviewed by @ada",
+  ].join("\n\n");
+  const f = await fixture({ evidence });
+  expect(await f.apply(draft)).toBe("updated");
+  expect((f.requests[1]!.body as { body: string }).body).toBe(
+    publishedPullRequestBody({ issue: "DEP-686", description: draft.body, evidence }),
+  );
+  expect((await getPullRequestText(f.db, f.itemId))?.evidence).toBe(evidence);
 });
 
 test("saving the same title and body again sends nothing", async () => {
