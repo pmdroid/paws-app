@@ -333,3 +333,94 @@ test("a claim that fails once leaves the event for a replay after the backoff in
     await close();
   }
 });
+
+function stopPoller(db: Db, delivered: string[], seen: () => boolean) {
+  return startCatchUpPoller({
+    source: {
+      poll: async () => ({
+        sessions: [],
+        issues: [],
+        comments: [],
+        activities: seen()
+          ? [
+              {
+                id: "acme-stop",
+                issueId: "acme-issue",
+                sessionId: "acme-session",
+                body: "",
+                signal: "stop",
+                updatedAtMs: Date.now() - 1_000,
+              },
+            ]
+          : [],
+        budget: null,
+        caughtUp: true,
+        queried: true,
+      }),
+    },
+    store: createInboxStore(db),
+    onEvent: async (event: AcceptedLinearEvent) => {
+      delivered.push(event.dedupeKey);
+    },
+    timer: false,
+  });
+}
+
+for (const order of ["webhook first", "poll first", "poll only"] as const)
+  test(`a stop the web replica and the worker poller both see is delivered once (${order})`, async () => {
+    const { web, workers, close } = await cluster();
+    const delivered: string[] = [];
+    let polled = order === "webhook first";
+    const poller = stopPoller(workers[0], delivered, () => polled);
+    const webhook = async () => {
+      const linear = await webReplica(web);
+      const response = await handleLinearWebhook(
+        signed(stopped(Date.now()), "acme-stop-delivery"),
+        SECRET,
+        linear.webhook,
+      );
+      expect(response.status).toBe(200);
+    };
+    try {
+      if (order === "webhook first") await webhook();
+      polled = true;
+      await poller.pollNow();
+      if (order === "poll first") await webhook();
+      await poller.pollNow();
+      await poller.replayUnhandled();
+      expect({ delivered, unhandled: await createInboxStore(web).listUnhandled() }).toEqual({
+        delivered: [order === "webhook first" ? "activity:acme-stop" : "activity:acme-stop:stop"],
+        unhandled: [],
+      });
+    } finally {
+      await poller.stop();
+      await close();
+    }
+  });
+
+test("a webhook stop and the polled copy recorded at once insert only one row to deliver", async () => {
+  const { web, workers, close } = await cluster();
+  const stop = (source: "webhook" | "poll", dedupeKey: string): AcceptedLinearEvent => ({
+    dedupeKey,
+    deliveryId: source === "webhook" ? "acme-stop-delivery" : null,
+    source,
+    action: "prompted",
+    sessionId: "acme-session",
+    issueId: "acme-issue",
+    activityId: "acme-stop",
+    body: "",
+    signal: "stop",
+    updatedAtMs: Date.now(),
+    payload: "{}",
+  });
+  try {
+    const committed = await Promise.all([
+      createInboxStore(web).commit(stop("webhook", "activity:acme-stop")),
+      createInboxStore(workers[0]).commit(stop("poll", "activity:acme-stop:stop")),
+    ]);
+    expect(committed.filter((each) => each.inserted)).toHaveLength(1);
+    expect(await createInboxStore(workers[1]).listUnhandled()).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});

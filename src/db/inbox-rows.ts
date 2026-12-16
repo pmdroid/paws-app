@@ -87,8 +87,8 @@ function staleReintake(payload: unknown): boolean {
 }
 
 function duplicateMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
-  if (event.signal === "stop") return null;
   const { action, source, sessionId, issueId, activityId, dedupeKey } = event;
+  if (event.signal === "stop") return stopMatch(event, other);
   if (action === "created" && issueId !== null && dedupeKey === `issue:${issueId}:intake`)
     return and(
       eq(other.action, "created"),
@@ -109,6 +109,16 @@ function duplicateMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL 
     )!;
   if (action === "prompted" && source === "poll" && dedupeKey === `activity:${activityId}`)
     return and(eq(other.source, "webhook"), eq(other.activityId, activityId!))!;
+  return null;
+}
+
+function stopMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
+  const { action, source, activityId, dedupeKey } = event;
+  if (action !== "prompted" || activityId === null) return null;
+  if (source === "poll" && dedupeKey === `activity:${activityId}:stop`)
+    return and(eq(other.source, "webhook"), eq(other.activityId, activityId))!;
+  if (source === "webhook" && dedupeKey === `activity:${activityId}`)
+    return and(eq(other.source, "poll"), eq(other.dedupeKey, `activity:${activityId}:stop`))!;
   return null;
 }
 
