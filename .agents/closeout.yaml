@@ -10,6 +10,8 @@ rerun:
     reviews: false
   ci:
     run: failed
+review_first:
+  since_reviews: [independent-review]
 setup:
   - id: install
     exec: ["bun", "install", "--frozen-lockfile"]
@@ -17,18 +19,21 @@ setup:
 items:
   - id: lint
     kind: command
+    fast: true
     gate: beforePR
     exec: ["bun", "run", "lint"]
     timeoutSeconds: 300
     ci: "lint, format, types, test, dashboard build"
   - id: format
     kind: command
+    fast: true
     gate: beforePR
     exec: ["bun", "run", "fmt:check"]
     timeoutSeconds: 300
     ci: "lint, format, types, test, dashboard build"
   - id: typecheck
     kind: command
+    fast: true
     gate: beforePR
     exec: ["bun", "run", "typecheck"]
     timeoutSeconds: 600
@@ -41,6 +46,7 @@ items:
     ci: "lint, format, types, test, dashboard build"
   - id: test
     kind: command
+    fast: true
     gate: beforePR
     exec: ["bun", "test", "--parallel=4", "--timeout=20000", "--no-orphans"]
     paths: ["**"]
