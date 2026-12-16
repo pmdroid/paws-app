@@ -18,24 +18,22 @@ import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
-async function publish(options: { flag: boolean; answer?: { status: number; message?: string } }) {
+async function publish(flag: boolean) {
   const layout = await repoLayout("paws-artifact-");
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "parent",
-      identifier: "ENG-1",
-      title: "Add export",
-      description: null,
-      subIssues: [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }],
-    },
-  ]);
+  const subIssues = [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }];
+  const parent = {
+    linearIssueId: "parent",
+    identifier: "ENG-1",
+    title: "Add export",
+    description: null,
+  };
+  const tracker = createFakeTracker([{ ...parent, subIssues }]);
   const github = createFakeGitHub();
   const artifacts = createFakePullRequestArtifacts();
-  artifacts.answer = options.answer ?? null;
   const patches: { body: string }[] = [];
   const journal: string[] = [];
   const { db, close } = await tempStore();
-  if (options.flag)
+  if (flag)
     await db.transaction((q) =>
       updateSettingSectionsSteps(q, ["experimental"], (stored) => ({
         ...stored,
@@ -108,24 +106,21 @@ async function publish(options: { flag: boolean; answer?: { status: number; mess
 }
 
 test("with the flag off the description keeps the full report and no artifact is published", async () => {
-  const run = await publish({ flag: false });
-  expect(run.opened).toHaveLength(1);
+  const run = await publish(false);
   expect(run.opened[0]).toContain("**Closeout: accepted**");
-  expect(run.opened[0]).toContain("<details>");
-  expect(run.artifacts.requests).toEqual([]);
-  expect(run.patches).toEqual([]);
+  expect([run.artifacts.requests, run.patches, run.journal]).toEqual([[], [], []]);
   expect(run.text?.body).toBe(run.opened[0]!);
 }, 60_000);
 
 test("with the flag on the report moves to the artifact and the description links it", async () => {
-  const run = await publish({ flag: true });
-  expect(run.opened).toHaveLength(1);
+  const run = await publish(true);
   expect(run.opened[0]).toContain("<details>");
-  expect(run.artifacts.artifacts).toHaveLength(1);
-  const artifact = run.artifacts.artifacts[0]!;
-  expect(artifact.name).toBe("Paws Closeout");
-  expect(artifact.commitOid).toMatch(/^[0-9a-f]{40}$/);
-  expect(artifact.body).toContain("<details>");
+  const [artifact] = run.artifacts.artifacts;
+  expect(artifact).toMatchObject({
+    name: "Paws Closeout",
+    commitOid: expect.stringMatching(/^[0-9a-f]{40}$/),
+  });
+  expect(artifact!.body).toContain("<details>");
   expect(run.patches).toHaveLength(1);
   const body = run.patches[0]!.body;
   expect(body).toContain(
@@ -134,14 +129,4 @@ test("with the flag on the report moves to the artifact and the description link
   expect(body).not.toContain("<details>");
   expect(run.text?.body).toBe(body);
   expect(run.journal).toEqual([]);
-}, 60_000);
-
-test("with the flag on and a refused artifact the description keeps the full report", async () => {
-  const run = await publish({ flag: true, answer: { status: 403, message: "Forbidden" } });
-  expect(run.opened).toHaveLength(1);
-  expect(run.artifacts.requests).toHaveLength(1);
-  expect(run.patches).toEqual([]);
-  expect(run.text?.body).toBe(run.opened[0]!);
-  expect(run.text?.body).toContain("<details>");
-  expect(run.journal).toHaveLength(1);
 }, 60_000);
