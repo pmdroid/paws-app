@@ -11517,23 +11517,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   async sweepHandMerges(): Promise<string[]> {
-    const entered = await sweepHandMerges({
+    return sweepHandMerges({
       store: this.store,
       read: (item, write) => this.mergedOutsideLane(item, undefined, write),
       now: () => this.now(),
       state: this.handMergeSweep,
       journal: this.options.journal ?? journal,
     });
-    for (const id of entered) {
-      const { item, repository } = await this.store.run(function* (q) {
-        return {
-          item: yield* getWorkItemSteps(q, id),
-          repository: yield* getWorkItemRepositorySteps(q, id),
-        };
-      });
-      if (item && repository) await this.completeMerge(item, repository);
-    }
-    return entered;
   }
 
   async checkPolicyBlocks(): Promise<void> {
