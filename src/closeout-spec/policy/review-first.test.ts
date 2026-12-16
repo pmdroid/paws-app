@@ -79,6 +79,13 @@ describe("review_first and fast", () => {
     expect(failure(`review_first: {}\n${ITEMS.replace("    fast: true\n", "")}`)).toBe(
       `${PUBLIC_POLICY_PATH}: review_first needs at least one fast command`,
     );
+    expect(
+      failure(
+        `review_first: {}\n${ITEMS.replace("    fast: true\n", '    fast: true\n    paths: ["src/**"]\n')}`,
+      ),
+    ).toBe(
+      `${PUBLIC_POLICY_PATH}: review_first needs at least one fast command without paths or except`,
+    );
     expect(failure(`review_first:\n  since_reviews: [missing]\n${ITEMS}`)).toBe(
       `${PUBLIC_POLICY_PATH}: review_first.since_reviews names missing, which is not a check`,
     );

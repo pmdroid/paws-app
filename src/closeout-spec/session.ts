@@ -924,6 +924,7 @@ function reportOf(
       retry_scope: scope,
       different_model: item.differentModel,
       ...(item.fast !== undefined ? { fast: item.fast } : {}),
+      ...(holdsTurn(prepared, item) ? {} : { holds_turn: false }),
       ...(deferred && deferredNow(item)
         ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
         : {}),

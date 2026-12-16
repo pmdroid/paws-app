@@ -399,8 +399,12 @@ function checkRerun(state: WalkState): string | undefined {
 
 function checkReviewFirst(state: WalkState): string | undefined {
   if (state.reviewFirst === undefined) return undefined;
-  if (!state.items.some((item) => item.kind === "command" && "fast" in item && item.fast === true))
-    return "review_first needs at least one fast command";
+  const fast = state.items.filter(
+    (item) => item.kind === "command" && "fast" in item && item.fast === true,
+  );
+  if (fast.length === 0) return "review_first needs at least one fast command";
+  if (fast.every((item) => item.paths !== undefined || item.except !== undefined))
+    return "review_first needs at least one fast command without paths or except";
   for (const id of state.reviewFirst.since_reviews ?? []) {
     const item = state.items.find((entry) => entry.id === id);
     if (item === undefined) return `review_first.since_reviews names ${id}, which is not a check`;

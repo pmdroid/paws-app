@@ -1340,3 +1340,49 @@ test("with review_first the turn waits only for fast commands", async () => {
   expect(after.required.find((item) => item.id === "behaviors-changed")?.status).toBe("exhausted");
   expect(await finish()).toBe("{}");
 });
+
+test("with review_first an exhausted fast check ends the turn while a slow one is unrun", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  writeFileSync(
+    join(repo, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "review_first: {}",
+      "items:",
+      "  - id: lint",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["false"]',
+      "    timeoutSeconds: 30",
+      "    fast: true",
+      "  - id: heavy",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["true"]',
+      "    timeoutSeconds: 30",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(join(repo, "src.txt"), "change\n");
+  const session = createCloseoutSession(repo, { policy: async () => workspacePolicyFiles(repo) });
+  for (let attempt = 0; attempt < 3; attempt++) await session.run("lint");
+  const report = JSON.parse(await session.report()) as {
+    pending: string[];
+    required: { id: string; status: string; holds_turn?: boolean }[];
+  };
+  expect(report.pending).toEqual([]);
+  expect(report.required.map(({ id, status, holds_turn }) => [id, status, holds_turn])).toEqual([
+    ["lint", "exhausted", undefined],
+    ["heavy", "missing", false],
+  ]);
+  const finish = () =>
+    finishAnswer(
+      session,
+      { itemId: "ENG-1", worktreePath: repo },
+      new AbortController().signal,
+      {},
+    );
+  expect(await finish()).toBe("{}");
+});
