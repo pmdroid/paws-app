@@ -65,6 +65,8 @@ test("members read experimental switches, only admins change them, and planning 
     mcpServers: false,
     slackAgent: false,
     pullRequestArtifacts: false,
+    itemSpendBudget: false,
+    agentTurnLimit: false,
     planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -78,6 +80,8 @@ test("members read experimental switches, only admins change them, and planning 
     mcpServers: false,
     slackAgent: false,
     pullRequestArtifacts: false,
+    itemSpendBudget: false,
+    agentTurnLimit: false,
     planningSessions: false,
   });
   expect(audits).toEqual([]);
@@ -89,6 +93,8 @@ test("members read experimental switches, only admins change them, and planning 
     mcpServers: false,
     slackAgent: false,
     pullRequestArtifacts: false,
+    itemSpendBudget: false,
+    agentTurnLimit: false,
     planningSessions: false,
   });
   expect(audits).toEqual([
@@ -134,6 +140,8 @@ test("members read experimental switches, only admins change them, and planning 
     mcpServers: false,
     slackAgent: false,
     pullRequestArtifacts: false,
+    itemSpendBudget: false,
+    agentTurnLimit: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);
@@ -315,4 +323,73 @@ test("the pull request artifacts switch is off unless stored as true, and the ro
   expect(audits.at(-1)).toBe(
     "settings.experimental: Set pull request artifacts (experimental) from on to off",
   );
+});
+
+test("the item spend budget and agent turn limit switches are off unless stored as true, and the route saves and audits each", async () => {
+  for (const sections of [{}, { experimental: {} }])
+    expect(storedExperimental(sections)).toMatchObject({
+      itemSpendBudget: false,
+      agentTurnLimit: false,
+    });
+  expect(
+    storedExperimental({ experimental: { item_spend_budget: true, agent_turn_limit: "true" } }),
+  ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
+  for (const key of ["itemSpendBudget", "agentTurnLimit"])
+    expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, slackAgent, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+    );
+
+  const home = tempHome();
+  const { db, close } = await tempStore();
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  cleanups.push(close, () => {
+    settings.release();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const audits: string[] = [];
+  const put = async (body: unknown) =>
+    (await handleExperimentalSettingsRequest(
+      new Request("http://127.0.0.1:8787/api/settings/experimental", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+        body: JSON.stringify(body),
+      }),
+      {
+        home,
+        csrfToken: "csrf",
+        role: "admin",
+        audit: async (action, subject) => {
+          audits.push(`${action}: ${subject}`);
+        },
+      },
+    ))!;
+
+  expect((await put({ itemSpendBudget: 1 })).status).toBe(400);
+  expect((await put({ agentTurnLimit: null })).status).toBe(400);
+  expect(await (await put({ itemSpendBudget: true })).json()).toMatchObject({
+    itemSpendBudget: true,
+    agentTurnLimit: false,
+  });
+  expect(await (await put({ agentTurnLimit: true })).json()).toMatchObject({
+    itemSpendBudget: true,
+    agentTurnLimit: true,
+  });
+  await put({ prLabelTool: true });
+  expect(experimentalSettings(home)).toMatchObject({
+    itemSpendBudget: true,
+    agentTurnLimit: true,
+    prLabelTool: true,
+  });
+  await put({ itemSpendBudget: false, agentTurnLimit: false });
+  expect(experimentalSettings(home)).toMatchObject({
+    itemSpendBudget: false,
+    agentTurnLimit: false,
+  });
+  expect(audits).toEqual([
+    "settings.experimental: Set the item spend budget (experimental) from off to on",
+    "settings.experimental: Set the agent turn limit (experimental) from off to on",
+    "settings.experimental: Set the pull request label tool (experimental) from off to on",
+    "settings.experimental: Set the item spend budget (experimental) from on to off",
+    "settings.experimental: Set the agent turn limit (experimental) from on to off",
+  ]);
 });
