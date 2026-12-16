@@ -60,7 +60,6 @@ import {
 } from "../closeout-spec";
 
 export type EvaluateInput = {
-  evaluatedAt?: number;
   rulecheck?: RulecheckEvaluation;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
@@ -157,13 +156,12 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
   const stopped = rejectedByRulecheck(input);
   if (stopped) return stopped;
   const running: RunningSteps = new Map();
-  const evaluatedAt = Date.now();
   let native: Evaluation;
   try {
     native = await evaluateUnsealed(
       input.progress === undefined
         ? input
-        : { ...input, progress: observe(input.progress, running), evaluatedAt },
+        : { ...input, progress: observe(input.progress, running) },
     );
   } catch (error) {
     const retrying = isTransient(error);
@@ -1108,7 +1106,6 @@ async function publishReviews(
           found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)) ??
           (item.state === "exhausted" ? [] : undefined),
         failOn: failOn.get(item.id) ?? null,
-        evaluatedAt: input.evaluatedAt ?? null,
         preExisting: found ? preExistingIndexes(found) : null,
       },
     );

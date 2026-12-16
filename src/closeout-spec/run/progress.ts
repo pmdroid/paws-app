@@ -46,7 +46,6 @@ export type CloseoutProgressStep = {
   /** Structured severities of this exact review attempt; absent on legacy results. */
   findingSeverities?: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
   findingLocations?: readonly (string | null)[] | null;
-  evaluatedAt?: number | null;
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;

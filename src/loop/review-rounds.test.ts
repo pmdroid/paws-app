@@ -338,7 +338,6 @@ function round(head: string, at: number, spec: string, extra: Partial<CloseoutSt
     findingSeverities: found.map(([severity]) => severity.slice(0, 2)),
     findingLocations: found.map(([, location]) => location),
     preExisting: found.flatMap(([severity], index) => (severity.endsWith("*") ? [index] : [])),
-    evaluatedAt: at,
     ...extra,
   } as CloseoutStepRecord;
   return {
@@ -373,11 +372,9 @@ test("rounds at or before the reset are dropped from the count and the compariso
   expect(detect(...runs.slice(0, 3))).toBeNull();
   expect(after(3, runs)).toBe(2);
   expect(after(4, runs)).toBeNull();
-  const early = round("h1", 10, "P1@a.ts:1", { startedAt: 15 });
-  early.steps.push({ ...early.steps[0]!, id: "security-review", startedAt: 30 });
-  expect(after(20, [early, round("h2", 40, "P1@b.ts:2")])).toBeNull();
   const reopened = { ...round("h1", 25, "P1@a.ts:1"), startedAt: 10 };
-  expect(after(20, [reopened, round("h2", 40, "P1@b.ts:2")])).toBe(2);
+  expect(after(20, [reopened, round("h2", 40, "P1@b.ts:2")])).toBeNull();
+  expect(after(20, [reopened, round("h2", 40, "P1@b.ts:2"), round("h3", 50, "P1@c.ts:3")])).toBe(2);
 });
 
 test("rounds share the head run's item, task and policy, and the latest decided run per head wins", () => {
@@ -404,21 +401,11 @@ test("rounds share the head run's item, task and policy, and the latest decided 
 });
 
 test("unknown locations block only the comparisons that need them", () => {
-  const legacy = round("h0", 1, "P1@a.ts:1", { findingLocations: null, evaluatedAt: null });
+  const legacy = round("h0", 1, "P1@a.ts:1", { findingLocations: null });
   const known = series("a", "b", "c");
   expect(detect(legacy, ...known.slice(0, 2))).toBeNull();
   expect(detect(legacy, ...known)).toBe(4);
   expect(after(1, [legacy, ...known.slice(0, 2)])).toBe(2);
-  const rerun = { ...legacy, head: "h2", startedAt: 30, finishedAt: 30 };
-  const rerunAfter = [round("h1", 25, "P1@a.ts:1"), rerun, round("h3", 40, "P1@b.ts:1")];
-  expect(after(20, rerunAfter)).toBeNull();
-  expect(after(20, rerunAfter.with(1, legacy))).toBe(2);
-  const late = [40, 50, 60].map((at, i) => round(`h${i + 1}`, at, `P1@${i}.ts:1`));
-  expect(after(20, [{ ...legacy, startedAt: 10, finishedAt: 30 }, ...late])).toBe(3);
-  const republished = { ...legacy, startedAt: 10, finishedAt: 10, updatedAt: 17 };
-  expect(after(15, [republished, round("h1", 20, "P1@a.ts:1"), round("h2", 30, "P1@b.ts:1")])).toBe(
-    2,
-  );
   const blocked = round("h1", 1, "P1@a.ts:1");
   blocked.steps.push(
     round("h1", 1, "P2@b.ts:2", { id: "security-review", state: "blocked" }).steps[0]!,

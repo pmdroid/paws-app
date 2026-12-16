@@ -556,8 +556,7 @@ describe("closeout progress backend", () => {
       expect(step).toMatchObject({ state: "failed", attempt: 1 });
       expect(step?.findings).toContain("header row is missing");
       expect(step?.findingSeverities).toEqual(["P0", "P1"]);
-      const marks = [step?.findingLocations, typeof step?.evaluatedAt];
-      expect(marks).toEqual([[null, "a.ts"], "number"]);
+      expect(step?.findingLocations).toEqual([null, "a.ts"]);
       expect(step?.evidencePath).toContain("/adversarial-review/1.json");
       expect(
         await readFile(evidenceFile(repo.pawsHome, step?.evidencePath ?? ""), "utf8"),

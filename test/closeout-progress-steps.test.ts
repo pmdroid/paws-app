@@ -225,22 +225,13 @@ describePglite((open) => {
       const findings = "P1 a.ts:1: lost write\nP1 x.ts:9: not a finding\nP2 b.ts:2: slow";
       const review = step("review", { kind: "review", findings, findingSeverities: ["P1", "P2"] });
       const located = { ...review, findingLocations: ["a.ts:1", "b.ts:2"] };
-      await upsert(db, "h1", { ...located, evaluatedAt: 7 }, 1);
-      await upsert(db, "h1", located, 3);
+      await upsert(db, "h1", located, 1);
       await upsert(db, "h2", review, 2);
       const read = (await progress(db, "h1"))?.steps[0];
-      const back = [read?.findings, read?.findingLocations, read?.evaluatedAt];
-      expect(back).toEqual([findings, ["a.ts:1", "b.ts:2"], 7]);
-      const bare = { ...located, findingSeverities: undefined, findings: null };
-      await upsert(db, "h1", { ...bare, evaluatedAt: 20 }, 4);
-      const rerun = (await progress(db, "h1"))?.steps[0];
-      const again = [rerun?.findings, rerun?.findingLocations, rerun?.evaluatedAt];
-      expect(again).toEqual([findings, ["a.ts:1", "b.ts:2"], 20]);
-      await upsert(db, "h2", { ...review, findingSeverities: undefined, evaluatedAt: 9 }, 5);
-      expect((await progress(db, "h2"))?.steps[0]).toMatchObject({ findings, evaluatedAt: 9 });
+      expect([read?.findings, read?.findingLocations]).toEqual([findings, ["a.ts:1", "b.ts:2"]]);
       expect((await progress(db, "h2"))?.steps[0]?.findingLocations).toBeNull();
       const empty = { ...review, findings: null, findingSeverities: [], findingLocations: [] };
-      await upsert(db, "h3", { ...empty, state: "exhausted", evaluatedAt: 11 }, 6);
+      await upsert(db, "h3", { ...empty, state: "exhausted" }, 3);
       expect((await progress(db, "h3"))?.steps[0]?.findingLocations).toEqual([]);
     } finally {
       await close();
