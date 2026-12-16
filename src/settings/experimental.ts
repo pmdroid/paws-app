@@ -28,6 +28,8 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   mcpServers: "MCP servers",
   slackAgent: "the Slack agent and connections",
   pullRequestArtifacts: "pull request artifacts",
+  itemSpendBudget: "the item spend budget",
+  agentTurnLimit: "the agent turn limit",
 };
 
 /**

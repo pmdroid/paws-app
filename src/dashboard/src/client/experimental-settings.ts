@@ -9,6 +9,8 @@ type Flags = {
   prLabelTool: boolean;
   linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
+  itemSpendBudget?: boolean;
+  agentTurnLimit?: boolean;
   moveStoredSessions: boolean;
   mcpServers?: boolean;
   slackAgent?: boolean;
@@ -112,6 +114,20 @@ export function createExperimentalSettings() {
             hint: "Paws publishes its Closeout report, checks and evidence as an artifact on the pull request's Artifacts tab, and the description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
             on: flags.pullRequestArtifacts === true,
             save: flag("pullRequestArtifacts", "Pull request artifacts"),
+          },
+          {
+            id: "item-spend-budget",
+            label: "Item spend budget",
+            hint: "Stops an item at the dollar budget set by <code>limits.item_spend_usd</code> in paws.yaml and asks in Linear whether to keep going or stop. With this off, the budget is never enforced.",
+            on: flags.itemSpendBudget === true,
+            save: flag("itemSpendBudget", "Item spend budget"),
+          },
+          {
+            id: "agent-turn-limit",
+            label: "Agent turn limit",
+            hint: "Asks before an item passes the turn count set by <code>limits.item_turns</code> in paws.yaml. With this off, the limit is never enforced.",
+            on: flags.agentTurnLimit === true,
+            save: flag("agentTurnLimit", "Agent turn limit"),
           },
           {
             id: "move-stored-sessions",
