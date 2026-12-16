@@ -25,6 +25,8 @@ import {
   type ConfirmedRemoteMerge,
   type Db,
   type TaskMergeSettings,
+  type Q,
+  type Steps,
   type WorkItemRecord,
   getItemCandidate,
   recordItemCandidateSteps,
@@ -176,6 +178,7 @@ export type MergeCapabilities = OrderCapabilities & {
   policyFixAttempts?(item: WorkItemRecord): Promise<number>;
   ciRerunLimit?(item: WorkItemRecord): Promise<number | undefined>;
   completed(): unknown;
+  announceMerged?(q: Q, item: WorkItemRecord): Steps<void>;
 };
 
 async function reviewBeforePublish(
@@ -943,7 +946,7 @@ async function completeMerged(
   caps: MergeCapabilities,
 ): Promise<void> {
   const completed = await store.transaction((q) =>
-    completeMergedItemSteps(q, { itemId: item.id, now: caps.now() }),
+    completeMergedItemSteps(q, { itemId: item.id, now: caps.now(), announce: caps.announceMerged }),
   );
   if (completed) await caps.completed();
 }

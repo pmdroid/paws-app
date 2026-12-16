@@ -9312,6 +9312,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         policyFixAttempts: (item) => this.fixRoundLimit(item),
         ciRerunLimit: async (item) => (await this.repositoryLimits(item.id))?.ci_reruns,
         completed: () => this.dispatch(),
+        announceMerged: (q, current) => this.announceMergedSteps(q, current),
       },
     );
     const step = await trackReadinessReads(markRead, advance);
