@@ -385,3 +385,29 @@ test("plain text answers a Linear link question for an allowed member", async ()
   });
   expect((await getQuestion(db, question.id))?.status).toBe("answered");
 });
+
+test("a Linear reply of the plain Split label selects Split when Split leads as recommended", async () => {
+  const { db, itemId } = await asked(undefined, "question");
+  expect(await closeLinkAsksOnHead(db, itemId, "1234567abcdef", NOW + 1)).toBe(1);
+  const item = (await getWorkItem(db, itemId))!;
+  const { question } = await db.transaction((q) =>
+    askWithLinkSteps(q, {
+      item,
+      runId: item.currentRunId,
+      kind: "rounds",
+      head: "1234567abcdef",
+      detail: "",
+      rounds: {
+        ...{ rounds: [{ head: "1234567abcdef", findings: 2, lines: 840 }], open: [] },
+        ...{ bugClass: null, limit: 4, handoff: "", split: 3 },
+        recommendSplit: "The last round's diff is 840 lines.",
+      },
+      publicUrl: "https://paws.example/",
+      now: NOW + 2,
+    }),
+  );
+  expect(question.options[0]).toBe("Split the issue");
+  const reply = await linearReplies(db);
+  expect(await reply("Split the issue", question)).toBe(true);
+  expect(await getLinkAsk(db, question.id)).toMatchObject({ decision: "split", decidedBy: "lead" });
+});

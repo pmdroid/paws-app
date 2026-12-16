@@ -58,6 +58,8 @@ export type LinkAskRounds = {
   /** The findings as the fixer gets them, for the restart. */
   handoff: string;
   split?: number;
+  /** Why the question recommends Split, shown to the person. Split leads the options when set. */
+  recommendSplit?: string;
   early?: number;
   seen?: string[];
 };

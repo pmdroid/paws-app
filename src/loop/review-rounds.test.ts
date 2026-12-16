@@ -17,7 +17,13 @@ import { getQuestion } from "../questions";
 import { saveSchedulingContextSteps } from "../scheduler";
 import { recoveryOptions } from "./closeout-recovery";
 import { decideLinkAsk, guideLinkAsk } from "./link-ask";
-import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
+import {
+  askReviewRounds,
+  newP1sInLatestRound,
+  newP1sTwoRoundsRunning,
+  reviewRoundLimit,
+  splitRecommendation,
+} from "./review-rounds";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -420,4 +426,32 @@ test("unknown locations block only the comparisons that need them", () => {
   expect(detect(redacted, ...known.slice(1))).toBeNull();
   const hidden = round("h2", 2, "P0@z.ts:1 P1@b.ts:1", { findingLocations: [null, "b.ts:1"] });
   expect(detect(round("h1", 1, "P1@a.ts:1"), hidden)).toBe(2);
+});
+
+test("Split is recommended over 600 lines or after new P1s, and only when Split is offered", () => {
+  const last = (lines?: number) => [
+    { head: "h1", findings: 1, lines: 100 },
+    { head: "h2", findings: 1, lines },
+  ];
+  const recommend = (lines: number | undefined, newP1s: boolean, split?: number) =>
+    splitRecommendation(
+      { rounds: last(lines), ...(split === 0 ? {} : { split: split ?? 3 }) },
+      newP1s,
+    );
+  expect(recommend(840, false)).toBe("The last round's diff is 840 lines.");
+  expect(recommend(840, true)).toBe("The last round's diff is 840 lines.");
+  expect(recommend(600, false)).toBeUndefined();
+  expect(recommend(600, true)).toBe("The last round found new P1s.");
+  expect(recommend(undefined, true)).toBe("The last round found new P1s.");
+  expect(recommend(undefined, false)).toBeUndefined();
+  expect(recommend(840, true, 0)).toBeUndefined();
+  const exhausted = (head: string, at: number, spec: string) =>
+    round(head, at, spec, { state: "exhausted" });
+  const fresh = (...runs: CloseoutProgressRecord[]) =>
+    newP1sInLatestRound(runs, "item", runs.at(-1)!.head);
+  expect(fresh(...series("a", "b"))).toBe(true);
+  expect(fresh(...series("a", "a"))).toBe(false);
+  // The budget-ending round is published as exhausted with its findings.
+  expect(fresh(round("h1", 1, "P1@a.ts:1"), exhausted("h2", 2, "P1@b.ts:2"))).toBe(true);
+  expect(fresh(round("h1", 1, "P1@a.ts:1"), round("h2", 2, "P1@a.ts:1 P2@c.ts:3"))).toBe(false);
 });
