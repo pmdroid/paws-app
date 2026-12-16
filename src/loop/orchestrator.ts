@@ -826,6 +826,7 @@ import {
   type PullCommentFilter,
 } from "./pull-comments";
 import { pullRequestScreenshots } from "./pull-screenshots";
+import { closeoutEvidence, publishCloseoutArtifact } from "./pull-request-artifact";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
   readPendingFeedback,
@@ -9675,20 +9676,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(this.options.journal ? { journal: this.options.journal } : {}),
     });
     if (await this.stopped(item.id)) return { kind: "obsolete" };
-    const evidence = [
-      formatStoredPullRequestCloseout(summary, riskLine(risk)),
-      await visualReviewPullRequestNote(
+    const report = {
+      closeout: formatStoredPullRequestCloseout(summary, riskLine(risk)),
+      visualReview: await visualReviewPullRequestNote(
         this.store,
         item,
         this.options.evidence?.publicUrl ?? null,
         this.now(),
       ),
       screenshots,
-      policy ? policyPullRequestCredit(policy) : "",
-      openFindingsSection(open),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+      credit: policy ? policyPullRequestCredit(policy) : "",
+      findings: openFindingsSection(open),
+    };
+    const evidence = closeoutEvidence(report);
     const title = draft?.title ?? item.title;
     const member =
       facts.pull || item.linkedPull
@@ -9771,6 +9771,33 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (obsolete) return { kind: "obsolete" };
     if (!published.published)
       return { kind: "failed", reason: "publish", message: published.reason };
+    const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
+    const shown = storedExperimental(
+      await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
+    ).pullRequestArtifacts
+      ? await publishCloseoutArtifact({
+          pull: {
+            client: github.client,
+            ...this.gitHubCredentials(github),
+            owner: repository.owner,
+            repo: repository.repo,
+            number: published.pull.number,
+            signal: live.controller.signal,
+          },
+          itemId: item.id,
+          issue: item.linearIdentifier,
+          head: published.head,
+          title,
+          ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
+          linked: Boolean(item.linkedPull),
+          report,
+          shown: published.pull.evidence ?? evidence,
+          publishable: this.pullRequestPublishable(item.id),
+          ...(this.options.journal ? { journal: this.options.journal } : {}),
+        })
+      : (published.pull.evidence ?? evidence);
+    const current = await this.store.run((q) => this.publicationStateSteps(q, item.id, live));
+    if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
     await this.store.run(function* (q) {
       if (newPublication)
@@ -9795,12 +9822,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             title,
             body: publishedPullRequestBody({
               issue: item.linearIdentifier,
-              ...(draft
-                ? { description: withLeftForLater(draft.body, draft.remaining ?? []) }
-                : {}),
-              evidence: published.pull.evidence ?? evidence,
+              ...(description === undefined ? {} : { description }),
+              evidence: shown,
             }),
-            evidence: published.pull.evidence ?? evidence,
+            evidence: shown,
           },
           now(),
         );

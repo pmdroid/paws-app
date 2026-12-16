@@ -129,5 +129,8 @@ function writesPullText(request: {
   if (request.method === "PATCH" && edit) return { number: Number(edit[1]) };
   const comment = /\/issues\/(\d+)\/comments$/.exec(path);
   if (request.method === "POST" && comment) return { number: Number(comment[1]) };
+  const artifact = /\/pulls\/(\d+)\/artifacts\/[^/]+$/.exec(path);
+  if (request.method === "PUT" && artifact) return { number: Number(artifact[1]) };
+  if (request.method === "PATCH" && /\/issues\/comments\/\d+$/.test(path)) return { number: null };
   return null;
 }
