@@ -12,6 +12,7 @@ export type CloseoutRunInput = {
   baseSha: string;
   headSha: string;
   rulecheck?: RulecheckEvaluation;
+  rulecheckLater?: Promise<RulecheckEvaluation>;
   route?: GateInput["route"];
 };
 
@@ -51,6 +52,7 @@ export function createCloseoutGate(options: CloseoutGateOptions): CloseoutGate {
         await gate({
           ...options,
           ...(input.rulecheck ? { rulecheck: input.rulecheck } : {}),
+          ...(input.rulecheckLater ? { rulecheckLater: input.rulecheckLater } : {}),
           worktree: input.worktree,
           ...(input.mirror ? { mirror: input.mirror } : {}),
           taskId: input.taskId,

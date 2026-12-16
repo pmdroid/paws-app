@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { runCloseoutGate } from "../src/closeout";
-import type { CloseoutBypass } from "../src/closeout";
+import type { CloseoutBypass, RulecheckEvaluation } from "../src/closeout";
 import type { CloseoutProgressStep, Finding, LoggedCommandRequest } from "../src/closeout-spec";
 
 const skill = ".agents/skills/review/SKILL.md";
@@ -14,7 +14,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(reviewFirst: boolean) {
+function fixture(reviewFirst: boolean, preview = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-review-first-"));
   roots.push(root);
   const repo = join(root, "repo");
@@ -50,6 +50,7 @@ function fixture(reviewFirst: boolean) {
         independence: { differentSession: true, differentModel: true },
         failOn: "P2",
       },
+      ...(preview ? [{ id: "preview", kind: "preview", gate: "beforePR", approval: "human" }] : []),
     ],
   };
   writeFileSync(join(repo, ".agents/closeout.yaml"), JSON.stringify(policy));
@@ -68,6 +69,7 @@ async function gate(
   outcome: { findings?: Finding[]; failing?: string[] } = {},
   fx = fixture(reviewFirst),
   bypasses: CloseoutBypass[] = [],
+  rulecheckLater?: Promise<RulecheckEvaluation>,
 ) {
   const events: string[] = [];
   const reviewAtSlow: (string | undefined)[] = [];
@@ -80,6 +82,7 @@ async function gate(
     candidate: { session: "implementer", model: "implementer", provider: "fixture" },
     pawsHome: join(fx.root, "paws"),
     bypasses,
+    ...(rulecheckLater ? { rulecheckLater } : {}),
     progress: {
       async begin() {},
       async step(_identity, step) {
@@ -191,4 +194,25 @@ test("a bypass for the failed fast check runs the held-back check instead of wai
   const second = await gate(true, { failing: ["lint"] }, first.fx, [approval(first.fx)]);
   expect(second.events).toContain("slow:lint");
   expect(second.result.outcome, second.result.summary).toBe("accepted");
+});
+
+test("a deferred Rulecheck lets the review start first and its findings join the handoff", async () => {
+  let ruled!: (check: RulecheckEvaluation) => void;
+  const later = new Promise<RulecheckEvaluation>((resolve) => (ruled = resolve));
+  const fx = fixture(true);
+  const pending = gate(true, {}, fx, [], later);
+  const finding = { path: "src.ts", line: 1, column: 1, ruleId: "no-change", remediation: "Undo" };
+  ruled({ outcome: "findings", findings: [finding], version: "1", stderrTail: "", mode: "enforce" });
+  const { result, events } = await pending;
+  expect(events).toContain("review done");
+  expect(result.decision?.decision).toBe("rejected");
+  expect(result.handoff).toContain("[no-change]");
+  expect(events.some((event) => event.startsWith("slow"))).toBe(false);
+});
+
+test("a preview waiting for a person does not hold back the slow check", async () => {
+  const { result, events } = await gate(true, {}, fixture(true, true));
+  expect(events).toContain("slow:lint");
+  expect(result.outcome).not.toBe("accepted");
+  expect(result.decision?.items.find((item) => item.id === "slow")?.state).toBe("passed");
 });

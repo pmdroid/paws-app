@@ -7024,6 +7024,8 @@ export class Orchestrator {
       stepId?: string,
       excluded: readonly string[] = [],
     ): Promise<string | undefined> => {
+      if (excluded.length > 200 || excluded.some((id) => id.length > 200))
+        return Promise.resolve("the policy holds back more commands than the runner can skip");
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
       const key = `${commit}${later ? `:${stepId}` : ""}${excluded.length ? ` -${excluded.join(",")}` : ""}`;
       let checks = runnerChecks.get(key);
@@ -7081,7 +7083,7 @@ export class Orchestrator {
                     ...new Set([
                       ...carried.map((entry) => entry.id),
                       ...turned.filter((id) => id.length <= 200),
-                      ...excluded.filter((id) => id.length <= 200),
+                      ...excluded,
                     ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
@@ -7256,6 +7258,7 @@ export class Orchestrator {
         : null;
     try {
       let rulecheck: GateResult["rulecheck"];
+      let rulecheckLater: Promise<NonNullable<GateResult["rulecheck"]>> | undefined;
       const recordedReport =
         decide && this.options.remoteExecution ? await savedReport(head) : undefined;
       let decideFromReport = decide && (!this.options.remoteExecution || Boolean(recordedReport));
@@ -7269,15 +7272,26 @@ export class Orchestrator {
               undefined,
               base,
             );
-        const reason = recordedRulecheck
-          ? undefined
-          : await runnerResults(
-              head,
-              undefined,
-              required?.ok && required.reviewFirst
-                ? [...required.reviewFirst.fast, ...required.reviewFirst.rest]
-                : [],
-            );
+        const unjudged = (reason: string, mode = rulecheckMode) => ({
+          outcome: "unjudged" as const,
+          findings: [],
+          version: null,
+          stderrTail: "",
+          reason,
+          mode,
+        });
+        if (!recordedRulecheck && required?.ok && required.reviewFirst)
+          rulecheckLater = runnerResults(head, undefined, required.reviewFirst.rest).then(
+            async (failed) => {
+              const saved = failed ? undefined : await savedReport(head);
+              const found = saved ? readRulecheckResult(saved) : undefined;
+              if (failed) return unjudged(failed, "enforce");
+              return found ? { ...found, mode: rulecheckMode } : unjudged("no result");
+            },
+            (error: unknown) =>
+              unjudged(error instanceof Error ? error.message : String(error), "enforce"),
+          );
+        const reason = recordedRulecheck || rulecheckLater ? undefined : await runnerResults(head);
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {
@@ -7294,15 +7308,21 @@ export class Orchestrator {
           result.reportPath = await writeVerdictReport(reportDir, result);
           return { decision: "blocked", exhausted: false, summary, result };
         }
-        const latestReport = recordedRulecheck ? undefined : await savedReport(head);
+        const latestReport =
+          recordedRulecheck || rulecheckLater ? undefined : await savedReport(head);
         const result =
           recordedRulecheck ?? (latestReport ? readRulecheckResult(latestReport) : undefined);
-        rulecheck = {
-          ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
-          mode: rulecheckMode,
-        };
+        if (!rulecheckLater)
+          rulecheck = {
+            ...(result ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
+            mode: rulecheckMode,
+          };
       }
-      const evaluated = { ...request, ...(rulecheck ? { rulecheck } : {}) };
+      const evaluated = {
+        ...request,
+        ...(rulecheck ? { rulecheck } : {}),
+        ...(rulecheckLater ? { rulecheckLater } : {}),
+      };
       if (repository)
         this.waitForPolicyRead(
           `${repository.owner}/${repository.repo}/.agents/closeout.yaml`,

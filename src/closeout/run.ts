@@ -62,6 +62,7 @@ import {
 
 export type EvaluateInput = {
   rulecheck?: RulecheckEvaluation;
+  rulecheckLater?: Promise<RulecheckEvaluation>;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
   worktree: string;
@@ -108,6 +109,7 @@ export type Evaluation = {
 export type GateInput = {
   ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
+  rulecheckLater?: Promise<RulecheckEvaluation>;
   rulecheckItemUrl?: string;
   signal?: AbortSignal;
   checkoutExclusions?: readonly string[];
@@ -172,9 +174,13 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
     await seal(input.progress, retrying ? "running" : "blocked");
     throw error;
   }
-  const evaluation = applyBypasses(native, input.bypasses ?? []);
+  const late = input.rulecheck ? undefined : await input.rulecheckLater;
+  const evaluation = recordRulecheck(
+    late ? { ...input, rulecheck: late } : input,
+    applyBypasses(native, input.bypasses ?? []),
+  );
   await seal(input.progress, evaluation.outcome);
-  return recordRulecheck(input, evaluation);
+  return evaluation;
 }
 
 async function stopRunning(
@@ -352,10 +358,20 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     const settled = (item: CloseoutItem) =>
       item.state === "passed" || item.state === "skipped" || waived.has(item.id);
     if (decision.items.every((item) => !later.has(item.id) || settled(item))) return decision;
-    const others = decision.items.filter((item) => !later.has(item.id) && !waived.has(item.id));
-    if (others.some((item) => item.state === "failed" || item.state === "exhausted"))
+    const others = decision.items.filter(
+      (item) =>
+        !later.has(item.id) &&
+        !waived.has(item.id) &&
+        item.kind !== "evidence" &&
+        item.kind !== "preview",
+    );
+    const ruled = await input.rulecheckLater;
+    if (
+      (ruled && !rulecheckPasses(ruled, ruled.mode)) ||
+      others.some((item) => item.state === "failed" || item.state === "exhausted")
+    )
       return heldBack(decision, later);
-    if (!others.filter((item) => item.kind !== "evidence").every(settled)) return decision;
+    if (!others.every(settled)) return decision;
     await publishReviews(input, decision, reviewFindings, reviewAttempts, metrics);
     const shown = input.progress
       ? withoutSteps(
@@ -497,7 +513,8 @@ export async function decideCloseoutGate(input: GateInput): Promise<GateResult> 
       return finalResult(input, "invalid", 0, 0, "", null, message);
     }
   }
-  const candidate = { ...input, head };
+  const late = input.rulecheck ? undefined : await input.rulecheckLater;
+  const candidate = { ...input, head, ...(late ? { rulecheck: late } : {}) };
   const evaluation =
     rejectedByRulecheck(candidate) ?? recordRulecheck(candidate, await decideRecorded(candidate));
   if (input.reportDir) {
@@ -1243,22 +1260,20 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
     ...(check.reason === undefined ? {} : { reason: scrub(check.reason) }),
   };
   const { decision } = evaluation;
+  const passes = rulecheckPasses(rulecheck, rulecheck.mode);
+  const items = decision?.items.concat({
+    id: "rulecheck",
+    kind: "rulecheck",
+    state: passes ? "passed" : rulecheck.outcome === "findings" ? "failed" : "missing",
+    message: rulecheckSummary(rulecheck),
+  });
+  if (!decision || !items) return { ...evaluation, rulecheck, decision };
+  if (passes || decision.decision === "blocked")
+    return { ...evaluation, rulecheck, decision: { ...decision, items } };
   return {
     ...evaluation,
+    ...finish(redecided(decision, items), input.base, input.head, evaluation.reviewFindings),
     rulecheck,
-    decision: decision && {
-      ...decision,
-      items: decision.items.concat({
-        id: "rulecheck",
-        kind: "rulecheck",
-        state: rulecheckPasses(rulecheck, rulecheck.mode)
-          ? "passed"
-          : rulecheck.outcome === "findings"
-            ? "failed"
-            : "missing",
-        message: rulecheckSummary(rulecheck),
-      }),
-    },
   };
 }
 
