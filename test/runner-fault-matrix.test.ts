@@ -89,7 +89,11 @@ type Fault =
   | "sealed-deadline"
   | "sealed-below-minimum"
   | "sealed-refused"
-  | "sealed-restart";
+  | "sealed-restart"
+  | "sealed-ack-lost"
+  | "sealed-outage"
+  | "sealed-late-result"
+  | "checkpoint-bundle";
 
 const RUN_LOST = "The runner lost this run after it restarted; continuing from the branch.";
 const SILENT_RUN_MS = 300;
@@ -191,6 +195,51 @@ test("a refused publication of a lost run's candidate reruns its turn once", asy
     result.thoughts.filter((body) => body === RUN_LOST),
     result.detail,
   ).toEqual([RUN_LOST]);
+}, 60_000);
+
+test("a push that landed but was never acknowledged is retried without a second branch update", async () => {
+  const result = await runRemoteFault("sealed-ack-lost");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.pushes, result.detail).toBe(2);
+  expect(result.branchUpdates, result.detail).toBe(1);
+  expect(result.results, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+}, 60_000);
+
+test("a GitHub outage during publication recovery is retried until the candidate is published once", async () => {
+  const result = await runRemoteFault("sealed-outage");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.pushes, result.detail).toBe(3);
+  expect(result.branchUpdates, result.detail).toBe(1);
+  expect(result.results, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+}, 60_000);
+
+test("a late result from the lost runner is fenced and the recovered publication stands", async () => {
+  const result = await runRemoteFault("sealed-late-result");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.errors, result.detail).toEqual([]);
+  expect(result.lateResult, result.detail).toMatch(/^(refused|duplicate)/);
+  expect(result.resultShas, result.detail).toEqual([result.candidateSha]);
+  expect(result.branchUpdates, result.detail).toBe(1);
+  expect(result.turns, result.detail).toBe(1);
+  expect(result.thoughts, result.detail).not.toContain(RUN_LOST);
+}, 60_000);
+
+test("a runner lost after a checkpoint whose hidden ref is gone restarts from its stored bundle", async () => {
+  const result = await runRemoteFault("checkpoint-bundle");
+  expect(result.state, result.detail).toBe("merge_queue");
+  expect(result.checkpointSha, result.detail).toMatch(/^[a-f0-9]{40}$/);
+  expect(result.restoredFromBundle, result.detail).toEqual({
+    sha: result.checkpointSha!,
+    expected: null,
+  });
+  expect(result.recovered?.restore, result.detail).toBe(result.checkpointSha!);
+  expect(result.recovered?.prompt, result.detail).toContain(
+    restoredCheckpointNote(result.checkpointSha!),
+  );
 }, 60_000);
 
 test("a runner that loses each attempt asks after three attempts", async () => {
@@ -570,7 +619,10 @@ async function runRemoteFault(fault: Fault) {
     stopCheckpoint: null as boolean | null,
     recovered: null as { restore: string | undefined; prompt: string } | null,
     pushes: 0,
+    branchUpdates: 0,
     turns: 0,
+    lateResult: null as string | null,
+    restoredFromBundle: null as { sha: string; expected: string | null } | null,
     takeOvers: 0,
     issueVmChecks: 0,
   };
@@ -582,6 +634,7 @@ async function runRemoteFault(fault: Fault) {
     fault === "silent-live" ||
     fault === "below-minimum-expired" ||
     fault === "deadline" ||
+    fault === "checkpoint-bundle" ||
     sealed ||
     hung;
   const live = new Map<
@@ -621,11 +674,20 @@ async function runRemoteFault(fault: Fault) {
   const bundles = createRunBundles({ db, work, objects, key: randomBytes(32) });
   const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
     runner.pushes++;
+    if (fault === "sealed-outage" && runner.pushes <= 2)
+      throw new Error("GitHub git push failed with status 502");
     const tip = await gitRef(`refs/heads/${ref}`);
-    if (tip !== expected && tip !== stored.candidateSha) throw new BranchMovedError(ref, tip);
+    // As publishStoredBundle: a branch already at the candidate is published.
+    if (tip === stored.candidateSha) return;
+    if (tip !== expected) throw new BranchMovedError(ref, tip);
     await beforePush({ git: (args) => git(["-C", source, ...args]) });
     await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
+    runner.branchUpdates++;
+    if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
+      throw new Error("GitHub git push: the connection closed before the server replied");
   };
+  // The lost runner's own submission of its sealed result, with the grant it held.
+  let late: (() => Promise<void>) | null = null;
   const tracker = createFakeTracker([
     {
       linearIssueId: "issue",
@@ -635,12 +697,18 @@ async function runRemoteFault(fault: Fault) {
       subIssues: [],
     },
   ]);
-  const recovery = publicationRecoveryHandler(
+  const publishLost = publicationRecoveryHandler(
     db,
     publish,
     (q, id, ws) => work.scopeSteps(q, id, ws),
     clockNow,
   );
+  const recovery: typeof publishLost = async (job, context) => {
+    const submit = late;
+    late = null;
+    await submit?.();
+    return publishLost(job, context);
+  };
   const outbox = new OutboxDispatcher(db, systemClock);
   let reviews = 0;
   function startWorker(instanceId: string, offlineIssueVm = false) {
@@ -684,6 +752,32 @@ async function runRemoteFault(fault: Fault) {
                   await git(["--git-dir", origin, "show", "-s", "--format=%s%n%P", sha])
                 ).split("\n");
                 return { subject: subject!, parents: parents?.split(" ") ?? [] };
+              },
+            }),
+            ...(fault === "checkpoint-bundle" && {
+              async storedCheckpoint(itemId: string, ws: string, sha: string) {
+                const stored = await bundles.latest(itemId, ws, "checkpoint", sha);
+                return (
+                  stored && {
+                    ...stored,
+                    async publish(
+                      ref: string,
+                      expected: string | null,
+                      beforePush: () => Promise<void>,
+                    ) {
+                      const file = join(root, `${stored.id}.restore.bundle`);
+                      writeFileSync(
+                        file,
+                        Buffer.concat(await Array.fromAsync(bundles.read(stored))),
+                      );
+                      await git(["--git-dir", origin, "bundle", "unbundle", file]);
+                      await beforePush();
+                      await git(["--git-dir", origin, "update-ref", ref, stored.candidateSha]);
+                      runner.restoredFromBundle = { sha: stored.candidateSha, expected };
+                      return true;
+                    },
+                  }
+                );
               },
             }),
           }),
@@ -900,7 +994,10 @@ async function runRemoteFault(fault: Fault) {
           : { ...receipt(command), candidateSha, closeoutReport: passedReport(candidateSha) },
     });
   }
-  async function checkpoint(command: Extract<RunnerCommand, { type: "run" }>) {
+  async function checkpoint(
+    command: Extract<RunnerCommand, { type: "run" }>,
+    beforeReport?: (sha: string) => Promise<void>,
+  ) {
     const branch = (await getWorkItem(db, command.itemId))!.branchName;
     await git(["-C", source, "checkout", "-q", "--detach", command.repository.baseSha]);
     writeFileSync(join(source, "saved.txt"), "saved before the agent hung\n");
@@ -909,6 +1006,7 @@ async function runRemoteFault(fault: Fault) {
     const sha = await git(["-C", source, "rev-parse", "HEAD"]);
     await git(["-C", source, "push", "-q", origin, `${sha}:refs/paws/checkpoints/${branch}`]);
     runner.checkpointSha = sha;
+    await beforeReport?.(sha);
     await work.event({
       runnerId,
       runId: command.runId,
@@ -1108,12 +1206,28 @@ async function runRemoteFault(fault: Fault) {
           const sha256 = createHash("sha256").update(bytes).digest("hex");
           const at = { generation: command.generation, kind: "candidate" as const, sequence: 0 };
           const data = bytes.toString("base64");
+          const outcome = { ...receipt(command), closeoutReport: passedReport(candidateSha) };
           await bundles.upload(access, { ...at, offset: 0, sha256, data });
           await bundles.finish(access, {
             ...{ ...at, sizeBytes: bytes.length, sha256, baseSha: command.repository.baseSha },
             ...{ candidateSha, expectedHead: null },
-            outcome: { ...receipt(command), closeoutReport: passedReport(candidateSha) },
+            outcome,
           });
+          if (fault === "sealed-late-result")
+            late = () =>
+              results
+                .submit({
+                  ...{ runnerId, runId: command.runId, generation: command.generation },
+                  ...{ token: access.token, result: { ...outcome, candidateSha } },
+                })
+                .then(
+                  (submitted) => {
+                    runner.lateResult = submitted.duplicate ? "duplicate" : "accepted";
+                  },
+                  (error: unknown) => {
+                    runner.lateResult = `refused: ${String(error)}`;
+                  },
+                );
           const { branchName } = (await getWorkItem(db, command.itemId))!;
           if (fault === "sealed-deadline") holdRecoveryUntil = Date.now() + 3_000;
           if (fault === "sealed-below-minimum") {
@@ -1123,6 +1237,61 @@ async function runRemoteFault(fault: Fault) {
           }
           if (fault === "sealed-refused")
             await git(["--git-dir", origin, "update-ref", `refs/heads/${branchName}`, main]);
+          await db.run((q) =>
+            q.exec(
+              q.orm
+                .update(q.t.runnerCommand)
+                .set({ acknowledgedAt: Date.now() - 2 * RUNNER_LIVE_GRACE_MS })
+                .where(eq(q.t.runnerCommand.id, command.id)),
+            ),
+          );
+          continue;
+        }
+        if (fault === "checkpoint-bundle" && runner.faulty) {
+          // The runner saves a checkpoint with its bundle, then is lost with the hidden ref.
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          const grant = { runnerId, runId: command.runId, commandId: command.id };
+          const access = {
+            ...grant,
+            token: (await work.issueGrant({ ...grant, generation: command.generation })).token,
+          };
+          const baseSha = command.repository.baseSha;
+          await checkpoint(command, async (sha) => {
+            const file = join(root, `${command.id}.checkpoint.bundle`);
+            await git(["-C", source, "bundle", "create", "-q", file, `${baseSha}..HEAD`]);
+            const bytes = readFileSync(file);
+            const sha256 = createHash("sha256").update(bytes).digest("hex");
+            const at = { generation: command.generation, kind: "checkpoint" as const, sequence: 1 };
+            await bundles.upload(access, {
+              ...at,
+              offset: 0,
+              sha256,
+              data: bytes.toString("base64"),
+            });
+            await bundles.finish(access, {
+              ...{ ...at, sizeBytes: bytes.length, sha256, baseSha, candidateSha: sha },
+              ...{ expectedHead: null, outcome: null },
+            });
+          });
+          await waitFor(
+            async () =>
+              (await getWorkItem(db, command.itemId))?.checkpoint?.wipCommit ===
+              runner.checkpointSha,
+          );
+          const { branchName } = (await getWorkItem(db, command.itemId))!;
+          await git([
+            "--git-dir",
+            origin,
+            "update-ref",
+            "-d",
+            `refs/paws/checkpoints/${branchName}`,
+          ]);
+          terminated.push({
+            runId: command.runId,
+            generation: command.generation,
+            commandId: command.id,
+          });
           await db.run((q) =>
             q.exec(
               q.orm
@@ -1234,7 +1403,10 @@ async function runRemoteFault(fault: Fault) {
             )
           ).some((candidate) => candidate.id === runnerId && candidate.reason === "outdated");
         }
-        if (fault === "silent-hung-checkpoint" && runner.checkpointSha)
+        if (
+          (fault === "silent-hung-checkpoint" || fault === "checkpoint-bundle") &&
+          runner.checkpointSha
+        )
           runner.recovered = { restore: command.restoreCheckpoint?.sha, prompt: command.prompt };
         await deliver(command);
       }
@@ -1322,7 +1494,14 @@ async function runRemoteFault(fault: Fault) {
       stopCheckpoint: runner.stopCheckpoint,
       recovered: runner.recovered,
       pushes: runner.pushes,
+      branchUpdates: runner.branchUpdates,
       turns: runner.turns,
+      lateResult: runner.lateResult,
+      restoredFromBundle: runner.restoredFromBundle,
+      candidateSha,
+      resultShas: (await db.run((q) => q.all(q.orm.select().from(q.t.runnerResult)))).map(
+        (row) => (row.payload as { candidateSha?: string }).candidateSha,
+      ),
       takeOvers: runner.takeOvers,
       issueVmChecks: runner.issueVmChecks,
       results: (await db.run((q) => q.all(q.orm.select().from(q.t.runnerResult)))).length,
