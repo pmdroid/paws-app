@@ -12579,7 +12579,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     if (
       exceeded &&
-      exceeded.runId === current?.runId &&
+      (exceeded.runId === current?.runId ||
+        roles.every((role) => {
+          const restored = current?.snapshot?.profiles[role];
+          return restored !== undefined && matches(restored, exceeded[role]);
+        })) &&
       !problems &&
       !matches(exceeded.implementer, exceeded.reviewer) &&
       workspaceProfileAllowed(exceeded.implementer, allowed) &&

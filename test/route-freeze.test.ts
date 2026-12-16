@@ -104,10 +104,11 @@ async function fixture(
       options.classification ?? { mode: "code", estimate },
     );
   const internal = orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
+    ensureRun(item: WorkItemRecord, fresh?: boolean): Promise<{ id: string }>;
+    saveProfileSnapshot(runId: string, snapshot: object): Promise<void>;
   };
-  const start = async () => {
-    const run = await internal.ensureRun((await getWorkItem(db, item.id))!);
+  const start = async (fresh = false) => {
+    const run = await internal.ensureRun((await getWorkItem(db, item.id))!, fresh);
     return {
       id: run.id,
       snapshot: (await db.run((q) => getRunProfileSteps(q, run.id))) as {
@@ -134,6 +135,7 @@ async function fixture(
   return {
     start,
     applySettings,
+    save: (runId: string, snapshot: object) => internal.saveProfileSnapshot(runId, snapshot),
     lines: () => lines.filter((line) => /^(route|repository profile)/.test(line)),
   };
 }
@@ -165,6 +167,33 @@ test("applying Settings to a waiting run keeps the routed implementer", async ()
   expect(snapshot.sources.implementer).toBe("route");
   expect(snapshot.route).toMatchObject({ name: "infra", unrouted: implementer });
   expect((await f.start()).id).toBe(id);
+});
+
+test("a scope restart keeps the unrouted pair through a refresh after main drops its declaration", async () => {
+  const options = { yaml: `agents:\n  implementer: { agent: grok, model: big }\n${ROUTING}` };
+  const f = await fixture(options);
+  const { id, snapshot } = await f.start();
+  const declared = { agent: "grok", model: "big" };
+  await f.save(id, {
+    ...snapshot,
+    routeDisabled: "scope_exceeded",
+    routeExceeded: {
+      runId: id,
+      rule: "infra",
+      reason: "3 files, over max_files 2.",
+      implementer: declared,
+      reviewer,
+      sources: { implementer: "repository", reviewer: "workspace" },
+    },
+  });
+  options.yaml = `agents:\n${ROUTING}`;
+  const fresh = await f.start(true);
+  expect(fresh.snapshot.profiles.implementer).toMatchObject(declared);
+  await f.applySettings();
+  const { snapshot: refreshed } = await f.start();
+  expect(refreshed.profiles.implementer).toMatchObject(declared);
+  expect(refreshed.profiles.reviewer).toMatchObject(reviewer);
+  expect(refreshed.route).toEqual({ none: "route infra disabled: scope exceeded" });
 });
 
 test("a route whose model resolves to the reviewer's gives no route", async () => {
