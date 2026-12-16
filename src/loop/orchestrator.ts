@@ -470,6 +470,7 @@ import {
   retryNote,
   transientRetryDelayMs,
   RunnerCommandRejectedError,
+  UserFacingError,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -1562,9 +1563,18 @@ export class Orchestrator {
     const openQuestion = prompt
       ? await this.store.run((q) => findOpenQuestionSteps(q, prompt.sessionId))
       : null;
+    const beforeStop =
+      prompt !== null &&
+      (await this.promptPredatesStop(
+        prompt.sessionId,
+        "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
+          ? event.activityCreatedAtMs
+          : event.updatedAtMs,
+      ));
     if (
       prompt &&
       !openQuestion &&
+      !beforeStop &&
       (await this.projectPlanPrompt(event, prompt.sessionId, prompt.body))
     )
       return;
@@ -1573,12 +1583,7 @@ export class Orchestrator {
       event.sessionId &&
       event.body !== null &&
       openQuestion?.kind !== "link" &&
-      !(await this.promptPredatesStop(
-        event.sessionId,
-        "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
-          ? event.activityCreatedAtMs
-          : event.updatedAtMs,
-      )) &&
+      !beforeStop &&
       !(
         prompt &&
         (await this.store.run((q) => closedLinearChoiceSteps(q, prompt.sessionId, prompt.body)))
@@ -2028,8 +2033,12 @@ export class Orchestrator {
       });
     });
     await this.flush();
-    if ((await this.store.run((q) => outboxKeyStatusSteps(q, key))) !== "sent")
-      throw new Error("Paws hasn't told Linear yet that this message wasn't delivered.");
+    if ((await this.store.run((q) => outboxKeyStatusSteps(q, key))) === "sent") return;
+    const pending = new UserFacingError(
+      "Paws hasn't told Linear yet that this message wasn't delivered.",
+    );
+    pending.reported = true;
+    throw pending;
   }
 
   private async projectPlanPrompt(

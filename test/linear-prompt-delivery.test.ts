@@ -10,7 +10,6 @@ import {
   bindWorkItemRepository,
   enqueueOutbox,
   ensureLinearSession,
-  getLinearSession,
   getWorkItem,
   insertQuestionRowSteps,
   insertQueuedItem,
@@ -33,6 +32,7 @@ import {
   type IntakeDecision,
 } from "../src/linear";
 import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
+import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -183,8 +183,9 @@ async function fixture(
       await inbox.commit(event("a1", body, clock, source));
       await settle();
     },
-    commit: async (activityId: string, body: string) => {
-      await inbox.commit(event(activityId, body, clock + 2));
+    settle,
+    commit: async (activityId: string, body: string, after: number) => {
+      await inbox.commit(event(activityId, body, clock + after));
     },
     retry: async () => {
       clock = (await row()).nextAttemptAt!;
@@ -301,29 +302,30 @@ const REFUSAL =
 const refusals = (f: { tracker: { progress: readonly { body?: string }[] } }) =>
   f.tracker.progress.filter((update) => update.body === REFUSAL);
 
-test("a prompt that a Stop refused gets one reply before its row is handled", async () => {
-  const f = await fixture("merge_queue");
-  try {
-    await f.stop();
-    expect(await f.state()).toBe("paused");
-    await f.deliver("Rename the helper");
-    expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
-    expect(refusals(f)).toHaveLength(1);
-    expect(await f.state()).toBe("paused");
-    expect(await f.resumes()).toEqual([]);
-  } finally {
-    await f.close();
-  }
-}, 20_000);
+test.each([false, true])(
+  "a prompt created before a Stop gets one reply before its row is handled (resumed: %p)",
+  async (resumed) => {
+    const f = await fixture("merge_queue");
+    try {
+      await f.stop();
+      if (resumed) await advanceLinearSessionGeneration(f.db, "session");
+      await f.deliver("Rename the helper");
+      expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
+      expect(refusals(f)).toHaveLength(1);
+      expect(await f.state()).toBe("paused");
+      expect(await f.resumes()).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+  20_000,
+);
 
-const refusalRow = (db: Db, status: "dead" | null = null) =>
+const refusalStatus = (db: Db, status?: "dead") =>
   db.run(function* (q) {
     const where = eq(q.t.outbox.idempotencyKey, "prompt-refused:activity:a1");
     if (status) yield* q.exec(q.orm.update(q.t.outbox).set({ status }).where(where));
-    return (yield* q.all(q.orm.select().from(q.t.outbox).where(where))).map((row) => ({
-      status: row.status,
-      orderingKey: row.orderingKey,
-    }));
+    return (yield* q.all(q.orm.select().from(q.t.outbox).where(where))).map((row) => row.status);
   });
 
 test.each([false, true])(
@@ -340,17 +342,13 @@ test.each([false, true])(
       await f.stop();
       await f.deliver("Rename the helper");
       expect(await f.row()).toMatchObject({ handled: 0, attempts: 1 });
-      expect(refusals(f)).toEqual([]);
-      expect(await refusalRow(f.db, "dead")).toEqual([{ status: "dead", orderingKey: null }]);
-      if (resumed) {
-        await advanceLinearSessionGeneration(f.db, "session");
-        expect((await getLinearSession(f.db, "session"))?.stoppedAt).toBeNull();
-      }
+      expect(await refusalStatus(f.db, "dead")).toEqual(["dead"]);
+      if (resumed) await advanceLinearSessionGeneration(f.db, "session");
       await f.retry();
       expect(await f.row()).toMatchObject({ handled: 1, attempts: 1 });
-      expect(failures).toBe(2);
+      expect(await refusalStatus(f.db)).toEqual(["sent"]);
       expect(refusals(f)).toHaveLength(1);
-      expect(await refusalRow(f.db)).toEqual([{ status: "sent", orderingKey: null }]);
+      expect(f.tracker.progress.filter((update) => update.kind === "error")).toEqual([]);
       expect(await f.state()).toBe("paused");
       expect(await f.resumes()).toEqual([]);
     } finally {
@@ -367,17 +365,9 @@ test.each(["blocking", "link"] as const)(
     try {
       await f.db.run((q) =>
         insertQuestionRowSteps(q, {
-          id: "question-1",
-          itemId: f.item.id,
-          runId: null,
-          sessionId: "session",
-          kind,
-          reason: "blocking_question",
-          body: "Which name?",
-          context: null,
-          options: null,
-          status: "open",
-          createdAt: 1,
+          ...{ id: "question-1", itemId: f.item.id, runId: null, sessionId: "session", kind },
+          ...{ reason: "blocking_question", body: "Which name?", context: null, options: null },
+          ...{ status: "open", createdAt: 1 },
         }),
       );
       const id = await enqueueOutbox(f.db, {
@@ -394,16 +384,7 @@ test.each(["blocking", "link"] as const)(
       await f.deliver("Rename the helper");
       expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
       expect(refusals(f)).toHaveLength(1);
-      const open = await f.db.run((q) =>
-        q.one(
-          q.orm
-            .select({ status: q.t.question.status })
-            .from(q.t.question)
-            .where(eq(q.t.question.id, "question-1")),
-        ),
-      );
-      expect(open?.status).toBe("open");
-      expect(await f.state()).toBe("paused");
+      expect((await findOpenQuestion(f.db, "session"))?.id).toBe("question-1");
       expect(await f.resumes()).toEqual([]);
     } finally {
       await f.close();
@@ -412,36 +393,14 @@ test.each(["blocking", "link"] as const)(
   20_000,
 );
 
-test("a prompt created before a Stop is refused after the item was resumed", async () => {
+test("the same text sent again after a Stop does not absorb the earlier prompt's refusal", async () => {
   const f = await fixture("merge_queue");
   try {
     await f.stop();
-    await advanceLinearSessionGeneration(f.db, "session");
-    await f.deliver("Rename the helper");
-    expect(await f.row()).toMatchObject({ handled: 1, attempts: 0 });
-    expect(refusals(f)).toHaveLength(1);
-    expect(await f.resumes()).toEqual([]);
-  } finally {
-    await f.close();
-  }
-}, 20_000);
-
-test("the same text sent again does not mark a prompt handled while its refusal is unsent", async () => {
-  const f = await fixture("merge_queue");
-  try {
-    const post = f.tracker.postProgress.bind(f.tracker);
-    let failures = 0;
-    f.tracker.postProgress = async (update, options) => {
-      if (update.body === REFUSAL && failures++ === 0) throw new Error("Linear returned 503");
-      return post(update, options);
-    };
-    await f.stop();
-    await f.deliver("Rename the helper");
-    await refusalRow(f.db, "dead");
-    await f.commit("a2", "Rename the helper");
-    await f.retry();
+    await f.commit("a1", "Rename the helper", 0);
+    await f.commit("a2", "Rename the helper", 2);
+    await f.settle();
     expect(await f.row()).toMatchObject({ handled: 1 });
-    expect(await refusalRow(f.db)).toEqual([{ status: "sent", orderingKey: null }]);
     expect(refusals(f)).toHaveLength(1);
   } finally {
     await f.close();

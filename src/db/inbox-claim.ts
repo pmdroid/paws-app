@@ -3,6 +3,7 @@ import {
   count,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -150,6 +151,17 @@ export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
                 and(
                   eq(q.t.outbox.idempotencyKey, sql`'prompt-refused:' || ${inboxEvent.dedupeKey}`),
                   ne(q.t.outbox.status, "sent"),
+                ),
+              ),
+          ),
+          notExists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(q.t.linearStopReceipt)
+              .where(
+                and(
+                  eq(q.t.linearStopReceipt.sessionId, inboxEvent.sessionId),
+                  gte(q.t.linearStopReceipt.createdAt, inboxEvent.updatedAtMs),
                 ),
               ),
           ),
