@@ -34,11 +34,7 @@ function closeoutArtifactBody(report: CloseoutReport): string {
     .join("\n\n");
 }
 
-function shortCloseoutEvidence(
-  shown: string,
-  report: CloseoutReport,
-  url: string,
-): string | null {
+function shortCloseoutEvidence(shown: string, report: CloseoutReport, url: string): string | null {
   const moved = [report.closeout, report.visualReview, report.screenshots]
     .filter(Boolean)
     .join("\n\n");
