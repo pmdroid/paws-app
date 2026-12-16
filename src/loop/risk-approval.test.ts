@@ -337,8 +337,8 @@ test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async 
   expect((await getLinkAsk(db, question.id))?.detail).toBe(
     `High-risk paths changed: \`session.ts\`.\n\nThis file doesn't parse: ${error}`,
   );
-  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation");
-  expect((elicitation?.payload as { body: string }).body).toContain(
+  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation")!;
+  expect((elicitation.payload as { body: string }).body).toContain(
     `This file doesn't parse: ${error}`,
   );
 });
