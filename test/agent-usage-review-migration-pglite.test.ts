@@ -32,7 +32,7 @@ async function migratedBefore(dir: string, tag: string) {
 
 test("the upgrade leaves reviewer usage out of the item's spend after its command was pruned", async () => {
   const dir = join(tempHome(), "pglite");
-  const old = await migratedBefore(dir, "0150_item_spend_budget");
+  const old = await migratedBefore(dir, "0151_item_spend_budget");
   await sqlRun(old.store, "SET session_replication_role = replica");
   for (const id of ["review", "implement"])
     await sqlRun(
