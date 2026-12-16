@@ -127,7 +127,7 @@ export async function claimNextInboxEvent(
   return store.run((q) => claimNextInboxEventSteps(q, claim, acknowledgementOnly));
 }
 
-export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
+export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string, createdAtMs?: number) {
   const { inboxEvent } = q.t;
   const later = alias(inboxEvent, "later");
   const row = yield* q.one(
@@ -161,7 +161,7 @@ export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
               .where(
                 and(
                   eq(q.t.linearStopReceipt.sessionId, inboxEvent.sessionId),
-                  gte(q.t.linearStopReceipt.createdAt, inboxEvent.updatedAtMs),
+                  gte(q.t.linearStopReceipt.createdAt, createdAtMs ?? inboxEvent.updatedAtMs),
                 ),
               ),
           ),
@@ -180,8 +180,12 @@ export function* newerDuplicatePromptSteps(q: Q, dedupeKey: string) {
   return row?.dedupeKey ?? null;
 }
 
-export async function newerDuplicatePrompt(store: Db, dedupeKey: string): Promise<string | null> {
-  return store.run((q) => newerDuplicatePromptSteps(q, dedupeKey));
+export async function newerDuplicatePrompt(
+  store: Db,
+  dedupeKey: string,
+  createdAtMs?: number,
+): Promise<string | null> {
+  return store.run((q) => newerDuplicatePromptSteps(q, dedupeKey, createdAtMs));
 }
 
 export function* inboxBacklogSteps(q: Q, now: number) {

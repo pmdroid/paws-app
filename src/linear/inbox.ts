@@ -53,7 +53,7 @@ export type InboxStore = {
   setCursor(name: string, cursorMs: number): Promise<void>;
   clearCursor(name: string): Promise<void>;
   get(dedupeKey: string): Promise<AcceptedLinearEvent | null>;
-  newerDuplicatePrompt(dedupeKey: string): Promise<string | null>;
+  newerDuplicatePrompt(dedupeKey: string, createdAtMs?: number): Promise<string | null>;
   duplicateOf(dedupeKey: string): Promise<string | null>;
   sessionWebhookSince(sessionId: string, sinceMs: number): Promise<boolean>;
 };
@@ -117,7 +117,8 @@ export function createInboxStore(db: Db): InboxStore {
     getCursor: (name) => syncCursor(db, name),
     setCursor: (name, cursorMs) => setSyncCursor(db, name, cursorMs),
     clearCursor: (name) => clearSyncCursor(db, name),
-    newerDuplicatePrompt: (dedupeKey) => newerDuplicatePrompt(db, dedupeKey),
+    newerDuplicatePrompt: (dedupeKey, createdAtMs) =>
+      newerDuplicatePrompt(db, dedupeKey, createdAtMs),
     duplicateOf: (dedupeKey) => queuedDuplicateOf(db, dedupeKey),
     sessionWebhookSince: (sessionId, sinceMs) => sessionWebhookSince(db, sessionId, sinceMs),
     async get(dedupeKey) {

@@ -146,6 +146,7 @@ async function fixture(
     body: string,
     updatedAtMs: number,
     source: "webhook" | "poll" = "webhook",
+    createdAtMs = updatedAtMs,
   ) => ({
     dedupeKey: `activity:${activityId}`,
     deliveryId: source === "webhook" ? `delivery-${activityId}` : null,
@@ -160,6 +161,7 @@ async function fixture(
     payload: JSON.stringify({
       type: "AgentSessionEvent",
       ...scope,
+      activityCreatedAtMs: createdAtMs,
       agentSession: { id: "session", issue: { id: issueId, team: { id: "team" } } },
     }),
   });
@@ -184,8 +186,8 @@ async function fixture(
       await settle();
     },
     settle,
-    commit: async (activityId: string, body: string, after: number) => {
-      await inbox.commit(event(activityId, body, clock + after));
+    commit: async (activityId: string, body: string, after: number, created = after) => {
+      await inbox.commit(event(activityId, body, clock + after, "webhook", clock + created));
     },
     retry: async () => {
       clock = (await row()).nextAttemptAt!;
@@ -393,12 +395,12 @@ test.each(["blocking", "link"] as const)(
   20_000,
 );
 
-test("the same text sent again after a Stop does not absorb the earlier prompt's refusal", async () => {
+test("the same text sent again after a Stop does not absorb a prompt created before it", async () => {
   const f = await fixture("merge_queue");
   try {
     await f.stop();
-    await f.commit("a1", "Rename the helper", 0);
-    await f.commit("a2", "Rename the helper", 2);
+    await f.commit("a1", "Rename the helper", 3, 0);
+    await f.commit("a2", "Rename the helper", 4);
     await f.settle();
     expect(await f.row()).toMatchObject({ handled: 1 });
     expect(refusals(f)).toHaveLength(1);
