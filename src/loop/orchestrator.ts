@@ -8542,7 +8542,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const limit = await this.fixRoundLimit(item);
     const fixing =
       !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
-    const stop = checks.some((check) => check.state === "failed" || check.state === "exhausted")
+    const stop = checks.some((check) => check.state !== "passed" && check.state !== "skipped")
       ? await this.earlyReviewRounds(current, result)
       : null;
     if (fixing) {
