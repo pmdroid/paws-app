@@ -38,11 +38,12 @@ export async function publishPullRequestArtifact(
       `GitHub answered ${response.status} publishing pull request artifact "${input.name}"${message ? `: ${message}` : ""}`,
     );
   }
-  if (typeof body.number !== "number" || typeof body.html_url !== "string")
-    throw new Error(
-      `GitHub answered ${response.status} without a pull request artifact number and html_url`,
-    );
-  return { number: body.number, url: body.html_url };
+  if (typeof body.number !== "number")
+    throw new Error(`GitHub answered ${response.status} without a pull request artifact number`);
+  return {
+    number: body.number,
+    url: `https://github.com/${input.owner}/${input.repo}/pull/${input.number}/artifacts/${body.number}`,
+  };
 }
 
 export type FakePullRequestArtifact = {
@@ -105,11 +106,15 @@ export function createFakePullRequestArtifacts(): FakePullRequestArtifacts {
         status: index >= 0 ? 200 : 201,
         body: {
           id: (index >= 0 ? index : fake.artifacts.length - 1) + 1,
-          number,
+          number:
+            fake.artifacts
+              .filter(
+                (each) => each.owner === owner && each.repo === repo && each.number === number,
+              )
+              .indexOf(artifact) + 1,
           name,
           type: artifact.type,
           commit_oid: artifact.commitOid,
-          html_url: `https://github.com/${owner}/${repo}/pull/${number}/artifacts/${encodeURIComponent(name)}`,
         },
       };
     },
