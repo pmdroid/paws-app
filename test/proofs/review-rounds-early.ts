@@ -71,21 +71,24 @@ items:
         .set({ delegatedBy: "acme-user" })
         .where(eq(q.t.workItem.linearIdentifier, ACME.identifier)),
     );
-    const asked = async (title: string) => {
-      const found = () => proof.linear.questions.filter((ask) => ask.body.includes(title)).length;
-      const seen = found();
-      await proof.waitFor(title, () => found() > seen, 120_000);
+    const found = (title: string) =>
+      proof.linear.questions.filter((ask) => ask.body.includes(title)).length;
+    const asked = async (title: string, seen = found(title)) => {
+      await proof.waitFor(title, () => found(title) > seen, 120_000);
       const { id } = (await findOpenQuestion(proof.store, ACME.sessionId))!;
       return (await getLinkAsk(proof.store, id))!;
     };
-    const answer = (questionId: string, decision: "continue" | "rethink") =>
-      proof.decideLinkAsk({
+    const answer = async (questionId: string, decision: "continue" | "rethink", next: string) => {
+      const seen = found(next);
+      await proof.decideLinkAsk({
         questionId,
         decision,
         actor: { workspaceId: "workspace", userId: "lead", name: "Lea" },
         answeredBy: "acme-user",
         note: null,
       });
+      return asked(next, seen);
+    };
     const early = await asked(EARLY);
     proof.expect(
       "the question comes after round 2 with rounds left and its title and detail name the reason",
@@ -95,22 +98,19 @@ items:
         early.rounds?.early === 2,
       { reviews, title: early.title, detail: early.detail },
     );
-    await answer(early.questionId, "continue");
-    const third = await asked(THIRD);
+    const third = await answer(early.questionId, "continue", THIRD);
     proof.expect(
       "Allow more rounds runs exactly one round, and its fresh P1 asks early again",
       reviews === 3 && third.rounds?.early === 3,
       { reviews, rounds: third.rounds },
     );
-    await answer(third.questionId, "rethink");
-    const again = await asked(EARLY);
+    const again = await answer(third.questionId, "rethink", EARLY);
     proof.expect(
       "after Rethink on an early question, round 4's new P1 alone doesn't ask; round 5 does",
       reviews === 5 && again.rounds?.early === 2,
       { reviews, rounds: again.rounds },
     );
-    await answer(again.questionId, "continue");
-    const last = await asked("Review rounds ran out");
+    const last = await answer(again.questionId, "continue", "Review rounds ran out");
     proof.expect(
       "the granted round repeats the P1, so Paws asks without an early reason instead of restarting",
       reviews === 6 && last.rounds?.early === undefined && !last.detail.includes("each found new"),
