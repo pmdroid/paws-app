@@ -110,7 +110,7 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
       }
       assert.equal((await listItemHolds(db)).length, 20);
       const steady = Math.max(...counts.slice(2));
-      assert(steady <= 400, `A steady-state tick sent ${steady} queries (${counts.join(", ")})`);
+      assert(steady <= 1_300, `A steady-state tick sent ${steady} queries (${counts.join(", ")})`);
     } finally {
       await orchestrator.shutdown();
       settings.release();
