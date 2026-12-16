@@ -52,6 +52,7 @@ export interface GitHubClient {
     signal?: AbortSignal;
     /** `"text"` returns the body as a string and follows a redirect without the token (log downloads). */
     accept?: "text" | "diff" | "zip";
+    uploads?: boolean;
   }): Promise<GitHubResponse>;
 }
 

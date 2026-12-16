@@ -142,3 +142,26 @@ test("a reset header with requests left does not delay a retry", async () => {
   expect(error).toBeInstanceOf(GitHubHttpError);
   expect((error as GitHubHttpError).retryAfterMs).toBeUndefined();
 });
+
+test("an uploads request goes to uploads.github.com with the raw bytes", async () => {
+  const sent: { url: string; init: RequestInit | undefined }[] = [];
+  const client = createFetchGitHubClient(async (url, init) => {
+    sent.push({ url: String(url), init });
+    return new Response("{}", { status: 201 });
+  });
+  const bytes = new Uint8Array([1, 2, 3]);
+  await client.request({
+    method: "POST",
+    path: "/user-attachments/assets?name=a.png",
+    token: "fake-token",
+    body: bytes,
+    uploads: true,
+  });
+  expect(sent[0]?.url).toBe("https://uploads.github.com/user-attachments/assets?name=a.png");
+  expect(sent[0]?.init?.body).toBe(bytes);
+  expect(sent[0]?.init?.redirect).toBe("manual");
+  expect(sent[0]?.init?.headers).toMatchObject({
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/octet-stream",
+  });
+});

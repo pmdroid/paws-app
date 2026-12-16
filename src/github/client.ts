@@ -16,6 +16,7 @@ export function createFetchGitHubClient(
   fetchCall: FetchLike = fetch,
   baseUrl = "https://api.github.com",
   metrics: MetricsRecorder = defaultRecorder,
+  uploadsUrl = "https://uploads.github.com",
 ): GitHubClient {
   const fetchImpl: FetchLike = async (input, init) => {
     const response = await fetchCall(input, init);
@@ -24,20 +25,29 @@ export function createFetchGitHubClient(
     return response;
   };
   const client: GitHubClient = {
-    async request({ method, path, token, body, signal, accept }): Promise<GitHubResponse> {
+    async request({ method, path, token, body, signal, accept, uploads }): Promise<GitHubResponse> {
       signal?.throwIfAborted();
       if (accept) return requestText(fetchImpl, `${baseUrl}${path}`, token, signal, accept);
-      const response = await fetchImpl(`${baseUrl}${path}`, {
+      const raw = body instanceof Uint8Array;
+      const response = await fetchImpl(`${uploads ? uploadsUrl : baseUrl}${path}`, {
         method,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${token}`,
           "User-Agent": "paws",
           "X-GitHub-Api-Version": "2022-11-28",
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(body === undefined
+            ? {}
+            : { "Content-Type": raw ? "application/octet-stream" : "application/json" }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body:
+          body === undefined
+            ? undefined
+            : raw
+              ? (body as Uint8Array<ArrayBuffer>)
+              : JSON.stringify(body),
         signal,
+        ...(uploads ? { redirect: "manual" as const } : {}),
       });
       const text = await response.text();
       let parsed: unknown = {};
