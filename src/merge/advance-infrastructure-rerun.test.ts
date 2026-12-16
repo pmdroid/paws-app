@@ -21,7 +21,7 @@ const failedCheck = (name: string, detailsUrl: string) => ({
   checkSuite: { app: { slug: "github-actions" } },
 });
 
-const job = (head: string, failing: string, conclusion = "failure") => ({
+const runJob = (head: string, failing: string, conclusion = "failure") => ({
   head_sha: head,
   status: "completed",
   conclusion,
@@ -41,7 +41,7 @@ async function start(failing: string[], options: { jobHead?: string; runUrl?: tr
   const url = (i: number) =>
     `https://github.com/acme/app/actions/runs/900${options.runUrl ? "" : `/job/${i}`}`;
   h.state.ci = () => failing.map((_, i) => failedCheck(`test (${i})`, url(i)));
-  h.state.runJobs = (run) => (run === 900 ? failing.map((step) => job(head, step)) : undefined);
+  h.state.runJobs = (run) => (run === 900 ? failing.map((step) => runJob(head, step)) : undefined);
   return { h, item };
 }
 
