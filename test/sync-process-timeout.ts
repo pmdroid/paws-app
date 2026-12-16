@@ -1,6 +1,3 @@
-import { mock } from "bun:test";
-import * as childProcess from "node:child_process";
-
 const timeout = Number(process.env.PAWS_TEST_SYNC_TIMEOUT_MS ?? 120_000);
 
 function report(command: unknown, args: unknown) {
@@ -28,12 +25,14 @@ function bounded<T>(original: T): T {
   }) as unknown as T;
 }
 
-void mock.module("node:child_process", () => ({
-  ...childProcess,
-  spawnSync: bounded(childProcess.spawnSync),
-  execFileSync: bounded(childProcess.execFileSync),
-  execSync: bounded(childProcess.execSync),
-}));
+const childProcess = require("node:child_process") as typeof import("node:child_process");
+childProcess.spawnSync = bounded(childProcess.spawnSync);
+childProcess.execFileSync = bounded(childProcess.execFileSync);
+childProcess.execSync = bounded(childProcess.execSync);
+if ((await import("node:child_process")).spawnSync !== childProcess.spawnSync)
+  throw new Error(
+    "test/sync-process-timeout.ts must load before anything imports node:child_process",
+  );
 
 const bunSpawnSync = Bun.spawnSync;
 Bun.spawnSync = ((command: { cmd?: string[] } | string[], options?: object) => {

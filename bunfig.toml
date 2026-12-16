@@ -1,8 +1,8 @@
 [test]
 preload = [
+  "./test/sync-process-timeout.ts",
   "./test/temp-root.ts",
   "./test/quiet-journal.ts",
-  "./test/sync-process-timeout.ts",
   "./test/test-progress.ts",
   "./test/memory-settings.ts",
 ]
