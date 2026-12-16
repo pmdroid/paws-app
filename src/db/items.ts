@@ -64,7 +64,7 @@ import {
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
-import { enqueueOutboxOnceSteps, outboxSessionStoppedSteps } from "./outbox";
+import { enqueueOutboxOnceSteps } from "./outbox";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
@@ -1434,11 +1434,7 @@ export function* completeMergedItemSteps(
     target: "linear",
     op: "activity",
     orderingKey: sessionId,
-    delivery:
-      (yield* mergeStopRequestedSteps(q, current.id)) ||
-      (yield* outboxSessionStoppedSteps(q, "linear", sessionId))
-        ? "stop"
-        : "ordered",
+    delivery: (yield* mergeStopRequestedSteps(q, current.id)) ? "stop" : "ordered",
     generation,
     idempotencyKey: `merged:${current.id}:${generation}`,
     payload: {

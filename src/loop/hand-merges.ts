@@ -1,6 +1,7 @@
 import { JOB_KIND } from "../core";
 import {
   activeItemQuestionsSteps,
+  advanceLinearSessionGenerationSteps,
   applyWorkItemEventSteps,
   closeLinkAskSteps,
   emitJobReady,
@@ -9,7 +10,8 @@ import {
   listHandMergeCandidatesSteps,
   lockWorkItemStateSteps,
   openLinkAsksSteps,
-  recordConfirmedRemoteMergeSteps,
+  getLinearSessionSteps,
+  mergeStopRequestedSteps,
   type ConfirmedRemoteMerge,
   type Db,
   type Q,
@@ -30,7 +32,7 @@ export const HAND_MERGE_NOTE = "The pull request was merged on GitHub.";
 const SWEEP_LIMIT = 50;
 const READS_AT_ONCE = 10;
 const JOURNAL_EVERY_MS = 60 * 60_000;
-const READ_LIMIT_MS = 30_000;
+const READ_LIMIT_MS = 10_000;
 
 async function within<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,9 +62,10 @@ export async function sweepHandMerges(input: {
   const { state } = input;
   for (const [id, at] of state.journaled)
     if (input.now() - at >= JOURNAL_EVERY_MS) state.journaled.delete(id);
-  const rows = await input.store.run((q) =>
-    listHandMergeCandidatesSteps(q, SWEEP_LIMIT, state.after),
-  );
+  const list = (after: HandMergeSweep["after"]) =>
+    input.store.run((q) => listHandMergeCandidatesSteps(q, SWEEP_LIMIT, after));
+  let rows = await list(state.after);
+  if (rows.length === 0 && state.after) rows = await list(null);
   state.after = rows.length < SWEEP_LIMIT ? null : rows.at(-1)!;
   const pending = rows.map((row) => row.id);
   const entered: string[] = [];
@@ -78,7 +81,7 @@ export async function sweepHandMerges(input: {
       if (merge === "unknown") write(`item ${id} hand-merge check: GitHub read failed`);
       if (!merge || merge === "unknown") return;
       const now = input.now();
-      if (await input.store.transaction((q) => enterHandMergedSteps(q, id, merge, now)))
+      if (await input.store.transaction((q) => enterHandMergedSteps(q, item, now)))
         entered.push(id);
     } catch (error) {
       write(
@@ -98,10 +101,15 @@ export async function sweepHandMerges(input: {
   return entered;
 }
 
-function* enterHandMergedSteps(q: Q, itemId: string, merge: Merge, now: number): Steps<boolean> {
-  const state = yield* lockWorkItemStateSteps(q, itemId);
-  if (state !== "awaiting_input" && state !== "paused") return false;
-  if ((yield* getWorkItemSteps(q, itemId))!.cancelRequested) return false;
+function* enterHandMergedSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
+  const itemId = item.id;
+  const locked = yield* lockWorkItemStateSteps(q, itemId);
+  if (!locked || !["awaiting_input", "paused"].includes(locked.state) || locked.cancelRequested)
+    return false;
+  if (yield* mergeStopRequestedSteps(q, itemId)) return false;
+  const sessionId = item.sessionKey ?? itemId;
+  if (((yield* getLinearSessionSteps(q, sessionId))?.stoppedAt ?? null) !== null)
+    yield* advanceLinearSessionGenerationSteps(q, sessionId, { now });
   const questions = [];
   for (const { id } of yield* activeItemQuestionsSteps(q, itemId))
     questions.push((yield* getQuestionSteps(q, id))!);
@@ -124,11 +132,10 @@ function* enterHandMergedSteps(q: Q, itemId: string, merge: Merge, now: number):
     yield* removeLinkAskUrlSteps(q, ask.questionId, now);
   }
   yield* applyWorkItemEventSteps(q, itemId, "closeout_accepted", { now });
-  yield* recordConfirmedRemoteMergeSteps(q, { ...merge, itemId, confirmedAt: now });
   yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.merge,
     jobKey: `merge:${itemId}:hand-merged`,
-    payload: { itemId, summary: HAND_MERGE_NOTE, head: merge.mergeSha },
+    payload: { itemId, summary: HAND_MERGE_NOTE },
     now,
   });
   return true;

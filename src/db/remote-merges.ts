@@ -1,16 +1,4 @@
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  isNull,
-  notExists,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
@@ -63,16 +51,15 @@ export function* listConfirmedRemoteMergesSteps(q: Q, itemIds: readonly string[]
   return new Map(rows.map((row) => [row.itemId, row]));
 }
 
-export function* lockWorkItemStateSteps(q: Q, itemId: string): Steps<string | null> {
+export function* lockWorkItemStateSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
-  const row = yield* q.one(
+  return yield* q.one(
     q.orm
-      .select({ state: workItem.state })
+      .select({ state: workItem.state, cancelRequested: workItem.cancelRequested })
       .from(workItem)
       .where(eq(workItem.id, itemId))
       .for("update"),
   );
-  return row?.state ?? null;
 }
 
 export function* listHandMergeCandidatesSteps(
@@ -80,50 +67,35 @@ export function* listHandMergeCandidatesSteps(
   limit: number,
   after: { asked: number; id: string } | null,
 ): Steps<{ id: string; asked: number }[]> {
-  const { workItem, itemPullRequest, workItemLinkedPull, remoteMergeFact, question } = q.t;
+  const { workItem, itemPullRequest: pr, workItemLinkedPull: linked, question } = q.t;
   const asked =
     sql<number>`coalesce(min(${question.createdAt}), ${Number.MAX_SAFE_INTEGER})`.mapWith(Number);
-  const pull = (
-    table: typeof itemPullRequest | typeof workItemLinkedPull,
-    number: SQL | undefined,
-  ) =>
-    exists(
-      q.orm
-        .select({ one: sql`1` })
-        .from(table)
-        .where(and(eq(table.itemId, workItem.id), number)),
-    );
+  const open = and(eq(question.status, "open"), isNull(question.cancelledAt));
   return yield* q.all(
     q.orm
       .select({ id: workItem.id, asked })
       .from(workItem)
-      .leftJoin(
-        question,
-        and(
-          eq(question.itemId, workItem.id),
-          eq(question.status, "open"),
-          isNull(question.cancelledAt),
-        ),
-      )
+      .leftJoin(question, and(eq(question.itemId, workItem.id), open))
       .where(
         and(
           inArray(workItem.state, ["awaiting_input", "paused"]),
           eq(workItem.cancelRequested, 0),
           or(
-            pull(itemPullRequest, undefined),
-            pull(workItemLinkedPull, isNotNull(workItemLinkedPull.number)),
+            inArray(workItem.id, q.orm.select({ id: pr.itemId }).from(pr)),
+            inArray(
+              workItem.id,
+              q.orm.select({ id: linked.itemId }).from(linked).where(isNotNull(linked.number)),
+            ),
           ),
-          notExists(
-            q.orm
-              .select({ one: sql`1` })
-              .from(remoteMergeFact)
-              .where(eq(remoteMergeFact.itemId, workItem.id)),
+          notInArray(
+            workItem.id,
+            q.orm.select({ id: q.t.remoteMergeFact.itemId }).from(q.t.remoteMergeFact),
           ),
         ),
       )
       .groupBy(workItem.id)
       .having(after ? sql`(${asked}, ${workItem.id}) > (${after.asked}, ${after.id})` : undefined)
-      .orderBy(asked, asc(workItem.id))
+      .orderBy(asked, workItem.id)
       .limit(limit),
   );
 }
