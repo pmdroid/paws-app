@@ -227,6 +227,7 @@ describePglite((open) => {
         state: "passed",
         findings: "one P2",
         findingSeverities: ["P2"],
+        findingLocations: [" a.ts:1 "],
         failOn: "P1",
         preExisting: [0, 2],
         ordinal: 2,
@@ -238,6 +239,7 @@ describePglite((open) => {
       expect((await progress(db, "h1"))?.steps[1]).toMatchObject({
         findings: "one P2",
         findingSeverities: ["P2"],
+        findingLocations: [" a.ts:1 "],
         failOn: "P1",
         preExisting: [0, 2],
       });

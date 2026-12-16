@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
+import { JOB_KIND, PawsShutdown, RunnerCapacityWait, RunnerUnavailableError } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
@@ -1067,6 +1067,99 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   await context.submit(command as unknown as RunCommand, runners.a, {});
   expect(await placed).toMatchObject({ stopReason: "end_turn" });
   expect(await moves(checksRunId)).toEqual([]);
+});
+
+test("non-run checks ids hitting handover wait skip runner_session_move while real runs record it", async () => {
+  const { db, runners } = context;
+  const moves = (runId: string) =>
+    db.run((q) =>
+      q.all(
+        q.orm
+          .select({ status: q.t.runnerSessionMove.status })
+          .from(q.t.runnerSessionMove)
+          .where(eq(q.t.runnerSessionMove.runId, runId)),
+      ),
+    );
+  const short = context.base.slice(0, 7);
+
+  // 1. A real run records `runner_session_move` while waiting after handover and clears it once placed.
+  const real = await context.handOverTurn(() => setRunner(db, runners.b, { status: "paused" }));
+  await until(() => real.notices.some((notice) => notice.startsWith("Waiting")));
+  expect(await moves(real.record.runId)).toEqual([{ status: "waiting" }]);
+  await setRunner(db, runners.b, { status: "active" });
+  const realOnB = (await context.next(runners.b)) as RunCommand;
+  expect(realOnB.runId).toBe(real.record.runId);
+  await until(async () => (await moves(real.record.runId)).length === 0);
+  await context.submit(realOnB, runners.b, { candidateSha: real.wip });
+  expect(await real.running).toMatchObject({ stopReason: "end_turn", candidateSha: real.wip });
+  await endRun(db, real.record.runId);
+
+  // 2. A non-run Closeout check (`checkpoint: false`, `checks-command-...`) after a handover does
+  // not enter move tracking or trigger a `runner_session_move` FK error when no runner is eligible.
+  const afterHandover = await context.handOverTurn(() =>
+    setRunner(db, runners.b, { status: "paused" }),
+  );
+  await until(() => afterHandover.notices.some((notice) => notice.startsWith("Waiting")));
+  afterHandover.stop.abort();
+  await afterHandover.running;
+  await setRunner(db, runners.a, { status: "paused" });
+  const closeoutChecksId = `checks-command-${afterHandover.record.id}-${short}-1`;
+  const closeoutWait = await context.backend
+    .forItem(afterHandover.record.id)({
+      profile: { agent: "claude", model: "model" },
+      role: "implementer",
+      itemId: `display-${afterHandover.record.id}`,
+      runId: closeoutChecksId,
+      prompt: "Run checks",
+      checkpoint: false,
+      mainSha: context.base,
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      signal: new AbortController().signal,
+    })
+    .catch((error: unknown) => error);
+  expect(closeoutWait).toBeInstanceOf(RunnerUnavailableError);
+  expect(await moves(closeoutChecksId)).toEqual([]);
+
+  // 3. A non-run `checks-command-...` id that goes through `selectAfterHandover` while no runner is
+  // eligible waits without failing on the `runner_session_move` foreign key and completes on B.
+  const record = await context.item();
+  const syntheticRunId = `checks-command-${record.id}-${short}-1`;
+  const notices: string[] = [];
+  const stop = new AbortController();
+  await setRunner(db, runners.b, { status: "paused" });
+  const running = context.backend
+    .forItem(record.id)({
+      profile: { agent: "claude", model: "model" },
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: syntheticRunId,
+      prompt: "Run checks",
+      mainSha: context.base,
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      signal: stop.signal,
+      onEvent(event) {
+        if (event.type === "progress") notices.push(event.text);
+      },
+    })
+    .catch((error: unknown) => error);
+  const onA = (await context.next(runners.a)) as RunCommand;
+  const handing = context.backend.handOverItem(record.id);
+  const wip = await context.handOver(onA);
+  expect(await handing).toEqual({ status: "handed_over", wipCommit: wip });
+  await until(() => notices.some((notice) => notice.startsWith("Waiting")));
+  expect(await moves(syntheticRunId)).toEqual([]);
+  expect(await moves(record.runId)).toEqual([]);
+  await setRunner(db, runners.b, { status: "active" });
+  const onB = (await context.next(runners.b)) as RunCommand;
+  await context.submit(onB, runners.b, { candidateSha: wip });
+  expect(await running).toMatchObject({ stopReason: "end_turn", candidateSha: wip });
+  expect(await moves(syntheticRunId)).toEqual([]);
+  expect(await moves(record.runId)).toEqual([]);
+  await endRun(db, record.runId);
 });
 
 async function sizedChecks(

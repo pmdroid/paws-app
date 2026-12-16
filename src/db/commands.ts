@@ -143,6 +143,8 @@ export function* applyCommandRowsSteps(
         });
       return { applied: false };
     }
+    if (item.state === "merge_queue" && (yield* getConfirmedRemoteMergeSteps(tx0, item.id)))
+      return { applied: false };
     if (
       command.type === "stop" &&
       command.source === "linear" &&

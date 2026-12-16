@@ -68,17 +68,28 @@ export async function gitHubRiskInputs(
   head: string,
 ): Promise<{ changed: string[]; fileGlobs: string[] }> {
   const changed = await reader.changedPaths(repo, base, head);
-  if (!changed?.ok) throw new Error("Candidate changed paths are unavailable");
+  if (!changed?.ok) throw readError("Candidate changed paths are unavailable", changed);
+  const refill = async () => {
+    const filled = await reader.fill(repo);
+    if (filled !== true && filled !== false && filled.kind === "unavailable")
+      throw readError("GitHub could not read the base risk policy", filled);
+    return filled === true;
+  };
   let listed = await reader.listBlobs(repo, base, HIGH_RISK_PATHS_FILE);
-  if (!listed.ok && (await reader.fill(repo)) === true)
+  if (!listed.ok && (await refill()))
     listed = await reader.listBlobs(repo, base, HIGH_RISK_PATHS_FILE);
-  if (!listed.ok) throw new Error("Base risk policy is unavailable");
+  if (!listed.ok) throw readError("Base risk policy is unavailable", listed);
   const file = listed.blobs.find((entry) => entry.path === HIGH_RISK_PATHS_FILE);
   if (!file || !file.mode.startsWith("100")) return { changed: changed.paths, fileGlobs: [] };
   let read = await reader.readBlob(repo, file.object);
-  if (!read.ok && (await reader.fill(repo)) === true)
-    read = await reader.readBlob(repo, file.object);
-  if (!read.ok) throw new Error("Base risk policy blob is unavailable");
+  if (!read.ok && (await refill())) read = await reader.readBlob(repo, file.object);
+  if (!read.ok) throw readError("Base risk policy blob is unavailable", read);
   const text = new TextDecoder().decode(read.bytes.slice(0, HIGH_RISK_PATHS_FILE_MAX_BYTES));
   return { changed: changed.paths, fileGlobs: parseHighRiskPathsFile(text) };
+}
+
+function readError(message: string, failure: { kind?: string; retryAfterMs?: number } | null) {
+  const error = new Error(message);
+  if (failure?.kind !== "unavailable") return error;
+  return Object.assign(error, { name: "GitTransportError", retryAfterMs: failure.retryAfterMs });
 }

@@ -33,6 +33,7 @@ import {
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
 import { routeChoiceSteps } from "./route-selection";
+import { numstatLines, routeScopeExceeded } from "./route-scope";
 import {
   bindWorkItemRepositorySteps,
   listPolicyOutagesSteps,
@@ -668,6 +669,7 @@ import {
   readOpenPullHead,
   createGitHubGitReader,
   readGitHubCandidateRange,
+  readGitHubChangedLines,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -865,6 +867,7 @@ import {
 } from "./suggested-findings";
 import { ciForRecheck, conflictsAt, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
 import { StatusLines } from "./status-lines";
+import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
@@ -1357,6 +1360,7 @@ export class Orchestrator {
   private executionPass: Promise<void> | null = null;
   private executionAgain = false;
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
+  private readonly handMergeSweep: HandMergeSweep = { after: null, journaled: new Map() };
   private readonly statusLines = new StatusLines(
     () => this.now(),
     (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
@@ -9348,6 +9352,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         policyFixAttempts: (item) => this.fixRoundLimit(item),
         ciRerunLimit: async (item) => (await this.repositoryLimits(item.id))?.ci_reruns,
         completed: () => this.dispatch(),
+        announceMerged: (q, current) => this.announceMergedSteps(q, current),
       },
     );
     const step = await trackReadinessReads(markRead, advance);
@@ -9395,6 +9400,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async mergedOutsideLane(
     item: WorkItemRecord,
     run?: MergeRun,
+    write = this.options.journal,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown"> {
     const pull =
       (await this.store.run((q) => getItemPullRequestSteps(q, item.id))) ??
@@ -9420,7 +9426,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         "orchestrator.mergedOutsideLane.readPullMerge",
         item.id,
         undefined,
-        this.options.journal,
+        write,
       );
       return null;
     });
@@ -9581,7 +9587,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (await this.refusedLinearInputs(item, repository, worktree, base, candidateHead))
       return { kind: "returned" };
     run.publicationCandidate = { sha: candidateHead, baseSha: base };
-    const risk = await this.classifyRisk(
+    const {
+      risk,
+      changed,
+      range: classified,
+    } = await this.classifyRisk(
       item,
       worktree,
       repository,
@@ -9590,6 +9600,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ref,
     );
     if (await this.stopped(item.id)) return { kind: "obsolete" };
+    if (
+      await this.routeScopeReturned(item, worktree, repository, {
+        ...(classified ?? { base, head: candidateHead }),
+        changed,
+        risk,
+      })
+    )
+      return { kind: "returned" };
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
     const open: OpenItems = {
@@ -9892,14 +9910,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     candidate: { sha: string; baseSha: string } | undefined,
     signal: AbortSignal,
     ref: string,
-  ): Promise<RiskClassification | null> {
+  ): Promise<{
+    risk: RiskClassification | null;
+    changed: string[] | null;
+    range?: { base: string; head: string; stored: boolean };
+  }> {
     try {
       return await this.classifyHeadRisk(item, worktree, repository, candidate, ref);
     } catch (error) {
       signal.throwIfAborted();
       if (isTransient(error)) throw error;
       journalCaught(error, "orchestrator.classifyRisk", item.id, undefined, this.options.journal);
-      return null;
+      return { risk: null, changed: null };
     }
   }
 
@@ -9909,7 +9931,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     repository: RepositoryBinding,
     candidate: { sha: string; baseSha: string } | undefined,
     ref: string,
-  ): Promise<RiskClassification> {
+  ): Promise<{
+    risk: RiskClassification;
+    changed: string[];
+    range: { base: string; head: string; stored: boolean };
+  }> {
     const run = (args: string[]) => git(["-C", worktree, ...args]);
     const range = this.storedCandidates() ? await this.storedCandidateRange(item, ref) : null;
     const head = range?.head ?? (await run(["rev-parse", ref])).trim();
@@ -9944,7 +9970,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         classifiedAt: this.now(),
       }),
     );
-    return risk;
+    return { risk, changed, range: { base, head, stored: range !== null } };
   }
 
   private async riskPaths(
@@ -11255,6 +11281,71 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     await this.assertReconciled(item);
   }
 
+  private async routeScopeReturned(
+    item: WorkItemRecord,
+    worktree: string,
+    repository: RepositoryBinding,
+    change: {
+      base: string;
+      head: string;
+      stored?: boolean;
+      changed: string[] | null;
+      risk: RiskClassification | null;
+    },
+  ): Promise<boolean> {
+    const runId = item.currentRunId;
+    const snapshot = runId ? await this.readProfileSnapshot(runId) : null;
+    if (!runId || !snapshot) return false;
+    const route = snapshot.scopeRoute ?? snapshot.route;
+    let exceeded = snapshot.routeExceeded?.runId === runId ? snapshot.routeExceeded : undefined;
+    if (!exceeded) {
+      if (!route || "none" in route) return false;
+      const github = change.stored ? this.githubForRepository(repository) : null;
+      const lines = await (
+        github
+          ? readGitHubChangedLines(
+              { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+              change.base,
+              change.head,
+            )
+          : git(["-C", worktree, "diff", "--numstat", "-M", change.base, change.head, "--"]).then(
+              numstatLines,
+            )
+      ).catch((error: unknown) => {
+        if (isTransient(error)) throw error;
+        journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
+        return null;
+      });
+      const reason = routeScopeExceeded({ route, ...change, lines });
+      if (reason === null) return false;
+      exceeded = {
+        runId,
+        rule: route.name,
+        reason,
+        implementer: route.unrouted,
+        reviewer: snapshot.profiles.reviewer,
+        sources: {
+          implementer: route.unroutedSource ?? "workspace",
+          reviewer: snapshot.sources?.reviewer ?? "workspace",
+        },
+      };
+      journal(`route exceeded item=${item.id} rule=${route.name} reason=${JSON.stringify(reason)}`);
+      await this.assertJobCurrent(item.id);
+      await this.saveProfileSnapshot(runId, {
+        ...snapshot,
+        routeDisabled: "scope_exceeded",
+        routeExceeded: exceeded,
+      });
+    }
+    await restart(this.store, item, {
+      reason: "review",
+      freshRun: true,
+      body: `The change no longer fits routing rule ${exceeded.rule}: ${exceeded.reason} Paws starts a fresh run on the unrouted implementer. Continue the task from the current branch.`,
+      now: this.now(),
+    });
+    return true;
+  }
+
   private async refusedLinearInputs(
     item: WorkItemRecord,
     repository: RepositoryBinding,
@@ -11627,6 +11718,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return activity && { since: activity.since, running: activity.commands.size > 0 };
       },
       cancel: (id) => this.joinChangedItems([id]),
+      journal: this.options.journal ?? journal,
+    });
+  }
+
+  async sweepHandMerges(): Promise<string[]> {
+    return sweepHandMerges({
+      store: this.store,
+      read: (item, write) => this.mergedOutsideLane(item, undefined, write),
+      now: () => this.now(),
+      state: this.handMergeSweep,
       journal: this.options.journal ?? journal,
     });
   }
@@ -12028,7 +12129,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     for (const role of ["implementer", "reviewer"] as const) {
       if (
         saved?.sources?.[role] === "override" ||
-        ((saved?.sources?.[role] === "repository" || saved?.sources?.[role] === "route") &&
+        ((saved?.sources?.[role] === "repository" ||
+          (saved?.sources?.[role] === "route" && !saved.routeDisabled)) &&
           workspaceProfileAllowed(saved.profiles[role], allowed))
       )
         profiles[role] = saved.profiles[role];
@@ -12213,6 +12315,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {
+    if (!fresh && item.currentRunId)
+      fresh =
+        (await this.readProfileSnapshot(item.currentRunId))?.routeExceeded?.runId ===
+        item.currentRunId;
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
@@ -12491,7 +12597,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     let candidate:
       | { profile: AgentProfile; rule?: RepositoryRoute; reasons?: string[] }
       | undefined;
-    if (keepRepository) {
+    const current = yield* this.currentSnapshotSteps(q, itemId);
+    const exceeded = current?.snapshot?.routeExceeded ?? previous?.routeExceeded;
+    if (exceeded) {
+      route = { none: `route ${exceeded.rule} disabled: scope exceeded` };
+    } else if (keepRepository) {
       route = previous?.route;
       if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
       else if (kept) route = { none: WORKSPACE_PROFILE_REFUSAL };
@@ -12565,7 +12675,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             : previous?.requestedModels?.implementer,
         };
         if (candidate.rule)
-          route = { ...candidate.rule, reasons: candidate.reasons ?? [], unrouted };
+          route = {
+            ...candidate.rule,
+            reasons: candidate.reasons ?? [],
+            unrouted,
+            unroutedSource: accepted.implementer ? "repository" : sources.implementer,
+          };
       }
     }
     if (!problems) {
@@ -12598,6 +12713,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           `Linear preset "${labels?.implementer ?? labels?.reviewer}" overridden by \`.agents/paws.yaml\` for ${overridden.join(" and ")}.`,
         );
     }
+    if (
+      exceeded &&
+      (exceeded.runId === current?.runId ||
+        roles.every((role) => {
+          const restored = current?.snapshot?.profiles[role];
+          return restored !== undefined && matches(restored, exceeded[role]);
+        })) &&
+      !problems &&
+      !matches(exceeded.implementer, exceeded.reviewer) &&
+      workspaceProfileAllowed(exceeded.implementer, allowed) &&
+      workspaceProfileAllowed(exceeded.reviewer, allowed)
+    )
+      for (const role of roles) {
+        selection.profiles[role] = exceeded[role];
+        sources[role] = exceeded.sources?.[role] ?? "workspace";
+        delete selection.requestedModels?.[role];
+      }
     if (routed) {
       selection.profiles.implementer = routed.profile;
       sources.implementer = "route";
@@ -12615,6 +12747,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...selection,
       sources,
       ...(route || previous?.route ? { route } : {}),
+      ...(exceeded ? { routeDisabled: "scope_exceeded" as const, routeExceeded: exceeded } : {}),
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
@@ -15365,6 +15498,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
    * what the instance that started it saved. A run saved before the database kept it has only the
    * file in this instance's home; reading that file stores it.
    */
+  private *currentSnapshotSteps(
+    q: Q,
+    itemId: string,
+  ): Steps<{ runId: string; snapshot: ProfileSnapshot | null } | null> {
+    const runId = (yield* getWorkItemSteps(q, itemId))?.currentRunId;
+    if (!runId) return null;
+    return { runId, snapshot: (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null };
+  }
+
   private *profileSnapshotSteps(q: Q, runId: string): Steps<ProfileSnapshot | null> {
     const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
     if (stored) return stored;
@@ -15375,7 +15517,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async saveProfileSnapshot(runId: string, snapshot: ProfileSnapshot): Promise<void> {
     const now = this.now();
-    await this.store.run((q) => saveRunProfileSteps(q, runId, snapshot, now));
+    await this.store.transaction(function* (q) {
+      const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
+      const matched = stored?.route && !("none" in stored.route) ? stored.route : undefined;
+      const scopeRoute = stored?.scopeRoute ?? matched;
+      const kept: ProfileSnapshot = {
+        ...snapshot,
+        ...(scopeRoute && !Bun.deepEquals(snapshot.route, scopeRoute) ? { scopeRoute } : {}),
+        ...(stored?.routeExceeded && !snapshot.routeExceeded
+          ? { routeDisabled: "scope_exceeded" as const, routeExceeded: stored.routeExceeded }
+          : {}),
+      };
+      yield* saveRunProfileSteps(q, runId, kept, now);
+    });
   }
 
   private agentSettingsKey(): string | null {
@@ -17103,10 +17257,28 @@ function profileDescription(profile: AgentProfile): string {
     .join(" ");
 }
 
+type RouteSource = "label" | "repository" | "workspace" | "override" | "route";
+
+type MatchedRoute = RepositoryRoute & {
+  reasons: string[];
+  unrouted: AgentProfile;
+  unroutedSource?: RouteSource;
+};
+
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, "label" | "repository" | "workspace" | "override" | "route"> &
+  sources?: Record<ProfileRole, RouteSource> &
     Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
-  route?: (RepositoryRoute & { reasons: string[]; unrouted: AgentProfile }) | { none: string };
+  route?: MatchedRoute | { none: string };
+  scopeRoute?: MatchedRoute;
+  routeDisabled?: "scope_exceeded";
+  routeExceeded?: {
+    runId: string;
+    rule: string;
+    reason: string;
+    implementer: AgentProfile;
+    reviewer: AgentProfile;
+    sources?: Record<ProfileRole, RouteSource>;
+  };
   mainCommit?: string | null;
   profileThoughts?: string[];
   repositoryConfig?: RepositoryConfig;

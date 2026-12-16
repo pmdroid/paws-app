@@ -49,6 +49,7 @@ export { itemPathId, worktreeBranch } from "./sources";
 export { askCloseoutHelp, type CloseoutHelp, type CloseoutHelpCheck } from "./closeout-help";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
+export { HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS } from "./hand-merges";
 
 export {
   closeClosedIssueTasks,

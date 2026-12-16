@@ -464,3 +464,29 @@ test("an undelegation that predates the task leaves it queued", async () => {
   );
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("queued");
 });
+
+test("a webhook stop and the polled copy of the same activity get the same answer from the stored installation", async () => {
+  const f = await fixture();
+  const webhook = parseAgentEvent(
+    JSON.stringify({
+      ...scope,
+      type: "AgentSessionEvent",
+      action: "prompted",
+      agentSession: { id: "session", issue: { id: "parent" } },
+      agentActivity: { id: "activity", signal: "stop", content: { type: "prompt", body: "" } },
+    }),
+    "delivery",
+    2,
+  )!;
+  expect(webhook.signal).toBe("stop");
+  const polled = {
+    ...webhook,
+    dedupeKey: "activity:activity:stop",
+    deliveryId: null,
+    source: "poll" as const,
+    payload: JSON.stringify({ kind: "stop", reason: "agent" }),
+  };
+  expect([await f.gate.accept(webhook), await f.gate.accept(polled)]).toEqual([true, true]);
+  await revokeLinearInstallation(f.db, { ...scope, eventKey: "revoke", createdAtMs: 20 });
+  expect([await f.gate.accept(webhook), await f.gate.accept(polled)]).toEqual([false, false]);
+});

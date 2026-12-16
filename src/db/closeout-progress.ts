@@ -60,6 +60,7 @@ export type CloseoutStepWrite = {
   evidencePath: string | null;
   findings: string | null;
   findingSeverities?: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
+  findingLocations?: readonly (string | null)[] | null;
   ordinal: number;
   durationMs?: number | null;
   tokens?: number | null;
@@ -295,6 +296,7 @@ function findingsFor(existing: ExistingStep | null, step: CloseoutStepWrite): st
       attempt: step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt),
       text: step.findings,
       severities: step.findingSeverities,
+      ...(step.findingLocations ? { locations: step.findingLocations } : {}),
     });
   if (step.kind === "review" && step.attempt > (existing?.attempt ?? 0)) return step.findings;
   if (step.findings !== null) return step.findings;
@@ -786,7 +788,7 @@ export function pointerOf(row: {
 
 function reviewSnapshot(
   row: Pick<StepRow, "kind" | "attempt" | "findings">,
-): Pick<CloseoutStepRecord, "findings" | "findingSeverities"> {
+): Pick<CloseoutStepRecord, "findings" | "findingSeverities" | "findingLocations"> {
   if (row.kind !== "review") return { findings: row.findings };
   if (row.findings?.startsWith("{")) {
     try {
@@ -803,6 +805,12 @@ function reviewSnapshot(
             Array.isArray(value.severities) &&
             value.severities.every((s) => ["P0", "P1", "P2", "P3"].includes(s))
               ? value.severities
+              : null,
+          findingLocations:
+            Array.isArray(value.locations) &&
+            value.locations.length === (value.severities as unknown[] | null)?.length &&
+            value.locations.every((l) => l === null || typeof l === "string")
+              ? value.locations
               : null,
         };
     } catch {
