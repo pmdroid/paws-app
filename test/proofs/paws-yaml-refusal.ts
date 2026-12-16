@@ -26,24 +26,15 @@ export default {
   async run(proof) {
     await proof.delegate();
     await proof.waitFor(
-      "the item settles",
-      async () =>
-        ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
+      "the item merges",
+      async () => (await proof.itemState()) === "merged",
       120_000,
     );
-    const turns = proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose));
-    proof.expect(
-      "the head with the unknown key is sent back with the parser's message",
-      turns.length === 2 &&
-        !turns[0]!.prompt.includes(PARSE_ERROR) &&
-        turns[1]!.prompt.includes(PARSE_ERROR),
-      turns.map((turn) => turn.purpose),
-    );
+    const told = proof.launches
+      .filter((launch) => ["implement", "fix"].includes(launch.purpose))
+      .map((launch) => launch.prompt.includes(PARSE_ERROR));
+    proof.expect("the second turn gets the parser's message", `${told}` === "false,true", told);
     const log = await proof.originMainLog();
-    proof.expect(
-      "only the fixed file merges",
-      (await proof.itemState()) === "merged" && log.includes("Drop agents.presets"),
-      log,
-    );
+    proof.expect("only the fixed file merges", log.includes("Drop agents.presets"), log);
   },
 } satisfies Proof;

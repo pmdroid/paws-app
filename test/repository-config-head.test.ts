@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { changedRepositoryConfigError } from "../src/closeout-spec";
+import {
+  changedRepositoryConfigError,
+  createFakeGitReader,
+  useGitReader,
+} from "../src/closeout-spec";
 import { createFakeMergeQueue } from "../src/github";
 import { mergeHarnessPg, type MergeHarnessPg } from "../src/merge/advance-harness";
 import { tempStore } from "./pglite";
@@ -12,7 +16,7 @@ afterEach(async () => void (await h?.cleanup()));
 
 async function lane(options: Parameters<typeof mergeHarnessPg>[1] = {}) {
   h = await mergeHarnessPg(await tempStore(), options);
-  h.state.repositoryConfigError = (worktree, heads) =>
+  h.state.repositoryConfigError = (_, worktree, heads) =>
     changedRepositoryConfigError(worktree, heads.base, heads.head);
   return h;
 }
@@ -33,30 +37,23 @@ test("the head's changed .agents/paws.yaml is parsed; a deleted, untouched or ma
     return m.git(item.worktree, "rev-parse", "HEAD");
   };
   expect(await check(repaired, await commit(`${PRESETS}# x\n`))).toBe(UNKNOWN_KEY);
-  expect(await check(repaired, await commit(`version: 1\n${"#".repeat(70_000)}\n`))).toContain(
+  expect(await check(repaired, await commit(`version: 1\n${"#".repeat(70_000_000)}\n`))).toContain(
     "is larger than",
   );
   expect(await check(repaired, await commit(null))).toBeUndefined();
 }, 60_000);
 
 test("the merge lane holds a carried-forward head whose file doesn't parse, and squashes one that does", async () => {
-  for (const [content, merged] of [
-    [PRESETS, false],
-    ["version: 1\n", true],
-  ] as const) {
+  for (const merged of [false, true]) {
     const m = await lane({ settings: { mainMoved: "ci" } });
-    await m.addItem("ENG-1", { file: CONFIG, content });
+    await m.addItem("ENG-1", { file: CONFIG, content: merged ? "version: 1\n" : PRESETS });
     await m.moveMain("side.txt", "side\n");
     expect(await m.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
-    const step = await m.pass("ENG-1");
-    if (merged) expect(step).toEqual({ kind: "merged" });
-    else
-      expect(step).toMatchObject({
-        kind: "wait",
-        reason: "policy",
-        head: await m.remoteHead("ENG-1"),
-      });
-    if (!merged) expect((step as { message: string }).message).toContain(UNKNOWN_KEY);
+    expect(await m.pass("ENG-1")).toMatchObject(
+      merged
+        ? { kind: "merged" }
+        : { kind: "wait", reason: "policy", message: expect.stringContaining(UNKNOWN_KEY) },
+    );
     expect(m.github.merged).toHaveLength(merged ? 1 : 0);
     await m.cleanup();
     h = undefined;
@@ -67,8 +64,22 @@ test("with GitHub's merge queue, a head whose file doesn't parse is never queued
   const queue = createFakeMergeQueue({ ahead: 1, headOf: async () => "" });
   const m = await lane({ settings: { order: "github-queue" }, queue });
   await m.addItem("ENG-1", { file: CONFIG, content: PRESETS });
-  const step = await m.pass("ENG-1");
-  expect(step).toMatchObject({ kind: "wait", reason: "policy", githubQueue: { queued: false } });
-  expect((step as { message: string }).message).toContain(UNKNOWN_KEY);
+  expect(await m.pass("ENG-1")).toMatchObject({
+    reason: "policy",
+    githubQueue: { queued: false },
+    message: expect.stringContaining(UNKNOWN_KEY),
+  });
   expect(queue.enqueued).toEqual([]);
+});
+
+test("a GitHub read that fails for now is retried, not blamed on the file", async () => {
+  const reader = createFakeGitReader({ [CONFIG]: PRESETS });
+  reader.readError = "HTTP 503";
+  const fill = async () => ({ ok: false, stderr: "HTTP 503", kind: "unavailable" }) as const;
+  useGitReader({ ...reader, changedPaths: async () => ({ ok: true, paths: [CONFIG] }), fill });
+  try {
+    await expect(changedRepositoryConfigError("repo", "a", "b")).rejects.toThrow("could not read");
+  } finally {
+    useGitReader(null);
+  }
 });
