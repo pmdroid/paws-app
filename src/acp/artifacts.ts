@@ -23,7 +23,9 @@ export interface PublishArtifactRequest {
   displayName?: string;
   mimeType?: string;
   attachToIssue?: boolean;
+  pullRequest?: boolean;
   checkId?: string;
+  baseline?: boolean;
 }
 
 /** Closeout evidence the file belongs to. Set only for a video or screenshot with a check id. */
@@ -31,6 +33,7 @@ export interface ArtifactEvidence {
   checkId: string;
   attempt: number;
   headCommit: string;
+  baseline?: boolean;
 }
 
 /** A refusal whose message is safe to return to the agent. */

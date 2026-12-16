@@ -86,7 +86,12 @@ async function setup(reviewed = true) {
     signal: new AbortController().signal,
     evidence: { checkId: "visual-proof", attempt: 1, headCommit: "a".repeat(40) },
   };
-  const publish = async (displayName: string, mimeType: string, bytes: Buffer) => {
+  const publish = async (
+    displayName: string,
+    mimeType: string,
+    bytes: Buffer,
+    baseline = false,
+  ) => {
     const artifact: ArtifactSnapshot = {
       path: displayName,
       displayName,
@@ -95,7 +100,10 @@ async function setup(reviewed = true) {
       sha256: createHash("sha256").update(bytes).digest("hex"),
       bytes: new Blob([bytes]),
     };
-    return (await publisher).publish(artifact, context);
+    return (await publisher).publish(
+      artifact,
+      baseline ? { ...context, evidence: { ...context.evidence!, baseline } } : context,
+    );
   };
   const tracker = createFakeTracker();
   const clock = new FakeClock(Date.now());
@@ -138,6 +146,22 @@ test("a visual review screenshot is uploaded once and nothing is posted", async 
     expect((await rows(f.db)).map((row) => row.status)).toEqual(["sent"]);
     expect((await getEvidence(f.db, evidenceId(published.url)))?.assetUrl).toBe(ASSET);
     expect(f.tracker.progress).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a baseline screenshot is stored as a baseline, and a baseline video is refused", async () => {
+  const f = await setup(false);
+  try {
+    const published = await f.publish("main.png", "image/png", sized(PNG_HEAD, 64), true);
+    expect((await getEvidence(f.db, evidenceId(published.url)))?.baseline).toBe(true);
+    const shot = await f.publish("branch.png", "image/png", sized(PNG_HEAD, 65));
+    expect((await getEvidence(f.db, evidenceId(shot.url)))?.baseline).toBe(false);
+    const refused = await f
+      .publish("main.webm", "video/webm", sized(WEBM_HEAD, 64), true)
+      .catch((error: unknown) => error);
+    expect((refused as Error).message).toBe("baseline marks only PNG, JPEG or WebP screenshots");
   } finally {
     await f.close();
   }

@@ -13,9 +13,11 @@ export type StoredArtifact = {
   state: "pending" | "uploaded" | "failed";
   assetUrl: string | null;
   objectKey: string | null;
+  pullRequest: boolean;
 };
 
-type NewArtifact = Omit<StoredArtifact, "objectKey"> & {
+type NewArtifact = Omit<StoredArtifact, "objectKey" | "pullRequest"> & {
+  pullRequest?: boolean;
   objectKey?: string | null;
   identityHash?: string;
 };
@@ -36,6 +38,7 @@ function columns(q: Q) {
     state: sql<StoredArtifact["state"]>`${linearArtifact.state}`,
     assetUrl: linearArtifact.assetUrl,
     objectKey: linearArtifact.objectKey,
+    pullRequest: linearArtifact.pullRequest,
   };
 }
 
@@ -47,6 +50,7 @@ export function* saveArtifactSteps(q: Q, artifact: NewArtifact, now: number) {
       .insert(linearArtifact)
       .values({
         ...artifact,
+        pullRequest: artifact.pullRequest ?? false,
         state: "pending",
         assetUrl: null,
         objectKey: null,
@@ -77,10 +81,11 @@ export function* saveArtifactSteps(q: Q, artifact: NewArtifact, now: number) {
           SELECT COALESCE(max(request_version), 0) + 1 FROM linear_artifact WHERE item_id = ${artifact.itemId}
         )`,
         identityHash: sql`coalesce(${identityHash}, identity_hash)`,
+        pullRequest: sql`pull_request OR ${artifact.pullRequest ?? false}`,
       })
       .where(eq(linearArtifact.id, stored.id)),
   );
-  return stored;
+  return { ...stored, pullRequest: stored.pullRequest || (artifact.pullRequest ?? false) };
 }
 
 export async function saveArtifact(

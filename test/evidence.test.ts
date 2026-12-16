@@ -94,6 +94,7 @@ describe("evidence store", () => {
       headCommit: HEAD,
       createdAt: 1_700_000_000_000,
       assetUrl: null,
+      baseline: false,
     });
     expect(statSync(root).mode & 0o777).toBe(0o700);
     expect(statSync(evidencePath(root, saved.id)).mode & 0o777).toBe(0o600);
@@ -149,6 +150,18 @@ describe("evidence store", () => {
     const { root, store, input } = await harness();
     await expect(store.save(input(PNG, { itemId: "missing" }))).rejects.toThrow();
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("a baseline screenshot is stored as one, and a baseline video is refused", async () => {
+    const { db, root, store, input } = await harness();
+    const saved = await store.save(input(PNG, { baseline: true }));
+    expect((await getEvidence(db, saved.id))?.baseline).toBe(true);
+    const error = await store
+      .save(input(WEBM, { displayName: "clip.webm", baseline: true }))
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(EvidenceRejectedError);
+    expect((error as Error).message).toBe("baseline marks only PNG, JPEG or WebP screenshots");
+    expect(readdirSync(root)).toEqual([saved.id]);
   });
 
   test("sniffMedia needs the WebM doctype, not only the EBML magic", () => {

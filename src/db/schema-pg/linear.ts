@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -91,6 +92,7 @@ export const linearArtifact = pgTable(
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     identityHash: text("identity_hash"),
     objectKey: text("object_key"),
+    pullRequest: boolean("pull_request").default(false).notNull(),
   },
   (table) => [
     unique().on(table.itemId, table.path, table.displayName, table.mimeType, table.sha256),

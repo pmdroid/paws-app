@@ -3,11 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type {
-  ArtifactSnapshot,
-  PublishArtifactHook,
-  PublishArtifactRequest,
-  PublishedArtifact,
+import {
+  ArtifactRejectedError,
+  type ArtifactSnapshot,
+  type PublishArtifactHook,
+  type PublishArtifactRequest,
+  type PublishedArtifact,
 } from "../acp";
 import {
   linearSessionGenerationSteps,
@@ -177,9 +178,17 @@ export type EvidenceSink = {
     attempt: number;
     displayName: string;
     headCommit: string;
+    baseline?: boolean;
     source: Blob;
   }): Promise<{ id: string }>;
 };
+
+const PULL_REQUEST_TYPES = new Set(["text/markdown", "text/html"]);
+
+function refuseUnpublishable(request: PublishArtifactRequest | undefined, mimeType: string) {
+  if (request?.pullRequest === true && !PULL_REQUEST_TYPES.has(mimeType))
+    throw new ArtifactRejectedError("pullRequest publishes only Markdown or HTML files");
+}
 
 const MB = 1024 * 1024;
 
@@ -368,6 +377,7 @@ export async function createEvidenceArtifactPublisher(options: {
         evidence.headCommit,
         artifact.displayName,
         artifact.sha256,
+        evidence.baseline === true,
       ]);
       const existing = inflight.get(key);
       if (existing) return existing;
@@ -381,7 +391,8 @@ export async function createEvidenceArtifactPublisher(options: {
               row.attempt === evidence.attempt &&
               row.headCommit === evidence.headCommit &&
               row.displayName === artifact.displayName &&
-              row.sha256 === artifact.sha256,
+              row.sha256 === artifact.sha256 &&
+              (row.baseline ?? false) === (evidence.baseline === true),
           ) ??
           (await options.evidence.save({
             itemId: options.itemId,
@@ -390,6 +401,7 @@ export async function createEvidenceArtifactPublisher(options: {
             attempt: evidence.attempt,
             displayName: artifact.displayName,
             headCommit: evidence.headCommit,
+            ...(evidence.baseline === true ? { baseline: true } : {}),
             source: artifact.bytes,
           }));
         const url = evidenceFileUrl(options.publicUrl, stored.id);
@@ -425,6 +437,7 @@ export async function createLinearArtifactPublisher(options: {
   return {
     async begin(request, context) {
       context.signal.throwIfAborted();
+      if (request.mimeType !== undefined) refuseUnpublishable(request, request.mimeType);
       const identityHash = publicationIdentity(request);
       if (request.attachToIssue === true && !options.issueId)
         throw new Error("Issue attachment is unavailable");
@@ -443,11 +456,18 @@ export async function createLinearArtifactPublisher(options: {
       };
     },
     publish(artifact, context) {
+      try {
+        refuseUnpublishable(context.request, artifact.mimeType);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      const pullRequest = context.request?.pullRequest === true;
       const key = JSON.stringify([
         artifact.path,
         artifact.displayName,
         artifact.mimeType,
         artifact.sha256,
+        pullRequest,
       ]);
       const existing = inflight.get(key);
       if (existing) return existing;
@@ -456,6 +476,7 @@ export async function createLinearArtifactPublisher(options: {
         context.runId,
         context.signal,
         publicationIdentity(context.request ?? { path: artifact.path }),
+        pullRequest,
       ).finally(() => inflight.delete(key));
       inflight.set(key, pending);
       return pending;
@@ -467,6 +488,7 @@ export async function createLinearArtifactPublisher(options: {
     runId: string,
     signal: AbortSignal,
     identityHash: string,
+    pullRequest: boolean,
   ): Promise<PublishedArtifact> {
     signal.throwIfAborted();
     const bytes = new Uint8Array(await artifact.bytes.arrayBuffer());
@@ -485,6 +507,7 @@ export async function createLinearArtifactPublisher(options: {
           mimeType: artifact.mimeType,
           sizeBytes: artifact.sizeBytes,
           sha256: artifact.sha256,
+          pullRequest,
           state: "pending",
           assetUrl: null,
         },

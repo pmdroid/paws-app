@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { chmod, readFile, readdir, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ArtifactSnapshot, PublishArtifactContext } from "../src/acp";
+import {
+  ArtifactRejectedError,
+  type ArtifactSnapshot,
+  type PublishArtifactContext,
+} from "../src/acp";
 import {
   artifactPublicationReady,
   claimOutboxHeads,
@@ -147,6 +151,36 @@ test("artifact publication persists immutable bytes privately and a durable inli
   expect(env.prepares()).toBe(1);
   expect(env.uploads()).toBe(1);
   expect(await listOutbox(env.db, "session")).toHaveLength(1);
+  await env.close();
+});
+
+test("a Markdown deliverable marked for the pull request is stored with the flag, and a PNG is refused", async () => {
+  const env = await setup();
+  const markdown = new TextEncoder().encode("# Report\n");
+  const report: ArtifactSnapshot = {
+    path: "report.md",
+    displayName: "report.md",
+    mimeType: "text/markdown",
+    sizeBytes: markdown.length,
+    sha256: createHash("sha256").update(markdown).digest("hex"),
+    bytes: new Blob([markdown]),
+  };
+  const publisher = await env.publisher();
+  await publisher.publish(report, {
+    ...context,
+    request: { path: "report.md", pullRequest: true },
+  });
+  const refused = await publisher
+    .publish(artifact, { ...context, request: { path: "proof.png", pullRequest: true } })
+    .catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(ArtifactRejectedError);
+  expect((refused as Error).message).toBe("pullRequest publishes only Markdown or HTML files");
+  await publisher.publish(artifact, context);
+  const rows = await listArtifacts(env.db, "item");
+  expect(Object.fromEntries(rows.map((row) => [row.path, row.pullRequest]))).toEqual({
+    "report.md": true,
+    "proof.png": false,
+  });
   await env.close();
 });
 

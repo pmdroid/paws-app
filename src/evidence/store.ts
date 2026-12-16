@@ -25,6 +25,7 @@ export type EvidenceInput = {
   attempt: number;
   displayName: string;
   headCommit: string;
+  baseline?: boolean;
   source: Blob;
 };
 
@@ -40,6 +41,8 @@ export type EvidenceStore = {
   readonly root: string;
   save(input: EvidenceInput): Promise<StoredEvidence>;
 };
+
+const BASELINE_ONLY_IMAGES = "baseline marks only PNG, JPEG or WebP screenshots";
 
 export class EvidenceRejectedError extends Error {
   constructor(
@@ -93,6 +96,8 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
             "Only WebM and MP4 videos and PNG, JPEG and WebP images are accepted.",
           );
         if (size === 0) throw new EvidenceRejectedError("type", "The file is empty.");
+        if (input.baseline === true && mediaKind(mediaType) !== "image")
+          throw new EvidenceRejectedError("type", BASELINE_ONLY_IMAGES);
         if (size > limits[mediaKind(mediaType)]) throw tooLarge(limits[mediaKind(mediaType)]);
         return {
           id,
@@ -106,6 +111,7 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
           displayName: input.displayName,
           headCommit: input.headCommit.toLowerCase(),
           createdAt,
+          baseline: input.baseline === true,
         };
       };
       const objects = options.objects?.();
