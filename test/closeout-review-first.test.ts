@@ -1,0 +1,170 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "bun:test";
+import { runCloseoutGate } from "../src/closeout";
+import type { CloseoutProgressStep, Finding, LoggedCommandRequest } from "../src/closeout-spec";
+
+const skill = ".agents/skills/review/SKILL.md";
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture(reviewFirst: boolean) {
+  const root = mkdtempSync(join(tmpdir(), "paws-review-first-"));
+  roots.push(root);
+  const repo = join(root, "repo");
+  const origin = join(root, "origin.git");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "--bare", "-b", "main", origin);
+  git("clone", origin, repo);
+  git("-C", repo, "config", "user.name", "Review First");
+  git("-C", repo, "config", "user.email", "review-first@example.invalid");
+  git("-C", repo, "config", "commit.gpgsign", "false");
+  mkdirSync(join(repo, ".agents/skills/review"), { recursive: true });
+  writeFileSync(join(repo, skill), "Review this fixture.");
+  const command = (id: string, fast: boolean) => ({
+    id,
+    kind: "command",
+    gate: "beforePR",
+    exec: ["true", id],
+    timeoutSeconds: 30,
+    ...(fast ? { fast: true } : {}),
+  });
+  const policy = {
+    specVersion: "0.1",
+    ...(reviewFirst ? { review_first: {} } : {}),
+    items: [
+      command("lint", true),
+      command("slow", false),
+      {
+        id: "review",
+        kind: "review",
+        gate: "beforePR",
+        skill,
+        independence: { differentSession: true, differentModel: true },
+        failOn: "P2",
+      },
+    ],
+  };
+  writeFileSync(join(repo, ".agents/closeout.yaml"), JSON.stringify(policy));
+  writeFileSync(join(repo, "src.ts"), "export const value = 1;\n");
+  git("-C", repo, "add", ".");
+  git("-C", repo, "commit", "-m", "base");
+  git("-C", repo, "push", "origin", "HEAD:main");
+  const base = git("-C", repo, "rev-parse", "HEAD");
+  writeFileSync(join(repo, "src.ts"), "export const value = 2;\n");
+  git("-C", repo, "commit", "-am", "task");
+  return { root, repo, base, head: git("-C", repo, "rev-parse", "HEAD") };
+}
+
+async function gate(
+  reviewFirst: boolean,
+  outcome: { findings?: Finding[]; failing?: string[] } = {},
+) {
+  const fx = fixture(reviewFirst);
+  const events: string[] = [];
+  const steps = new Map<string, CloseoutProgressStep>();
+  const result = await runCloseoutGate({
+    worktree: fx.repo,
+    taskId: "PAS-4059",
+    base: fx.base,
+    head: fx.head,
+    candidate: { session: "implementer", model: "implementer", provider: "fixture" },
+    pawsHome: join(fx.root, "paws"),
+    progress: {
+      async begin() {},
+      async step(_identity, step) {
+        steps.set(step.id, step);
+      },
+      async output() {},
+      async finish() {},
+    },
+    commandRunner: {
+      async runLogged(request: LoggedCommandRequest) {
+        const id = request.itemId ?? "";
+        events.push(`${id}:${(request.excluded ?? []).join(",")}`);
+        await Promise.resolve();
+        events.push(`${id} done`);
+        return {
+          argv: request.argv,
+          exitCode: outcome.failing?.includes(id) ? 1 : 0,
+          timedOut: false,
+          dirty: false,
+          headMoved: false,
+          durationMs: 1,
+          truncated: false,
+          artifacts: [],
+        };
+      },
+    },
+    reviewer: {
+      async review() {
+        events.push("review");
+        await Promise.resolve();
+        events.push("review done");
+        return {
+          session: "reviewer",
+          model: "reviewer",
+          provider: "fixture",
+          findings: outcome.findings ?? [],
+        };
+      },
+    },
+  });
+  return { result, events, steps };
+}
+
+const p2: Finding = {
+  location: "src.ts:1",
+  severity: "P2",
+  explanation: "The value changed without a reason",
+  evidence: "src.ts line 1",
+};
+
+test("a P2 finding with review_first runs only the fast check and holds the slow one back", async () => {
+  const { result, events, steps } = await gate(true, { findings: [p2] });
+  expect(result.outcome, result.summary).toBe("exhausted");
+  expect(result.decision?.decision).toBe("rejected");
+  expect(events.filter((event) => !event.endsWith(" done"))).toEqual(["review", "lint:slow"]);
+  expect(steps.get("slow")).toMatchObject({
+    state: "skipped",
+    detail: "Runs after the reviews and fast checks pass",
+  });
+  expect(result.decision?.items.find((item) => item.id === "slow")?.state).toBe("skipped");
+});
+
+test("a failing fast check under a clean review never runs the slow check", async () => {
+  const { result, events } = await gate(true, { failing: ["lint"] });
+  expect(result.decision?.decision).toBe("rejected");
+  expect(result.decision?.items.find((item) => item.id === "lint")?.state).toBe("failed");
+  expect(events.some((event) => event.startsWith("slow"))).toBe(false);
+});
+
+test("the slow check runs once the review and the fast check passed, and the head is accepted", async () => {
+  const { result, events, steps } = await gate(true);
+  expect(result.outcome, result.summary).toBe("accepted");
+  expect(events.filter((event) => event.startsWith("lint:"))).toHaveLength(1);
+  expect(events.indexOf("slow:lint")).toBeGreaterThan(events.indexOf("review done"));
+  expect(events.indexOf("slow:lint")).toBeGreaterThan(events.indexOf("lint done"));
+  expect(steps.get("lint")?.state).toBe("passed");
+  expect(steps.get("slow")?.state).toBe("passed");
+});
+
+test("a P2 finding and a failed fast check come back in one handoff", async () => {
+  const { result, events } = await gate(true, { findings: [p2], failing: ["lint"] });
+  expect(result.decision?.decision).toBe("rejected");
+  expect(result.handoff).toContain("lint");
+  expect(result.handoff).toContain("src.ts:1");
+  expect(events.some((event) => event.startsWith("slow"))).toBe(false);
+});
+
+test("without review_first every command runs before the review", async () => {
+  const { result, events } = await gate(false, { findings: [p2] });
+  expect(result.decision?.decision).toBe("rejected");
+  expect(events).toEqual(["lint:", "lint done", "slow:", "slow done", "review", "review done"]);
+});

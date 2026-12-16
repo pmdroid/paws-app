@@ -152,7 +152,11 @@ export type CloseoutRunInput = {
   onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
+  /** Commands that may run. Every other command is held back, not run and not recorded. */
+  only?: readonly string[];
 };
+
+export const HELD_BACK = "Runs after the reviews and fast checks pass";
 
 type Runnable = ResolvedSetup | ResolvedCommand;
 
@@ -539,7 +543,17 @@ function classifyAll(
       item.kind === "command" && item.ci !== undefined
         ? input.fromCi?.find((entry) => entry.id === item.id)
         : undefined;
-    if (decision.kind === "run" && ci !== undefined && "run" in ci)
+    if (
+      decision.kind === "run" &&
+      item.kind === "command" &&
+      input.only?.includes(item.id) === false
+    )
+      actions.push({
+        kind: "skip",
+        item,
+        disposition: { id: item.id, kind: item.kind, state: "skipped", message: HELD_BACK },
+      });
+    else if (decision.kind === "run" && ci !== undefined && "run" in ci)
       actions.push({ kind: "ci", item, ci });
     else if (decision.kind === "run") actions.push({ kind: "run", item });
     else actions.push({ kind: "skip", item, disposition: decision.disposition });
@@ -772,6 +786,13 @@ async function runOne(
       expectedHead: head,
       onOutput: outputs.write,
       ...(input.pullRequest ? { pullRequest: input.pullRequest } : {}),
+      ...(input.only && input.policy.source !== "none"
+        ? {
+            excluded: input.policy.items
+              .filter((entry) => entry.kind === "command" && !input.only!.includes(entry.id))
+              .map((entry) => entry.id),
+          }
+        : {}),
     });
   try {
     exec = missing

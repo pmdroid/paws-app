@@ -43,6 +43,7 @@ import {
   scrubText,
   type CloseoutProgress,
   type CloseoutCommandPort,
+  HELD_BACK,
   type CloseoutProgressIdentity,
   type CloseoutProgressStep,
   type CloseoutStepState,
@@ -245,8 +246,15 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const reviewFindings: ReviewFindings[] = [];
   const reviewAttempts = new Map<string, number>();
   const metrics: ReviewMetrics = new Map();
+  const required = await reviewRequirements(
+    decisionRepo(input),
+    undefined,
+    policyAt(input).policyCommit,
+  );
+  const order = required.ok ? required.reviewFirst : undefined;
   const early = await startParallelReviews(
     input,
+    required,
     evidenceDir,
     reviewFindings,
     reviewAttempts,
@@ -255,9 +263,28 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
-  let ran: DecisionDocument;
-  try {
-    ran = await run({
+  const runChecks = async (
+    only: readonly string[] | undefined,
+    shown: CloseoutProgress | undefined,
+  ): Promise<DecisionDocument | Evaluation> => {
+    try {
+      return await checksRun(only, shown);
+    } catch (error) {
+      await early?.done.catch((caughtError1) => {
+        journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
+        return null;
+      });
+      if (input.signal?.aborted || isTransient(error)) throw error;
+      journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
+      const message = error instanceof Error ? error.message : String(error);
+      return failure("blocked", null, message, input.head);
+    }
+  };
+  const checksRun = async (
+    only: readonly string[] | undefined,
+    shown: CloseoutProgress | undefined,
+  ): Promise<DecisionDocument> =>
+    run({
       signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
@@ -272,7 +299,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
       ...(await publishedOf(input)),
       ...(input.pawsHome !== undefined ? { pawsHome: input.pawsHome } : {}),
-      ...(progress !== undefined ? { progress } : {}),
+      ...(shown !== undefined ? { progress: shown } : {}),
+      ...(only !== undefined ? { only } : {}),
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
@@ -285,16 +313,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
     });
-  } catch (error) {
-    await early?.done.catch((caughtError1) => {
-      journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
-      return null;
-    });
-    if (input.signal?.aborted || isTransient(error)) throw error;
-    journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
-    const message = error instanceof Error ? error.message : String(error);
-    return failure("blocked", null, message, input.head);
-  }
+  const ran = await runChecks(order?.fast, progress);
+  if ("outcome" in ran) return ran;
   const filledEarly = await early?.done;
   if (filledEarly) return filledEarly;
   throwIfPolicyFetchFailed(ran);
@@ -309,9 +329,46 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (unreadable) return unreadable;
   const reviewed = early?.gaps ?? [];
   const gaps = reviewGaps(first).filter((item) => !reviewed.some((entry) => entry.id === item.id));
+  const afterFastChecks = async (
+    decision: DecisionDocument,
+  ): Promise<DecisionDocument | Evaluation> => {
+    if (!order) return decision;
+    const later = new Set(order.rest);
+    const settled = (item: CloseoutItem) => item.state === "passed" || item.state === "skipped";
+    if (decision.items.every((item) => !later.has(item.id) || settled(item))) return decision;
+    const others = decision.items.filter((item) => !later.has(item.id));
+    if (others.some((item) => item.state === "failed" || item.state === "exhausted"))
+      return heldBack(decision, later);
+    const gating = others.filter(
+      (item) => item.kind === "review" || item.kind === "setup" || order.fast.includes(item.id),
+    );
+    if (!gating.every(settled)) return decision;
+    const shown = input.progress
+      ? withoutSteps(
+          input.progress,
+          (step) => step.kind === "review" || order.fast.includes(step.id),
+        )
+      : undefined;
+    const second = await runChecks(order.rest, shown);
+    if ("outcome" in second) return second;
+    throwIfPolicyFetchFailed(second);
+    const movedLater = await headUnmoved(input);
+    if (movedLater) return failure("blocked", exitOf(second.decision), movedLater, input.head);
+    if (second.gate !== CLOSEOUT_GATE) {
+      return failure(
+        "invalid",
+        exitOf(second.decision),
+        "decision gate is not beforePR",
+        input.head,
+      );
+    }
+    return withoutEmptyChangeReviews(second);
+  };
   if (gaps.length === 0 && reviewed.length === 0) {
-    await publishReviews(input, first, reviewFindings, reviewAttempts, metrics);
-    return finish(first, input.base, input.head, reviewFindings);
+    const decided = await afterFastChecks(first);
+    if ("outcome" in decided) return decided;
+    await publishReviews(input, decided, reviewFindings, reviewAttempts, metrics);
+    return finish(decided, input.base, input.head, reviewFindings);
   }
 
   const filled =
@@ -375,7 +432,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     const detail = reuseRejections.get(item.id);
     if (detail && item.state !== "skipped") item.message += ` ${detail}`;
   }
-  const judgedDecision = withoutEmptyChangeReviews(judged);
+  const judgedDecision = await afterFastChecks(withoutEmptyChangeReviews(judged));
+  if ("outcome" in judgedDecision) return judgedDecision;
   await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);
   return finish(judgedDecision, input.base, input.head, reviewFindings);
 }
@@ -766,18 +824,16 @@ type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 async function startParallelReviews(
   input: EvaluateInput,
+  required: Awaited<ReturnType<typeof reviewRequirements>>,
   evidenceDir: string,
   reviewFindings: ReviewFindings[],
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(
-    decisionRepo(input),
-    undefined,
-    policyAt(input).policyCommit,
-  );
   if (!required.ok) return undefined;
-  const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
+  const parallel = new Set(
+    required.items.filter((item) => item.parallel || required.reviewFirst).map((item) => item.id),
+  );
   if (parallel.size === 0) return undefined;
   let before: DecisionDocument;
   try {
@@ -826,11 +882,21 @@ function withoutReviewPlan(
   progress: CloseoutProgress,
   reviews: readonly CloseoutItem[],
 ): CloseoutProgress {
+  return withoutSteps(
+    progress,
+    (step) => step.kind === "review" && reviews.some((item) => item.id === step.id),
+  );
+}
+
+function withoutSteps(
+  progress: CloseoutProgress,
+  hidden: (step: CloseoutProgressStep) => boolean,
+): CloseoutProgress {
   return {
     previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
-      if (step.kind === "review" && reviews.some((item) => item.id === step.id)) return;
+      if (hidden(step)) return;
       await progress.step(identity, step);
     },
     output: (identity, stepId, stream, chunk, truncated) =>
@@ -1291,6 +1357,21 @@ function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument
       : item,
   );
   if (items.every((item, index) => item === document.items[index])) return document;
+  return redecided(document, items);
+}
+
+function heldBack(document: DecisionDocument, later: ReadonlySet<string>): DecisionDocument {
+  return redecided(
+    document,
+    document.items.map((item) =>
+      later.has(item.id) && (item.state === "missing" || item.state === "stale")
+        ? { id: item.id, kind: item.kind, state: "skipped" as const, message: HELD_BACK }
+        : item,
+    ),
+  );
+}
+
+function redecided(document: DecisionDocument, items: DecisionDocument["items"]): DecisionDocument {
   const decision = items.some((item) => BLOCKING_STATES.includes(item.state))
     ? "blocked"
     : items.some((item) => item.state === "failed")

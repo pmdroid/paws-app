@@ -80,6 +80,7 @@ import {
   type ResolvedPolicy,
   type ResolvedEvidence,
   type ResolvedPolicyAbsent,
+  type ResolvedCommand,
   type ResolvedRequirement,
   type ResolvedReview,
   type ResolvedRule,
@@ -168,6 +169,8 @@ export type RunRequest = {
   pullRequest?: PullRequestDraft;
   policyCommit?: string;
   route?: CloseoutRoute;
+  /** See {@link CloseoutRunInput.only}. */
+  only?: readonly string[];
 };
 
 export type ReviewIntake = Reviewer;
@@ -568,6 +571,7 @@ export async function reviewRequirements(
         paths?: string[];
         minChangedLines?: number;
       }>;
+      reviewFirst?: { fast: string[]; rest: string[] };
     }
   | { ok: false; message: string }
 > {
@@ -586,6 +590,20 @@ export async function reviewRequirements(
         ...(paths !== undefined ? { paths } : {}),
         ...(minChangedLines !== undefined ? { minChangedLines } : {}),
       })),
+    ...(loaded.policy.source === "repo" && loaded.policy.review_first
+      ? { reviewFirst: reviewFirstOrder(loaded.policy.items) }
+      : {}),
+  };
+}
+
+function reviewFirstOrder(items: readonly ResolvedRequirement[]): {
+  fast: string[];
+  rest: string[];
+} {
+  const commands = items.filter((item): item is ResolvedCommand => item.kind === "command");
+  return {
+    fast: commands.filter((item) => item.fast === true).map((item) => item.id),
+    rest: commands.filter((item) => item.fast !== true).map((item) => item.id),
   };
 }
 
@@ -1062,6 +1080,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.fromTurn !== undefined ? { fromTurn: input.fromTurn } : {}),
     ...(input.carried !== undefined ? { carried: input.carried } : {}),
     ...(input.pullRequest !== undefined ? { pullRequest: input.pullRequest } : {}),
+    ...(input.only !== undefined ? { only: input.only } : {}),
   });
   if (ran.blocked !== undefined) {
     return evaluate(

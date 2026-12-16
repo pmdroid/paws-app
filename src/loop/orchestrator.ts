@@ -7019,9 +7019,13 @@ export class Orchestrator {
     let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     let loggedRunnerFallback = false;
-    const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
+    const runnerResults = (
+      commit: string,
+      stepId?: string,
+      excluded: readonly string[] = [],
+    ): Promise<string | undefined> => {
       const later = fromCi.some((entry) => entry.id === stepId && "later" in entry);
-      const key = `${commit}${later ? `:${stepId}` : ""}`;
+      const key = `${commit}${later ? `:${stepId}` : ""}${excluded.length ? ` -${excluded.join(",")}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
         if (decide && !loggedRunnerFallback) {
@@ -7077,6 +7081,7 @@ export class Orchestrator {
                     ...new Set([
                       ...carried.map((entry) => entry.id),
                       ...turned.filter((id) => id.length <= 200),
+                      ...excluded,
                     ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
@@ -7103,7 +7108,7 @@ export class Orchestrator {
                 )) ||
               !sessionCloseoutResult(await savedReport(commit, request.argv), request)
             ) {
-              const reason = await runnerResults(commit, request.itemId);
+              const reason = await runnerResults(commit, request.itemId, request.excluded);
               if (reason)
                 throw new Error(
                   `The Closeout checks could not run on the runner for commit ${commit.slice(0, 7)}: ${reason}. No check failed; they have no result for this commit. Reply once the runner is back to try again.`,
@@ -7257,7 +7262,16 @@ export class Orchestrator {
       if (rulecheckScheduled && repository) {
         const recordedRulecheck = recordedReport ? readRulecheckResult(recordedReport) : undefined;
         decideFromReport &&= recordedRulecheck !== undefined;
-        const reason = recordedRulecheck ? undefined : await runnerResults(head);
+        const required = recordedRulecheck
+          ? undefined
+          : await (this.options.reviewRequirements ?? reviewRequirements)(
+              mirror?.path ?? worktree,
+              undefined,
+              base,
+            );
+        const reason = recordedRulecheck
+          ? undefined
+          : await runnerResults(head, undefined, required?.ok ? required.reviewFirst?.rest : []);
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {

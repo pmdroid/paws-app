@@ -203,7 +203,7 @@ export {
   writeProbeLog,
 } from "./run/probe";
 export type { ProbeExecution, ProbeRunner, ProbeRunRequest, ProbeRunResult } from "./run/probe";
-export type { CloseoutCommandPort } from "./run/run";
+export { HELD_BACK, type CloseoutCommandPort } from "./run/run";
 export {
   createCloseoutSession,
   type SessionCommandResult,
