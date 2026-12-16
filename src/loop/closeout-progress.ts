@@ -87,7 +87,7 @@ const UNSTORED = "Paws could not store this check's evidence in the object store
 
 export function publishingCloseoutProgress(
   inner: CloseoutProgress,
-  publish: () => Promise<void>,
+  publish: (paths?: readonly string[]) => Promise<void>,
 ): CloseoutProgress & { settled(): Promise<void> } {
   let chain: Promise<void> = Promise.resolve();
   let failure: { error: unknown } | null = null;
@@ -101,11 +101,11 @@ export function publishingCloseoutProgress(
       });
     return chain;
   };
-  const stored = async (): Promise<boolean> => {
+  const stored = async (paths?: readonly string[]): Promise<boolean> => {
     let last: unknown;
     for (let attempt = 0; attempt < PUBLISH_ATTEMPTS; attempt++) {
       try {
-        await publish();
+        await publish(paths);
         return true;
       } catch (error) {
         last = error;
@@ -123,7 +123,7 @@ export function publishingCloseoutProgress(
           step.state !== "pending" &&
           step.state !== "running" &&
           (step.logPath !== null || step.evidencePath !== null) &&
-          !(await stored())
+          !(await stored([step.logPath, step.evidencePath].filter((path) => path !== null)))
         ) {
           await inner.step(identity, { ...step, state: "failed", detail: UNSTORED });
           return;

@@ -7163,7 +7163,7 @@ export class Orchestrator {
       },
     );
     const publishing = this.closeoutEvidence()?.objects?.()
-      ? publishingCloseoutProgress(recorded, () => this.pushCloseoutEvidence(item))
+      ? publishingCloseoutProgress(recorded, (paths) => this.pushCloseoutEvidence(item, paths))
       : null;
     const recordedProgress = publishing ?? recorded;
     let gateOpen = true;
@@ -15041,10 +15041,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
   }
 
-  private async pushCloseoutEvidence(item: WorkItemRecord): Promise<void> {
+  private async pushCloseoutEvidence(
+    item: WorkItemRecord,
+    paths?: readonly string[],
+  ): Promise<void> {
     const storage = this.closeoutEvidence();
     if (storage === null) return;
-    await publishCloseoutEvidence(this.store, storage, itemPathId(item));
+    await publishCloseoutEvidence(this.store, storage, itemPathId(item), { paths });
   }
 
   private evidenceStorage(): EvidenceStorage | undefined {
