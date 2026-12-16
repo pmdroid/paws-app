@@ -5809,7 +5809,7 @@ export class Orchestrator {
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
-          if (job?.queue === JOB_KIND.resume && !announced && agentTurnStarted(event, origin))
+          if (job?.queue === JOB_KIND.resume && !announced && agentTurnStarted(event))
             announced = announceFixRound(this.sessionActivityState(), job);
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
