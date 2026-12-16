@@ -26,6 +26,7 @@ import {
   confirmedOriginMain,
   filled,
   loadFileAt,
+  ROOT_FILE_MAX_BYTES,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -294,33 +295,28 @@ export async function changedRepositoryConfigError(
 ): Promise<string | undefined> {
   const path = REPOSITORY_CONFIG_PATH;
   const input = { repo, git: gitReader };
-  const unreadable = (commit: string, retryAfterMs?: number) =>
-    new PolicyReadUnavailable(
-      `could not read ${path} at ${commit.slice(0, 7)}`,
-      retryAfterMs,
-      path,
-    );
+  const unreadable = (retryAfterMs?: number) =>
+    new PolicyReadUnavailable(`could not read ${path}`, retryAfterMs, path);
   const objects = async (commit: string) => {
     const listed = await filled(input, () => gitReader.listBlobs(repo, commit, path));
-    if (!listed.ok) throw unreadable(commit, listed.retryAfterMs);
+    if (!listed.ok) throw unreadable(listed.retryAfterMs);
     return listed.blobs.map((entry) => `${entry.mode} ${entry.object} ${entry.path}`).join("\n");
   };
   const compared = await gitReader.changedPaths?.(repo, base, head);
-  if (compared && !compared.ok) throw unreadable(head, compared.retryAfterMs);
-  if (
-    compared &&
-    !compared.paths.some((changed) => changed === path || changed.startsWith(`${path}/`))
-  )
-    return undefined;
+  if (compared && !compared.ok) throw unreadable(compared.retryAfterMs);
+  if (compared && !compared.paths.includes(path)) return undefined;
   if (!compared) {
     const fork = await git(repo, ["merge-base", base, head], definedEnv(process.env));
-    if (!fork.ok) throw unreadable(head);
+    if (!fork.ok) throw unreadable();
     if ((await objects(fork.stdout.toString("utf8").trim())) === (await objects(head)))
       return undefined;
+    const size = await git(repo, ["cat-file", "-s", `${head}:${path}`], definedEnv(process.env));
+    if (size.ok && Number(size.stdout.toString("utf8")) > ROOT_FILE_MAX_BYTES)
+      return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
   }
   const read = await filled(input, () => loadFileAt(input, head, path));
-  if (!read.ok && read.message === `could not read ${path}`)
-    throw unreadable(head, read.retryAfterMs);
+  if (!read.ok && (read.kind === "unavailable" || read.message === `could not read ${path}`))
+    throw unreadable(read.retryAfterMs);
   if (!read.ok) return read.message;
   if (read.bytes === null) return undefined;
   const text = decodeUtf8(read.bytes);
