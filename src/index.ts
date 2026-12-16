@@ -358,6 +358,8 @@ import {
   RISK_GATE_NEEDS_PUBLIC_URL,
   POLICY_BLOCK_CHECK_JOB,
   POLICY_BLOCK_CHECK_MS,
+  HAND_MERGE_SWEEP_JOB,
+  HAND_MERGE_SWEEP_MS,
   repositoryGrant,
   recordMissingProjectTeams,
   createRepositoryGit,
@@ -3132,6 +3134,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       await shortenRecurringJob(store, policyCheck, POLICY_BLOCK_CHECK_MS, Date.now());
+      created.jobs.register(HAND_MERGE_SWEEP_JOB, async () => {
+        await attached.sweepHandMerges();
+      });
+      await enqueueJobOnce(store, {
+        queue: HAND_MERGE_SWEEP_JOB,
+        jobKey: HAND_MERGE_SWEEP_JOB,
+        recurringEveryMs: HAND_MERGE_SWEEP_MS,
+        now: Date.now(),
+      });
       created.jobs.register(TRACES_EXPORT_JOB, async () => {
         await exportItemTraces(store, telemetry);
       });

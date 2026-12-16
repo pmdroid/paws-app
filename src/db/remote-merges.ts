@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 
 export type ConfirmedRemoteMerge = {
@@ -49,6 +49,55 @@ export function* listConfirmedRemoteMergesSteps(q: Q, itemIds: readonly string[]
       .where(inArray(remoteMergeFact.itemId, [...itemIds])),
   );
   return new Map(rows.map((row) => [row.itemId, row]));
+}
+
+export function* lockWorkItemStateSteps(q: Q, itemId: string) {
+  const { workItem } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({ state: workItem.state, cancelRequested: workItem.cancelRequested })
+      .from(workItem)
+      .where(eq(workItem.id, itemId))
+      .for("update"),
+  );
+}
+
+export function* listHandMergeCandidatesSteps(
+  q: Q,
+  limit: number,
+  after: { asked: number; id: string } | null,
+): Steps<{ id: string; asked: number }[]> {
+  const { workItem, itemPullRequest: pr, workItemLinkedPull: linked, question } = q.t;
+  const asked =
+    sql<number>`coalesce(min(${question.createdAt}), ${Number.MAX_SAFE_INTEGER})`.mapWith(Number);
+  const open = and(eq(question.status, "open"), isNull(question.cancelledAt));
+  return yield* q.all(
+    q.orm
+      .select({ id: workItem.id, asked })
+      .from(workItem)
+      .leftJoin(question, and(eq(question.itemId, workItem.id), open))
+      .where(
+        and(
+          inArray(workItem.state, ["awaiting_input", "paused"]),
+          eq(workItem.cancelRequested, 0),
+          or(
+            inArray(workItem.id, q.orm.select({ id: pr.itemId }).from(pr)),
+            inArray(
+              workItem.id,
+              q.orm.select({ id: linked.itemId }).from(linked).where(isNotNull(linked.number)),
+            ),
+          ),
+          notInArray(
+            workItem.id,
+            q.orm.select({ id: q.t.remoteMergeFact.itemId }).from(q.t.remoteMergeFact),
+          ),
+        ),
+      )
+      .groupBy(workItem.id)
+      .having(after ? sql`(${asked}, ${workItem.id}) > (${after.asked}, ${after.id})` : undefined)
+      .orderBy(asked, workItem.id)
+      .limit(limit),
+  );
 }
 
 export async function getConfirmedRemoteMerge(
