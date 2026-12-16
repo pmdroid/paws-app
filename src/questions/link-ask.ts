@@ -44,7 +44,7 @@ export function linkAskChoices(
   kind: LinkAskKind,
   head: string,
   checks: readonly string[] = [],
-  split?: number,
+  rounds?: Pick<LinkAskRounds, "split" | "recommendSplit"> | null,
 ): LinkAskChoice[] {
   const commit = shortCommit(head);
   const changes = { label: "Request changes", decision: "changes" } as const;
@@ -84,13 +84,17 @@ export function linkAskChoices(
         sendBack,
         stop,
       ];
-    case "rounds":
+    case "rounds": {
+      const split = rounds?.split ? [{ label: "Split the issue", decision: "split" as const }] : [];
+      const recommended = split.length > 0 && rounds?.recommendSplit;
       return [
+        ...(recommended ? split : []),
         { label: "Allow more rounds", decision: "continue" },
         { label: "Rethink the approach", decision: "rethink" },
-        ...(split ? [{ label: "Split the issue", decision: "split" as const }] : []),
+        ...(recommended ? [] : split),
         stop,
       ];
+    }
     case "question":
       return [stop];
   }
@@ -237,7 +241,7 @@ export function reviewRoundsDetail(rounds: LinkAskRounds): string {
   const early = rounds.early
     ? ` Rounds ${rounds.early} and ${rounds.early - 1} each found new P1s, so the fixes aren't converging.`
     : "";
-  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.`;
+  return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.${rounds.split && rounds.recommendSplit ? ` Recommended: split. ${rounds.recommendSplit}` : ""}`;
 }
 
 function recurringClass(rounds: LinkAskRounds): string | null {
@@ -324,7 +328,7 @@ export function* openLinkAskSteps(
     }),
     {
       reason: `link:${input.kind}`,
-      options: linkAskChoices(input.kind, input.head, input.failedChecks, input.rounds?.split).map(
+      options: linkAskChoices(input.kind, input.head, input.failedChecks, input.rounds).map(
         ({ label }) => label,
       ),
       context: JSON.stringify({ link: input.link, label: LINK_ASK_ACTIONS[input.kind] }),

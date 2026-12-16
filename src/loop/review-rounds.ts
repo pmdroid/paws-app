@@ -66,6 +66,44 @@ export function newP1sTwoRoundsRunning(
   head: string,
   since: number | null,
 ): number | null {
+  const rounds = reviewedRounds(runs, itemId, head, since);
+  if (rounds === null || rounds.length < 2) return null;
+  return newP1s(rounds, rounds.length - 1) && newP1s(rounds, rounds.length - 2)
+    ? rounds.length
+    : null;
+}
+
+/** Whether the round at `head` found a P1 at a location the round before it didn't report. */
+export function newP1sInLatestRound(
+  runs: readonly CloseoutProgressRecord[],
+  itemId: string,
+  head: string,
+): boolean {
+  const rounds = reviewedRounds(runs, itemId, head, null);
+  return rounds !== null && newP1s(rounds, rounds.length - 1);
+}
+
+/** Over this many changed lines in the latest round, the rounds question recommends Split. */
+export const SPLIT_RECOMMENDED_LINES = 600;
+
+/** The reason the rounds question recommends Split, or undefined when Split isn't offered or more rounds may still converge. */
+export function splitRecommendation(
+  rounds: Pick<LinkAskRounds, "rounds" | "split">,
+  foundNewP1s: boolean,
+): string | undefined {
+  if (!rounds.split) return undefined;
+  const lines = rounds.rounds.at(-1)?.lines;
+  if (lines !== undefined && lines > SPLIT_RECOMMENDED_LINES)
+    return `The last round's diff is ${lines} lines.`;
+  return foundNewP1s ? "The last round found new P1s." : undefined;
+}
+
+function reviewedRounds(
+  runs: readonly CloseoutProgressRecord[],
+  itemId: string,
+  head: string,
+  since: number | null,
+): CloseoutProgressRecord[] | null {
   const decided = runs
     .filter((run) => run.itemId === itemId)
     .filter((run) => ![null, "superseded", "running"].includes(run.decision))
@@ -80,29 +118,28 @@ export function newP1sTwoRoundsRunning(
   const rounds = [...new Map(scoped.map((run) => [run.head, run])).values()]
     .filter((run) => reviews(run).length > 0 && run.startedAt > (since ?? -1))
     .toSorted((a, b) => a.startedAt - b.startedAt);
-  if (rounds.length < 2 || rounds.at(-1) !== current) return null;
-  const fresh = (index: number) => {
-    const seen = (rounds[index - 1]?.steps ?? [])
-      .filter((step) => step.kind === "review")
-      .flatMap(
-        (step) =>
-          step.findingLocations ?? (reviews(rounds[index - 1]).includes(step) ? [null] : []),
-      );
-    if (seen.includes(null)) return false;
-    const known = new Set(seen.map((location) => location!.trim()));
-    return reviews(rounds[index]).some(
-      (step) =>
-        step.state === "failed" &&
-        step.findingLocations?.some(
-          (location, at) =>
-            location !== null &&
-            step.findingSeverities?.[at] === "P1" &&
-            !step.preExisting?.includes(at) &&
-            !known.has(location.trim()),
-        ),
+  return rounds.at(-1) === current ? rounds : null;
+}
+
+function newP1s(rounds: readonly CloseoutProgressRecord[], index: number): boolean {
+  const seen = (rounds[index - 1]?.steps ?? [])
+    .filter((step) => step.kind === "review")
+    .flatMap(
+      (step) => step.findingLocations ?? (reviews(rounds[index - 1]).includes(step) ? [null] : []),
     );
-  };
-  return fresh(rounds.length - 1) && fresh(rounds.length - 2) ? rounds.length : null;
+  if (seen.includes(null)) return false;
+  const known = new Set(seen.map((location) => location!.trim()));
+  return reviews(rounds[index]).some(
+    (step) =>
+      step.state === "failed" &&
+      step.findingLocations?.some(
+        (location, at) =>
+          location !== null &&
+          step.findingSeverities?.[at] === "P1" &&
+          !step.preExisting?.includes(at) &&
+          !known.has(location.trim()),
+      ),
+  );
 }
 
 function reviews(run?: CloseoutProgressRecord) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { LinkAsk, LinkAskRounds } from "../db";
-import { linkAskHandoff, reviewRoundsDetail } from "./link-ask";
+import { linkAskChoices, linkAskHandoff, reviewRoundsDetail } from "./link-ask";
 
 const ROUNDS: LinkAskRounds = {
   rounds: [
@@ -40,4 +40,23 @@ test("without a class the open findings lead, up to three", () => {
       "find what the findings have in common (start from the open findings: P1 at src/a.ts:1: One; P1 at src/a.ts:2: Two; P2 at src/b.ts:3: Three; and 1 more), and",
     );
   }
+});
+
+test("a recommended Split leads the options with the same labels, and the detail says why", () => {
+  const labels = (rounds: Partial<LinkAskRounds>) =>
+    linkAskChoices("rounds", "bbb", [], rounds).map(({ label }) => label);
+  const plain = ["Allow more rounds", "Rethink the approach", "Split the issue", "Stop"];
+  expect(labels({ split: 3 })).toEqual(plain);
+  expect(labels({ split: 3, recommendSplit: "The last round found new P1s." })).toEqual([
+    "Split the issue",
+    ...plain.filter((label) => label !== "Split the issue"),
+  ]);
+  expect(labels({ recommendSplit: "The last round found new P1s." })).toEqual(
+    plain.filter((label) => label !== "Split the issue"),
+  );
+  const reason = "The last round's diff is 840 lines.";
+  expect(reviewRoundsDetail({ ...ROUNDS, split: 3, recommendSplit: reason })).toEndWith(
+    `split the issue, or stop. Recommended: split. ${reason}`,
+  );
+  expect(reviewRoundsDetail({ ...ROUNDS, recommendSplit: reason })).toEndWith("or stop.");
 });

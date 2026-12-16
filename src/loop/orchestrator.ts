@@ -945,7 +945,13 @@ import {
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
-import { askReviewRounds, newP1sTwoRoundsRunning, reviewRoundLimit } from "./review-rounds";
+import {
+  askReviewRounds,
+  newP1sInLatestRound,
+  newP1sTwoRoundsRunning,
+  reviewRoundLimit,
+  splitRecommendation,
+} from "./review-rounds";
 import {
   candidateGrowth,
   candidateSize,
@@ -8865,6 +8871,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       help.base,
       rounds.rounds.map((round) => round.head),
     );
+    const sized = rounds.rounds.map((round) => {
+      const size = sizes.find((entry) => entry.head === round.head);
+      return size ? { ...round, lines: size.lines, files: size.files } : round;
+    });
+    const split = await splitLimit(this.store, this.tracker, item);
+    const runs = await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]));
+    const recommendSplit = splitRecommendation(
+      { rounds: sized, split },
+      newP1sInLatestRound(runs, item.id, help.head),
+    );
     await this.assertJobCurrent(item.id);
     const question = await askReviewRounds(this.store, {
       item,
@@ -8872,13 +8888,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       findings,
       rounds: {
         ...rounds,
-        rounds: rounds.rounds.map((round) => {
-          const size = sizes.find((entry) => entry.head === round.head);
-          return size ? { ...round, lines: size.lines, files: size.files } : round;
-        }),
+        rounds: sized,
         limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
         ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
-        split: await splitLimit(this.store, this.tracker, item),
+        split,
+        ...(recommendSplit ? { recommendSplit } : {}),
         handoff: result?.handoff ?? [help.summary, findings].filter(Boolean).join("\n"),
       },
       publicUrl: this.options.publicUrl ?? null,
