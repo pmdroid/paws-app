@@ -362,7 +362,7 @@ export async function decideLinkAsk(
       if (result.applied) return "answered";
     }
     if (linkAsk.kind === "spend" && input.decision === "continue") {
-      jobReady = yield* resumeHeldTurnSteps(q, linkAsk, current, now);
+      jobReady = yield* resumeHeldTurnSteps(q, linkAsk, current, input.note, now);
       return "answered";
     }
     if (input.decision === "stop") {
@@ -689,14 +689,16 @@ function* resumeHeldTurnSteps(
   q: Q,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
+  note: string | null,
   now: number,
 ): Steps<boolean> {
   const held = linkAsk.spend?.held;
+  const payload = held?.payload as { handoff?: string; reason?: string } | undefined;
   if (!held || item.state !== "awaiting_input") return false;
   yield* setQuestionHandoffVersionSteps(q, linkAsk.questionId, 0);
   yield* applyWorkItemEventSteps(q, item.id, "restart", {
     kind: "restart",
-    reason: (held.payload as { reason?: RestartReason }).reason ?? "answer",
+    reason: (held.reason ?? payload?.reason ?? "answer") as RestartReason,
     payloadDigest: linkAsk.questionId,
     now,
   });
@@ -705,7 +707,13 @@ function* resumeHeldTurnSteps(
   const job = yield* reenqueueJobSteps(q, {
     queue: held.queue,
     jobKey: `resume:spend:${linkAsk.questionId}`,
-    payload: { ...(held.payload as object), fixRounds: 0 },
+    payload: {
+      ...payload,
+      fixRounds: 0,
+      ...(note?.trim()
+        ? { handoff: [payload?.handoff, note.trim()].filter(Boolean).join("\n\n") }
+        : {}),
+    },
     now,
   });
   return job.armed;

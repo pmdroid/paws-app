@@ -4,6 +4,7 @@ import {
   getItemPullRequestSteps,
   getWorkItemSteps,
   listCiRoundsSteps,
+  outboxKeyExistsSteps,
   pendingChangeRequestsSteps,
   pendingItemJobSteps,
   pendingPullCiFailuresSteps,
@@ -150,7 +151,8 @@ export function* fixRoundNoticeSteps(q: Q, job: NoticeJob, now: number): Steps<n
 export function* fixRoundFinishedSteps(q: Q, job: NoticeJob, now: number): Steps<void> {
   const round = yield* roundSteps(q, job);
   const key = `github-finished:${roundKey(job)}:${job.activationId}`;
-  if (round !== null) yield* noticeSteps(q, round, key, "finished", "", now);
+  if (round !== null && (yield* outboxKeyExistsSteps(q, `github-working:${roundKey(job)}`)))
+    yield* noticeSteps(q, round, key, "finished", "", now);
 }
 
 function seenReactionKey(target: "thread" | "conversation", commentId: number): string {

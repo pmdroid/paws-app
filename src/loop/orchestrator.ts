@@ -2832,7 +2832,6 @@ export class Orchestrator {
       if (await this.waitingForConversation(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
-      await announceFixRound(this.sessionActivityState(), job);
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
       await finishFixRound(this.sessionActivityState(), job);
@@ -4674,6 +4673,7 @@ export class Orchestrator {
         return undefined;
       });
       if (await this.holdForSpend(item, job)) return;
+      if (job.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
       await this.runItem(item, handoff, freshRun(item));
     } catch (error) {
       if (

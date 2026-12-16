@@ -159,7 +159,7 @@ Every key in `limits` is optional and accepts a whole number.
 | `stop_hook_refusals`     | 1–10  | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                            |
 | `closeout_unavailable`   | 1–10  | Lets the turn end on the third unavailable answer at the same commit.                                                             |
 
-`item_spend_usd` is optional and accepts any number from 0 to 10,000. Before each agent turn, Paws holds an item whose agent spend, not counting Closeout review, has reached this many dollars (60 when omitted) and asks in Linear to keep going or stop. Keep going allows one more budget amount. 0 turns it off.
+`item_spend_usd` is optional and accepts any number from 0 to 10,000. Before each implementer or fix turn on a runner, Paws holds an item whose recorded agent spend, not counting Closeout review, has reached this many dollars (60 when omitted) and asks in Linear to keep going or stop. A turn already running finishes, so spend can pass the budget. Keep going allows one more budget amount. Agent turns run locally on the Paws host are not counted. 0 turns it off.
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 

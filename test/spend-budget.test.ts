@@ -11,7 +11,7 @@ afterEach(async () => {
   for (const handle of open.splice(0)) await handle.close();
 });
 
-const payload = { itemId: "item", reason: "findings", fixRounds: 2, fixRoundsAfter: 7 };
+const payload = { itemId: "item", reason: "transient_failure", fixRounds: 2, fixRoundsAfter: 7 };
 
 async function fixture(connect: () => Promise<f.PgliteTestDb>) {
   const handle = await connect();
@@ -21,6 +21,12 @@ async function fixture(connect: () => Promise<f.PgliteTestDb>) {
   await f.insertWorkItem(db, "item");
   await f.seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ sessionKey: "session", delegatedBy: "pascal" }),
+  );
+  await f.seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      ...{ itemId: "item", version: 0, at: 1, fromState: "verifying", toState: "queued" },
+      ...{ event: "restart", kind: "restart", reason: "findings" },
+    }),
   );
   let count = 0;
   const spend = (amount: number, agent = "claude", review = false) =>
@@ -49,7 +55,7 @@ async function fixture(connect: () => Promise<f.PgliteTestDb>) {
 }
 
 f.describePglite((connect) => {
-  test("two runs and agents add up without reviewer spend, Keep going resumes the held fix and Stop fails", async () => {
+  test("two runs and agents add up without reviewer spend, Keep going resumes the held fix with its restart reason and Stop fails", async () => {
     const { db, spend, hold, decide, state } = await fixture(connect);
     await spend(59);
     await spend(100, "codex", true);
