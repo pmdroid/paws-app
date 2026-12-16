@@ -54,30 +54,39 @@ async function sha256Of(source: AsyncIterable<Uint8Array>): Promise<string> {
   return hash.digest("hex");
 }
 
+const PUBLISH_CONCURRENCY = 4;
+
+async function* listed(paths: readonly string[]): AsyncGenerator<string[]> {
+  for (const path of new Set(paths)) yield path.split("/");
+}
+
 export async function publishCloseoutEvidence(
   store: Db,
   storage: EvidenceStorage,
   taskId: string,
-  options: { now?: () => number; keepStored?: boolean } = {},
+  options: { now?: () => number; keepStored?: boolean; paths?: readonly string[] } = {},
 ): Promise<number> {
   const now = options.now ?? Date.now;
   const objects = storage.objects?.();
   const task = closeoutTaskDirectory(taskId);
   if (!objects || !safeTask(task)) return 0;
   const directory = join(storage.root, task);
-  let published = 0;
-  for await (const parts of files(directory)) {
+  const publishFile = async (parts: string[]): Promise<boolean> => {
     const path = parts.join("/");
-    if (!safePath(path)) continue;
+    if (!safePath(path)) return false;
     const file = Bun.file(join(directory, ...parts));
-    const info = await stat(join(directory, ...parts));
+    const info = await stat(join(directory, ...parts)).catch((error: unknown) => {
+      if (options.paths && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    });
+    if (info === null || !info.isFile()) return false;
     const modifiedAt = Math.floor(info.mtimeMs);
     const previous = await store.run((q) => getCloseoutEvidenceObjectSteps(q, task, path));
-    if (previous && options.keepStored) continue;
-    if (previous?.sizeBytes === info.size && previous.modifiedAt === modifiedAt) continue;
+    if (previous && options.keepStored) return false;
+    if (previous?.sizeBytes === info.size && previous.modifiedAt === modifiedAt) return false;
     if (previous?.sha256 === (await sha256Of(file.stream()))) {
       await store.run((q) => saveCloseoutEvidenceObjectSteps(q, { ...previous, modifiedAt }));
-      continue;
+      return false;
     }
     const prefix = [S3_OBJECT_PREFIXES.closeoutEvidence, task, ...parts, randomUUID()].join("/");
     const hash = createHash("sha256");
@@ -100,12 +109,28 @@ export async function publishCloseoutEvidence(
     if (options.keepStored) {
       if (!(await store.run((q) => insertCloseoutEvidenceObjectSteps(q, row)))) {
         await removeEvidenceChunks(objects, prefix, sizeBytes);
-        continue;
+        return false;
       }
     } else await store.run((q) => saveCloseoutEvidenceObjectSteps(q, row));
     if (previous) await removeEvidenceChunks(objects, previous.prefix, previous.sizeBytes);
-    published++;
-  }
+    return true;
+  };
+  const pending = options.paths ? listed(options.paths) : files(directory);
+  let published = 0;
+  const worker = async () => {
+    for (let next = await pending.next(); !next.done; next = await pending.next())
+      if (await publishFile(next.value)) published++;
+  };
+  const workers = await Promise.allSettled(
+    Array.from({ length: PUBLISH_CONCURRENCY }, () =>
+      worker().catch(async (error: unknown) => {
+        await pending.return(undefined);
+        throw error;
+      }),
+    ),
+  );
+  const failed = workers.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
   return published;
 }
 

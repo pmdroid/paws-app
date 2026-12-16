@@ -436,3 +436,155 @@ test("a session report saved before the move is still read from its old place", 
   writeSessionCloseout(join(home, "runs", ITEM, "closeout-session.json"), HEAD, report);
   expect(readTaskSessionCloseout(home, ITEM)).toMatchObject({ head: HEAD, report });
 });
+
+function evidenceStep(id: string, state: "running" | "passed") {
+  return {
+    id,
+    kind: "command" as const,
+    state,
+    command: "bun test",
+    detail: null,
+    attempt: 1,
+    timeoutSeconds: null,
+    startedAt: 1,
+    finishedAt: state === "running" ? null : 2,
+    exitCode: state === "running" ? null : 0,
+    timedOut: false,
+    timeoutReason: null,
+    truncated: false,
+    logPath: `logs/${HEX}/${HEAD}/${id}/1.log`,
+    evidencePath: `evidence/${HEX}/${HEAD}/${id}/1.json`,
+    findings: null,
+    ordinal: 0,
+  };
+}
+
+function countedObjects(objects: ReturnType<typeof withSealedRunFileObjects>, gate?: number) {
+  const counts = { writes: [] as string[], inFlight: 0, most: 0 };
+  let release: () => void = () => {};
+  const full = new Promise<void>((resolve) => (release = resolve));
+  const wrapped = {
+    ...objects,
+    async write(key: string, bytes: Uint8Array) {
+      counts.inFlight++;
+      counts.most = Math.max(counts.most, counts.inFlight);
+      try {
+        if (gate !== undefined && counts.inFlight >= gate) release();
+        if (gate !== undefined) await full;
+        if (key.includes("/broken/")) throw new Error("acme bucket unavailable");
+        await objects.write(key, bytes);
+        counts.writes.push(key);
+      } finally {
+        counts.inFlight--;
+      }
+    },
+  };
+  return { counts, objects: () => wrapped };
+}
+
+function countedRuns(db: Db) {
+  const counts = { runs: 0 };
+  const counted = new Proxy(db, {
+    get(target, key, receiver) {
+      if (key !== "run") return Reflect.get(target, key, receiver);
+      return (...args: Parameters<Db["run"]>) => {
+        counts.runs++;
+        return target.run(...args);
+      };
+    },
+  });
+  return { counts, db: counted };
+}
+
+const progressRecorder = (calls: string[]) => ({
+  begin: async () => {},
+  step: async (_identity: unknown, step: { id: string; state: string; detail: string | null }) => {
+    calls.push(`step ${step.id} ${step.state} ${step.detail ?? ""}`.trim());
+  },
+  output: async () => {},
+  finish: async (_identity: unknown, decision: string) => {
+    calls.push(`finish ${decision}`);
+  },
+});
+
+test("a finished step stores only its own files, however many earlier steps are stored", async () => {
+  const { db, objects, storageA } = await setup();
+  const identity = { taskId: ITEM, base: BASE, head: HEAD, policyDigest: DIGEST, policyPath: null };
+  const write = (path: string, body: string) => {
+    const file = join(storageA.root, ITEM, ...path.split("/"));
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, body);
+  };
+  const counted = countedObjects(objects());
+  const runs = countedRuns(db);
+  const storage = { root: storageA.root, objects: counted.objects };
+  const calls: string[] = [];
+  const progress = publishingCloseoutProgress(progressRecorder(calls), async (paths) => {
+    await publishCloseoutEvidence(runs.db, storage, ITEM, { paths });
+  });
+  for (let index = 0; index < 11; index++) {
+    const step = evidenceStep(`check-${index}`, "passed");
+    write(step.logPath, `acme log ${index}\n`);
+    if (index !== 10) write(step.evidencePath, `{"index":${index}}`);
+    if (index === 10) {
+      await progress.settled();
+      counted.counts.writes.length = 0;
+      runs.counts.runs = 0;
+    }
+    progress.step(identity, step);
+  }
+  await progress.settled();
+  expect(calls.at(-1)).toBe("step check-10 passed");
+  expect(counted.counts.writes.map((key) => key.split("/").slice(3, -2).join("/"))).toEqual([
+    `logs/${HEX}/${HEAD}/check-10/1.log`,
+  ]);
+  expect(runs.counts.runs).toBe(2);
+});
+
+test("finish stores every changed file with at most four uploads in flight", async () => {
+  const { db, objects, storageA } = await setup();
+  await publishCloseoutEvidence(db, storageA, ITEM);
+  for (let index = 0; index < 9; index++) {
+    const file = join(storageA.root, ITEM, "logs", HEX, HEAD, `late-${index}`, "1.log");
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, `acme late ${index}\n`);
+  }
+  const counted = countedObjects(objects(), 4);
+  const calls: string[] = [];
+  const progress = publishingCloseoutProgress(progressRecorder(calls), async (paths) => {
+    await publishCloseoutEvidence(db, { root: storageA.root, objects: counted.objects }, ITEM, {
+      paths,
+    });
+  });
+  progress.finish(
+    { taskId: ITEM, base: BASE, head: HEAD, policyDigest: DIGEST, policyPath: null },
+    "accepted",
+  );
+  await progress.settled();
+  expect(calls).toEqual(["finish accepted"]);
+  expect(counted.counts.most).toBe(4);
+  expect(counted.counts.writes).toHaveLength(9);
+});
+
+test("a failed upload at finish blocks, and a failed step upload records the step unstored", async () => {
+  const { db, objects, storageA } = await setup();
+  const identity = { taskId: ITEM, base: BASE, head: HEAD, policyDigest: DIGEST, policyPath: null };
+  const step = evidenceStep("broken", "passed");
+  const file = join(storageA.root, ITEM, ...step.logPath.split("/"));
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, "acme broken\n");
+  const counted = countedObjects(objects());
+  const calls: string[] = [];
+  const progress = publishingCloseoutProgress(progressRecorder(calls), async (paths) => {
+    await publishCloseoutEvidence(db, { root: storageA.root, objects: counted.objects }, ITEM, {
+      paths,
+    });
+  });
+  progress.step(identity, step);
+  progress.finish(identity, "accepted");
+  await expect(progress.settled()).rejects.toThrow("acme bucket unavailable");
+  expect(calls).toEqual([
+    "step broken failed Paws could not store this check's evidence in the object store.",
+    "finish blocked",
+  ]);
+});
