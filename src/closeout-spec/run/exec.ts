@@ -52,7 +52,6 @@ export type LoggedCommandRequest = CommandRunRequest & {
   expectedHead: string;
   onOutput?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
   pullRequest?: PullRequestDraft;
-  /** Commands this run holds back, which a remote runner must skip. */
   excluded?: readonly string[];
 };
 

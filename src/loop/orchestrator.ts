@@ -7081,7 +7081,7 @@ export class Orchestrator {
                     ...new Set([
                       ...carried.map((entry) => entry.id),
                       ...turned.filter((id) => id.length <= 200),
-                      ...excluded,
+                      ...excluded.filter((id) => id.length <= 200),
                     ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
@@ -7271,7 +7271,13 @@ export class Orchestrator {
             );
         const reason = recordedRulecheck
           ? undefined
-          : await runnerResults(head, undefined, required?.ok ? required.reviewFirst?.rest : []);
+          : await runnerResults(
+              head,
+              undefined,
+              required?.ok && required.reviewFirst
+                ? [...required.reviewFirst.fast, ...required.reviewFirst.rest]
+                : [],
+            );
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {

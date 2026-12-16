@@ -1,4 +1,4 @@
-import { POLICY_VALID_ID } from "../closeout-spec";
+import { HELD_BACK, POLICY_VALID_ID } from "../closeout-spec";
 import type { Evaluation } from "./run";
 
 export type CloseoutBypass = {
@@ -49,7 +49,7 @@ export function applyBypasses(
   const remaining = decision.items.filter(
     (item) =>
       item.state !== "passed" &&
-      (item.state !== "skipped" || item.message === "setup failed") &&
+      (item.state !== "skipped" || item.message === "setup failed" || item.message === HELD_BACK) &&
       !ids.has(item.id),
   );
   const outcome =

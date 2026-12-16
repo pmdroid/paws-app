@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { runCloseoutGate } from "../src/closeout";
+import type { CloseoutBypass } from "../src/closeout";
 import type { CloseoutProgressStep, Finding, LoggedCommandRequest } from "../src/closeout-spec";
 
 const skill = ".agents/skills/review/SKILL.md";
@@ -65,9 +66,11 @@ function fixture(reviewFirst: boolean) {
 async function gate(
   reviewFirst: boolean,
   outcome: { findings?: Finding[]; failing?: string[] } = {},
+  fx = fixture(reviewFirst),
+  bypasses: CloseoutBypass[] = [],
 ) {
-  const fx = fixture(reviewFirst);
   const events: string[] = [];
+  const reviewAtSlow: (string | undefined)[] = [];
   const steps = new Map<string, CloseoutProgressStep>();
   const result = await runCloseoutGate({
     worktree: fx.repo,
@@ -76,6 +79,7 @@ async function gate(
     head: fx.head,
     candidate: { session: "implementer", model: "implementer", provider: "fixture" },
     pawsHome: join(fx.root, "paws"),
+    bypasses,
     progress: {
       async begin() {},
       async step(_identity, step) {
@@ -87,6 +91,7 @@ async function gate(
     commandRunner: {
       async runLogged(request: LoggedCommandRequest) {
         const id = request.itemId ?? "";
+        if (id === "slow") reviewAtSlow.push(steps.get("review")?.state);
         events.push(`${id}:${(request.excluded ?? []).join(",")}`);
         await Promise.resolve();
         events.push(`${id} done`);
@@ -116,7 +121,7 @@ async function gate(
       },
     },
   });
-  return { result, events, steps };
+  return { result, events, steps, fx, reviewAtSlow };
 }
 
 const p2: Finding = {
@@ -146,8 +151,9 @@ test("a failing fast check under a clean review never runs the slow check", asyn
 });
 
 test("the slow check runs once the review and the fast check passed, and the head is accepted", async () => {
-  const { result, events, steps } = await gate(true);
+  const { result, events, steps, reviewAtSlow } = await gate(true);
   expect(result.outcome, result.summary).toBe("accepted");
+  expect(reviewAtSlow).toEqual(["passed"]);
   expect(events.filter((event) => event.startsWith("lint:"))).toHaveLength(1);
   expect(events.indexOf("slow:lint")).toBeGreaterThan(events.indexOf("review done"));
   expect(events.indexOf("slow:lint")).toBeGreaterThan(events.indexOf("lint done"));
@@ -167,4 +173,22 @@ test("without review_first every command runs before the review", async () => {
   const { result, events } = await gate(false, { findings: [p2] });
   expect(result.decision?.decision).toBe("rejected");
   expect(events).toEqual(["lint:", "lint done", "slow:", "slow done", "review", "review done"]);
+});
+
+test("a bypass for the failed fast check runs the held-back check instead of waiving it", async () => {
+  const first = await gate(true, { failing: ["lint"] });
+  expect(first.events.some((event) => event.startsWith("slow"))).toBe(false);
+  const approval = (fx: { base: string; head: string }): CloseoutBypass => ({
+    questionId: "question",
+    taskId: "PAS-4059",
+    base: fx.base,
+    head: fx.head,
+    policyDigest: first.result.decision?.policy.digest ?? "",
+    checkIds: ["lint"],
+    actor: "person",
+    reason: "lint is broken on main",
+  });
+  const second = await gate(true, { failing: ["lint"] }, first.fx, [approval(first.fx)]);
+  expect(second.events).toContain("slow:lint");
+  expect(second.result.outcome, second.result.summary).toBe("accepted");
 });

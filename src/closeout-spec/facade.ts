@@ -169,7 +169,6 @@ export type RunRequest = {
   pullRequest?: PullRequestDraft;
   policyCommit?: string;
   route?: CloseoutRoute;
-  /** See {@link CloseoutRunInput.only}. */
   only?: readonly string[];
 };
 

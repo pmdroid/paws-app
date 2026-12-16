@@ -283,8 +283,12 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const checksRun = async (
     only: readonly string[] | undefined,
     shown: CloseoutProgress | undefined,
-  ): Promise<DecisionDocument> =>
-    run({
+  ): Promise<DecisionDocument> => {
+    const published = await publishedOf(input);
+    const pullRequest = await pullRequestOf(input);
+    const moved = order && only === order.rest ? await headUnmoved(input) : null;
+    if (moved) throw new Error(moved);
+    return run({
       signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
@@ -297,7 +301,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       candidate: input.candidate,
       evidenceDir,
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-      ...(await publishedOf(input)),
+      ...published,
       ...(input.pawsHome !== undefined ? { pawsHome: input.pawsHome } : {}),
       ...(shown !== undefined ? { progress: shown } : {}),
       ...(only !== undefined ? { only } : {}),
@@ -311,8 +315,9 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       },
       ...(input.carried ? { carried: input.carried } : {}),
       ...(input.since ? { since: input.since } : {}),
-      ...(await pullRequestOf(input)),
+      ...pullRequest,
     });
+  };
   const ran = await runChecks(order?.fast, progress);
   if ("outcome" in ran) return ran;
   const filledEarly = await early?.done;
@@ -334,15 +339,24 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   ): Promise<DecisionDocument | Evaluation> => {
     if (!order) return decision;
     const later = new Set(order.rest);
-    const settled = (item: CloseoutItem) => item.state === "passed" || item.state === "skipped";
+    const waived = new Set(
+      (input.bypasses ?? [])
+        .filter(
+          (approval) =>
+            approval.base === input.base &&
+            approval.head === input.head &&
+            approval.policyDigest === decision.policy.digest,
+        )
+        .flatMap((approval) => [...approval.checkIds]),
+    );
+    const settled = (item: CloseoutItem) =>
+      item.state === "passed" || item.state === "skipped" || waived.has(item.id);
     if (decision.items.every((item) => !later.has(item.id) || settled(item))) return decision;
-    const others = decision.items.filter((item) => !later.has(item.id));
+    const others = decision.items.filter((item) => !later.has(item.id) && !waived.has(item.id));
     if (others.some((item) => item.state === "failed" || item.state === "exhausted"))
       return heldBack(decision, later);
-    const gating = others.filter(
-      (item) => item.kind === "review" || item.kind === "setup" || order.fast.includes(item.id),
-    );
-    if (!gating.every(settled)) return decision;
+    if (!others.filter((item) => item.kind !== "evidence").every(settled)) return decision;
+    await publishReviews(input, decision, reviewFindings, reviewAttempts, metrics);
     const shown = input.progress
       ? withoutSteps(
           input.progress,
