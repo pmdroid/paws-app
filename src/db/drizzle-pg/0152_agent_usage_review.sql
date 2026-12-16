@@ -1,0 +1,1 @@
+ALTER TABLE "agent_usage" ADD COLUMN "review" boolean DEFAULT false;

@@ -1,6 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import { saveProviderUsageSteps, type Db } from "../src/db";
+import {
+  itemAgentSpendSteps,
+  recordAgentUsageSteps,
+  saveProviderUsageSteps,
+  type Db,
+} from "../src/db";
 import type { MetricsRecorder } from "../src/metrics";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -276,5 +281,55 @@ describePglite((connect) => {
     expect(await usageRows(db)).toEqual([]);
     await submit(runCommand(1), { usage: valid });
     expect(await usageRows(db)).toHaveLength(1);
+  });
+
+  test("usage recorded for a review command is marked as review", async () => {
+    const { db, submit } = await fixture(connect);
+    await submit(runCommand(1), usage(10, 1, 11, 0.01));
+    await submit({ ...runCommand(2), type: "review" } as RunnerCommand, {
+      role: "reviewer",
+      ...usage(20, 2, 22, 0.02),
+    });
+
+    const rows = await usageRows(db);
+    expect(rows.map((row) => [row.commandId, row.review])).toEqual([
+      ["command-1", false],
+      ["command-2", true],
+    ]);
+  });
+
+  test("item agent spend adds runs and agents, counts a null cost as 0 and skips reviews", async () => {
+    const { db } = await fixture(connect);
+    const turns = [
+      { runId: "run-a", commandId: "a1", agent: "claude", amount: 0.1 },
+      { runId: "run-a", commandId: "a2", agent: "claude", amount: 0.05 },
+      { runId: "run-b", commandId: "b1", agent: "codex", amount: 0.25 },
+      { runId: "run-b", commandId: "b2", agent: "codex", amount: null },
+      { runId: "run-c", commandId: "c1", agent: "claude", amount: 1, review: true },
+      { runId: "run-d", commandId: "d1", agent: "claude", amount: 2, itemId: "other" },
+    ];
+    await db.run(function* (q) {
+      for (const turn of turns)
+        yield* recordAgentUsageSteps(q, () => undefined, {
+          runId: turn.runId,
+          generation: 1,
+          commandId: turn.commandId,
+          itemId: turn.itemId ?? "item",
+          workspaceId: "workspace",
+          repository: null,
+          agent: turn.agent,
+          model: null,
+          accountId: null,
+          observedAt: 1_000,
+          ...(turn.review ? { review: true } : {}),
+          usage: turn.amount === null ? {} : { cost: { amount: turn.amount, currency: "USD" } },
+        });
+    });
+
+    expect(await db.run((q) => itemAgentSpendSteps(q, "item"))).toEqual({
+      micros: 400_000,
+      runs: 2,
+    });
+    expect(await db.run((q) => itemAgentSpendSteps(q, "none"))).toEqual({ micros: 0, runs: 0 });
   });
 });

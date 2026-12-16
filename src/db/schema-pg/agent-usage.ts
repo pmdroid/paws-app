@@ -38,6 +38,7 @@ export const agentUsage = pgTable(
     cumTotalTokens: count("cum_total_tokens"),
     cumCostMicros: bigint("cum_cost_micros", { mode: "bigint" }),
     reported: boolean().notNull(),
+    review: boolean().default(false),
     observedAt: bigint("observed_at", { mode: "number" }).notNull(),
   },
   (table) => [
