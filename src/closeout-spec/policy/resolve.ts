@@ -27,6 +27,7 @@ import type {
   ResolvedSetup,
   RerunPolicy,
   RetryPolicy,
+  ReviewFirstPolicy,
 } from "../types";
 
 export const PUBLIC_POLICY_PATH = ".agents/closeout.yaml";
@@ -82,6 +83,7 @@ export type TreePolicy = {
   files: PolicyFile[];
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
+  review_first?: ReviewFirstPolicy;
   /** Keys the parser does not know, as `<file>:<JSON pointer>`. They were left out of the policy. */
   unknownKeys: string[];
 };
@@ -127,6 +129,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     tree,
     retry: undefined,
     rerun: undefined,
+    reviewFirst: undefined,
     setup: [],
     items: [],
     rules: [],
@@ -147,7 +150,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule };
     state.rules.push(rule);
   }
-  const rerun = checkRerun(state);
+  const rerun = checkRerun(state) ?? checkReviewFirst(state);
   if (rerun !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${rerun}` };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
@@ -169,6 +172,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     rules: state.rules,
     ...(state.retry !== undefined ? { retry: state.retry } : {}),
     ...(state.rerun !== undefined ? { rerun: state.rerun } : {}),
+    ...(state.reviewFirst !== undefined ? { review_first: state.reviewFirst } : {}),
   });
   const policy: TreePolicy = {
     skillFiles: state.skillFiles,
@@ -183,6 +187,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
   };
   if (state.retry !== undefined) policy.retry = state.retry;
   if (state.rerun !== undefined) policy.rerun = state.rerun;
+  if (state.reviewFirst !== undefined) policy.review_first = state.reviewFirst;
   if (state.unknownKeys.length > 0 && !journaledUnknownKeys.has(policy.digest)) {
     journaledUnknownKeys.add(policy.digest);
     journal(
@@ -198,6 +203,7 @@ type WalkState = {
   tree: PolicyTree;
   retry: RetryPolicy | undefined;
   rerun: RerunPolicy | undefined;
+  reviewFirst: ReviewFirstPolicy | undefined;
   setup: ResolvedSetup[];
   items: ResolvedRequirement[];
   rules: ResolvedRule[];
@@ -233,6 +239,10 @@ function walk(
     return "rerun is only allowed on the entry policy";
   }
   if (prefix.length === 0) state.rerun = document.rerun;
+  if (prefix.length > 0 && document.review_first !== undefined) {
+    return "review_first is only allowed on the entry policy";
+  }
+  if (prefix.length === 0) state.reviewFirst = document.review_first;
   if (prefix.length > 0 && document.setup !== undefined && document.setup.length > 0) {
     return "setup is only allowed on the entry policy";
   }
@@ -293,6 +303,7 @@ function walk(
       if (raw.recheck === true) item.recheck = true;
       if (raw.since !== undefined) item.since = raw.since;
       if (raw.parallel !== undefined) item.parallel = raw.parallel;
+      if (raw.fast === true) item.fast = true;
       if (raw.resources !== undefined) item.resources = raw.resources;
       if (raw.select !== undefined) {
         const fullOn = checkPathPatterns(raw.select.full_on ?? []);
@@ -382,6 +393,23 @@ function checkRerun(state: WalkState): string | undefined {
     if (item.kind !== "command" || "supported" in item) {
       return `rerun.conflict.run names ${id}, which is a ${item.kind} check, not a command`;
     }
+  }
+  return undefined;
+}
+
+function checkReviewFirst(state: WalkState): string | undefined {
+  if (state.reviewFirst === undefined) return undefined;
+  const fast = state.items.filter(
+    (item) => item.kind === "command" && "fast" in item && item.fast === true,
+  );
+  if (fast.length === 0) return "review_first needs at least one fast command";
+  if (fast.every((item) => item.paths !== undefined || item.except !== undefined))
+    return "review_first needs at least one fast command without paths or except";
+  for (const id of state.reviewFirst.since_reviews ?? []) {
+    const item = state.items.find((entry) => entry.id === id);
+    if (item === undefined) return `review_first.since_reviews names ${id}, which is not a check`;
+    if (item.kind !== "review" || "supported" in item)
+      return `review_first.since_reviews names ${id}, which is a ${item.kind} check, not a review`;
   }
   return undefined;
 }

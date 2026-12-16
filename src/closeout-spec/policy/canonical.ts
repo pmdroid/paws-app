@@ -7,6 +7,7 @@ import {
   type ResolvedSetup,
   type RerunPolicy,
   type RetryPolicy,
+  type ReviewFirstPolicy,
 } from "../types";
 
 /**
@@ -35,6 +36,7 @@ export function policyCanonicalJson(policy: {
   rules?: readonly ResolvedRule[];
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
+  review_first?: ReviewFirstPolicy;
 }): string {
   const body: Record<string, unknown> = {
     specVersion: SPEC_VERSION,
@@ -57,6 +59,7 @@ export function policyCanonicalJson(policy: {
     };
   }
   if (policy.rerun !== undefined) body.rerun = policy.rerun;
+  if (policy.review_first !== undefined) body.review_first = policy.review_first;
   if (policy.setup.length > 0) body.setup = policy.setup.map(setupJson);
   if (policy.rules !== undefined && policy.rules.length > 0)
     body.rules = policy.rules.map(ruleJson);
@@ -79,6 +82,7 @@ export function recheckDigest(policy: {
   const body = {
     items: items.map((item) => {
       const json = requirementJson(item);
+      delete json.fast;
       if (item.kind !== "review" || "supported" in item) return json;
       const dir = item.skill.slice(0, item.skill.lastIndexOf("/") + 1);
       return {
@@ -144,6 +148,7 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
         ...(item.select !== undefined ? { select: item.select } : {}),
         ...(item.dir !== undefined ? { dir: item.dir } : {}),
         ...(item.parallel === true ? { parallel: true } : {}),
+        ...(item.fast === true ? { fast: true } : {}),
       },
       item.paths,
       item.except,

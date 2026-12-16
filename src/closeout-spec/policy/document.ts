@@ -21,6 +21,7 @@ import type {
   PolicySetupStep,
   RerunPolicy,
   RetryPolicy,
+  ReviewFirstPolicy,
   RetryScope,
   Severity,
   TestSelect,
@@ -280,6 +281,8 @@ function decodeDocument(value: unknown): PolicyDocument {
   }
   if (value.retry !== undefined) document.retry = decodeRetry(value.retry);
   if (value.rerun !== undefined) document.rerun = decodeRerun(value.rerun);
+  if (value.review_first !== undefined)
+    document.review_first = decodeReviewFirst(value.review_first);
   if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
   return document;
 }
@@ -343,6 +346,13 @@ function decodeRerun(value: unknown): RerunPolicy {
     rerun.ci = { run };
   }
   return rerun;
+}
+
+function decodeReviewFirst(value: unknown): ReviewFirstPolicy {
+  if (!isRecord(value)) throw new Error("document does not match the schema");
+  return value.since_reviews === undefined
+    ? {}
+    : { since_reviews: expectStrings(value.since_reviews) };
 }
 
 function insideRoot(path: string): boolean {
@@ -452,6 +462,7 @@ function decodeItem(value: unknown): PolicyItem {
         `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
       );
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
+    if (value.fast !== undefined) item.fast = expectBoolean(value.fast);
     if (isRecord(value.resources))
       item.resources = {
         cpus: Number(value.resources.cpus),

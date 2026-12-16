@@ -1272,3 +1272,117 @@ test("overlay propagates unexpected source errors without logging them twice", a
     restore();
   }
 });
+
+test("with review_first the turn waits only for fast commands", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  const policy = (reviewFirst: boolean) =>
+    writeFileSync(
+      join(repo, ".agents", "closeout.yaml"),
+      [
+        'specVersion: "0.1"',
+        ...(reviewFirst ? ["review_first: {}"] : []),
+        "items:",
+        "  - id: lint",
+        "    kind: command",
+        "    gate: beforePR",
+        '    exec: ["true"]',
+        "    timeoutSeconds: 120",
+        "    fast: true",
+        "  - id: behaviors-changed",
+        "    kind: command",
+        "    gate: beforePR",
+        '    exec: ["false"]',
+        "    timeoutSeconds: 60",
+        ...(reviewFirst
+          ? ["  - id: screenshot", "    kind: evidence", "    gate: beforePR", "    media: [image]"]
+          : []),
+        "",
+      ].join("\n"),
+    );
+  policy(false);
+  writeFileSync(join(repo, "src.txt"), "change\n");
+  const session = createCloseoutSession(repo, { policy: async () => workspacePolicyFiles(repo) });
+  const plain = JSON.parse(await session.report()) as {
+    pending: string[];
+    required: { id: string; fast?: boolean }[];
+  };
+  expect(plain.pending).toEqual(["behaviors-changed", "lint"]);
+  expect(plain.required.map(({ id, fast }) => [id, fast])).toEqual([
+    ["lint", true],
+    ["behaviors-changed", false],
+  ]);
+  policy(true);
+  expect((JSON.parse(await session.report()) as { pending: string[] }).pending).toEqual(["lint"]);
+  const state = {};
+  const finish = () =>
+    finishAnswer(
+      session,
+      { itemId: "ENG-1", worktreePath: repo },
+      new AbortController().signal,
+      state,
+    );
+  expect(await finish()).not.toBe("{}");
+  expect(await session.run("lint")).toBe("lint passed.");
+  expect((JSON.parse(await session.report()) as { pending: string[] }).pending).toEqual([]);
+  expect(await finish()).toBe("{}");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect(await session.run("behaviors-changed")).toContain("behaviors-changed failed");
+  }
+  const after = JSON.parse(await session.report()) as {
+    pending: string[];
+    blocked: string | null;
+    required: { id: string; status: string }[];
+  };
+  expect(after.pending).toEqual([]);
+  expect(after.blocked).toBeNull();
+  expect(after.required.find((item) => item.id === "behaviors-changed")?.status).toBe("exhausted");
+  expect(await finish()).toBe("{}");
+});
+
+test("with review_first an exhausted fast check ends the turn while a slow one is unrun", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  writeFileSync(
+    join(repo, ".agents", "closeout.yaml"),
+    [
+      'specVersion: "0.1"',
+      "review_first: {}",
+      "items:",
+      "  - id: lint",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["false"]',
+      "    timeoutSeconds: 30",
+      "    fast: true",
+      "  - id: heavy",
+      "    kind: command",
+      "    gate: beforePR",
+      '    exec: ["true"]',
+      "    timeoutSeconds: 30",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(join(repo, "src.txt"), "change\n");
+  const session = createCloseoutSession(repo, { policy: async () => workspacePolicyFiles(repo) });
+  for (let attempt = 0; attempt < 3; attempt++) await session.run("lint");
+  const report = JSON.parse(await session.report()) as {
+    pending: string[];
+    required: { id: string; status: string; holds_turn?: boolean }[];
+  };
+  expect(report.pending).toEqual([]);
+  expect(report.required.map(({ id, status, holds_turn }) => [id, status, holds_turn])).toEqual([
+    ["lint", "exhausted", undefined],
+    ["heavy", "missing", false],
+  ]);
+  const finish = () =>
+    finishAnswer(
+      session,
+      { itemId: "ENG-1", worktreePath: repo },
+      new AbortController().signal,
+      {},
+    );
+  expect(await finish()).toBe("{}");
+});
