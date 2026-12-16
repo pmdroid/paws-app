@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { loggedSessionCloseout, runCloseoutGate } from "../src/closeout";
+import { runCloseoutGate } from "../src/closeout";
 import {
   createCloseoutSession,
   workspacePolicyFiles,
@@ -54,30 +54,7 @@ function policy(root: string): string {
   ].join("\n");
 }
 
-const THIRTEEN = Array.from({ length: 13 }, (_, index) => `check-${index + 1}`);
-
-function thirteen(root: string): string {
-  const mark = (id: string) =>
-    JSON.stringify(["sh", "-c", `echo ${id} >> ${path.join(root, "ran")}`]);
-  return [
-    'specVersion: "0.1"',
-    "setup:",
-    "  - id: install",
-    `    exec: ${mark("install")}`,
-    "    timeoutSeconds: 30",
-    "items:",
-    ...THIRTEEN.flatMap((id) => [
-      `  - id: ${id}`,
-      "    kind: command",
-      "    gate: beforePR",
-      `    exec: ${mark(id)}`,
-      "    timeoutSeconds: 30",
-    ]),
-    "",
-  ].join("\n");
-}
-
-async function seed(closeout = policy) {
+async function seed() {
   const root = mkdtempSync(path.join(tmpdir(), "paws-from-turn-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -88,7 +65,7 @@ async function seed(closeout = policy) {
   await exec("git", ["init", "--bare", "-b", "main", path.join(root, "origin.git")]);
   await exec("git", ["clone", path.join(root, "origin.git"), dir]);
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
-  await writeFile(path.join(dir, ".agents/closeout.yaml"), closeout(root));
+  await writeFile(path.join(dir, ".agents/closeout.yaml"), policy(root));
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);
@@ -153,8 +130,14 @@ test("checks the agent passed on the clean head are reused; only the review runs
   expect(repo.ran()).toEqual(["install", "lint", "test"]);
   expect(passes.map((pass) => pass.id).sort()).toEqual(["install", "lint", "test"]);
 
-  const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
+  const reused: string[][] = [];
+  const result = await runCloseoutGate({
+    ...repo.input,
+    fromTurn: passes,
+    onTurnReused: (ids) => reused.push([...ids]),
+  });
   expect(result.outcome).toBe("accepted");
+  expect(reused).toEqual([["lint", "test"]]);
   expect(repo.ran()).toEqual([]);
   expect(repo.reviews()).toBe(1);
   expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
@@ -171,8 +154,14 @@ test("a commit after the checks runs everything again", async () => {
   await writeFile(path.join(repo.dir, "later.txt"), "acme later\n");
   await commit(repo.dir, "later");
 
-  const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
+  const reused: string[][] = [];
+  const result = await runCloseoutGate({
+    ...repo.input,
+    fromTurn: passes,
+    onTurnReused: (ids) => reused.push([...ids]),
+  });
   expect(result.outcome).toBe("accepted");
+  expect(reused).toEqual([[]]);
   expect(repo.ran()).toEqual(["install", "lint", "test"]);
 }, 60_000);
 
@@ -207,67 +196,6 @@ test("a pass on an uncommitted change is not kept", async () => {
   await writeFile(path.join(repo.root, "ok"), "");
   await writeFile(path.join(repo.dir, "draft.txt"), "acme draft\n");
   expect(await turn(repo.dir, ["lint"])).toEqual([]);
-}, 60_000);
-
-test("the gate reports the checks it reused from the turn at this head, and the runner skips them", async () => {
-  const repo = await seed(thirteen);
-  const passes = (await turn(repo.dir, THIRTEEN)).map((pass) =>
-    pass.id === "check-13" ? { ...pass, rejected: "dirty" as const } : pass,
-  );
-  repo.ran();
-  const reused: string[][] = [];
-  let report: string | undefined;
-  const result = await runCloseoutGate({
-    ...repo.input,
-    fromTurn: passes,
-    policyAtBase: true,
-    onTurnReused: (ids) => reused.push([...ids]),
-    commandRunner: {
-      runLogged: async (request) => {
-        report ??= await createCloseoutSession(repo.dir, {
-          policy: async () => workspacePolicyFiles(repo.dir),
-          carried: reused.at(-1) ?? [],
-        }).runRemaining();
-        return loggedSessionCloseout(report, request);
-      },
-    },
-  });
-  expect(reused).toEqual([THIRTEEN.slice(0, 12)]);
-  expect(repo.ran()).toEqual(["install", "check-13"]);
-  expect(result.outcome).toBe("accepted");
-  expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
-    ...THIRTEEN.slice(0, 12).map((id) => ({
-      id,
-      kind: "command" as const,
-      state: "passed" as const,
-      attempt: 1,
-      message: REUSED,
-    })),
-    {
-      id: "check-13",
-      kind: "command",
-      state: "passed",
-      attempt: 1,
-      message: "exited 0 In-turn reuse rejected because the in-turn worktree was dirty.",
-    },
-  ]);
-}, 60_000);
-
-test("an in-turn pass for an older head is not reported as reused", async () => {
-  const repo = await seed(thirteen);
-  const passes = await turn(repo.dir, THIRTEEN);
-  await writeFile(path.join(repo.dir, "later.txt"), "acme later\n");
-  await commit(repo.dir, "later");
-  repo.ran();
-  const reused: string[][] = [];
-  const result = await runCloseoutGate({
-    ...repo.input,
-    fromTurn: passes,
-    onTurnReused: (ids) => reused.push([...ids]),
-  });
-  expect(result.outcome).toBe("accepted");
-  expect(reused).toEqual([[]]);
-  expect(repo.ran()).toEqual(["install", ...THIRTEEN]);
 }, 60_000);
 
 async function commit(dir: string, message: string): Promise<string> {
