@@ -5642,7 +5642,6 @@ export class Orchestrator {
       const auth = this.authorization(item);
       if (auth && !(await auth.ensure(item, "initial", controller.signal))) return;
       await this.taskAccess()?.prepare(item, controller.signal);
-      if (job?.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
       const working = await this.post(
         item,
         "action",
@@ -5766,6 +5765,7 @@ export class Orchestrator {
         this.mirrorsOff() ? main : null,
         (line) => (this.options.journal ?? journal)(`item ${item.linearIdentifier}: ${line}`),
       );
+      if (job?.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
