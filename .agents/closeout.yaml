@@ -46,7 +46,6 @@ items:
     ci: "lint, format, types, test, dashboard build"
   - id: test
     kind: command
-    fast: true
     gate: beforePR
     exec: ["bun", "test", "--parallel=4", "--timeout=20000", "--no-orphans"]
     paths: ["**"]
