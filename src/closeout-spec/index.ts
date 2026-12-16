@@ -130,6 +130,7 @@ export {
   useGitReader,
   trustedChangedPaths,
   hasRulecheckRules,
+  changedRepositoryConfigError,
   trustedOriginMain,
   trustedRootFilesAt,
   upstreamMainFile,

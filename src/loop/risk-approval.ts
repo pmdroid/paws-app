@@ -217,7 +217,13 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
  */
 export async function askRiskApproval(
   store: Db,
-  input: { item: WorkItemRecord; head: string; publicUrl: string | null; now: number },
+  input: {
+    item: WorkItemRecord;
+    head: string;
+    publicUrl: string | null;
+    now: number;
+    configError?: (base: string) => Promise<string | undefined>;
+  },
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
@@ -226,13 +232,16 @@ export async function askRiskApproval(
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
   const fix = await store.run((q) => getRiskFixSteps(q, item.id, input.head));
+  const broken = risk ? await input.configError?.(risk.base) : undefined;
   await store.transaction((q) =>
     askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
       head: input.head,
-      detail: riskAskDetail(risk, fix),
+      detail: broken
+        ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
+        : riskAskDetail(risk, fix),
       publicUrl: input.publicUrl,
       now: input.now,
     }),

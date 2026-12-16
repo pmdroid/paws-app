@@ -380,6 +380,7 @@ import {
   trustedKnownMain,
   trustedChangedPaths,
   hasRulecheckRules,
+  changedRepositoryConfigError,
   visualReviewRequirements,
   pullRequestDraftKey,
   usesPullRequestDraft,
@@ -6359,6 +6360,12 @@ export class Orchestrator {
       const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (after === null) return;
       if (await this.holdForCheck(after, verdict.result, options.reverifyJobId)) return;
+      if (
+        verdict.decision === "accepted" &&
+        !verdict.exhausted &&
+        (await this.refuseRepositoryConfig(after, worktree, base, head))
+      )
+        return;
       if (verdict.decision === "accepted" && !verdict.exhausted) {
         const acceptedRef = (await this.itemHead(item)).ref;
         const acceptedHead = this.storedCandidates()
@@ -6445,6 +6452,43 @@ export class Orchestrator {
       );
       return;
     }
+  }
+
+  private async refuseRepositoryConfig(
+    item: WorkItemRecord,
+    worktree: string,
+    base: string,
+    head: string,
+  ): Promise<boolean> {
+    const repository = await this.repositoryForItem(item);
+    const error = await changedRepositoryConfigError(
+      this.options.remoteExecution && repository
+        ? mirrorPath(this.options.pawsRoot, repository.owner, repository.repo)
+        : worktree,
+      base,
+      head,
+    );
+    if (error === undefined) return false;
+    const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
+    const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
+    const limit = await this.fixRoundLimit(item);
+    if (rounds >= limit) {
+      await this.askCloseoutHelp(item, undefined, lead);
+      return true;
+    }
+    const reads = await this.readPendingFeedback(item);
+    await this.assertJobCurrent(item.id);
+    const armed = await this.store.transaction((q) =>
+      this.restartForFindingsSteps(q, item.id, item.version, {
+        lead,
+        reads,
+        limit,
+        attempts: fixAttemptLimit(limit, rounds + 1, null),
+        fix: { triggers: { closeoutChecks: ["paws-yaml"] }, headBefore: head },
+      }),
+    );
+    if (armed) emitJobReady(this.store);
+    return true;
   }
 
   private async holdForCheck(
@@ -9264,6 +9308,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const error = await trustedMergeResultPolicyError(worktree, heads.base, heads.head);
           return error === undefined ? undefined : { error, reference: POLICY_SCHEMA_SUMMARY };
         },
+        repositoryConfigError: (_, worktree, heads) =>
+          changedRepositoryConfigError(worktree, heads.base, heads.head),
         packages: async (repository) => (await this.repositoryMerge(itemId, repository)).packages,
         mirrorsOff: () => this.mirrorsOff(),
         assertReady: (item) =>
@@ -9303,6 +9349,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             head: published.head,
             publicUrl: this.options.publicUrl ?? null,
             now: this.now(),
+            configError: (base) =>
+              changedRepositoryConfigError(published.worktree, base, published.head),
           });
           if (asked !== "asked") return { kind: "obsolete" };
           await this.flush(published.signal);

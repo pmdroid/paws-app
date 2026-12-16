@@ -1,5 +1,7 @@
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
+import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
+import { decodeUtf8 } from "./policy/document";
 /**
  * In-process Closeout draft 0.1 operations.
  *
@@ -24,6 +26,7 @@ import {
   confirmedOriginMain,
   filled,
   loadFileAt,
+  ROOT_FILE_MAX_BYTES,
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
@@ -283,6 +286,46 @@ export async function hasRulecheckRules(repo: string, commit: string): Promise<b
     gitReader.listBlobs(repo, commit, path),
   );
   return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
+}
+
+export async function changedRepositoryConfigError(
+  repo: string,
+  base: string,
+  head: string,
+): Promise<string | undefined> {
+  const path = REPOSITORY_CONFIG_PATH;
+  const input = { repo, git: gitReader };
+  const unreadable = (retryAfterMs?: number) =>
+    new PolicyReadUnavailable(`could not read ${path}`, retryAfterMs, path);
+  const objects = async (commit: string) => {
+    const listed = await filled(input, () => gitReader.listBlobs(repo, commit, path));
+    if (!listed.ok) throw unreadable(listed.retryAfterMs);
+    return listed.blobs;
+  };
+  const compared = await gitReader.changedPaths?.(repo, base, head);
+  if (compared && !compared.ok) throw unreadable(compared.retryAfterMs);
+  if (compared && !compared.paths.includes(path)) return undefined;
+  const atHead = await objects(head);
+  if (!compared) {
+    const fork = await git(repo, ["merge-base", base, head], definedEnv(process.env));
+    if (!fork.ok) throw unreadable();
+    if (Bun.deepEquals(await objects(fork.stdout.toString("utf8").trim()), atHead))
+      return undefined;
+  }
+  const entry = atHead.find((blob) => blob.path === path);
+  const size =
+    entry?.size ??
+    (entry && (await git(repo, ["cat-file", "-s", entry.object], definedEnv(process.env))).stdout);
+  if (Number(size) > ROOT_FILE_MAX_BYTES)
+    return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
+  const read = await filled(input, () => loadFileAt(input, head, path));
+  if (!read.ok && (read.kind === "unavailable" || read.message === `could not read ${path}`))
+    throw unreadable(read.retryAfterMs);
+  if (!read.ok) return read.message;
+  if (read.bytes === null) return undefined;
+  const text = decodeUtf8(read.bytes);
+  if (text === undefined) return `\`${path}\` is not UTF-8 text`;
+  return parseRepositoryConfig(text, "all").error;
 }
 
 export async function trustedRulecheckPass(
