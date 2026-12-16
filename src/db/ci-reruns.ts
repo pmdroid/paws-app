@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { getWorkItemSteps } from "./items";
 
-type CiRerunSource = "automatic" | "agent";
+type CiRerunSource = "automatic" | "agent" | "infrastructure";
 
 export type CiRerun = {
   itemId: string;
@@ -66,7 +66,10 @@ export function* ciRerunLimitReachedSteps(
   limit?: number,
 ) {
   const rows = yield* rowsForHead(q, itemId, head);
-  const used = rows.filter((row) => limit !== undefined || row.source === source).flatMap(attempts);
+  const shared = (each: CiRerunSource) => limit !== undefined && each !== "infrastructure";
+  const used = rows
+    .filter((row) => row.source === source || (shared(source) && shared(row.source)))
+    .flatMap(attempts);
   return used.length >= (limit ?? 1) || used.some((entry) => entry.runIds.length === 0);
 }
 

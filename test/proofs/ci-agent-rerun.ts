@@ -37,7 +37,10 @@ export async function failRerun(proof: ProofContext, deliveryId: string) {
   );
 }
 
-export async function startWithFailedCi(proof: ProofContext) {
+export async function startWithFailedCi(
+  proof: ProofContext,
+  steps?: { name: string; conclusion: string }[],
+) {
   const { github } = proof;
   const request = github.client.request.bind(github.client);
   const action = {
@@ -46,7 +49,14 @@ export async function startWithFailedCi(proof: ProofContext) {
     detailsUrl: "https://github.com/acme/widgets/actions/runs/42/job/1",
   };
   let reruns = 0;
+  let jobHead = "";
   github.client.request = async (call) => {
+    const head = (call.body as { variables?: { head?: string } } | undefined)?.variables?.head;
+    if (head) jobHead = head;
+    if (steps && call.path.includes("/actions/runs/42/jobs?")) {
+      const job = { head_sha: jobHead, status: "completed", conclusion: "failure", steps };
+      return { status: 200, body: { total_count: 1, jobs: [job] } };
+    }
     if (call.path.includes("/check-runs?"))
       return {
         status: 200,
