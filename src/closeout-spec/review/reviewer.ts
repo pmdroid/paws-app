@@ -13,7 +13,7 @@ import {
   type ReviewCommandRunner,
   type ReviewCommandUsage,
 } from "./command";
-import { findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
+import { codexFormatPrompt, findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
 
 const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -114,7 +114,7 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
       session: first.reply.session,
       schemaPath: input.schemaPath,
       schema: input.schema,
-      prompt: reaskPrompt(firstParsed.reason),
+      prompt: options.agent === "codex" ? codexFormatPrompt() : reaskPrompt(firstParsed.reason),
     }),
     first.reply,
   );

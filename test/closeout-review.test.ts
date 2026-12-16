@@ -111,32 +111,24 @@ describe("runReviewCommand runs the agent's review command", () => {
     extra: { base?: string; instructions?: string } = {},
   ) => runReviewCommand(runner, { agent, model, base: BASE, head: HEAD, cwd, ...extra });
 
-  test("Codex runs codex exec with the findings schema and returns its findings", async () => {
-    const schemas: unknown[] = [];
-    const runner = createFakeReviewCommandRunner(
-      [ok(codexEvents("thread-codex", JSON.stringify([finding("P1", "The constant changed.")])))],
-      (call) => {
-        schemas.push(schemaOf(call));
-      },
-    );
+  test("Codex runs codex exec review without --output-schema and returns direct findings", async () => {
+    const runner = createFakeReviewCommandRunner([
+      ok(codexEvents("thread-codex", JSON.stringify([finding("P1", "The constant changed.")]))),
+    ]);
     const outcome = await review(runner, "codex", "gpt-5-codex");
     expect(runner.calls).toHaveLength(1);
     const call = runner.calls[0]!;
-    const schemaPath = call.argv.at(-2)!;
-    expect(call.argv.slice(0, -1)).toEqual([
+    expect(call.argv).toEqual([
       "codex",
       "exec",
+      "review",
+      "--base",
+      BASE,
       "--model",
       "gpt-5-codex",
       "--json",
-      "--output-schema",
-      schemaPath,
     ]);
-    expect(call.argv.at(-1)).toContain(`git diff ${BASE}..${HEAD}`);
-    expect(schemas[0]).toEqual(findingsJsonSchema());
-    expect(JSON.stringify(schemas[0])).toContain("P1: a reachable defect in changed code");
-    expect(path.dirname(schemaPath).startsWith(cwd)).toBe(false);
-    expect(existsSync(schemaPath)).toBe(false);
+    expect(call.argv).not.toContain("--output-schema");
     expect(call.cwd).toBe(cwd);
     expect(outcome).toEqual({
       ok: true,
@@ -200,18 +192,29 @@ describe("runReviewCommand runs the agent's review command", () => {
     }
   });
 
-  test("re-asks once in the same Codex session with the schema restated, then parses", async () => {
-    const runner = createFakeReviewCommandRunner([
-      ok(codexEvents("thread-1", "Looks good to me.")),
-      ok(
-        jsonl({
-          type: "item.completed",
-          item: { type: "agent_message", text: JSON.stringify([finding("P2", "Dropped caller.")]) },
-        }),
-      ),
-    ]);
+  test("formats Codex exec review prose via exec resume with --output-schema, then parses", async () => {
+    const schemas: unknown[] = [];
+    const runner = createFakeReviewCommandRunner(
+      [
+        ok(codexEvents("thread-1", "Review comment:\n- [P2] Dropped caller — src/a.ts:1")),
+        ok(
+          jsonl({
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              text: JSON.stringify([finding("P2", "Dropped caller.")]),
+            },
+          }),
+        ),
+      ],
+      (call) => {
+        schemas.push(schemaOf(call));
+      },
+    );
     const outcome = await review(runner, "codex", "gpt-5-codex");
     expect(runner.calls).toHaveLength(2);
+    expect(runner.calls[0]!.argv).not.toContain("--output-schema");
+    expect(schemas[0]).toBeUndefined();
     const reask = runner.calls[1]!.argv;
     expect(reask.slice(0, 6)).toEqual([
       "codex",
@@ -222,9 +225,16 @@ describe("runReviewCommand runs the agent's review command", () => {
       "gpt-5-codex",
     ]);
     expect(reask).toContain("--json");
-    expect(reask).toContain("--output-schema");
+    const schemaPath = reask[reask.indexOf("--output-schema") + 1]!;
+    expect(schemas[1]).toEqual(findingsJsonSchema());
+    expect(JSON.stringify(schemas[1])).toContain("P1: a reachable defect in changed code");
+    expect(path.dirname(schemaPath).startsWith(cwd)).toBe(false);
+    expect(existsSync(schemaPath)).toBe(false);
     const prompt = reask.at(-1)!;
-    expect(prompt).toContain("The previous reply was not a valid findings array.");
+    expect(prompt).toContain(
+      "Convert only the findings from your review above into the required JSON format.",
+    );
+    expect(prompt).toContain("Do not run commands, inspect files, re-review the change");
     expect(prompt).toContain("severity: P0, P1, P2, or P3");
     expect(runner.calls[1]!.cwd).toBe(runner.calls[0]!.cwd);
     expect(outcome.ok).toBe(true);
@@ -429,14 +439,14 @@ describe("review command argv", () => {
     expect(review("codex", "high")).toEqual([
       "codex",
       "exec",
+      "review",
+      "--base",
+      base,
       "--model",
       "m",
       "-c",
       "model_reasoning_effort=high",
       "--json",
-      "--output-schema",
-      "/tmp/schema.json",
-      review("codex").at(-1)!,
     ]);
     expect(reask("codex", "low")).toEqual([
       "codex",

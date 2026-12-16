@@ -68,6 +68,15 @@ export function reaskPrompt(reason: string): string {
   ].join("\n\n");
 }
 
+export function codexFormatPrompt(): string {
+  return [
+    "Convert only the findings from your review above into the required JSON format.",
+    "Do not run commands, inspect files, re-review the change, or add findings that were not already reported above.",
+    "If the review above found no defects, return an empty findings array.",
+    FINDING_FORMAT,
+  ].join("\n\n");
+}
+
 /**
  * JSON Schema for a review command's final message: `{ findings: [...] }`. Structured output
  * from OpenAI and Anthropic requires an object at the top level, so the array is wrapped.
