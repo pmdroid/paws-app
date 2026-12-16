@@ -282,7 +282,7 @@ export async function advanceMerge(
     return { kind: "obsolete" };
   if (confirmed) {
     await store.run((q) => endMergeCallSteps(q, item.id));
-    await completeMerged(store, item, caps);
+    await completeMerged(store, item, caps, caps.announceMerged);
     return { kind: "obsolete" };
   }
   // A pull request merged by hand on GitHub merges the item: publishing again would open another.
@@ -944,9 +944,10 @@ async function completeMerged(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
+  announce?: MergeCapabilities["announceMerged"],
 ): Promise<void> {
   const completed = await store.transaction((q) =>
-    completeMergedItemSteps(q, { itemId: item.id, now: caps.now(), announce: caps.announceMerged }),
+    completeMergedItemSteps(q, { itemId: item.id, now: caps.now(), announce }),
   );
   if (completed) await caps.completed();
 }
