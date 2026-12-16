@@ -47,6 +47,7 @@ retry:
   maxFailedAttemptsPerItem: 5
   maxFailedReviewAttempts: 5
   scope: task
+  fix_rounds_per_item: 1
 items:
   - id: independent-review
     kind: review
