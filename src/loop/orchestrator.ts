@@ -4705,6 +4705,7 @@ export class Orchestrator {
 
   private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
     if (!(await this.store.run((q) => itemAgentSpendSteps(q, item.id))).micros) return false;
+    const version = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.version ?? -1;
     const repository = await this.repositoryForItem(item);
     const file = repository ? await this.readRepositoryFile(item.id, repository) : null;
     if (file?.kind === "unavailable")
@@ -4712,6 +4713,7 @@ export class Orchestrator {
     const head = item.checkpoint?.wipCommit;
     const held = await holdForSpend(this.store, {
       itemId: item.id,
+      version,
       budgetMicros: spendBudgetMicros(file?.limits?.item_spend_usd),
       size: async () =>
         head

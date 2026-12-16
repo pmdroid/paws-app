@@ -32,8 +32,9 @@ async function fixture(connect: () => Promise<f.PgliteTestDb>) {
         usage: { cost: { amount, currency: "USD" } },
       }),
     );
-  const hold = (budgetMicros = 60_000_000) =>
+  const hold = async (budgetMicros = 60_000_000) =>
     holdForSpend(db, {
+      version: (await db.run((q) => getWorkItemSteps(q, "item")))!.version,
       ...{ itemId: "item", budgetMicros, size: async () => undefined, publicUrl: null, now: 10 },
       held: { queue: "resume", jobKey: "restart:item:3", payload },
     });
@@ -78,6 +79,13 @@ f.describePglite((connect) => {
     expect(await hold(30_000_000)).toBe(false);
     await spend(1);
     expect(await hold(30_000_000)).toBe(true);
+    expect(await decide("continue")).toBe("answered");
+    await spend(80);
+    expect(await hold()).toBe(true);
+    expect(await decide("continue")).toBe("answered");
+    expect(await hold()).toBe(false);
+    await spend(60);
+    expect(await hold()).toBe(true);
     expect(await decide("stop")).toBe("answered");
     expect(await state()).toBe("failed");
   });

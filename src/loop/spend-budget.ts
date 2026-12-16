@@ -25,6 +25,7 @@ export async function holdForSpend(
   store: Db,
   input: {
     itemId: string;
+    version: number;
     budgetMicros: number;
     size: () => Promise<CandidateSize | undefined>;
     held: LinkAskSpend["held"];
@@ -39,7 +40,7 @@ export async function holdForSpend(
     : "";
   const held = await store.transaction(function* (q): Steps<boolean> {
     let item = yield* getWorkItemSteps(q, input.itemId);
-    if (!item?.sessionKey || item.cancelRequested) return false;
+    if (!item?.sessionKey || item.cancelRequested || item.version !== input.version) return false;
     if (item.state !== "queued" && item.state !== "running") return false;
     const spent = yield* overBudgetSteps(q, item.id, input.budgetMicros);
     if (spent === null) return false;
@@ -53,7 +54,7 @@ export async function holdForSpend(
       detail: `Agent spend so far is ${dollars(spent.micros)} across ${spent.runs} ${spent.runs === 1 ? "run" : "runs"}.${size} Paws starts no new agent turn until you keep going or stop.`,
       spend: {
         grantMicros: input.budgetMicros,
-        ceilingMicros: spent.limit + input.budgetMicros,
+        ceilingMicros: Math.max(spent.limit, spent.micros) + input.budgetMicros,
         held: input.held,
       },
       publicUrl: input.publicUrl,
