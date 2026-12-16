@@ -37,7 +37,8 @@ export default {
   ciPending: true,
   agent: (input) => {
     if (input.purpose !== "implement") return [];
-    // The rebase turn lasts long enough for its plan update to go out before Closeout runs.
+    // The rebase turn lasts long enough for its plan update to go out before Closeout runs,
+    // then leaves one cleanly rebased commit on origin/main.
     if (input.prompt.includes("no longer rebases cleanly")) {
       rebasePrompts.push(input.prompt);
       return [
@@ -49,6 +50,14 @@ export default {
           },
           delayMs: 3_000,
         },
+        {
+          type: "terminal",
+          command: "git",
+          args: ["reset", "-q", "--hard", "origin/main"],
+          cwd: input.worktree,
+        },
+        { type: "fs_write", path: join(input.worktree, "widgets.txt"), content: "99\n12\n" },
+        ...commit(input.worktree, "Count widgets per shelf"),
       ];
     }
     return [

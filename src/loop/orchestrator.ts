@@ -185,6 +185,13 @@ import {
   runnerRepositoryQuestion,
 } from "./runner-repository";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
+import {
+  conflictTargetMain,
+  conflictTopologySummary,
+  enforceConflictTopology,
+  readLocalBranchTopology,
+  type BranchTopology,
+} from "./conflict-topology";
 import { restartForPushConflict } from "./push-conflict";
 import {
   FOREIGN_COMMITS_OPTIONS,
@@ -663,6 +670,7 @@ import {
   readOpenPullHead,
   createGitHubGitReader,
   readGitHubCandidateRange,
+  readGitHubCandidateTopology,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -5862,6 +5870,18 @@ export class Orchestrator {
       const head = range?.head ?? (await git(["-C", at.repo, "rev-parse", at.ref])).trim();
       const base =
         range?.base ?? (await git(["-C", at.repo, "merge-base", at.ref, "origin/main"])).trim();
+      if (
+        returned?.reason === "conflict" &&
+        !(await this.checkConflictBranchTopology(
+          finished,
+          run.id,
+          at.repo,
+          head,
+          main,
+          controller.signal,
+        ))
+      )
+        return;
       if (!this.options.remoteExecution && this.mirrorsOff()) {
         if (await this.refusedLinearInputs(finished, repository, at.repo, base, head)) return;
         await this.assertPublicationReady(item, "publish", controller.signal, {
@@ -6654,6 +6674,83 @@ export class Orchestrator {
       journalCaught(caughtError, operation, item.id, undefined, this.options.journal);
       return null;
     });
+  }
+
+  /**
+   * Verify that a conflict-fix turn left a clean rebased branch on top of main (no merge commits,
+   * rebased onto the target main, single squashed commit). Returns true to continue to Closeout,
+   * or false when the item was restarted, asked (`rebase_budget_spent`), or became stale.
+   */
+  private async checkConflictBranchTopology(
+    item: WorkItemRecord,
+    runId: string,
+    repo: string,
+    head: string,
+    fetchedMain: string | null,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const resolved = await conflictTargetMain(this.store, item.id, fetchedMain);
+    if (resolved.skip) return true;
+    let targetMain = resolved.targetMain;
+    if (targetMain === null && !this.storedCandidates()) {
+      const ref = await this.upstreamMainRef(repo, item.id);
+      targetMain = await git(["-C", repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
+        .then((sha) => sha.trim().toLowerCase())
+        .catch(() => null);
+    }
+    if (targetMain === null) return true;
+    let topology: BranchTopology | null = null;
+    if (this.storedCandidates()) {
+      const repository = await this.repositoryForItem(item);
+      const github = repository && this.githubForRepository(repository);
+      if (!repository || !github) return true;
+      topology = await readGitHubCandidateTopology(
+        { ...repository, client: github.client, ...this.gitHubCredentials(github) },
+        head,
+        targetMain,
+        signal,
+      ).catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.checkConflictBranchTopology.github",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        return null;
+      });
+    } else {
+      topology = await readLocalBranchTopology(repo, head, targetMain).catch((error: unknown) => {
+        journalCaught(
+          error,
+          "orchestrator.checkConflictBranchTopology.local",
+          item.id,
+          undefined,
+          this.options.journal,
+        );
+        return null;
+      });
+    }
+    if (topology === null) return true;
+    const activeJob = this.leasedJobs.get(item.id);
+    const checked = await enforceConflictTopology(this.store, {
+      item,
+      runId,
+      sessionId: this.activitySession(item),
+      head,
+      targetMain,
+      topology,
+      ...(activeJob ? { activeJob } : {}),
+      now: this.now(),
+    });
+    if (checked.outcome === "ok") return true;
+    if (checked.outcome === "restarted" || checked.outcome === "asked") {
+      (this.options.journal ?? journal)(
+        `item ${item.linearIdentifier} conflict-fix turn at ${head.slice(0, 7)} rejected (${checked.outcome}): ${conflictTopologySummary(checked.violations)}`,
+      );
+      await this.flush();
+    }
+    return false;
   }
 
   private async mergedMainHandoff(

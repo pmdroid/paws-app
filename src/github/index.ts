@@ -245,8 +245,10 @@ export {
   validateGitHubCandidateAttribution,
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubCandidateTopology,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
+  type CandidateTopology,
 } from "./candidate-reads";
 export { createFakeSnapshotReader, createGitHubSnapshotReader } from "./snapshot";
 export type {

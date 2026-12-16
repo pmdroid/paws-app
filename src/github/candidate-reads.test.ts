@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubCandidateTopology,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -355,4 +356,93 @@ test("a remote member commit is on the branch and GitHub records the member, or 
   expect(await check("diverged", webFlow, true)).toBe(false);
   expect(await check("ahead", { id: 7, login: "other" }, true)).toBe(false);
   expect(await check("ahead", webFlow, true, [])).toBe(false);
+});
+
+test("readGitHubCandidateTopology reports clean rebased, merged, and stale-base branches", async () => {
+  const targetMain = "d".repeat(40);
+  const olderMain = "e".repeat(40);
+  const newerMain = "f".repeat(40);
+
+  // Cleanly rebased single commit onto targetMain (even if main moved ahead afterward, merge_base === targetMain).
+  const clean = fixture([
+    {
+      status: "ahead",
+      ahead_by: 1,
+      total_commits: 1,
+      merge_base_commit: { sha: targetMain },
+      commits: [{ sha: after, parents: [{ sha: targetMain }] }],
+    },
+  ]);
+  expect(await readGitHubCandidateTopology(clean.repository, after, targetMain)).toEqual({
+    rebasedOntoMain: true,
+    mergeCommits: [],
+    commits: 1,
+    base: targetMain,
+  });
+  expect(clean.calls).toEqual([`/repos/acme/widgets/compare/main...${after}?per_page=100&page=1`]);
+
+  // Cleanly rebased onto a newer main that descends from targetMain.
+  const newer = fixture([
+    {
+      status: "ahead",
+      ahead_by: 1,
+      total_commits: 1,
+      merge_base_commit: { sha: newerMain },
+      commits: [{ sha: after, parents: [{ sha: newerMain }] }],
+    },
+    { status: "ahead" },
+  ]);
+  expect(await readGitHubCandidateTopology(newer.repository, after, targetMain)).toEqual({
+    rebasedOntoMain: true,
+    mergeCommits: [],
+    commits: 1,
+    base: newerMain,
+  });
+  expect(newer.calls).toEqual([
+    `/repos/acme/widgets/compare/main...${after}?per_page=100&page=1`,
+    `/repos/acme/widgets/compare/${targetMain}...${after}?per_page=1`,
+  ]);
+
+  // Branch merged targetMain into an older branch instead of rebasing.
+  const merged = fixture([
+    {
+      status: "ahead",
+      ahead_by: 2,
+      total_commits: 2,
+      merge_base_commit: { sha: targetMain },
+      commits: [
+        { sha: before, parents: [{ sha: olderMain }] },
+        { sha: after, parents: [{ sha: before }, { sha: targetMain }] },
+      ],
+    },
+  ]);
+  expect(await readGitHubCandidateTopology(merged.repository, after, targetMain)).toEqual({
+    rebasedOntoMain: true,
+    mergeCommits: [after],
+    commits: 2,
+    base: targetMain,
+  });
+
+  // Branch was not rebased onto targetMain (still based on olderMain).
+  const stale = fixture([
+    {
+      status: "diverged",
+      ahead_by: 1,
+      total_commits: 1,
+      merge_base_commit: { sha: olderMain },
+      commits: [{ sha: after, parents: [{ sha: olderMain }] }],
+    },
+    { status: "diverged" },
+  ]);
+  expect(await readGitHubCandidateTopology(stale.repository, after, targetMain)).toEqual({
+    rebasedOntoMain: false,
+    mergeCommits: [],
+    commits: 1,
+    base: olderMain,
+  });
+
+  // Malformed SHA returns null safely without calling GitHub.
+  const invalid = fixture([]);
+  expect(await readGitHubCandidateTopology(invalid.repository, "not-a-sha", targetMain)).toBeNull();
+  expect(invalid.calls).toEqual([]);
 });

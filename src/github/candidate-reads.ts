@@ -260,6 +260,77 @@ export async function readGitHubCandidateRange(
   return { head, base, commits };
 }
 
+export type CandidateTopology = {
+  /** Whether `targetMain` is an ancestor of `head`. */
+  rebasedOntoMain: boolean;
+  /** Merge commits (commits with > 1 parent) on the branch above its merge-base with `main`. */
+  mergeCommits: string[];
+  /** Number of commits on the branch above its merge-base with `main`. */
+  commits: number;
+  /** Merge-base commit between `head` and `main`. */
+  base: string;
+};
+
+export async function readGitHubCandidateTopology(
+  repository: GitHubGitRepository,
+  head: string,
+  targetMain: string,
+  signal?: AbortSignal,
+): Promise<CandidateTopology | null> {
+  const normalizedHead = head.toLowerCase();
+  const normalizedMain = targetMain.toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(normalizedHead) || !/^[a-f0-9]{40}$/.test(normalizedMain)) return null;
+  const get = repositoryGet({
+    ...repository,
+    token: await acquireOperationToken(repository, "pr"),
+    signal: signal ?? AbortSignal.timeout(60_000),
+  });
+  const first = await get(`/compare/main...${normalizedHead}?per_page=100&page=1`);
+  const rawBase = (first.merge_base_commit as { sha?: unknown } | undefined)?.sha;
+  const base = typeof rawBase === "string" ? rawBase.toLowerCase() : null;
+  const rawCommits = typeof first.ahead_by === "number" ? first.ahead_by : first.total_commits;
+  if (
+    base === null ||
+    !/^[a-f0-9]{40}$/.test(base) ||
+    typeof rawCommits !== "number" ||
+    !Number.isSafeInteger(rawCommits) ||
+    rawCommits < 0
+  )
+    return null;
+  const total =
+    typeof first.total_commits === "number" && Number.isSafeInteger(first.total_commits)
+      ? first.total_commits
+      : rawCommits;
+  const mergeCommits: string[] = [];
+  let page = first;
+  let seen = 0;
+  for (let number = 1; number <= 3; number++) {
+    if (number > 1)
+      page = await get(`/compare/main...${normalizedHead}?per_page=100&page=${number}`);
+    const entries = Array.isArray(page.commits)
+      ? (page.commits as { sha?: unknown; parents?: unknown }[])
+      : [];
+    for (const entry of entries) {
+      seen++;
+      if (Array.isArray(entry.parents) && entry.parents.length > 1 && typeof entry.sha === "string")
+        mergeCommits.push(entry.sha.toLowerCase());
+    }
+    if (entries.length < 100 || seen >= total) break;
+  }
+  let rebasedOntoMain: boolean;
+  if (base === normalizedMain) {
+    rebasedOntoMain = true;
+  } else {
+    const againstTarget = await get(`/compare/${normalizedMain}...${normalizedHead}?per_page=1`);
+    if (againstTarget.status === "ahead" || againstTarget.status === "identical")
+      rebasedOntoMain = true;
+    else if (againstTarget.status === "behind" || againstTarget.status === "diverged")
+      rebasedOntoMain = false;
+    else return null;
+  }
+  return { rebasedOntoMain, mergeCommits, commits: rawCommits, base };
+}
+
 export function diffBytes(body: unknown): Buffer | null {
   if (typeof body === "string") return Buffer.from(body);
   return body instanceof Uint8Array ? Buffer.from(body) : null;
