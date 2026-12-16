@@ -1,5 +1,7 @@
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
+import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
+import { decodeUtf8 } from "./policy/document";
 /**
  * In-process Closeout draft 0.1 operations.
  *
@@ -283,6 +285,29 @@ export async function hasRulecheckRules(repo: string, commit: string): Promise<b
     gitReader.listBlobs(repo, commit, path),
   );
   return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
+}
+
+export async function changedRepositoryConfigError(
+  repo: string,
+  base: string,
+  head: string,
+): Promise<string | undefined> {
+  const input = { repo, git: gitReader };
+  const blob = async (commit: string) => {
+    const listed = await filled(input, () =>
+      gitReader.listBlobs(repo, commit, REPOSITORY_CONFIG_PATH),
+    );
+    return listed.ok
+      ? (listed.blobs.find((entry) => entry.path === REPOSITORY_CONFIG_PATH)?.object ?? null)
+      : undefined;
+  };
+  const after = await blob(head);
+  if (!after || (await blob(base)) === after) return undefined;
+  const read = await filled(input, () => loadFileAt(input, head, REPOSITORY_CONFIG_PATH));
+  if (!read.ok || read.bytes === null) return undefined;
+  const text = decodeUtf8(read.bytes);
+  if (text === undefined) return `\`${REPOSITORY_CONFIG_PATH}\` is not UTF-8 text`;
+  return parseRepositoryConfig(text, "all").error;
 }
 
 export async function trustedRulecheckPass(

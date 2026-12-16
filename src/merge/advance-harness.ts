@@ -193,6 +193,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       _worktree: string,
       _heads: { base: string; head: string },
     ): Promise<MergeResultPolicyError | undefined> => undefined,
+    repositoryConfigError: async (
+      _worktree: string,
+      _heads: { base: string; head: string },
+    ): Promise<string | undefined> => undefined,
     ciFixAttempts: 3,
     feedbackWait: DEFAULT_PULL_FEEDBACK_WAIT as PullFeedbackWait,
     ciReads: [] as string[],
@@ -741,6 +745,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         state.policyLoads.push(repository);
       },
       mergeResultPolicy: (_, worktree, heads) => state.mergeResultPolicy(worktree, heads),
+      repositoryConfigError: (_, worktree, heads) => state.repositoryConfigError(worktree, heads),
       packages: async () => state.packages,
       mirrorsOff: () => options.githubMirrors === false,
       assertReady: async () => {},

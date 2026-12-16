@@ -229,13 +229,14 @@ async function classify(db: Db, head: string, base: string) {
   );
 }
 
-async function asked(head = heads.s) {
+async function asked(head = heads.s, configError?: (base: string) => Promise<string | undefined>) {
   const fixture = await held(head);
   const outcome = await askRiskApproval(fixture.db, {
     item: (await getWorkItem(fixture.db, fixture.itemId))!,
     head,
     publicUrl: PUBLIC_URL,
     now: NOW,
+    ...(configError ? { configError } : {}),
   });
   expect(outcome).toBe("asked");
   return { ...fixture, question: (await findOpenQuestion(fixture.db, "ses_1"))! };
@@ -324,6 +325,23 @@ async function resumes(db: Db) {
     .filter((job) => job.queue === JOB_KIND.resume)
     .map((job) => job.payload as { handoff: string; reason: string });
 }
+
+test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async () => {
+  const bases: string[] = [];
+  const error = '`.agents/paws.yaml` is invalid: /agents has unknown key "presets"';
+  const { db, question } = await asked(heads.s, async (base) => {
+    bases.push(base);
+    return error;
+  });
+  expect(bases).toEqual([heads.base]);
+  expect((await getLinkAsk(db, question.id))?.detail).toBe(
+    `High-risk paths changed: \`session.ts\`.\n\nThis file doesn't parse: ${error}`,
+  );
+  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation");
+  expect((elicitation?.payload as { body: string }).body).toContain(
+    `This file doesn't parse: ${error}`,
+  );
+});
 
 test("a high-risk head is asked with a link: Markdown, options, the link on the session", async () => {
   const { db, itemId, question } = await asked();

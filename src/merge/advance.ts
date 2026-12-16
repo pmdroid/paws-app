@@ -156,6 +156,12 @@ export type MergeCapabilities = OrderCapabilities & {
     worktree: string,
     heads: { base: string; head: string },
   ): MergeResultPolicyError | undefined | Promise<MergeResultPolicyError | undefined>;
+  /** The parser's error for `.agents/paws.yaml` at `head` when S changes it and it fails to parse. */
+  repositoryConfigError?(
+    item: WorkItemRecord,
+    worktree: string,
+    heads: { base: string; head: string },
+  ): Promise<string | undefined>;
   /** `merge.packages` in the repository's `.agents/paws.yaml`, the package roots `overlap` compares by. */
   packages(repository: string): Promise<string[]>;
   mirrorsOff?(): boolean;
@@ -397,6 +403,7 @@ export async function advanceMerge(
   };
   let mainPolicy: PolicyRead | undefined;
   let mergedPolicyError: MergeResultPolicyError | undefined;
+  let configError: string | undefined;
   const turn = await laneTurn({
     read: () => readPullFacts(lane),
     facts: async (facts) => {
@@ -437,6 +444,19 @@ export async function advanceMerge(
           base: facts.base,
           head,
           message: mergedPolicyMessage(mergedPolicyError.error),
+        };
+      configError = await caps.repositoryConfigError?.(item, published.worktree, {
+        base: facts.base,
+        head,
+      });
+      if (configError !== undefined)
+        return {
+          merged: false,
+          outcome: "invalid",
+          branch: facts.branch,
+          base: facts.base,
+          head,
+          message: configError,
         };
       const squashed = await squashPull(
         {
@@ -570,6 +590,8 @@ export async function advanceMerge(
     return { kind: "obsolete" };
   if (step.kind === "unreadable") throw new Error(step.message);
   if (mergedPolicyError !== undefined) return returnForPolicy(merge, mergedPolicyError, ciFixLimit);
+  if (configError !== undefined)
+    return holdForRepositoryConfig(merge, configError, { base: result?.base, head: result?.head });
   if (step.kind === "hold_policy" && mainPolicy && "ok" in mainPolicy)
     return holdForMainPolicy(store, item, caps, queueName(repository), mainPolicy, {
       base: step.base,
@@ -747,8 +769,20 @@ async function githubQueuePolicy(
     base: main,
     head: published.head,
   });
-  if (!broken) return undefined;
+  const configError = broken
+    ? undefined
+    : await caps.repositoryConfigError?.(item, published.worktree, {
+        base: main,
+        head: published.head,
+      });
+  if (!broken && configError === undefined) return undefined;
   if (watch?.queued && (await leaveGitHubQueue(published)) === "merged") return undefined;
+  if (configError !== undefined)
+    return {
+      ...(await holdForRepositoryConfig(merge, configError, { head: published.head })),
+      githubQueue: { queued: false },
+    };
+  if (!broken) return undefined;
   return returnForPolicy(merge, broken, await (caps.policyFixAttempts ?? caps.ciFixAttempts)(item));
 }
 
@@ -782,6 +816,25 @@ async function holdForMainPolicy(
     caps.voice.status(q, item, message, `${item.id}:policy-unreadable:${message}`),
   );
   return { kind: "wait", reason: "policy", queued: true, message, ...candidate };
+}
+
+async function holdForRepositoryConfig(
+  { store, item, caps }: MergeContext,
+  error: string,
+  candidate: { base?: string | undefined; head?: string | undefined },
+): Promise<Extract<MergeStep, { kind: "wait" }>> {
+  const message = `Paws can't parse this pull request's \`.agents/paws.yaml\`: ${error}. It merges once the file parses.`;
+  await store.run((q) =>
+    caps.voice.status(q, item, message, `${item.id}:repository-config:${message}`),
+  );
+  return {
+    kind: "wait",
+    reason: "policy",
+    queued: true,
+    message,
+    ...(candidate.base ? { base: candidate.base } : {}),
+    ...(candidate.head ? { head: candidate.head } : {}),
+  };
 }
 
 function mergedPolicyMessage(error: string): string {
