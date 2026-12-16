@@ -1,12 +1,22 @@
 import { eq } from "drizzle-orm";
-import { recordAgentUsageSteps, syncWorkspaceMember, workItemForSessionSteps } from "../../src/db";
-import { createCloseoutGate } from "../../src/closeout";
+import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
+import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
+import {
+  applyWorkItemEvent,
+  getRun,
+  recordAgentUsageSteps,
+  syncWorkspaceMember,
+  workItemForSessionSteps,
+  type Db,
+} from "../../src/db";
+import { cloneRunnerPg } from "../e2e-harness";
+import { runnerCheckout } from "../helpers";
 import { seed } from "../pglite-fixtures";
 import fixRound from "./closeout-fix-round";
 import { ACME, type ProofContext, type Proof } from "./harness";
 
 let current: ProofContext | null = null;
-let recorded: Promise<unknown> = Promise.resolve();
+let turns = 0;
 
 async function spendDuringTurn(proof: ProofContext) {
   const user = { id: "pascal", name: "Pascal", email: "pascal@example.test" };
@@ -39,21 +49,43 @@ async function spendDuringTurn(proof: ProofContext) {
     );
 }
 
+function runner(db: Db) {
+  return async (options: RunAgentOptions): Promise<RunAgentResult> => {
+    if (options.checkpoint === false) {
+      const session = createCloseoutSession(options.worktreePath, {
+        policy: async () => workspacePolicyFiles(options.worktreePath),
+        carried: options.carried,
+      });
+      await session.runRemaining();
+      const closeoutReport = await session.report();
+      return {
+        ...{ role: options.role, stopReason: "end_turn", authRequired: false },
+        ...{ agentExited: true, cancelled: false, timedOut: false, closeoutReport },
+      };
+    }
+    const run = options.prepareOnly ? null : await getRun(db, options.runId);
+    if (run) await applyWorkItemEvent(db, run.itemId, "dispatched");
+    const result = await runAgent(options);
+    if (run && options.role === "implementer" && turns++ === 0 && current)
+      await spendDuringTurn(current);
+    return result;
+  };
+}
+
 const asked = (body: string) => body.includes("agent spend budget");
 
 export default {
   ...fixRound,
   covers: ["src/loop/spend-budget.ts", "src/loop/link-ask.ts", "src/db/agent-usage.ts"],
   summary:
-    "The implement turn records $59 and $1 from two agents. At $60 the fix turn is held and Linear asks to keep going or stop. Keep going (+$60) runs the held fix with its findings, and the item merges without asking again.",
-  agent: (input) => {
-    if (input.purpose === "implement" && current) recorded = spendDuringTurn(current);
-    return fixRound.agent(input);
-  },
-  closeoutGate: (options) => {
-    const gate = createCloseoutGate(options);
-    return { ...gate, run: async (input) => (await recorded, gate.run(input)) };
-  },
+    "On a runner, the implement turn records $59 and $1 from two agents. At $60 the queued fix turn is held and Linear asks to keep going or stop. Keep going (+$60) runs the held fix with its findings, and the item merges without asking again.",
+  remoteExecution: (db) => ({
+    dispatchOnAssignment: true,
+    agentForSession: () => runAgent,
+    agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner(db), db),
+  }),
+  agent: (input) =>
+    fixRound.agent({ ...input, worktree: runnerCheckout(process.env.PAWS_HOME!, input.itemId) }),
   async run(proof) {
     current = proof;
     await proof.delegate();
@@ -81,14 +113,14 @@ export default {
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    const turns = proof.launches.map((launch) => launch.purpose);
+    const purposes = proof.launches.map((launch) => launch.purpose);
     proof.expect(
       "Keep going ran the held fix with the Closeout findings and the item merged without a second spend question",
-      turns.join() === "implement,fix" &&
+      purposes.join() === "implement,fix" &&
         proof.launches[1]!.prompt.includes("widgets.txt is missing the line") &&
         (await proof.itemState()) === "merged" &&
         proof.linear.questions.filter(({ body }) => asked(body)).length === 1,
-      { turns, state: await proof.itemState() },
+      { purposes, state: await proof.itemState(), transitions: await proof.transitions() },
     );
   },
 } satisfies Proof;

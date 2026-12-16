@@ -4673,8 +4673,7 @@ export class Orchestrator {
         return undefined;
       });
       if (await this.holdForSpend(item, job)) return;
-      if (job.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
-      await this.runItem(item, handoff, freshRun(item));
+      await this.runItem(item, handoff, freshRun(item), job);
     } catch (error) {
       if (
         !(
@@ -4704,6 +4703,7 @@ export class Orchestrator {
   }
 
   private async holdForSpend(item: WorkItemRecord, job: Job): Promise<boolean> {
+    if (!this.options.remoteExecution) return false;
     if (!(await this.store.run((q) => itemAgentSpendSteps(q, item.id))).micros) return false;
     const version = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.version ?? -1;
     const repository = await this.repositoryForItem(item);
@@ -5562,7 +5562,12 @@ export class Orchestrator {
     }
   }
 
-  private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
+  private async runItem(
+    item: WorkItemRecord,
+    handoff?: string,
+    freshRun = false,
+    job?: Job,
+  ): Promise<void> {
     const repository = await this.repositoryForItem(item);
     if (repository === null || repository === undefined) {
       await this.fail(item, "no_repository", "No repository is selected for this item.");
@@ -5637,6 +5642,7 @@ export class Orchestrator {
       const auth = this.authorization(item);
       if (auth && !(await auth.ensure(item, "initial", controller.signal))) return;
       await this.taskAccess()?.prepare(item, controller.signal);
+      if (job?.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
       const working = await this.post(
         item,
         "action",

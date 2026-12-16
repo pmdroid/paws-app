@@ -24,6 +24,7 @@ import {
   schedulingProjectLeadSteps,
   recordLinkAskDecisionSteps,
   reenqueueJobSteps,
+  reopenAskedFixRecordsSteps,
   saveCheckpointSteps,
   type LinkAsk,
   type LinkAskDecision,
@@ -702,6 +703,7 @@ function* resumeHeldTurnSteps(
     payloadDigest: linkAsk.questionId,
     now,
   });
+  yield* reopenAskedFixRecordsSteps(q, held.fixRecords ?? []);
   if (item.checkpoint)
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
   const job = yield* reenqueueJobSteps(q, {

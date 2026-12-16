@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { getWorkItemSteps, latestRestartEventSteps, recordAgentUsageSteps } from "../src/db";
+import {
+  getWorkItemSteps,
+  latestRestartEventSteps,
+  openFixRecordsSteps,
+  recordAgentUsageSteps,
+} from "../src/db";
 import { decideLinkAsk } from "../src/loop";
 import { holdForSpend } from "../src/loop/spend-budget";
 import { findOpenQuestion } from "../src/questions";
@@ -26,6 +31,12 @@ async function fixture(connect: () => Promise<f.PgliteTestDb>) {
     q.orm.insert(q.t.workItemEvent).values({
       ...{ itemId: "item", version: 0, at: 1, fromState: "verifying", toState: "queued" },
       ...{ event: "restart", kind: "restart", reason: "findings" },
+    }),
+  );
+  await f.seed(db, (q) =>
+    q.orm.insert(q.t.fixRecord).values({
+      ...{ id: "fix", itemId: "item", linearIdentifier: "ACME-1", reason: "ci" },
+      ...{ triggers: {}, round: 1, startedAt: 1, headBefore: "abc" },
     }),
   );
   let count = 0;
@@ -80,6 +91,9 @@ f.describePglite((connect) => {
     );
     expect(job).toMatchObject({ queue: "resume", payload: { ...payload, fixRounds: 0 } });
     expect((await db.run((q) => latestRestartEventSteps(q, "item")))?.reason).toBe("findings");
+    expect((await db.run((q) => openFixRecordsSteps(q, "item"))).map(({ id }) => id)).toEqual([
+      "fix",
+    ]);
 
     await spend(59);
     expect(await hold(30_000_000)).toBe(false);

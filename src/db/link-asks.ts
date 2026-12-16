@@ -71,7 +71,13 @@ export type LinkAskRounds = {
 export type LinkAskSpend = {
   grantMicros: number;
   ceilingMicros: number;
-  held: { queue: string; jobKey: string | null; payload: unknown; reason?: string | null };
+  held: {
+    queue: string;
+    jobKey: string | null;
+    payload: unknown;
+    reason?: string | null;
+    fixRecords?: string[];
+  };
 };
 
 export type LinkAskClosed = "decided" | "guidance" | "head_moved" | "cancelled";

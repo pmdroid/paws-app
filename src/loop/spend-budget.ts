@@ -5,6 +5,7 @@ import {
   getWorkItemSteps,
   itemAgentSpendSteps,
   latestRestartEventSteps,
+  openFixRecordsSteps,
   type Db,
   type LinkAskSpend,
   type Q,
@@ -56,7 +57,11 @@ export async function holdForSpend(
       spend: {
         grantMicros: input.budgetMicros,
         ceilingMicros: Math.max(spent.limit, spent.micros) + input.budgetMicros,
-        held: { ...input.held, reason: (yield* latestRestartEventSteps(q, item.id))?.reason },
+        held: {
+          ...input.held,
+          reason: (yield* latestRestartEventSteps(q, item.id))?.reason,
+          fixRecords: (yield* openFixRecordsSteps(q, item.id)).map(({ id }) => id),
+        },
       },
       publicUrl: input.publicUrl,
       now: input.now,

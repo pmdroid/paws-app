@@ -136,6 +136,17 @@ function* endFixRecordSteps(
   );
 }
 
+export function* reopenAskedFixRecordsSteps(q: Q, ids: readonly string[]): Steps<void> {
+  const { fixRecord } = q.t;
+  if (ids.length === 0) return;
+  yield* q.exec(
+    q.orm
+      .update(fixRecord)
+      .set({ endedAt: null, outcome: null, headAfter: null, durationMs: null })
+      .where(and(inArray(fixRecord.id, [...ids]), eq(fixRecord.outcome, "asked"))),
+  );
+}
+
 export function* openFixRecordsSteps(q: Q, itemId: string): Steps<FixRecord[]> {
   const { fixRecord } = q.t;
   const rows = yield* q.all(
