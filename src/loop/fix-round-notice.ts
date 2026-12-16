@@ -1,3 +1,4 @@
+import type { AcpEvent, AcpEventOrigin } from "../acp";
 import { JOB_KIND } from "../core";
 import {
   enqueueOutboxOnceSteps,
@@ -133,6 +134,12 @@ function* roundSteps(q: Q, job: NoticeJob) {
   if (reason === "findings") causes.push("Closeout findings");
   if (causes.length === 0) causes.push("pull request feedback");
   return { itemId, pullNumber: pull.pullNumber, targets, causes };
+}
+
+export function agentTurnStarted(event: AcpEvent, origin?: AcpEventOrigin): boolean {
+  return (
+    origin !== undefined || event.type === "session_started" || event.type === "session_update"
+  );
 }
 
 export function* fixRoundNoticeSteps(q: Q, job: NoticeJob, now: number): Steps<number> {

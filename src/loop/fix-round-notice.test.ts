@@ -31,6 +31,7 @@ import {
   fixRoundFinishedSteps,
   fixRoundNoticeSteps,
   queuedNoticeSteps,
+  agentTurnStarted,
 } from "./fix-round-notice";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import { restart } from "./operations";
@@ -404,4 +405,17 @@ test("failing CI on an item waiting for a slot says so at once, in the comment t
   await db.transaction((q) => queuedNoticeSteps(q, "eng-1", clock.now()));
   await drain();
   expect(firstLines(github)).toEqual(["🐾 Paws is working on this: failing CI."]);
+});
+
+test("a wait notice before dispatch is not a started turn; a runner event or agent session is", () => {
+  const wait = {
+    type: "progress" as const,
+    text: "Claude reached its usage limit.",
+    visible: true,
+  };
+  expect(agentTurnStarted(wait)).toBe(false);
+  expect(agentTurnStarted(wait, { runId: "r", generation: 1, sequence: 1 })).toBe(true);
+  expect(
+    agentTurnStarted({ type: "session_started", role: "implementer", sessionId: "s", cwd: "/w" }),
+  ).toBe(true);
 });

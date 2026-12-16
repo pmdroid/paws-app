@@ -854,7 +854,7 @@ import {
   withoutPawsComments,
   withoutUntrustedComments,
 } from "./review-replies";
-import { deliverGitHubOutbox, feedbackNoticeSteps } from "./fix-round-notice";
+import { agentTurnStarted, deliverGitHubOutbox, feedbackNoticeSteps } from "./fix-round-notice";
 import { suggestedFindingsSection } from "./pull-comments";
 import {
   acceptedSuggestions,
@@ -5809,7 +5809,7 @@ export class Orchestrator {
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
-          if (job?.queue === JOB_KIND.resume && !announced)
+          if (job?.queue === JOB_KIND.resume && !announced && agentTurnStarted(event, origin))
             announced = announceFixRound(this.sessionActivityState(), job);
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
