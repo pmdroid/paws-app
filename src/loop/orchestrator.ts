@@ -6479,8 +6479,17 @@ export class Orchestrator {
     const lead = `Paws can't parse \`.agents/paws.yaml\` at ${head.slice(0, 7)}: ${error}. Paws reads this file from main before it starts any task in the repository, so it doesn't accept a head whose file fails to parse. Fix \`.agents/paws.yaml\` so it parses.`;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
-    if (rounds >= limit || (await this.earlyReviewRounds(item, result)) !== null) {
-      await this.askCloseoutHelp(item, undefined, lead);
+    const spent = rounds < limit && (await this.earlyReviewRounds(item, result)) !== null;
+    if (rounds >= limit || spent) {
+      await this.askCloseoutHelp(
+        item,
+        spent ? result : undefined,
+        lead,
+        undefined,
+        false,
+        false,
+        spent,
+      );
       return true;
     }
     const reads = await this.readPendingFeedback(item);
@@ -8538,6 +8547,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     reviewerFault?: { base: string; head: string },
     preparation = false,
     fromTurn = false,
+    spent = false,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -8594,9 +8604,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const fixing =
       !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
     const stop =
-      checks.some((check) => check.state !== "passed" && check.state !== "skipped") &&
-      !checks.some((check) => check.kind === "review" && check.state === "exhausted")
-        ? await this.earlyReviewRounds(current, result)
+      spent || checks.some((check) => check.state !== "passed" && check.state !== "skipped")
+        ? await this.earlyReviewRounds(
+            current,
+            result,
+            checks.some((check) => check.kind === "review" && check.state === "exhausted"),
+          )
         : null;
     if (fixing) {
       if (stop === null && (await this.askOverloadedTimeout(current, free))) return;
@@ -8868,6 +8881,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async earlyReviewRounds(
     item: WorkItemRecord,
     result: GateResult | undefined,
+    reviewExhausted = false,
   ): Promise<{ early: number | null; seen: string[] } | null> {
     if (!result || this.activitySession(item) === null) return null;
     const [all, runs] = await this.store.run(function* (q) {
@@ -8891,6 +8905,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (ask) => ask.decidedAt !== null && !(ask.rounds?.early && ask.decision === "continue"),
     )?.decidedAt;
     const early =
+      !reviewExhausted &&
       result.decision?.items.some((check) => check.kind === "review" && check.state === "failed") &&
       !asks.some((ask) => ask.headCommit === result.head)
         ? newP1sTwoRoundsRunning(runs, item.id, result.head, since ?? null)

@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { getLinkAsk } from "../../src/db";
-import { type FakeStep } from "../../src/acp/testing/script";
 import { findOpenQuestion } from "../../src/questions";
 import { seed } from "../pglite-fixtures";
 import { runnerCheckout } from "../helpers";
@@ -16,7 +15,7 @@ const LINES = [1, 2, 3, 4, 5, 5];
 const THIRD = "Rounds 3 and 2 each found new P1s, so the fixes aren't converging.";
 let [reviews, commits] = [0, 0];
 
-const commit = (cwd: string): FakeStep[] => [
+const commit = (cwd: string): ReturnType<Proof["agent"]> => [
   { type: "fs_write", path: join(cwd, "widgets.txt"), content: `${++commits}\n`.repeat(6) },
   {
     type: "terminal",
