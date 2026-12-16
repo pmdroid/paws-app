@@ -63,23 +63,30 @@ export async function askReviewRounds(
 export function newP1sTwoRoundsRunning(
   runs: readonly CloseoutProgressRecord[],
   itemId: string,
+  head: string,
   since: number | null,
 ): number | null {
   const decided = runs
     .filter((run) => run.itemId === itemId)
     .filter((run) => ![null, "superseded", "running"].includes(run.decision))
     .toSorted((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-  const current = decided.at(-1);
+  const current = decided.findLast((run) => run.head === head);
   if (current === undefined) return null;
   const key = (run: CloseoutProgressRecord) => [run.taskId, run.policyDigest].join();
   const scoped = decided.filter((run) => key(run) === key(current));
   const rounds = [...new Map(scoped.map((run) => [run.head, run])).values()]
-    .filter((run) => reviews(run).length > 0 && started(run) > (since ?? -1))
-    .toSorted((a, b) => started(a) - started(b));
-  if (rounds.length < 2 || rounds.at(-1) !== current) return null;
+    .filter((run) => reviews(run).length > 0 && (stamp(run) ?? run.updatedAt) > (since ?? -1))
+    .toSorted((a, b) => (stamp(a) ?? a.updatedAt) - (stamp(b) ?? b.updatedAt));
+  const counted = rounds.filter((run) => stamp(run) !== null).length;
+  if (counted < 2 || rounds.at(-1) !== current) return null;
   const fresh = (index: number) => {
-    const seen = reviews(rounds[index - 1]).flatMap((step) => step.findingLocations ?? [null]);
-    if (seen.includes(null)) return false;
+    const seen = (rounds[index - 1]?.steps ?? [])
+      .filter((step) => step.kind === "review")
+      .flatMap(
+        (step) =>
+          step.findingLocations ?? (reviews(rounds[index - 1]).includes(step) ? [null] : []),
+      );
+    if (seen.includes(null) || stamp(rounds[index]) === null) return false;
     const known = new Set(seen.map((location) => location!.trim()));
     return reviews(rounds[index]).some(
       (step) =>
@@ -93,12 +100,12 @@ export function newP1sTwoRoundsRunning(
         ),
     );
   };
-  return fresh(rounds.length - 1) && fresh(rounds.length - 2) ? rounds.length : null;
+  return fresh(rounds.length - 1) && fresh(rounds.length - 2) ? counted : null;
 }
 
-function started(run: CloseoutProgressRecord) {
+function stamp(run?: CloseoutProgressRecord) {
   const known = reviews(run).flatMap((step) => step.evaluatedAt ?? []);
-  return known.length > 0 ? Math.max(...known) : run.updatedAt;
+  return known.length > 0 ? Math.max(...known) : null;
 }
 
 function reviews(run?: CloseoutProgressRecord) {
