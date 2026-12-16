@@ -248,9 +248,7 @@ export async function decideLinkAsk(
 ): Promise<"answered" | "forbidden" | "rejected"> {
   let jobReady = false;
   const notifications = { ready: false };
-  const outcome = await store.transaction(function* (q): Steps<
-    "answered" | "forbidden" | "rejected"
-  > {
+  const decided = store.transaction(function* (q): Steps<"answered" | "forbidden" | "rejected"> {
     const { now } = input;
     const linkAsk = yield* getLinkAskSteps(q, input.questionId);
     const question = yield* getQuestionSteps(q, input.questionId);
@@ -404,6 +402,10 @@ export async function decideLinkAsk(
       linkAsk.kind === "risk" ? "review" : "answer",
     );
     return "answered";
+  });
+  const outcome = await decided.catch((error: unknown) => {
+    if (error instanceof KeepGoingRefused) return "rejected" as const;
+    throw error;
   });
   if (jobReady || notifications.ready) emitJobReady(store);
   return outcome;
@@ -719,6 +721,8 @@ function* stopAfterRoundsSteps(
   );
 }
 
+class KeepGoingRefused extends Error {}
+
 function* keepGoingSteps(
   q: Q,
   linkAsk: LinkAsk,
@@ -733,10 +737,11 @@ function* keepGoingSteps(
       "\n",
     ),
     carried: held.payload,
+    keepFixRounds: true,
     jobKey: `resume:spend:${linkAsk.questionId}`,
     now,
   });
-  if (restarted === null) return false;
+  if (restarted === null) throw new KeepGoingRefused();
   yield* grantSpendSteps(q, linkAsk);
   yield* reopenAskedFixRecordsSteps(q, held.fixRecords ?? []);
   yield* setQuestionHandoffVersionSteps(

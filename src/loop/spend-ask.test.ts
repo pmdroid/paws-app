@@ -4,6 +4,8 @@ import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
+  beginMergeCall,
+  endMergeCall,
   fixRecordSteps,
   fixRounds,
   getLinkAsk,
@@ -144,9 +146,9 @@ test("a spend ask stores its spend and the held turn and offers Keep going and S
 test("Keep going grants the step and resumes the held turn with its reason and payload", async () => {
   const db = await setup();
   const { question } = await askSpend(db, "https://paws.example/");
-  const before = await fixRounds(db, "PAS-7");
+  expect(await fixRounds(db, "PAS-7")).toBe(0);
   expect(await decide(db, question.id, "continue")).toBe("answered");
-  expect(await fixRounds(db, "PAS-7")).toBe(before);
+  expect(await fixRounds(db, "PAS-7")).toBe(2);
   expect((await getLinkAsk(db, question.id))?.spend?.grantedUsd).toBe(60);
   expect((await getWorkItem(db, "PAS-7"))?.state).toBe("queued");
   const resume = (await listJobs(db)).find((job) => job.queue === JOB_KIND.resume)!;
@@ -154,12 +156,25 @@ test("Keep going grants the step and resumes the held turn with its reason and p
     ...held.payload,
     reason: "findings",
     handoff: held.handoff,
-    fixRounds: 0,
   });
   expect((await listFixRecords(db))[0]).toMatchObject({ outcome: null, endedAt: null });
   const second = await askSpend(db, "https://paws.example/", 60);
   expect(await decide(db, second.question.id, "continue")).toBe("answered");
   expect((await getLinkAsk(db, second.question.id))?.spend?.grantedUsd).toBe(120);
+});
+
+test("a refused Keep going keeps the ask open and grants nothing", async () => {
+  const db = await setup();
+  const { question } = await askSpend(db, null);
+  await beginMergeCall(db, "PAS-7", "abc", NOW);
+  expect(await decide(db, question.id, "continue")).toBe("rejected");
+  expect(await getLinkAsk(db, question.id)).toMatchObject({
+    closedAt: null,
+    spend: { grantedUsd: 0 },
+  });
+  await endMergeCall(db, "PAS-7");
+  expect(await decide(db, question.id, "continue")).toBe("answered");
+  expect((await getLinkAsk(db, question.id))?.spend?.grantedUsd).toBe(60);
 });
 
 test("without a public link, Linear labels choose Keep going and Stop and free text grants nothing", async () => {

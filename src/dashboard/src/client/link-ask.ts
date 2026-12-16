@@ -27,7 +27,7 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   question: "question",
   rounds: "review-rounds",
   rule: "rule",
-  spend: "spend-budget",
+  spend: "issue-questions",
 };
 
 const HEADINGS: Record<LinkAskKind, string> = {
