@@ -25,11 +25,7 @@ export default {
   },
   async run(proof) {
     await proof.delegate();
-    await proof.waitFor(
-      "the item merges",
-      async () => (await proof.itemState()) === "merged",
-      120_000,
-    );
+    await proof.waitFor("merged", async () => (await proof.itemState()) === "merged", 120_000);
     const told = proof.launches
       .filter((launch) => ["implement", "fix"].includes(launch.purpose))
       .map((launch) => launch.prompt.includes(PARSE_ERROR));

@@ -37,9 +37,8 @@ test("the head's changed .agents/paws.yaml is parsed; a deleted, untouched or ma
     return m.git(item.worktree, "rev-parse", "HEAD");
   };
   expect(await check(repaired, await commit(`${PRESETS}# x\n`))).toBe(UNKNOWN_KEY);
-  expect(await check(repaired, await commit(`version: 1\n${"#".repeat(70_000_000)}\n`))).toContain(
-    "is larger than",
-  );
+  const big = `version: 1\n${"#".repeat(70_000_000)}\n`;
+  expect(await check(repaired, await commit(big))).toContain("is larger than");
   expect(await check(repaired, await commit(null))).toBeUndefined();
 }, 60_000);
 
@@ -72,13 +71,17 @@ test("with GitHub's merge queue, a head whose file doesn't parse is never queued
   expect(queue.enqueued).toEqual([]);
 });
 
-test("a GitHub read that fails for now is retried, not blamed on the file", async () => {
+test("a GitHub read that fails for now is retried; a size the tree reports is refused unread", async () => {
   const reader = createFakeGitReader({ [CONFIG]: PRESETS });
   reader.readError = "HTTP 503";
+  const blobs = [{ mode: "100644", object: "x", path: CONFIG, size: 1 }];
   const fill = async () => ({ ok: false, stderr: "HTTP 503", kind: "unavailable" }) as const;
-  useGitReader({ ...reader, changedPaths: async () => ({ ok: true, paths: [CONFIG] }), fill });
+  const changedPaths = async () => ({ ok: true as const, paths: [CONFIG] });
+  useGitReader({ ...reader, listBlobs: async () => ({ ok: true, blobs }), changedPaths, fill });
   try {
     await expect(changedRepositoryConfigError("repo", "a", "b")).rejects.toThrow("could not read");
+    blobs[0]!.size = 70_000_000;
+    expect(await changedRepositoryConfigError("repo", "a", "b")).toContain("is larger than");
   } finally {
     useGitReader(null);
   }
