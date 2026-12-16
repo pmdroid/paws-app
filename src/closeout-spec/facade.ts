@@ -300,20 +300,24 @@ export async function changedRepositoryConfigError(
   const objects = async (commit: string) => {
     const listed = await filled(input, () => gitReader.listBlobs(repo, commit, path));
     if (!listed.ok) throw unreadable(listed.retryAfterMs);
-    return listed.blobs.map((entry) => `${entry.mode} ${entry.object} ${entry.path}`).join("\n");
+    return listed.blobs;
   };
   const compared = await gitReader.changedPaths?.(repo, base, head);
   if (compared && !compared.ok) throw unreadable(compared.retryAfterMs);
   if (compared && !compared.paths.includes(path)) return undefined;
+  const atHead = await objects(head);
   if (!compared) {
     const fork = await git(repo, ["merge-base", base, head], definedEnv(process.env));
     if (!fork.ok) throw unreadable();
-    if ((await objects(fork.stdout.toString("utf8").trim())) === (await objects(head)))
+    if (Bun.deepEquals(await objects(fork.stdout.toString("utf8").trim()), atHead))
       return undefined;
-    const size = await git(repo, ["cat-file", "-s", `${head}:${path}`], definedEnv(process.env));
-    if (size.ok && Number(size.stdout.toString("utf8")) > ROOT_FILE_MAX_BYTES)
-      return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
   }
+  const entry = atHead.find((blob) => blob.path === path);
+  const size =
+    entry?.size ??
+    (entry && (await git(repo, ["cat-file", "-s", entry.object], definedEnv(process.env))).stdout);
+  if (Number(size) > ROOT_FILE_MAX_BYTES)
+    return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
   const read = await filled(input, () => loadFileAt(input, head, path));
   if (!read.ok && (read.kind === "unavailable" || read.message === `could not read ${path}`))
     throw unreadable(read.retryAfterMs);
