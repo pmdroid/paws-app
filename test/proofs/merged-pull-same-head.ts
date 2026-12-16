@@ -18,7 +18,9 @@ export default {
     await proof.delegate();
     await proof.waitFor(
       "the pull request is open and waits on CI",
-      async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
+      async () =>
+        (await proof.itemState()) === "merge_queue" &&
+        (await getItemPullRequest(proof.store, (await listWorkItems(proof.store))[0]!.id)) !== null,
     );
     const itemId = (await listWorkItems(proof.store))[0]!.id;
     const before = await getItemPullRequest(proof.store, itemId);
@@ -55,7 +57,8 @@ export default {
         fact?.pullNumber === 1 &&
         fact.mergeSha === MERGE_SHA &&
         Bun.deepEquals(after, before) &&
-        first?.pullNumber === 41,
+        first?.pullNumber === 41 &&
+        first.mergeSha === MERGE_SHA,
       { posts, fact, before, after, first, transitions: await proof.transitions() },
     );
   },
