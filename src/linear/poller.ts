@@ -349,9 +349,7 @@ export function startCatchUpPoller(options: {
     if (event.updatedAtMs > now() - MISSED_DELIVERY_GRACE_MS) return false;
     if (event.signal === "stop") {
       return (
-        event.activityId !== null &&
-        event.dedupeKey === `${activityKey(event.activityId)}:stop` &&
-        (await options.store.get(activityKey(event.activityId))) === null
+        event.activityId !== null && event.dedupeKey === `${activityKey(event.activityId)}:stop`
       );
     }
     if (event.action === "created") {

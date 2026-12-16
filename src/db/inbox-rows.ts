@@ -86,9 +86,9 @@ function staleReintake(payload: unknown): boolean {
   );
 }
 
-function duplicateMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
-  if (event.signal === "stop") return null;
+function duplicateMatch(q: Q, event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
   const { action, source, sessionId, issueId, activityId, dedupeKey } = event;
+  if (event.signal === "stop") return stopMatch(q, event, other);
   if (action === "created" && issueId !== null && dedupeKey === `issue:${issueId}:intake`)
     return and(
       eq(other.action, "created"),
@@ -112,13 +112,41 @@ function duplicateMatch(event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL 
   return null;
 }
 
+function stopMatch(q: Q, event: InboxIdentity, other: Q["t"]["inboxEvent"]): SQL | null {
+  const { action, source, activityId, dedupeKey } = event;
+  if (action !== "prompted" || activityId === null) return null;
+  const twin =
+    source === "poll" && dedupeKey === `activity:${activityId}:stop`
+      ? and(eq(other.source, "webhook"), eq(other.activityId, activityId))
+      : source === "webhook" && dedupeKey === `activity:${activityId}`
+        ? and(eq(other.source, "poll"), eq(other.dedupeKey, `activity:${activityId}:stop`))
+        : null;
+  if (twin === null) return null;
+  return and(twin, or(eq(other.handled, 0), stopApplied(q, other, activityId)))!;
+}
+
+function stopApplied(q: Q, other: Q["t"]["inboxEvent"], activityId: string): SQL {
+  const receipt = q.t.linearStopReceipt;
+  return exists(
+    q.orm
+      .select({ one: sql`1` })
+      .from(receipt)
+      .where(
+        and(
+          eq(receipt.sessionId, other.sessionId),
+          eq(receipt.eventKey, JSON.stringify(["activity", activityId])),
+        ),
+      ),
+  );
+}
+
 function* inboxDuplicateSteps(
   q: Q,
   event: InboxIdentity,
   receivedAt: number | null,
 ): Steps<{ dedupeKey: string; handled: number } | null> {
   const other = q.t.inboxEvent;
-  const match = duplicateMatch(event, other);
+  const match = duplicateMatch(q, event, other);
   if (match === null) return null;
   const earlier =
     receivedAt === null
@@ -151,7 +179,7 @@ export function* commitInboxEventSteps(
   row: NewInboxEvent,
 ): Steps<{ inserted: boolean; mergedInto: string | null }> {
   const e = q.t.inboxEvent;
-  if (duplicateMatch(row, e) !== null)
+  if (duplicateMatch(q, row, e) !== null)
     for (const scope of [row.issueId, row.sessionId])
       if (scope !== null)
         yield* q.exec(

@@ -143,7 +143,12 @@ export class LinearTaskAccess {
     if (event.action === "created" && (await this.session(sessionId))?.stoppedAt != null)
       return false;
     const installation = parseLinearSessionInstallation(event);
-    if (event.source === "webhook" && event.action === "prompted" && installation === null)
+    if (
+      event.source === "webhook" &&
+      event.action === "prompted" &&
+      installation === null &&
+      event.signal !== "stop"
+    )
       return false;
     const { appUserId, organizationId } = this.options;
     const usePayload = phase === undefined || (appUserId !== null && organizationId != null);
