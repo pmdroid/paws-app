@@ -152,9 +152,7 @@ export type CloseoutRunInput = {
   onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
-  /** Command ids this call may run, reuse or record. Other commands are left without evidence. */
   only?: readonly string[];
-  /** Progress detail for the commands `only` leaves out. Without it they are not shown. */
   deferredDetail?: string;
 };
 

@@ -7314,7 +7314,13 @@ export class Orchestrator {
       if (rulecheckScheduled && repository) {
         const recordedRulecheck = recordedReport ? readRulecheckResult(recordedReport) : undefined;
         decideFromReport &&= recordedRulecheck !== undefined;
-        const reason = recordedRulecheck ? undefined : await runnerResults(head);
+        const reason = recordedRulecheck
+          ? undefined
+          : await runnerResults(
+              head,
+              undefined,
+              await this.reviewFirstLater(mirror?.path ?? worktree, base),
+            );
         if (reason) {
           const summary = `Rulecheck: Not evaluated (${reason}).`;
           const result: GateResult = {
@@ -15361,6 +15367,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return result;
       },
     };
+  }
+
+  private async reviewFirstLater(repo: string, base: string): Promise<readonly string[]> {
+    const required = await (this.options.reviewRequirements ?? reviewRequirements)(
+      repo,
+      undefined,
+      base,
+    );
+    return required.ok ? (required.reviewFirst?.later ?? []) : [];
   }
 
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {

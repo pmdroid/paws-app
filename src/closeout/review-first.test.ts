@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runCloseoutGate } from "./run";
 import type { CodexReviewer } from "./reviewer";
+import type { CloseoutBypass } from "./bypass";
 import type { CloseoutCommandPort, CloseoutProgressStep, Finding } from "../closeout-spec";
 
 const exec = promisify(execFile);
@@ -44,9 +45,14 @@ const P2: Finding = {
   evidence: "src/a.ts:1 assigns it",
 };
 
-type Scenario = { reviewFirst?: boolean; findings?: Finding[]; failing?: string[] };
+type Scenario = {
+  reviewFirst?: boolean;
+  findings?: Finding[];
+  failing?: string[];
+  bypass?: string[];
+};
 
-async function scenario({ reviewFirst = true, findings = [], failing = [] }: Scenario) {
+async function scenario({ reviewFirst = true, findings = [], failing = [], bypass }: Scenario) {
   const root = await mkdtemp(path.join(tmpdir(), "paws-review-first-"));
   const bare = path.join(root, "origin.git");
   const dir = path.join(root, "repo");
@@ -98,24 +104,41 @@ async function scenario({ reviewFirst = true, findings = [], failing = [] }: Sce
     },
   };
   try {
-    const result = await runCloseoutGate({
-      worktree: dir,
-      taskId: TASK,
-      base,
-      head,
-      candidate: { session: "agent-session", model: "claude", provider: "anthropic" },
-      pawsHome,
-      reviewer,
-      commandRunner,
-      progress: {
-        async begin() {},
-        async step(_identity, step) {
-          steps.set(step.id, step);
+    const gate = (bypasses: CloseoutBypass[] = []) =>
+      runCloseoutGate({
+        worktree: dir,
+        taskId: TASK,
+        base,
+        head,
+        candidate: { session: "agent-session", model: "claude", provider: "anthropic" },
+        pawsHome,
+        reviewer,
+        commandRunner,
+        progress: {
+          async begin() {},
+          async step(_identity, step) {
+            steps.set(step.id, step);
+          },
+          async output() {},
+          async finish() {},
         },
-        async output() {},
-        async finish() {},
+        bypasses,
+      });
+    const first = await gate();
+    if (!bypass) return { result: first, events, steps };
+    events.length = 0;
+    const result = await gate([
+      {
+        questionId: "question",
+        taskId: TASK,
+        base,
+        head,
+        policyDigest: first.decision?.policy.digest ?? "",
+        checkIds: bypass,
+        actor: "linear-user",
+        reason: "known flaky",
       },
-    });
+    ]);
     return { result, events, steps };
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -157,6 +180,13 @@ describe("review_first", () => {
     expect(events).not.toContain("slow");
     expect(result.handoff).toContain("lint");
     expect(result.handoff).toContain("the value is never read");
+  });
+
+  test("a bypassed fast check failure still needs the slow check", async () => {
+    const { result, events } = await scenario({ failing: ["lint", "slow"], bypass: ["lint"] });
+    expect(ran(events)).toContain("slow");
+    expect(result.outcome).not.toBe("accepted");
+    expect(result.decision?.items.find((item) => item.id === "slow")?.state).toBe("failed");
   });
 
   test("without review_first every command runs before the sequential review", async () => {

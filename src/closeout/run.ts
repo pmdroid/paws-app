@@ -320,12 +320,16 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     } catch (error) {
       return runFailed(error);
     }
-    const held = withDeferred(withoutEmptyChangeReviews(checked), order.later);
+    const held = withDeferred(withoutEmptyChangeReviews(withRanChecks(checked, ran)), order.later);
     const unreadable = await loadReviewFindings(input, held, reviewFindings, reviewAttempts);
     if (unreadable) return unreadable;
-    if (held.items.some((item) => !order.later.includes(item.id) && heldBack(item))) {
+    const stopped = finish(held, input.base, input.head, reviewFindings);
+    if (
+      held.items.some((item) => !order.later.includes(item.id) && heldBack(item)) &&
+      applyBypasses(stopped, input.bypasses ?? []).outcome !== "accepted"
+    ) {
       await publishReviews(input, held, reviewFindings, reviewAttempts, metrics);
-      return finish(held, input.base, input.head, reviewFindings);
+      return stopped;
     }
     try {
       ran = await runChecks(order.later);
@@ -818,12 +822,20 @@ function heldBack(item: CloseoutItem): boolean {
 
 function withDeferred(document: DecisionDocument, later: readonly string[]): DecisionDocument {
   const items = document.items.map((item) =>
-    later.includes(item.id) && (item.state === "missing" || item.state === "stale")
+    (later.includes(item.id) || item.kind === "setup") &&
+    (item.state === "missing" || item.state === "stale")
       ? { id: item.id, kind: item.kind, state: "skipped" as const, message: DEFERRED_DETAIL }
       : item,
   );
   const decision = decisionOf(items);
   return { ...document, decision: decision === "accepted" ? document.decision : decision, items };
+}
+
+function withRanChecks(checked: DecisionDocument, ran: DecisionDocument): DecisionDocument {
+  const items = checked.items.map((item) =>
+    item.kind === "review" ? item : (ran.items.find((entry) => entry.id === item.id) ?? item),
+  );
+  return { ...checked, items };
 }
 
 async function decideAt(input: EvaluateInput): Promise<DecisionDocument> {
