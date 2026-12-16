@@ -245,8 +245,15 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const reviewFindings: ReviewFindings[] = [];
   const reviewAttempts = new Map<string, number>();
   const metrics: ReviewMetrics = new Map();
+  const required = await reviewRequirements(
+    decisionRepo(input),
+    undefined,
+    policyAt(input).policyCommit,
+  );
+  const order = required.ok ? required.reviewFirst : undefined;
   const early = await startParallelReviews(
     input,
+    required,
     evidenceDir,
     reviewFindings,
     reviewAttempts,
@@ -255,9 +262,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
-  let ran: DecisionDocument;
-  try {
-    ran = await run({
+  const runChecks = async (only?: readonly string[], deferredDetail?: string) =>
+    run({
       signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
       repo: decisionRepo(input),
@@ -284,24 +290,50 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.carried ? { carried: input.carried } : {}),
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
+      ...(only ? { only } : {}),
+      ...(deferredDetail ? { deferredDetail } : {}),
     });
+  const runFailed = (error: unknown): Evaluation => {
+    if (input.signal?.aborted || isTransient(error)) throw error;
+    journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
+    const message = error instanceof Error ? error.message : String(error);
+    return failure("blocked", null, message, input.head);
+  };
+  let ran: DecisionDocument;
+  try {
+    ran = await (order ? runChecks(order.fast, DEFERRED_DETAIL) : runChecks());
   } catch (error) {
     await early?.done.catch((caughtError1) => {
       journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
       return null;
     });
-    if (input.signal?.aborted || isTransient(error)) throw error;
-    journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
-    const message = error instanceof Error ? error.message : String(error);
-    return failure("blocked", null, message, input.head);
+    return runFailed(error);
   }
   const filledEarly = await early?.done;
   if (filledEarly) return filledEarly;
-  throwIfPolicyFetchFailed(ran);
-  const moved = await headUnmoved(input);
-  if (moved) return failure("blocked", exitOf(ran.decision), moved, input.head);
-  if (ran.gate !== CLOSEOUT_GATE) {
-    return failure("invalid", exitOf(ran.decision), "decision gate is not beforePR", input.head);
+  const unchecked = await uncheckedDecision(input, ran);
+  if (unchecked) return unchecked;
+  if (order && order.later.length > 0) {
+    let checked: DecisionDocument;
+    try {
+      checked = await decideAt(input);
+    } catch (error) {
+      return runFailed(error);
+    }
+    const held = withDeferred(withoutEmptyChangeReviews(checked), order.later);
+    const unreadable = await loadReviewFindings(input, held, reviewFindings, reviewAttempts);
+    if (unreadable) return unreadable;
+    if (held.items.some((item) => !order.later.includes(item.id) && heldBack(item))) {
+      await publishReviews(input, held, reviewFindings, reviewAttempts, metrics);
+      return finish(held, input.base, input.head, reviewFindings);
+    }
+    try {
+      ran = await runChecks(order.later);
+    } catch (error) {
+      return runFailed(error);
+    }
+    const uncheckedLater = await uncheckedDecision(input, ran);
+    if (uncheckedLater) return uncheckedLater;
   }
 
   const first = withoutEmptyChangeReviews(ran);
@@ -764,20 +796,65 @@ async function repairFeedback(
 
 type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
+const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
+
+async function uncheckedDecision(
+  input: EvaluateInput,
+  ran: DecisionDocument,
+): Promise<Evaluation | undefined> {
+  throwIfPolicyFetchFailed(ran);
+  const moved = await headUnmoved(input);
+  if (moved) return failure("blocked", exitOf(ran.decision), moved, input.head);
+  if (ran.gate !== CLOSEOUT_GATE) {
+    return failure("invalid", exitOf(ran.decision), "decision gate is not beforePR", input.head);
+  }
+  return undefined;
+}
+
+function heldBack(item: CloseoutItem): boolean {
+  if (item.kind === "review" && (item.state === "missing" || item.state === "stale")) return false;
+  return item.state !== "passed" && item.state !== "skipped";
+}
+
+function withDeferred(document: DecisionDocument, later: readonly string[]): DecisionDocument {
+  const items = document.items.map((item) =>
+    later.includes(item.id) && (item.state === "missing" || item.state === "stale")
+      ? { id: item.id, kind: item.kind, state: "skipped" as const, message: DEFERRED_DETAIL }
+      : item,
+  );
+  const decision = decisionOf(items);
+  return { ...document, decision: decision === "accepted" ? document.decision : decision, items };
+}
+
+async function decideAt(input: EvaluateInput): Promise<DecisionDocument> {
+  return decide({
+    checkoutExclusions: input.checkoutExclusions,
+    repo: decisionRepo(input),
+    base: input.base,
+    ...policyAt(input),
+    ...routeOf(input),
+    head: input.head,
+    gate: CLOSEOUT_GATE,
+    task: input.taskId,
+    candidate: input.candidate,
+    evidenceDir: evidencePath(input.taskId, input.pawsHome),
+    ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
+    ...(await publishedOf(input)),
+  });
+}
+
 async function startParallelReviews(
   input: EvaluateInput,
+  required: Awaited<ReturnType<typeof reviewRequirements>>,
   evidenceDir: string,
   reviewFindings: ReviewFindings[],
   reviewAttempts: Map<string, number>,
   metrics: ReviewMetrics,
 ): Promise<{ gaps: CloseoutItem[]; done: Promise<Evaluation | null> } | undefined> {
-  const required = await reviewRequirements(
-    decisionRepo(input),
-    undefined,
-    policyAt(input).policyCommit,
-  );
   if (!required.ok) return undefined;
-  const parallel = new Set(required.items.filter((item) => item.parallel).map((item) => item.id));
+  const parallel = new Set(
+    required.items.filter((item) => item.parallel || required.reviewFirst).map((item) => item.id),
+  );
   if (parallel.size === 0) return undefined;
   let before: DecisionDocument;
   try {
@@ -1292,12 +1369,12 @@ function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument
       : item,
   );
   if (items.every((item, index) => item === document.items[index])) return document;
-  const decision = items.some((item) => BLOCKING_STATES.includes(item.state))
-    ? "blocked"
-    : items.some((item) => item.state === "failed")
-      ? "rejected"
-      : "accepted";
-  return { ...document, decision, items };
+  return { ...document, decision: decisionOf(items), items };
+}
+
+function decisionOf(items: readonly CloseoutItem[]): DecisionDocument["decision"] {
+  if (items.some((item) => BLOCKING_STATES.includes(item.state))) return "blocked";
+  return items.some((item) => item.state === "failed") ? "rejected" : "accepted";
 }
 
 function exitOf(name: DecisionDocument["decision"]): 0 | 1 | 3 {
