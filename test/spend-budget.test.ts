@@ -98,9 +98,11 @@ f.describePglite((connect) => {
     await spend(59);
     expect(await hold(30_000_000)).toBe(false);
     await spend(1);
-    expect(await hold(30_000_000)).toBe(true);
+    expect(await hold(200_000_000)).toBe(true);
     expect(await decide("continue")).toBe("answered");
     await spend(80);
+    expect(await hold()).toBe(false);
+    await spend(120);
     expect(await hold()).toBe(true);
     expect(await decide("continue")).toBe("answered");
     expect(await hold()).toBe(false);

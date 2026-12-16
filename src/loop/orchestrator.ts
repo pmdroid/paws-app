@@ -5765,7 +5765,7 @@ export class Orchestrator {
         this.mirrorsOff() ? main : null,
         (line) => (this.options.journal ?? journal)(`item ${item.linearIdentifier}: ${line}`),
       );
-      if (job?.queue === JOB_KIND.resume) await announceFixRound(this.sessionActivityState(), job);
+      let announced: Promise<void> | undefined;
       const launched = this.launchAgent({
         role: "implementer",
         profile: profiles.implementer,
@@ -5809,6 +5809,8 @@ export class Orchestrator {
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
+          if (job?.queue === JOB_KIND.resume && !announced)
+            announced = announceFixRound(this.sessionActivityState(), job);
           if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
             if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
             toolCalled = true;
@@ -5818,7 +5820,13 @@ export class Orchestrator {
         ...(launched.command ? { command: launched.command, args: launched.args ?? [] } : {}),
         ...(launched.env ? { env: launched.env } : {}),
         ...(launched.cancelGraceMs !== undefined ? { cancelGraceMs: launched.cancelGraceMs } : {}),
-      });
+      }).then(
+        async (result) => (await announced, result),
+        async (error: unknown) => {
+          await announced;
+          throw error;
+        },
+      );
       if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
         await settleItemAwake(this.runnerWaitState(), item.id);
       if (executed.run.stopReason === "end_turn" || this.askedRuns.has(run.id))

@@ -19,7 +19,7 @@ export const spendBudgetMicros = (usd = 60) => (usd > 0 ? Math.max(Math.round(us
 
 function* overBudgetSteps(q: Q, itemId: string, budgetMicros: number) {
   const spent = yield* itemAgentSpendSteps(q, itemId);
-  const limit = Math.max(budgetMicros, yield* approvedSpendCeilingSteps(q, itemId));
+  const limit = (yield* approvedSpendCeilingSteps(q, itemId)) || budgetMicros;
   return budgetMicros > 0 && spent.micros >= limit ? { ...spent, limit } : null;
 }
 
