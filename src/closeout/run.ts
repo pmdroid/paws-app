@@ -1103,7 +1103,10 @@ async function publishReviews(
       metrics.get(item.id),
       {
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
-        findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
+        ...(!found && item.state === "exhausted" ? { findingSeverities: [] } : {}),
+        findingLocations:
+          found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)) ??
+          (item.state === "exhausted" ? [] : undefined),
         failOn: failOn.get(item.id) ?? null,
         evaluatedAt: input.evaluatedAt ?? null,
         preExisting: found ? preExistingIndexes(found) : null,

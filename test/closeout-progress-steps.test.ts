@@ -239,6 +239,9 @@ describePglite((open) => {
       await upsert(db, "h2", { ...review, findingSeverities: undefined, evaluatedAt: 9 }, 5);
       expect((await progress(db, "h2"))?.steps[0]).toMatchObject({ findings, evaluatedAt: 9 });
       expect((await progress(db, "h2"))?.steps[0]?.findingLocations).toBeNull();
+      const empty = { ...review, findings: null, findingSeverities: [], findingLocations: [] };
+      await upsert(db, "h3", { ...empty, state: "exhausted", evaluatedAt: 11 }, 6);
+      expect((await progress(db, "h3"))?.steps[0]?.findingLocations).toEqual([]);
     } finally {
       await close();
     }
