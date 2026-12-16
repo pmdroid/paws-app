@@ -1272,3 +1272,56 @@ test("overlay propagates unexpected source errors without logging them twice", a
     restore();
   }
 });
+
+test("with review_first the turn waits only for fast commands", async () => {
+  const root = temp();
+  const repo = join(root, "repo");
+  initRepo(repo);
+  const policy = (reviewFirst: boolean) =>
+    writeFileSync(
+      join(repo, ".agents", "closeout.yaml"),
+      [
+        'specVersion: "0.1"',
+        ...(reviewFirst ? ["review_first: {}"] : []),
+        "items:",
+        "  - id: lint",
+        "    kind: command",
+        "    gate: beforePR",
+        '    exec: ["true"]',
+        "    timeoutSeconds: 30",
+        "    fast: true",
+        "  - id: behaviors-changed",
+        "    kind: command",
+        "    gate: beforePR",
+        '    exec: ["true"]',
+        "    timeoutSeconds: 30",
+        "",
+      ].join("\n"),
+    );
+  policy(false);
+  writeFileSync(join(repo, "src.txt"), "change\n");
+  const session = createCloseoutSession(repo, { policy: async () => workspacePolicyFiles(repo) });
+  const plain = JSON.parse(await session.report()) as {
+    pending: string[];
+    required: { id: string; fast?: boolean }[];
+  };
+  expect(plain.pending).toEqual(["lint", "behaviors-changed"]);
+  expect(plain.required.map(({ id, fast }) => [id, fast])).toEqual([
+    ["lint", true],
+    ["behaviors-changed", false],
+  ]);
+  policy(true);
+  expect((JSON.parse(await session.report()) as { pending: string[] }).pending).toEqual(["lint"]);
+  const state = {};
+  const finish = () =>
+    finishAnswer(
+      session,
+      { itemId: "ENG-1", worktreePath: repo },
+      new AbortController().signal,
+      state,
+    );
+  expect(await finish()).not.toBe("{}");
+  expect(await session.run("lint")).toBe("lint passed.");
+  expect((JSON.parse(await session.report()) as { pending: string[] }).pending).toEqual([]);
+  expect(await finish()).toBe("{}");
+});

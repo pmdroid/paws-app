@@ -262,6 +262,7 @@ function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
   if (policy.rules.length > 0) resolved.probeFiles = policy.probeFiles;
   if (policy.retry !== undefined) resolved.retry = policy.retry;
   if (policy.rerun !== undefined) resolved.rerun = policy.rerun;
+  if (policy.review_first !== undefined) resolved.review_first = policy.review_first;
   return resolved;
 }
 

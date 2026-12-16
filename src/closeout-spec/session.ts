@@ -260,6 +260,7 @@ type Listed = {
   select?: TestSelect;
   resources?: TestResources;
   dir?: string;
+  fast?: boolean;
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
   rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
 };
@@ -921,6 +922,7 @@ function reportOf(
         : {}),
       retry_scope: scope,
       different_model: item.differentModel,
+      ...(item.fast !== undefined ? { fast: item.fast } : {}),
       ...(deferred && deferredNow(item)
         ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
         : {}),
@@ -930,11 +932,13 @@ function reportOf(
         : {}),
     };
   });
+  const reviewFirst = prepared.policy.review_first !== undefined;
   const pending = prepared.required
     .filter(
       (item) =>
         item.kind !== "review" &&
         item.kind !== "preview" &&
+        !(reviewFirst && (item.kind === "command" || item.kind === "rule") && item.fast !== true) &&
         !prepared.skipped.has(item.id) &&
         !deferredNow(item) &&
         !(blockerExhausted && waiting(item)) &&
@@ -1834,6 +1838,7 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
     ...("resources" in item && item.resources !== undefined ? { resources: item.resources } : {}),
     ...("select" in item && item.select !== undefined ? { select: item.select } : {}),
     ...("dir" in item && item.dir !== undefined ? { dir: item.dir } : {}),
+    ...(item.kind === "command" ? { fast: item.fast === true } : {}),
     differentModel: false,
     ...(item.paths !== undefined ? { paths: item.paths } : {}),
     ...(item.except !== undefined ? { except: item.except } : {}),

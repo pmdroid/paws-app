@@ -69,6 +69,19 @@
           }
         }
       }
+    },
+    "review_first": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "properties": {
+        "since_reviews": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
     }
   },
   "$defs": {
@@ -135,6 +148,7 @@
         },
         "dir": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "parallel": { "type": "boolean" },
+        "fast": { "type": "boolean" },
         "resources": {
           "type": "object",
           "additionalProperties": false,

@@ -89,6 +89,15 @@ A command check can have `dir`, the folder `exec` runs in, relative to the repos
 
 After setup, consecutive command checks with `parallel: true` run together, up to three at a time. Unmarked commands and commands that declare `resources` run on their own in policy order. Set `parallel: true` for checks that can share a checkout without interfering with each other.
 
+A command check can set `fast: true` when it is cheap enough to run every round, such as format, lint, typecheck or a `select` test run. The flag does nothing unless the entry policy also has a top-level `review_first` block:
+
+```yaml
+review_first:
+  since_reviews: [independent-review]
+```
+
+`review_first: {}` is enough. `since_reviews` is optional and lists 1 to 128 review ids from the same policy. A policy with `review_first` needs at least one command with `fast: true`, or it fails with "review_first needs at least one fast command". With `review_first`, `list_checks` lists as pending only the fast command checks that haven't passed at the head, so the agent's turn can end once they pass; `run_check` still runs any command, and `list_checks` shows `fast` for each command. An imported file that contains `review_first` does not load. A runner that doesn't know these keys ignores them and waits for every command check.
+
 A check with `select` is a test check, and Paws admits test checks onto each runner by size. `resources: { cpus: 4, memory_gb: 8 }` on the check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a test check without `resources` counts as 4 CPUs and 8 GB. A runner's test capacity is its CPU count and memory less 2 CPUs and 4 GB kept for agent turns, or 4 CPUs and 8 GB before it reports them; an admin can set it under Test capacity on the runner in Runners. A test check starts when it and the test checks already running fit that capacity. Otherwise it waits its turn, in the order the checks asked, without using an attempt. A test check larger than the whole capacity waits until no other test check runs on the runner, then runs alone, and its waiting step says so. The runner's details show the test lane's CPUs and GB in use against its capacity.
 
 Paws reads `closeout.test` from `.agents/paws.yaml` on `origin/main`. The default, `runner`, runs Closeout's `test` check on the runner using the policy's usual test selection. Set `closeout: { test: ci }` to let a broad test check use candidate CI. This requires a CI workflow that runs on pushes to `paws-ci/**`. The pull request's own CI must still pass before Paws can merge.

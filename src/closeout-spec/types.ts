@@ -103,6 +103,11 @@ export type PolicyCommand = {
   dir?: string;
   resources?: TestResources;
   parallel?: boolean;
+  /**
+   * Paws extension. Cheap enough to run every round. Only has an effect when the policy has
+   * `review_first`: then the agent's turn waits only for these commands.
+   */
+  fast?: boolean;
 };
 
 export type TestResources = { cpus: number; memory_gb: number };
@@ -240,6 +245,7 @@ export type PolicyDocument = {
   description?: string;
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
+  review_first?: ReviewFirstPolicy;
   /** At most 64 imports. */
   imports?: PolicyImport[];
   /** At most 128 items. */
@@ -278,6 +284,9 @@ export type RerunPolicy = {
   ci?: { run: RerunCiMode };
 };
 
+/** Paws extension. Present turns on review-first ordering. `since_reviews` names reviews. */
+export type ReviewFirstPolicy = { since_reviews?: string[] };
+
 /**
  * Resolved command, in canonical form. `paths` is omitted when the item has none.
  * `specVersion` section 6.
@@ -299,6 +308,7 @@ export type ResolvedCommand = {
   dir?: string;
   resources?: TestResources;
   parallel?: boolean;
+  fast?: boolean;
 };
 
 /** Resolved review, in canonical form. `independence` has both flags. */
@@ -469,6 +479,7 @@ export type ResolvedPolicyPresent = {
   rules?: ResolvedRule[];
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
+  review_first?: ReviewFirstPolicy;
   /**
    * Each policy file that was read, every regular file under each referenced skill, and each
    * rule's probe, once.
@@ -502,6 +513,7 @@ export type PolicyIdentity = {
   rules?: ResolvedRule[];
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
+  review_first?: ReviewFirstPolicy;
 };
 
 /**
