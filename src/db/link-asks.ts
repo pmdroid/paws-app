@@ -59,6 +59,7 @@ export type LinkAskRounds = {
   handoff: string;
   split?: number;
   early?: number;
+  seen?: string[];
 };
 
 export type LinkAskClosed = "decided" | "guidance" | "head_moved" | "cancelled";
