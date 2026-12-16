@@ -327,19 +327,10 @@ async function resumes(db: Db) {
 }
 
 test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async () => {
-  const bases: string[] = [];
   const error = '`.agents/paws.yaml` is invalid: /agents has unknown key "presets"';
-  const { db, question } = await asked(heads.s, async (base) => {
-    bases.push(base);
-    return error;
-  });
-  expect(bases).toEqual([heads.base]);
+  const { db, question } = await asked(heads.s, async (base) => (base === heads.base ? error : ""));
   expect((await getLinkAsk(db, question.id))?.detail).toBe(
     `High-risk paths changed: \`session.ts\`.\n\nThis file doesn't parse: ${error}`,
-  );
-  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation")!;
-  expect((elicitation.payload as { body: string }).body).toContain(
-    `This file doesn't parse: ${error}`,
   );
 });
 

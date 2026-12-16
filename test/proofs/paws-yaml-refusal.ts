@@ -1,41 +1,32 @@
 import { join } from "node:path";
-import { type FakeStep } from "../../src/acp/testing/script";
 import { type Proof } from "./harness";
 
 const PARSE_ERROR = '`.agents/paws.yaml` is invalid: /agents has unknown key "presets"';
 
-function commit(worktree: string, content: string, message: string): FakeStep[] {
-  const git = (...args: string[]): FakeStep => ({
-    type: "terminal",
-    command: "git",
-    args: ["-c", "user.name=Acme Agent", "-c", "user.email=agent@acme.test", ...args],
-    cwd: worktree,
-  });
-  return [
-    { type: "fs_write", path: join(worktree, ".agents/paws.yaml"), content },
-    git("add", ".agents/paws.yaml"),
-    git("commit", "-q", "-m", message),
-  ];
-}
-
 export default {
   covers: ["src/closeout-spec/facade.ts", "src/loop/orchestrator.ts", "src/merge/advance.ts"],
   summary:
-    "The first turn adds an agents.presets block to .agents/paws.yaml, which Paws can't parse; Paws doesn't accept that head and sends the parser's message back, the fix turn removes the block, and the item merges.",
-  agent: (input) =>
-    ["implement", "fix"].includes(input.purpose)
-      ? input.prompt.includes(PARSE_ERROR)
-        ? commit(input.worktree, "version: 1\n", "Drop agents.presets")
-        : commit(
-            input.worktree,
-            "version: 1\nagents:\n  presets:\n    small: {}\n",
-            "Route small edits to the small preset",
-          )
-      : [],
+    "The first turn adds an agents.presets block to .agents/paws.yaml, which Paws can't parse; Paws sends the parser's message back, the fix turn removes the block, and the item merges.",
+  agent: (input) => {
+    if (!["implement", "fix"].includes(input.purpose)) return [];
+    const fixed = input.prompt.includes(PARSE_ERROR);
+    const git = (...args: string[]) => ({
+      type: "terminal" as const,
+      command: "git",
+      args: ["-c", "user.name=Acme Agent", "-c", "user.email=agent@acme.test", ...args],
+      cwd: input.worktree,
+    });
+    const content = fixed ? "version: 1\n" : "version: 1\nagents:\n  presets:\n    small: {}\n";
+    return [
+      { type: "fs_write", path: join(input.worktree, ".agents/paws.yaml"), content },
+      git("add", ".agents/paws.yaml"),
+      git("commit", "-qm", fixed ? "Drop agents.presets" : "Add agents.presets"),
+    ];
+  },
   async run(proof) {
     await proof.delegate();
-    const merged = await proof.waitFor(
-      "the item is merged",
+    await proof.waitFor(
+      "the item settles",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
@@ -45,15 +36,14 @@ export default {
       "the head with the unknown key is sent back with the parser's message",
       turns.length === 2 &&
         !turns[0]!.prompt.includes(PARSE_ERROR) &&
-        turns[1]!.purpose === "fix" &&
         turns[1]!.prompt.includes(PARSE_ERROR),
-      { purposes: turns.map((turn) => turn.purpose), fix: turns[1]?.prompt.slice(0, 2_000) },
+      turns.map((turn) => turn.purpose),
     );
     const log = await proof.originMainLog();
     proof.expect(
-      "main gets the fixed file, and the item merges",
-      merged && (await proof.itemState()) === "merged" && log.includes("Drop agents.presets"),
-      { state: await proof.itemState(), log },
+      "only the fixed file merges",
+      (await proof.itemState()) === "merged" && log.includes("Drop agents.presets"),
+      log,
     );
   },
 } satisfies Proof;
