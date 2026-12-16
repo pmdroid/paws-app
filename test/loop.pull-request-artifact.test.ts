@@ -1,8 +1,6 @@
-import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import type { FakeScript } from "../src/acp/testing/script";
 import { createCloseoutGate } from "../src/closeout";
 import { systemClock } from "../src/core";
 import {
@@ -16,15 +14,9 @@ import { createFakeGitHub, createFakePullRequestArtifacts } from "../src/github"
 import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-harness";
+import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
-
-const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const { privateKey } = generateKeyPairSync("rsa", {
-  modulusLength: 2048,
-  publicKeyEncoding: { type: "spki", format: "pem" },
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
-});
 
 async function publish(options: { flag: boolean; answer?: { status: number; message?: string } }) {
   const layout = await repoLayout("paws-artifact-");
@@ -67,7 +59,7 @@ async function publish(options: { flag: boolean; answer?: { status: number; mess
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
-      privateKeyPem: privateKey as string,
+      privateKeyPem: PRIVATE_KEY,
       client: {
         async request(request) {
           const answered = artifacts.respond(request);
@@ -83,25 +75,14 @@ async function publish(options: { flag: boolean; answer?: { status: number; mess
     launch(input) {
       launches += 1;
       const scriptPath = path.join(layout.root, `script-${launches}.json`);
-      const script: FakeScript =
+      const steps =
         input.purpose === "review"
-          ? {
-              steps: [
-                {
-                  type: "update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: "[]" },
-                  },
-                },
-                { type: "end", stopReason: "end_turn" },
-              ],
-            }
-          : { steps: [writeOk(input.worktree), { type: "end", stopReason: "end_turn" }] };
+          ? reviewReporting([])
+          : [writeOk(input.worktree), { type: "end" as const, stopReason: "end_turn" as const }];
       writeFileSync(
         scriptPath,
         JSON.stringify({
-          ...script,
+          steps,
           model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
         }),
       );
@@ -109,20 +90,7 @@ async function publish(options: { flag: boolean; answer?: { status: number; mess
     },
   });
   try {
-    await orchestrator.onLinearEvent({
-      dedupeKey: "created:parent",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "ses_1",
-      issueId: "parent",
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
+    await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent"));
     for (let ticks = 0; ticks < 20 && github.opened.length === 0; ticks += 1)
       if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) break;
     const item = (await listWorkItems(db)).find((each) => each.linearIdentifier === "ENG-2")!;
