@@ -1,4 +1,6 @@
 import {
+  editPullRequestComment,
+  listPullRequestComments,
   publishedPullRequestBody,
   publishPullRequestArtifact,
   updatePullRequestText,
@@ -50,6 +52,7 @@ export async function publishCloseoutArtifact(input: {
   head: string;
   title: string;
   description?: string;
+  linked?: boolean;
   report: CloseoutReport;
   shown: string;
   publishable?: () => Promise<boolean>;
@@ -65,10 +68,27 @@ export async function publishCloseoutArtifact(input: {
     });
     const evidence = shortCloseoutEvidence(shown, report, artifact.url);
     if (evidence === null) return shown;
+    const body = publishedPullRequestBody({
+      issue,
+      ...(description ? { description } : {}),
+      evidence,
+    });
+    if (input.linked) {
+      const marker = `<!-- paws:published:${head} -->`;
+      const comments = await listPullRequestComments({ ...pull, prNumber: pull.number });
+      const comment = comments.find((each) => each.body.includes(marker));
+      if (!comment) return shown;
+      await editPullRequestComment({
+        ...pull,
+        commentId: comment.id,
+        body: `${body.trim()}\n\n${marker}`,
+      });
+      return evidence;
+    }
     await updatePullRequestText({
       ...pull,
       title,
-      body: publishedPullRequestBody({ issue, ...(description ? { description } : {}), evidence }),
+      body,
       ...(publishable ? { publishable } : {}),
     });
     return evidence;

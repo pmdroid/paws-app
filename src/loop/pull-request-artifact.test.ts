@@ -29,11 +29,12 @@ const REPORT: CloseoutReport = {
   findings: "**Open findings**\n\n- P2 src/export.ts: export drops a header row",
 };
 
-function setup(answer: { status: number; message?: string } | null = null) {
+function setup(answer: { status: number; message?: string } | null = null, linked = false) {
   const artifacts = createFakePullRequestArtifacts();
   artifacts.answer = answer;
   const patches: { title: string; body: string }[] = [];
   const journal: string[] = [];
+  const edits: { path: string; body: string }[] = [];
   const publish = (head: string, shown = closeoutEvidence(REPORT)) =>
     publishCloseoutArtifact({
       pull: {
@@ -45,6 +46,18 @@ function setup(answer: { status: number; message?: string } | null = null) {
             if (request.method === "PATCH" && request.path === "/repos/acme/monorepo/pulls/12") {
               patches.push(request.body as { title: string; body: string });
               return { status: 200, body: { number: 12 } };
+            }
+            if (request.method === "GET" && request.path.includes("/issues/12/comments"))
+              return {
+                status: 200,
+                body: [
+                  { id: 7, body: "Looks good" },
+                  { id: 8, body: `full report\n\n<!-- paws:published:${head} -->` },
+                ],
+              };
+            if (request.method === "PATCH" && request.path.includes("/issues/comments/")) {
+              edits.push({ path: request.path, body: (request.body as { body: string }).body });
+              return { status: 200, body: {} };
             }
             return { status: 404, body: {} };
           },
@@ -58,11 +71,12 @@ function setup(answer: { status: number; message?: string } | null = null) {
       head,
       title: "Export rows",
       description: "What/why",
+      linked,
       report: REPORT,
       shown,
       journal: (line) => journal.push(line),
     });
-  return { artifacts, patches, journal, publish };
+  return { artifacts, patches, journal, edits, publish };
 }
 
 test("a published artifact carries the checks and screenshots, and the description keeps the headline, link and findings", async () => {
@@ -135,4 +149,19 @@ test("an opened-by line added to the credit paragraph stays in the short descrip
   const evidence = await f.publish("a".repeat(40), shown);
   expect(evidence).toContain(`${REPORT.credit}\nOpened by @ada, who delegated it.`);
   expect(evidence).not.toContain("| lint |");
+});
+
+test("a linked pull request keeps its description and gets the short result in Paws' publication comment", async () => {
+  const f = setup(null, true);
+  const head = "c".repeat(40);
+  const evidence = await f.publish(head);
+  expect(f.artifacts.artifacts).toHaveLength(1);
+  expect(f.patches).toEqual([]);
+  expect(f.edits).toEqual([
+    {
+      path: "/repos/acme/monorepo/issues/comments/8",
+      body: `${publishedPullRequestBody({ issue: "DEP-686", description: "What/why", evidence }).trim()}\n\n<!-- paws:published:${head} -->`,
+    },
+  ]);
+  expect(evidence).toContain("[Closeout report]");
 });
