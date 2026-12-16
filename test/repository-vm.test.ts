@@ -74,11 +74,21 @@ describe("parseRepositoryConfig", () => {
       turn_recoveries: 5,
       stop_hook_refusals: 1,
       closeout_unavailable: 10,
+      item_spend_usd: 60,
     };
     expect(parseRepositoryConfig(`version: 1\nlimits: ${JSON.stringify(limits)}`).limits).toEqual(
       limits,
     );
     expect(parseRepositoryConfig("version: 1").limits).toBeUndefined();
+  });
+
+  test.each([0, 12.5, 10000])("reads item_spend_usd %p", (spend) => {
+    expect(
+      parseRepositoryConfig(`version: 1\nlimits: { item_spend_usd: ${spend} }`).limits,
+    ).toEqual({ item_spend_usd: spend });
+    expect(
+      parseRepositoryConfig("version: 1\nlimits: { ci_reruns: 1 }").limits?.item_spend_usd,
+    ).toBeUndefined();
   });
 
   test.each([
@@ -97,6 +107,10 @@ describe("parseRepositoryConfig", () => {
     "closeout_unavailable: 0",
     "closeout_unavailable: 11",
     "closeout_unavailable: 1.5",
+    "item_spend_usd: -1",
+    "item_spend_usd: 10001",
+    'item_spend_usd: "60"',
+    "item_spend_usd: .nan",
     "unknown: 1",
   ])("rejects invalid limits entry %s", (entry) => {
     expect(parseRepositoryConfig(`version: 1\nlimits: { ${entry} }`).error).toContain("/limits");
