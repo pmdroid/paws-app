@@ -65,7 +65,7 @@ function setup(linked = false) {
   return { artifacts, patches, journal, comments, publish };
 }
 
-const URL = "https://github.com/acme/monorepo/pull/12/artifacts/Paws%20Closeout";
+const URL = "https://github.com/acme/monorepo/pull/12/artifacts/1";
 const SHORT = [
   `${REPORT.closeout.split("\n")[0]} · [Closeout report](<${URL}>)`,
   REPORT.credit,

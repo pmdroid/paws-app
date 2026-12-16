@@ -116,7 +116,7 @@ test("with the flag on the report moves to the artifact and the description link
   expect(run.patches).toHaveLength(1);
   const body = run.patches[0]!.body;
   expect(body).toContain(
-    " · [Closeout report](<https://github.com/pmdroid/paws-demo/pull/1/artifacts/Paws%20Closeout>)",
+    " · [Closeout report](<https://github.com/pmdroid/paws-demo/pull/1/artifacts/1>)",
   );
   expect(body).not.toContain("<details>");
   expect(run.text?.body).toBe(body);

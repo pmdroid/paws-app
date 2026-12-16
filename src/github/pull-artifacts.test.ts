@@ -41,8 +41,8 @@ test("creates the artifact with a pr token and returns its number and url", asyn
   const { fake, purposes, tokens, publish } = setup();
   const created = await publish("# Report");
   expect(created).toEqual({
-    number: 7,
-    url: "https://github.com/o/r/pull/7/artifacts/Paws%20Closeout",
+    number: 1,
+    url: "https://github.com/o/r/pull/7/artifacts/1",
   });
   expect(fake.requests).toEqual([
     {
@@ -60,8 +60,8 @@ test("an update answered 200 returns the same number and url", async () => {
   await publish("first");
   const updated = await publish("second");
   expect(updated).toEqual({
-    number: 7,
-    url: "https://github.com/o/r/pull/7/artifacts/Paws%20Closeout",
+    number: 1,
+    url: "https://github.com/o/r/pull/7/artifacts/1",
   });
   expect(fake.artifacts.map((artifact) => artifact.body)).toEqual(["second"]);
 });
@@ -78,20 +78,40 @@ test.each([403, 404, 422])(
   },
 );
 
-test("a success without html_url is not reported as published", async () => {
-  const client: GitHubClient = { request: async () => ({ status: 201, body: {} }) };
-  await expect(
-    publishPullRequestArtifact({
-      owner: "o",
-      repo: "r",
-      number: 7,
-      name: "Paws Closeout",
-      body: "",
-      commitOid,
-      client,
-      tokenProvider: { mode: "token", tokenFor: async () => "t" },
-    }),
-  ).rejects.toThrow("GitHub answered 201");
+const realAnswer = {
+  id: 487555,
+  number: 2,
+  name: "Paws Closeout",
+  type: "generic",
+  commit_oid: commitOid,
+};
+
+function publishAnswered(status: number, body: unknown) {
+  const client: GitHubClient = { request: async () => ({ status, body }) };
+  return publishPullRequestArtifact({
+    owner: "o",
+    repo: "r",
+    number: 7,
+    name: "Paws Closeout",
+    body: "",
+    commitOid,
+    client,
+    tokenProvider: { mode: "token", tokenFor: async () => "t" },
+  });
+}
+
+test.each([200, 201])("a %p answer without html_url returns the built page url", async (status) => {
+  expect(await publishAnswered(status, realAnswer)).toEqual({
+    number: 2,
+    url: "https://github.com/o/r/pull/7/artifacts/2",
+  });
+});
+
+test("a success without a numeric number is not reported as published", async () => {
+  await expect(publishAnswered(201, {})).rejects.toThrow("GitHub answered 201 without");
+  await expect(publishAnswered(200, { ...realAnswer, number: "2" })).rejects.toThrow(
+    "GitHub answered 200 without",
+  );
 });
 
 test("an aborted signal stops the call before the request", async () => {
