@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { candidateCiResult, CI_TEST_SHARDS, type CandidateCiResult } from "./ci-result";
+import {
+  candidateCiResult,
+  classifyCiFailure,
+  CI_TEST_SHARDS,
+  type CandidateCiResult,
+} from "./ci-result";
 import { createFakeCiRuns, type FakeCiRun } from "./fake";
 
 const sha = "a".repeat(40);
@@ -170,4 +175,32 @@ test("a 5xx or rate-limited read throws so the caller retries it, and a 404 is u
   for (const status of [502, 429])
     await expect(at(status)).rejects.toThrow(`GitHub HTTP ${status}`);
   expect(await at(404)).toEqual({ state: "unusable", reason: "GitHub did not list workflow runs" });
+});
+
+const step = (name: string, conclusion = "failure") => ({ name, conclusion });
+const setUp = step("Set up job", "success");
+const atContainers = {
+  conclusion: "failure",
+  steps: [setUp, step("Initialize containers"), step("Complete job", "success")],
+};
+const atTests = { conclusion: "failure", steps: [setUp, step("Run bun test")] };
+
+test.each([
+  [
+    "every failed job stopped at Initialize containers",
+    [atContainers, atContainers],
+    "infrastructure",
+  ],
+  [
+    "a job failed before it reported any step",
+    [{ conclusion: "FAILURE", steps: [] }],
+    "infrastructure",
+  ],
+  ["a failed bun test step", [atTests], "repository"],
+  ["one infrastructure and one repository failure", [atContainers, atTests], "repository"],
+  ["a job without steps data", [{ conclusion: "failure", steps: null }], "repository"],
+  ["a cancelled job", [{ ...atContainers, conclusion: "cancelled" }], "repository"],
+  ["no failed jobs", [], "repository"],
+] as const)("classifyCiFailure: %s", (_name, jobs, expected) => {
+  expect(classifyCiFailure(jobs)).toBe(expected);
 });

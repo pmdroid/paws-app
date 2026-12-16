@@ -43,6 +43,7 @@ import {
   updateBranchOnGitHub,
   type GitExec,
   type GitHubBinding,
+  classifyCiFailure,
   type PullFacts,
   type RebaseResult,
   type SerialMergeInput,
@@ -215,6 +216,14 @@ async function rerunCiForMerge(
   if (turn.kind !== "blocked" || turn.block !== "ci_failed") return null;
   const { readiness, head, base } = turn.pull;
   const { github, pull, repository, signal } = publication;
+  const infrastructure = await rerunInfrastructureFailure(
+    store,
+    item,
+    caps,
+    turn.pull,
+    publication,
+  );
+  if (infrastructure) return infrastructure;
   const limit = await caps.ciRerunLimit?.(item);
   if (await store.run((q) => ciRerunLimitReachedSteps(q, item.id, head, "automatic", limit)))
     return null;
@@ -255,6 +264,39 @@ async function rerunCiForMerge(
     ? `Re-ran failed CI jobs on ${head.slice(0, 7)}${limit === undefined ? " once" : ""}: ${proven}.`
     : `Re-ran cancelled CI jobs on ${head.slice(0, 7)}.`;
   await store.run((q) => caps.voice.status(q, item, message, `${item.id}:ci-rerun:${head}`));
+  await caps.voice.flush();
+  return { kind: "wait", reason: "ci", message, base, head };
+}
+
+const INFRASTRUCTURE_RERUNS = 2;
+
+async function rerunInfrastructureFailure(
+  store: Db,
+  item: WorkItemRecord,
+  caps: MergeCapabilities,
+  { readiness, head, base }: PullFacts,
+  { github, pull, repository, signal }: MergePublication,
+): Promise<MergeStep | null> {
+  if (classifyCiFailure(readiness.failedJobs ?? []) !== "infrastructure") return null;
+  const result = await rerunItemCi({
+    store,
+    itemId: item.id,
+    label: item.linearIdentifier,
+    reason: "CI failed before running repository code",
+    github: { ...github, ...repository, signal, prNumber: pull.number },
+    now: caps.now,
+    journal,
+    limit: INFRASTRUCTURE_RERUNS,
+    infrastructure: true,
+  }).catch((error: unknown) => {
+    journalCaught(error, "advance.rerunInfrastructureFailure", item.id);
+    return null;
+  });
+  if (await caps.stopped()) return { kind: "obsolete" };
+  if (!result?.rerun) return null;
+  const message = `Re-ran CI jobs that failed while setting up on ${head.slice(0, 7)}.`;
+  const key = `${item.id}:ci-infrastructure-rerun:${head}:${result.rerun.runIds.join(",")}`;
+  await store.run((q) => caps.voice.status(q, item, message, key));
   await caps.voice.flush();
   return { kind: "wait", reason: "ci", message, base, head };
 }

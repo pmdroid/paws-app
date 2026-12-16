@@ -25,6 +25,24 @@ export type CandidateCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> &
 };
 
 const FAILED = new Set(["failure", "timed_out", "startup_failure", "action_required"]);
+const SETUP_STEPS = new Set(["Set up job", "Initialize containers", "Complete job"]);
+
+export type CiJobStep = { name: string; conclusion: string | null };
+export type CiFailureKind = "infrastructure" | "repository";
+
+export function classifyCiFailure(
+  jobs: readonly { conclusion?: string | null; steps?: readonly CiJobStep[] | null }[],
+): CiFailureKind {
+  const setupOnly = ({ conclusion, steps }: (typeof jobs)[number]) => {
+    if (conclusion?.toLowerCase() !== "failure" || !steps) return false;
+    const failing = steps.filter((step) => step.conclusion?.toLowerCase() === "failure");
+    return (
+      steps.length === 0 ||
+      (failing.length > 0 && failing.every((step) => SETUP_STEPS.has(step.name)))
+    );
+  };
+  return jobs.length > 0 && jobs.every(setupOnly) ? "infrastructure" : "repository";
+}
 
 const nullable = z.string().nullable();
 const runSchema = z.object({ id: z.number(), run_attempt: z.number(), head_sha: z.string() });

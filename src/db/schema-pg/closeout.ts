@@ -558,7 +558,7 @@ export const ciRerun = pgTable(
       .notNull()
       .references(() => workItem.id, { onDelete: "cascade" }),
     headSha: text("head_sha").notNull(),
-    source: text({ enum: ["automatic", "agent"] })
+    source: text({ enum: ["automatic", "agent", "infrastructure"] })
       .notNull()
       .default("automatic"),
     agentTurnVersion: integer("agent_turn_version"),

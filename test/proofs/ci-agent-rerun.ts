@@ -37,7 +37,10 @@ export async function failRerun(proof: ProofContext, deliveryId: string) {
   );
 }
 
-export async function startWithFailedCi(proof: ProofContext) {
+export async function startWithFailedCi(
+  proof: ProofContext,
+  steps?: { name: string; conclusion: string }[],
+) {
   const { github } = proof;
   const request = github.client.request.bind(github.client);
   const action = {
@@ -47,6 +50,7 @@ export async function startWithFailedCi(proof: ProofContext) {
   };
   let reruns = 0;
   github.client.request = async (call) => {
+    if (steps && call.path.endsWith("/actions/jobs/1")) return { status: 200, body: { steps } };
     if (call.path.includes("/check-runs?"))
       return {
         status: 200,

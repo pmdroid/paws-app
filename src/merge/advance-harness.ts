@@ -198,6 +198,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     feedbackWait: DEFAULT_PULL_FEEDBACK_WAIT as PullFeedbackWait,
     ciReads: [] as string[],
     ciReruns: [] as string[],
+    jobSteps: new Map<number, { name: string; conclusion: string | null }[]>(),
     stopped: false,
     orders: new Map<string, TaskMergeSettings["order"]>(),
     /** GitHub's "Require branches to be up to date before merging" on main. */
@@ -264,6 +265,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       const queued = await options.queue?.respond(req);
       if (queued) return queued;
       if (req.path.endsWith("/actions/jobs/77/logs")) return { status: 200, body: `${LOG_TAIL}\n` };
+      const steps = state.jobSteps.get(Number(/\/actions\/jobs\/(\d+)$/.exec(req.path)?.[1]));
+      if (steps) return { status: 200, body: { steps } };
       if (req.path === "/graphql") {
         const update = await updateBranch(req.body as GraphqlBody);
         if (update) return update;
