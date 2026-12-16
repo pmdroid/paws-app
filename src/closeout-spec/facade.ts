@@ -162,6 +162,7 @@ export type RunRequest = {
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: CloseoutRunInput["onReuseRejected"];
+  onTurnReused?: CloseoutRunInput["onTurnReused"];
   carried?: readonly CarriedPass[];
   since?: SinceRun;
   pullRequest?: PullRequestDraft;
@@ -1034,6 +1035,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       rejections.set(check, detail);
       input.onReuseRejected?.(check, reason, detail);
     },
+    ...(input.onTurnReused ? { onTurnReused: input.onTurnReused } : {}),
     changedLineRanges: await reviewLineRanges(
       input,
       loaded.policy,

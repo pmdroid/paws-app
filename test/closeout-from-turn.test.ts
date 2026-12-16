@@ -130,8 +130,14 @@ test("checks the agent passed on the clean head are reused; only the review runs
   expect(repo.ran()).toEqual(["install", "lint", "test"]);
   expect(passes.map((pass) => pass.id).sort()).toEqual(["install", "lint", "test"]);
 
-  const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
+  const reused: string[][] = [];
+  const result = await runCloseoutGate({
+    ...repo.input,
+    fromTurn: passes,
+    onTurnReused: (ids) => reused.push([...ids]),
+  });
   expect(result.outcome).toBe("accepted");
+  expect(reused).toEqual([["lint", "test"]]);
   expect(repo.ran()).toEqual([]);
   expect(repo.reviews()).toBe(1);
   expect(result.decision?.items.filter((item) => item.kind === "command")).toEqual([
@@ -148,8 +154,14 @@ test("a commit after the checks runs everything again", async () => {
   await writeFile(path.join(repo.dir, "later.txt"), "acme later\n");
   await commit(repo.dir, "later");
 
-  const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
+  const reused: string[][] = [];
+  const result = await runCloseoutGate({
+    ...repo.input,
+    fromTurn: passes,
+    onTurnReused: (ids) => reused.push([...ids]),
+  });
   expect(result.outcome).toBe("accepted");
+  expect(reused).toEqual([[]]);
   expect(repo.ran()).toEqual(["install", "lint", "test"]);
 }, 60_000);
 

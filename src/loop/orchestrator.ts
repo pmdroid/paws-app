@@ -7016,6 +7016,7 @@ export class Orchestrator {
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
+    let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     let loggedRunnerFallback = false;
     const runnerResults = (commit: string, stepId?: string): Promise<string | undefined> => {
@@ -7073,7 +7074,10 @@ export class Orchestrator {
             carried:
               commit === head
                 ? [
-                    ...carried.map((entry) => entry.id),
+                    ...new Set([
+                      ...carried.map((entry) => entry.id),
+                      ...turned.filter((id) => id.length <= 200),
+                    ]),
                     ...ids,
                     ...(reused ? [RULECHECK_REUSED] : []),
                   ]
@@ -7193,6 +7197,9 @@ export class Orchestrator {
         return github ? ciFailureDetails(github, repository, ci, deps.signal) : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
+      onTurnReused: (ids) => {
+        turned = ids;
+      },
       ...(carried.length > 0 ? { carried } : {}),
       ...(since ? { since } : {}),
       ...(commands ? { commandRunner: commands, policyAtBase: true } : {}),

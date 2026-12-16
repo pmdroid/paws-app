@@ -149,6 +149,7 @@ export type CloseoutRunInput = {
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: (check: string, reason: keyof typeof REUSE_REJECTION, detail: string) => void;
+  onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
 };
@@ -214,6 +215,13 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       ...classifyRules(gate, changed, input, base, head, records),
       ...classifyAll(steps, commands, changed, input, base, head, records),
     ];
+    input.onTurnReused?.(
+      actions.flatMap((action) =>
+        action.kind === "turn" && !action.rule && action.item.kind === "command"
+          ? [action.item.id]
+          : [],
+      ),
+    );
     const identity = progressIdentity(input, base, head);
     const previous = input.commandRunner
       ? undefined
