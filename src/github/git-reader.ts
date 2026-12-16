@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isTransient } from "../core";
 import { journalCaught } from "../journal";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
@@ -127,12 +128,7 @@ export function createGitHubGitReader(options: {
       const { status, retryAfterMs } = caught;
       return {
         ok: false,
-        kind:
-          status === 404
-            ? "not_found"
-            : status === 429 || status >= 500
-              ? "unavailable"
-              : "invalid",
+        kind: status === 404 ? "not_found" : isTransient(caught) ? "unavailable" : "invalid",
         stderr: `HTTP ${status}`,
         retryAfterMs,
       };
@@ -233,7 +229,9 @@ export function createGitHubGitReader(options: {
         );
         return { ok: true, paths: compared.paths };
       } catch (caught) {
-        return failure(caught);
+        return caught instanceof GitHubHttpError || isTransient(caught)
+          ? readFailure(caught)
+          : failure(caught);
       }
     },
     async compare(repo, base, head) {

@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   gitHubCommitPatchIds,
   readGitHubCandidateRange,
+  readGitHubChangedLines,
   readGitHubChangedPathsAtHead,
   sameGitHubCandidatePatch,
   validateGitHubCandidateAttribution,
@@ -355,4 +356,57 @@ test("a remote member commit is on the branch and GitHub records the member, or 
   expect(await check("diverged", webFlow, true)).toBe(false);
   expect(await check("ahead", { id: 7, login: "other" }, true)).toBe(false);
   expect(await check("ahead", webFlow, true, [])).toBe(false);
+});
+
+test("stored candidate line counts come from compare and fail without a count", async () => {
+  const counted = fixture([
+    {
+      files: [
+        { additions: 3, deletions: 2, patch: "@@" },
+        {
+          additions: 0,
+          deletions: 0,
+          changes: 0,
+          status: "renamed",
+          filename: "b.ts",
+          previous_filename: "a.ts",
+          sha: "f0",
+        },
+        {
+          additions: 0,
+          deletions: 0,
+          changes: 0,
+          status: "modified",
+          filename: "bin/run",
+          sha: "f1",
+        },
+      ],
+    },
+    { sha: "f0" },
+    { sha: "f1" },
+  ]);
+  expect(await readGitHubChangedLines(counted.repository, base, after)).toBe(5);
+  expect(counted.calls.slice(-2).map((call) => call.split("?")[0])).toEqual([
+    expect.stringContaining("/contents/a.ts"),
+    expect.stringContaining("/contents/bin/run"),
+  ]);
+  const binary = {
+    additions: 0,
+    deletions: 0,
+    changes: 0,
+    status: "modified",
+    filename: "a.png",
+    sha: "f2",
+  };
+  for (const [file, ...more] of [
+    [{ additions: 3, patch: "@@" }],
+    [{ additions: 0, deletions: 0, status: "modified" }],
+    [binary, { sha: "f0" }],
+    [{ ...binary, status: "renamed", previous_filename: "b.png" }, { sha: "f0" }],
+  ]) {
+    const uncounted = fixture([{ files: [file] }, ...more]);
+    await expect(readGitHubChangedLines(uncounted.repository, base, after)).rejects.toThrow(
+      "did not count",
+    );
+  }
 });

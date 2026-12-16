@@ -19,7 +19,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { pgTable, serial, text as textColumn } from "drizzle-orm/pg-core";
 
-import { loadDeploymentDefaults, useMemorySettings } from "../src/config";
+import { loadDeploymentDefaults, useMemorySettings, type AgentSettings } from "../src/config";
 
 import { worktreePath } from "../src/acp";
 
@@ -69,6 +69,7 @@ import {
   attachOrchestrator,
   itemPathId,
   FakeGitHubIntegration,
+  type OrchestratorOptions,
 } from "../src/loop";
 
 import {
@@ -82,6 +83,7 @@ import {
   writeOk,
 } from "./e2e-harness";
 
+import { writeAgentSettings } from "./fixture-agent-defaults";
 import { workspaceAdmission } from "./fake-workspace";
 
 import { copyMigratedPglite, tempStore } from "./pglite";
@@ -314,6 +316,9 @@ export async function runCiFix(options: {
   rateLimitFirstLaunch?: boolean;
   withoutReview?: boolean;
   linearTaskModes?: boolean;
+  classification?: string;
+  agentSettings?: AgentSettings;
+  profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
   /** What the reviewer reports in its `round`th review, from 1. Empty by default. */
   findings?: (round: number) => Finding[];
   publicUrl?: string;
@@ -325,7 +330,7 @@ export async function runCiFix(options: {
   implement?: (
     run: number,
     worktree: string,
-    seen: { merged: number; reviews: number; prompt: string },
+    seen: { merged: number; reviews: number; prompt: string; pulls: number },
   ) => FakeScript["steps"];
 }): Promise<{
   state: string | null;
@@ -342,9 +347,11 @@ export async function runCiFix(options: {
   pullBodies: string[];
   closeouts: string[][];
   merged: number;
+  resumes: unknown[];
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
+  if (options.agentSettings) await writeAgentSettings(layout.pawsRoot, options.agentSettings);
   const config = options.rebaseAfterPr ? '[merge]\nmain_moved = "closeout"\n' : options.config;
   const defaults =
     options.ciFixAttempts === undefined
@@ -437,6 +444,7 @@ export async function runCiFix(options: {
     home: layout.home,
     tracker,
     linearTaskModes: options.linearTaskModes,
+    ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
@@ -498,6 +506,7 @@ export async function runCiFix(options: {
               merged: github.merged.length,
               reviews: reviewerLaunches,
               prompt: input.prompt,
+              pulls: github.opened.length,
             }) ?? [writeOk(input.worktree, `ok-${implementRuns}\n`), { type: "end" }])
           : input.purpose === "classify"
             ? [
@@ -505,7 +514,10 @@ export async function runCiFix(options: {
                   type: "update",
                   update: {
                     sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: JSON.stringify({ mode: "code" }) },
+                    content: {
+                      type: "text",
+                      text: options.classification ?? JSON.stringify({ mode: "code" }),
+                    },
                   },
                 },
                 { type: "end" },
@@ -581,6 +593,9 @@ export async function runCiFix(options: {
         }
       }),
       merged: github.merged.length,
+      resumes: (await listJobs(db))
+        .filter((job) => job.queue === JOB_KIND.resume)
+        .map((job) => job.payload),
       detail: await debug(layout, db),
     };
   } finally {
