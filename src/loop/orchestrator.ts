@@ -104,6 +104,7 @@ import {
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
 import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
+import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
@@ -683,6 +684,7 @@ import {
   NothingToPublishError,
   PullRequestWithheldError,
   ClosedPullAtHeadError,
+  MergedPullAtHeadError,
   UPSTREAM_MAIN_REF,
   pushOutageCause,
   GitHubHttpError,
@@ -9486,6 +9488,30 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return { github, repository, ...open, signal };
   }
 
+  private async mergedAtHead(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    merged: MergedPullAtHeadError,
+  ): Promise<MergeStep> {
+    const confirmedAt = this.now();
+    await this.store.transaction(function* (q) {
+      yield* recordConfirmedRemoteMergeSteps(q, {
+        itemId: item.id,
+        repositoryOwner: repository.owner,
+        repositoryName: repository.repo,
+        pullNumber: merged.pullNumber,
+        pullUrl: merged.url,
+        mergeSha: merged.mergeSha,
+        confirmedAt,
+      });
+      yield* leaveMergeQueueSteps(q, item.id);
+    });
+    this.options.journal?.(
+      `item ${item.linearIdentifier} merged outside the merge lane: #${merged.pullNumber} at ${merged.mergeSha ?? "unknown commit"}`,
+    );
+    return { kind: "merged" };
+  }
+
   private async publishForMerge(
     item: WorkItemRecord,
     run: MergeRun,
@@ -9720,16 +9746,21 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(draft ? { description: draft.body } : {}),
       reviewer: facts.reviewer,
       ...(member ? { member } : {}),
+      ...(facts.pull ? { storedPull: facts.pull.pullNumber } : {}),
       client: github.client,
       gitExec: github.gitExec,
       remoteUrl: repository.remoteUrl,
       publishable: this.pullRequestPublishable(item.id),
       ...this.gitHubCredentials(github),
     }).catch((error: unknown) =>
-      error instanceof NothingToPublishError || error instanceof PullRequestWithheldError
+      error instanceof NothingToPublishError ||
+      error instanceof PullRequestWithheldError ||
+      error instanceof MergedPullAtHeadError
         ? error
         : this.branchMoved(item, error),
     );
+    if (published instanceof MergedPullAtHeadError)
+      return this.mergedAtHead(item, repository, published);
     if (published instanceof PullRequestWithheldError)
       return this.askWithheldPullRequest(
         item,
