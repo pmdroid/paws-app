@@ -231,6 +231,13 @@ describePglite((open) => {
       const read = (await progress(db, "h1"))?.steps[0];
       const back = [read?.findings, read?.findingLocations, read?.evaluatedAt];
       expect(back).toEqual([findings, ["a.ts:1", "b.ts:2"], 7]);
+      const bare = { ...located, findingSeverities: undefined, findings: null };
+      await upsert(db, "h1", { ...bare, evaluatedAt: 20 }, 4);
+      const rerun = (await progress(db, "h1"))?.steps[0];
+      const again = [rerun?.findings, rerun?.findingLocations, rerun?.evaluatedAt];
+      expect(again).toEqual([findings, ["a.ts:1", "b.ts:2"], 20]);
+      await upsert(db, "h2", { ...review, findingSeverities: undefined, evaluatedAt: 9 }, 5);
+      expect((await progress(db, "h2"))?.steps[0]).toMatchObject({ findings, evaluatedAt: 9 });
       expect((await progress(db, "h2"))?.steps[0]?.findingLocations).toBeNull();
     } finally {
       await close();

@@ -343,21 +343,19 @@ function round(head: string, at: number, spec: string, extra: Partial<CloseoutSt
   } as CloseoutStepRecord;
   return {
     ...{ id: head, itemId: "item", taskId: "task", base: "base", head, policyDigest: "p" },
-    ...{ policyPath: null, decision: "rejected", startedAt: at, updatedAt: 0, finishedAt: at },
+    ...{ policyPath: null, decision: "rejected", startedAt: at, updatedAt: at, finishedAt: at },
     steps: [step],
   } as CloseoutProgressRecord;
 }
 
 const series = (...names: string[]) =>
   names.map((name, at) => round(`h${at + 1}`, at + 2, `P1@${name}.ts:1`));
-const detect = (...runs: CloseoutProgressRecord[]) =>
-  newP1sTwoRoundsRunning(runs, runs.at(-1)!.head, null);
+const detect = (...runs: CloseoutProgressRecord[]) => newP1sTwoRoundsRunning(runs, "item", null);
 
 test("two failed rounds in a row count only when each adds a P1 at a new location", () => {
   const a = round("h1", 1, "P1@a.ts:1");
   const passed = round("h2", 2, "P2@x.ts:1", { state: "passed" });
   expect(detect(a, round("h2", 2, "P1@b.ts:2"))).toBe(2);
-  expect(newP1sTwoRoundsRunning([a, round("h2", 2, "P1@b.ts:2")], "h1", null)).toBeNull();
   expect(detect(a, round("h2", 2, "P1@a.ts:1", { findingLocations: [" a.ts:1 "] }))).toBeNull();
   expect(detect(a, round("h2", 2, "P1@a.ts:1 P2@c.ts:3"))).toBeNull();
   expect(detect(a, passed, round("h3", 3, "P1@b.ts:2"))).toBeNull();
@@ -371,13 +369,13 @@ test("two failed rounds in a row count only when each adds a P1 at a new locatio
 test("rounds at or before the reset are dropped from the count and the comparison", () => {
   const runs = [...series("a", "b"), round("h3", 4, "P1@b.ts:1"), round("h4", 5, "P1@c.ts:3")];
   expect(detect(...runs.slice(0, 3))).toBeNull();
-  expect(newP1sTwoRoundsRunning(runs, "h4", 3)).toBe(2);
-  expect(newP1sTwoRoundsRunning(runs, "h4", 4)).toBeNull();
+  expect(newP1sTwoRoundsRunning(runs, "item", 3)).toBe(2);
+  expect(newP1sTwoRoundsRunning(runs, "item", 4)).toBeNull();
   const early = round("h1", 10, "P1@a.ts:1", { startedAt: 15 });
   early.steps.push({ ...early.steps[0]!, id: "security-review", startedAt: 30 });
-  expect(newP1sTwoRoundsRunning([early, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBeNull();
+  expect(newP1sTwoRoundsRunning([early, round("h2", 40, "P1@b.ts:2")], "item", 20)).toBeNull();
   const reopened = { ...round("h1", 25, "P1@a.ts:1"), startedAt: 10 };
-  expect(newP1sTwoRoundsRunning([reopened, round("h2", 40, "P1@b.ts:2")], "h2", 20)).toBe(2);
+  expect(newP1sTwoRoundsRunning([reopened, round("h2", 40, "P1@b.ts:2")], "item", 20)).toBe(2);
 });
 
 test("rounds share the head run's item, task and policy, and the latest decided run per head wins", () => {
@@ -389,8 +387,9 @@ test("rounds share the head run's item, task and policy, and the latest decided 
   const elsewhere = (run: CloseoutProgressRecord) => ({ ...run, itemId: "x" });
   const own = series("a", "a", "b");
   const later = elsewhere(round("h1", 9, "P1@c.ts:3"));
-  expect(newP1sTwoRoundsRunning([...own, later], "h3", null)).toBeNull();
+  expect(newP1sTwoRoundsRunning([...own, later], "item", null)).toBeNull();
   expect(detect(elsewhere(own[0]!), ...own.slice(1))).toBe(2);
+  expect(detect(...own.slice(1), elsewhere(round("h3", 9, "P1@b.ts:2")))).toBe(2);
   const unsealed = { ...round("h1", 1, "P1@a.ts:1"), decision: "running" };
   expect(detect(unsealed, round("h2", 2, "P1@b.ts:2"))).toBeNull();
   const exhausted = round("h2", 2, "P1@b.ts:2", { state: "exhausted" });
@@ -402,7 +401,11 @@ test("unknown locations block only the comparisons that need them", () => {
   const known = series("a", "b", "c");
   expect(detect(legacy, ...known.slice(0, 2))).toBeNull();
   expect(detect(legacy, ...known)).toBe(4);
-  expect(newP1sTwoRoundsRunning([legacy, ...known.slice(0, 2)], "h2", 1)).toBe(2);
+  expect(newP1sTwoRoundsRunning([legacy, ...known.slice(0, 2)], "item", 1)).toBe(2);
+  const rerun = { ...legacy, head: "h2", updatedAt: 30 };
+  const after = [round("h1", 25, "P1@a.ts:1"), rerun, round("h3", 40, "P1@b.ts:1")];
+  expect(newP1sTwoRoundsRunning(after, "item", 20)).toBeNull();
+  expect(newP1sTwoRoundsRunning(after.with(1, legacy), "item", 20)).toBe(2);
   const redacted = round("h1", 1, "P1@b.ts:1 P1@d.ts:4", { findingLocations: [null, "d.ts:4"] });
   expect(detect(redacted, ...known.slice(1))).toBeNull();
   const hidden = round("h2", 2, "P0@z.ts:1 P1@b.ts:1", { findingLocations: [null, "b.ts:1"] });

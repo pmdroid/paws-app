@@ -291,17 +291,29 @@ function startedAtFor(existing: ExistingStep | null, step: CloseoutStepWrite): n
 function findingsFor(existing: ExistingStep | null, step: CloseoutStepWrite): string | null {
   // Store typed review evidence in the existing text column, atomically with the step.
   // mapStep restores the display text for existing consumers. This is never an approval.
+  const prior = existing ? reviewSnapshot({ ...existing, kind: "review" }) : null;
+  const attempt = step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt);
+  const snapshot = (text: string | null, rest: object) =>
+    JSON.stringify({ reviewSnapshot: 1, attempt, text, ...rest });
+  const startedAt = step.evaluatedAt ?? prior?.evaluatedAt ?? null;
   if (step.findingSeverities !== undefined)
-    return JSON.stringify({
-      reviewSnapshot: 1,
-      attempt: step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt),
-      text: step.findings,
+    return snapshot(step.findings, {
       severities: step.findingSeverities,
       ...(step.findingLocations ? { locations: step.findingLocations } : {}),
-      startedAt:
-        step.evaluatedAt ??
-        (existing ? reviewSnapshot({ ...existing, kind: "review" }).evaluatedAt : null),
+      startedAt,
     });
+  const text = plainFindings(existing, step);
+  if (step.kind !== "review" || step.evaluatedAt == null) return text;
+  if (prior?.evaluatedAt !== undefined && text === existing?.findings)
+    return snapshot(prior.findings ?? null, {
+      severities: prior.findingSeverities ?? null,
+      ...(prior.findingLocations ? { locations: prior.findingLocations } : {}),
+      startedAt,
+    });
+  return snapshot(text, { severities: null, startedAt });
+}
+
+function plainFindings(existing: ExistingStep | null, step: CloseoutStepWrite): string | null {
   if (step.kind === "review" && step.attempt > (existing?.attempt ?? 0)) return step.findings;
   if (step.findings !== null) return step.findings;
   if (step.state === "running" && existing?.state !== "running") return null;

@@ -62,20 +62,21 @@ export async function askReviewRounds(
 
 export function newP1sTwoRoundsRunning(
   runs: readonly CloseoutProgressRecord[],
-  head: string,
+  itemId: string,
   since: number | null,
 ): number | null {
   const decided = runs
+    .filter((run) => run.itemId === itemId)
     .filter((run) => ![null, "superseded", "running"].includes(run.decision))
     .toSorted((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-  const current = decided.findLast((run) => run.head === head);
+  const current = decided.at(-1);
   if (current === undefined) return null;
-  const key = (run: CloseoutProgressRecord) => [run.itemId, run.taskId, run.policyDigest].join();
+  const key = (run: CloseoutProgressRecord) => [run.taskId, run.policyDigest].join();
   const scoped = decided.filter((run) => key(run) === key(current));
   const rounds = [...new Map(scoped.map((run) => [run.head, run])).values()]
     .filter((run) => reviews(run).length > 0 && started(run) > (since ?? -1))
     .toSorted((a, b) => started(a) - started(b));
-  if (rounds.length < 2 || rounds.at(-1)?.head !== head) return null;
+  if (rounds.length < 2 || rounds.at(-1) !== current) return null;
   const fresh = (index: number) => {
     const seen = reviews(rounds[index - 1]).flatMap((step) => step.findingLocations ?? [null]);
     if (seen.includes(null)) return false;
@@ -97,7 +98,7 @@ export function newP1sTwoRoundsRunning(
 
 function started(run: CloseoutProgressRecord) {
   const known = reviews(run).flatMap((step) => step.evaluatedAt ?? []);
-  return known.length > 0 ? Math.max(...known) : run.startedAt;
+  return known.length > 0 ? Math.max(...known) : run.updatedAt;
 }
 
 function reviews(run?: CloseoutProgressRecord) {
