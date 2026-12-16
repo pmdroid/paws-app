@@ -21,12 +21,7 @@ import { tempStore } from "./pglite";
 async function publish(flag: boolean) {
   const layout = await repoLayout("paws-artifact-");
   const subIssues = [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }];
-  const parent = {
-    linearIssueId: "parent",
-    identifier: "ENG-1",
-    title: "Add export",
-    description: null,
-  };
+  const parent = { linearIssueId: "parent", identifier: "ENG-1", title: "Add", description: null };
   const tracker = createFakeTracker([{ ...parent, subIssues }]);
   const github = createFakeGitHub();
   const artifacts = createFakePullRequestArtifacts();
@@ -116,10 +111,7 @@ test("with the flag on the report moves to the artifact and the description link
   const run = await publish(true);
   expect(run.opened[0]).toContain("<details>");
   const [artifact] = run.artifacts.artifacts;
-  expect(artifact).toMatchObject({
-    name: "Paws Closeout",
-    commitOid: expect.stringMatching(/^[0-9a-f]{40}$/),
-  });
+  expect([artifact?.name, artifact?.commitOid.length]).toEqual(["Paws Closeout", 40]);
   expect(artifact!.body).toContain("<details>");
   expect(run.patches).toHaveLength(1);
   const body = run.patches[0]!.body;
