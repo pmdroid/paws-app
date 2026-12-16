@@ -152,6 +152,8 @@ export type CloseoutRunInput = {
   onTurnReused?: (ids: readonly string[]) => void;
   carried?: readonly CarriedPass[];
   pullRequest?: PullRequestDraft;
+  only?: readonly string[];
+  deferredDetail?: string;
 };
 
 type Runnable = ResolvedSetup | ResolvedCommand;
@@ -213,7 +215,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const actions = [
       // Rules first, so the probes see the pristine checkout and not files a setup step left.
       ...classifyRules(gate, changed, input, base, head, records),
-      ...classifyAll(steps, commands, changed, input, base, head, records),
+      ...deferExcluded(classifyAll(steps, commands, changed, input, base, head, records), input),
     ];
     input.onTurnReused?.(
       actions.flatMap((action) =>
@@ -226,7 +228,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const previous = input.commandRunner
       ? undefined
       : await input.progress?.previousFailedTests?.(identity);
-    await publishPlan(input.progress, identity, actions, reviews);
+    await publishPlan(input.progress, identity, actions, reviews, input.deferredDetail);
     for (const review of reviews) {
       const state = evaluated.items.find((item) => item.id === review.id)?.state;
       const pass = input.carried?.find((entry) => entry.id === review.id);
@@ -298,7 +300,8 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           action.kind === "skip" ||
           action.kind === "ci" ||
           action.kind === "turn" ||
-          action.kind === "carried",
+          action.kind === "carried" ||
+          action.kind === "deferred",
       )
     ) {
       return { dispositions: [...skips(actions), ...taken] };
@@ -343,7 +346,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       ];
       const execute = async (action: Action): Promise<CommandDisposition | undefined> => {
         input.signal?.throwIfAborted();
-        if (action.kind === "ci" || action.kind === "turn" || action.kind === "carried") return;
+        if (["ci", "turn", "carried", "deferred"].includes(action.kind)) return;
         if (action.kind === "skip") return action.disposition;
         if (action.kind === "rule") {
           const ran = await runRule(
@@ -476,7 +479,29 @@ type Action =
     }
   | { kind: "carried"; item: Runnable; pass: CarriedPass }
   | { kind: "rule"; item: Runnable; rule: ResolvedRule }
-  | { kind: "skip"; item: Runnable; disposition: CommandDisposition };
+  | { kind: "skip"; item: Runnable; disposition: CommandDisposition }
+  | { kind: "deferred"; item: Runnable };
+
+function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
+  const only = input.only;
+  if (only === undefined) return actions;
+  const kept = actions.map((action): Action =>
+    action.item.kind === "command" && !only.includes(action.item.id)
+      ? { kind: "deferred", item: action.item }
+      : action,
+  );
+  const commandsRun = kept.some(
+    (action) =>
+      action.item.kind === "command" && (action.kind === "run" || action.kind === "later"),
+  );
+  return commandsRun ||
+    input.deferredDetail === undefined ||
+    !kept.some((action) => action.kind === "deferred")
+    ? kept
+    : kept.map((action) =>
+        action.kind === "run" ? { kind: "deferred", item: action.item } : action,
+      );
+}
 
 /**
  * Rules in scope at the `beforePR` gate. A rule runs whether or not setup passed: its probe does
@@ -760,6 +785,10 @@ async function runOne(
   let exec: Awaited<ReturnType<typeof runner.runLogged>>;
   const dir = item.kind === "command" ? item.dir : undefined;
   const missing = input.commandRunner ? undefined : missingDir(cwd, dir, head);
+  const only = input.only;
+  const deferred = only
+    ? input.policy.items.filter((entry) => isCommand(entry) && !only.includes(entry.id))
+    : [];
   const run = (argv: string[], timeoutSeconds: number) =>
     runner.runLogged({
       signal: input.signal,
@@ -772,6 +801,7 @@ async function runOne(
       expectedHead: head,
       onOutput: outputs.write,
       ...(input.pullRequest ? { pullRequest: input.pullRequest } : {}),
+      ...(deferred.length > 0 ? { deferred: deferred.map((entry) => entry.id) } : {}),
     });
   try {
     exec = missing
@@ -1319,10 +1349,20 @@ async function publishPlan(
   identity: CloseoutProgressIdentity,
   actions: readonly Action[],
   reviews: readonly ResolvedReview[],
+  deferredDetail: string | undefined,
 ): Promise<void> {
   if (progress === undefined) return;
   await progress.begin(identity);
   for (const [ordinal, action] of actions.entries()) {
+    if (action.kind === "deferred") {
+      if (deferredDetail === undefined) continue;
+      const disposition = { id: action.item.id, kind: action.item.kind, state: "skipped" as const };
+      await progress.step(
+        identity,
+        stepUpdate(action.item, { ...disposition, message: deferredDetail }, ordinal, null),
+      );
+      continue;
+    }
     if (action.kind === "skip") {
       await progress.step(identity, stepUpdate(action.item, action.disposition, ordinal, null));
       continue;
@@ -1360,7 +1400,8 @@ async function blockPending(
       action.kind === "skip" ||
       action.kind === "ci" ||
       action.kind === "turn" ||
-      action.kind === "carried"
+      action.kind === "carried" ||
+      action.kind === "deferred"
     )
       continue;
     await progress.step(identity, {

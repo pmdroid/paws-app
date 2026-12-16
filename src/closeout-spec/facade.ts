@@ -81,6 +81,7 @@ import {
   type EvidenceApproval,
   type PublishedEvidence,
   type ResolvedPolicy,
+  type ResolvedCommand,
   type ResolvedEvidence,
   type ResolvedPolicyAbsent,
   type ResolvedRequirement,
@@ -171,6 +172,8 @@ export type RunRequest = {
   pullRequest?: PullRequestDraft;
   policyCommit?: string;
   route?: CloseoutRoute;
+  only?: readonly string[];
+  deferredDetail?: string;
 };
 
 export type ReviewIntake = Reviewer;
@@ -611,13 +614,25 @@ export async function reviewRequirements(
         paths?: string[];
         minChangedLines?: number;
       }>;
+      reviewFirst?: { fast: string[]; later: string[] };
     }
   | { ok: false; message: string }
 > {
   const loaded = await loadOrigin(repo, [], reader, policyCommit);
   if (!loaded.ok) return { ok: false, message: loaded.message };
+  const commands = loaded.policy.items.filter(
+    (item): item is ResolvedCommand => item.kind === "command",
+  );
   return {
     ok: true,
+    ...(loaded.policy.source !== "none" && loaded.policy.review_first !== undefined
+      ? {
+          reviewFirst: {
+            fast: commands.filter((item) => item.fast === true).map((item) => item.id),
+            later: commands.filter((item) => item.fast !== true).map((item) => item.id),
+          },
+        }
+      : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
       .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines }) => ({
@@ -1105,6 +1120,8 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.fromTurn !== undefined ? { fromTurn: input.fromTurn } : {}),
     ...(input.carried !== undefined ? { carried: input.carried } : {}),
     ...(input.pullRequest !== undefined ? { pullRequest: input.pullRequest } : {}),
+    ...(input.only !== undefined ? { only: input.only } : {}),
+    ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
   });
   if (ran.blocked !== undefined) {
     return evaluate(

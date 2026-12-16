@@ -418,6 +418,93 @@ test("the runner checks command carries the checks passed in the turn at this he
     "-e",
     `require("node:fs").appendFileSync(${JSON.stringify(marks)}, "${id}\\n")`,
   ]);
+  let turnRecorded = false;
+  const { checksCommands, checksRan, steps } = await runnerChecks(
+    root,
+    bare,
+    marks,
+    (pending) => pending,
+    (inner, db, pawsRoot) => async (options) => {
+      const result = await inner(options);
+      if (options.checkpoint === false || options.role !== "implementer" || turnRecorded)
+        return result;
+      turnRecorded = true;
+      const events: AgentCloseoutProgress[] = [];
+      const tree = runnerCheckout(pawsRoot, options.itemId);
+      const session = createCloseoutSession(tree, {
+        policy: async () => workspacePolicyFiles(tree),
+        onProgress: (event) => {
+          if (event.type === "started" || event.type === "finished") events.push(event);
+        },
+      });
+      await session.report();
+      for (const id of THIRTEEN) await session.run(id);
+      const itemId = (await getRun(db, options.runId))!.itemId;
+      for (const event of events)
+        await recordAgentCloseout(
+          db,
+          options.runId,
+          itemId,
+          event.type === "finished" && event.id === "check-13" ? { ...event, clean: false } : event,
+          Date.now(),
+        );
+      readMarks(marks);
+      return result;
+    },
+  );
+  expect(checksCommands).toEqual([THIRTEEN.slice(0, 12)]);
+  expect(checksRan).toEqual([["check-13"]]);
+  for (const id of THIRTEEN.slice(0, 12))
+    expect(steps.find((step) => step.id === id)).toMatchObject({
+      state: "passed",
+      detail: expect.stringContaining("passed in the agent's turn"),
+    });
+  expect(steps.find((step) => step.id === "check-13")?.detail ?? "").not.toContain(
+    "passed in the agent's turn",
+  );
+}, 90_000);
+
+test("with review_first the runner runs the fast checks first and the rest after them", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paws-review-first-"));
+  const marks = path.join(root, "ran");
+  const ids = ["lint", "slow"];
+  const bare = await originWithChecks(
+    root,
+    ids,
+    (id) => [
+      process.execPath,
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(marks)}, "${id}\\n")`,
+    ],
+    ["lint"],
+  );
+  const { checksCommands, checksRan, steps } = await runnerChecks(
+    root,
+    bare,
+    marks,
+    (_pending, carried) => ids.filter((id) => !carried.includes(id)),
+    (inner) => inner,
+  );
+  expect(checksCommands).toEqual([["slow"], ["lint"]]);
+  expect(checksRan).toEqual([["lint"], ["slow"]]);
+  for (const id of ids) expect(steps.find((step) => step.id === id)?.state).toBe("passed");
+}, 90_000);
+
+type RunAgentFn = (options: RunAgentOptions) => Promise<RunAgentResult>;
+
+function readMarks(marks: string): string[] {
+  const lines = existsSync(marks) ? readFileSync(marks, "utf8").trim().split("\n") : [];
+  rmSync(marks, { force: true });
+  return lines.filter(Boolean);
+}
+
+async function runnerChecks(
+  root: string,
+  bare: string,
+  marks: string,
+  toRun: (pending: string[], carried: readonly string[]) => readonly string[],
+  wrap: (inner: RunAgentFn, db: Db, pawsRoot: string) => RunAgentFn,
+) {
   const pawsRoot = path.join(root, "paws");
   const home = path.join(root, "home");
   await mkdir(pawsRoot, { recursive: true });
@@ -435,11 +522,6 @@ test("the runner checks command carries the checks passed in the turn at this he
       subIssues: [],
     },
   ]);
-  const ran = () => {
-    const lines = existsSync(marks) ? readFileSync(marks, "utf8").trim().split("\n") : [];
-    rmSync(marks, { force: true });
-    return lines.filter(Boolean);
-  };
   const checksCommands: Array<readonly string[]> = [];
   const checksRan: string[][] = [];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
@@ -447,14 +529,15 @@ test("the runner checks command carries the checks passed in the turn at this he
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      checksCommands.push(options.carried ?? []);
+      const carried = options.carried ?? [];
+      checksCommands.push(carried);
       const session = createCloseoutSession(options.worktreePath, {
         policy: async () => workspacePolicyFiles(options.worktreePath),
         ...(options.carried ? { carried: options.carried } : {}),
       });
       const listed = JSON.parse(await session.report()) as { pending: string[] };
-      for (const id of listed.pending) await session.run(id);
-      checksRan.push(ran());
+      for (const id of toRun(listed.pending, carried)) await session.run(id);
+      checksRan.push(readMarks(marks));
       return {
         role: "implementer",
         stopReason: "end_turn",
@@ -467,34 +550,6 @@ test("the runner checks command carries the checks passed in the turn at this he
     },
     db,
   );
-  let turnRecorded = false;
-  const runner = async (options: RunAgentOptions): Promise<RunAgentResult> => {
-    const result = await inner(options);
-    if (options.checkpoint === false || options.role !== "implementer" || turnRecorded)
-      return result;
-    turnRecorded = true;
-    const events: AgentCloseoutProgress[] = [];
-    const tree = runnerCheckout(options.pawsRoot, options.itemId);
-    const session = createCloseoutSession(tree, {
-      policy: async () => workspacePolicyFiles(tree),
-      onProgress: (event) => {
-        if (event.type === "started" || event.type === "finished") events.push(event);
-      },
-    });
-    await session.report();
-    for (const id of THIRTEEN) await session.run(id);
-    const itemId = (await getRun(db, options.runId))!.itemId;
-    for (const event of events)
-      await recordAgentCloseout(
-        db,
-        options.runId,
-        itemId,
-        event.type === "finished" && event.id === "check-13" ? { ...event, clean: false } : event,
-        Date.now(),
-      );
-    ran();
-    return result;
-  };
   const launch: AgentLaunch = (input) => {
     const scriptPath = path.join(root, `script-${crypto.randomUUID()}.json`);
     writeFileSync(
@@ -512,6 +567,7 @@ test("the runner checks command carries the checks passed in the turn at this he
     );
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
+  const runner = wrap(inner, db, pawsRoot);
   const github = createFakeGitHub();
   const orchestrator = attachOrchestrator({
     store: db,
@@ -538,29 +594,20 @@ test("the runner checks command carries the checks passed in the turn at this he
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await turn;
-
-    expect(checksCommands).toEqual([THIRTEEN.slice(0, 12)]);
-    expect(checksRan).toEqual([["check-13"]]);
     const steps = (await listCloseoutProgress(db)).at(-1)!.steps;
-    for (const id of THIRTEEN.slice(0, 12))
-      expect(steps.find((step) => step.id === id)).toMatchObject({
-        state: "passed",
-        detail: expect.stringContaining("passed in the agent's turn"),
-      });
-    expect(steps.find((step) => step.id === "check-13")?.detail ?? "").not.toContain(
-      "passed in the agent's turn",
-    );
+    return { checksCommands, checksRan, steps };
   } finally {
     await orchestrator.shutdown();
     await close();
     await rm(root, { recursive: true, force: true });
   }
-}, 90_000);
+}
 
 async function originWithChecks(
   root: string,
   ids = ["install", "test"],
   command = (_id: string) => [process.execPath, "-e", "process.exit(0)"],
+  fast: readonly string[] = [],
 ): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
@@ -574,6 +621,7 @@ async function originWithChecks(
     path.join(seed, ".agents", "closeout.yaml"),
     [
       'specVersion: "0.1"',
+      ...(fast.length > 0 ? ["review_first: {}"] : []),
       "items:",
       ...ids.flatMap((id) => [
         `  - id: ${id}`,
@@ -581,6 +629,7 @@ async function originWithChecks(
         "    gate: beforePR",
         `    exec: ${JSON.stringify(command(id))}`,
         "    timeoutSeconds: 30",
+        ...(fast.includes(id) ? ["    fast: true"] : []),
       ]),
       "",
     ].join("\n"),

@@ -52,6 +52,7 @@ export type LoggedCommandRequest = CommandRunRequest & {
   expectedHead: string;
   onOutput?: (stream: CloseoutOutputStream, text: string, truncated: boolean) => void;
   pullRequest?: PullRequestDraft;
+  deferred?: readonly string[];
 };
 
 export class CommandWithheldError extends Error {
