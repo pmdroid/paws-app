@@ -177,6 +177,9 @@ test("server-only failure propagates through the stress process to the required 
       readFileSync(join(import.meta.dir, "../.github/workflows/ci.yml"), "utf8"),
     );
     const stress = workflow.jobs["changed-tests"];
+    const databaseUrl = workflow.jobs.test.steps.find(
+      (step: { env?: { PAWS_TEST_DATABASE_URL?: string } }) => step.env?.PAWS_TEST_DATABASE_URL,
+    ).env.PAWS_TEST_DATABASE_URL;
     expect(stress.services).toEqual(workflow.jobs.test.services);
     expect(stress.steps.at(-1).env.PAWS_TEST_DATABASE_URL).toContain(
       "matrix.dialect == 'postgres'",
@@ -190,7 +193,7 @@ test("server-only failure propagates through the stress process to the required 
       { mode: 0o755 },
     );
     for (const dialect of ["default", "postgres"]) {
-      const url = dialect === "postgres" ? workflow.jobs.test.env.PAWS_TEST_DATABASE_URL : "";
+      const url = dialect === "postgres" ? databaseUrl : "";
       const result = spawnSync(
         process.execPath,
         [join(import.meta.dir, "stress-tests.ts"), "--run"],

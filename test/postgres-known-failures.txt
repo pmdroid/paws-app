@@ -1,5 +1,4 @@
-# Database-backed test files that fail against a Postgres server. Pull-request stress
-# skips these on the postgres dialect. The CI test shards set PAWS_TEST_DATABASE_URL for
-# the whole suite, so a listed file fails those shards until it passes on the server.
-# One path per line; text after `#` is the reason.
+# Database-backed test files that CI's `test (postgres N/3)` jobs skip because they fail
+# against a Postgres server, though they pass on PGlite. One path per line; text after `#`
+# is the reason. Remove a line when its file passes with PAWS_TEST_DATABASE_URL set.
 
