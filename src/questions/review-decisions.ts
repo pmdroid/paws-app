@@ -13,10 +13,21 @@ const ATTRIBUTION = /\n\s*\n[^\p{L}\n]*written by [^\n]*\bon [^\n]*behalf[^\p{L}
 const EXCLUDED_DECISION_REASONS = new Set(["linked_pull_request"]);
 const AUTOMATED_ANSWERERS = new Set(["paws"]);
 const DECISION_QUESTION_BYTES = 200;
-const MARKDOWN_LINK = /\[([^\]\n]*)\]\([^)\s]*\)/g;
+const MARKDOWN_LINK = /\[([^\]\n]*)\]\(([^)\s]*)\)/g;
+const LINEAR_ISSUE_URL = /linear\.app\/[^/]+\/issue\/([a-z][a-z0-9]*-\d+)/i;
+const SENTENCE_BREAK = /(?<=[.?!][*_`'")\]]*)\s+(?=[^\p{Ll}])/u;
+const QUESTION_END = /\?[*_`'")\]]*$/;
 
 function unlink(text: string): string {
-  return text.replace(MARKDOWN_LINK, "$1");
+  return text.replace(MARKDOWN_LINK, (_match, label: string, url: string) => {
+    const key = LINEAR_ISSUE_URL.exec(url)?.[1]?.toUpperCase();
+    const target = key ?? url;
+    return label.toUpperCase().includes(target.toUpperCase()) ? label : `${label} (${target})`;
+  });
+}
+
+function decisionText(text: string): string {
+  return unlink(text).replaceAll("→", "->").replace(/\s+/g, " ").trim();
 }
 
 type DecisionKind = "agent" | "clarification";
@@ -70,15 +81,15 @@ function normalizeDecisionAnswer(row: AnsweredReviewDecisionRow): string | null 
   if (!stripped) return null;
   const options = parseOptions(row.options, row.id);
   const chosen = resolveOptionLabel(options, stripped) ?? stripped;
-  const normalized = unlink(chosen).replace(/\s+/g, " ").trim();
+  const normalized = decisionText(chosen);
   return normalized.length > 0 ? normalized : null;
 }
 
 function decisionQuestion(body: string): string | null {
-  const flat = unlink(body.trim().replace(ATTRIBUTION, "")).replace(/\s+/g, " ").trim();
+  const flat = decisionText(body.trim().replace(ATTRIBUTION, ""));
   if (!flat) return null;
-  const sentences = flat.split(/(?<=[.?!])\s+/);
-  const chosen = sentences.find((sentence) => sentence.endsWith("?")) ?? sentences[0]!;
+  const sentences = flat.split(SENTENCE_BREAK);
+  const chosen = sentences.find((sentence) => QUESTION_END.test(sentence)) ?? sentences[0]!;
   return clipBytes(chosen, DECISION_QUESTION_BYTES, "…");
 }
 

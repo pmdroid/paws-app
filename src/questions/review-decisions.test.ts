@@ -259,6 +259,8 @@ test("itemReviewDecisionsSteps pairs each answer with the question sentence it s
     "Facts first. More.",
     long,
     " ",
+    "**Should Split stay?** More context. Should logging change?",
+    "Should the U.S. rollout move from draft → queued?",
   ];
   await db.transaction(function* (q) {
     for (const [index, body] of bodies.entries()) {
@@ -273,7 +275,9 @@ test("itemReviewDecisionsSteps pairs each answer with the question sentence it s
         answer:
           index === 0
             ? "Keep in [PAS-4050](https://linear.app/kyku/issue/PAS-4050/add-split)"
-            : `Answer ${index}`,
+            : index === 4
+              ? "Defer to [the follow-up](https://linear.app/kyku/issue/PAS-4050/x) and [docs](https://example.com/d)"
+              : `Answer ${index}`,
         answeredBy: "linear-user-1",
         now: NOW + index * 10 + 5,
       });
@@ -286,4 +290,8 @@ test("itemReviewDecisionsSteps pairs each answer with the question sentence it s
   expect(clipped!.endsWith("…")).toBe(true);
   expect(Buffer.byteLength(clipped!, "utf8")).toBe(200);
   expect(decisions[3]).toBe("Answer 3");
+  expect(decisions[4]).toBe(
+    "**Should Split stay?** → Defer to the follow-up (PAS-4050) and docs (https://example.com/d)",
+  );
+  expect(decisions[5]).toBe("Should the U.S. rollout move from draft -> queued? → Answer 5");
 });
