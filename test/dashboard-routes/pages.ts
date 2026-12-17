@@ -9,6 +9,7 @@ const WORKSPACE_PAGE_IDS = [
   "closeout",
   "storage",
   "limits",
+  "item-limits",
   "alerts",
   "telemetry",
   "splits",
