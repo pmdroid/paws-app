@@ -108,6 +108,7 @@ import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
+  lockJobClaimSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
 import { failWorkItemSteps, runnerWorkHasResultSteps, releaseRunCapacitySteps } from "../db";
@@ -811,6 +812,7 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
+import { holdAtSpendSteps, spendHoldSteps, turnPendingSteps } from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
@@ -4578,6 +4580,10 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
+    const taskMode = (await this.store.run((q) => getTaskSteps(q, loaded.id)))?.mode ?? null;
+    const response = this.options.linearTaskModes && isResponseTaskMode(taskMode);
+    if (loaded.state === "recovering" && !response && (await this.heldAtSpend(loaded, payload)))
+      return;
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -4658,6 +4664,8 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
+      if ((loaded.state !== "recovering" || response) && (await this.heldAtSpend(item, payload)))
+        return;
       const prepared = await placeIssueVm?.(item, true);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -4711,6 +4719,37 @@ export class Orchestrator {
       await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
+  }
+
+  private async heldAtSpend(item: WorkItemRecord, payload: unknown): Promise<boolean> {
+    if (!this.options.remoteExecution || item.sessionKey === null) return false;
+    const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
+    if (!storedExperimental(settings).itemSpendBudget) return false;
+    if (await this.store.run((q) => turnPendingSteps(q, item, this.now()))) return false;
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return false;
+    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    this.waitForPolicyRead(key);
+    const file = await this.readRepositoryFile(item.id, repository);
+    if (file.kind === "unavailable" || (file.error && !file.missing))
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    this.policyReadRetries.delete(key);
+    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
+    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
+    if (hold === null) return false;
+    const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
+    const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
+    const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
+    const input = { itemId: item.id, version: item.version, spend, now: this.now() };
+    const publicUrl = this.options.publicUrl ?? null;
+    const context = this.jobContexts.get(item.id);
+    const held = await this.store.transaction(function* (q) {
+      yield* lockJobClaimSteps(q);
+      if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
+      return yield* holdAtSpendSteps(q, { ...input, publicUrl });
+    });
+    await this.flush();
+    return held;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
