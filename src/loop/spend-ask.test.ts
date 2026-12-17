@@ -229,7 +229,7 @@ test("Split on a spend ask restarts with the split handoff and grant, and free t
   expect((await getLinkAsk(db, offered.question.id))?.decision).toBe("split");
   const split = (await resumes()).find((job) => "spendSplit" in (job.payload as object));
   expect(split?.payload).toMatchObject({ spendSplit: offered.question.id, reason: "answer" });
-  expect((split?.payload as { handoff: string }).handoff).toContain(
+  expect((split!.payload as { handoff: string }).handoff).toContain(
     "call propose_split with at most 3 sub-issues",
   );
   expect(await linearReply(db, "Split the issue", null)).toBe(true);
