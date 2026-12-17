@@ -954,6 +954,7 @@ import {
   reviewRoundLimit,
   splitRecommendation,
 } from "./review-rounds";
+import { askRouteEscalation, reviewsFailedTwice, routeEscalationOptions } from "./route-escalation";
 import {
   candidateGrowth,
   candidateSize,
@@ -8703,7 +8704,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
       }
     }
-    if (fixing && stop === null) {
+    const escalate =
+      fixing && stop?.early !== null ? await this.routeEscalationReviews(current, free) : [];
+    const restartWithFindings = async () => {
       const reviews = result?.reviewFindings ?? [];
       const narrowed = await this.narrowBack(current, result, result?.handoff ?? summary);
       const reads = await this.readPendingFeedback(current);
@@ -8751,8 +8754,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.options.journal?.(
           `item ${current.linearIdentifier} narrowing back at ${narrowed.head.slice(0, 7)}: ${narrowed.line}`,
         );
-      return;
-    }
+    };
+    if (fixing && stop === null && escalate.length === 0) return restartWithFindings();
     const sessionId = this.activitySession(item);
     if (sessionId === null) throw new Error("Closeout recovery has no tracker session");
     await this.pullCloseoutEvidence(item);
@@ -8798,6 +8801,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       !failed && !exhausted && !setupFailed && result?.outcome === "exhausted" ? held : [];
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
     await this.assertJobCurrent(item.id);
+    if (escalate.length > 0) {
+      const help = { ...context, summary: result?.handoff ?? summary };
+      const options = { now: this.now(), version: current.version, reviews: escalate };
+      if (await askRouteEscalation(this.store, sessionId, help, options)) return this.flush();
+      // The route changed under the ask: recover as if it had never qualified.
+      if (stop === null) return restartWithFindings();
+    }
     if (
       ((exhausted &&
         checks.every((check) => check.state !== "exhausted" || check.kind === "review")) ||
@@ -8867,6 +8877,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               : "setup_fault",
     });
     await this.flush();
+  }
+
+  private async routeEscalationReviews(
+    item: WorkItemRecord,
+    checks: readonly { id: string; kind: string; state: string }[],
+  ): Promise<string[]> {
+    const runId = item.currentRunId;
+    if (!runId || this.activitySession(item) === null) return [];
+    if (routeEscalationOptions(await this.readProfileSnapshot(runId)) === null) return [];
+    const [rounds, run] = await this.store.run(function* (q) {
+      return [yield* listCloseoutProgressSteps(q, [item.id]), yield* getRunSteps(q, runId)];
+    });
+    return run ? reviewsFailedTwice(rounds, checks, run.createdAt) : [];
   }
 
   /**
@@ -12795,8 +12818,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       | undefined;
     const current = yield* this.currentSnapshotSteps(q, itemId);
     const exceeded = current?.snapshot?.routeExceeded ?? previous?.routeExceeded;
+    const disabled =
+      (current?.snapshot?.routeExceeded ? current.snapshot : previous)?.routeDisabled ===
+      "escalated"
+        ? ("escalated" as const)
+        : ("scope_exceeded" as const);
     if (exceeded) {
-      route = { none: `route ${exceeded.rule} disabled: scope exceeded` };
+      route = {
+        none: `route ${exceeded.rule} disabled: ${disabled === "escalated" ? "a person chose the default implementer" : "scope exceeded"}`,
+      };
     } else if (keepRepository) {
       route = previous?.route;
       if (kept && workspaceProfileAllowed(kept, allowed)) candidate = { profile: kept };
@@ -12943,7 +12973,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...selection,
       sources,
       ...(route || previous?.route ? { route } : {}),
-      ...(exceeded ? { routeDisabled: "scope_exceeded" as const, routeExceeded: exceeded } : {}),
+      ...(exceeded ? { routeDisabled: disabled, routeExceeded: exceeded } : {}),
       mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
       profileThoughts: repository?.error
         ? [repository.error, ...thoughts]
@@ -15732,7 +15762,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...snapshot,
         ...(scopeRoute && !Bun.deepEquals(snapshot.route, scopeRoute) ? { scopeRoute } : {}),
         ...(stored?.routeExceeded && !snapshot.routeExceeded
-          ? { routeDisabled: "scope_exceeded" as const, routeExceeded: stored.routeExceeded }
+          ? {
+              routeDisabled: stored.routeDisabled ?? "scope_exceeded",
+              routeExceeded: stored.routeExceeded,
+            }
+          : {}),
+        ...(stored?.routeEscalation && !snapshot.routeEscalation
+          ? {
+              routeEscalation: stored.routeEscalation,
+              ...(stored.escalationRoute ? { escalationRoute: stored.escalationRoute } : {}),
+            }
           : {}),
       };
       yield* saveRunProfileSteps(q, runId, kept, now);
@@ -17477,7 +17516,10 @@ type ProfileSnapshot = ProfileSelection & {
     Partial<Record<"reviewerFallback" | "helper", "environment" | "repository">>;
   route?: MatchedRoute | { none: string };
   scopeRoute?: MatchedRoute;
-  routeDisabled?: "scope_exceeded";
+  routeDisabled?: "scope_exceeded" | "escalated";
+  routeEscalation?: "asked" | "kept";
+  /** The matched route when Paws asked the route escalation question. */
+  escalationRoute?: MatchedRoute | { none: string };
   routeExceeded?: {
     runId: string;
     rule: string;

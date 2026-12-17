@@ -12,6 +12,7 @@ import {
   type StageLimits,
 } from "../core";
 import { startFreshBudgetSteps } from "./time-budget";
+import { ROUTE_ESCALATION_REASON, answerRouteEscalationSteps } from "./route-escalation";
 import { answerSplitSteps } from "./issue-split";
 import {
   agentTurnStageSteps,
@@ -275,11 +276,16 @@ export function questionEffects(
       yield* saveCheckpointSteps(q, item.id, { phase: "running", ...item.checkpoint, restartFrom });
     yield* consumeTurn(q, question);
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
+    const freshRun =
+      question.reason === ROUTE_ESCALATION_REASON &&
+      (yield* answerRouteEscalationSteps(q, question, input.now));
     yield* restartWithAnswers(
       q,
       question,
       handoffNote({ question: recovery.summary, answer: question.answer ?? "" }),
       `closeout-guidance:${question.id}`,
+      [],
+      freshRun,
     );
   }
   function* mergeHelp(q: Q, question: StoredQuestion): Steps<void> {
