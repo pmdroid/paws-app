@@ -80,6 +80,7 @@ export type LinkAskSpend = {
   stepUsd: number;
   grantedUsd: number;
   diff?: { lines: number; files: number };
+  split?: number;
   held: {
     reason: RestartReason;
     handoff: string;

@@ -138,7 +138,7 @@ export function* askWithLinkSteps(
     asker: { itemId: item.id, runId: input.runId, sessionId: item.sessionKey },
     kind: input.kind,
     head: input.head,
-    link: input.kind === "spend" ? "" : linkAskUrl(input.publicUrl!, item, input.kind),
+    link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
     ...(input.title === undefined ? {} : { title: input.title }),
     detail: input.detail,
     answerers,

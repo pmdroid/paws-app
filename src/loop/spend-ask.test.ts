@@ -145,7 +145,8 @@ test("a spend ask stores its spend and the held turn and offers Keep going and S
 
 test("Keep going grants the step and resumes the held turn with its reason and payload", async () => {
   const db = await setup();
-  const { question } = await askSpend(db, "https://paws.example/");
+  const { question, linkAsk } = await askSpend(db, "https://paws.example/");
+  expect(linkAsk.link).toBe("https://paws.example/dashboard/issues/PAS-7#spend-budget");
   expect(await fixRounds(db, "PAS-7")).toBe(0);
   expect(await decide(db, question.id, "continue")).toBe("answered");
   expect(await fixRounds(db, "PAS-7")).toBe(2);

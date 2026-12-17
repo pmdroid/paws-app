@@ -453,6 +453,21 @@ export interface StatusLinkAsk {
   rounds?: StatusReviewRounds;
   /** For a `risk` ask: what the Risk card shows beside Approve, Request changes and Stop. */
   risk?: StatusRiskAsk;
+  /** On the `spend` kind: the agent spend so far and what Keep going grants. */
+  spend?: StatusSpendAsk;
+}
+
+/** The agent spend budget an item reached, in US dollars. */
+export interface StatusSpendAsk {
+  spentUsd: number;
+  budgetUsd: number;
+  /** What Keep going adds to the budget. */
+  stepUsd: number;
+  runs: number;
+  /** The latest Closeout diff, when there is one. */
+  diff?: { lines: number; files: number };
+  /** Whether Split the issue is offered. */
+  split: boolean;
 }
 
 /**
@@ -2488,6 +2503,31 @@ function readLinkAsk(input: unknown, path: string): StatusLinkAsk {
       ? {}
       : { rounds: readReviewRounds(body.rounds, `${path}.rounds`) }),
     ...(body.risk === undefined ? {} : { risk: readRiskAsk(body.risk, `${path}.risk`) }),
+    ...(body.spend === undefined ? {} : { spend: readSpendAsk(body.spend, `${path}.spend`) }),
+  };
+}
+
+function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
+  const body = object(input, path);
+  const usd = (key: string) => {
+    const value = body[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+      throw new DashboardContractError(`${path}.${key} must be a number >= 0`);
+    return value;
+  };
+  const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
+  return {
+    ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
+    runs: count(body, "runs", path),
+    ...(diff
+      ? {
+          diff: {
+            lines: count(diff, "lines", `${path}.diff`),
+            files: count(diff, "files", `${path}.diff`),
+          },
+        }
+      : {}),
+    split: optionalBoolean(body, "split"),
   };
 }
 

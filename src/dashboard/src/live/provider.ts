@@ -130,6 +130,7 @@ import {
   type CloseoutStepRecord,
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
+  type LinkAskSpend,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
@@ -187,6 +188,7 @@ import {
   type StatusProject,
   type StatusPullRequest,
   type StatusQuestion,
+  type StatusSpendAsk,
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
@@ -440,6 +442,11 @@ async function readQuestionList(
       }),
     ),
   };
+}
+
+function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
+  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split: !!spend.split };
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {
@@ -2453,6 +2460,7 @@ export async function questionsFor(
                       limit: linkAsk.rounds.limit,
                     },
                   }),
+              ...(linkAsk.spend === null ? {} : { spend: spendAsk(linkAsk.spend) }),
             },
           }
         : {}),
