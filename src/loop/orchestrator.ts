@@ -832,7 +832,7 @@ import {
   repositoryCommentFilter,
   type PullCommentFilter,
 } from "./pull-comments";
-import { pullRequestScreenshots } from "./pull-screenshots";
+import { artifactScreenshots, pullRequestScreenshots } from "./pull-screenshots";
 import { closeoutEvidence, publishCloseoutArtifact } from "./pull-request-artifact";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -9790,7 +9790,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (newPublication)
       await (await openSessionProgress(this.sessionActivityState(), item))?.phase("publishing");
     const draft = facts.draft;
-    const screenshots = await pullRequestScreenshots({
+    const committed = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
       storage: this.evidenceStorage(),
@@ -9817,7 +9817,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         this.options.evidence?.publicUrl ?? null,
         this.now(),
       ),
-      screenshots,
+      screenshots: committed.section,
       credit: policy ? policyPullRequestCredit(policy) : "",
       findings: openFindingsSection(open),
     };
@@ -9938,6 +9938,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
           linked: Boolean(item.linkedPull),
           report,
+          attachments: (attach) =>
+            artifactScreenshots({
+              db: this.store,
+              itemId: item.id,
+              storage: this.evidenceStorage(),
+              committed,
+              attach,
+              ...(this.options.journal ? { journal: this.options.journal } : {}),
+            }),
           shown: published.pull.evidence ?? evidence,
           publishable: this.pullRequestPublishable(item.id),
           ...(this.options.journal ? { journal: this.options.journal } : {}),

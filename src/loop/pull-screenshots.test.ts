@@ -6,12 +6,18 @@ import path from "node:path";
 import { beginImplementRun, insertQueuedItem, saveEvidence, type EvidenceMediaType } from "../db";
 import {
   createFakeGitData,
+  createFakePullRequestArtifactAttachments,
   storeEvidenceFiles,
+  uploadPullRequestArtifactAttachment,
   type FakeGitData,
   type GitHubClient,
 } from "../github";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
-import { pullRequestScreenshots } from "./pull-screenshots";
+import {
+  artifactScreenshots,
+  pullRequestScreenshots,
+  type PullRequestScreenshots,
+} from "./pull-screenshots";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -71,6 +77,14 @@ function publish(
   git: FakeGitData,
   journal: string[] = [],
 ): Promise<string> {
+  return committedScreenshots(s, git, journal).then((screenshots) => screenshots.section);
+}
+
+function committedScreenshots(
+  s: Awaited<ReturnType<typeof setup>>,
+  git: FakeGitData,
+  journal: string[] = [],
+): Promise<PullRequestScreenshots> {
   const client: GitHubClient = {
     request: async (request) => git.respond(request) ?? { status: 404, body: null },
   };
@@ -91,6 +105,38 @@ function publish(
       }),
     journal: (line) => journal.push(line),
   });
+}
+
+function attach(
+  s: Awaited<ReturnType<typeof setup>>,
+  committed: PullRequestScreenshots,
+  journal: string[] = [],
+) {
+  const fake = createFakePullRequestArtifactAttachments();
+  const client: GitHubClient = {
+    request: async (request) => fake.respond(request) ?? { status: 404, body: null },
+  };
+  const section = () =>
+    artifactScreenshots({
+      db: s.db,
+      itemId: s.itemId,
+      storage: { root: s.root },
+      committed,
+      attach: async (file) =>
+        (
+          await uploadPullRequestArtifactAttachment({
+            client,
+            owner: "acme",
+            repo: "monorepo",
+            repositoryId: 4242,
+            number: 12,
+            ...file,
+            tokenProvider: { mode: "token", tokenFor: async () => "token" },
+          })
+        ).url,
+      journal: (line) => journal.push(line),
+    });
+  return { fake, section };
 }
 
 test("two images commit once on top of the evidence ref and link in publication order", async () => {
@@ -219,4 +265,53 @@ test("brackets in the display name are escaped", async () => {
   await s.add("Settings [dark] \\ wide", "brackets");
   const body = await publish(s, createFakeGitData());
   expect(body).toContain("![Settings \\[dark\\] \\\\ wide](");
+});
+
+test("artifact screenshots upload each row in order with its label", async () => {
+  const s = await setup();
+  const wide = await s.add("Settings [wide]", "wide");
+  const narrow = await s.add("Settings 390px", "narrow");
+  const committed = await committedScreenshots(s, createFakeGitData());
+  const { fake, section } = attach(s, committed);
+  expect(await section()).toBe(
+    [
+      "## Screenshots",
+      "![Settings \\[wide\\]](https://github.com/user-attachments/assets/1)",
+      "![Settings 390px](https://github.com/user-attachments/assets/2)",
+    ].join("\n\n"),
+  );
+  expect(fake.uploads.map((upload) => upload.query.name)).toEqual([`${wide}.png`, `${narrow}.png`]);
+  expect(committed.section).toContain("?raw=true");
+});
+
+test("a refused grant keeps the committed links with one journal line", async () => {
+  const s = await setup();
+  await s.add("Settings 1440px", "wide");
+  await s.add("Settings 390px", "narrow");
+  const committed = await committedScreenshots(s, createFakeGitData());
+  const journal: string[] = [];
+  const { fake, section } = attach(s, committed, journal);
+  fake.grantAnswer = { status: 403, message: "Resource not accessible by integration" };
+  expect(await section()).toBe(committed.section);
+  expect(fake.calls).toEqual(["grant"]);
+  expect(journal).toEqual([
+    expect.stringContaining("orchestrator.pullRequestArtifact.attachments"),
+  ]);
+});
+
+test("a selected row over GitHub's 10 MB image limit keeps its committed link while the others are attached", async () => {
+  const s = await setup();
+  await s.add("Settings 1440px", "w".repeat(10_000_001));
+  await s.add("Settings 390px", "narrow");
+  const committed = await committedScreenshots(s, createFakeGitData());
+  expect(committed.rows.map((row) => row.sizeBytes)).toEqual([10_000_001, 6]);
+  const { fake, section } = attach(s, committed);
+  expect(await section()).toBe(
+    [
+      "## Screenshots",
+      `![Settings 1440px](${committed.links[0]})`,
+      "![Settings 390px](https://github.com/user-attachments/assets/1)",
+    ].join("\n\n"),
+  );
+  expect(fake.uploads).toHaveLength(1);
 });

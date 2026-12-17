@@ -7,6 +7,25 @@ import { rejectedEvidenceIdsSteps } from "../questions";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
 
 export const PULL_REQUEST_SCREENSHOT_LIMIT = 20;
+const ATTACHMENT_IMAGE_LIMIT = 10_000_000;
+
+export type PullRequestScreenshots = { section: string; rows: StoredEvidence[]; links: string[] };
+
+export type AttachScreenshot = (file: {
+  name: string;
+  contentType: string;
+  bytes: Uint8Array;
+}) => Promise<string>;
+
+const NO_SCREENSHOTS: PullRequestScreenshots = { section: "", rows: [], links: [] };
+
+const screenshotSection = (rows: StoredEvidence[], links: string[]) =>
+  [
+    "## Screenshots",
+    ...rows.map(
+      (row, index) => `![${row.displayName.replace(/[\\[\]]/g, "\\$&")}](${links[index]})`,
+    ),
+  ].join("\n\n");
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
@@ -40,9 +59,9 @@ export async function pullRequestScreenshots(input: {
   repo: string;
   store: (files: { bytes: Uint8Array; extension: string }[]) => Promise<StoredEvidenceFiles>;
   journal?: (line: string) => void;
-}): Promise<string> {
+}): Promise<PullRequestScreenshots> {
   const rows = await pullRequestScreenshotRows(input.db, input.itemId);
-  if (rows.length === 0 || input.storage === undefined) return "";
+  if (rows.length === 0 || input.storage === undefined) return NO_SCREENSHOTS;
   const storage = input.storage;
   try {
     const files = await Promise.all(
@@ -53,13 +72,8 @@ export async function pullRequestScreenshots(input: {
     );
     const stored = await input.store(files);
     const base = `https://github.com/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/blob/${stored.commit}`;
-    return [
-      "## Screenshots",
-      ...rows.map((row, index) => {
-        const label = row.displayName.replace(/[\\[\]]/g, "\\$&");
-        return `![${label}](${base}/${stored.files[index]}?raw=true)`;
-      }),
-    ].join("\n\n");
+    const links = stored.files.map((file) => `${base}/${file}?raw=true`);
+    return { section: screenshotSection(rows, links), rows, links };
   } catch (error) {
     journalCaught(
       error,
@@ -68,7 +82,43 @@ export async function pullRequestScreenshots(input: {
       undefined,
       input.journal,
     );
-    return "";
+    return NO_SCREENSHOTS;
+  }
+}
+
+export async function artifactScreenshots(input: {
+  db: Db;
+  itemId: string;
+  storage: EvidenceStorage | undefined;
+  committed: PullRequestScreenshots;
+  attach: AttachScreenshot;
+  journal?: (line: string) => void;
+}): Promise<string> {
+  const { rows, links, section } = input.committed;
+  const storage = input.storage;
+  if (rows.length === 0 || storage === undefined) return section;
+  try {
+    const attached: string[] = [];
+    for (const [index, row] of rows.entries())
+      attached.push(
+        row.sizeBytes > ATTACHMENT_IMAGE_LIMIT
+          ? links[index]!
+          : await input.attach({
+              name: `${row.sha256}.${EXTENSIONS[row.mediaType]!}`,
+              contentType: row.mediaType,
+              bytes: await readEvidence(input.db, storage, row),
+            }),
+      );
+    return screenshotSection(rows, attached);
+  } catch (error) {
+    journalCaught(
+      error,
+      "orchestrator.pullRequestArtifact.attachments",
+      input.itemId,
+      "linking the committed screenshots",
+      input.journal,
+    );
+    return section;
   }
 }
 
