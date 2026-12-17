@@ -108,6 +108,7 @@ import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
+  lockJobClaimSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
 import { failWorkItemSteps, runnerWorkHasResultSteps, releaseRunCapacitySteps } from "../db";
@@ -811,7 +812,7 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
-import { holdAtSpendSteps, spendHoldSteps } from "./spend-budget";
+import { holdAtSpendSteps, spendHoldSteps, turnPendingSteps } from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
@@ -4579,7 +4580,10 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
-    if (loaded.state === "recovering" && (await this.heldAtSpend(loaded, payload))) return;
+    const taskMode = (await this.store.run((q) => getTaskSteps(q, loaded.id)))?.mode ?? null;
+    const response = this.options.linearTaskModes && isResponseTaskMode(taskMode);
+    if (loaded.state === "recovering" && !response && (await this.heldAtSpend(loaded, payload)))
+      return;
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -4720,16 +4724,19 @@ export class Orchestrator {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
     if (!storedExperimental(settings).itemSpendBudget) return false;
+    if (await this.store.run((q) => this.reattachableSteps(q, item))) return false;
+    if (await this.store.run((q) => turnPendingSteps(q, item.currentRunId, this.now())))
+      return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const file = await this.readRepositoryFile(item.id, repository);
-    if (file.kind === "unavailable" || file.error)
+    if (file.kind === "unavailable" || (file.error && !file.missing))
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
-    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {}, now: this.now() };
-    const hold = await this.store.run((q) => spendHoldSteps(q, item, limit));
+    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
+    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
@@ -4738,6 +4745,7 @@ export class Orchestrator {
     const publicUrl = this.options.publicUrl ?? null;
     const context = this.jobContexts.get(item.id);
     const held = await this.store.transaction(function* (q) {
+      yield* lockJobClaimSteps(q);
       if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
       return yield* holdAtSpendSteps(q, { ...input, publicUrl });
     });

@@ -4,9 +4,8 @@ import {
   itemAgentSpendSteps,
   latestRestartEventSteps,
   listLinkAsksSteps,
-  openRunnerWorkCommandSteps,
   publicationHeldWorkSteps,
-  type WorkItemRecord,
+  runnerWorkHasResultSteps,
   type LinkAskSpend,
   type Q,
   type Steps,
@@ -16,15 +15,18 @@ import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
 
+export function* turnPendingSteps(q: Q, runId: string | null, now: number): Steps<boolean> {
+  if (!runId || (yield* runnerWorkHasResultSteps(q, runId))) return runId !== null;
+  return (yield* publicationHeldWorkSteps(q, runId, now)) !== null;
+}
+
 export function* spendHoldSteps(
   q: Q,
-  { id: itemId, currentRunId: run }: Pick<WorkItemRecord, "id" | "currentRunId">,
-  input: { stepUsd: number | undefined; payload: object; now: number },
+  itemId: string,
+  input: { stepUsd: number | undefined; payload: object },
 ): Steps<Omit<LinkAskSpend, "diff"> | null> {
   const stepUsd = input.stepUsd ?? 60;
   if (stepUsd <= 0) return null;
-  if (run && (yield* openRunnerWorkCommandSteps(q, run))) return null;
-  if (run && (yield* publicationHeldWorkSteps(q, run, input.now))) return null;
   const granted = (yield* listLinkAsksSteps(q, itemId)).map((ask) => ask.spend?.grantedUsd ?? 0);
   const grantedUsd = Math.max(0, ...granted);
   const budgetUsd = grantedUsd + stepUsd;

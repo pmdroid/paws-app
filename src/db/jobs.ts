@@ -573,6 +573,14 @@ function* fairShareSteps(q: Q, workerId: string, now: number): Steps<FairShare> 
   return { holding, share, workers, heldBack: holding > share };
 }
 
+export function* lockJobClaimSteps(q: Q): Steps<void> {
+  yield* q.exec(
+    q.orm
+      .select({ lock: drizzleSql`pg_advisory_xact_lock(hashtextextended(${"job-claim"}, 0))` })
+      .from(drizzleSql`(SELECT 1) AS lock_scope`),
+  );
+}
+
 export function* claimNextJobSteps(q: Q, options: ClaimOptions = {}) {
   if (options.queues !== undefined && options.queues.length === 0) return null;
   return yield* q.transaction(function* (tx) {
