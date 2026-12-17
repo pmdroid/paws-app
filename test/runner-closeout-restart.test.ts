@@ -736,6 +736,49 @@ test("a kept Closeout command for another head is cancelled and the checks are p
   }
 }, 60_000);
 
+const ROUTE = {
+  name: "docs",
+  paths: ["docs/**"],
+  maxFiles: 3,
+  maxLines: 80,
+  highRiskGlobs: ["infra/**"],
+};
+
+test("a checks command carries the route, and one kept with another route is cancelled and placed again", async () => {
+  const f = await fixture(undefined, true);
+  try {
+    const checks = (signal: AbortSignal, closeoutRoute?: typeof ROUTE): RunAgentOptions => {
+      const { profile: _, ...accountless } = f.checks(signal);
+      return {
+        ...accountless,
+        checksCommand: { rulecheckMode: "enforce" },
+        ...(closeoutRoute ? { closeoutRoute } : {}),
+      };
+    };
+    const stale = await shutDownMidCommand(f, (signal) => checks(signal, ROUTE));
+    expect(stale).toMatchObject({ type: "checks", closeoutRoute: ROUTE });
+    await restartWithRunnerHolding(f);
+
+    const widened = { ...ROUTE, maxFiles: 4 };
+    const attempt = () =>
+      f.services.backend.forItem(f.item.id)(checks(new AbortController().signal, widened));
+    const resumed = attempt().catch(async (error: unknown) => {
+      if (!(error instanceof RunnerCapacityWait)) throw error;
+      await f.until(() => f.cancelAcknowledged());
+      return attempt();
+    });
+    await f.until(() => f.placed.length === 2);
+    expect(await f.commandCount("cancel")).toBe(1);
+    const placed = f.placed[1]!;
+    expect(placed).toMatchObject({ type: "checks", closeoutRoute: widened });
+    expect(placed.generation).toBe(stale.generation + 1);
+    await f.finish(placed, { closeoutReport: REPORT });
+    expect(await resumed).toMatchObject({ closeoutReport: REPORT });
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
 test("a verifying item whose runner lease ran past its grace re-verifies as before", async () => {
   const f = await fixture();
   try {
@@ -765,7 +808,7 @@ test("a verifying item whose runner lease ran past its grace re-verifies as befo
   }
 }, 60_000);
 
-test("a review command carries the brief and earlier findings", async () => {
+test("a review command carries the brief and earlier findings, and no route", async () => {
   const earlier = [
     {
       severity: "P1" as const,
@@ -782,6 +825,7 @@ test("a review command carries the brief and earlier findings", async () => {
     const running = f.services.backend.forItem(f.item.id)({
       ...options,
       reviewCommand: { base, brief: "Issue: PAS-1", earlier },
+      closeoutRoute: ROUTE,
     });
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
@@ -790,6 +834,7 @@ test("a review command carries the brief and earlier findings", async () => {
       brief: "Issue: PAS-1",
       earlier,
     });
+    expect("closeoutRoute" in command).toBe(false);
     await f.finish(command, { reviewText: REVIEW_TEXT });
     expect(await running).toMatchObject({ stopReason: "end_turn" });
   } finally {

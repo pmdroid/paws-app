@@ -393,6 +393,7 @@ import {
   type CiSource,
   type CarriedPass,
   type TurnPass,
+  type CloseoutRoute,
   broadTestCheck,
   candidatePolicyDigests,
   diskMirrorMain,
@@ -880,6 +881,7 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { closeoutFocus } from "./closeout-focus";
+import { closeoutRouteFor, commandRoute } from "./closeout-route";
 import {
   readRulecheckResult,
   incompleteReport,
@@ -5721,6 +5723,7 @@ export class Orchestrator {
           returned?.reason === "ci" ? await mainRerun((await this.itemHead(item)).repo) : null,
       });
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
+      const route = await this.closeoutRoute(item.id);
       const draft = await this.savedDraft(item.id);
       let prompt = implementPrompt({
         identifier: item.linearIdentifier,
@@ -5826,6 +5829,7 @@ export class Orchestrator {
         publishArtifact: await this.artifactPublisher(item),
         closeoutProgress: this.agentCloseoutHook(item, run.id),
         ...(focus ? { closeoutFocus: focus } : {}),
+        ...commandRoute(route),
         ...(draft ? { pullRequestDraft: draft } : {}),
         prepareInputFiles: this.prepareInputFiles(item, run.id),
         onEvent: (event, origin) => {
@@ -7352,6 +7356,7 @@ export class Orchestrator {
       ...recovery,
       progress,
     });
+    const route = await this.closeoutRoute(item.id);
     const request = {
       taskId: itemPathId(item),
       taskLabel: item.linearIdentifier,
@@ -7359,6 +7364,7 @@ export class Orchestrator {
       ...(mirror ? { mirror } : {}),
       baseSha: base,
       headSha: head,
+      ...(route ? { route } : {}),
     };
     const stopKeepalive =
       live && !live.refreshCloseout
@@ -7521,6 +7527,7 @@ export class Orchestrator {
                 },
               }
             : {}),
+          ...commandRoute(await this.closeoutRoute(item.id)),
           ...(draft ? { pullRequestDraft: draft } : {}),
           mainSha: input.base,
           ...(input.policy ? { commitPolicy: input.policy } : {}),
@@ -15733,6 +15740,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       profiles,
       requestedModels: Object.keys(requestedModels).length ? requestedModels : undefined,
     };
+  }
+
+  private async closeoutRoute(itemId: string): Promise<CloseoutRoute | undefined> {
+    const runId = (await this.store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
+    return runId ? closeoutRouteFor(await this.readProfileSnapshot(runId)) : undefined;
   }
 
   private readProfileSnapshot(runId: string): Promise<ProfileSnapshot | null> {
