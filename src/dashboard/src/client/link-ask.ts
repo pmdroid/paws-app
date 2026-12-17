@@ -98,7 +98,7 @@ export function linkAskCard(question: StatusQuestion): string {
       : ask.kind === "rounds"
         ? `<button class="btn primary" type="submit" name="decision" value="rethink"${disabled}>Rethink the approach</button><button class="btn" type="submit" name="decision" value="continue"${disabled}>Keep going</button><button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
         : ask.kind === "spend"
-          ? `<button class="btn primary" type="submit" name="decision" value="continue"${disabled}>${esc(keepGoingLabel(ask.spend?.stepUsd ?? 0))}</button>${ask.spend?.split ? `<button class="btn" type="submit" name="decision" value="split"${disabled}>Split the issue</button>` : ""}<button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
+          ? `<button class="btn primary" type="submit" name="decision" value="continue"${disabled}>${esc(keepGoingLabel(ask.spend))}</button>${ask.spend?.split ? `<button class="btn" type="submit" name="decision" value="split"${disabled}>Split the issue</button>` : ""}<button class="btn" type="submit" name="decision" value="stop"${disabled}>Stop</button>`
           : `<button class="btn primary" type="submit" name="decision" value="approve"${disabled}>${APPROVE[ask.kind]}</button><button class="btn" type="submit" name="decision" value="changes"${disabled}>${ask.kind === "bypass" ? "Send guidance" : ask.kind === "rule" ? "Send back" : "Request changes"}</button>`;
   return `<section id="${LINK_ASK_ANCHORS[ask.kind]}" class="closeout-result blocked link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><h2 id="link-ask-${esc(id)}">${HEADINGS[ask.kind]}</h2><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}${ask.rounds ? reviewRounds(ask.rounds) : ""}${ask.spend ? spendBudget(ask.spend) : ""}<p class="muted">${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[ask.kind]}</p><form class="link-ask-form" data-link-ask="${esc(id)}"><label class="field"><span>${NOTE_LABELS[ask.kind]}</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><div class="row wrap">${buttons}</div><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
@@ -125,13 +125,27 @@ function dollars(usd: number): string {
   return `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 }
 
-export function keepGoingLabel(stepUsd: number): string {
-  return `Keep going (+${dollars(stepUsd)})`;
+const turnCount = (count: number) => `${count} ${count === 1 ? "turn" : "turns"}`;
+
+export function keepGoingLabel(spend: StatusSpendAsk | undefined): string {
+  const raises = [
+    ...(spend?.underBudget ? [] : [dollars(spend?.stepUsd ?? 0)]),
+    ...(spend?.turns ? [turnCount(spend.turns.step)] : []),
+  ];
+  return `Keep going (+${raises.join(", +")})`;
 }
 
 function spendBudget(spend: StatusSpendAsk): string {
   const split = spend.split ? " <b>Split the issue</b> files smaller issues instead." : "";
-  return `<p class="muted"><b>Keep going</b> raises the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
+  const raises = [
+    ...(spend.underBudget
+      ? []
+      : [`the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}`]),
+    ...(spend.turns
+      ? [`the turn limit by ${spend.turns.step} to ${spend.turns.limit + spend.turns.step}`]
+      : []),
+  ];
+  return `<p class="muted"><b>Keep going</b> raises ${raises.join(" and ")}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
 }
 
 /** Each round with its commit and finding count, the findings still open, and what each choice does. */

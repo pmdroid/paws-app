@@ -14,7 +14,7 @@ let commits = 0;
 export default {
   covers: ["src/loop/spend-budget.ts", "src/questions/link-ask.ts"],
   summary:
-    "With limits.item_turns: 1, the fix after the first turn asks in Linear and starts no agent; Keep going (+1 turn) runs the held fix and the item merges.",
+    "With limits.item_turns: 1, a recovery after the first turn asks in Linear and starts no command; Keep going (+1 turn) runs one more turn and the item merges.",
   restoreCandidateCommits: true,
   files: {
     "widgets.txt": "round 0\n",
@@ -48,7 +48,9 @@ items:
               }),
             );
           }
-          return base.agentForItem(...args)(options);
+          const result = await base.agentForItem(...args)(options);
+          if (turns === 1) await options.beforeRecovery?.();
+          return result;
         },
     };
   },
@@ -83,13 +85,12 @@ items:
     const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
     const ask = await db.getLinkAsk(proof.store, question.id);
     proof.expect(
-      "the fix after one turn asks in Linear, names the turns, and starts no agent",
+      "a recovery after one turn asks in Linear, names the turns, and starts no command",
       asked &&
         turns === 1 &&
         (await proof.itemState()) === "awaiting_input" &&
         ask?.spend?.turns?.count === 1 &&
-        ask.detail.startsWith("It had 1 agent turn; the limit is 1.") &&
-        ask.spend.held.reason === "findings",
+        ask.detail.startsWith("It had 1 agent turn; the limit is 1."),
     );
     await proof.answerInLinear("Keep going (+1 turn)");
     const merged = await proof.waitFor(
@@ -98,9 +99,8 @@ items:
       120_000,
     );
     proof.expect(
-      "Keep going runs the held fix under the new limit of 2 and asks nothing more",
+      "Keep going runs one more turn under the new limit of 2 and asks nothing more",
       turns === 2 &&
-        proof.launches.at(-1)?.purpose === "fix" &&
         asks() === 1 &&
         (await db.getLinkAsk(proof.store, question.id))?.spend?.turns?.granted === 1,
     );

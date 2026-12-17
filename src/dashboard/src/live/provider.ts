@@ -446,9 +446,13 @@ async function readQuestionList(
 }
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
-  const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
+  const { spentUsd, budgetUsd, stepUsd, runs, diff, underBudget, turns } = spend;
   const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
+  return {
+    ...{ spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split },
+    ...(underBudget ? { underBudget } : {}),
+    ...(turns ? { turns: { count: turns.count, limit: turns.limit, step: turns.step } } : {}),
+  };
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {

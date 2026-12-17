@@ -11,6 +11,7 @@ import {
 import { restartSteps } from "./operations";
 import { holdAtSpendSteps, spendHoldSteps } from "./spend-budget";
 import { tempStore } from "../../test/pglite";
+import { withoutForeignKeys } from "../../test/pglite-fixtures";
 
 const NOW = 1_700_000_000_000;
 let close = async () => {};
@@ -89,12 +90,24 @@ async function askAtLimit(db: Db, item: { id: string; version: number }) {
   return { payload: elicitation.payload, ask: (await getLinkAsk(db, questionId))! };
 }
 
-test("14 implementer turns start and 15 hold; reviews and helpers don't count; 0 never holds; Keep going moves the next hold to 30", async () => {
+test("14 implementer turns start and 15 hold; reviews, helpers and task commands don't count; 0 never holds; Keep going moves the next hold to 30", async () => {
   const { db, item } = await setup();
   await spend(db, 1, "run-a", "claude", true);
   await db.transaction((q) =>
     recordAgentUsageSteps(q, () => undefined, {
       ...{ runId: "run-a", generation: null, commandId: "helper", itemId: "PAS-7" },
+      ...{ workspaceId: "ws", repository: null, agent: "claude", model: null, accountId: null },
+      observedAt: NOW,
+    }),
+  );
+  await withoutForeignKeys(db);
+  const answer = { runnerId: "r", runId: "run-a", generation: 1, envelope: {}, expiresAt: NOW };
+  await db.transaction((q) =>
+    q.exec(q.orm.insert(q.t.runnerCommand).values({ ...answer, id: "answer", kind: "task" })),
+  );
+  await db.transaction((q) =>
+    recordAgentUsageSteps(q, () => undefined, {
+      ...{ runId: "run-a", generation: 1, commandId: "answer", itemId: "PAS-7" },
       ...{ workspaceId: "ws", repository: null, agent: "claude", model: null, accountId: null },
       observedAt: NOW,
     }),

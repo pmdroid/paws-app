@@ -221,6 +221,23 @@ test("the spend card offers Keep going with the step, Split when available, and 
   expect(empty).not.toContain("Commit <span");
 });
 
+test("the spend card names the turn allowance on turn-only and combined holds", () => {
+  const issue = { view: "issues", id: "ENG-103" } as const;
+  const held = (extra: object) => {
+    const snapshot = withSpend("", false);
+    const ask = snapshot.questions[0]!.linkAsk!;
+    ask.spend = { ...ask.spend!, ...extra };
+    return render(model({ snapshot, route: issue })).content;
+  };
+  const turns = { count: 15, limit: 15, step: 15 };
+  const only = held({ underBudget: true, turns });
+  expect(only).toContain('value="continue">Keep going (+15 turns)</button>');
+  expect(only).toContain("<b>Keep going</b> raises the turn limit by 15 to 30.");
+  const both = held({ turns });
+  expect(both).toContain('value="continue">Keep going (+$60, +15 turns)</button>');
+  expect(both).toContain("raises the budget by $60 to $120 and the turn limit by 15 to 30.");
+});
+
 test("Needs you shows a high-risk item with a Review risk button", () => {
   const html = render(model({ snapshot: withRisk() })).content;
   expect(html).toContain('href="/issues/ENG-103#risk"');

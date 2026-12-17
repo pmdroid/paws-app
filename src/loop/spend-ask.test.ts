@@ -67,9 +67,10 @@ async function setup() {
   return db;
 }
 
-async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0) {
+async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0, extra = {}) {
   const item = (await getWorkItem(db, "PAS-7"))!;
   const spend = {
+    ...extra,
     spentUsd: 60 + grantedUsd,
     runs: 2,
     budgetUsd: 60,
@@ -193,6 +194,11 @@ test("without a public link, Linear labels choose Keep going and Stop and free t
   expect((await getLinkAsk(db, second.question.id))?.spend?.grantedUsd).toBe(60);
   expect(await linearReply(db, "Keep going (+$60)", null)).toBe(true);
   expect((await getWorkItem(db, "PAS-7"))?.state).toBe("queued");
+  const turns = { count: 15, limit: 15, step: 15, granted: 0 };
+  const turnOnly = await askSpend(db, null, 60, { underBudget: true, turns });
+  expect(await linearReply(db, "Keep going (+15 turns)", turnOnly.question)).toBe(true);
+  expect(await linearReply(db, "Keep going (+15 turns)", null)).toBe(true);
+  expect((await getLinkAsk(db, turnOnly.question.id))?.spend?.turns?.granted).toBe(15);
   const third = await askSpend(db, null, 60);
   expect(await linearReply(db, "Stop", third.question)).toBe(true);
   expect((await getWorkItem(db, "PAS-7"))?.state).toBe("failed");

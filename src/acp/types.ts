@@ -103,6 +103,7 @@ export type AgentIdentity = { session: string; model: string; provider: string; 
 
 export interface RunAgentOptions {
   turnRecoveries?: number | undefined;
+  beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
