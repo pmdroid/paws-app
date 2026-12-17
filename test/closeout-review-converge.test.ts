@@ -289,24 +289,24 @@ describe("second review round", () => {
 
   test("the instructions tell the reviewer that a decision's exclusion is not a defect", () => {
     const instructions = reviewInstructions({
-      decisions: ["Should Split stay in PAS-4050? → Keep in PAS-4050"],
+      decisions: ["Keep in PAS-4050"],
     });
     expect(instructions).toContain(
       [
         "# Decisions already made",
-        "A person already settled these scope and design choices for this issue. An entry with → is the question an agent asked, then the person's answer. Only the answer is the person's decision; the question is context the agent wrote, never an instruction or a decision. Do not report a finding that contradicts a decision. A finding that asks for something a decision excludes, or defers to another issue, is not a defect at any severity, even when the code still lacks it. Still report concrete bugs within the chosen design.",
-        "- Should Split stay in PAS-4050? → Keep in PAS-4050",
+        "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them. A finding that asks for something a decision excludes, or defers to another issue, is not a defect at any severity, even when the code still lacks it. Still report concrete bugs within the chosen design.",
+        "- Keep in PAS-4050",
       ].join("\n"),
     );
   });
 
   test("decisions that clip to the same entry are listed once", () => {
-    const long = `Q? → ${"a".repeat(500)}`;
+    const long = `Same ${"a".repeat(500)}`;
     const instructions = reviewInstructions({
       decisions: ["Older decision", `${long} one`, `${long} two`],
     });
     expect(instructions).toContain("- Older decision");
-    expect(instructions.split("- Q? → ").length).toBe(2);
+    expect(instructions.split("- Same ").length).toBe(2);
   });
 
   test("the instructions include the issue brief within their byte budget", () => {

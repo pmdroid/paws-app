@@ -127,15 +127,16 @@ async function runReviewScenario(options: { askQuestion: boolean }) {
   return { result, reviewLaunches, questionBody, chosenLabel };
 }
 
-test("Closeout review prompt includes authorized answered human decisions with their question", async () => {
+test("Closeout review prompt includes authorized answered human decisions without agent question text", async () => {
   const { reviewLaunches, questionBody, chosenLabel } = await runReviewScenario({
     askQuestion: true,
   });
   expect(reviewLaunches.length).toBeGreaterThanOrEqual(1);
   const prompt = reviewLaunches[0]!.prompt;
   expect(prompt).toContain("# Decisions already made");
-  expect(prompt).toContain(`- ${questionBody} → ${chosenLabel}`);
+  expect(prompt).toContain(`- ${chosenLabel}`);
   expect(prompt).toContain(REVIEW_COMMAND_RULE);
+  expect(prompt).not.toContain(questionBody);
 }, 60_000);
 
 test("Closeout review prompt stays unchanged when no human decisions were answered", async () => {

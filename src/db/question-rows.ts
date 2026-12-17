@@ -310,7 +310,6 @@ export type AnsweredReviewDecisionRow = {
   id: string;
   kind: string;
   reason: string | null;
-  body: string;
   options: string | null;
   answer: string | null;
   answeredBy: string | null;
@@ -328,7 +327,6 @@ export function* answeredReviewDecisionRowsSteps(
         id: question.id,
         kind: question.kind,
         reason: question.reason,
-        body: question.body,
         options: jsonText(question.options) as SQL<string | null>,
         answer: question.answer,
         answeredBy: question.answeredBy,
