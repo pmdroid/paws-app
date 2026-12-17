@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { formatStoredPullRequestCloseout } from "../closeout";
-import { createFakePullRequestArtifacts, publishedPullRequestBody } from "../github";
+import {
+  createFakePullRequestArtifactAttachments,
+  createFakePullRequestArtifacts,
+  publishedPullRequestBody,
+} from "../github";
 import {
   closeoutEvidence,
   publishCloseoutArtifact,
@@ -19,8 +23,13 @@ const REPORT: CloseoutReport = {
   findings: "**Open findings**\n\n- P2 src/export.ts: export drops a header row",
 };
 
-function setup(linked = false) {
+function setup(
+  linked = false,
+  attachments?: Parameters<typeof publishCloseoutArtifact>[0]["attachments"],
+) {
   const artifacts = createFakePullRequestArtifacts();
+  const uploads = createFakePullRequestArtifactAttachments();
+  const repositoryReads: string[] = [];
   const patches: { title: string; body: string }[] = [];
   const journal: string[] = [];
   const comments = [{ id: 0, body: "Looks good" }];
@@ -33,8 +42,12 @@ function setup(linked = false) {
         tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
         client: {
           async request(request) {
-            const answered = artifacts.respond(request);
+            const answered = artifacts.respond(request) ?? uploads.respond(request);
             if (answered) return answered;
+            if (request.method === "GET" && request.path === "/repos/acme/monorepo") {
+              repositoryReads.push(request.path);
+              return { status: 200, body: { id: 4242 } };
+            }
             if (request.method === "PATCH" && request.path === "/repos/acme/monorepo/pulls/12") {
               patches.push(request.body as { title: string; body: string });
               return { status: 200, body: {} };
@@ -58,11 +71,12 @@ function setup(linked = false) {
       description: "What/why",
       linked,
       report: REPORT,
+      ...(attachments ? { attachments } : {}),
       shown: closeoutEvidence(REPORT),
       journal: (line) => journal.push(line),
     });
   };
-  return { artifacts, patches, journal, comments, publish };
+  return { artifacts, uploads, repositoryReads, patches, journal, comments, publish };
 }
 
 const URL = "https://github.com/acme/monorepo/pull/12/artifacts/1";
@@ -122,4 +136,32 @@ test("a linked pull request keeps one linked report comment, and a later refusal
   expect(await f.publish("d".repeat(40))).toBe(closeoutEvidence(REPORT));
   expect(f.comments[2]!.body).toBe(comment(closeoutEvidence(REPORT), "d".repeat(40)));
   expect(f.journal).toHaveLength(1);
+});
+
+test("attached screenshots replace the committed links in the artifact only, reading the repository id once", async () => {
+  const f = setup(false, async (attach) => {
+    const png = { contentType: "image/png", bytes: new Uint8Array([1]) };
+    const first = await attach({ name: "a.png", ...png });
+    return `## Screenshots\n\n![a](${first})\n\n![b](${await attach({ name: "b.png", ...png })})`;
+  });
+  expect(await f.publish("a".repeat(40))).toBe(SHORT);
+  expect(f.repositoryReads).toHaveLength(1);
+  expect(f.uploads.grants.map((grant) => grant.path)).toEqual([
+    "/repositories/4242/pulls/12/artifacts/attachment-uploads",
+    "/repositories/4242/pulls/12/artifacts/attachment-uploads",
+  ]);
+  const body = f.artifacts.artifacts[0]!.body;
+  expect(body).toContain("![a](https://github.com/user-attachments/assets/1)");
+  expect(body).toContain("![b](https://github.com/user-attachments/assets/2)");
+  expect(body).not.toContain(REPORT.screenshots);
+  expect(f.patches).toEqual([
+    {
+      title: "Export rows",
+      body: publishedPullRequestBody({
+        issue: "DEP-686",
+        description: "What/why",
+        evidence: SHORT,
+      }),
+    },
+  ]);
 });

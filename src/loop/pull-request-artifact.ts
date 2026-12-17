@@ -1,12 +1,15 @@
 import {
+  acquireOperationToken,
   editPullRequestComment,
   listPullRequestComments,
   publishedPullRequestBody,
   publishPullRequestArtifact,
   updatePullRequestText,
+  uploadPullRequestArtifactAttachment,
   type PublishPullRequestArtifactInput,
 } from "../github";
 import { journalCaught } from "../journal";
+import type { AttachScreenshot } from "./pull-screenshots";
 
 type PullTarget = PublishPullRequestArtifactInput extends infer T
   ? T extends unknown
@@ -53,6 +56,32 @@ async function writeLinkedComment(
   return edits.some(({ each }) => each.body.includes(marker));
 }
 
+async function readRepositoryId(pull: PullTarget): Promise<number> {
+  const read = await pull.client.request({
+    method: "GET",
+    path: `/repos/${encodeURIComponent(pull.owner)}/${encodeURIComponent(pull.repo)}`,
+    token: await acquireOperationToken(pull, "pr"),
+    ...(pull.signal ? { signal: pull.signal } : {}),
+  });
+  const id = (read.body as { id?: unknown } | null)?.id;
+  if (read.status !== 200 || typeof id !== "number")
+    throw new Error(`Could not read ${pull.owner}/${pull.repo} (${read.status})`);
+  return id;
+}
+
+function attachTo(pull: PullTarget): AttachScreenshot {
+  let repositoryId: Promise<number> | undefined;
+  return async (file) => {
+    repositoryId ??= readRepositoryId(pull);
+    const uploaded = await uploadPullRequestArtifactAttachment({
+      ...pull,
+      ...file,
+      repositoryId: await repositoryId,
+    });
+    return uploaded.url;
+  };
+}
+
 export async function publishCloseoutArtifact(input: {
   pull: PullTarget;
   itemId: string;
@@ -62,6 +91,7 @@ export async function publishCloseoutArtifact(input: {
   description?: string;
   linked?: boolean;
   report: CloseoutReport;
+  attachments?: (attach: AttachScreenshot) => Promise<string>;
   shown: string;
   publishable?: () => Promise<boolean>;
   journal?: (line: string) => void;
@@ -78,10 +108,13 @@ export async function publishCloseoutArtifact(input: {
       input.journal,
     );
   try {
+    const screenshots = input.attachments
+      ? await input.attachments(attachTo(pull))
+      : report.screenshots;
     const artifact = await publishPullRequestArtifact({
       ...pull,
       name: CLOSEOUT_ARTIFACT_NAME,
-      body: join([report.closeout, report.visualReview, report.screenshots, report.findings]),
+      body: join([report.closeout, report.visualReview, screenshots, report.findings]),
       commitOid: head,
     });
     const link = ` · [Closeout report](<${artifact.url}>)`;
