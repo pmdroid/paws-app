@@ -4,6 +4,9 @@ import {
   itemAgentSpendSteps,
   latestRestartEventSteps,
   listLinkAsksSteps,
+  openRunnerWorkCommandSteps,
+  publicationHeldWorkSteps,
+  type WorkItemRecord,
   type LinkAskSpend,
   type Q,
   type Steps,
@@ -11,19 +14,17 @@ import {
 import { askWithLinkSteps } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
 
-const DEFAULT_ITEM_SPEND_USD = 60;
-
-const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|retry)$/;
-
-type SpendHold = Omit<LinkAskSpend, "diff">;
+const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
 
 export function* spendHoldSteps(
   q: Q,
-  itemId: string,
-  input: { stepUsd: number | undefined; payload: object },
-): Steps<SpendHold | null> {
-  const stepUsd = input.stepUsd ?? DEFAULT_ITEM_SPEND_USD;
+  { id: itemId, currentRunId: run }: Pick<WorkItemRecord, "id" | "currentRunId">,
+  input: { stepUsd: number | undefined; payload: object; now: number },
+): Steps<Omit<LinkAskSpend, "diff"> | null> {
+  const stepUsd = input.stepUsd ?? 60;
   if (stepUsd <= 0) return null;
+  if (run && (yield* openRunnerWorkCommandSteps(q, run))) return null;
+  if (run && (yield* publicationHeldWorkSteps(q, run, input.now))) return null;
   const granted = (yield* listLinkAsksSteps(q, itemId)).map((ask) => ask.spend?.grantedUsd ?? 0);
   const grantedUsd = Math.max(0, ...granted);
   const budgetUsd = grantedUsd + stepUsd;
@@ -51,7 +52,7 @@ export function* holdAtSpendSteps(q: Q, input: Hold & { now: number }): Steps<bo
   const { itemId, version, ...ask } = input;
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item?.sessionKey || item.version !== version || item.cancelRequested) return false;
-  if (item.state !== "queued" && item.state !== "running") return false;
+  if (!["queued", "running", "recovering"].includes(item.state)) return false;
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
   const { question } = yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });
   if (item.state === "queued") yield* awaitQuestionSteps(q, item, question, input.now);

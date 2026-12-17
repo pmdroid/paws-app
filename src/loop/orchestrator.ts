@@ -4579,6 +4579,7 @@ export class Orchestrator {
     const sessionId = loaded.sessionKey;
     if (sessionId && (await this.store.run((q) => getLinearSessionSteps(q, sessionId))))
       await this.store.transaction((q) => activateLinearItemSteps(q, sessionId, loaded.id));
+    if (loaded.state === "recovering" && (await this.heldAtSpend(loaded, payload))) return;
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -4659,6 +4660,7 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
+      if (loaded.state !== "recovering" && (await this.heldAtSpend(item, payload))) return;
       const prepared = await placeIssueVm?.(item, true);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -4685,7 +4687,6 @@ export class Orchestrator {
         );
         return undefined;
       });
-      if (await this.heldAtSpend(item, payload)) return;
       await this.runItem(item, handoff, freshRun(item));
     } catch (error) {
       if (
@@ -4724,18 +4725,22 @@ export class Orchestrator {
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
     this.waitForPolicyRead(key);
     const file = await this.readRepositoryFile(item.id, repository);
-    if (file.kind === "unavailable")
+    if (file.kind === "unavailable" || file.error)
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
-    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
-    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
+    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {}, now: this.now() };
+    const hold = await this.store.run((q) => spendHoldSteps(q, item, limit));
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
     const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
     const input = { itemId: item.id, version: item.version, spend, now: this.now() };
     const publicUrl = this.options.publicUrl ?? null;
-    const held = await this.store.transaction((q) => holdAtSpendSteps(q, { ...input, publicUrl }));
+    const context = this.jobContexts.get(item.id);
+    const held = await this.store.transaction(function* (q) {
+      if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
+      return yield* holdAtSpendSteps(q, { ...input, publicUrl });
+    });
     await this.flush();
     return held;
   }

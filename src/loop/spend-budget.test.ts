@@ -35,8 +35,9 @@ async function spend(db: Db, usd: number, runId = "run-a", agent = "claude", rev
 }
 
 const held = { itemId: "PAS-7", runId: "r", reason: "findings", fixRounds: 2, handoff: "Fix." };
+const ITEM = { id: "PAS-7", currentRunId: null };
 const check = (db: Db, stepUsd?: number) =>
-  db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd, payload: held }));
+  db.run((q) => spendHoldSteps(q, ITEM, { stepUsd, payload: held, now: NOW }));
 
 test("$59 starts and $60 holds; runs and agents add up, reviews don't; 0 never holds", async () => {
   const { db } = await setup();
@@ -57,14 +58,8 @@ test("a queued item moves to awaiting_input with the spend question, and Keep go
   const { db, item } = await setup();
   await spend(db, 60);
   const hold = (await check(db))!;
-  expect(
-    await db.transaction((q) =>
-      holdAtSpendSteps(q, {
-        ...{ itemId: item.id, version: item.version, spend: hold },
-        ...{ publicUrl: null, now: NOW },
-      }),
-    ),
-  ).toBe(true);
+  const input = { itemId: item.id, version: item.version, spend: hold, publicUrl: null, now: NOW };
+  expect(await db.transaction((q) => holdAtSpendSteps(q, input))).toBe(true);
   const waiting = { state: "awaiting_input", version: item.version + 1 };
   expect(await getWorkItem(db, item.id)).toMatchObject(waiting);
   const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation")!;
@@ -72,7 +67,6 @@ test("a queued item moves to awaiting_input with the spend question, and Keep go
   const { questionId } = elicitation.payload as { questionId: string };
   const ask = (await getLinkAsk(db, questionId))!;
   await db.transaction((q) => grantSpendSteps(q, ask));
-  expect(await check(db)).toBeNull();
   await spend(db, 59);
   expect(await check(db)).toBeNull();
   await spend(db, 1);
@@ -84,6 +78,6 @@ test("a deferred retry keeps the reason of the restart it retries", async () => 
   await db.transaction((q) => restartSteps(q, item, { reason: "ci", body: "Fix CI.", now: NOW }));
   await spend(db, 60);
   const payload = { ...held, reason: "transient_failure", retry: 1 };
-  const hold = await db.run((q) => spendHoldSteps(q, "PAS-7", { stepUsd: 60, payload }));
-  expect(hold?.held).toMatchObject({ reason: "ci", payload: { fixRounds: 0 } });
+  const hold = await db.run((q) => spendHoldSteps(q, item, { stepUsd: 60, payload, now: NOW }));
+  expect(hold?.held).toMatchObject({ reason: "ci", payload: { fixRounds: 0, retry: 1 } });
 });
