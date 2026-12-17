@@ -10,7 +10,7 @@ import {
 } from "../db";
 import { askWithLinkSteps } from "./link-ask";
 
-export const DEFAULT_ITEM_SPEND_USD = 60;
+const DEFAULT_ITEM_SPEND_USD = 60;
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
 
