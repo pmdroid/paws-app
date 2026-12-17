@@ -16,6 +16,18 @@ import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
 
+export class SpendSplitSpent extends Error {
+  constructor() {
+    super("The split turn already started past the agent spend budget.");
+  }
+}
+
+export function spendSplitSpentIn(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause)
+    if (cause instanceof SpendSplitSpent) return true;
+  return false;
+}
+
 export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
   const runId = item.currentRunId;
   if (!runId || (yield* runnerHoldsRunWorkSteps(q, runId, now))) return !!runId;

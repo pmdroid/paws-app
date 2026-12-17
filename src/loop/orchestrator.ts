@@ -815,7 +815,13 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
-import { holdAtSpendSteps, spendHoldSteps, turnPendingSteps } from "./spend-budget";
+import {
+  holdAtSpendSteps,
+  spendHoldSteps,
+  SpendSplitSpent,
+  spendSplitSpentIn,
+  turnPendingSteps,
+} from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
@@ -1394,7 +1400,6 @@ export class Orchestrator {
     (options: RunAgentOptions) => Promise<RunAgentResult>
   >();
   private readonly leasedJobs = new Map<string, Job>();
-  private readonly spendSteps = new Map<string, number | undefined>();
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
   private readonly turnWaiters = new Map<string, Set<number>>();
@@ -4742,7 +4747,6 @@ export class Orchestrator {
     if (file.kind === "unavailable" || (file.error && !file.missing))
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
-    this.spendSteps.set(item.id, file.limits?.item_spend_usd);
     const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
     if (hold === null) return false;
@@ -6165,6 +6169,7 @@ export class Orchestrator {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
         } else if (
           githubFault ||
+          spendSplitSpentIn(error) ||
           error instanceof RunnerSetupRequired ||
           capacityWaitIn(error) ||
           isTransient(error) ||
@@ -13562,9 +13567,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const payload = this.leasedJobs.get(itemId)?.payload ?? {};
     const granted = readString(payload, "spendSplit");
     if (!(yield* consumeSpendSplitSteps(q, itemId, granted, this.now()))) {
-      const stepUsd = this.spendSteps.get(itemId);
-      if (yield* spendHoldSteps(q, itemId, { stepUsd, payload }))
-        throw new Error("The split turn already started past the agent spend budget.");
+      const stepUsd = (yield* getLinkAskSteps(q, granted!))?.spend?.stepUsd;
+      if (yield* spendHoldSteps(q, itemId, { stepUsd, payload })) throw new SpendSplitSpent();
     }
     yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
   }

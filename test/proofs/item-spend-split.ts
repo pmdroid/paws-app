@@ -6,11 +6,6 @@ import { ACME, type Proof } from "./harness";
 
 const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
 const TITLE = "This item reached its agent spend budget.";
-const part = (title: string) => ({
-  ...{ title, problem: `${title} is half the work.`, evidence: "The item spent $60." },
-  ...{ change: [`decided: Only ${title.toLowerCase()}.`], hardCases: "n/a, because none." },
-  ...{ acceptance: ["bun run check passes"], leaveAlone: "The other half.", sizeBudget: 200 },
-});
 let staged = 0;
 let redispatch: string | undefined;
 
@@ -18,7 +13,7 @@ export default {
   ...spendBudget,
   covers: ["src/loop/spend-budget.ts", "src/loop/link-ask.ts", "src/db/link-asks.ts"],
   summary:
-    "Split on the spend question starts one split turn past the budget, survives a staging failure before assignment, and the next turn asks again.",
+    "Split on the spend question survives a staging failure, starts one split turn past the budget, and a failover after a tool call asks again instead of failing.",
   remoteExecution: (store) => {
     const base = spendBudget.remoteExecution(store)!;
     return {
@@ -35,29 +30,24 @@ export default {
             const dispatch = () =>
               store.transaction((q) => onDispatch!(q, item!.currentRunId!, "proof-runner"));
             if (onDispatch) await dispatch();
-            if (onDispatch && split && redispatch === undefined)
+            if (onDispatch && split) {
+              const update = {
+                sessionUpdate: "tool_call",
+                toolCallId: "t",
+                title: "Edit",
+              } as const;
+              await options.onEvent?.({ type: "session_update", sessionId: "s", update });
               redispatch = await dispatch().then(
                 () => "assigned",
                 (error: Error) => error.message,
               );
+              await dispatch();
+            }
           }
           return base.agentForItem()(options);
         },
     };
   },
-  agent: (input) =>
-    JSON.stringify(input).includes("propose_split with at most")
-      ? [
-          {
-            type: "host_tool",
-            name: "propose_split",
-            arguments: {
-              sameFiles: true,
-              subIssues: [part("Count shelves"), part("Count aisles")],
-            },
-          },
-        ]
-      : spendBudget.agent(input),
   async run(proof) {
     await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
     await proof.store.transaction((q) =>
@@ -81,33 +71,17 @@ export default {
     );
     const before = proof.launches.length;
     await proof.answerInLinear("Split the issue");
-    const proposed = await proof.waitFor("the split is asked in Linear", () =>
-      proof.linear.questions.some((asked) => asked.body.includes("proposes splitting")),
-    );
-    const ask = await db.getLinkAsk(proof.store, question.id);
-    const ran = () => proof.launches.filter((launch) => proof.toolResults(launch).length > 0);
-    const launched = proof.launches.length;
-    proof.expect(
-      "after one staging failure the retry keeps the permission, one split turn runs past the budget, its assignment uses the permission, and a second assignment is refused",
-      proposed &&
-        staged === 2 &&
-        launched === before + 2 &&
-        ran().length === 1 &&
-        ask?.decision === "split" &&
-        typeof ask.spend?.splitStartedAt === "number" &&
-        redispatch === "The split turn already started past the agent spend budget.",
-      {
-        staged,
-        redispatch,
-        launches: proof.launches.map(({ purpose }) => purpose),
-        spend: ask?.spend,
-      },
-    );
-    await proof.answerInLinear("Keep as one issue");
     const again = await proof.waitFor("the spend question is asked again", () => asks().length > 1);
+    const ask = await db.getLinkAsk(proof.store, question.id);
     proof.expect(
-      "the next turn past the budget asks again and starts no agent",
-      again && proof.launches.length === launched && (await proof.itemState()) === "awaiting_input",
+      "the retry after a staging failure uses the permission at assignment, a failover reassignment after a tool call is refused, and the item asks again instead of failing",
+      again &&
+        staged === 2 &&
+        proof.launches.slice(before).every((launch) => !proof.toolResults(launch).length) &&
+        typeof ask?.spend?.splitStartedAt === "number" &&
+        redispatch === "The split turn already started past the agent spend budget." &&
+        (await proof.itemState()) === "awaiting_input",
+      { staged, redispatch, state: await proof.itemState(), spend: ask?.spend },
     );
   },
 } satisfies Proof;
