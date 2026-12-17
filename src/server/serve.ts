@@ -790,7 +790,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === "/api/settings/agents" ||
               path === SPLIT_SETTINGS_PATH ||
               path === PLANNING_SETTINGS_PATH ||
-              path === EXPERIMENTAL_SETTINGS_PATH) &&
+              path === EXPERIMENTAL_SETTINGS_PATH ||
+              path === ITEM_LIMIT_SETTINGS_PATH) &&
             request.method === "GET"
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
