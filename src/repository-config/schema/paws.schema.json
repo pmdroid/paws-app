@@ -62,7 +62,8 @@
         "turn_recoveries": { "type": "integer", "minimum": 0, "maximum": 5 },
         "stop_hook_refusals": { "type": "integer", "minimum": 1, "maximum": 10 },
         "closeout_unavailable": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "item_spend_usd": { "type": "number", "minimum": 0, "maximum": 10000 }
+        "item_spend_usd": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "item_turns": { "type": "integer", "minimum": 0, "maximum": 1000 }
       }
     },
     "merge": {

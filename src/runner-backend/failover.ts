@@ -338,6 +338,7 @@ export async function runWithFailover(
         input.itemId,
         "retrying runner failure",
       );
+      await input.beforeRecovery?.();
       if (approved) basePrompt = `${basePrompt}\n\nContinuation instructions:\n${approved}`;
       recovery = { error, basePrompt };
       if (usageLimit) {

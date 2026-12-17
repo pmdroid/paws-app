@@ -75,6 +75,7 @@ describe("parseRepositoryConfig", () => {
       stop_hook_refusals: 1,
       closeout_unavailable: 10,
       item_spend_usd: 60,
+      item_turns: 15,
     };
     expect(parseRepositoryConfig(`version: 1\nlimits: ${JSON.stringify(limits)}`).limits).toEqual(
       limits,
@@ -111,6 +112,9 @@ describe("parseRepositoryConfig", () => {
     "item_spend_usd: 10001",
     'item_spend_usd: "60"',
     "item_spend_usd: .nan",
+    "item_turns: -1",
+    "item_turns: 1001",
+    "item_turns: 1.5",
     "unknown: 1",
   ])("rejects invalid limits entry %s", (entry) => {
     expect(parseRepositoryConfig(`version: 1\nlimits: { ${entry} }`).error).toContain("/limits");

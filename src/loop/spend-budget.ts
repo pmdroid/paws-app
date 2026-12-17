@@ -2,6 +2,7 @@ import { RESTART_REASONS } from "../core";
 import {
   getWorkItemSteps,
   itemAgentSpendSteps,
+  itemAgentTurnsSteps,
   latestRestartEventSteps,
   listLinkAsksSteps,
   publicationHeldWorkSteps,
@@ -25,20 +26,27 @@ export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Step
 export function* spendHoldSteps(
   q: Q,
   itemId: string,
-  input: { stepUsd: number | undefined; payload: object },
+  input: { stepUsd: number | undefined; stepTurns?: number; payload: object },
 ): Steps<Omit<LinkAskSpend, "diff"> | null> {
   const stepUsd = input.stepUsd ?? 60;
-  if (stepUsd <= 0) return null;
-  const granted = (yield* listLinkAsksSteps(q, itemId)).map((ask) => ask.spend?.grantedUsd ?? 0);
-  const grantedUsd = Math.max(0, ...granted);
+  const step = input.stepTurns ?? 15;
+  if (stepUsd <= 0 && step <= 0) return null;
+  const asks = (yield* listLinkAsksSteps(q, itemId)).map((ask) => ask.spend);
+  const grantedUsd = Math.max(0, ...asks.map((spend) => spend?.grantedUsd ?? 0));
+  const granted = Math.max(0, ...asks.map((spend) => spend?.turns?.granted ?? 0));
   const budgetUsd = grantedUsd + stepUsd;
   const { micros, runs } = yield* itemAgentSpendSteps(q, itemId);
-  if (micros < Math.round(budgetUsd * 1_000_000)) return null;
+  const count = step > 0 ? yield* itemAgentTurnsSteps(q, itemId) : 0;
+  const overSpend = stepUsd > 0 && micros >= Math.round(budgetUsd * 1_000_000);
+  const overTurns = step > 0 && count >= granted + step;
+  if (!overSpend && !overTurns) return null;
   const payload = input.payload as Record<string, unknown>;
   const reason = (value: unknown) => RESTART_REASONS.find((known) => known === value);
   const restarted = reason((yield* latestRestartEventSteps(q, itemId))?.reason);
   return {
     ...{ spentUsd: Math.round(micros / 10_000) / 100, runs, budgetUsd, stepUsd, grantedUsd },
+    ...(overSpend ? {} : { underBudget: true }),
+    ...(overTurns ? { turns: { count, limit: granted + step, step, granted } } : {}),
     held: {
       reason: reason(payload.reason) ?? restarted ?? "answer",
       handoff: typeof payload.handoff === "string" ? payload.handoff : "",

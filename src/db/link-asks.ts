@@ -81,6 +81,8 @@ export type LinkAskSpend = {
   grantedUsd: number;
   diff?: { lines: number; files: number };
   split?: number;
+  underBudget?: true;
+  turns?: { count: number; limit: number; step: number; granted: number };
   held: {
     reason: RestartReason;
     handoff: string;
@@ -331,11 +333,13 @@ function mapLinkAsk(row: LinkAskRow): LinkAsk {
 }
 
 export function* grantSpendSteps(q: Q, ask: LinkAsk): Steps<number> {
-  const granted = ask.spend!.grantedUsd + ask.spend!.stepUsd;
+  const { turns, ...spend } = ask.spend!;
+  const granted = spend.grantedUsd + (spend.underBudget ? 0 : spend.stepUsd);
+  const raised = turns ? { turns: { ...turns, granted: turns.granted + turns.step } } : {};
   yield* q.exec(
     q.orm
       .update(q.t.linkAsk)
-      .set({ spend: { ...ask.spend, grantedUsd: granted } })
+      .set({ spend: { ...spend, grantedUsd: granted, ...raised } })
       .where(eq(q.t.linkAsk.questionId, ask.questionId)),
   );
   return granted;

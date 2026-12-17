@@ -958,3 +958,15 @@ describe("one recovery budget per turn", () => {
     expect(runners.calls).toHaveLength(3);
   });
 });
+
+test("a refused recovery starts no fresh command", async () => {
+  const { calls, outcomes, attempt } = fleet(() => "runner-a");
+  outcomes.push(new RetryableRunnerError("runner-a", "lost", "/nonexistent/acp.jsonl"));
+  const refused = new Error("held at the turn limit");
+  const beforeRecovery = async () => {
+    throw refused;
+  };
+  const run = runWithFailover({ ...input(), beforeRecovery }, attempt, async () => {});
+  expect(await run.catch((error: unknown) => error)).toBe(refused);
+  expect(calls).toHaveLength(1);
+});

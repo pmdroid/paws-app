@@ -4724,11 +4724,16 @@ export class Orchestrator {
     }
   }
 
-  private async heldAtSpend(item: WorkItemRecord, payload: unknown): Promise<boolean> {
+  private async heldAtSpend(
+    item: WorkItemRecord,
+    payload: unknown,
+    turn = false,
+  ): Promise<boolean> {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
-    if (!storedExperimental(settings).itemSpendBudget) return false;
-    if (await this.store.run((q) => turnPendingSteps(q, item, this.now()))) return false;
+    const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
+    if (turn ? !agentTurnLimit : !itemSpendBudget && !agentTurnLimit) return false;
+    if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
@@ -4737,9 +4742,13 @@ export class Orchestrator {
     if (file.kind === "unavailable" || (file.error && !file.missing))
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
-    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
+    const limit = {
+      stepUsd: itemSpendBudget ? file.limits?.item_spend_usd : 0,
+      stepTurns: agentTurnLimit ? file.limits?.item_turns : 0,
+      payload: payload ?? {},
+    };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
-    if (hold === null) return false;
+    if (hold === null || (turn && !hold.turns)) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
     const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
@@ -13570,6 +13579,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...options,
         ...(await resolveProfiles()),
         turnRecoveries: (await this.repositoryLimits(itemId))?.turn_recoveries,
+        ...(options.role === "implementer" && !options.prepareOnly && !options.checksCommand
+          ? {
+              beforeRecovery: async () => {
+                const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+                const payload = this.leasedJobs.get(itemId)?.payload ?? {};
+                if (item && (await this.heldAtSpend(item, payload, true))) throw new HeldAtLimit();
+              },
+            }
+          : {}),
         resolveProfiles,
         onEvent: async (event, origin) => {
           const profile = (await resolveProfiles()).profile;
@@ -17642,6 +17660,7 @@ const REVIEWER_WAITS =
 const SLOTS_BUSY_RETRY_MS = 60_000;
 
 class StartupPaused extends Error {}
+class HeldAtLimit extends Error {}
 
 const STARTUP_RESUMED = "New starts in this repository were paused; start the task now.";
 

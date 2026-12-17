@@ -157,7 +157,8 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 | `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                        |
 | `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                            |
 | `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                             |
-| `item_spend_usd`         | 0–10,000 | Reserved for the per-item agent spend budget in US dollars. Paws checks the value but does not enforce a budget yet.              |
+| `item_spend_usd`         | 0–10,000 | With the Item spend budget switch on, asks before the next agent turn once an item spent $60. 0 turns it off.                     |
+| `item_turns`             | 0–1,000  | With the Agent turn limit switch on, asks before an item's next agent turn once it had 15. 0 turns it off.                        |
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 

@@ -1,4 +1,17 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  notExists,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { ulid } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import {
@@ -204,6 +217,28 @@ export function* itemAgentSpendSteps(q: Q, itemId: string) {
       .where(and(eq(u.itemId, itemId), sql`${u.review} is not true`)),
   );
   return row ?? { micros: 0, runs: 0 };
+}
+
+export function* itemAgentTurnsSteps(q: Q, itemId: string): Steps<number> {
+  const { agentUsage: u, runnerCommand: c } = q.t;
+  const other = q.orm
+    .select({ id: c.id })
+    .from(c)
+    .where(and(eq(c.id, u.commandId), ne(c.kind, "run")));
+  const row = yield* q.one(
+    q.orm
+      .select({ turns: sql`count(distinct ${u.commandId})`.mapWith(Number) })
+      .from(u)
+      .where(
+        and(
+          eq(u.itemId, itemId),
+          sql`${u.review} is not true`,
+          isNotNull(u.generation),
+          notExists(other),
+        ),
+      ),
+  );
+  return row?.turns ?? 0;
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
