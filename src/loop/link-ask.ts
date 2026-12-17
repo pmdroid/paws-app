@@ -17,6 +17,7 @@ import {
   getLinkAskSteps,
   getWorkItemSteps,
   grantSpendSteps,
+  itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
   LINK_ASK_DECISIONS,
@@ -725,12 +726,55 @@ function* stopAfterRoundsSteps(
 
 class KeepGoingRefused extends Error {}
 
+export const LIMIT_RAISED_NOTE = "The item limits were raised, so Paws keeps going.";
+
+export async function keepGoingUnderLimit(
+  store: Db,
+  questionId: string,
+  underLimit: (q: Q, itemId: string) => Steps<boolean>,
+  now: number,
+): Promise<string | null> {
+  let armed = false;
+  const resumed = store.transaction(function* (q): Steps<string | null> {
+    const linkAsk = yield* getLinkAskSteps(q, questionId);
+    const question = yield* getQuestionSteps(q, questionId);
+    if (!linkAsk?.spend || linkAsk.closedAt !== null || question?.status !== "open") return null;
+    const item = yield* getWorkItemSteps(q, linkAsk.itemId);
+    if (item?.state !== "awaiting_input" || item.cancelRequested) return null;
+    if (!(yield* underLimit(q, item.id))) return null;
+    const answer = { answer: "continue", answeredBy: "paws", now };
+    const eventKey = `limits:${questionId}`;
+    if (!(yield* answerQuestionSteps(q, questionId, { ...answer, eventKey }))) return null;
+    const decided = { decision: "continue" as const, note: null, decidedBy: "paws", now };
+    yield* recordLinkAskDecisionSteps(q, questionId, decided);
+    const label = item.linearIdentifier ?? item.id;
+    yield* auditWorkspaceAccessSteps(q, {
+      workspaceId: (yield* itemWorkspaceIdsSteps(q, [item.id])).get(item.id) ?? null,
+      ...{ userId: null, action: "decision.spend.continue", now },
+      subject: [label, shortCommit(linkAsk.headCommit), LIMIT_RAISED_NOTE].join(" · "),
+    });
+    yield* removeLinkAskUrlSteps(q, questionId, now);
+    const key = `link-ask-decided:${questionId}`;
+    yield* postNoteSteps(q, question.sessionId, item, LIMIT_RAISED_NOTE, key, now);
+    const current = (yield* getWorkItemSteps(q, item.id))!;
+    armed = yield* keepGoingSteps(q, linkAsk, current, null, now, false);
+    return label;
+  });
+  const outcome = await resumed.catch((error: unknown) => {
+    if (error instanceof KeepGoingRefused) return null;
+    throw error;
+  });
+  if (armed) emitJobReady(store);
+  return outcome;
+}
+
 function* keepGoingSteps(
   q: Q,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   note: string | null,
   now: number,
+  raise = true,
 ): Steps<boolean> {
   const held = linkAsk.spend!.held;
   const restarted = yield* restartSteps(q, item, {
@@ -744,7 +788,7 @@ function* keepGoingSteps(
     now,
   });
   if (restarted === null) throw new KeepGoingRefused();
-  yield* grantSpendSteps(q, linkAsk);
+  if (raise) yield* grantSpendSteps(q, linkAsk);
   yield* reopenAskedFixRecordsSteps(q, held.fixRecords ?? []);
   yield* setQuestionHandoffVersionSteps(
     q,

@@ -1,5 +1,7 @@
 import { eq, inArray, lt } from "drizzle-orm";
+import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
+import { enqueueJobSteps } from "./jobs";
 
 export const CONFIG_SETTINGS_KEY = "config.toml";
 
@@ -97,6 +99,7 @@ export function* updateSettingSectionsSteps(
     const key = SETTINGS_SECTION_PREFIX + name;
     if (next[name] === undefined) yield* deleteSettingSteps(q, key);
     else yield* updateSettingSteps(q, key, () => JSON.stringify(next[name]), now);
+    if (name === "item_limits") yield* enqueueJobSteps(q, { queue: JOB_KIND.itemLimitsSaved, now });
   }
 }
 
