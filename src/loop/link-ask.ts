@@ -716,7 +716,7 @@ function* stopAfterRoundsSteps(
     q,
     resumed,
     linkAsk.spend ? "spend_budget" : "closeout:review_rounds",
-    `Stopped ${linkAsk.spend ? "at the agent spend budget" : `after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}`}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
+    `Stopped ${linkAsk.spend ? `at the agent ${linkAsk.spend.turns ? "turn limit" : "spend budget"}` : `after ${rounds} failed review ${rounds === 1 ? "round" : "rounds"}`}, as ${by} asked in Paws. The work is on branch \`${resumed.branchName || worktreeBranch(resumed)}\`.`,
     now,
   );
 }

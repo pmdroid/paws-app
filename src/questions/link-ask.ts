@@ -103,7 +103,10 @@ export function linkAskChoices(
       return [stop];
     case "spend":
       return [
-        { label: `Keep going (+${dollars(spend?.stepUsd ?? 0)})`, decision: "continue" },
+        {
+          label: `Keep going (+${spend ? raises(spend).join(", +") : "$0"})`,
+          decision: "continue",
+        },
         stop,
       ];
   }
@@ -113,11 +116,33 @@ function dollars(usd: number): string {
   return `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 }
 
+function turnCount(count: number, more = ""): string {
+  return `${count}${more} ${count === 1 ? "turn" : "turns"}`;
+}
+
+function raises(spend: LinkAskSpend, more = false): string[] {
+  const usd = `${dollars(spend.stepUsd)}${more ? " more agent spend" : ""}`;
+  return [
+    ...(spend.underBudget ? [] : [usd]),
+    ...(spend.turns ? [turnCount(spend.turns.step, more ? " more agent" : "")] : []),
+  ];
+}
+
+function spendTitle(spend: LinkAskSpend): string {
+  if (!spend.turns) return linkAskTitle("spend", "");
+  return `This item reached its agent turn limit${spend.underBudget ? "" : " and spend budget"}.`;
+}
+
 function spendDetail(spend: LinkAskSpend): string {
+  const turns = spend.turns
+    ? `It had ${turnCount(spend.turns.count, " agent")}; the limit is ${spend.turns.limit}. `
+    : "";
+  const budget =
+    spend.turns && !spend.underBudget ? `, at its ${dollars(spend.budgetUsd)} budget` : "";
   const diff = spend.diff
     ? ` The latest Closeout diff is ${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${spend.diff.files} ${spend.diff.files === 1 ? "file" : "files"}.`
     : "";
-  return `Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}.${diff} Paws starts no new agent turn until you keep going (+${dollars(spend.stepUsd)}) or stop.`;
+  return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")}) or stop.`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
@@ -171,7 +196,7 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
   if (decision === "rethink") return "asked the agent to rethink the approach in Paws";
   if (decision === "continue")
     return ask.spend
-      ? `allowed ${dollars(ask.spend.stepUsd)} more agent spend in Paws`
+      ? `allowed ${raises(ask.spend, true).join(" and ")} in Paws`
       : `allowed ${moreRounds(ask)} in Paws`;
   if (decision === "split") return "asked the agent to split the issue in Paws";
   if (decision === "stop") return `stopped the work${commit ? ` at ${commit}` : ""} in Paws`;
@@ -341,9 +366,11 @@ export function* openLinkAskSteps(
 ): Steps<{ question: StoredQuestion; linkAsk: LinkAsk }> {
   const title =
     input.title ??
-    (input.rounds?.early
-      ? `The fixes on ${shortCommit(input.head)} aren't converging.`
-      : linkAskTitle(input.kind, input.head));
+    (input.spend
+      ? spendTitle(input.spend)
+      : input.rounds?.early
+        ? `The fixes on ${shortCommit(input.head)} aren't converging.`
+        : linkAskTitle(input.kind, input.head));
   const detail = input.spend ? spendDetail(input.spend) : input.detail;
   const { question } = yield* (input.ask ?? askQuestionSteps)(
     q,

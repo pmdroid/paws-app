@@ -4727,7 +4727,8 @@ export class Orchestrator {
   private async heldAtSpend(item: WorkItemRecord, payload: unknown): Promise<boolean> {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
-    if (!storedExperimental(settings).itemSpendBudget) return false;
+    const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
+    if (!itemSpendBudget && !agentTurnLimit) return false;
     if (await this.store.run((q) => turnPendingSteps(q, item, this.now()))) return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
@@ -4737,7 +4738,11 @@ export class Orchestrator {
     if (file.kind === "unavailable" || (file.error && !file.missing))
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
-    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
+    const limit = {
+      stepUsd: itemSpendBudget ? file.limits?.item_spend_usd : 0,
+      stepTurns: agentTurnLimit ? file.limits?.item_turns : 0,
+      payload: payload ?? {},
+    };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);

@@ -206,6 +206,17 @@ export function* itemAgentSpendSteps(q: Q, itemId: string) {
   return row ?? { micros: 0, runs: 0 };
 }
 
+export function* itemAgentTurnsSteps(q: Q, itemId: string): Steps<number> {
+  const u = q.t.agentUsage;
+  const row = yield* q.one(
+    q.orm
+      .select({ turns: sql`count(distinct ${u.commandId})`.mapWith(Number) })
+      .from(u)
+      .where(and(eq(u.itemId, itemId), sql`${u.review} is not true`, isNotNull(u.generation))),
+  );
+  return row?.turns ?? 0;
+}
+
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,
