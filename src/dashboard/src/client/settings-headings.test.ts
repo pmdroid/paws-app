@@ -27,6 +27,7 @@ import { settleReactWork } from "./settle-react";
 import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { createTimeLimitSettings } from "./time-limit-settings";
+import { createItemLimitSettings } from "./item-limit-settings";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
 const ENGINE = "http://127.0.0.1:8787";
@@ -117,6 +118,7 @@ const MOUNTS: Record<string, () => { mount(root: HTMLElement, engine: string | n
   "runner-vm-keys": createRunnerVmKeys,
   "doctor-checks": createDoctorChecks,
   "time-limit-settings": createTimeLimitSettings,
+  "item-limit-settings": createItemLimitSettings,
   "brief-settings": createBriefSettings,
   "settings-overview": createSettingsOverview,
 };

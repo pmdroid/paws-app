@@ -96,6 +96,7 @@ test("admins and members see the Settings submenu on a Settings page, marking th
       [
         ["Agents", "agents"],
         ["Repositories", "repositories"],
+        ["Item limits", "item-limits"],
         ["Issue splits", "splits"],
         ["Issue VMs", "issue-vms"],
         ["Experimental", "experimental"],

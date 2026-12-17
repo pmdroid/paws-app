@@ -21,6 +21,7 @@ import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { createTimeLimitSettings } from "./time-limit-settings";
+import { createItemLimitSettings } from "./item-limit-settings";
 import { mountRepositorySettings } from "./repository-settings";
 
 export function createSettingsMounts(paint: () => void) {
@@ -39,6 +40,7 @@ export function createSettingsMounts(paint: () => void) {
   const runnerVmKeys = createRunnerVmKeys();
   const doctorChecks = createDoctorChecks();
   const timeLimitSettings = createTimeLimitSettings();
+  const itemLimitSettings = createItemLimitSettings();
   const queueSettings = createQueueSettings(() => settings.stale());
   const splitSettings = createSplitSettings();
   const experimentalSettings = createExperimentalSettings();
@@ -95,6 +97,8 @@ export function createSettingsMounts(paint: () => void) {
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       const timeLimitRoot = document.querySelector<HTMLElement>("#time-limit-settings");
       if (timeLimitRoot) timeLimitSettings.mount(timeLimitRoot, engine);
+      const itemLimitRoot = document.querySelector<HTMLElement>("#item-limit-settings");
+      if (itemLimitRoot) itemLimitSettings.mount(itemLimitRoot, engine);
       const briefSettingsRoot = document.querySelector<HTMLElement>("#brief-settings");
       if (briefSettingsRoot) briefSettings.mount(briefSettingsRoot, engine);
     },
