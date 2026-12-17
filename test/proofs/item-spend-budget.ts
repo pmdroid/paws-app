@@ -39,17 +39,11 @@ items:
           if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand) {
             const [item] = await db.listWorkItems(store);
             turns.push({ spentBefore: spent, switchOn });
-            const amount = turns.length === 1 ? 60 : 0;
-            spent += amount;
+            const amount = turns.length === 1 ? (spent = 60) : 0;
             await store.transaction(function* (q) {
               yield* db.recordAgentUsageSteps(q, () => undefined, {
                 ...{ runId: item!.currentRunId!, generation: 1, commandId: `turn-${turns.length}` },
-                ...{
-                  itemId: item!.id,
-                  workspaceId: "workspace",
-                  repository: null,
-                  agent: "claude",
-                },
+                ...{ itemId: item!.id, workspaceId: "workspace", repository: null, agent: "a" },
                 ...{ model: null, accountId: null, observedAt: Date.now() },
                 usage: { cost: { amount, currency: "USD" } },
               });
@@ -120,8 +114,9 @@ items:
         turns[2]!.spentBefore === 60 &&
         proof.launches.at(-1)?.purpose === "fix" &&
         asks() === 1 &&
+        (await db.fixRounds(proof.store, question.itemId)) === 2 &&
         (await db.getLinkAsk(proof.store, question.id))?.spend?.grantedUsd === 60,
-      { turns, asks: asks() },
+      { turns, asks: asks(), rounds: await db.fixRounds(proof.store, question.itemId) },
     );
     proof.expect("the item is merged", merged && (await proof.itemState()) === "merged");
   },
