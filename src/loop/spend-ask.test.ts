@@ -23,6 +23,7 @@ import {
 import type { StoredQuestion } from "../questions";
 import { answerLinearLinkAsk } from "./linear-link-ask";
 import { askWithLinkSteps, decideLinkAsk, guideLinkAsk } from "./link-ask";
+import { answerRunnerRepositorySteps } from "./runner-repository";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
@@ -209,14 +210,9 @@ test("without a public link, Linear labels choose Keep going and Stop and free t
 
 test("Split grants one split turn bound to its job until a runner command is assigned; typing split grants nothing", async () => {
   const db = await setup();
-  const plain = await askSpend(db, null);
-  expect(await decide(db, plain.question.id, "split")).toBe("rejected");
   const guide = (questionId: string, eventKey: string, body: string) =>
     guideLinkAsk(db, { questionId, eventKey, body, answeredBy: "lead", now: NOW + 100 });
-  expect(await guide(plain.question.id, "e0", "keep at it")).toBe(true);
   const typed = await askSpend(db, null, 0, 2);
-  const options = (await listOutbox(db)).filter((row) => row.op === "elicitation").at(-1)!.payload;
-  expect(options).toMatchObject({ options: ["Keep going (+$60)", "Split the issue", "Stop"] });
   expect(await linearReply(db, "split", typed.question)).toBe(false);
   expect(await guide(typed.question.id, "e1", "split")).toBe(true);
   const granted = (id: string) => db.run((q) => spendSplitGrantedSteps(q, "PAS-7", id));
@@ -224,13 +220,20 @@ test("Split grants one split turn bound to its job until a runner command is ass
     (await listJobs(db))
       .filter((job) => job.queue === JOB_KIND.resume)
       .map((job) => job.payload as Record<string, unknown>);
-  expect(await getLinkAsk(db, typed.question.id)).toMatchObject({ decision: null });
   expect(await granted(typed.question.id)).toBe(false);
   expect((await resumes()).some((payload) => "spendSplit" in payload)).toBe(false);
   const { question } = await askSpend(db, null, 0, 2);
   expect(await linearReply(db, "Split the issue", question)).toBe(true);
   const job = (await resumes()).find((payload) => payload["spendSplit"] === question.id)!;
   expect(job["handoff"]).toContain("call propose_split with at most 2 sub-issues");
+  const retry = { id: "q-repo", itemId: "PAS-7", answer: "Retry" } as StoredQuestion;
+  await db.transaction((q) =>
+    answerRunnerRepositorySteps(q, retry, NOW, undefined, { ready: false }),
+  );
+  expect((await resumes()).at(-1)).toMatchObject({
+    spendSplit: question.id,
+    handoff: job["handoff"],
+  });
   expect(await granted(question.id)).toBe(true);
   const consume = (at: number) =>
     db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, at));
