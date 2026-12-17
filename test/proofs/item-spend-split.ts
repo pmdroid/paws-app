@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import * as db from "../../src/db";
+import type { OrchestratorOptions } from "../../src/loop";
 import { findOpenQuestion } from "../../src/questions";
 import { seed } from "../pglite-fixtures";
 import { runnerCheckout } from "../helpers";
@@ -7,6 +8,7 @@ import storedCandidate from "./mirrors-off-rulecheck";
 import { ACME, type Proof } from "./harness";
 
 const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
+type Remote = NonNullable<OrchestratorOptions["remoteExecution"]>;
 const TITLE = "This item reached its agent spend budget.";
 const turns: string[] = [];
 let stagingFailures = 0;
@@ -38,12 +40,12 @@ items:
     return {
       ...base,
       agentForItem:
-        (...args: Parameters<typeof base.agentForItem>) =>
+        (...[, onDispatch]: Parameters<Remote["agentForItem"]>) =>
         async (options) => {
           if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand) {
             const split = options.prompt.includes("call propose_split");
             if (split && stagingFailures++ === 0) throw new Error("input staging failed");
-            await store.transaction((q) => args[1]!(q, options.runId!, "agentbox"));
+            await store.transaction((q) => onDispatch!(q, options.runId!, "agentbox"));
             const [item] = await db.listWorkItems(store);
             const amount = turns.push(split ? "split" : "turn") === 1 ? 60 : 0;
             await store.transaction((q) =>
@@ -55,7 +57,7 @@ items:
               }),
             );
           }
-          return base.agentForItem(...args)(options);
+          return base.agentForItem()(options);
         },
     };
   },
