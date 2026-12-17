@@ -31,6 +31,8 @@ export {
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";
+export { ITEM_LIMIT_SETTINGS_PATH, handleItemLimitSettingsRequest } from "./item-limits";
+export type { ItemLimitSettingsOptions } from "./item-limits";
 export type { TimeLimitSettingsOptions } from "./time-limits";
 export { GITHUB_ACCESS_SETTINGS_PATH, handleGitHubAccessSettingsRequest } from "./github-access";
 export type { GitHubAccessSettingsOptions } from "./github-access";

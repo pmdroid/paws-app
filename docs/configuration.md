@@ -120,6 +120,10 @@ Time limits count active work only. Queued items, runner capacity waits, questio
 
 When a stage reaches its limit, Paws stops the agent or the Closeout run and asks in the Linear session, naming the stage ("Implementation reached its 3 h limit"): Continue or Stop, plus Merge once Closeout accepted a head. Continue after a stopped Closeout run checks the same head again. Accepted work in the merge queue or re-verification is not stopped. A task without a Linear session pauses when Closeout accepted a head, and fails otherwise. Continue starts over only the stage that reached its limit; a reply in the Linear session starts every stage over. Paws' own restarts do not reset any stage.
 
+#### Item limits
+
+`GET /api/settings/item-limits` shows the workspace defaults for the agent turn limit and the item spend budget: the saved values, the built-in defaults (15 turns, $60) and the effective values. An admin changes them with `PUT /api/settings/item-limits` and a body such as `{ "turns": 20, "spendUsd": 100 }`. Both are whole numbers, turns 0 to 1,000 and dollars 0 to 10,000; 0 turns that limit off and an omitted value uses the built-in default. A repository's `limits.item_turns` and `limits.item_spend_usd` in [paws.yaml](closeout-policy.md) take precedence over these defaults.
+
 ### Agents
 
 Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.

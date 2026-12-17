@@ -58,6 +58,9 @@ template = "Summarise the issue.\\nKeep it short.\\n"
 [time_limits]
 implementation_minutes = 45
 
+[item_limits]
+turns = 20
+
 [skills.projects."acme/app"]
 root = ".agents/skills"
 
