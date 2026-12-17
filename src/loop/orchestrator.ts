@@ -4664,7 +4664,8 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      if (loaded.state !== "recovering" && (await this.heldAtSpend(item, payload))) return;
+      if ((loaded.state !== "recovering" || response) && (await this.heldAtSpend(item, payload)))
+        return;
       const prepared = await placeIssueVm?.(item, true);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -4724,9 +4725,7 @@ export class Orchestrator {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
     if (!storedExperimental(settings).itemSpendBudget) return false;
-    if (await this.store.run((q) => this.reattachableSteps(q, item))) return false;
-    if (await this.store.run((q) => turnPendingSteps(q, item.currentRunId, this.now())))
-      return false;
+    if (await this.store.run((q) => turnPendingSteps(q, item, this.now()))) return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;

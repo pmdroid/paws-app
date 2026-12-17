@@ -5,18 +5,20 @@ import {
   latestRestartEventSteps,
   listLinkAsksSteps,
   publicationHeldWorkSteps,
-  runnerWorkHasResultSteps,
+  runnerHoldsRunWorkSteps,
   type LinkAskSpend,
   type Q,
   type Steps,
+  type WorkItemRecord,
 } from "../db";
 import { askWithLinkSteps } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
 
-export function* turnPendingSteps(q: Q, runId: string | null, now: number): Steps<boolean> {
-  if (!runId || (yield* runnerWorkHasResultSteps(q, runId))) return runId !== null;
+export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
+  const runId = item.currentRunId;
+  if (!runId || (yield* runnerHoldsRunWorkSteps(q, runId, now))) return !!runId;
   return (yield* publicationHeldWorkSteps(q, runId, now)) !== null;
 }
 
