@@ -190,6 +190,7 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
+export { byteLength, clipBytes } from "./clip-bytes";
 export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
 export {
   HOOK_AGENTS,

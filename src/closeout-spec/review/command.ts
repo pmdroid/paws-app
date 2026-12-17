@@ -1,3 +1,4 @@
+import { byteLength, clipBytes } from "../../core";
 import { journalCaught } from "../../journal";
 import type { EarlierFinding } from "../types";
 import { renderEarlierFindings } from "./earlier";
@@ -87,7 +88,7 @@ const REVIEW_DECISIONS_BYTES = 2 * 1024;
 const REVIEW_DECISION_ENTRY_BYTES = 400;
 
 const REVIEW_DECISIONS_RULE =
-  "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them; still report concrete bugs within the chosen design.";
+  "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them. A finding that asks for something a decision excludes, or defers to another issue, is not a defect at any severity, even when the code still lacks it. Still report concrete bugs within the chosen design.";
 
 function renderReviewDecisions(
   decisions: readonly string[],
@@ -168,24 +169,6 @@ export function reviewInstructions(input: {
   const findings = earlier.slice(0, kept);
   const room = REVIEW_INSTRUCTIONS_BYTES - byteLength(render("x", findings)) + 1;
   return render(brief ? clipBytes(brief, Math.max(0, room), "…") : "", findings);
-}
-
-function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
-function clipBytes(text: string, limit: number, suffix = ""): string {
-  if (byteLength(text) <= limit) return text;
-  const budget = limit - byteLength(suffix);
-  if (budget <= 0) return byteLength(suffix) <= limit ? suffix : "";
-  let used = 0;
-  let end = 0;
-  for (const char of text) {
-    used += byteLength(char);
-    if (used > budget) break;
-    end += char.length;
-  }
-  return `${text.slice(0, end)}${suffix}`;
 }
 
 /**
