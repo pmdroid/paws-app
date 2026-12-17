@@ -59,7 +59,7 @@ test("a head already on GitHub starts on its bound account with no push and no l
   expect(result.received, result.detail).not.toContain("login");
 });
 
-test("the run command carries the Closeout focus and skip lists", async () => {
+test("the run command carries the Closeout focus, route and skip lists", async () => {
   const focus = {
     scope: "failed",
     head: "c".repeat(40),
@@ -70,8 +70,10 @@ test("the run command carries the Closeout focus and skip lists", async () => {
     local: [],
     push: "works",
     closeoutFocus: { ...focus, since: ["test"] },
+    closeoutRoute: ROUTE,
     skips: { fromCi: ["test"], carried: ["lint"] },
   });
+  expect(result.closeoutRoute, result.detail).toEqual(ROUTE);
   expect(result.closeoutFocus, result.detail).toEqual({
     ...focus,
     passed: ["lint"],
@@ -80,6 +82,19 @@ test("the run command carries the Closeout focus and skip lists", async () => {
   expect(result.fromCi, result.detail).toEqual(["test"]);
   expect(result.carried, result.detail).toEqual(["lint"]);
 });
+
+test("a run without a route carries none", async () => {
+  const result = await startScenario({ local: [], push: "works" });
+  expect(result.offersRoute, result.detail).toBe(false);
+});
+
+const ROUTE = {
+  name: "docs",
+  paths: ["docs/**"],
+  maxFiles: 3,
+  maxLines: 80,
+  highRiskGlobs: ["infra/**"],
+};
 
 test("a head missing on GitHub is pushed before the run when the push works", async () => {
   const result = await startScenario({ local: ["Lost one"], push: "works" });
@@ -494,6 +509,7 @@ async function startScenario(input: {
   /** Paws saved the fallback and stopped before it moved the candidate ref. */
   stoppedBeforeReset?: true;
   closeoutFocus?: CloseoutFocus;
+  closeoutRoute?: typeof ROUTE;
   skips?: Pick<Extract<RunnerCommand, { type: "run" }>, "fromCi" | "carried">;
   hiddenCheckpoint?: {
     rebasedOnEarlierMain?: true;
@@ -900,6 +916,7 @@ async function startScenario(input: {
           runId: run.id,
           prompt: "Write output",
           ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
+          ...(input.closeoutRoute ? { closeoutRoute: input.closeoutRoute } : {}),
           ...input.skips,
           worktreePath: join(root, "workspace"),
           pawsRoot: root,
@@ -951,6 +968,8 @@ async function startScenario(input: {
       movedMain,
       prompt: assigned?.prompt,
       closeoutFocus: assigned?.closeoutFocus,
+      closeoutRoute: assigned?.closeoutRoute,
+      offersRoute: assigned ? "closeoutRoute" in assigned : undefined,
       fromCi: assigned?.fromCi,
       carried: assigned?.carried,
       account: assigned?.account,

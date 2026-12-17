@@ -13,11 +13,13 @@ import {
   JobLoop,
   OutboxDispatcher,
   getRun,
+  getRunProfileSteps,
   getWorkItem,
   listWorkItems,
   listWorkItemEventRows,
   postgresDb,
   putWorkspaceUser,
+  saveRunProfileSteps,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
@@ -42,7 +44,18 @@ const { privateKey } = generateKeyPairSync("rsa", {
 const repository = { owner: "acme", repo: "app" };
 const EMPTY = JSON.stringify({ required: [], pending: [], blocked: null, bypassed: false });
 
-async function scenario(commits: boolean) {
+const ROUTE = {
+  name: "feature",
+  preset: "small",
+  paths: ["feature.txt"],
+  maxFiles: 2,
+  maxLines: 40,
+  review: "security",
+  reasons: ["estimate"],
+  unrouted: { agent: "claude", model: null },
+};
+
+async function scenario(commits: boolean, routed?: object) {
   const root = await mkdtemp(path.join(tmpdir(), "paws-empty-head-"));
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
@@ -80,13 +93,23 @@ async function scenario(commits: boolean) {
     },
   ]);
   const checksRuns: string[] = [];
+  const checksRoutes: unknown[] = [];
   const gates: string[] = [];
+  const gateRoutes: unknown[] = [];
   const runner = cloneRunner(
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
-      if (options.checkpoint !== false)
+      if (options.checkpoint !== false) {
+        const runId = (await getWorkItem(db, (await listWorkItems(db))[0]!.id))!.currentRunId!;
+        if (routed)
+          await db.transaction(function* (q) {
+            const stored = (yield* getRunProfileSteps(q, runId)) as object;
+            yield* saveRunProfileSteps(q, runId, { ...stored, ...routed }, Date.now());
+          });
         return { ...(await runAgent(options)), closeoutReport: EMPTY };
+      }
       checksRuns.push(options.runId);
+      checksRoutes.push(options.closeoutRoute);
       return {
         role: "implementer",
         stopReason: "end_turn",
@@ -134,7 +157,10 @@ async function scenario(commits: boolean) {
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
     closeoutGate: (options) => {
       const gate = createCloseoutGate(options);
-      const record = (request: { headSha: string }) => gates.push(request.headSha);
+      const record = (request: { headSha: string; route?: unknown }) => {
+        gates.push(request.headSha);
+        gateRoutes.push(request.route);
+      };
       return {
         run: (request) => (record(request), gate.run(request)),
         decide: (request) => (record(request), gate.decide(request)),
@@ -159,7 +185,9 @@ async function scenario(commits: boolean) {
     db,
     item,
     checksRuns,
+    checksRoutes,
     gates,
+    gateRoutes,
     github,
     tracker,
     orchestrator,
@@ -206,10 +234,49 @@ test("a head with a new commit and an empty Closeout report still asks the block
     expect(question.body).toContain("the runner's Closeout listed no checks");
     expect(s.checksRuns).toHaveLength(1);
     expect(s.gates.length).toBeGreaterThan(0);
+    expect([...s.checksRoutes, ...s.gateRoutes].filter(Boolean)).toEqual([]);
   } finally {
     await s.close();
   }
 }, 120_000);
+
+test.each([
+  ["a security route", { sources: { implementer: "route" }, route: ROUTE }, true],
+  [
+    "a full route",
+    { sources: { implementer: "route" }, route: { ...ROUTE, review: "full" } },
+    false,
+  ],
+  [
+    "a disabled route",
+    { sources: { implementer: "route" }, route: ROUTE, routeDisabled: "scope_exceeded" },
+    false,
+  ],
+] as const)(
+  "with %s the checks command and the local gate get the route as sent",
+  async (_, routed, sent) => {
+    const s = await scenario(true, {
+      ...routed,
+      repositoryConfig: { merge: { highRiskPaths: ["infra/**"] } },
+    });
+    try {
+      const fields = {
+        name: "feature",
+        paths: ["feature.txt"],
+        maxFiles: 2,
+        maxLines: 40,
+        highRiskGlobs: ["infra/**"],
+      };
+      expect(s.checksRoutes).toEqual([sent ? fields : undefined]);
+      expect(s.gateRoutes.length).toBeGreaterThan(0);
+      for (const route of s.gateRoutes)
+        expect(route).toEqual(sent ? { ...fields, review: "security" } : undefined);
+    } finally {
+      await s.close();
+    }
+  },
+  120_000,
+);
 
 async function attachRunnerLease(db: Db): Promise<void> {
   await waitFor(async () => {

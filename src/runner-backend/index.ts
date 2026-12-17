@@ -1153,6 +1153,7 @@ export function createRemoteAgentRunner(options: {
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
                     Bun.deepEquals(open.closeoutFocus ?? null, input.closeoutFocus ?? null) &&
+                    Bun.deepEquals(open.closeoutRoute ?? null, input.closeoutRoute ?? null) &&
                     Bun.deepEquals(
                       open.pullRequestDraft ?? null,
                       input.pullRequestDraft
@@ -2136,6 +2137,9 @@ export function createRemoteAgentRunner(options: {
                         },
                       }
                     : {}),
+                  ...(input.closeoutRoute
+                    ? { closeoutRoute: routeFields(input.closeoutRoute) }
+                    : {}),
                   ...(input.pullRequestDraft
                     ? {
                         pullRequestDraft: {
@@ -2236,6 +2240,9 @@ export function createRemoteAgentRunner(options: {
                                   : {}),
                               },
                             }
+                          : {}),
+                        ...(input.role !== "reviewer" && input.closeoutRoute
+                          ? { closeoutRoute: routeFields(input.closeoutRoute) }
                           : {}),
                         ...(input.role !== "reviewer" && input.pullRequestDraft
                           ? {
@@ -3963,3 +3970,15 @@ export {
   type PublishReceipt,
   type RunScope,
 } from "./publication-recovery";
+
+function routeFields(
+  route: NonNullable<RunAgentOptions["closeoutRoute"]>,
+): NonNullable<RunAgentOptions["closeoutRoute"]> {
+  return {
+    name: route.name,
+    paths: [...route.paths],
+    maxFiles: route.maxFiles,
+    maxLines: route.maxLines,
+    highRiskGlobs: [...route.highRiskGlobs],
+  };
+}
