@@ -152,6 +152,14 @@ test("a spend ask asked before the first commit and without a public link decode
   const generatedAt = new Date().toISOString();
   const parsed = parseQuestionDetailResponse({ source: "live", generatedAt, question });
   expect(parsed.ok && parsed.response.question.linkAsk).toEqual(linkAsk);
+  const spend = { spentUsd: 60.25, budgetUsd: 60, stepUsd: 60, runs: 2, split: false };
+  const withSpend = { ...question, linkAsk: { ...linkAsk, spend } };
+  const read = parseQuestionDetailResponse({ source: "live", generatedAt, question: withSpend });
+  expect(read.ok && read.response.question.linkAsk?.spend).toEqual(spend);
+  const negative = { ...withSpend, linkAsk: { ...linkAsk, spend: { ...spend, spentUsd: -1 } } };
+  expect(parseQuestionDetailResponse({ source: "live", generatedAt, question: negative }).ok).toBe(
+    false,
+  );
   const risk = { ...question, linkAsk: { ...linkAsk, kind: "risk" as const } };
   expect(parseQuestionDetailResponse({ source: "live", generatedAt, question: risk }).ok).toBe(
     false,

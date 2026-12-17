@@ -186,6 +186,41 @@ test("the item page shows each round, the open findings and the three choices", 
   expect(page).toContain("A reply in Linear counts as Rethink the approach");
 });
 
+function withSpend(head: string, split: boolean, stepUsd = 60) {
+  const snapshot = withLinkAsk();
+  snapshot.questions[0]!.linkAsk = {
+    kind: "spend",
+    head,
+    title: "This item reached its agent spend budget.",
+    detail: "Agent spend so far is $61.50 across 2 runs.",
+    link: "https://paws.example/dashboard/issues/ENG-103#spend-budget",
+    spend: { spentUsd: 61.5, budgetUsd: 60, stepUsd, runs: 2, split },
+  };
+  return snapshot;
+}
+
+test("Needs you links a spend ask to the spend card", () => {
+  const html = render(model({ snapshot: withSpend("", false) })).content;
+  expect(html).toContain('href="/issues/ENG-103#spend-budget"');
+});
+
+test("the spend card offers Keep going with the step, Split when available, and Stop", () => {
+  const issue = { view: "issues", id: "ENG-103" } as const;
+  const page = render(model({ snapshot: withSpend("4b317d5aa1", true), route: issue })).content;
+  expect(page).toContain('id="spend-budget"');
+  expect(page).toContain("Agent spend budget");
+  expect(page).toContain("<b>Keep going</b> raises the budget by $60 to $120.");
+  expect(page).toContain('value="continue">Keep going (+$60)</button>');
+  expect(page).toContain('value="split">Split the issue</button>');
+  expect(page).toContain('value="stop">Stop</button>');
+  expect(page).not.toContain('value="rethink"');
+  expect(page).toContain('Commit <span class="mono">4b317d5</span>.');
+  const empty = render(model({ snapshot: withSpend("", false, 12.5), route: issue })).content;
+  expect(empty).toContain('value="continue">Keep going (+$12.50)</button>');
+  expect(empty).not.toContain('value="split"');
+  expect(empty).not.toContain("Commit <span");
+});
+
 test("Needs you shows a high-risk item with a Review risk button", () => {
   const html = render(model({ snapshot: withRisk() })).content;
   expect(html).toContain('href="/issues/ENG-103#risk"');

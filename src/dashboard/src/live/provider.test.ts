@@ -15,6 +15,7 @@ import {
   enterMergeQueue,
   finishCloseoutProgress,
   insertLinkAsk,
+  LINK_ASK_DECISIONS,
   insertQueuedItem,
   insertRun,
   reviewFindingKey,
@@ -934,6 +935,43 @@ describe("live status provider", () => {
       paths: ["src/auth/session.ts"],
       summary: "",
       findings: [],
+    });
+  });
+
+  test("a spend link ask without a head carries its spend, and offers Split only when the route takes it", async () => {
+    const db = await database();
+    const now = 1_700_000_000_000;
+    const item = await insertQueuedItem(db, { id: "ENG-6", sessionKey: "ses_1", now });
+    await beginImplementRun(db, item.id, now);
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    await seedQuestion(db, item.id, "ses_1", {
+      ...{ id: "q-spend", kind: "link", body: "Budget", options: null, createdAt: now },
+    });
+    const spend = { spentUsd: 61.5, runs: 2, budgetUsd: 60, stepUsd: 60, grantedUsd: 0 };
+    await insertLinkAsk(db, {
+      ...{ questionId: "q-spend", itemId: item.id, kind: "spend", headCommit: "", link: "" },
+      ...{ title: "This item reached its agent spend budget.", detail: "", answerers: [] },
+      createdAt: now,
+      spend: {
+        ...spend,
+        diff: { lines: 530, files: 13 },
+        split: 1,
+        held: { reason: "answer", handoff: "", payload: {} },
+      },
+    });
+    const detail = (await createLiveStatusProvider(db).issue("ENG-6"))!;
+    const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(detail)));
+    expect(parsed.ok && parsed.response.questions[0]?.linkAsk).toMatchObject({
+      kind: "spend",
+      head: "",
+      spend: {
+        spentUsd: 61.5,
+        budgetUsd: 60,
+        stepUsd: 60,
+        runs: 2,
+        diff: { lines: 530, files: 13 },
+        split: LINK_ASK_DECISIONS.spend.includes("split"),
+      },
     });
   });
 

@@ -78,10 +78,9 @@ function questionCard(question: QuestionCard, generatedAt: string, highlight: bo
     ? `${avatar(question.claimedBy, true)}<span>${esc(question.claimedBy)} claimed</span>`
     : "<span>unclaimed</span>";
   const issueHref = routeHref({ view: "issues", id: question.issue.id });
-  const decide =
-    question.linkAsk && question.linkAsk.kind !== "spend"
-      ? `<a class="btn primary" href="${issueHref}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}">${LINK_ASK_ACTIONS[question.linkAsk.kind]}</a>`
-      : "";
+  const decide = question.linkAsk
+    ? `<a class="btn primary" href="${issueHref}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}">${LINK_ASK_ACTIONS[question.linkAsk.kind]}</a>`
+    : "";
   const links = question.links.length ? linkList(question.links) : "";
   const note = question.answerable
     ? '<span class="dim">Answering here also posts your answer in Linear.</span>'
