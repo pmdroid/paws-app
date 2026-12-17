@@ -1,5 +1,11 @@
 import { type RunnerRepositoryRefusal } from "../core";
-import { applyLinearCommandSteps, getWorkItemSteps, type Q, type Steps } from "../db";
+import {
+  applyLinearCommandSteps,
+  getWorkItemSteps,
+  pendingRestartHandoffSteps,
+  type Q,
+  type Steps,
+} from "../db";
 import type { StoredQuestion } from "../questions";
 import { restartSteps } from "./operations";
 
@@ -51,9 +57,11 @@ export function* answerRunnerRepositorySteps(
     );
     return;
   }
+  const { handoff, spendSplit } = yield* pendingRestartHandoffSteps(q, item.id);
   const restarted = yield* restartSteps(q, item, {
     reason: "follow_up",
-    body: "Retry runner placement.",
+    body: spendSplit && handoff ? handoff : "Retry runner placement.",
+    ...(spendSplit ? { carried: { spendSplit } } : {}),
     jobKey: `runner-repository:${question.id}`,
     now,
   });

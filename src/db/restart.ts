@@ -4,6 +4,7 @@ import { JOB_KIND, type RestartReason } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { fixRecordSteps, type FixRound } from "./fix-records";
 import { haltSteps } from "./halt";
+import { spendSplitGrantedSteps } from "./link-asks";
 import { applyWorkItemEventSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
 import { emitJobReady, reenqueueJobSteps } from "./jobs";
 import { mergeCallInFlightSteps } from "./remote-merges";
@@ -118,7 +119,8 @@ type Payload =
   | "fixRounds"
   | "fixRoundsAfter"
   | "limit"
-  | "recoveryAgent";
+  | "recoveryAgent"
+  | "spendSplit";
 
 function text(q: Q, key: Payload): SQL {
   const { payload } = q.t.job;
@@ -234,7 +236,7 @@ export function* restartLimitSteps(q: Q, itemId: string): Steps<number | null> {
 export function* pendingRestartHandoffSteps(
   q: Q,
   itemId: string,
-): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
+): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string; spendSplit?: string }> {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
@@ -242,6 +244,7 @@ export function* pendingRestartHandoffSteps(
         status: job.status,
         handoff: sql<string | null>`${text(q, "handoff")}`,
         recoveryAgent: sql<string | null>`${text(q, "recoveryAgent")}`,
+        spendSplit: sql<string | null>`${text(q, "spendSplit")}`,
         limit: sql<unknown>`${number(q, "limit")}`,
         runAt: job.runAt,
       })
@@ -256,11 +259,14 @@ export function* pendingRestartHandoffSteps(
       .limit(1),
   );
   if (!row || !row.handoff?.trim()) return {};
-  if (row.status === "done" && !(yield* turnInterruptedSinceSteps(q, itemId, row.runAt))) return {};
+  const split = row.spendSplit && (yield* spendSplitGrantedSteps(q, row.spendSplit));
+  if (row.status === "done" && !split && !(yield* turnInterruptedSinceSteps(q, itemId, row.runAt)))
+    return {};
   return {
     handoff: row.handoff,
     ...(typeof row.limit === "number" ? { limit: row.limit } : {}),
     ...(row.recoveryAgent ? { recoveryAgent: row.recoveryAgent } : {}),
+    ...(row.spendSplit ? { spendSplit: row.spendSplit } : {}),
   };
 }
 
@@ -271,7 +277,7 @@ export function* pendingRestartHandoffSteps(
 export async function pendingRestartHandoff(
   store: Db,
   itemId: string,
-): Promise<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
+): Promise<{ handoff?: string; limit?: number; recoveryAgent?: string; spendSplit?: string }> {
   return store.run((q) => pendingRestartHandoffSteps(q, itemId));
 }
 

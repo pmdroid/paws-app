@@ -14,6 +14,7 @@ import {
 import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
+  spendSplitGrantedSteps,
   getCandidatePathsSteps,
   readDelegatedIntakeSteps,
   hotFilesSteps,
@@ -814,7 +815,14 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
-import { holdAtSpendSteps, spendHoldSteps, turnPendingSteps } from "./spend-budget";
+import {
+  dispatchSpendSplitSteps,
+  holdAtSpendSteps,
+  spendHoldSteps,
+  spendSplitIn,
+  turnPendingSteps,
+  type SpendHold,
+} from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
@@ -3624,6 +3632,12 @@ export class Orchestrator {
       if (error instanceof PolicyReadUnavailable) throw error;
       const itemId = readString(job.payload, "itemId");
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
+      const spent = spendSplitIn(error);
+      if (item && spent) {
+        await settleItemAwake(waits, item.id);
+        const current = (await this.store.run((q) => getWorkItemSteps(q, item!.id))) ?? item;
+        if (await this.heldAtSpend(current, job.payload, false, spent.hold)) return;
+      }
       if (
         item &&
         !item.cancelRequested &&
@@ -4024,7 +4038,7 @@ export class Orchestrator {
       handoff === null
         ? kept
         : Object.fromEntries(
-            ["reason", "limit", "fixRound", "fixRoundsAfter"]
+            ["reason", "limit", "fixRound", "fixRoundsAfter", "spendSplit"]
               .flatMap((key) =>
                 key in (job.payload as object)
                   ? [[key, (job.payload as Record<string, unknown>)[key]]]
@@ -4729,30 +4743,11 @@ export class Orchestrator {
     item: WorkItemRecord,
     payload: unknown,
     turn = false,
+    spent?: SpendHold,
   ): Promise<boolean> {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
-    const settings = await this.store.run((q) =>
-      readSettingSectionsSteps(q, ["experimental", "item_limits"]),
-    );
-    const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
-    if (turn ? !agentTurnLimit : !itemSpendBudget && !agentTurnLimit) return false;
-    if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return false;
-    const repository = await this.repositoryForItem(item);
-    if (!repository) return false;
-    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
-    this.waitForPolicyRead(key);
-    const file = await this.readRepositoryFile(item.id, repository);
-    if (file.kind === "unavailable" || (file.error && !file.missing))
-      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
-    this.policyReadRetries.delete(key);
-    const limits = effectiveItemLimits(settings, file.limits);
-    const limit = {
-      stepUsd: itemSpendBudget ? limits.spendUsd : 0,
-      stepTurns: agentTurnLimit ? limits.turns : 0,
-      payload: payload ?? {},
-    };
-    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
-    if (hold === null || (turn && !hold.turns)) return false;
+    const hold = spent ?? (await this.spendHold(item, payload, turn));
+    if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
     const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
@@ -4766,6 +4761,37 @@ export class Orchestrator {
     });
     await this.flush();
     return held;
+  }
+
+  private async spendHold(
+    item: WorkItemRecord,
+    payload: unknown,
+    turn: boolean,
+  ): Promise<SpendHold | null> {
+    const split = readString(payload, "spendSplit");
+    if (split && (await this.store.run((q) => spendSplitGrantedSteps(q, split)))) return null;
+    const settings = await this.store.run((q) =>
+      readSettingSectionsSteps(q, ["experimental", "item_limits"]),
+    );
+    const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
+    if (turn ? !agentTurnLimit : !itemSpendBudget && !agentTurnLimit) return null;
+    if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return null;
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return null;
+    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    this.waitForPolicyRead(key);
+    const file = await this.readRepositoryFile(item.id, repository);
+    if (file.kind === "unavailable" || (file.error && !file.missing))
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    this.policyReadRetries.delete(key);
+    const limits = effectiveItemLimits(settings, file.limits);
+    const limit = {
+      stepUsd: itemSpendBudget ? limits.spendUsd : 0,
+      stepTurns: agentTurnLimit ? limits.turns : 0,
+      payload: payload ?? {},
+    };
+    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
+    return hold === null || (turn && !hold.turns) ? null : hold;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
@@ -5560,7 +5586,7 @@ export class Orchestrator {
       await this.dispatch();
     } catch (error) {
       if (error instanceof StaleQuestionOwner) return;
-      if (recoveryBudgetIn(error)) throw error;
+      if (recoveryBudgetIn(error) || spendSplitIn(error)) throw error;
       if (
         !this.askedRuns.has(run.id) &&
         !(await this.stopped(item.id)) &&
@@ -6134,6 +6160,7 @@ export class Orchestrator {
         deferred = true;
         throw error;
       }
+      if (spendSplitIn(error)) throw error;
       const githubFault = isGitHubWorkspaceFault(error) || error instanceof PolicyReadUnavailable;
       if (
         !githubFault &&
@@ -13560,10 +13587,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (context && !(await context.isCurrent())) throw context.signal.reason;
   }
 
+  private *dispatchedSteps(q: Q, itemId: string, runId: string, runnerName: string): Steps<void> {
+    const payload = (this.leasedJobs.get(itemId)?.payload ?? {}) as Record<string, unknown>;
+    yield* dispatchSpendSplitSteps(q, itemId, payload, this.now());
+    yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
+  }
+
   private remoteAgentForItem(itemId: string) {
-    const postPreparing = (q: Q, runId: string, runnerName: string) =>
-      postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
-    const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
+    const dispatched = (q: Q, runId: string, runnerName: string) =>
+      this.dispatchedSteps(q, itemId, runId, runnerName);
+    const runner = this.options.remoteExecution?.agentForItem(itemId, dispatched);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);

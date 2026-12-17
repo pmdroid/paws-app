@@ -1,5 +1,7 @@
 import { RESTART_REASONS } from "../core";
 import {
+  consumeSpendSplitSteps,
+  getLinkAskSteps,
   getWorkItemSteps,
   itemAgentSpendSteps,
   itemAgentTurnsSteps,
@@ -15,7 +17,34 @@ import {
 import { askWithLinkSteps } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
 
-const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
+const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
+
+export type SpendHold = Omit<LinkAskSpend, "diff">;
+
+export class SpendSplitSpent extends Error {
+  constructor(readonly hold: SpendHold) {
+    super("The split turn already started past the agent spend budget.");
+  }
+}
+
+export function spendSplitIn(error: unknown): SpendSplitSpent | null {
+  const cause = error instanceof SpendSplitSpent ? error : (error as Error | undefined)?.cause;
+  return cause instanceof SpendSplitSpent ? cause : null;
+}
+
+export function* dispatchSpendSplitSteps(
+  q: Q,
+  itemId: string,
+  payload: Record<string, unknown>,
+  now: number,
+): Steps<void> {
+  const split = payload.spendSplit;
+  if (typeof split !== "string" || (yield* consumeSpendSplitSteps(q, split, now))) return;
+  const spend = (yield* getLinkAskSteps(q, split))?.spend;
+  const step = { stepUsd: spend?.stepUsd ?? 0, stepTurns: spend?.turns?.step ?? 0, payload };
+  const hold = yield* spendHoldSteps(q, itemId, step);
+  if (hold) throw new SpendSplitSpent(hold);
+}
 
 export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
   const runId = item.currentRunId;
@@ -27,7 +56,7 @@ export function* spendHoldSteps(
   q: Q,
   itemId: string,
   input: { stepUsd: number | undefined; stepTurns?: number; payload: object },
-): Steps<Omit<LinkAskSpend, "diff"> | null> {
+): Steps<SpendHold | null> {
   const stepUsd = input.stepUsd ?? 60;
   const step = input.stepTurns ?? 15;
   if (stepUsd <= 0 && step <= 0) return null;
