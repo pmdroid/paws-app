@@ -82,6 +82,7 @@ export type LinkAskSpend = {
   diff?: { lines: number; files: number };
   split?: number;
   underBudget?: true;
+  splitStartedAt?: number;
   turns?: { count: number; limit: number; step: number; granted: number };
   held: {
     reason: RestartReason;
@@ -343,4 +344,33 @@ export function* grantSpendSteps(q: Q, ask: LinkAsk): Steps<number> {
       .where(eq(q.t.linkAsk.questionId, ask.questionId)),
   );
   return granted;
+}
+
+function splitUnused(q: Q, questionId: string) {
+  const { linkAsk } = q.t;
+  return and(
+    eq(linkAsk.questionId, questionId),
+    eq(linkAsk.decision, "split"),
+    sql`${linkAsk.spend}->>'splitStartedAt' IS NULL`,
+  );
+}
+
+export function* consumeSpendSplitSteps(q: Q, questionId: string, now: number): Steps<boolean> {
+  const { linkAsk } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(linkAsk)
+      .set({ spend: sql`${linkAsk.spend} || jsonb_build_object('splitStartedAt', ${now}::bigint)` })
+      .where(splitUnused(q, questionId))
+      .returning({ questionId: linkAsk.questionId }),
+  );
+  return rows.length > 0;
+}
+
+export function* spendSplitGrantedSteps(q: Q, questionId: string): Steps<boolean> {
+  const { linkAsk } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ id: linkAsk.questionId }).from(linkAsk).where(splitUnused(q, questionId)),
+  );
+  return row !== undefined;
 }
