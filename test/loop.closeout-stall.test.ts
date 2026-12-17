@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
 import { runAgent } from "../src/acp";
@@ -44,13 +42,12 @@ import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { recoverStalledCloseout } from "../src/loop/closeout-stall";
 import { findOpenQuestion } from "../src/questions";
-import { githubClient } from "./e2e-harness";
+import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { seedRunnerLease } from "./runner-lease-seed";
 
-const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -1347,6 +1344,7 @@ async function verifyingWithHeldGate(
       home: layout.home,
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec: unownedGitExec,
       githubForRepository: () => ({
         appId: "1",
         installationId: "2",
@@ -1452,17 +1450,11 @@ async function repoLayout() {
   const home = path.join(root, "home");
   await mkdir(home, { recursive: true });
   await mkdir(pawsRoot, { recursive: true });
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, clone]);
-  await exec("git", ["-C", clone, "config", "user.email", "paws-test@example.com"]);
-  await exec("git", ["-C", clone, "config", "user.name", "Paws Test"]);
-  await exec("git", ["-C", clone, "config", "commit.gpgsign", "false"]);
-  await mkdir(path.join(clone, ".agents"), { recursive: true });
-  await writeFile(path.join(clone, ".agents", "closeout.yaml"), POLICY);
-  await writeFile(path.join(clone, "README.md"), "paws demo\n");
-  await exec("git", ["-C", clone, "add", "."]);
-  await exec("git", ["-C", clone, "commit", "-m", "init"]);
-  await exec("git", ["-C", clone, "push", "origin", "HEAD:main"]);
+  await copySeededRepo(
+    { ".agents/closeout.yaml": POLICY, "README.md": "paws demo\n" },
+    bare,
+    clone,
+  );
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

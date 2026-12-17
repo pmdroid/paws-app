@@ -29,7 +29,7 @@ import {
 import { deliverLinearOutbox, handleLinearAdministration } from "../src/loop";
 import { startServer } from "../src/server";
 import { tempHome, migratedHome } from "./helpers";
-import { copyMigratedPglite } from "./pglite";
+import { copyMigratedPglite, tempStore } from "./pglite";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -38,12 +38,21 @@ afterEach(async () => {
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 const secret = "fake-webhook-secret";
 
-async function fixture(token = true, children = false) {
+async function fixture(token = true, children = false, onDisk = false) {
   const home = tempHome();
   const pgliteDir = join(home, "pglite");
-  await copyMigratedPglite(pgliteDir);
-  const database = await openPawsStore({ url: null, pgliteDir });
-  const db = database.store;
+  let database: { close(): Promise<void> };
+  let db: Awaited<ReturnType<typeof openPawsStore>>["store"];
+  if (onDisk) {
+    await copyMigratedPglite(pgliteDir);
+    const opened = await openPawsStore({ url: null, pgliteDir });
+    database = opened;
+    db = opened.store;
+  } else {
+    const pooled = await tempStore();
+    database = pooled;
+    db = pooled.db;
+  }
   let closed: Promise<void> | undefined;
   const close = () => (closed ??= database.close());
   cleanup.push(close);
@@ -252,7 +261,7 @@ test("a rejected second-child cancellation rolls back signed revocation before n
 });
 
 test("signed revocation stops owned work and fences active, queued and delayed responses across verified reconnect", async () => {
-  const f = await fixture();
+  const f = await fixture(true, false, true);
   const progress = await enqueueOutbox(f.db, {
     target: "linear",
     op: "activity",

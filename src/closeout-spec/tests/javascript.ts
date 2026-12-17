@@ -66,9 +66,9 @@ async function plan(runner: JavaScriptRunner, context: TestContext): Promise<Tes
     }
   }
   const atBase = affectedTests(base, changed);
-  const atHead = affectedTests(head, changed);
+  const atHead = base === head ? atBase : affectedTests(head, changed);
   reasons.push(...atBase.problems.map((problem) => `at base: ${problem}`));
-  reasons.push(...atHead.problems.map((problem) => `at head: ${problem}`));
+  if (base !== head) reasons.push(...atHead.problems.map((problem) => `at head: ${problem}`));
   const opaque = atHead.opaque;
   const reaching = [...new Set([...atBase.affected, ...atHead.affected])].filter(
     (path) => head.paths.has(path) && !opaque.has(path),

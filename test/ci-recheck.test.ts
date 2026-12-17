@@ -37,6 +37,7 @@ import { attachOrchestrator, itemPathId } from "../src/loop";
 import { testFromCandidateCi } from "../src/loop/ci-recheck";
 import {
   CLOSEOUT_POLICY,
+  FAST_CHECK_EXEC,
   emptyReview,
   gitIdentity,
   githubClient,
@@ -66,7 +67,7 @@ const POLICY = CLOSEOUT_POLICY.replace(
   '    timeoutSeconds: 60\n    ci: "test (*)"\n',
 );
 
-const BROAD = POLICY.replace('["bun", "test", "check.test.ts"]', '["bun", "test"]').replace(
+const BROAD = POLICY.replace(FAST_CHECK_EXEC, '["bun", "test"]').replace(
   '    ci: "test (*)"\n',
   '    ci: "test (*)"\n    select:\n      runner: bun\n      full_on: ["ok.txt"]\n',
 );
@@ -387,7 +388,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     placementPollMs: 10,
     journal: (line) => journal.push(line),
     ciRecheckWait: { pollMs: 20, maxWaitMs: ci === "late" ? 2_000 : 60_000 },
-    publicationGitExec: async (args, options) => {
+    publicationGitExec: async (args, { signal: _signal, ...options }) => {
       if (refused && args.some((arg) => arg.includes("refs/heads/paws-ci/")))
         throw new Error("push refused");
       const result = await gitExec(args, options);
@@ -485,6 +486,22 @@ async function pushedCandidate(mode: Selection): Promise<void> {
             expect(await stateOfPg(db, "ENG-8")).toBe("verifying");
             expect(tracker.questions).toHaveLength(0);
             clock.advance(300_000);
+          }
+        }
+        if (mode === "parked") {
+          const parked = (await listJobs(db)).find(
+            (job) => job.status === "pending" && job.runAt > Date.now(),
+          );
+          if (parked) {
+            await seed(
+              db,
+              (q) =>
+                q.orm
+                  .update(q.t.runnerCapacity)
+                  .set({ capacity: 2 })
+                  .where(eq(q.t.runnerCapacity.runnerId, "box")),
+              (q) => q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, parked.id)),
+            );
           }
         }
         return ["failed", "merged", "awaiting_input"].includes(

@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
-import { writeFixturePolicy } from "./helpers";
+import { EMPTY_CLOSEOUT_POLICY } from "./helpers";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock, JOB_KIND, systemClock, type Clock } from "../src/core";
@@ -26,10 +24,10 @@ import {
   parseAgentEvent,
 } from "../src/linear";
 import { LinearTaskAccess, attachOrchestrator } from "../src/loop";
+import { copySeededRepo } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
-const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const ISSUES = ["one", "two", "three", "four"];
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
@@ -237,18 +235,10 @@ async function repoLayout(): Promise<{
   const home = path.join(root, "home");
   await mkdir(home, { recursive: true });
   await mkdir(pawsRoot, { recursive: true });
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, seed]);
-  for (const [key, value] of [
-    ["user.email", "paws-test@example.com"],
-    ["user.name", "Paws Test"],
-    ["commit.gpgsign", "false"],
-  ])
-    await exec("git", ["-C", seed, "config", key!, value!]);
-  await writeFile(path.join(seed, "README.md"), "paws demo\n");
-  writeFixturePolicy(seed);
-  await exec("git", ["-C", seed, "add", "."]);
-  await exec("git", ["-C", seed, "commit", "-m", "init"]);
-  await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
+  await copySeededRepo(
+    { ".agents/closeout.yaml": EMPTY_CLOSEOUT_POLICY, "README.md": "paws demo\n" },
+    bare,
+    seed,
+  );
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }

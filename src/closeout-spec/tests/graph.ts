@@ -43,6 +43,32 @@ type Graph = {
   problems: string[];
 };
 
+type ParsedSpecifiers = { literal: Set<string>; dynamic: boolean };
+
+const specifierCache = new WeakMap<Snapshot, Map<string, ParsedSpecifiers | Error>>();
+
+function cachedSpecifiers(snapshot: Snapshot, path: string, text: string): ParsedSpecifiers {
+  let byPath = specifierCache.get(snapshot);
+  if (byPath === undefined) {
+    byPath = new Map();
+    specifierCache.set(snapshot, byPath);
+  }
+  const hit = byPath.get(path);
+  if (hit !== undefined) {
+    if (hit instanceof Error) throw hit;
+    return hit;
+  }
+  try {
+    const parsed = specifiers(path, text);
+    byPath.set(path, parsed);
+    return parsed;
+  } catch (error) {
+    const err = error instanceof Error ? error : new Error(String(error));
+    byPath.set(path, err);
+    throw err;
+  }
+}
+
 function importGraph(snapshot: Snapshot, changed: ReadonlySet<string>): Graph {
   const config = repositoryConfig(snapshot);
   const tests = testFilesOf(snapshot);
@@ -57,9 +83,9 @@ function importGraph(snapshot: Snapshot, changed: ReadonlySet<string>): Graph {
     edges.set(path, targets);
     const text = SOURCE.test(path) ? snapshot.read(path) : undefined;
     if (text === undefined) continue;
-    let found: ReturnType<typeof specifiers>;
+    let found: ParsedSpecifiers;
     try {
-      found = specifiers(path, text);
+      found = cachedSpecifiers(snapshot, path, text);
     } catch (error) {
       problems.push(
         `${path} could not be parsed: ${error instanceof Error ? error.message : error}`,
@@ -92,7 +118,14 @@ export function affectedTests(snapshot: Snapshot, changed: ReadonlySet<string>):
   const { tests, edges, dynamic, problems } = importGraph(snapshot, changed);
   const users = new Map<string, string[]>();
   for (const [path, targets] of edges) {
-    for (const target of targets) users.set(target, [...(users.get(target) ?? []), path]);
+    for (const target of targets) {
+      let list = users.get(target);
+      if (list === undefined) {
+        list = [];
+        users.set(target, list);
+      }
+      list.push(path);
+    }
   }
   const reached = reachingSources(changed, users);
   const opaqueSources = reachingSources(dynamic, users);
@@ -125,9 +158,15 @@ function reachingSources(sources: Iterable<string>, users: ReadonlyMap<string, s
   return reached;
 }
 
-function specifiers(path: string, text: string): { literal: Set<string>; dynamic: boolean } {
+const TRANSPILERS = {
+  ts: new Bun.Transpiler({ loader: "ts" }),
+  tsx: new Bun.Transpiler({ loader: "tsx" }),
+  jsx: new Bun.Transpiler({ loader: "jsx" }),
+} as const;
+
+function specifiers(path: string, text: string): ParsedSpecifiers {
   const loader = path.endsWith(".tsx") ? "tsx" : /\.[mc]?ts$/.test(path) ? "ts" : "jsx";
-  const transpiler = new Bun.Transpiler({ loader });
+  const transpiler = TRANSPILERS[loader];
   const literal = new Set(transpiler.scanImports(text).map((entry) => entry.path));
   let dynamic = false;
   for (const argument of calls(transpiler.transformSync(text))) {

@@ -54,8 +54,10 @@ import {
   type OrchestratorOptions,
 } from "../../src/loop";
 import type { FakeResult, FakeScript, FakeStep } from "../../src/acp/testing/script";
+import { copySeededRepo } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { linkReviewers } from "../linked-reviewers";
+import { tempStore } from "../pglite";
 import { parseRepositoryConfig } from "../../src/repository-config";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
@@ -574,6 +576,7 @@ export type Proof = {
   reviewer?: CodexReviewer;
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
+  retryBaseMs?: OrchestratorOptions["retryBaseMs"];
   linearSessionDetail?: OrchestratorOptions["linearSessionDetail"];
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   member?: { login: string; token: string; refused?: number };
@@ -627,21 +630,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       })
     : undefined;
   ensureLayout(pawsPaths(pawsRoot));
-  await git("init", "--bare", "-b", "main", bare);
-  await git("clone", bare, seed);
-  mkdirSync(join(seed, ".agents"), { recursive: true });
-  if (proof.policy !== null)
-    writeFileSync(join(seed, ".agents/closeout.yaml"), proof.policy ?? defaultPolicy);
-  if (proof.repositoryConfig !== null)
-    writeFileSync(join(seed, ".agents/paws.yaml"), "version: 1\n");
-  for (const [file, content] of Object.entries(proof.files ?? {})) {
-    mkdirSync(join(seed, file, ".."), { recursive: true });
-    writeFileSync(join(seed, file), content);
-  }
-  writeFileSync(join(seed, "README.md"), "# Acme widgets\n");
-  await git("-C", seed, "add", ".");
-  await git("-C", seed, "commit", "-m", "Seed acme widgets");
-  await git("-C", seed, "push", "origin", "HEAD:main");
+  const seedFiles: Record<string, string> = {
+    "README.md": "# Acme widgets\n",
+    ...(proof.policy !== null ? { ".agents/closeout.yaml": proof.policy ?? defaultPolicy } : {}),
+    ...(proof.repositoryConfig !== null ? { ".agents/paws.yaml": "version: 1\n" } : {}),
+    ...(proof.files ?? {}),
+  };
+  await copySeededRepo(seedFiles, bare, seed, "Seed acme widgets");
   const project = proof.linearProject
     ? { projectId: proof.linearProject.id, projectName: proof.linearProject.name }
     : {};
@@ -680,11 +675,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ? { refusedToken: { token: proof.member.token, status: proof.member.refused } }
       : {}),
   });
-  const open = () =>
-    openPawsStore({
-      url: process.env.PAWS_DATABASE_URL ?? null,
-      pgliteDir: pawsPaths(pawsRoot).pgliteDir,
-    });
+  const pgliteDir = pawsPaths(pawsRoot).pgliteDir;
+  const externalUrl = process.env.PAWS_DATABASE_URL ?? null;
+  const open = async () => {
+    if (externalUrl !== null) return await openPawsStore({ url: externalUrl, pgliteDir });
+    const pooled = await tempStore();
+    return { store: pooled.db, close: pooled.close };
+  };
   let database = await open();
   let db = database.store;
   const mirrorsOff = proof.forbidRepos || proof.restoreCandidateCommits;
@@ -707,7 +704,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const [owner, repo] = ACME.repository.split("/") as [string, string];
   const attach = () => {
     const clock = proof.clock ?? systemClock;
-    const jobs = new JobLoop(db, clock, proof.clock ? { leaseMs: 60 * 60_000 } : {});
+    const jobs = new JobLoop(db, clock, {
+      ...(proof.clock ? { leaseMs: 60 * 60_000 } : {}),
+      ...(proof.retryBaseMs !== undefined ? { backoffBaseMs: proof.retryBaseMs } : {}),
+    });
     const outbox = new OutboxDispatcher(db, clock);
     const orchestrator = attachOrchestrator({
       ...(proof.reviewer || proof.closeoutGate
@@ -721,6 +721,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       store: db,
       clock,
       ciReadDebounceMs: proof.ciReadDebounceMs,
+      retryBaseMs: proof.retryBaseMs,
       linearSessionDetail: proof.linearSessionDetail,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
@@ -764,7 +765,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         }),
       }),
       launch,
-      publicationGitExec: async (args, options) => {
+      publicationGitExec: async (args, { signal: _signal, ...options }) => {
         github.git.calls.push(args);
         if (github.git.failRemote && REMOTE_GIT.some((command) => args.includes(command)))
           throw new Error("fetch failed: Git process cleanup could not be verified");
@@ -971,10 +972,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       act("Restart Paws against the same database");
       await orchestrator.shutdown();
       await outbox.idle();
-      await database.close();
-      database = await open();
-      db = database.store;
-      context.store = db;
+      if (externalUrl !== null) {
+        await database.close();
+        database = await open();
+        db = database.store;
+        context.store = db;
+      }
       ({ jobs, outbox, orchestrator } = attach());
     },
     async stopInLinear() {

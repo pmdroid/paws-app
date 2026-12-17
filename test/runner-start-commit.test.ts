@@ -37,13 +37,13 @@ import {
 } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const BRANCH = "paws/item";
@@ -715,13 +715,12 @@ async function startScenario(input: {
     now,
   });
   await exec(sql`INSERT INTO workspace_repository VALUES(${workspace.id},'acme/fixture','team')`);
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
+    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
-  const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const enrollment = { name: "fixture", csr: fakeRunnerCsr("client") };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (

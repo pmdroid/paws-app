@@ -1,36 +1,42 @@
-import { afterEach, expect, test } from "bun:test";
-import { inArray } from "drizzle-orm";
-import { insertQueuedItem, listItemHolds, type Db } from "../src/db";
+import { expect, test } from "bun:test";
+import { type Db, listItemHolds } from "../src/db";
 import { createAdmission, dispatch } from "../src/scheduler";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { queriesDuring } from "./query-log";
 
 const NOW = 10_000;
-const open: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const close of open.splice(0)) await close();
-});
 
-async function admitted(count: number): Promise<Db> {
-  const { db, close } = await tempStore();
-  open.push(close);
-  for (let index = 0; index < count; index += 1)
-    await insertQueuedItem(db, { id: `item-${index}`, now: index });
-  await insertQueuedItem(db, { id: "later", now: count });
-  await insertQueuedItem(db, { id: "first", now: count + 1 });
-  await db.run(function* (q) {
-    const { workItem, taskBlock } = q.t;
-    const pair = inArray(workItem.id, ["later", "first"]);
-    yield* q.exec(q.orm.update(workItem).set({ delegationId: "epic-pair" }).where(pair));
+async function admitted(count: number): Promise<{ db: Db; close(): Promise<void> }> {
+  const store = await tempStore();
+  const { db } = store;
+  const queued = (id: string, now: number, delegationId = `epic-${id}`) => ({
+    id,
+    delegationId,
+    linearIssueId: `lin-item-${id}`,
+    linearIdentifier: id,
+    title: "Work item",
+    branchName: `paws/${id}`,
+    createdAt: now,
+    state: "queued" as const,
+    position: 0,
+    sessionKey: "session",
+  });
+  const items = [
+    ...Array.from({ length: count }, (_, index) => queued(`item-${index}`, index)),
+    queued("later", count, "epic-pair"),
+    queued("first", count + 1, "epic-pair"),
+  ];
+  await db.transaction(function* (q) {
+    yield* q.exec(q.orm.insert(q.t.workItem).values(items));
     yield* q.exec(
       q.orm
-        .insert(taskBlock)
+        .insert(q.t.taskBlock)
         .values({ blockerLinearIssueId: "lin-item-first", blockedLinearIssueId: "lin-item-later" }),
     );
   });
   await workspaceDispatchPg(db, { now: NOW });
-  return db;
+  return store;
 }
 
 async function pass(db: Db, now: number) {
@@ -44,12 +50,16 @@ async function pass(db: Db, now: number) {
 test("a repeat admission pass reads readiness inputs in a fixed number of statements", async () => {
   const counts: Record<number, { statements: number; ms: number }> = {};
   for (const size of [10, 100, 300]) {
-    const db = await admitted(size);
-    await pass(db, NOW + 1);
-    counts[size] = await pass(db, NOW + 2);
-    expect(await listItemHolds(db)).toEqual([
-      { itemId: "later", reason: "blocked", blockers: ["first"] },
-    ]);
+    const { db, close } = await admitted(size);
+    try {
+      await pass(db, NOW + 1);
+      counts[size] = await pass(db, NOW + 2);
+      expect(await listItemHolds(db)).toEqual([
+        { itemId: "later", reason: "blocked", blockers: ["first"] },
+      ]);
+    } finally {
+      await close();
+    }
   }
   console.log(JSON.stringify(counts));
   expect(counts[300]!.statements).toBe(counts[10]!.statements);

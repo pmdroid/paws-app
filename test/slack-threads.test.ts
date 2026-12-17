@@ -3,6 +3,7 @@ import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 import { rmSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
 import {
+  afterCommit,
   bindWorkItemRepositorySteps,
   consumeWorkspaceBootstrap,
   createSlackFollowUpSteps,
@@ -78,10 +79,12 @@ import { insertWorkItemSteps, signInFixtureRunner } from "./pglite-fixtures";
 const ORIGIN = "https://paws.example";
 const JSON_FIELDS = new Set(["blocks", "chunks"]);
 const BOT = "UPAWS";
+const HELPER_KEY = generateKeyPairSync("ed25519").privateKey;
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => {
+async function closeFixtures() {
   for (const close of cleanup.splice(0)) await close();
-});
+}
+afterEach(closeFixtures);
 
 type Fail = "rate" | "down" | "refused" | "lost" | "scope" | "reacted";
 
@@ -100,6 +103,7 @@ async function fixture(
     };
   } = {},
 ) {
+  await closeFixtures();
   const home = tempHome();
   const { db, close } = await tempStore();
   cleanup.push(close, () => rmSync(home, { recursive: true, force: true }));
@@ -235,21 +239,64 @@ async function fixture(
   const helpers = createRunnerHelpers({
     store: db,
     keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
+    privateKey: HELPER_KEY,
     slack: (q, input) => slackReplyAllowedSteps(q, home, input),
   });
   const placement = createRunnerPlacement({ store: db });
   const lane = createSlackReplies({ store: db, helpers, placement, pollIntervalMs: 1 });
+  let wakeSignal = Promise.withResolvers<void>();
+  const wakeRunner = () => {
+    const current = wakeSignal;
+    wakeSignal = Promise.withResolvers<void>();
+    current.resolve();
+  };
   const grantFor = new Map<string, (name: string) => Promise<{ commit: string } | null>>();
   const handle = helpers.handle;
   helpers.handle = (id, tool, repositories) => {
     if (repositories) grantFor.set(id, repositories);
-    return handle(id, tool, repositories);
+    const remove = handle(id, tool, repositories);
+    queueMicrotask(wakeRunner);
+    return remove;
+  };
+  const dispatchSteps = helpers.dispatchSteps;
+  helpers.dispatchSteps = function* (q, input) {
+    const out = yield* dispatchSteps(q, input);
+    afterCommit(q, () => queueMicrotask(wakeRunner));
+    return out;
+  };
+  const dispatchHelper = helpers.dispatch;
+  helpers.dispatch = async (input) => {
+    const out = await dispatchHelper(input);
+    queueMicrotask(wakeRunner);
+    return out;
   };
   const folders: { prompt: string; repositories: string[]; tools?: unknown }[] = [];
   const grants: [string, { commit: string } | null][] = [];
   const listed: unknown[] = [];
-  const runner = { hold: false, holdExcerpts: false, stopped: false };
+  const runnerState = { hold: false, holdExcerpts: false, stopped: false };
+  const runner = {
+    get hold() {
+      return runnerState.hold;
+    },
+    set hold(value: boolean) {
+      runnerState.hold = value;
+      if (!value) wakeRunner();
+    },
+    get holdExcerpts() {
+      return runnerState.holdExcerpts;
+    },
+    set holdExcerpts(value: boolean) {
+      runnerState.holdExcerpts = value;
+      if (!value) wakeRunner();
+    },
+    get stopped() {
+      return runnerState.stopped;
+    },
+    set stopped(value: boolean) {
+      runnerState.stopped = value;
+      if (value) wakeRunner();
+    },
+  };
   const submitted: { questionId: string; answer: string; answeredBy: string; note?: string }[] = [];
   const answer = async (input: (typeof submitted)[number]) => {
     const rows = await sqlRows(
@@ -263,19 +310,25 @@ async function fixture(
   const answered = new Set<string>();
   const loop = (async () => {
     while (!runner.stopped) {
-      await Bun.sleep(2);
-      if (runner.hold) continue;
+      const wait = wakeSignal.promise;
+      if (runner.hold) {
+        await wait;
+        continue;
+      }
       const open = await sqlRows<{ id: string; runner_id: string }>(
         db,
         "SELECT id, runner_id FROM runner_helper WHERE ended_at IS NULL AND result IS NULL",
       ).catch(() => []);
+      let progressed = false;
       for (const row of open.filter((item) => !answered.has(item.id))) {
+        progressed = true;
         answered.add(row.id);
         const { command } = await helpers.current(row.id).catch(() => ({ command: null }));
         if (command?.type !== "helper" || !command.slack) continue;
         const folded = command.repositories !== undefined;
         if (!folded && runner.holdExcerpts) {
           answered.delete(row.id);
+          progressed = false;
           continue;
         }
         await helpers.acknowledge(row.runner_id, command.id).catch(() => undefined);
@@ -338,6 +391,7 @@ async function fixture(
         };
         await helpers.submit(row.runner_id, result).catch(() => undefined);
       }
+      if (!progressed && !runner.stopped) await wait;
     }
   })();
   cleanup.unshift(async () => {
@@ -518,13 +572,17 @@ async function fixture(
     ...extra,
   });
   async function runJobs() {
-    while (await jobs.tick([SLACK_THREAD_JOB])) {}
+    let ran = false;
+    while (await jobs.tick([SLACK_THREAD_JOB])) ran = true;
+    return ran;
   }
   async function settle() {
+    await outbox.idle();
     for (let round = 0; round < 4; round++) {
-      await runJobs();
-      await outbox.tick();
+      const ran = await runJobs();
+      const delivered = (await outbox.tick()).length > 0;
       await outbox.idle();
+      if (!ran && !delivered) break;
     }
   }
   async function linkRequest(

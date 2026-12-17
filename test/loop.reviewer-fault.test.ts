@@ -2,7 +2,7 @@ import { writeAgentSettings } from "./fixture-agent-defaults";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -17,7 +17,7 @@ import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator, itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
-import { gitIdentity, githubClient } from "./e2e-harness";
+import { copySeededRepo, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { answerPg } from "./questions";
 import { tempStore } from "./pglite";
@@ -187,8 +187,18 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
 
     await wake(second!.id);
     const candidate = gate.runs.findLast((entry) => entry.taskId === itemPathId(second!))!;
-    await gitIdentity(candidate.worktree);
-    await exec("git", ["-C", candidate.worktree, "commit", "--allow-empty", "-m", "New candidate"]);
+    await exec("git", [
+      "-C",
+      candidate.worktree,
+      "-c",
+      "user.name=Paws",
+      "-c",
+      "user.email=paws@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "New candidate",
+    ]);
     await wake(second!.id);
     const newHead = gate.runs.findLast((entry) => entry.taskId === itemPathId(second!))!.headSha;
     expect(newHead).not.toBe(candidate.headSha);
@@ -319,17 +329,14 @@ async function repoLayout() {
   const home = path.join(root, "home");
   await mkdir(home, { recursive: true });
   await mkdir(pawsRoot, { recursive: true });
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, seed]);
-  await gitIdentity(seed);
-  await mkdir(path.join(seed, ".agents"), { recursive: true });
-  await writeFile(
-    path.join(seed, ".agents", "closeout.yaml"),
-    'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n',
+  await copySeededRepo(
+    {
+      ".agents/closeout.yaml":
+        'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n',
+      "README.md": "paws demo\n",
+    },
+    bare,
+    seed,
   );
-  await writeFile(path.join(seed, "README.md"), "paws demo\n");
-  await exec("git", ["-C", seed, "add", "."]);
-  await exec("git", ["-C", seed, "commit", "-m", "init"]);
-  await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }

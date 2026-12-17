@@ -14,6 +14,7 @@ export default {
   summary:
     "A merge attempt fails three times in a row with the same git error; Paws asks once with the error, and Retry merge merges.",
   noCi: true,
+  retryBaseMs: 10,
   gitFault: (args, state) => {
     if (
       !failing ||

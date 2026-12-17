@@ -5,10 +5,10 @@ import { boundPlacementAccounts } from "./bound-runner-account";
 import { createFakeGitHub } from "../src/github";
 import { createAgentReadAccess, createAgentReadTokens } from "../src/runner-repository-access";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { setJournalSink } from "../src/journal";
 import { and, count, eq, isNotNull } from "drizzle-orm";
 import { git, runDir, type AcpEvent, type RunAgentOptions } from "../src/acp";
@@ -43,7 +43,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import {
   RUNNER_LEASE_GRACE_MS,
@@ -58,9 +57,10 @@ import {
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
-import { copyMigratedPglite } from "./pglite";
+import { copyMigratedPglite, tempStore } from "./pglite";
 
 const REMOTE = "https://github.com/acme/fixture.git";
 const REVIEW_TEXT = "[]";
@@ -70,32 +70,63 @@ type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review
 
 type AgentRead = NonNullable<Parameters<typeof createRemoteAgentRunner>[0]["agentRead"]>;
 
-async function fixture(agentRead?: AgentRead, withTranscripts = false, capacity = 1) {
-  const root = mkdtempSync(join(tmpdir(), "paws-closeout-restart-"));
-  const worktree = join(root, "worktree");
-  const env = {
-    ...process.env,
-    GIT_AUTHOR_NAME: "Fixture",
-    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
-  await git(["init", "-b", "main", worktree]);
-  writeFileSync(join(worktree, "app.txt"), "one\n");
-  await git(["-C", worktree, "add", "."]);
-  await git(["-C", worktree, "commit", "-m", "base"], { env });
-  const base = (await git(["-C", worktree, "rev-parse", "HEAD"])).trim();
-  writeFileSync(join(worktree, "app.txt"), "two\n");
-  await git(["-C", worktree, "commit", "-am", "head"], { env });
-  const head = (await git(["-C", worktree, "rev-parse", "HEAD"])).trim();
+let repoTemplate: Promise<{ dir: string; base: string; head: string }> | null = null;
 
-  // Paws holds the candidate in the bare mirror; the checkout only made the commits.
-  seedCandidate(root, "item", worktree, { owner: "acme", repo: "fixture" });
+function getRepoTemplate() {
+  repoTemplate ??= (async () => {
+    const dir = mkdtempSync(join(tmpdir(), "paws-closeout-restart-tpl-"));
+    const worktree = join(dir, "worktree");
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+    };
+    await git(["init", "-b", "main", worktree]);
+    writeFileSync(join(worktree, "app.txt"), "one\n");
+    await git(["-C", worktree, "add", "."]);
+    await git(["-C", worktree, "commit", "-m", "base"], { env });
+    const base = (await git(["-C", worktree, "rev-parse", "HEAD"])).trim();
+    writeFileSync(join(worktree, "app.txt"), "two\n");
+    await git(["-C", worktree, "commit", "-am", "head"], { env });
+    const head = (await git(["-C", worktree, "rev-parse", "HEAD"])).trim();
+    seedCandidate(dir, "item", worktree, { owner: "acme", repo: "fixture" });
+    return { dir, base, head };
+  })();
+  return repoTemplate;
+}
+
+afterAll(async () => {
+  if (!repoTemplate) return;
+  const { dir } = await repoTemplate;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function fixture(
+  agentRead?: AgentRead,
+  withTranscripts = false,
+  capacity = 1,
+  onDisk = false,
+) {
+  const root = mkdtempSync(join(tmpdir(), "paws-closeout-restart-"));
+  const { dir: tplDir, base, head } = await getRepoTemplate();
+  cpSync(tplDir, root, { recursive: true });
+  const worktree = join(root, "worktree");
 
   const dir = join(root, "pglite");
-  await copyMigratedPglite(dir);
-  let store = await openPawsStore({ url: null, pgliteDir: dir });
-  let db: Db = store.store;
+  let store: { close(): Promise<void> };
+  let db: Db;
+  if (onDisk) {
+    await copyMigratedPglite(dir);
+    const opened = await openPawsStore({ url: null, pgliteDir: dir });
+    store = opened;
+    db = opened.store;
+  } else {
+    const pooled = await tempStore();
+    store = pooled;
+    db = pooled.db;
+  }
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -116,13 +147,12 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false, capacity 
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
+    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
-  const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const enrollment = { name: "fixture", csr: fakeRunnerCsr("client") };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -427,10 +457,15 @@ async function fixture(agentRead?: AgentRead, withTranscripts = false, capacity 
     async restart(probe?: (dir: string) => Promise<void>) {
       sim.paused = true;
       while (sim.busy) await Bun.sleep(1);
-      await store.close();
-      await probe?.(dir);
-      store = await openPawsStore({ url: null, pgliteDir: dir });
-      db = store.store;
+      if (onDisk) {
+        await store.close();
+        await probe?.(dir);
+        const reopened = await openPawsStore({ url: null, pgliteDir: dir });
+        store = reopened;
+        db = reopened.store;
+      } else if (probe) {
+        throw new Error("probe requires onDisk fixture");
+      }
       services = await open();
       sim.paused = false;
     },
@@ -1131,7 +1166,7 @@ test("a turn Paws reattaches after a restart gets a fresh read lease, and the ol
 }, 60_000);
 
 test("a new control-plane process rebuilds read access using a persisted overlapping grant", async () => {
-  const f = await fixture(recordingAgentRead().agentRead);
+  const f = await fixture(recordingAgentRead().agentRead, false, 1, true);
   try {
     const command = await shutDownMidCommand(f, (signal) => ({
       ...f.checks(signal),

@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   JOB_KIND,
@@ -25,7 +24,6 @@ import {
   markCloseoutAccepted,
   markRun,
   mergeCallInFlight,
-  openPawsStore,
   pgSchema,
   prepareShutdownSteps,
   recoverOnStartupSteps,
@@ -38,8 +36,7 @@ import {
 } from "../src/db";
 import { askSteps } from "../src/loop";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
-import { tempHome } from "./helpers";
-import { copyMigratedPglite } from "./pglite";
+import { tempStore } from "./pglite";
 
 export const T0 = 1_000_000_000;
 export const MINUTE = 60_000;
@@ -333,11 +330,10 @@ export async function seedFixture(
 }
 
 export class World {
-  readonly path = join(tempHome(), "pglite");
   db!: Db;
   now: number;
   readonly trace: string[] = [];
-  private store: { store: Db; close(): Promise<void> } | undefined;
+  private release: (() => Promise<void>) | undefined;
 
   private constructor(now: number) {
     this.now = now;
@@ -345,8 +341,9 @@ export class World {
 
   static async open(now = T0): Promise<World> {
     const world = new World(now);
-    await copyMigratedPglite(world.path);
-    await world.reopen();
+    const { db, close } = await tempStore();
+    world.db = db;
+    world.release = close;
     return world;
   }
 
@@ -356,21 +353,13 @@ export class World {
     return world;
   }
 
-  private async reopen(): Promise<void> {
-    await this.store?.close();
-    this.store = await openPawsStore({ url: null, pgliteDir: this.path });
-    this.db = this.store.store;
-  }
-
   async crash(): Promise<void> {
     this.trace.push("crash");
-    await this.reopen();
   }
 
   async stop(): Promise<void> {
     this.trace.push("stop");
     await this.db.transaction((q) => prepareShutdownSteps(q, this.now, undefined));
-    await this.reopen();
   }
 
   async start(): Promise<void> {
@@ -414,8 +403,8 @@ export class World {
   }
 
   async close(): Promise<void> {
-    await this.store?.close();
-    this.store = undefined;
+    await this.release?.();
+    this.release = undefined;
   }
 }
 

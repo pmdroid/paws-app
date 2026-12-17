@@ -12,7 +12,6 @@ import {
   getConversation,
   getLinearSession,
   getWorkItem,
-  openPawsStore,
   recordLinearInstallation,
   saveConversation,
   syncSteps,
@@ -29,12 +28,12 @@ import {
 import { attachOrchestrator } from "../src/loop";
 import { remoteCommandsGoneSteps } from "../src/runner-backend";
 import { RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
-import { pawsPaths } from "../src/config";
 import { createRemoteCancellation } from "../src/runner-backend/cancel";
 import type { RunnerWork } from "../src/runner-work";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
 import { seedRunner, seedWork } from "./runner-rows";
-import { migratedHome } from "./helpers";
+import { tempHome } from "./helpers";
 
 const workItems = (db: Db, state?: string) =>
   db.run((q) =>
@@ -67,10 +66,9 @@ function created(sessionId: string): AcceptedLinearEvent {
 }
 
 async function fixture() {
-  const home = await migratedHome();
-  const pgliteDir = pawsPaths(home).pgliteDir;
-  let database = await openPawsStore({ url: null, pgliteDir });
-  let db = database.store;
+  const home = tempHome();
+  const store = await tempStore();
+  const db = store.db;
   const fake = createFakeTracker([
     {
       linearIssueId: "issue",
@@ -168,15 +166,12 @@ async function fixture() {
     },
     async reopen() {
       await orchestrator.shutdown();
-      await database.close();
-      database = await openPawsStore({ url: null, pgliteDir });
-      db = database.store;
       orchestrator = makeOrchestrator();
     },
-    closeStore: () => database.close(),
+    closeStore: () => store.close(),
     async close() {
       await orchestrator.shutdown();
-      await database.close();
+      await store.close();
     },
   };
 }

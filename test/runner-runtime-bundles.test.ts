@@ -8,7 +8,6 @@ import * as bundles from "../src/runner-bundles";
 import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { RunnerRequestError } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { runnerFailureStatus } from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
@@ -17,6 +16,7 @@ import * as ws from "../src/workspace";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { waitFor } from "./wait-for";
 
 const linuxUser =
@@ -51,9 +51,9 @@ beforeEach(async () => {
   };
   const repo = { workspaceId, repository: "fixture/repository", teamId: "team" };
   await seed(db, (q) => q.orm.insert(q.t.workspaceRepository).values(repo));
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
+  const authority = createFakeRunnerAuthority();
   const control = createRunnerControl({ store: db, authority, disconnect() {} });
-  const pending = { name: "runner", csr: (await createRunnerKey(join(root, "runner"))).csr };
+  const pending = { name: "runner", csr: fakeRunnerCsr("runner") };
   const { token } = await control.createEnrollment(principal, pending);
   ({ runnerId } = await control.enroll({ ...pending, token }));
   await seed(db, (q) =>
@@ -132,6 +132,8 @@ async function fixture(faults: Fault[] = []) {
   let crashed = false;
   // Checkpoint chunks wait on this while a test holds it, standing in for a slow Paws.
   let hold: Promise<void> | undefined;
+  let cleanedUp = false;
+  const stopping = Promise.withResolvers<void>();
   const once = (fault: Fault) => {
     const index = faults.indexOf(fault);
     if (index >= 0) faults.splice(index, 1);
@@ -234,7 +236,10 @@ async function fixture(faults: Fault[] = []) {
         finishTranscript: async () => ({ uri: "transcript" }),
         async uploadBundle(_runId, chunk, token) {
           const checkpoint = chunk.kind === "checkpoint" ? `checkpoint ${chunk.sequence} ` : "";
-          if (checkpoint) await hold;
+          if (checkpoint && hold) {
+            await Promise.race([hold, stopping.promise]);
+            if (cleanedUp) throw new Error("cleanup");
+          }
           if (chunk.offset > 0 && once("drop-chunk")) throw new Error("ECONNRESET");
           const receipt = await post<{ offset: number; duplicate: boolean }>(
             "chunks",
@@ -318,6 +323,8 @@ async function fixture(faults: Fault[] = []) {
       runtimes.push(await open());
     },
     async cleanup() {
+      cleanedUp = true;
+      stopping.resolve();
       current++;
       for (const runtime of runtimes) await runtime.stop();
     },

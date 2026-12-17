@@ -21,10 +21,12 @@ import { attachOrchestrator, LinearTaskAccess, type AgentLaunch } from "../src/l
 import { findOpenQuestion } from "../src/questions";
 import {
   emptyReview,
+  FAST_CHECK_EXEC,
   githubClient,
   gitIdentity,
   isMergeReadiness,
   repoLayout,
+  unownedGitExec,
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -47,7 +49,7 @@ items:
   - id: test
     kind: command
     gate: beforePR
-    exec: ["bun", "test", "check.test.ts"]
+    exec: ${FAST_CHECK_EXEC}
     timeoutSeconds: 60
   - id: adversarial-review
     kind: review
@@ -70,7 +72,7 @@ items:
   - id: test
     kind: command
     gate: beforePR
-    exec: ["bun", "test", "check.test.ts"]
+    exec: ${FAST_CHECK_EXEC}
     timeoutSeconds: 60
 `;
 
@@ -391,6 +393,7 @@ async function runTask(input: {
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec: unownedGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",

@@ -792,6 +792,7 @@ test.each(["pending", "merged"] as const)(
         pawsRoot: layout.pawsRoot,
         home: layout.home,
         tracker,
+        ciReadDebounceMs: 0,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
         githubForRepository: () => ({

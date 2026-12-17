@@ -59,7 +59,7 @@ import {
 } from "../src/questions";
 import { openQuestionPg } from "./questions";
 import { saveSchedulingContextSteps } from "../src/scheduler";
-import { githubClient } from "./e2e-harness";
+import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { screenshotPng, type Rect } from "./png";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -1234,6 +1234,7 @@ async function pausedForReview(
       root: evidenceRoot,
     },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec: unownedGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
@@ -1393,17 +1394,11 @@ async function repoLayout(policy: string) {
   const home = path.join(root, "home");
   await mkdir(home, { recursive: true });
   await mkdir(pawsRoot, { recursive: true });
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, clone]);
-  await exec("git", ["-C", clone, "config", "user.email", "paws-test@example.com"]);
-  await exec("git", ["-C", clone, "config", "user.name", "Paws Test"]);
-  await exec("git", ["-C", clone, "config", "commit.gpgsign", "false"]);
-  await mkdir(path.join(clone, ".agents"), { recursive: true });
-  await writeFile(path.join(clone, ".agents", "closeout.yaml"), policy);
-  await writeFile(path.join(clone, "README.md"), "paws demo\n");
-  await exec("git", ["-C", clone, "add", "."]);
-  await exec("git", ["-C", clone, "commit", "-m", "init"]);
-  await exec("git", ["-C", clone, "push", "origin", "HEAD:main"]);
+  await copySeededRepo(
+    { ".agents/closeout.yaml": policy, "README.md": "paws demo\n" },
+    bare,
+    clone,
+  );
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

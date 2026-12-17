@@ -194,13 +194,17 @@ export function codexConfigWithTrustedHooks(
  * The stop hook the agent runs: a self-contained TypeScript file for Bun, importing only Node
  * built-ins, so it reads nothing from the Paws tree and a Paws update mid-run cannot change it.
  */
-export function closeoutStopScript(socketPath: string, bunPath: string): string {
+export function closeoutStopScript(
+  socketPath: string,
+  bunPath: string,
+  waitMs = CLOSEOUT_STOP_WAIT_SECONDS * 1000,
+): string {
   return `#!${bunPath}
 import { connect } from "node:net";
 
 const SOCKET = ${JSON.stringify(socketPath)};
 const UNAVAILABLE = ${JSON.stringify(CLOSEOUT_FINISH_UNAVAILABLE)};
-const WAIT_MS = ${CLOSEOUT_STOP_WAIT_SECONDS * 1000};
+const WAIT_MS = ${waitMs};
 const MAX_BYTES = 65536;
 
 let done = false;
@@ -271,6 +275,7 @@ export async function installCloseoutStopHook(input: {
   codexSkills?: string;
   codexNetworkAccess?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
+  waitMs?: number;
 }): Promise<InstalledCloseoutStopHook | undefined> {
   if (input.agent === "grok" || input.agent === "opencode") return undefined;
   const bunPath = process.execPath;
@@ -283,7 +288,9 @@ export async function installCloseoutStopHook(input: {
   }
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const scriptPath = join(input.runDirectory, "closeout-stop.ts");
-  await writeFile(scriptPath, closeoutStopScript(input.socketPath, bunPath), { mode: 0o700 });
+  await writeFile(scriptPath, closeoutStopScript(input.socketPath, bunPath, input.waitMs), {
+    mode: 0o700,
+  });
   await chmod(scriptPath, 0o700);
   const workspace = await installWorkspaceHooks({
     agent: input.agent,

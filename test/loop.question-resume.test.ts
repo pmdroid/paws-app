@@ -2,8 +2,6 @@ import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
@@ -28,48 +26,12 @@ import { findOpenQuestion, handoffNote } from "../src/questions";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { worktreePath } from "../src/acp";
 import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
+import { repoLayout as e2eRepoLayout } from "./e2e-harness";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
-const CLOSEOUT_POLICY = `specVersion: "0.1"
-retry:
-  maxFailedAttemptsPerItem: 3
-  scope: task
-items:
-  - id: test
-    kind: command
-    gate: beforePR
-    exec: ["bun", "test", "check.test.ts"]
-    timeoutSeconds: 60
-  - id: adversarial-review
-    kind: review
-    gate: beforePR
-    skill: .agents/skills/adversarial-review/SKILL.md
-    independence:
-      differentSession: true
-      differentModel: true
-    failOn: P1
-`;
-
-const REVIEW_SKILL = `---
-name: adversarial-review
-description: Review the candidate. Report findings. Do not decide acceptance.
----
-
-# Review
-
-Report findings. An empty list means the change is fine.
-`;
-
-const SEEDED_TEST = `import { expect, test } from "bun:test";
-import { and, eq, isNull } from "drizzle-orm";
-import { existsSync } from "node:fs";
-
-test("seeded check", () => {
-  expect(existsSync("ok.txt")).toBe(true);
-});
-`;
+const repoLayout = () => e2eRepoLayout("paws-question-");
 
 const ASK_TURN_REPLY =
   "Question posted to the team. End your turn now without further changes; you will be resumed with the answer as your next message.";
@@ -591,39 +553,6 @@ async function drive(fixture: { db: Db; jobs: JobLoop }, states: readonly string
       idle = 0;
     }
   }
-}
-
-async function repoLayout(): Promise<{
-  root: string;
-  bare: string;
-  pawsRoot: string;
-  home: string;
-  cleanup: () => Promise<void>;
-}> {
-  const root = await mkdtemp(path.join(tmpdir(), "paws-question-"));
-  const bare = path.join(root, "origin.git");
-  const seed = path.join(root, "seed");
-  const pawsRoot = path.join(root, "paws");
-  const home = path.join(root, "home");
-  await mkdir(home, { recursive: true });
-  await mkdir(pawsRoot, { recursive: true });
-  await exec("git", ["init", "--bare", "-b", "main", bare]);
-  await exec("git", ["clone", bare, seed]);
-  await exec("git", ["-C", seed, "config", "user.email", "paws-test@example.com"]);
-  await exec("git", ["-C", seed, "config", "user.name", "Paws Test"]);
-  await exec("git", ["-C", seed, "config", "commit.gpgsign", "false"]);
-  await mkdir(path.join(seed, ".agents", "skills", "adversarial-review"), { recursive: true });
-  await writeFile(path.join(seed, ".agents", "closeout.yaml"), CLOSEOUT_POLICY);
-  await writeFile(
-    path.join(seed, ".agents", "skills", "adversarial-review", "SKILL.md"),
-    REVIEW_SKILL,
-  );
-  await writeFile(path.join(seed, "check.test.ts"), SEEDED_TEST);
-  await writeFile(path.join(seed, "README.md"), "paws demo\n");
-  await exec("git", ["-C", seed, "add", "."]);
-  await exec("git", ["-C", seed, "commit", "-m", "init"]);
-  await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
-  return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
 function created(): AcceptedLinearEvent {

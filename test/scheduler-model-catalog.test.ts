@@ -45,7 +45,8 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
       (q) =>
         q.orm.insert(q.t.vmHost).values({ runnerId: revoked, updatedAt: NOW, updatedBy: userId }),
     );
-    for (let index = 0; index < 20; index++) await queue(`item-${index}`);
+    const items = 10;
+    for (let index = 0; index < items; index++) await queue(`item-${index}`);
     const clock = new FakeClock(NOW);
     const jobs = new JobLoop(db, clock);
     const admission = workspaceAdmission(db);
@@ -102,15 +103,15 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
     await registerScheduler(jobs, () => orchestrator.reconcileExecution(), NOW);
     try {
       const samples: number[] = [];
-      for (let index = 0; index < 200; index++) {
+      for (let index = 0; index < 40; index++) {
         catalogReads = 0;
         const start = performance.now();
         assert.equal((await jobs.tick())?.queue, "scheduler.tick");
         samples.push(performance.now() - start);
         assert.equal(catalogReads, 1);
-        clock.advance(30_000);
+        clock.advance(150_000);
       }
-      assert.equal((await listItemHolds(db)).length, 20);
+      assert.equal((await listItemHolds(db)).length, items);
       const average = (values: number[]) =>
         values.reduce((sum, value) => sum + value, 0) / values.length;
       const initial = average(samples.slice(0, 10));

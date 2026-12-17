@@ -14,6 +14,7 @@ import {
   isMergeReadiness,
   repoLayout,
   stateOfPg,
+  unownedGitExec,
   writeOk,
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -78,7 +79,9 @@ test("a green check_suite delivery for the pull request's head merges it before 
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     tracker,
+    ciReadDebounceMs: 0,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec: unownedGitExec,
     githubForRepository: () => ({
       appId: "1",
       installationId: "2",
