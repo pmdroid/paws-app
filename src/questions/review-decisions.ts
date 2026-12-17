@@ -13,6 +13,11 @@ const ATTRIBUTION = /\n\s*\n[^\p{L}\n]*written by [^\n]*\bon [^\n]*behalf[^\p{L}
 const EXCLUDED_DECISION_REASONS = new Set(["linked_pull_request"]);
 const AUTOMATED_ANSWERERS = new Set(["paws"]);
 const DECISION_QUESTION_BYTES = 200;
+const MARKDOWN_LINK = /\[([^\]\n]*)\]\([^)\s]*\)/g;
+
+function unlink(text: string): string {
+  return text.replace(MARKDOWN_LINK, "$1");
+}
 
 type DecisionKind = "agent" | "clarification";
 
@@ -65,12 +70,12 @@ function normalizeDecisionAnswer(row: AnsweredReviewDecisionRow): string | null 
   if (!stripped) return null;
   const options = parseOptions(row.options, row.id);
   const chosen = resolveOptionLabel(options, stripped) ?? stripped;
-  const normalized = chosen.replace(/\s+/g, " ").trim();
+  const normalized = unlink(chosen).replace(/\s+/g, " ").trim();
   return normalized.length > 0 ? normalized : null;
 }
 
 function decisionQuestion(body: string): string | null {
-  const flat = body.trim().replace(ATTRIBUTION, "").replace(/\s+/g, " ").trim();
+  const flat = unlink(body.trim().replace(ATTRIBUTION, "")).replace(/\s+/g, " ").trim();
   if (!flat) return null;
   const sentences = flat.split(/(?<=[.?!])\s+/);
   const chosen = sentences.find((sentence) => sentence.endsWith("?")) ?? sentences[0]!;

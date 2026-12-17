@@ -255,7 +255,7 @@ test("itemReviewDecisionsSteps pairs each answer with the question sentence it s
   await insertQueuedItem(db, { id: "item-q", sessionKey: "ses-q" });
   const long = `Facts ${"x".repeat(300)} end.`;
   const bodies = [
-    "Facts first. Should Split stay in PAS-4050? More.",
+    "Facts first. Should Split stay in [PAS-4050](https://linear.app/kyku/issue/PAS-4050/add-split)? More.",
     "Facts first. More.",
     long,
     " ",
@@ -270,7 +270,10 @@ test("itemReviewDecisionsSteps pairs each answer with the question sentence it s
         { reason: ASK_TEAM_REASON, now: NOW + index * 10 },
       );
       yield* answerQuestionSteps(q, asked.question.id, {
-        answer: index === 0 ? "Keep in PAS-4050" : `Answer ${index}`,
+        answer:
+          index === 0
+            ? "Keep in [PAS-4050](https://linear.app/kyku/issue/PAS-4050/add-split)"
+            : `Answer ${index}`,
         answeredBy: "linear-user-1",
         now: NOW + index * 10 + 5,
       });
