@@ -118,7 +118,8 @@ type Payload =
   | "fixRounds"
   | "fixRoundsAfter"
   | "limit"
-  | "recoveryAgent";
+  | "recoveryAgent"
+  | "spendSplit";
 
 function text(q: Q, key: Payload): SQL {
   const { payload } = q.t.job;
@@ -234,7 +235,7 @@ export function* restartLimitSteps(q: Q, itemId: string): Steps<number | null> {
 export function* pendingRestartHandoffSteps(
   q: Q,
   itemId: string,
-): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string }> {
+): Steps<{ handoff?: string; limit?: number; recoveryAgent?: string; spendSplit?: string }> {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
@@ -242,6 +243,7 @@ export function* pendingRestartHandoffSteps(
         status: job.status,
         handoff: sql<string | null>`${text(q, "handoff")}`,
         recoveryAgent: sql<string | null>`${text(q, "recoveryAgent")}`,
+        spendSplit: sql<string | null>`${text(q, "spendSplit")}`,
         limit: sql<unknown>`${number(q, "limit")}`,
         runAt: job.runAt,
       })
@@ -261,6 +263,7 @@ export function* pendingRestartHandoffSteps(
     handoff: row.handoff,
     ...(typeof row.limit === "number" ? { limit: row.limit } : {}),
     ...(row.recoveryAgent ? { recoveryAgent: row.recoveryAgent } : {}),
+    ...(row.spendSplit ? { spendSplit: row.spendSplit } : {}),
   };
 }
 

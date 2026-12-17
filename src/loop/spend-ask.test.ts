@@ -16,6 +16,8 @@ import {
   listOutbox,
   recordLinearInstallation,
   syncWorkspaceMember,
+  consumeSpendSplitSteps,
+  spendSplitGrantedSteps,
   type Db,
 } from "../db";
 import type { StoredQuestion } from "../questions";
@@ -67,7 +69,7 @@ async function setup() {
   return db;
 }
 
-async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0) {
+async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0, split?: number) {
   const item = (await getWorkItem(db, "PAS-7"))!;
   const spend = {
     spentUsd: 60 + grantedUsd,
@@ -75,6 +77,7 @@ async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0) {
     budgetUsd: 60,
     stepUsd: 60,
     grantedUsd,
+    ...(split ? { split } : {}),
     held,
   };
   return db.transaction((q) =>
@@ -86,7 +89,7 @@ async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0) {
 }
 
 const actor = { workspaceId: "ws", userId: "u", name: "Lea" };
-const decide = (db: Db, questionId: string, decision: "continue" | "stop") =>
+const decide = (db: Db, questionId: string, decision: "continue" | "split" | "stop") =>
   decideLinkAsk(db, {
     questionId,
     decision,
@@ -202,4 +205,35 @@ test("without a public link, Linear labels choose Keep going and Stop and free t
   expect((failure.payload as { body: string }).body).toContain(
     "Stopped at the agent spend budget, as Lea asked in Paws.",
   );
+});
+
+test("Split grants one split turn bound to its job until a runner command is assigned; typing split grants nothing", async () => {
+  const db = await setup();
+  const plain = await askSpend(db, null);
+  expect(await decide(db, plain.question.id, "split")).toBe("rejected");
+  const guide = (questionId: string, eventKey: string, body: string) =>
+    guideLinkAsk(db, { questionId, eventKey, body, answeredBy: "lead", now: NOW + 100 });
+  expect(await guide(plain.question.id, "e0", "keep at it")).toBe(true);
+  const typed = await askSpend(db, null, 0, 2);
+  const options = (await listOutbox(db)).filter((row) => row.op === "elicitation").at(-1)!.payload;
+  expect(options).toMatchObject({ options: ["Keep going (+$60)", "Split the issue", "Stop"] });
+  expect(await linearReply(db, "split", typed.question)).toBe(false);
+  expect(await guide(typed.question.id, "e1", "split")).toBe(true);
+  const granted = (id: string) => db.run((q) => spendSplitGrantedSteps(q, "PAS-7", id));
+  const resumes = async () =>
+    (await listJobs(db))
+      .filter((job) => job.queue === JOB_KIND.resume)
+      .map((job) => job.payload as Record<string, unknown>);
+  expect(await getLinkAsk(db, typed.question.id)).toMatchObject({ decision: null });
+  expect(await granted(typed.question.id)).toBe(false);
+  expect((await resumes()).some((payload) => "spendSplit" in payload)).toBe(false);
+  const { question } = await askSpend(db, null, 0, 2);
+  expect(await linearReply(db, "Split the issue", question)).toBe(true);
+  const job = (await resumes()).find((payload) => payload["spendSplit"] === question.id)!;
+  expect(job["handoff"]).toContain("call propose_split with at most 2 sub-issues");
+  expect(await granted(question.id)).toBe(true);
+  await db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, NOW + 200));
+  expect(await granted(question.id)).toBe(false);
+  await db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, NOW + 300));
+  expect((await getLinkAsk(db, question.id))?.spend?.splitStartedAt).toBe(NOW + 200);
 });

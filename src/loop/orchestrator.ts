@@ -109,6 +109,8 @@ import {
   saveCheckpointSteps,
   jobVersionCurrentSteps,
   lockJobClaimSteps,
+  consumeSpendSplitSteps,
+  spendSplitGrantedSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
 import { failWorkItemSteps, runnerWorkHasResultSteps, releaseRunCapacitySteps } from "../db";
@@ -4729,6 +4731,8 @@ export class Orchestrator {
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
     if (!storedExperimental(settings).itemSpendBudget) return false;
     if (await this.store.run((q) => turnPendingSteps(q, item, this.now()))) return false;
+    const granted = readString(payload, "spendSplit");
+    if (await this.store.run((q) => spendSplitGrantedSteps(q, item.id, granted))) return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
     const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
@@ -4742,7 +4746,12 @@ export class Orchestrator {
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
-    const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
+    const split = await splitLimit(this.store, this.tracker, item);
+    const spend = {
+      ...hold,
+      ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}),
+      ...(split > 0 ? { split } : {}),
+    };
     const input = { itemId: item.id, version: item.version, spend, now: this.now() };
     const publicUrl = this.options.publicUrl ?? null;
     const context = this.jobContexts.get(item.id);
@@ -13547,9 +13556,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (context && !(await context.isCurrent())) throw context.signal.reason;
   }
 
+  private *dispatchedSteps(q: Q, itemId: string, runId: string, runnerName: string) {
+    const granted = readString(this.leasedJobs.get(itemId)?.payload, "spendSplit");
+    yield* consumeSpendSplitSteps(q, itemId, granted, this.now());
+    yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
+  }
+
   private remoteAgentForItem(itemId: string) {
     const postPreparing = (q: Q, runId: string, runnerName: string) =>
-      postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
+      this.dispatchedSteps(q, itemId, runId, runnerName);
     const runner = this.options.remoteExecution?.agentForItem(itemId, postPreparing);
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {

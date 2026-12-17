@@ -104,6 +104,7 @@ export function linkAskChoices(
     case "spend":
       return [
         { label: `Keep going (+${dollars(spend?.stepUsd ?? 0)})`, decision: "continue" },
+        ...(spend?.split ? [{ label: "Split the issue", decision: "split" as const }] : []),
         stop,
       ];
   }
@@ -117,7 +118,7 @@ function spendDetail(spend: LinkAskSpend): string {
   const diff = spend.diff
     ? ` The latest Closeout diff is ${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${spend.diff.files} ${spend.diff.files === 1 ? "file" : "files"}.`
     : "";
-  return `Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}.${diff} Paws starts no new agent turn until you keep going (+${dollars(spend.stepUsd)}) or stop.`;
+  return `Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}.${diff} Paws starts no new agent turn until you keep going (+${dollars(spend.stepUsd)})${spend.split ? ", split the issue," : ""} or stop.`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
@@ -217,6 +218,12 @@ export function linkAskHandoff(
   const note = input.note?.trim() ?? "";
   // A reply in Linear on a rounds ask is Rethink the approach with the reply as the note.
   if (ask.kind === "rounds") return roundsHandoff(ask, input.decision, note);
+  if (ask.kind === "spend" && input.decision === "split")
+    return [
+      "Handoff from the previous session.",
+      `This item reached its agent spend budget. A person asked you to split this issue instead of continuing: call propose_split with at most ${ask.spend?.split ?? 2} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`,
+      ...(note ? [`Note from the person: ${note}`] : []),
+    ].join("\n");
   const lead =
     input.decision === "guidance"
       ? `A person replied in Linear while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`

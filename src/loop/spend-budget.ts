@@ -14,7 +14,7 @@ import {
 import { askWithLinkSteps } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
 
-const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry)$/;
+const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
 
 export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
   const runId = item.currentRunId;

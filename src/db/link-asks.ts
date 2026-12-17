@@ -39,7 +39,7 @@ export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]>
   question: ["answer"],
   rounds: ["rethink", "continue", "split", "stop"],
   rule: ["approve", "changes"],
-  spend: ["continue", "stop"],
+  spend: ["continue", "split", "stop"],
 };
 
 /** Decisions that need a note: what to change, or the answer. */
@@ -81,6 +81,7 @@ export type LinkAskSpend = {
   grantedUsd: number;
   diff?: { lines: number; files: number };
   split?: number;
+  splitStartedAt?: number;
   held: {
     reason: RestartReason;
     handoff: string;
@@ -339,4 +340,37 @@ export function* grantSpendSteps(q: Q, ask: LinkAsk): Steps<number> {
       .where(eq(q.t.linkAsk.questionId, ask.questionId)),
   );
   return granted;
+}
+
+export function* spendSplitGrantedSteps(q: Q, itemId: string, questionId: unknown): Steps<boolean> {
+  if (typeof questionId !== "string") return false;
+  const ask = yield* getLinkAskSteps(q, questionId);
+  if (ask?.itemId !== itemId || ask.kind !== "spend" || ask.decision !== "split") return false;
+  return !!ask.spend?.split && ask.spend.splitStartedAt === undefined;
+}
+
+export function* consumeSpendSplitSteps(
+  q: Q,
+  itemId: string,
+  questionId: unknown,
+  now: number,
+): Steps<void> {
+  if (typeof questionId !== "string") return;
+  const { linkAsk } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(linkAsk)
+      .set({
+        spend: sql`jsonb_set(${linkAsk.spend}, '{splitStartedAt}', to_jsonb(${now}::bigint))`,
+      })
+      .where(
+        and(
+          eq(linkAsk.questionId, questionId),
+          eq(linkAsk.itemId, itemId),
+          eq(linkAsk.kind, "spend"),
+          eq(linkAsk.decision, "split"),
+          sql`${linkAsk.spend} -> 'splitStartedAt' IS NULL`,
+        ),
+      ),
+  );
 }
