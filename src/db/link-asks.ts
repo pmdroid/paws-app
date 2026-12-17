@@ -84,6 +84,7 @@ export type LinkAskSpend = {
   underBudget?: true;
   splitStartedAt?: number;
   turns?: { count: number; limit: number; step: number; granted: number };
+  repositoryLimits?: { item_turns?: number; item_spend_usd?: number };
   held: {
     reason: RestartReason;
     handoff: string;
@@ -190,6 +191,16 @@ export function* openLinkAsksSteps(q: Q, itemId: string) {
   const rows = yield* q.all(
     selectLinkAsks(q)
       .where(and(eq(linkAsk.itemId, itemId), isNull(linkAsk.closedAt)))
+      .orderBy(asc(linkAsk.createdAt), asc(linkAsk.questionId)),
+  );
+  return rows.map(mapLinkAsk);
+}
+
+export function* openSpendLinkAsksSteps(q: Q) {
+  const { linkAsk } = q.t;
+  const rows = yield* q.all(
+    selectLinkAsks(q)
+      .where(and(eq(linkAsk.kind, "spend"), isNull(linkAsk.closedAt)))
       .orderBy(asc(linkAsk.createdAt), asc(linkAsk.questionId)),
   );
   return rows.map(mapLinkAsk);

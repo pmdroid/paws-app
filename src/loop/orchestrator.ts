@@ -239,6 +239,8 @@ import {
   getTaskModeSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  openSpendLinkAsksSteps,
+  type LinkAsk,
   publicationHeldWorkSteps,
   listWorkItemEventRowsSteps,
   isWorkItemRepositoryQuestionSteps,
@@ -810,6 +812,7 @@ import {
   closeLinkAsksOnHead,
   decideLinkAsk,
   guideLinkAsk,
+  keepGoingUnderLimit,
   linkAskAvailable,
   remindLinkAsk,
   reverifyBypassedSteps,
@@ -821,6 +824,7 @@ import {
   spendHoldSteps,
   spendSplitIn,
   turnPendingSteps,
+  underLimitsSteps,
   type SpendHold,
 } from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
@@ -2808,6 +2812,7 @@ export class Orchestrator {
       if (!(await context.isCurrent()) || questionId === null) return;
       if (await remindLinkAsk(this.store, questionId, this.now())) await this.flush();
     });
+    jobs.register(JOB_KIND.itemLimitsSaved, () => this.resumeUnderItemLimits());
     jobs.register(JOB_KIND.reaskQuestion, async (job, context) => {
       const itemId = readString(job.payload, "itemId");
       const questionId = readString(job.payload, "questionId");
@@ -4739,6 +4744,30 @@ export class Orchestrator {
     }
   }
 
+  private async resumeUnderItemLimits(): Promise<void> {
+    let unread = false;
+    for (const ask of await this.store.run((q) => openSpendLinkAsksSteps(q))) {
+      const limits = await this.askedLimits(ask);
+      unread ||= limits === null;
+      const spend = { ...ask.spend!, repositoryLimits: limits ?? undefined };
+      const under = (q: Q, itemId: string) => underLimitsSteps(q, itemId, spend);
+      const item = await keepGoingUnderLimit(this.store, ask.questionId, under, this.now());
+      if (item) journal(`item limits saved: ${item} is under its limits, restarted`);
+    }
+    await this.flush();
+    if (unread)
+      throw new Error("A repository config could not be read; the limits recheck retries");
+  }
+
+  private async askedLimits({ itemId, spend }: LinkAsk) {
+    if (spend?.repositoryLimits) return spend.repositoryLimits;
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const repository = item && (await this.repositoryForItem(item));
+    const file = repository && (await this.readRepositoryFile(itemId, repository));
+    if (file && (file.kind === "unavailable" || (file.error && !file.missing))) return null;
+    return file ? (file.limits ?? {}) : undefined;
+  }
+
   private async heldAtSpend(
     item: WorkItemRecord,
     payload: unknown,
@@ -4791,7 +4820,9 @@ export class Orchestrator {
       payload: payload ?? {},
     };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
-    return hold === null || (turn && !hold.turns) ? null : hold;
+    const { item_turns, item_spend_usd } = file.limits ?? {};
+    const repositoryLimits = { item_turns, item_spend_usd };
+    return hold === null || (turn && !hold.turns) ? null : { ...hold, repositoryLimits };
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {

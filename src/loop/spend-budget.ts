@@ -1,6 +1,7 @@
-import { RESTART_REASONS } from "../core";
+import { JOB_KIND, RESTART_REASONS } from "../core";
 import {
   consumeSpendSplitSteps,
+  enqueueJobSteps,
   getLinkAskSteps,
   getWorkItemSteps,
   itemAgentSpendSteps,
@@ -8,12 +9,14 @@ import {
   latestRestartEventSteps,
   listLinkAsksSteps,
   publicationHeldWorkSteps,
+  readSettingSectionsSteps,
   runnerHoldsRunWorkSteps,
   type LinkAskSpend,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { effectiveItemLimits, storedExperimental } from "../config";
 import { askWithLinkSteps } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
 
@@ -52,6 +55,16 @@ export function* turnPendingSteps(q: Q, item: WorkItemRecord, now: number): Step
   return (yield* publicationHeldWorkSteps(q, runId, now)) !== null;
 }
 
+export function* underLimitsSteps(q: Q, itemId: string, spend: LinkAskSpend): Steps<boolean> {
+  if (!spend.repositoryLimits) return false;
+  const settings = yield* readSettingSectionsSteps(q, LIMIT_SECTIONS);
+  const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
+  const limits = effectiveItemLimits(settings, spend.repositoryLimits);
+  const stepUsd = itemSpendBudget ? limits.spendUsd : 0;
+  const stepTurns = agentTurnLimit ? limits.turns : 0;
+  return (yield* spendHoldSteps(q, itemId, { stepUsd, stepTurns, payload: {} })) === null;
+}
+
 export function* spendHoldSteps(
   q: Q,
   itemId: string,
@@ -88,8 +101,10 @@ export function* spendHoldSteps(
 }
 
 type Hold = { itemId: string; version: number; spend: LinkAskSpend; publicUrl: string | null };
+type Held = Hold & { now: number };
+const LIMIT_SECTIONS = ["experimental", "item_limits"];
 
-export function* holdAtSpendSteps(q: Q, input: Hold & { now: number }): Steps<boolean> {
+export function* holdAtSpendSteps(q: Q, input: Held): Steps<boolean> {
   const { itemId, version, ...ask } = input;
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item?.sessionKey || item.version !== version || item.cancelRequested) return false;
@@ -97,5 +112,7 @@ export function* holdAtSpendSteps(q: Q, input: Hold & { now: number }): Steps<bo
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
   const { question } = yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });
   if (item.state === "queued") yield* awaitQuestionSteps(q, item, question, input.now);
+  if (yield* underLimitsSteps(q, itemId, input.spend))
+    yield* enqueueJobSteps(q, { queue: JOB_KIND.itemLimitsSaved, now: input.now });
   return true;
 }
