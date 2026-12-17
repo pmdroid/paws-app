@@ -463,8 +463,6 @@ export interface StatusSpendAsk {
   runs: number;
   diff?: { lines: number; files: number };
   split: boolean;
-  underBudget?: boolean;
-  turns?: { count: number; limit: number; step: number };
 }
 
 /**
@@ -2513,7 +2511,6 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
     return value;
   };
   const diff = body.diff === undefined ? undefined : object(body.diff, `${path}.diff`);
-  const turns = body.turns === undefined ? undefined : object(body.turns, `${path}.turns`);
   return {
     ...{ spentUsd: usd("spentUsd"), budgetUsd: usd("budgetUsd"), stepUsd: usd("stepUsd") },
     runs: count(body, "runs", path),
@@ -2526,16 +2523,6 @@ function readSpendAsk(input: unknown, path: string): StatusSpendAsk {
         }
       : {}),
     split: optionalBoolean(body, "split"),
-    ...(body.underBudget === true ? { underBudget: true } : {}),
-    ...(turns
-      ? {
-          turns: {
-            count: count(turns, "count", `${path}.turns`),
-            limit: count(turns, "limit", `${path}.turns`),
-            step: count(turns, "step", `${path}.turns`),
-          },
-        }
-      : {}),
   };
 }
 
