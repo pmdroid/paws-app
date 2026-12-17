@@ -811,6 +811,7 @@ import {
   reverifyBypassedSteps,
   type LinkAskEffects,
 } from "./link-ask";
+import { holdAtSpendSteps, spendHoldSteps } from "./spend-budget";
 import { answerLinearLinkAsk, closedLinearChoiceSteps } from "./linear-link-ask";
 import {
   acceptCloseout,
@@ -4684,6 +4685,7 @@ export class Orchestrator {
         );
         return undefined;
       });
+      if (await this.heldAtSpend(item, payload)) return;
       await this.runItem(item, handoff, freshRun(item));
     } catch (error) {
       if (
@@ -4711,6 +4713,31 @@ export class Orchestrator {
       await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
     }
+  }
+
+  private async heldAtSpend(item: WorkItemRecord, payload: unknown): Promise<boolean> {
+    if (!this.options.remoteExecution || item.sessionKey === null) return false;
+    const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
+    if (!storedExperimental(settings).itemSpendBudget) return false;
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return false;
+    const key = `${repository.owner}/${repository.repo}/${REPOSITORY_CONFIG_PATH}`;
+    this.waitForPolicyRead(key);
+    const file = await this.readRepositoryFile(item.id, repository);
+    if (file.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    this.policyReadRetries.delete(key);
+    const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
+    const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
+    if (hold === null) return false;
+    const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
+    const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
+    const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
+    const input = { itemId: item.id, version: item.version, spend, now: this.now() };
+    const publicUrl = this.options.publicUrl ?? null;
+    const held = await this.store.transaction((q) => holdAtSpendSteps(q, { ...input, publicUrl }));
+    await this.flush();
+    return held;
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
