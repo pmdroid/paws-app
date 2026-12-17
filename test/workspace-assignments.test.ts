@@ -22,7 +22,6 @@ import {
   listJobs,
   listOutbox,
   listPendingLinearTurns,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
   syncWorkspaceMember,
@@ -52,7 +51,7 @@ import {
   workspaceTokenHash,
 } from "../src/workspace";
 import { createOnboardingReadiness } from "../src/onboarding-readiness";
-import { copyMigratedPglite } from "./pglite";
+import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 
 function rows<R>(db: Db, query: (q: Q) => PromiseLike<R[]>): Promise<R[]> {
@@ -126,10 +125,8 @@ async function fixture({
   agent?: AgentFixture;
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-assignment-"));
-  const pgliteDir = join(root, "pglite");
-  await copyMigratedPglite(pgliteDir);
-  let database = await openPawsStore({ url: null, pgliteDir });
-  let db = database.store;
+  const store = await tempStore();
+  const db = store.db;
   await seedSettings(db, "[issue_vm]\nper_member = 0\n");
   const clock = new FakeClock(Date.now());
   const origin = "https://paws.example.invalid";
@@ -514,9 +511,6 @@ async function fixture({
     async restart() {
       await currentAccess.stop();
       await orchestrator.shutdown();
-      await database.close();
-      database = await openPawsStore({ url: null, pgliteDir });
-      db = database.store;
       assignments = build();
       orchestrator = buildOrchestrator();
       currentAccess = access();
@@ -525,7 +519,7 @@ async function fixture({
       server.stop(true);
       await currentAccess.stop();
       await orchestrator.shutdown();
-      await database.close();
+      await store.close();
       rmSync(root, { recursive: true, force: true });
     },
   };

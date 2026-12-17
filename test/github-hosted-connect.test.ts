@@ -42,7 +42,7 @@ import {
   WORKSPACE_COOKIE,
 } from "../src/workspace";
 import { INSTALLATION_PERMISSIONS } from "../src/github";
-import { copyMigratedPglite } from "./pglite";
+import { copyMigratedPglite, tempStore } from "./pglite";
 
 const key = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -92,13 +92,22 @@ const secretWrites = async (db: Db, refused: boolean) => {
 };
 const clearRepositories = (db: Db) => write(db, (q) => q.orm.delete(q.t.workspaceRepository));
 
-async function fixture() {
+async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), "paws-hosted-app-"));
   writeFileSync(join(home, "key.pem"), key, { mode: 0o600 });
   const pgliteDir = join(home, "pglite");
-  await copyMigratedPglite(pgliteDir);
-  let database = await openPawsStore({ url: null, pgliteDir });
-  let db = database.store;
+  let database: { close(): Promise<void> };
+  let db: Db;
+  if (onDisk) {
+    await copyMigratedPglite(pgliteDir);
+    const opened = await openPawsStore({ url: null, pgliteDir });
+    database = opened;
+    db = opened.store;
+  } else {
+    const pooled = await tempStore();
+    database = pooled;
+    db = pooled.db;
+  }
   let now = Date.now();
   await putWorkspaceUser(db, {
     id: "owner",
@@ -404,9 +413,11 @@ async function fixture() {
     },
     pgliteDir,
     async restart() {
+      if (!onDisk) return;
       await database.close();
-      database = await openPawsStore({ url: null, pgliteDir });
-      db = database.store;
+      const reopened = await openPawsStore({ url: null, pgliteDir });
+      database = reopened;
+      db = reopened.store;
     },
     async close() {
       await provider.stop(true);
@@ -846,7 +857,7 @@ for (const permissions of [
   });
 
 test("GitHub sign-in precedes repository approval and activates selected matches atomically", async () => {
-  const f = await fixture();
+  const f = await fixture({ onDisk: true });
   try {
     await clearRepositories(f.db);
     const callback = await signInForRepositorySetup(f);

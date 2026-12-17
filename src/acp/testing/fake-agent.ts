@@ -12,7 +12,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseDocument } from "yaml";
 import type { FakeResult, FakeScript, FakeStep } from "./script";
 
 /**
@@ -64,19 +63,34 @@ const spawnSteps = (() => {
   return script.sessions[Math.min(spawned, script.sessions.length - 1)]!;
 })();
 
+function redactYaml(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactYaml);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        key === "oauth_token" ? typeof item : redactYaml(item),
+      ]),
+    );
+  }
+  return value;
+}
+
 function ghConfig(directory: string) {
   const hosts = join(directory, "hosts.yml");
   if (!existsSync(hosts)) return { directory, directoryMode: statSync(directory).mode & 0o777 };
-  const document = parseDocument(readFileSync(hosts, "utf8"));
+  let parsed: unknown = null;
+  try {
+    parsed = redactYaml(Bun.YAML.parse(readFileSync(hosts, "utf8")));
+  } catch (caughtError2) {
+    journalCaught(caughtError2, "fake-agent.ghConfig.parse", null, "test fixture parse");
+    parsed = null;
+  }
   return {
     directory,
     directoryMode: statSync(directory).mode & 0o777,
     hostsMode: statSync(hosts).mode & 0o777,
-    hosts: document.errors.length
-      ? null
-      : (document.toJS({
-          reviver: (key, value: unknown) => (key === "oauth_token" ? typeof value : value),
-        }) as unknown),
+    hosts: parsed,
   };
 }
 

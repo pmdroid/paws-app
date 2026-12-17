@@ -1,7 +1,7 @@
 import { eq, ne, sql } from "drizzle-orm";
 import { tickWithRestartsPg as tickWithRestarts } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
-import { copyMigratedPglite } from "./pglite";
+import { tempStore } from "./pglite";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +19,6 @@ import {
   getLinearSession,
   getWorkItem,
   listPendingLinearTurns,
-  openPawsStore,
   type Db,
   type Q,
 } from "../src/db";
@@ -101,7 +100,6 @@ async function fixture(
   const pawsRoot = join(root, "paws");
   const source = join(root, "source");
   const evidence = join(root, "prompts.jsonl");
-  const pgliteDir = join(root, "pglite");
   mkdirSync(source);
   mkdirSync(pawsRoot);
   const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
@@ -138,9 +136,8 @@ async function fixture(
         : [],
     },
   ]);
-  await copyMigratedPglite(pgliteDir);
-  let database = await openPawsStore({ url: null, pgliteDir });
-  let db = database.store;
+  const store = await tempStore();
+  const db = store.db;
   let jobs = new JobLoop(db, systemClock);
   let outbox = new OutboxDispatcher(db, systemClock);
   let didHang = false;
@@ -263,16 +260,13 @@ async function fixture(
         : [];
     },
     async reopen() {
-      await database.close();
-      database = await openPawsStore({ url: null, pgliteDir });
-      db = database.store;
       jobs = new JobLoop(db, systemClock);
       outbox = new OutboxDispatcher(db, systemClock);
       orchestrator = attachOrchestrator(options());
     },
     async close() {
       await orchestrator.shutdown();
-      await database.close();
+      await store.close();
       rmSync(root, { recursive: true, force: true });
     },
   };

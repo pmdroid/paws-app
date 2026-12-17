@@ -27,13 +27,13 @@ import { attachOrchestrator } from "../src/loop";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -61,7 +61,10 @@ type Fixture = {
  * `wrap` replaces placement around the real one. Resolves once the runner received a run command
  * or the item failed.
  */
-async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
+async function runItem(
+  wrap: (fixture: Fixture) => RunnerPlacement,
+  stopWhen?: (db: Db, itemId: string) => Promise<boolean>,
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-placement-race-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -118,10 +121,9 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
+    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
   const owner = {
@@ -131,7 +133,7 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
     authenticatedAt: now,
     teamIds: [],
   };
-  const enrollment = { name: "goldbox", csr: (await createRunnerKey(join(root, "goldbox"))).csr };
+  const enrollment = { name: "goldbox", csr: fakeRunnerCsr("goldbox") };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (await control.createEnrollment(owner, enrollment)).token,
@@ -191,6 +193,7 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
     scheduling: async () => ({}),
     // Waits for a runner are re-placed in milliseconds rather than seconds.
     placementPollMs: 1,
+    retryBaseMs: 10,
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
     },
@@ -284,8 +287,10 @@ async function runItem(wrap: (fixture: Fixture) => RunnerPlacement) {
       Date.now() < deadline &&
       !runs.length &&
       (await getWorkItem(db, item.id))?.state !== "failed"
-    )
+    ) {
+      if (await stopWhen?.(db, item.id)) break;
       await Bun.sleep(10);
+    }
     return {
       runnerId,
       runs: [...runs],
@@ -329,13 +334,18 @@ test("a runner that restarts between selection and assignment gets the item agai
 }, 60_000);
 
 test("a real assignment error retries the start instead of failing the item", async () => {
-  const outcome = await runItem(({ placement }) => ({
-    ...placement,
-    *startedSteps(q, input) {
-      if (input.purpose === "work") throw new Error("Runner usage receipt could not be written");
-      yield* placement.startedSteps(q, input);
-    },
-  }));
+  const outcome = await runItem(
+    ({ placement }) => ({
+      ...placement,
+      *startedSteps(q, input) {
+        if (input.purpose === "work") throw new Error("Runner usage receipt could not be written");
+        yield* placement.startedSteps(q, input);
+      },
+    }),
+    async (db, itemId) =>
+      (await listWorkItemEventRows(db, itemId)).filter((row) => row.event === "deferred").length >=
+      2,
+  );
   const detail = JSON.stringify(outcome);
   expect(outcome.runs, detail).toEqual([]);
   expect(outcome.events, detail).toContain("deferred");

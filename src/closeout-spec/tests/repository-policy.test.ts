@@ -11,9 +11,9 @@ const policy = Bun.YAML.parse(readFileSync(resolve(source, ".agents/closeout.yam
 };
 const item = policy.items.find((entry) => entry.id === "test")!;
 const env = { PATH: process.env.PATH ?? "" };
+const snapshot = snapshotAt(source, "HEAD", env);
 
 async function plan(changed: string): Promise<TestPlan> {
-  const snapshot = snapshotAt(source, "HEAD", env);
   return bunTestAdapter.plan({
     item,
     cwd: source,

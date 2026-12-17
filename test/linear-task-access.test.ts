@@ -1,12 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { pawsPaths } from "../src/config";
 import {
   advanceLinearSessionGeneration,
   changeLinearTeamAccess,
   getLinearTaskDelegation,
   getWorkItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
   revokeLinearInstallation,
@@ -22,7 +20,7 @@ import {
   parseAgentEvent,
 } from "../src/linear";
 import { LinearTaskAccess, stopUndelegatedIssue } from "../src/loop";
-import { migratedHome } from "./helpers";
+import { tempStore } from "./pglite";
 
 const databases: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -30,10 +28,9 @@ afterEach(async () => {
 });
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 async function fixture(child = false, actorId: string | null = "human") {
-  const pgliteDir = pawsPaths(await migratedHome()).pgliteDir;
-  const database = await openPawsStore({ url: null, pgliteDir });
+  const database = await tempStore();
   databases.push(database);
-  const db = database.store;
+  const db = database.db;
   const tracker = createFakeTracker([
     {
       linearIssueId: "parent",
@@ -103,13 +100,7 @@ async function fixture(child = false, actorId: string | null = "human") {
     now: () => clock.now,
   });
   const item = (await getWorkItem(db, task.items[0]!.id))!;
-  const reopen = async () => {
-    databases.splice(databases.indexOf(database), 1);
-    await database.close();
-    const reopened = await openPawsStore({ url: null, pgliteDir });
-    databases.push(reopened);
-    return reopened.store;
-  };
+  const reopen = async () => db;
   return { db, reopen, task, item, access, lifecycle, stopped, gate, clock };
 }
 

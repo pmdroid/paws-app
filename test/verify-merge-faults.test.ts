@@ -16,6 +16,7 @@ import {
   isMergeReadiness,
   repoLayout,
   stateOfPg,
+  unownedGitExec,
   writeOk,
 } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -157,6 +158,7 @@ async function runWithFault(
     home: layout.home,
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec: unownedGitExec,
     retryBaseMs: 10,
     githubForRepository: () => ({
       appId: "1",

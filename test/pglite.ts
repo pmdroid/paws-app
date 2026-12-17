@@ -16,6 +16,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,20 +45,40 @@ const FINGERPRINT = createHash("sha256")
 
 const TEMPLATE = join(CACHE, `paws-pglite-template-${FINGERPRINT}`);
 
-const DUMP = join(CACHE, `paws-pglite-dump-${FINGERPRINT}.tar`);
+const DUMP = join(CACHE, `paws-pglite-dump-v2-${FINGERPRINT}.tar`);
 
-const SCHEMA_TABLES = Object.values(pgSchema)
-  .filter((value) => is(value, PgTable))
-  .map((table) => getTableConfig(table as PgTable).name);
+const OBJECTS_CACHE = join(CACHE, `paws-pglite-objects-${FINGERPRINT}.json`);
+
+let cachedSchemaTables: string[] | undefined;
+
+function schemaTables(): string[] {
+  return (cachedSchemaTables ??= Object.values(pgSchema)
+    .filter((value) => is(value, PgTable))
+    .map((table) => getTableConfig(table as PgTable).name));
+}
 
 const QUOTED = (names: string[]) =>
   names.map((name) => `'${name.replaceAll("'", "''")}'`).join(", ");
 
+type MigrationObjects = { triggers: string[]; functions: string[] };
+
+let cachedMigrationObjects: MigrationObjects | undefined;
+
 /**
  * The triggers and functions the migrations own. A test may create its own, which the reset
  * drops, but these must survive a reset or a reused store loses the NOTIFY and setup hooks.
+ * Parsed lazily and cached on disk so normal test files never scan all migration SQL files.
  */
-const MIGRATION_OBJECTS = (() => {
+function migrationObjects(): MigrationObjects {
+  if (cachedMigrationObjects !== undefined) return cachedMigrationObjects;
+  if (existsSync(OBJECTS_CACHE)) {
+    try {
+      cachedMigrationObjects = JSON.parse(readFileSync(OBJECTS_CACHE, "utf8")) as MigrationObjects;
+      return cachedMigrationObjects;
+    } catch {
+      // Rebuild cache if unreadable.
+    }
+  }
   const triggers = new Set<string>();
   const functions = new Set<string>();
   const journal = JSON.parse(JOURNAL.toString()) as { entries: { tag: string }[] };
@@ -70,11 +91,74 @@ const MIGRATION_OBJECTS = (() => {
     for (const match of sqlText.matchAll(/CREATE\s+TRIGGER\s+([A-Za-z_]\w*)/gi))
       triggers.add(match[1]!);
   }
-  return { triggers: [...triggers], functions: [...functions] };
-})();
+  cachedMigrationObjects = { triggers: [...triggers], functions: [...functions] };
+  try {
+    mkdirSync(CACHE, { recursive: true });
+    const temporary = `${OBJECTS_CACHE}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify(cachedMigrationObjects));
+    try {
+      renameSync(temporary, OBJECTS_CACHE);
+    } catch {
+      rmSync(temporary, { force: true });
+    }
+  } catch {
+    // Cache write is best-effort.
+  }
+  return cachedMigrationObjects;
+}
 
-const MIGRATION_TRIGGERS = QUOTED(MIGRATION_OBJECTS.triggers);
-const MIGRATION_FUNCTIONS = QUOTED(MIGRATION_OBJECTS.functions);
+const FAST_RESET_SETUP = `
+CREATE SCHEMA IF NOT EXISTS _paws_test;
+CREATE TABLE _paws_test.state (
+  id int PRIMARY KEY CHECK (id = 1),
+  ddl_dirty boolean NOT NULL DEFAULT false
+);
+INSERT INTO _paws_test.state (id, ddl_dirty) VALUES (1, false);
+CREATE TABLE _paws_test.tables AS
+  SELECT c.oid, c.relname::text AS name
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind = 'r';
+CREATE TABLE _paws_test.seqs AS
+  SELECT c.oid, c.relname::text AS name
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind = 'S';
+CREATE FUNCTION _paws_test.mark_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE _paws_test.state SET ddl_dirty = true WHERE id = 1;
+END $$;
+CREATE FUNCTION _paws_test.fast_reset() RETURNS text[] LANGUAGE plpgsql AS $$
+DECLARE
+  is_ddl boolean;
+  r record;
+  cleaned text[] := ARRAY[]::text[];
+  reset_seq boolean := false;
+BEGIN
+  SELECT ddl_dirty INTO is_ddl FROM _paws_test.state WHERE id = 1;
+  IF COALESCE(is_ddl, true) THEN
+    RETURN NULL;
+  END IF;
+  PERFORM pg_catalog.set_config('session_replication_role', 'replica', true);
+  FOR r IN SELECT name FROM _paws_test.tables WHERE pg_catalog.pg_relation_size(oid) > 0 LOOP
+    EXECUTE pg_catalog.format('DELETE FROM public.%I', r.name);
+    cleaned := pg_catalog.array_append(cleaned, r.name);
+  END LOOP;
+  FOR r IN SELECT name FROM _paws_test.seqs WHERE pg_catalog.pg_sequence_last_value(oid) IS NOT NULL LOOP
+    EXECUTE pg_catalog.format('ALTER SEQUENCE public.%I RESTART', r.name);
+    reset_seq := true;
+  END LOOP;
+  IF reset_seq THEN
+    UPDATE _paws_test.state SET ddl_dirty = false WHERE id = 1;
+  END IF;
+  PERFORM pg_catalog.set_config('session_replication_role', 'origin', true);
+  RETURN cleaned;
+END $$;
+CREATE EVENT TRIGGER _paws_test_ddl_end ON ddl_command_end EXECUTE FUNCTION _paws_test.mark_ddl();
+ALTER EVENT TRIGGER _paws_test_ddl_end ENABLE ALWAYS;
+CREATE EVENT TRIGGER _paws_test_ddl_drop ON sql_drop EXECUTE FUNCTION _paws_test.mark_ddl();
+ALTER EVENT TRIGGER _paws_test_ddl_drop ENABLE ALWAYS;
+`;
 
 /**
  * Empty a reused test database without rebuilding it. One transaction-owning block deletes
@@ -86,7 +170,10 @@ let resetScript: string | undefined;
 
 function resetDatabaseScript(): string {
   if (resetScript !== undefined) return resetScript;
-  const expected = QUOTED(SCHEMA_TABLES);
+  const expected = QUOTED(schemaTables());
+  const objects = migrationObjects();
+  const migrationTriggers = QUOTED(objects.triggers);
+  const migrationFunctions = QUOTED(objects.functions);
   resetScript = `DO $paws$
 DECLARE r record;
 BEGIN
@@ -95,7 +182,7 @@ BEGIN
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND n.nspname = 'public'
-      AND t.tgname <> ALL (ARRAY[${MIGRATION_TRIGGERS}]::text[])
+      AND t.tgname <> ALL (ARRAY[${migrationTriggers}]::text[])
   LOOP EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', r.tgname, r.relname); END LOOP;
   FOR r IN SELECT c.relname FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -120,7 +207,7 @@ BEGIN
   FOR r IN SELECT p.oid::regprocedure::text AS name FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
-      AND p.proname <> ALL (ARRAY[${MIGRATION_FUNCTIONS}]::text[])
+      AND p.proname <> ALL (ARRAY[${migrationFunctions}]::text[])
       AND NOT EXISTS (SELECT 1 FROM pg_depend d
         WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
   LOOP EXECUTE 'DROP ROUTINE IF EXISTS ' || r.name || ' CASCADE'; END LOOP;
@@ -131,6 +218,9 @@ BEGIN
   FOR r IN SELECT sequencename FROM pg_sequences
     WHERE schemaname = 'public' AND last_value IS NOT NULL
   LOOP EXECUTE format('ALTER SEQUENCE %I RESTART', r.sequencename); END LOOP;
+  IF to_regclass('_paws_test.state') IS NOT NULL THEN
+    UPDATE _paws_test.state SET ddl_dirty = false WHERE id = 1;
+  END IF;
   PERFORM set_config('session_replication_role', 'origin', true);
 END $paws$`;
   return resetScript;
@@ -141,40 +231,52 @@ type Scan = (text: string) => Promise<Record<string, unknown>[]>;
 
 /** A migrated store whose schema is still whole can be reset; one a test altered must be rebuilt. */
 async function schemaIntact(scan: Scan): Promise<boolean> {
+  const tables = schemaTables();
+  const objects = migrationObjects();
   const [row] = await scan(`SELECT
     (SELECT count(DISTINCT c.relname) FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-        AND c.relname = ANY (ARRAY[${QUOTED(SCHEMA_TABLES)}]::text[])) AS tables,
+        AND c.relname = ANY (ARRAY[${QUOTED(tables)}]::text[])) AS tables,
     (SELECT count(DISTINCT t.tgname) FROM pg_trigger t
       JOIN pg_class c ON c.oid = t.tgrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE NOT t.tgisinternal AND n.nspname = 'public'
-        AND t.tgname = ANY (ARRAY[${MIGRATION_TRIGGERS}]::text[])) AS triggers,
+        AND t.tgname = ANY (ARRAY[${QUOTED(objects.triggers)}]::text[])) AS triggers,
     (SELECT count(DISTINCT p.proname) FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'public'
-        AND p.proname = ANY (ARRAY[${MIGRATION_FUNCTIONS}]::text[])) AS functions`);
+        AND p.proname = ANY (ARRAY[${QUOTED(objects.functions)}]::text[])) AS functions`);
   return (
-    Number(row?.tables) === SCHEMA_TABLES.length &&
-    Number(row?.triggers) === MIGRATION_OBJECTS.triggers.length &&
-    Number(row?.functions) === MIGRATION_OBJECTS.functions.length
+    Number(row?.tables) === tables.length &&
+    Number(row?.triggers) === objects.triggers.length &&
+    Number(row?.functions) === objects.functions.length
   );
 }
 
-async function resetConnection(exec: Execute, scan: Scan): Promise<boolean> {
+async function resetConnection(
+  exec: Execute,
+  scan: Scan,
+): Promise<{ ok: boolean; cleaned: string[] }> {
   try {
     await exec("ROLLBACK");
   } catch {
     // No transaction is the usual case; a failed transaction is cleared before the reset.
   }
   try {
-    if (!(await schemaIntact(scan))) return false;
+    await exec("RESET ALL");
+    try {
+      const [fast] = await scan("SELECT _paws_test.fast_reset() AS cleaned");
+      if (Array.isArray(fast?.cleaned)) return { ok: true, cleaned: fast.cleaned as string[] };
+    } catch {
+      // Fall back to full catalog scan when _paws_test is absent or altered.
+    }
+    if (!(await schemaIntact(scan))) return { ok: false, cleaned: [] };
     await exec(resetDatabaseScript());
     await exec("RESET ALL");
-    return true;
+    return { ok: true, cleaned: [] };
   } catch {
-    return false;
+    return { ok: false, cleaned: [] };
   }
 }
 
@@ -209,8 +311,9 @@ export async function copyMigratedPglite(dir: string): Promise<void> {
 let dump: Promise<Blob> | undefined;
 
 /**
- * The migrated template as the tar PGlite loads at startup. Writing it once to the cache
- * turns every later worker's boot into a 60 ms read instead of a 1.3-2.3 s dump.
+ * The migrated template as the tar PGlite loads at startup, with the _paws_test fast-reset
+ * event triggers pre-installed. Writing it once to the cache turns every later worker's boot
+ * into a fast read instead of a 1.3-2.3 s dump.
  */
 function migratedDump(): Promise<Blob> {
   dump ??= (async () => {
@@ -219,6 +322,7 @@ function migratedDump(): Promise<Blob> {
     const dir = join(mkdtempSync(join(tmpdir(), "paws-pglite-dump-")), "pglite");
     await copyMigratedPglite(dir);
     const client = await PGlite.create(dir, { extensions: { citext } });
+    await client.exec(FAST_RESET_SETUP);
     const blob = await client.dumpDataDir("none");
     await client.close();
     rmSync(join(dir, ".."), { recursive: true, force: true });
@@ -283,10 +387,48 @@ export async function sqlRun(db: Db, text: string, params: unknown[] = []): Prom
 }
 
 const idlePglite: PgliteDb[] = [];
+const pgliteDirtyResets = new WeakMap<PgliteDb, Map<string, number>>();
+const VACUUM_AFTER_RESETS = 25;
 
 let closingStores = false;
 /** Only the test runner keeps idle stores; a fixture script must close its client to exit. */
 let inTestRunner = false;
+
+async function acquirePglite(): Promise<PgliteDb> {
+  let pg = idlePglite.pop();
+  if (pg !== undefined) {
+    const result = await resetConnection(
+      (text) => pg!.$client.exec(text),
+      async (text) =>
+        (await pg!.$client.query<Record<string, unknown>>(text)).rows as Record<string, unknown>[],
+    );
+    if (!result.ok) {
+      await pg.$client.close().catch(() => {});
+      pg = undefined;
+    } else if (result.cleaned.length > 0) {
+      let counts = pgliteDirtyResets.get(pg);
+      if (counts === undefined) {
+        counts = new Map();
+        pgliteDirtyResets.set(pg, counts);
+      }
+      const due: string[] = [];
+      for (const table of result.cleaned) {
+        const next = (counts.get(table) ?? 0) + 1;
+        if (next >= VACUUM_AFTER_RESETS) {
+          due.push(table);
+          counts.set(table, 0);
+        } else {
+          counts.set(table, next);
+        }
+      }
+      if (due.length > 0) {
+        const list = due.map((table) => `public."${table.replaceAll('"', '""')}"`).join(", ");
+        await pg.$client.exec(`VACUUM ${list}`).catch(() => {});
+      }
+    }
+  }
+  return pg ?? (await pgliteDb());
+}
 
 /** A migrated store, reused with a reset between tests instead of rebuilt. */
 export async function tempStore(
@@ -298,20 +440,7 @@ export async function tempStore(
     const server = await serverPostgres(base, 1);
     return { db: server.store, close: server.close };
   }
-  let pg = idlePglite.pop();
-  if (pg !== undefined) {
-    const intact = await resetConnection(
-      (text) => pg!.$client.exec(text),
-      async (text) =>
-        (await pg!.$client.query<Record<string, unknown>>(text)).rows as Record<string, unknown>[],
-    );
-    if (!intact) {
-      await pg.$client.close().catch(() => {});
-      pg = undefined;
-    }
-  }
-  if (pg === undefined) pg = await pgliteDb();
-  const store = pg;
+  const store = await acquirePglite();
   let released = false;
   return {
     db: postgresDb(store),
@@ -375,7 +504,11 @@ const exists = async (admin: SQL, name: string) =>
 
 const uniqueName = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 
-const SERVER_FINGERPRINT = createHash("sha256").update(JOURNAL).digest("hex").slice(0, 16);
+const SERVER_FINGERPRINT = createHash("sha256")
+  .update("v2:")
+  .update(JOURNAL)
+  .digest("hex")
+  .slice(0, 16);
 const APPLICATION_NAME = `paws-test-${process.pid}`;
 
 let serverTemplate: Promise<string> | undefined;
@@ -413,11 +546,19 @@ function migratedServerTemplate(base: string): Promise<string> {
     if (await exists(admin, name)) return name;
     const build = uniqueName("paws_build");
     await admin.unsafe(`CREATE DATABASE ${build}`);
+    const buildUrl = databaseUrl(base, build);
     const migrated = await openPawsStore({
-      url: databaseUrl(base, build),
+      url: buildUrl,
       pgliteDir: "",
     });
     await migrated.close();
+    await onServer(buildUrl, async (dbAdmin) => {
+      try {
+        await dbAdmin.unsafe(FAST_RESET_SETUP);
+      } catch {
+        // Non-superuser Postgres roles cannot install event triggers; slow reset remains the fallback.
+      }
+    });
     try {
       await admin.unsafe(`ALTER DATABASE ${build} RENAME TO ${name}`);
     } catch (error) {
@@ -448,11 +589,11 @@ async function resetPooled(
   pooled: PooledPostgres,
   max?: number,
 ): Promise<PooledPostgres> {
-  const intact = await resetConnection(
+  const result = await resetConnection(
     (text) => pooled.pg.$client.unsafe(text),
     async (text) => (await pooled.pg.$client.unsafe(text)) as Record<string, unknown>[],
   );
-  if (intact) return pooled;
+  if (result.ok) return pooled;
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
   const source = await migratedServerTemplate(base);
@@ -505,25 +646,30 @@ export async function pgliteServer(
   env: Record<string, string | undefined> = process.env,
   options: { maxConnections?: number } = {},
 ): Promise<TestPostgres> {
+  closingStores = false;
   const base = env.PAWS_TEST_DATABASE_URL;
   if (base) return await serverPostgres(base);
-  const client = await migratedClient();
+  const pg = await acquirePglite();
   const server = new PGLiteSocketServer({
-    db: syncedSession(client),
+    db: syncedSession(pg.$client),
     host: "127.0.0.1",
     port: 0,
     maxConnections: options.maxConnections ?? 8,
   });
   await server.start();
   const url = `postgres://postgres@${server.getServerConn()}/postgres?max=1&prepare=false`;
-  const database = await openPawsStore({ url, pgliteDir: "" });
+  const database = openPostgres(url);
+  let released = false;
   return {
     url,
-    store: database.store,
+    store: postgresDb(database),
     async close() {
-      await database.close();
+      if (released) return;
+      released = true;
+      await database.$client.close().catch(() => {});
       await server.stop();
-      await client.close();
+      if (closingStores || !inTestRunner) await pg.$client.close();
+      else idlePglite.push(pg);
     },
   };
 }

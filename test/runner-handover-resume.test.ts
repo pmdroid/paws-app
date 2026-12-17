@@ -43,7 +43,6 @@ import {
 import { askSteps } from "../src/loop";
 import { createRunnerControl, createRunnerSessionMoves } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
 import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -51,6 +50,7 @@ import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 
 setDefaultTimeout(120_000);
 
@@ -189,10 +189,9 @@ async function setup() {
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
+    authority: createFakeRunnerAuthority(),
     disconnect() {},
     now: () => now,
   });
@@ -206,8 +205,7 @@ async function setup() {
   await seedCredential(db, account.id, "claude", now);
   const runners: Record<"a" | "b", string> = { a: "", b: "" };
   for (const name of ["a", "b"] as const) {
-    const key = await createRunnerKey(join(root, `client-${name}`));
-    const pending = { name: name.toUpperCase(), csr: key.csr };
+    const pending = { name: name.toUpperCase(), csr: fakeRunnerCsr(`client-${name}`) };
     runners[name] = (
       await control.enroll({
         ...pending,

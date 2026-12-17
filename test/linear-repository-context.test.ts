@@ -9,10 +9,8 @@ import {
   getWorkItem,
   getLinearSessionGeneration,
   getWorkItemRepository,
-  openPawsStore,
   taskRequiresRepository,
   type Db,
-  type PawsStore,
 } from "../src/db";
 import {
   createFakeTracker,
@@ -22,7 +20,7 @@ import {
 import { attachOrchestrator, type AgentLaunch } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
-import { copyMigratedPglite } from "./pglite";
+import { tempStore } from "./pglite";
 import { workspaceAdmission } from "./fake-workspace";
 
 const scenarios = [
@@ -62,10 +60,8 @@ test.each(
       "Seed",
     ]);
     const initialHead = (await git(["-C", source, "rev-parse", "HEAD"])).trim();
-    const dbPath = join(root, "pglite");
-    await copyMigratedPglite(dbPath);
-    let open: PawsStore = await openPawsStore({ url: null, pgliteDir: dbPath });
-    let db: Db = open.store;
+    const open = await tempStore();
+    const db: Db = open.db;
     const tracker = createFakeTracker([
       {
         linearIssueId: "issue",
@@ -280,9 +276,6 @@ test.each(
         expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
       }
       await f.outbox.idle();
-      await open.close();
-      open = await openPawsStore({ url: null, pgliteDir: dbPath });
-      db = open.store;
       f = attach();
       if (repositoryChoice) {
         await f.orchestrator.onLinearEvent({

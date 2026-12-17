@@ -13,7 +13,7 @@ import path from "node:path";
 
 import { promisify } from "node:util";
 
-import { expect } from "bun:test";
+import { afterEach, expect } from "bun:test";
 
 import { and, eq, sql } from "drizzle-orm";
 
@@ -38,7 +38,6 @@ import {
   getLinearSessionGeneration,
   listJobs,
   listCloseoutRounds,
-  openPawsStore,
   type Db,
   type Q,
 } from "../src/db";
@@ -74,6 +73,7 @@ import {
 
 import {
   emptyReview,
+  FAST_CHECK_EXEC,
   gitIdentity,
   githubClient,
   isMergeReadiness,
@@ -86,7 +86,7 @@ import {
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { workspaceAdmission } from "./fake-workspace";
 
-import { copyMigratedPglite, tempStore } from "./pglite";
+import { tempStore } from "./pglite";
 
 export const exec = promisify(execFile);
 
@@ -1063,7 +1063,7 @@ items:
   - id: test
     kind: command
     gate: beforePR
-    exec: ["bun", "test", "check.test.ts"]
+    exec: ${FAST_CHECK_EXEC}
     timeoutSeconds: 60
 `;
 
@@ -1084,10 +1084,19 @@ export const cancelPendingJobs = (db: Db) =>
     q.orm.update(q.t.job).set({ status: "cancelled" }).where(eq(q.t.job.status, "pending")),
   );
 
-export async function reopenable(layout: { pawsRoot: string }) {
-  const pgliteDir = path.join(layout.pawsRoot, "pglite");
-  await copyMigratedPglite(pgliteDir);
-  return () => openPawsStore({ url: null, pgliteDir });
+const reopenableStores: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const release of reopenableStores.splice(0)) await release();
+});
+
+export async function reopenable(_layout: { pawsRoot: string }) {
+  const { db, close } = await tempStore();
+  reopenableStores.push(close);
+  return async () => ({
+    store: db,
+    async close() {},
+  });
 }
 
 export const summaryTable = pgTable("queued_summary", {

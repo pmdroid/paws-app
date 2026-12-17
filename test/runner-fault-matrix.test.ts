@@ -52,7 +52,6 @@ import { createRunBundles } from "../src/runner-bundles";
 import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, eligibleRunnersSteps } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -61,6 +60,8 @@ import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { unownedGitExec } from "./e2e-harness";
+import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -556,15 +557,14 @@ async function runRemoteFault(fault: Fault) {
   );
   const runnerRow = (q: Q, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, runnerId)));
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
+    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
   const enrollment = {
     name: "fixture",
-    csr: (await createRunnerKey(join(root, "client"))).csr,
+    csr: fakeRunnerCsr("client"),
   };
   const owner = {
     workspaceId: workspace.id,
@@ -824,6 +824,7 @@ async function runRemoteFault(fault: Fault) {
       home: root,
       tracker,
       repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+      publicationGitExec: unownedGitExec,
       githubMirrors: sealed,
       githubForRepository: () => binding,
       retryBaseMs: 10,

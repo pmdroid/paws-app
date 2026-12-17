@@ -32,6 +32,7 @@ import {
   CLOSEOUT_STOP_TIMEOUT_SECONDS,
   closeoutFinishLine,
   closeoutStopCommand,
+  closeoutStopScript,
   codexConfigWithStopHook,
   codexStopHookTrustHash,
   installCloseoutStopHook,
@@ -594,15 +595,19 @@ test(
   "a socket that never answers prints the unavailable block and the hook exits by itself",
   async () => {
     const started = Date.now();
-    const ran = await hookWithAnswer(null);
+    const ran = await hookWithAnswer(null, 250);
     expect(ran).toEqual({ status: 0, stdout: `${CLOSEOUT_FINISH_UNAVAILABLE}\n` });
     expect(Date.now() - started).toBeLessThan(CLOSEOUT_STOP_TIMEOUT_SECONDS * 1000);
+    expect(closeoutStopScript("/tmp/s.sock", process.execPath)).toContain("const WAIT_MS = 25000;");
   },
   (CLOSEOUT_STOP_TIMEOUT_SECONDS + 5) * 1000,
 );
 
 /** Run the generated hook against a fake socket that answers `answer`, or never when null. */
-async function hookWithAnswer(answer: string | null): Promise<{ status: number; stdout: string }> {
+async function hookWithAnswer(
+  answer: string | null,
+  waitMs?: number,
+): Promise<{ status: number; stdout: string }> {
   const root = temp();
   const runDirectory = join(root, "run");
   const socketPath = join(runDirectory, "ask-team.sock");
@@ -611,6 +616,7 @@ async function hookWithAnswer(answer: string | null): Promise<{ status: number; 
     runDirectory,
     socketPath,
     sourceEnv: {},
+    waitMs,
   });
   const requests: string[] = [];
   const sockets: Socket[] = [];

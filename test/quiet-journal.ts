@@ -1,3 +1,3 @@
-import { setJournalSink } from "../src/db";
+import { setJournalSink } from "../src/journal";
 
 setJournalSink(() => {});

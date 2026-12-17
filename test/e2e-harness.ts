@@ -1,7 +1,16 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -21,14 +30,24 @@ import {
 import type { Orchestrator } from "../src/loop";
 import {
   INSTALLATION_PERMISSIONS,
+  defaultGitExec,
   fakeMergeReadiness,
   fakeRequiredChecks,
   type createFakeGitHub,
+  type GitExec,
   type GitHubClient,
   type GitHubResponse,
 } from "../src/github";
 
 const exec = promisify(execFile);
+const baseGitExec = defaultGitExec();
+
+/** Runs git directly via execFile without spawning an OwnedProcess anchor per command. */
+export const unownedGitExec: GitExec = (args, { signal: _signal, ...options }) =>
+  baseGitExec(args, options);
+
+export const FAST_CHECK_EXEC =
+  '["sh", "-c", "test -f ok.txt && (! test -f header.txt || grep -q header ok.txt)"]';
 
 export const CLOSEOUT_POLICY = `specVersion: "0.1"
 retry:
@@ -38,7 +57,7 @@ items:
   - id: test
     kind: command
     gate: beforePR
-    exec: ["bun", "test", "check.test.ts"]
+    exec: ${FAST_CHECK_EXEC}
     timeoutSeconds: 60
   - id: adversarial-review
     kind: review
@@ -71,6 +90,90 @@ test("seeded check", () => {
 });
 `;
 
+const ORIGIN_PLACEHOLDER = "__PAWS_TEMPLATE_ORIGIN__";
+const CACHE = path.join(import.meta.dir, "..", "node_modules", ".cache");
+const repoTemplates = new Map<string, Promise<string>>();
+
+/**
+ * One seeded bare+working repository per unique file set, cached under node_modules/.cache
+ * and copied per test instead of spawning 6-8 git processes on every test.
+ */
+export function cachedGitRepo(
+  files: Record<string, string>,
+  commitMessage = "init",
+): Promise<string> {
+  const entries = Object.entries(files).sort(([a], [b]) => a.localeCompare(b));
+  const hash = createHash("sha256");
+  hash.update(`v2:${commitMessage}\0`);
+  for (const [file, content] of entries) {
+    hash.update(file);
+    hash.update("\0");
+    hash.update(content);
+    hash.update("\0");
+  }
+  const key = hash.digest("hex").slice(0, 16);
+  const existing = repoTemplates.get(key);
+  if (existing !== undefined) return existing;
+  const templateDir = path.join(CACHE, `paws-git-template-${key}`);
+  const promise = (async () => {
+    if (existsSync(path.join(templateDir, "origin.git", "HEAD"))) return templateDir;
+    mkdirSync(CACHE, { recursive: true });
+    const work = mkdtempSync(path.join(CACHE, "paws-git-build-"));
+    try {
+      const bare = path.join(work, "origin.git");
+      const seed = path.join(work, "seed");
+      await exec("git", ["init", "--quiet", "--bare", "-b", "main", bare]);
+      await exec("git", ["clone", "--quiet", bare, seed]);
+      await gitIdentity(seed);
+      for (const [file, content] of entries) {
+        const target = path.join(seed, file);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, content);
+      }
+      await exec("git", ["-C", seed, "add", "."]);
+      await exec("git", ["-C", seed, "commit", "--quiet", "-m", commitMessage]);
+      await exec("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:main"]);
+      await exec("git", ["-C", seed, "remote", "set-url", "origin", ORIGIN_PLACEHOLDER]);
+      try {
+        renameSync(work, templateDir);
+      } catch (error) {
+        // Another worker may have published the same template first.
+        if (!existsSync(path.join(templateDir, "origin.git", "HEAD"))) throw error;
+      }
+      return templateDir;
+    } finally {
+      if (existsSync(work)) rmSync(work, { recursive: true, force: true });
+    }
+  })();
+  repoTemplates.set(key, promise);
+  return promise;
+}
+
+export async function copySeededRepo(
+  files: Record<string, string>,
+  bare: string,
+  seed?: string,
+  commitMessage = "init",
+): Promise<void> {
+  const cached = await cachedGitRepo(files, commitMessage);
+  cpSync(path.join(cached, "origin.git"), bare, { recursive: true });
+  if (seed !== undefined) {
+    cpSync(path.join(cached, "seed"), seed, { recursive: true });
+    const configPath = path.join(seed, ".git", "config");
+    writeFileSync(
+      configPath,
+      readFileSync(configPath, "utf8").replaceAll(ORIGIN_PLACEHOLDER, bare),
+    );
+  }
+}
+
+const DEFAULT_E2E_FILES: Record<string, string> = {
+  ".agents/closeout.yaml": CLOSEOUT_POLICY,
+  ".agents/skills/adversarial-review/SKILL.md": REVIEW_SKILL,
+  "check.test.ts": SEEDED_TEST,
+  "README.md": "paws demo\n",
+};
+
 export async function repoLayout(tmpPrefix: string): Promise<{
   root: string;
   bare: string;
@@ -85,12 +188,7 @@ export async function repoLayout(tmpPrefix: string): Promise<{
   const home = path.join(root, "home");
   await mkdir(home, { recursive: true });
   await mkdir(pawsRoot, { recursive: true });
-  cpSync(await templateRepo(), bare, { recursive: true });
-  await exec("git", ["clone", "--quiet", bare, seed]);
-  await appendFile(
-    path.join(seed, ".git", "config"),
-    "[user]\n\temail = paws-test@example.com\n\tname = Paws Test\n[commit]\n\tgpgsign = false\n",
-  );
+  await copySeededRepo(DEFAULT_E2E_FILES, bare, seed);
   return {
     root,
     bare,
@@ -98,61 +196,6 @@ export async function repoLayout(tmpPrefix: string): Promise<{
     home,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
-}
-
-const CACHE = path.join(import.meta.dir, "..", "node_modules", ".cache");
-
-const TEMPLATE = path.join(
-  CACHE,
-  `paws-e2e-template-${createHash("sha256")
-    .update(CLOSEOUT_POLICY)
-    .update(REVIEW_SKILL)
-    .update(SEEDED_TEST)
-    .digest("hex")
-    .slice(0, 16)}.git`,
-);
-
-let template: Promise<string> | undefined;
-
-/** One seeded bare repository per checkout, copied per test instead of built with eight commands. */
-function templateRepo(): Promise<string> {
-  template ??= (async () => {
-    if (existsSync(path.join(TEMPLATE, "HEAD"))) return TEMPLATE;
-    mkdirSync(CACHE, { recursive: true });
-    const work = mkdtempSync(path.join(CACHE, "paws-e2e-build-"));
-    try {
-      const bare = path.join(work, "origin.git");
-      const seed = path.join(work, "seed");
-      await exec("git", ["init", "--quiet", "--bare", "-b", "main", bare]);
-      await exec("git", ["clone", "--quiet", bare, seed]);
-      await gitIdentity(seed);
-      await seedCloseoutPolicy(seed);
-      await exec("git", ["-C", seed, "add", "."]);
-      await exec("git", ["-C", seed, "commit", "--quiet", "-m", "init"]);
-      await exec("git", ["-C", seed, "push", "--quiet", "origin", "HEAD:main"]);
-      try {
-        renameSync(bare, TEMPLATE);
-      } catch (error) {
-        // Another worker may have published the same template first.
-        if (!existsSync(path.join(TEMPLATE, "HEAD"))) throw error;
-      }
-      return TEMPLATE;
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  })();
-  return template;
-}
-
-async function seedCloseoutPolicy(seed: string): Promise<void> {
-  await mkdir(path.join(seed, ".agents", "skills", "adversarial-review"), { recursive: true });
-  await writeFile(path.join(seed, ".agents", "closeout.yaml"), CLOSEOUT_POLICY);
-  await writeFile(
-    path.join(seed, ".agents", "skills", "adversarial-review", "SKILL.md"),
-    REVIEW_SKILL,
-  );
-  await writeFile(path.join(seed, "check.test.ts"), SEEDED_TEST);
-  await writeFile(path.join(seed, "README.md"), "paws demo\n");
 }
 
 export async function gitIdentity(dir: string): Promise<void> {
