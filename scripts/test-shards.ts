@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { median, mergeTimings } from "./test-timings";
 
-export const TEST_FILE = /[._](test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
+const TEST_FILE = /[._](test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/;
 const BALANCE_FLAG = "--balance-shard=";
 
 export function assignShards(

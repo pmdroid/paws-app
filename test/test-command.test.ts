@@ -15,18 +15,15 @@ test("the test script and CI kill child processes a test leaves behind", () => {
   for (const line of runs) expect(line).toContain("--no-orphans");
 });
 
-test("CI gives each test shard 20 minutes", () => {
+test("CI gives each test shard 20 minutes on the Postgres service", () => {
   const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-  const shard = ci.slice(ci.indexOf("  test:\n"), ci.indexOf("  test-postgres:\n"));
+  const shard = ci.slice(ci.indexOf("  test:\n"), ci.indexOf("  select-changed-tests:\n"));
   expect(shard).toContain("name: test (${{ matrix.shard }}/6)");
-  expect(shard).toContain("timeout-minutes: 20");
-  const postgres = ci.slice(
-    ci.indexOf("  test-postgres:\n"),
-    ci.indexOf("  select-changed-tests:\n"),
+  expect(shard).toContain("image: public.ecr.aws/docker/library/postgres:17");
+  expect(shard).toContain(
+    "PAWS_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres",
   );
-  expect(postgres).toContain("name: test (postgres ${{ matrix.shard }}/6)");
-  expect(postgres).toContain("shard: [1, 2, 3, 4, 5, 6]");
-  expect(postgres).toContain("--balance-shard=${{ matrix.shard }}/6");
-  expect(postgres).not.toContain("./src/db/ $(cat");
-  expect(postgres).toContain("timeout-minutes: 20");
+  expect(shard).toContain("shard: [1, 2, 3, 4, 5, 6]");
+  expect(shard).toContain("--balance-shard=${{ matrix.shard }}/6");
+  expect(shard).toContain("timeout-minutes: 20");
 });

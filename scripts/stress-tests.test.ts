@@ -177,12 +177,12 @@ test("server-only failure propagates through the stress process to the required 
       readFileSync(join(import.meta.dir, "../.github/workflows/ci.yml"), "utf8"),
     );
     const stress = workflow.jobs["changed-tests"];
-    expect(stress.services).toEqual(workflow.jobs["test-postgres"].services);
+    expect(stress.services).toEqual(workflow.jobs.test.services);
     expect(stress.steps.at(-1).env.PAWS_TEST_DATABASE_URL).toContain(
       "matrix.dialect == 'postgres'",
     );
     expect(workflow.jobs["select-changed-tests"].steps.at(-1).env.DATABASE_TESTS).toBe(
-      workflow.jobs["test-postgres"].env.DATABASE_TESTS,
+      workflow.jobs.test.env.DATABASE_TESTS,
     );
     writeFileSync(
       join(root, "bun"),
@@ -190,8 +190,7 @@ test("server-only failure propagates through the stress process to the required 
       { mode: 0o755 },
     );
     for (const dialect of ["default", "postgres"]) {
-      const url =
-        dialect === "postgres" ? workflow.jobs["test-postgres"].env.PAWS_TEST_DATABASE_URL : "";
+      const url = dialect === "postgres" ? workflow.jobs.test.env.PAWS_TEST_DATABASE_URL : "";
       const result = spawnSync(
         process.execPath,
         [join(import.meta.dir, "stress-tests.ts"), "--run"],
@@ -216,7 +215,6 @@ test("server-only failure propagates through the stress process to the required 
           ...process.env,
           EVENT_NAME: "pull_request",
           TEST_RESULT: "success",
-          POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
           SELECTION_RESULT: "success",
           STRESS_RESULT: result.status === 0 ? "success" : "failure",

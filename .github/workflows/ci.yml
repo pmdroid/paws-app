@@ -46,47 +46,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - name: Warm the PGlite test template
-        run: bun scripts/warm-pglite.ts
-      - &restore-test-timings
-        name: Restore test timing snapshot
-        env:
-          TEST_TIMINGS: ${{ needs.test-timing-snapshot.outputs.timings }}
-        run: |
-          if [ -n "$TEST_TIMINGS" ]; then
-            mkdir -p scripts/test-timings
-            printf '%s\n' "$TEST_TIMINGS" > scripts/test-timings/main.json
-          fi
-      - name: Leave Postgres-backed tests off the PGlite shards
-        run: |
-          bun scripts/ci-test-files.ts pglite > "$RUNNER_TEMP/pglite-tests"
-          test -s "$RUNNER_TEMP/pglite-tests"
-          wc -l < "$RUNNER_TEMP/pglite-tests"
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --balance-shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings $(cat "$RUNNER_TEMP/pglite-tests")
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: test-timings-default-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-timings.json
-          retention-days: 14
-          overwrite: true
-
-  test-postgres:
-    name: test (postgres ${{ matrix.shard }}/6)
-    needs: test-timing-snapshot
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
     services: &postgres-service
       postgres:
         image: public.ecr.aws/docker/library/postgres:17
@@ -109,17 +68,22 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - name: Select the database tests, without test/postgres-known-failures.txt
+      - name: Warm the PGlite test template
+        run: bun scripts/warm-pglite.ts
+      - &restore-test-timings
+        name: Restore test timing snapshot
+        env:
+          TEST_TIMINGS: ${{ needs.test-timing-snapshot.outputs.timings }}
         run: |
-          bun scripts/ci-test-files.ts postgres > "$RUNNER_TEMP/database-tests"
-          test -s "$RUNNER_TEMP/database-tests"
-          wc -l < "$RUNNER_TEMP/database-tests"
-      - *restore-test-timings
-      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --balance-shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings $(cat "$RUNNER_TEMP/database-tests")
+          if [ -n "$TEST_TIMINGS" ]; then
+            mkdir -p scripts/test-timings
+            printf '%s\n' "$TEST_TIMINGS" > scripts/test-timings/main.json
+          fi
+      - run: bun scripts/test-watchdog.ts --parallel=4 --timeout=20000 --no-orphans --balance-shard=${{ matrix.shard }}/6 --timings="$RUNNER_TEMP/test-timings.json" --update-timings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: test-timings-postgres-${{ matrix.shard }}
+          name: test-timings-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-timings.json
           retention-days: 14
           overwrite: true
@@ -196,20 +160,18 @@ jobs:
   check:
     name: lint, format, types, test, dashboard build
     runs-on: ubuntu-latest
-    needs: [test, test-postgres, select-changed-tests, changed-tests, checks]
+    needs: [test, select-changed-tests, changed-tests, checks]
     if: always()
     steps:
       - name: Require successful test results
         env:
           EVENT_NAME: ${{ github.event_name }}
           TEST_RESULT: ${{ needs.test.result }}
-          POSTGRES_RESULT: ${{ needs.test-postgres.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           SELECTION_RESULT: ${{ needs.select-changed-tests.result }}
           STRESS_RESULT: ${{ needs.changed-tests.result }}
         run: |
           test "$TEST_RESULT" = success
-          test "$POSTGRES_RESULT" = success
           test "$CHECKS_RESULT" = success
           if [ "$EVENT_NAME" != pull_request ]; then
             test "$SELECTION_RESULT" = skipped
@@ -318,7 +280,6 @@ jobs:
     needs:
       - test-timing-snapshot
       - test
-      - test-postgres
       - select-changed-tests
       - changed-tests
       - checks
@@ -357,6 +318,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -e '.test.result == "success" and .["test-postgres"].result == "success" and .check.result == "success"' <<< "$NEEDS"
+          jq -e '.test.result == "success" and .check.result == "success"' <<< "$NEEDS"
           jq -e 'del(.["test-timing-snapshot"]) | all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS"
           jq -e 'all(.jobs[]; .conclusion == "success" or .conclusion == "skipped")' ci-result.json
