@@ -278,12 +278,35 @@ describe("second review round", () => {
       [
         "# Earlier findings",
         "Earlier review rounds of this item reported these findings. An open finding was reported in the last round and the fixer has changed the code since. A fixed finding was not reported again in a later round.",
-        "Do not report an earlier finding again unless the problem is still present at this head. When an open finding is still present, report it again with its current path:line. Report new problems as usual.",
+        "An earlier finding that a listed decision or the issue brief puts out of scope, or into another issue, is settled: do not report it again, even when the code still lacks it.",
+        "Do not report an earlier finding again unless the problem is still present at this head. When any other open finding is still present, report it again with its current path:line. Report new problems as usual.",
         `- open, P0 at src/b.ts:8 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/b.ts:8`,
         `- open, P2 at src/c.ts:5 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/c.ts:5`,
         `- fixed, P1 at src/a.ts:3 (head ${OLDEST_HEAD.slice(0, 12)}): unchecked null at src/a.ts:3`,
       ].join("\n"),
     );
+  });
+
+  test("the instructions tell the reviewer that a decision's exclusion is not a defect", () => {
+    const instructions = reviewInstructions({
+      decisions: ["Keep in PAS-4050"],
+    });
+    expect(instructions).toContain(
+      [
+        "# Decisions already made",
+        "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them. A finding that asks for something a decision excludes, or defers to another issue, is not a defect at any severity, even when the code still lacks it. Still report concrete bugs within the chosen design.",
+        "- Keep in PAS-4050",
+      ].join("\n"),
+    );
+  });
+
+  test("decisions that clip to the same entry are listed once", () => {
+    const long = `Same ${"a".repeat(500)}`;
+    const instructions = reviewInstructions({
+      decisions: ["Older decision", `${long} one`, `${long} two`],
+    });
+    expect(instructions).toContain("- Older decision");
+    expect(instructions.split("- Same ").length).toBe(2);
   });
 
   test("the instructions include the issue brief within their byte budget", () => {

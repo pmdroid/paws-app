@@ -87,7 +87,7 @@ const REVIEW_DECISIONS_BYTES = 2 * 1024;
 const REVIEW_DECISION_ENTRY_BYTES = 400;
 
 const REVIEW_DECISIONS_RULE =
-  "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them; still report concrete bugs within the chosen design.";
+  "A person already settled these scope and design choices for this issue. Do not report a finding that contradicts them. A finding that asks for something a decision excludes, or defers to another issue, is not a defect at any severity, even when the code still lacks it. Still report concrete bugs within the chosen design.";
 
 function renderReviewDecisions(
   decisions: readonly string[],
@@ -95,7 +95,7 @@ function renderReviewDecisions(
   limit = REVIEW_DECISIONS_BYTES,
 ): string[] {
   const cleaned = decisions
-    .map((entry) => entry.replace(/\s+/g, " ").trim())
+    .map((entry) => clipBytes(entry.replace(/\s+/g, " ").trim(), REVIEW_DECISION_ENTRY_BYTES, "…"))
     .filter((entry) => entry.length > 0);
   if (cleaned.length === 0) return [];
   const deduped: string[] = [];
@@ -112,7 +112,7 @@ function renderReviewDecisions(
   if (remaining <= 0) return [];
   const kept: string[] = [];
   for (let index = deduped.length - 1; index >= 0; index -= 1) {
-    const clipped = clipBytes(deduped[index]!, REVIEW_DECISION_ENTRY_BYTES, "…");
+    const clipped = deduped[index]!;
     const line = `- ${clipped}`;
     const needed = 1 + byteLength(line);
     if (needed <= remaining) {
