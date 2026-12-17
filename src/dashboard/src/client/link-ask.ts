@@ -121,7 +121,6 @@ function ruleCard(question: StatusQuestion, rules: StatusBypassAsk): string {
   return `<section id="${LINK_ASK_ANCHORS.rule}" class="card link-ask" aria-labelledby="link-ask-${esc(id)}"><div class="min-w-0"><div class="row wrap"><span class="tag now">Needs you</span><h2 id="link-ask-${esc(id)}">${HEADINGS.rule}</h2></div><p><b>${esc(ask.title)}</b></p>${ask.detail ? `<p>${esc(ask.detail)}</p>` : ""}<form class="link-ask-form" data-link-ask="${esc(id)}">${list}<label class="field"><span>${NOTE_LABELS.rule}</span><span class="muted">Required. Saved with your name in Audit history and, on Approve, in the pull request body.</span><textarea name="note" rows="3" maxlength="10000">${esc(drafts.get(id) ?? "")}</textarea></label><p class="muted">${LINK_ASK_ANSWERERS} ${LINEAR_REPLY.rule}</p><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>${APPROVE.rule}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button></div><p class="muted"><b>Approve</b> accepts the break for commit <span class="mono">${esc(head)}</span> and policy <span class="mono">${esc(shortDigest(rules.policyDigest))}</span> only; the next commit checks the rule again. <b>Send back</b> hands the finding to the agent.</p><p class="muted" role="status">${esc(messages.get(id) ?? "")}</p></form></div></section>`;
 }
 
-/** `$60`, or `$12.50`: the amount as the Linear option writes it. */
 function dollars(usd: number): string {
   return `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 }
@@ -130,14 +129,9 @@ export function keepGoingLabel(stepUsd: number): string {
   return `Keep going (+${dollars(stepUsd)})`;
 }
 
-/** The spend against the budget, the runs, the latest diff and what each choice does. */
 function spendBudget(spend: StatusSpendAsk): string {
-  const runs = `${spend.runs} ${spend.runs === 1 ? "run" : "runs"}`;
-  const diff = spend.diff
-    ? ` The latest Closeout diff is ${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${spend.diff.files} ${spend.diff.files === 1 ? "file" : "files"}.`
-    : "";
   const split = spend.split ? " <b>Split the issue</b> files smaller issues instead." : "";
-  return `<p>Spent <b>${dollars(spend.spentUsd)}</b> of a ${dollars(spend.budgetUsd)} budget across ${runs}.${diff}</p><p class="muted"><b>Keep going</b> raises the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
+  return `<p class="muted"><b>Keep going</b> raises the budget by ${dollars(spend.stepUsd)} to ${dollars(spend.budgetUsd + spend.stepUsd)}.${split} <b>Stop</b> ends the work; the branch keeps it.</p>`;
 }
 
 /** Each round with its commit and finding count, the findings still open, and what each choice does. */
