@@ -131,6 +131,7 @@ import {
   closeoutSelectedFileCount,
   type CloseoutOutputPointer,
   type LinkAskSpend,
+  LINK_ASK_DECISIONS,
 } from "../../../db";
 import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
@@ -446,7 +447,8 @@ async function readQuestionList(
 
 function spendAsk(spend: LinkAskSpend): StatusSpendAsk {
   const { spentUsd, budgetUsd, stepUsd, runs, diff } = spend;
-  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split: !!spend.split };
+  const split = !!spend.split && LINK_ASK_DECISIONS.spend.includes("split");
+  return { spentUsd, budgetUsd, stepUsd, runs, ...(diff ? { diff } : {}), split };
 }
 
 export function emptyQuestionList(now = new Date()): QuestionListResponse {

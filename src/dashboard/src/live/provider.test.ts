@@ -15,6 +15,7 @@ import {
   enterMergeQueue,
   finishCloseoutProgress,
   insertLinkAsk,
+  LINK_ASK_DECISIONS,
   insertQueuedItem,
   insertRun,
   reviewFindingKey,
@@ -937,7 +938,7 @@ describe("live status provider", () => {
     });
   });
 
-  test("a spend link ask without a head carries its spend through the contract", async () => {
+  test("a spend link ask without a head carries its spend, and offers Split only when the route takes it", async () => {
     const db = await database();
     const now = 1_700_000_000_000;
     const item = await insertQueuedItem(db, { id: "ENG-6", sessionKey: "ses_1", now });
@@ -954,6 +955,7 @@ describe("live status provider", () => {
       spend: {
         ...spend,
         diff: { lines: 530, files: 13 },
+        split: 1,
         held: { reason: "answer", handoff: "", payload: {} },
       },
     });
@@ -968,7 +970,7 @@ describe("live status provider", () => {
         stepUsd: 60,
         runs: 2,
         diff: { lines: 530, files: 13 },
-        split: false,
+        split: LINK_ASK_DECISIONS.spend.includes("split"),
       },
     });
   });
