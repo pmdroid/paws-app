@@ -348,6 +348,7 @@ export async function runCiFix(options: {
   closeouts: string[][];
   merged: number;
   resumes: unknown[];
+  snapshots: Record<string, unknown>[];
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
@@ -596,6 +597,17 @@ export async function runCiFix(options: {
       resumes: (await listJobs(db))
         .filter((job) => job.queue === JOB_KIND.resume)
         .map((job) => job.payload),
+      snapshots: (
+        await db.run((q) =>
+          q.all(
+            q.orm
+              .select({ snapshot: q.t.runProfile.snapshot })
+              .from(q.t.runProfile)
+              .innerJoin(q.t.run, eq(q.t.run.id, q.t.runProfile.runId))
+              .orderBy(q.t.run.createdAt, q.t.run.id),
+          ),
+        )
+      ).map((row) => row.snapshot as Record<string, unknown>),
       detail: await debug(layout, db),
     };
   } finally {
