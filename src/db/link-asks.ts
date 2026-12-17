@@ -354,10 +354,10 @@ export function* consumeSpendSplitSteps(
   itemId: string,
   questionId: unknown,
   now: number,
-): Steps<void> {
-  if (typeof questionId !== "string") return;
+): Steps<boolean> {
+  if (typeof questionId !== "string") return true;
   const { linkAsk } = q.t;
-  yield* q.exec(
+  const rows = yield* q.all(
     q.orm
       .update(linkAsk)
       .set({
@@ -371,6 +371,8 @@ export function* consumeSpendSplitSteps(
           eq(linkAsk.decision, "split"),
           sql`${linkAsk.spend} -> 'splitStartedAt' IS NULL`,
         ),
-      ),
+      )
+      .returning({ questionId: linkAsk.questionId }),
   );
+  return rows.length > 0;
 }

@@ -232,8 +232,10 @@ test("Split grants one split turn bound to its job until a runner command is ass
   const job = (await resumes()).find((payload) => payload["spendSplit"] === question.id)!;
   expect(job["handoff"]).toContain("call propose_split with at most 2 sub-issues");
   expect(await granted(question.id)).toBe(true);
-  await db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, NOW + 200));
+  const consume = (at: number) =>
+    db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, at));
+  expect(await consume(NOW + 200)).toBe(true);
   expect(await granted(question.id)).toBe(false);
-  await db.transaction((q) => consumeSpendSplitSteps(q, "PAS-7", question.id, NOW + 300));
+  expect(await consume(NOW + 300)).toBe(false);
   expect((await getLinkAsk(db, question.id))?.spend?.splitStartedAt).toBe(NOW + 200);
 });

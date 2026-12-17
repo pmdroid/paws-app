@@ -12,6 +12,7 @@ const part = (title: string) => ({
   ...{ acceptance: ["bun run check passes"], leaveAlone: "The other half.", sizeBudget: 200 },
 });
 let staged = 0;
+let redispatch: string | undefined;
 
 export default {
   ...spendBudget,
@@ -31,8 +32,14 @@ export default {
           const work = options.role === "implementer" && !options.checksCommand;
           if (work && !options.prepareOnly) {
             if (split && !staged++) throw new Error("Input staging failed before assignment.");
-            if (onDispatch)
-              await store.transaction((q) => onDispatch(q, item!.currentRunId!, "proof-runner"));
+            const dispatch = () =>
+              store.transaction((q) => onDispatch!(q, item!.currentRunId!, "proof-runner"));
+            if (onDispatch) await dispatch();
+            if (onDispatch && split && redispatch === undefined)
+              redispatch = await dispatch().then(
+                () => "assigned",
+                (error: Error) => error.message,
+              );
           }
           return base.agentForItem()(options);
         },
@@ -81,14 +88,20 @@ export default {
     const ran = () => proof.launches.filter((launch) => proof.toolResults(launch).length > 0);
     const launched = proof.launches.length;
     proof.expect(
-      "after one staging failure the retry keeps the permission, one split turn runs past the budget, and its assignment uses the permission",
+      "after one staging failure the retry keeps the permission, one split turn runs past the budget, its assignment uses the permission, and a second assignment is refused",
       proposed &&
         staged === 2 &&
         launched === before + 2 &&
         ran().length === 1 &&
         ask?.decision === "split" &&
-        typeof ask.spend?.splitStartedAt === "number",
-      { staged, launches: proof.launches.map(({ purpose }) => purpose), spend: ask?.spend },
+        typeof ask.spend?.splitStartedAt === "number" &&
+        redispatch === "The split turn already started past the agent spend budget.",
+      {
+        staged,
+        redispatch,
+        launches: proof.launches.map(({ purpose }) => purpose),
+        spend: ask?.spend,
+      },
     );
     await proof.answerInLinear("Keep as one issue");
     const again = await proof.waitFor("the spend question is asked again", () => asks().length > 1);

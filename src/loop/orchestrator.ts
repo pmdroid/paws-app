@@ -1394,6 +1394,7 @@ export class Orchestrator {
     (options: RunAgentOptions) => Promise<RunAgentResult>
   >();
   private readonly leasedJobs = new Map<string, Job>();
+  private readonly spendSteps = new Map<string, number | undefined>();
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
   private readonly turnWaiters = new Map<string, Set<number>>();
@@ -4025,7 +4026,7 @@ export class Orchestrator {
       handoff === null
         ? kept
         : Object.fromEntries(
-            ["reason", "limit", "fixRound", "fixRoundsAfter"]
+            ["reason", "limit", "fixRound", "fixRoundsAfter", "spendSplit"]
               .flatMap((key) =>
                 key in (job.payload as object)
                   ? [[key, (job.payload as Record<string, unknown>)[key]]]
@@ -4741,6 +4742,7 @@ export class Orchestrator {
     if (file.kind === "unavailable" || (file.error && !file.missing))
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
+    this.spendSteps.set(item.id, file.limits?.item_spend_usd);
     const limit = { stepUsd: file.limits?.item_spend_usd, payload: payload ?? {} };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
     if (hold === null) return false;
@@ -13557,8 +13559,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private *dispatchedSteps(q: Q, itemId: string, runId: string, runnerName: string) {
-    const granted = readString(this.leasedJobs.get(itemId)?.payload, "spendSplit");
-    yield* consumeSpendSplitSteps(q, itemId, granted, this.now());
+    const payload = this.leasedJobs.get(itemId)?.payload ?? {};
+    const granted = readString(payload, "spendSplit");
+    if (!(yield* consumeSpendSplitSteps(q, itemId, granted, this.now()))) {
+      const stepUsd = this.spendSteps.get(itemId);
+      if (yield* spendHoldSteps(q, itemId, { stepUsd, payload }))
+        throw new Error("The split turn already started past the agent spend budget.");
+    }
     yield* postPreparingSteps(this.progressPostState(), q, itemId, runId, runnerName);
   }
 
