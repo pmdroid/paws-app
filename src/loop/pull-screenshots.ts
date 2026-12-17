@@ -7,7 +7,7 @@ import { rejectedEvidenceIdsSteps } from "../questions";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
 
 export const PULL_REQUEST_SCREENSHOT_LIMIT = 20;
-const ATTACHMENT_IMAGE_LIMIT = 10 * 1024 * 1024;
+const ATTACHMENT_IMAGE_LIMIT = 10_000_000;
 
 export type PullRequestScreenshots = { section: string; rows: StoredEvidence[]; links: string[] };
 

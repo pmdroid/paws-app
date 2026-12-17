@@ -299,15 +299,13 @@ test("a refused grant keeps the committed links with one journal line", async ()
   ]);
 });
 
-test("a row over 10 MB keeps its committed link while the others are attached", async () => {
+test("a selected row over GitHub's 10 MB image limit keeps its committed link while the others are attached", async () => {
   const s = await setup();
-  await s.add("Settings 1440px", "wide");
+  await s.add("Settings 1440px", "w".repeat(10_000_001));
   await s.add("Settings 390px", "narrow");
   const committed = await committedScreenshots(s, createFakeGitData());
-  const rows = committed.rows.map((row, index) =>
-    index === 0 ? { ...row, sizeBytes: 10 * 1024 * 1024 + 1 } : row,
-  );
-  const { fake, section } = attach(s, { ...committed, rows });
+  expect(committed.rows.map((row) => row.sizeBytes)).toEqual([10_000_001, 6]);
+  const { fake, section } = attach(s, committed);
   expect(await section()).toBe(
     [
       "## Screenshots",
