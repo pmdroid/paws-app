@@ -41,6 +41,14 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/alerts/test",
     member: 403,
   }),
+  api("GET", "/api/settings/item-limits", "preserved", "src/settings", {
+    sample: "/api/settings/item-limits",
+    member: 200,
+  }),
+  api("PUT", "/api/settings/item-limits", "preserved", "src/settings", {
+    sample: "/api/settings/item-limits",
+    member: 403,
+  }),
   api("GET", "/api/settings/closeout-summary", "preserved", "src/settings", {
     sample: "/api/settings/closeout-summary",
   }),

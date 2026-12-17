@@ -136,6 +136,8 @@ import {
   VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
+  handleItemLimitSettingsRequest,
+  ITEM_LIMIT_SETTINGS_PATH,
   handleSplitSettingsRequest,
   handlePlanningSettingsRequest,
   handleExperimentalSettingsRequest,
@@ -788,7 +790,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path === "/api/settings/agents" ||
               path === SPLIT_SETTINGS_PATH ||
               path === PLANNING_SETTINGS_PATH ||
-              path === EXPERIMENTAL_SETTINGS_PATH) &&
+              path === EXPERIMENTAL_SETTINGS_PATH ||
+              path === ITEM_LIMIT_SETTINGS_PATH) &&
             request.method === "GET"
           ) &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
@@ -1480,6 +1483,23 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       store,
       workspaceId: principal?.workspaceId ?? null,
       userId: principal?.userId ?? null,
+      ...(principal === undefined ? {} : { role: principal.role }),
+      audit: (action, subject) =>
+        auditWorkspaceAccess(store, {
+          workspaceId: principal?.workspaceId ?? null,
+          userId: principal?.userId ?? null,
+          action,
+          subject,
+          now: Date.now(),
+        }),
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    }))!;
+  }
+  if (path === ITEM_LIMIT_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
+    const store = secrets.store;
+    return (await handleItemLimitSettingsRequest(request, {
+      home: secrets.agentSettings.home,
+      csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {

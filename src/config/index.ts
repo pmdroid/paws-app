@@ -160,6 +160,13 @@ export {
   writeTimeLimits,
 } from "./time-limits";
 export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
+export {
+  effectiveItemLimits,
+  parseItemLimitSettings,
+  readItemLimitSettings,
+  writeItemLimits,
+} from "./item-limits";
+export type { ItemLimits, ItemLimitSettings, StoredItemLimits } from "./item-limits";
 
 export {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
