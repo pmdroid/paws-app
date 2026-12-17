@@ -4732,7 +4732,7 @@ export class Orchestrator {
     if (!this.options.remoteExecution || item.sessionKey === null) return false;
     const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"]));
     const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
-    if (!itemSpendBudget && !agentTurnLimit) return false;
+    if (turn ? !agentTurnLimit : !itemSpendBudget && !agentTurnLimit) return false;
     if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return false;
     const repository = await this.repositoryForItem(item);
     if (!repository) return false;
@@ -13583,7 +13583,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ? {
               beforeRecovery: async () => {
                 const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-                if (item && (await this.heldAtSpend(item, {}, true))) throw new HeldAtLimit();
+                const payload = this.leasedJobs.get(itemId)?.payload ?? {};
+                if (item && (await this.heldAtSpend(item, payload, true))) throw new HeldAtLimit();
               },
             }
           : {}),
