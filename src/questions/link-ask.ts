@@ -107,6 +107,7 @@ export function linkAskChoices(
           label: `Keep going (+${spend ? raises(spend).join(", +") : "$0"})`,
           decision: "continue",
         },
+        ...(spend?.split ? [{ label: "Split the issue", decision: "split" as const }] : []),
         stop,
       ];
   }
@@ -142,7 +143,7 @@ function spendDetail(spend: LinkAskSpend): string {
   const diff = spend.diff
     ? ` The latest Closeout diff is ${spend.diff.lines.toLocaleString("en-US")} ${spend.diff.lines === 1 ? "line" : "lines"} in ${spend.diff.files} ${spend.diff.files === 1 ? "file" : "files"}.`
     : "";
-  return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")}) or stop.`;
+  return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")})${spend.split ? ", split the issue," : ""} or stop.`;
 }
 
 /** Paws reminds once after this long without a decision. There is no timeout. */
@@ -242,6 +243,11 @@ export function linkAskHandoff(
   const note = input.note?.trim() ?? "";
   // A reply in Linear on a rounds ask is Rethink the approach with the reply as the note.
   if (ask.kind === "rounds") return roundsHandoff(ask, input.decision, note);
+  if (ask.kind === "spend" && input.decision === "split")
+    return [
+      "Handoff from the previous session.",
+      `This item reached its agent ${ask.spend?.turns ? "turn limit" : "spend budget"}. A person asked you to split this issue instead of continuing: ${splitInstruction(ask.spend?.split)}`,
+    ].join("\n");
   const lead =
     input.decision === "guidance"
       ? `A person replied in Linear while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`
@@ -262,11 +268,15 @@ export function linkAskHandoff(
   ].join("\n");
 }
 
+function splitInstruction(max = 2): string {
+  return `call propose_split with at most ${max} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`;
+}
+
 function roundsHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance", note: string): string {
   const count = ask.rounds?.rounds.length ?? 0;
   const lead =
     decision === "split"
-      ? `The independent review failed ${count} rounds in a row. A person asked you to split this issue instead of fixing more findings: call propose_split with at most ${ask.rounds?.split ?? 2} sub-issues that together finish the issue, each small enough for one pull request, then end your turn.`
+      ? `The independent review failed ${count} rounds in a row. A person asked you to split this issue instead of fixing more findings: ${splitInstruction(ask.rounds?.split)}`
       : decision === "continue"
         ? `The independent review failed ${count} rounds in a row. A person allowed ${moreRounds(ask)}: fix the open findings.`
         : `The independent review failed ${count} rounds in a row and the fixes kept missing. A person asked you to rethink the approach: step back from patching each finding, find what the findings have in common${rethinkFocus(ask.rounds)}, and change the design so that class of bug cannot occur.`;

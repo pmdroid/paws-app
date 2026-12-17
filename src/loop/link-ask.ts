@@ -263,7 +263,8 @@ export async function decideLinkAsk(
     if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
-    if (input.decision === "split" && !linkAsk.rounds?.split) return "rejected";
+    if (input.decision === "split" && !(linkAsk.rounds?.split || linkAsk.spend?.split))
+      return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
       return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
@@ -400,6 +401,7 @@ export async function decideLinkAsk(
       now,
       notifications,
       linkAsk.kind === "risk" ? "review" : "answer",
+      linkAsk.kind === "spend" ? { spendSplit: linkAsk.questionId } : undefined,
     );
     return "answered";
   });
@@ -761,10 +763,12 @@ function* handBackSteps(
   notifications: { ready: boolean },
   /** A risk change request restarts the item as a changes-requested review does. */
   reason: "answer" | "review" = "answer",
+  carried?: Record<string, unknown>,
 ): Steps<void> {
   const restarted = yield* restartSteps(q, item, {
     reason,
     body,
+    ...(carried ? { carried } : {}),
     jobKey: `resume:link-ask:${question.id}`,
     now,
   });

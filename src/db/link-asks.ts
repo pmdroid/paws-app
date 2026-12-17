@@ -39,7 +39,7 @@ export const LINK_ASK_DECISIONS: Record<LinkAskKind, readonly LinkAskDecision[]>
   question: ["answer"],
   rounds: ["rethink", "continue", "split", "stop"],
   rule: ["approve", "changes"],
-  spend: ["continue", "stop"],
+  spend: ["continue", "split", "stop"],
 };
 
 /** Decisions that need a note: what to change, or the answer. */

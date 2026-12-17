@@ -33,7 +33,7 @@ import { postNoteSteps } from "./visual-review";
 const NO_LONGER_WAITING = "This decision is no longer waiting.";
 const ASK_FOR_NOTE = "Write why (or what to change). Reply `cancel` to choose again.";
 const COMMIT_CHOICE =
-  /^(?:Approve |Accept the screens of |Bypass |Keep going \(\+(?:\$|\d+ turns?\)))/;
+  /^(?:Approve |Accept the screens of |Bypass |Split the issue$|Keep going \(\+(?:\$|\d+ turns?\)))/;
 
 export function* closedLinearChoiceSteps(q: Q, sessionId: string, body: string, itemId?: string) {
   if (!COMMIT_CHOICE.test(body)) return null;

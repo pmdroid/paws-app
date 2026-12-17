@@ -87,15 +87,15 @@ async function askSpend(db: Db, publicUrl: string | null, grantedUsd = 0, extra 
 }
 
 const actor = { workspaceId: "ws", userId: "u", name: "Lea" };
+const answer = (questionId: string) => ({
+  questionId,
+  note: null,
+  answeredBy: "lead",
+  actor,
+  now: NOW + 100,
+});
 const decide = (db: Db, questionId: string, decision: "continue" | "stop") =>
-  decideLinkAsk(db, {
-    questionId,
-    decision,
-    note: null,
-    answeredBy: "lead",
-    actor,
-    now: NOW + 100,
-  });
+  decideLinkAsk(db, { ...answer(questionId), decision });
 
 async function linearReply(db: Db, body: string, waiting: StoredQuestion | null) {
   await recordLinearInstallation(db, {
@@ -208,4 +208,29 @@ test("without a public link, Linear labels choose Keep going and Stop and free t
   expect((failure.payload as { body: string }).body).toContain(
     "Stopped at the agent spend budget, as Lea asked in Paws.",
   );
+});
+
+test("Split on a spend ask restarts with the split handoff and grant, and free text split grants nothing", async () => {
+  const db = await setup();
+  const plain = await askSpend(db, null);
+  expect(await decideLinkAsk(db, { ...answer(plain.question.id), decision: "split" })).toBe(
+    "rejected",
+  );
+  expect(await linearReply(db, "split", plain.question)).toBe(false);
+  const guidance = { questionId: plain.question.id, eventKey: "e1", body: "split" };
+  expect(await guideLinkAsk(db, { ...guidance, answeredBy: "lead", now: NOW + 100 })).toBe(true);
+  expect((await getLinkAsk(db, plain.question.id))?.decision).toBeNull();
+  const resumes = () =>
+    listJobs(db).then((jobs) => jobs.filter((job) => job.queue === JOB_KIND.resume));
+  expect((await resumes()).some((job) => "spendSplit" in (job.payload as object))).toBe(false);
+  const offered = await askSpend(db, null, 0, { split: 3 });
+  expect(offered.question.options).toEqual(["Keep going (+$60)", "Split the issue", "Stop"]);
+  expect(await linearReply(db, "Split the issue", offered.question)).toBe(true);
+  expect((await getLinkAsk(db, offered.question.id))?.decision).toBe("split");
+  const split = (await resumes()).find((job) => "spendSplit" in (job.payload as object));
+  expect(split?.payload).toMatchObject({ spendSplit: offered.question.id, reason: "answer" });
+  expect((split?.payload as { handoff: string }).handoff).toContain(
+    "call propose_split with at most 3 sub-issues",
+  );
+  expect(await linearReply(db, "Split the issue", null)).toBe(true);
 });

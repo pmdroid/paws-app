@@ -4750,7 +4750,12 @@ export class Orchestrator {
     if (hold === null) return false;
     const latest = (await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]))).at(-1);
     const [diff] = latest ? await this.candidateSizes(item, latest.base, [latest.head]) : [];
-    const spend = { ...hold, ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}) };
+    const split = await splitLimit(this.store, this.tracker, item);
+    const spend = {
+      ...hold,
+      ...(split > 0 ? { split } : {}),
+      ...(diff ? { diff: { lines: diff.lines, files: diff.files } } : {}),
+    };
     const input = { itemId: item.id, version: item.version, spend, now: this.now() };
     const publicUrl = this.options.publicUrl ?? null;
     const context = this.jobContexts.get(item.id);
