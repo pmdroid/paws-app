@@ -9,6 +9,7 @@ import {
   recordAccountObservation,
   putWorkspaceUser,
   recordLinearInstallation,
+  writeAgentAuthSteps,
 } from "../src/db";
 import {
   createRunnerPlacement,
@@ -157,7 +158,7 @@ test("healthy bindings work without local sign-in; expired and full accounts are
       },
     },
   ]);
-  expect(rejected).toEqual([{ runnerId: "acme-1", reason: "auth-expired" }]);
+  expect(rejected).toEqual([{ runnerId: "acme-1", reason: "sign-in expired" }]);
   await seed(f.db, (q) =>
     q.orm.insert(q.t.runnerCommand).values({
       id: "cmd",
@@ -244,6 +245,38 @@ test("a missing owner credential takes precedence over runner setup", async () =
       }),
     ),
   ).toBe("no-agent-account");
+});
+
+test("an expired sign-in asks the owner to sign in again unless another account is healthy", async () => {
+  const f = await acme();
+  const work = await f.createAccount("Work");
+  for (const runnerId of ["acme-1", "acme-2"]) await f.bind(runnerId, work.id);
+  await f.db.transaction((q) =>
+    writeAgentAuthSteps(
+      q,
+      work.id,
+      JSON.stringify({ health: "auth-expired", version: 1, failures: 1 }),
+    ),
+  );
+  const request = {
+    itemId: f.item.id,
+    purpose: "work" as const,
+    role: "implementer" as const,
+    profile: { agent: "claude" as const },
+  };
+  expect((await f.place()).rejected).toEqual([
+    { runnerId: "acme-1", reason: "sign-in expired" },
+    { runnerId: "acme-2", reason: "sign-in expired" },
+  ]);
+  expect(await f.placement.setupNeed!(request)).toEqual({
+    reason: "sign-in-expired",
+    agent: "claude",
+    accountLabel: "Work",
+  });
+  const spare = await f.createAccount("Spare");
+  await f.bind("acme-2", spare.id);
+  expect((await f.place()).placed.map((runner) => runner.id)).toEqual(["acme-2"]);
+  expect(await f.placement.setupNeed!(request)).toBeNull();
 });
 
 for (const state of ["exhausted", "restricted"] as const)
