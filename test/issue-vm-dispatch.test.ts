@@ -39,6 +39,7 @@ import {
   createFakeInstaBox,
   ProvisioningError,
 } from "../src/provisioning";
+import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -824,4 +825,102 @@ test("a held InstaBox records no oversize for a request only InstaBox fits", asy
   expect(await tick(db, drivers, repository(32, 64))).toEqual(["PAS-1"]);
   expect(await oversize(db)).toEqual([]);
   expect(await vms(db)).toEqual([]);
+});
+
+const candidate = (name: string, read: () => RepositoryVm | undefined) => ({ name, read });
+
+const tickCandidates = (
+  db: Db,
+  drivers: IssueVmDrivers,
+  candidates: ReturnType<typeof candidate>[],
+  request?: ReturnType<typeof repository>,
+) =>
+  workspaceDispatchPg(db, {
+    now: Date.now(),
+    issueVm: (q: Q, itemId: string) =>
+      issueVmPlacementSteps(q, {
+        workspaceId: "ws",
+        memberUserId: "owner",
+        itemId,
+        repository: request,
+        candidates,
+        providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
+        now: Date.now(),
+      }),
+  });
+
+const large = candidate("acme/monorepo", () => ({
+  resources: { cpus: 8, memory_gb: 16, disk_gb: 100 },
+  packages: ["ripgrep"],
+}));
+const plain = candidate("acme/docs", () => ({ packages: ["jq"] }));
+
+test("an intake VM is sized for the largest candidate repository", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tickCandidates(db, drivers, [plain, large]);
+  expect((await vms(db)).map((vm) => vm.spec)).toEqual([
+    { vcpus: 8, memoryGb: 16, diskGb: 100, packages: ["jq", "ripgrep"] },
+  ]);
+});
+
+test("an intake VM waits while a candidate file is still being read", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tickCandidates(db, drivers, [large, candidate("acme/docs", () => undefined)]);
+  expect(await listItemHolds(db)).toEqual(hold("Reading the repository VM requirements"));
+  expect(await vms(db)).toEqual([]);
+});
+
+test("an unreadable candidate file counts as the default size", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tickCandidates(db, drivers, [large, candidate("acme/broken", () => ({ packages: [] }))]);
+  expect((await vms(db))[0]?.spec).toEqual({
+    vcpus: 8,
+    memoryGb: 16,
+    diskGb: 100,
+    packages: ["ripgrep"],
+  });
+});
+
+test("a merged size no provider offers creates the default VM without an oversize hold", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(async () => restore());
+  const huge = candidate("acme/huge", () => ({
+    resources: { cpus: 24, memory_gb: 32 },
+    packages: [],
+  }));
+  await tickCandidates(db, drivers, [large, huge]);
+  expect((await vms(db)).map((vm) => vm.spec)).toEqual([
+    { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] },
+  ]);
+  expect(await oversize(db)).toEqual([]);
+  expect(lines.filter((line) => line.includes("issue_vm_candidates_too_large"))).toHaveLength(1);
+});
+
+test("a bound repository sizes the VM from that repository only", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tickCandidates(db, drivers, [large], repository(2, 4, 30));
+  expect((await vms(db))[0]?.spec).toEqual({ vcpus: 2, memoryGb: 4, diskGb: 30, packages: [] });
+});
+
+test("an intake item's live VM keeps its spec", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  await tickCandidates(db, drivers, [plain]);
+  await tickCandidates(db, drivers, [plain, large]);
+  expect((await vms(db)).map((vm) => vm.spec)).toEqual([
+    { vcpus: 4, memoryGb: 8, diskGb: null, packages: ["jq"] },
+  ]);
 });
