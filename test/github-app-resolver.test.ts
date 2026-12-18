@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHmac, createPublicKey, createVerify, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWorkspaceGitHubActivation } from "../src/auth";
+import { createGitHubInstallationCheck, createWorkspaceGitHubActivation } from "../src/auth";
 import {
   gitHubWebhookSecret,
   importLegacyGitHubApp,
@@ -13,6 +13,8 @@ import {
 import { readSecretFile, saveSecret } from "../src/credentials";
 import type { Db } from "../src/db";
 import { startServer } from "../src/server";
+import { seed } from "./pglite-fixtures";
+import { tempStore } from "./pglite";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -137,5 +139,127 @@ test("webhook checks follow a Settings rotation without a restart", async () => 
     expect(await post("second-webhook-marker")).toBe(400);
   } finally {
     await server.stop(true);
+  }
+});
+
+async function rotatedConnection(server: Record<string, string> = {}) {
+  const { db, close } = await tempStore();
+  const dir = tempHome();
+  const stored = {
+    appId: "11",
+    clientId: "app-client",
+    clientSecret: "stored-secret-marker",
+    privateKeyPem: pem(),
+    installationId: "42",
+    generation: 0,
+  };
+  const current = pem();
+  writeFileSync(join(dir, "current.pem"), current, { mode: 0o600 });
+  const env = {
+    GITHUB_APP_ID: "11",
+    PAWS_GITHUB_CLIENT_ID: "app-client",
+    PAWS_GITHUB_CLIENT_SECRET: "server-secret-marker",
+    GITHUB_APP_PRIVATE_KEY_PATH: join(dir, "current.pem"),
+    ...server,
+  };
+  const activation = createWorkspaceGitHubActivation(db, dir, env);
+  await activation.save("secret-1", stored);
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "ws", linearOrganizationId: "org", name: "Workspace", createdAt: 0 }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: "ws", repository: "acme/widgets", teamId: "team" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceGithubConnection).values({
+        workspaceId: "ws",
+        generation: 5,
+        secretId: "secret-1",
+        installationId: "42",
+        repositories: JSON.stringify(["acme/widgets"]),
+      }),
+  );
+  const reads = async () => [
+    await activation.resolve("acme/widgets"),
+    ...(await activation.installations()),
+    activation.connection("secret-1", 5),
+  ];
+  return { close, dir, env, stored, current, activation, reads };
+}
+
+test("stored connections use the server's current key and client secret for the same App", async () => {
+  const f = await rotatedConnection();
+  try {
+    for (const app of await f.reads())
+      expect(app).toEqual({
+        ...f.stored,
+        privateKeyPem: f.current,
+        clientSecret: "server-secret-marker",
+        generation: 5,
+      });
+  } finally {
+    await f.close();
+  }
+});
+
+test("stored connections keep their copy when the server names another App or has no key", async () => {
+  for (const server of [
+    { GITHUB_APP_ID: "12" },
+    { PAWS_GITHUB_CLIENT_ID: "other-client" },
+    { GITHUB_APP_PRIVATE_KEY_PATH: "/nowhere/missing.pem" },
+  ] as Record<string, string>[]) {
+    const f = await rotatedConnection(server);
+    try {
+      for (const app of await f.reads()) expect(app).toEqual({ ...f.stored, generation: 5 });
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("a rotated key passes the installation check without a reconnect", async () => {
+  const f = await rotatedConnection();
+  try {
+    const accepted = createPublicKey(f.current);
+    const signed = (init?: RequestInit) => {
+      const jwt = (new Headers(init?.headers).get("authorization") ?? "").replace(/^Bearer /, "");
+      const [header, payload, signature] = jwt.split(".");
+      const verifier = createVerify("RSA-SHA256");
+      verifier.update(`${header}.${payload}`);
+      return verifier.verify(accepted, signature ?? "", "base64url");
+    };
+    const check = createGitHubInstallationCheck({
+      home: f.dir,
+      env: f.env,
+      resolve: (repository) => f.activation.resolve(repository),
+      fetch: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/app")
+          return signed(init)
+            ? Response.json({ id: 11, slug: "paws", client_id: "app-client" })
+            : new Response(null, { status: 401 });
+        if (path === "/repos/acme/widgets/installation")
+          return signed(init) ? Response.json({ id: 42 }) : new Response(null, { status: 401 });
+        if (path === "/app/installations/42/access_tokens")
+          return Response.json(
+            {
+              token: "installation-token",
+              expires_at: new Date(Date.now() + 3600_000).toISOString(),
+              repository_selection: "selected",
+              repositories: [{ name: "widgets", full_name: "acme/widgets" }],
+              permissions: JSON.parse(String(init?.body)).permissions,
+            },
+            { status: 201 },
+          );
+        throw new Error(`Unexpected fake GitHub request ${path}`);
+      },
+    });
+    expect(await check("acme/widgets", "read", new AbortController().signal)).toBe(true);
+  } finally {
+    await f.close();
   }
 });
