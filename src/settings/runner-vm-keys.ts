@@ -10,6 +10,7 @@ import {
 } from "../config";
 import {
   deleteVmProviderCheckSteps,
+  releaseTailnetIssueVmHoldsSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
@@ -105,7 +106,10 @@ export async function handleRunnerVmKeysSettingsRequest(
     return json({ error: "Enter a key without spaces." }, 400);
   for (const [name, value] of values) {
     await saveSecret(KEYS[name].path(options.home), value);
-    if (name === "tailscale") await forgetTailnetJoin(options.store);
+    if (name === "tailscale") {
+      await forgetTailnetJoin(options.store);
+      await options.store?.run((q) => releaseTailnetIssueVmHoldsSteps(q));
+    }
     await options.audit("settings.runner_vm_keys", `Saved the ${KEYS[name].label}`);
   }
   if (options.checks === undefined) return status();

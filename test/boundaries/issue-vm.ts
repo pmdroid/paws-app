@@ -9,5 +9,6 @@ export default [
   "repository-config",
   "settings",
   "vm-hosts",
+  "vm-provider-checks",
   "workspace",
 ];
