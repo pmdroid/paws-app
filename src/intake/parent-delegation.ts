@@ -16,6 +16,7 @@ import {
   parentSubIssueActiveSteps,
   parentSubIssueForSessionSteps,
   parentSubIssueIdentifierSteps,
+  readActiveParentDelegationSteps,
   readParentDelegationSteps,
   releaseParentSubIssueSteps,
   setItemOwnerSteps,
@@ -457,6 +458,23 @@ export function createParentDelegations(input: {
     q: Q,
     event: AcceptedLinearEvent,
   ): Steps<IntakeDecision | { sub: SubIssue; parent: Parent } | undefined> {
+    const delegated =
+      event.action === "created" && event.issueId
+        ? yield* readActiveParentDelegationSteps(q, event.issueId)
+        : null;
+    if (delegated) {
+      const owner = (yield* readParentSteps(q, delegated.delegationId))!;
+      if (owner.sessionId !== event.sessionId)
+        return {
+          ...(yield* refuseSteps(
+            q,
+            owner,
+            event,
+            `${delegated.parentIdentifier} is already delegated. Its sub-issues run in their own sessions. Stop the earlier session to start over.`,
+          )),
+          response: true,
+        };
+    }
     const sub = yield* eventSubIssueSteps(q, event);
     if (!sub) return undefined;
     const parent = (yield* readParentSteps(q, sub.parentDelegationId))!;

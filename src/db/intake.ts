@@ -12,6 +12,7 @@ import {
   notExists,
   notInArray,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
@@ -140,12 +141,9 @@ export function* insertItemContinuationSteps(
   yield* q.exec(q.orm.insert(q.t.itemContinuation).values({ itemId, previousItemId, branch }));
 }
 
-export function* stopSessionParentDelegationSteps(
-  q: Q,
-  sessionId: string,
-  now: number,
-): Steps<void> {
+function* stopParentDelegationsSteps(q: Q, matches: SQL, now: number): Steps<boolean> {
   const { parentDelegation, parentDelegationIssue } = q.t;
+  const active = and(matches, isNull(parentDelegation.stoppedAt));
   yield* q.exec(
     q.orm
       .update(parentDelegationIssue)
@@ -158,18 +156,42 @@ export function* stopSessionParentDelegationSteps(
             q.orm
               .select({ delegationId: parentDelegation.delegationId })
               .from(parentDelegation)
-              .where(
-                and(eq(parentDelegation.sessionId, sessionId), isNull(parentDelegation.stoppedAt)),
-              ),
+              .where(active),
           ),
         ),
       ),
   );
-  yield* q.exec(
+  const stopped = yield* q.all(
     q.orm
       .update(parentDelegation)
       .set({ stoppedAt: now })
-      .where(and(eq(parentDelegation.sessionId, sessionId), isNull(parentDelegation.stoppedAt))),
+      .where(active)
+      .returning({ delegationId: parentDelegation.delegationId }),
+  );
+  return stopped.length > 0;
+}
+
+export function* stopSessionParentDelegationSteps(
+  q: Q,
+  sessionId: string,
+  now: number,
+): Steps<boolean> {
+  return yield* stopParentDelegationsSteps(q, eq(q.t.parentDelegation.sessionId, sessionId), now);
+}
+
+export function* stopIssueParentDelegationSteps(
+  q: Q,
+  issue: { parentIssueId: string; organizationId: string },
+  now: number,
+): Steps<boolean> {
+  const { parentDelegation } = q.t;
+  return yield* stopParentDelegationsSteps(
+    q,
+    and(
+      eq(parentDelegation.parentIssueId, issue.parentIssueId),
+      eq(parentDelegation.organizationId, issue.organizationId),
+    )!,
+    now,
   );
 }
 

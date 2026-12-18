@@ -28,6 +28,7 @@ import {
   listWorkItemsSteps,
   recordLinearNotificationSteps,
   revokeLinearInstallationSteps,
+  stopIssueParentDelegationSteps,
   type Db,
   type Q,
   type Steps,
@@ -172,6 +173,12 @@ export async function stopUndelegatedIssue(
   };
   const { commands, stopped } = await store.transaction(function* (q) {
     yield* clearSyncCursorSteps(q, `delegated:${undelegation.issueId}`, undelegation.createdAtMs);
+    if (undelegation.organizationId !== null)
+      yield* stopIssueParentDelegationSteps(
+        q,
+        { parentIssueId: undelegation.issueId, organizationId: undelegation.organizationId },
+        undelegation.createdAtMs,
+      );
     const affected = new Set(yield* linearSessionsForUndelegatedIssueSteps(q, undelegation));
     const cancelled = yield* cancelSessionsSteps(q, affected, undelegation.createdAtMs, context);
     return { commands: cancelled, stopped: affected };
