@@ -59,6 +59,41 @@ export function* listParentSubIssuesSteps(q: Q, parentDelegationId: string) {
   );
 }
 
+export function* listParentSubIssuesWithReleasedSteps(q: Q, parentDelegationId: string) {
+  const { parentDelegationIssue: c } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ ...subColumns(q), releasedAt: c.releasedAt })
+      .from(c)
+      .where(eq(c.parentDelegationId, parentDelegationId))
+      .orderBy(asc(c.position), asc(c.issueId)),
+  );
+}
+
+export function* releaseParentSubIssueSteps(
+  q: Q,
+  parentDelegationId: string,
+  issueId: string,
+  now: number,
+) {
+  const { parentDelegationIssue: c } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(c)
+      .set({ releasedAt: now })
+      .where(
+        and(
+          eq(c.parentDelegationId, parentDelegationId),
+          eq(c.issueId, issueId),
+          isNull(c.sessionId),
+          isNull(c.releasedAt),
+        ),
+      )
+      .returning({ issueId: c.issueId }),
+  );
+  return rows.length;
+}
+
 export function* parentSubIssueForSessionSteps(q: Q, sessionId: string) {
   const { parentDelegationIssue: c } = q.t;
   return (

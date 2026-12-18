@@ -77,6 +77,8 @@ async function parentFixture(
   const jobs = new JobLoop(db, clock);
   let orchestrator: Orchestrator;
   const started: string[] = [];
+  const attempts: string[] = [];
+  const refusals = new Map<string, Error>();
   const intake = { delayed: false };
   const parents = createParentDelegations({
     store: db,
@@ -107,6 +109,9 @@ async function parentFixture(
     _signal?: AbortSignal,
     accept?: (event: AcceptedLinearEvent) => Promise<void>,
   ) {
+    attempts.push(target.id);
+    const refusal = refusals.get(target.id);
+    if (refusal) throw refusal;
     const sessionId = `session-${target.id}`;
     const event: AcceptedLinearEvent = {
       action: "created",
@@ -164,6 +169,8 @@ async function parentFixture(
     orchestrator,
     jobs,
     started,
+    attempts,
+    refusals,
     intake,
     tracker,
     issues,

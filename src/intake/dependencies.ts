@@ -26,6 +26,7 @@ import {
 import type { DependencyEdge, LinearIssueLifecycle, TrackerAdapter } from "../linear";
 import { itemRunnerOnReleaseSteps } from "../runner-placement";
 import { orderByBlocks } from "./order";
+import { issueDropped } from "./scope";
 import {
   managedBlockerItemSteps,
   managedBlockerSatisfiedSteps,
@@ -327,7 +328,7 @@ function blockerMerged(
   const byId = new Map(current.siblings.map((entry) => [entry.linearIssueId, entry]));
   return function* (q, id) {
     // A blocker cancelled in Linear no longer blocks, the same as a completed one.
-    if (states.get(id) === "canceled") return true;
+    if (issueDropped(states.get(id))) return true;
     const blocker = byId.get(id);
     // A blocker outside the delegation follows its Paws work, or its Linear state without any.
     if (!blocker)
@@ -488,7 +489,7 @@ function* writeItemDependenciesSteps(
     externalEvidence: JSON.stringify(evidence ?? {}),
   });
   const waiting = [...states]
-    .filter(([, state]) => state !== "completed" && state !== "canceled")
+    .filter(([, state]) => state !== "completed" && !issueDropped(state))
     .map(([id]) => identifiers.get(id) ?? id)
     .sort();
   if (waiting.length && current.item.state === "queued")

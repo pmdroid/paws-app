@@ -5,6 +5,7 @@ export type SummarySubIssue = SummaryIssue & {
   title: string;
   /** Unfinished issues this sub-issue waits for. Empty when it started. */
   blockers: readonly SummaryIssue[];
+  notStarted?: string;
 };
 
 /**
@@ -12,20 +13,24 @@ export type SummarySubIssue = SummaryIssue & {
  * sub-issue, says whether it started or what it waits for, and where to steer it.
  */
 export function parentSummaryMessage(subIssues: readonly SummarySubIssue[]): string {
-  const count = subIssues.length;
+  const count = subIssues.filter((issue) => issue.notStarted === undefined).length;
+  const lines = subIssues.map(
+    (issue) => `* ${link(issue)} ${oneLine(issue.title)}: ${status(issue)}`,
+  );
+  if (count === 0) return ["Started no sub-issues.", ...lines].join("\n");
   const head =
     count === 1
       ? "Started the work in 1 sub-issue. It runs in its own session, so reply there to steer it."
       : `Started the work in ${count} sub-issues. Each runs in its own session, so reply there to steer it.`;
-  const lines = subIssues.map(
-    (issue) =>
-      `* ${link(issue)} ${oneLine(issue.title)}: ${
-        issue.blockers.length ? `waits for ${joinAnd(issue.blockers.map(link))}` : "started"
-      }`,
-  );
   const stop =
     count === 1 ? "Stop this session to stop it." : "Stop this session to stop them all.";
   return [head, ...lines, "", stop].join("\n");
+}
+
+function status(issue: SummarySubIssue): string {
+  if (issue.notStarted !== undefined)
+    return issue.notStarted ? `not started, ${issue.notStarted}` : "not started";
+  return issue.blockers.length ? `waits for ${joinAnd(issue.blockers.map(link))}` : "started";
 }
 
 function link(issue: SummaryIssue): string {
