@@ -10,6 +10,7 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   runnerFilesystemsSteps,
   runnerHostVersionSteps,
@@ -131,6 +132,7 @@ export function eligibleReasonText({
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
+  if (reason === "auth-expired") return "sign-in expired";
   if (reason === "sign-ins-on-disk")
     return "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs";
   return reason === "vm-host" ? "hosts issue VMs only" : reason;
@@ -167,6 +169,12 @@ export function* runnerSetupNeedSteps(
   if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent)))
     return { reason: "no-agent-account", agent };
   if (runners.some((runner) => runner.eligible)) return null;
+  const usable = (runner: EligibleRunner) =>
+    runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
+  if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
+    const { expiredLabel } = yield* ownerAgentSignInSteps(q, owner, agent);
+    if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
+  }
   const signIn = runners.find(
     (runner) =>
       runner.ownerId === owner.ownerUserId &&
@@ -179,8 +187,6 @@ export function* runnerSetupNeedSteps(
       runnerName: yield* runnerNameOrIdSteps(q, signIn.id),
       agent,
     };
-  const usable = (runner: EligibleRunner) =>
-    runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
   if (
     runners.some(
       (runner) =>

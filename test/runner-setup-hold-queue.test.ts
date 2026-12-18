@@ -20,6 +20,8 @@ import {
   enqueueRunnerSetupCheck,
   enqueueRunnerSetupChecks,
   listJobs,
+  syncSteps,
+  writeAgentAuthSteps,
   type Db,
 } from "../src/db";
 import { useMemorySettings } from "../src/config";
@@ -152,7 +154,7 @@ function orchestrator(
   db: Db,
   clock: FakeClock,
   jobs = new JobLoop(db, clock),
-  extra: { tracker?: FakeTracker; pawsRoot?: string } = {},
+  extra: Partial<ConstructorParameters<typeof Orchestrator>[0]> & { tracker?: FakeTracker } = {},
 ) {
   return new Orchestrator({
     store: db,
@@ -246,6 +248,51 @@ test("a delegator whose own runner needs its agent signed in hears the runner an
     expect((await thoughts(db))[0]).toMatch(
       /^Your runner member-vm needs a healthy bound (Claude|Codex) account\. Add or bind an account in Settings › Agent accounts; I'll start right after\.$/,
     );
+  } finally {
+    await paws.shutdown();
+    await close();
+  }
+});
+
+test("an issue-VM item whose only sign-in expired is held before any VM is created", async () => {
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(START);
+  const requested: (boolean | undefined)[] = [];
+  const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+    issueVm: (_q, _itemId, _now, options) =>
+      syncSteps(() => {
+        requested.push(options?.create);
+        return null;
+      }),
+  });
+  try {
+    const users = await workspace(db);
+    const [claude] = (await db.run((q) =>
+      q.all(
+        q.orm
+          .select({ id: q.t.agentAccount.id })
+          .from(q.t.agentAccount)
+          .where(
+            and(eq(q.t.agentAccount.ownerUserId, users.me!), eq(q.t.agentAccount.agent, "claude")),
+          ),
+      ),
+    ))!;
+    await db.transaction((q) =>
+      writeAgentAuthSteps(
+        q,
+        claude!.id,
+        JSON.stringify({ health: "auth-expired", version: 1, failures: 1 }),
+      ),
+    );
+    await paws.reconcileExecution();
+    expect(await getRunnerSetupHold(db, "mine")).toMatchObject({
+      reason: "sign-in-expired",
+      agent: "claude",
+    });
+    expect(await thoughts(db)).toEqual([
+      `Your Claude sign-in "claude" was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
+    ]);
+    expect(requested.filter((create) => create !== false)).toEqual([]);
   } finally {
     await paws.shutdown();
     await close();

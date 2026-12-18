@@ -603,7 +603,7 @@ export const runnerSetupHold = pgTable(
   () => [
     check(
       "runner_setup_hold_check_1",
-      sql`reason IN ('no-runner','agent-not-signed-in','no-agent-account')`,
+      sql`reason IN ('no-runner','agent-not-signed-in','no-agent-account','sign-in-expired')`,
     ),
   ],
 );

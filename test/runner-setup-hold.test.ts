@@ -29,6 +29,8 @@ import {
   listAgentBindings,
   setAgentAccountEnabled,
   syncWorkspaceMember,
+  writeAgentAuthSteps,
+  writeAgentCredentialCiphertextSteps,
   type Db,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
@@ -46,6 +48,7 @@ import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCredential } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const RUNNERS_URL = "https://paws.example/dashboard/runners";
@@ -67,7 +70,7 @@ const rows = async (db: Db, query: SQL): Promise<Rows> => {
   return Array.isArray(result) ? result : result.rows;
 };
 
-type DelegatorRunner = "none" | "unsigned" | "busy" | "offline" | "reviewer-signed-out";
+type DelegatorRunner = "none" | "unsigned" | "busy" | "offline" | "reviewer-signed-out" | "expired";
 
 /**
  * A workspace where the owner's runner is online and free, and a member delegates ENG-1. The
@@ -180,6 +183,14 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       });
       await seedCredential(db, id, "claude", now);
       await bindAgentAccount(db, { userId: userId, ...common, accountId: id, runnerId });
+      if (delegatorRunner === "expired" && userId === memberId)
+        await db.transaction((q) =>
+          writeAgentAuthSteps(
+            q,
+            id,
+            JSON.stringify({ health: "auth-expired", version: 1, failures: 1 }),
+          ),
+        );
       if (!ready && delegatorRunner === "unsigned")
         await setAgentAccountEnabled(db, {
           ...common,
@@ -203,7 +214,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   await work.heartbeat(freeRunner, 8);
   let memberRunner: string | null = null;
   if (delegatorRunner !== "none") {
-    const ready = delegatorRunner === "busy" || delegatorRunner === "reviewer-signed-out";
+    const ready = ["busy", "reviewer-signed-out", "expired"].includes(delegatorRunner);
     memberRunner = await pair("member-vm", memberId, ready ? 1 : 0);
     if (delegatorRunner === "reviewer-signed-out")
       await exec(
@@ -647,6 +658,45 @@ test("re-enabling an account resumes the held item in the same run and session, 
     // The counting fake saw the intake's calls, and none while the item was held.
     expect(fixture.linearCalls.length).toBeGreaterThan(0);
     expect(fixture.linearWhileHeld).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 60_000);
+
+test("an expired sign-in holds the item with one line until a new sign-in starts it", async () => {
+  const fixture = await delegate("expired");
+  try {
+    const { db, itemId } = fixture;
+    const detail = JSON.stringify(await fixture.thoughts());
+    expect((await getWorkItem(db, itemId))!.state, detail).toBe("queued");
+    expect(await getRunnerSetupHold(db, itemId), detail).toMatchObject({
+      reason: "sign-in-expired",
+      agent: "claude",
+    });
+    expect(await fixture.thoughts()).toEqual([
+      'Your Claude sign-in "member-vm" was rejected by the provider. Sign in again in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I\'ll start as soon as it works.',
+    ]);
+    const account = (await rows(db, sql`SELECT id FROM agent_account WHERE label='member-vm'`))[0]!;
+    await db.transaction((q) =>
+      writeAgentCredentialCiphertextSteps(q, {
+        accountId: String(account.id),
+        runnerId: null,
+        version: 2,
+        ciphertext: "renewed",
+        now: Date.now(),
+      }),
+    );
+    await waitFor(async () => (await getRunnerSetupHold(db, itemId)) === null, {
+      timeoutMs: 20_000,
+      what: "the new sign-in to release the hold",
+    });
+    await waitFor(async () => (await fixture.thoughts()).includes("Starting ENG-1 on member-vm."), {
+      timeoutMs: 20_000,
+      what: "the resume line",
+    });
+    expect(
+      (await fixture.thoughts()).filter((body) => body?.startsWith("Your Claude sign-in")),
+    ).toHaveLength(1);
   } finally {
     await fixture.close();
   }

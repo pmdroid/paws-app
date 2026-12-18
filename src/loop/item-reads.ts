@@ -6,6 +6,7 @@ import {
   getWorkItemSteps,
   listItemIdsSteps,
   listWorkItemsSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   type Q,
   type Steps,
@@ -16,7 +17,10 @@ import { IN_FLIGHT_ITEM_STATES, type RunnerSetupNeed } from "../core";
 import { hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps } from "./activity-policy";
 
 export type ProfileRole = "implementer" | "reviewer";
-export type MissingAgentAccount = Extract<RunnerSetupNeed, { reason: "no-agent-account" }>;
+export type MissingAgentAccount = Extract<
+  RunnerSetupNeed,
+  { reason: "no-agent-account" | "sign-in-expired" }
+>;
 export type ProfileLabels = Partial<Record<ProfileRole, string>>;
 
 export function activitySession(item: WorkItemRecord): string | null {
@@ -38,8 +42,14 @@ export function* missingAgentAccountSteps(
   const owner = yield* itemOwnerScopeSteps(q, itemId);
   if (!owner) return null;
   const { implementer, reviewer } = profiles;
-  if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, implementer.agent)))
-    return { reason: "no-agent-account", agent: implementer.agent };
+  const signIn = yield* ownerAgentSignInSteps(q, owner, implementer.agent);
+  if (!signIn.signedIn) return { reason: "no-agent-account", agent: implementer.agent };
+  if (signIn.expiredLabel)
+    return {
+      reason: "sign-in-expired",
+      agent: implementer.agent,
+      accountLabel: signIn.expiredLabel,
+    };
   if (
     reviewer.agent !== implementer.agent &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))

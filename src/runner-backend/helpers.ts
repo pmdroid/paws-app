@@ -12,6 +12,7 @@ import {
 import { ZodError } from "zod";
 import {
   RunnerCommandRejectedError,
+  RunnerSetupRequired,
   RunnerSlotsBusyError,
   RunnerUnavailableError,
   RunnerUpgradeWait,
@@ -21,6 +22,7 @@ import {
 import {
   earliestRunnerCooldownSteps,
   getRunnerSteps,
+  itemStartedRunnerWorkSteps,
   linearSessionClientIdSteps,
   recentRunnersSteps,
   runnerHelperAvailabilitySteps,
@@ -320,6 +322,14 @@ export function createRemoteSessionAgentRunner(options: {
             for (const [runnerId, why] of reasons) {
               const name = (await store.run((q) => getRunnerSteps(q, runnerId)))?.name ?? runnerId;
               named.set(name, new Set([...(named.get(name) ?? []), ...why]));
+            }
+            if (
+              itemId &&
+              options.placement?.setupNeed &&
+              !(await store.run((q) => itemStartedRunnerWorkSteps(q, itemId)))
+            ) {
+              const need = await options.placement.setupNeed(request);
+              if (need) throw new RunnerSetupRequired(need);
             }
             throw noRunnerError(
               profile.agent,

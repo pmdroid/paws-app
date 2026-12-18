@@ -591,6 +591,7 @@ import {
   cancelItemPendingJobsSteps,
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
@@ -4178,7 +4179,8 @@ export class Orchestrator {
       if (!item || item.state !== "queued" || item.cancelRequested) continue;
       const agent = hold.agent ?? (await this.implementerAgent(item, config));
       const runner = await eligibleRunner(item.id, agent, now);
-      if (!runner && hold.reason !== "no-agent-account") continue;
+      if (!runner && hold.reason !== "no-agent-account" && hold.reason !== "sign-in-expired")
+        continue;
       const released = await this.store.transaction((q) =>
         this.resumeRunnerSetupSteps(q, hold, agent, runner?.name, now),
       );
@@ -4196,11 +4198,12 @@ export class Orchestrator {
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, hold.itemId);
     if (!current || current.state !== "queued" || current.cancelRequested) return false;
-    if (hold.reason === "no-agent-account") {
+    if (hold.reason === "no-agent-account" || hold.reason === "sign-in-expired") {
       const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
       if (!scope?.workspaceId || !hold.ownerUserId) return false;
       const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
       if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
+      if ((yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel) return false;
     }
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(
@@ -4422,6 +4425,10 @@ export class Orchestrator {
       const url = dashboardUrl(origin, "/settings/agent-accounts");
       const role = need.forReviews ? " for reviews" : "";
       return `You haven't signed in a ${runnerAgentName(need.agent)} account${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+    }
+    if (need.reason === "sign-in-expired") {
+      const url = dashboardUrl(origin, "/settings/agent-accounts");
+      return `Your ${runnerAgentName(need.agent)} sign-in "${need.accountLabel}" was rejected by the provider. Sign in again in Settings › Agent accounts: ${url}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
@@ -12285,7 +12292,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               const readiness = yield* ownerHasRunnerSteps(placement, q, itemId, config);
               if (readiness && typeof readiness === "object") {
                 missingAccounts.set(itemId, readiness);
-                return readiness.reason;
+                return "no-agent-account";
               }
               missingAccounts.delete(itemId);
               return readiness;

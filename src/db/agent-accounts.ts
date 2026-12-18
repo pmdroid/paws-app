@@ -33,7 +33,7 @@ import {
   type RunnerCommand,
   type RunnerRetroCommand,
 } from "../runner-protocol";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonField, jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -591,12 +591,25 @@ export function signedInAgentAccounts(
   agent?: string,
   unboundRunnerId?: string,
 ) {
-  const { agentAccount: a, agentAccountBinding: b, agentAccountCredential: c, secret: s } = q.t;
+  const {
+    agentAccount: a,
+    agentAccountBinding: b,
+    agentAccountCredential: c,
+    secret: s,
+    setting,
+  } = q.t;
   return q.orm
-    .select({ id: a.id, concurrency: a.concurrency })
+    .select({
+      id: a.id,
+      concurrency: a.concurrency,
+      label: a.label,
+      version: c.version,
+      auth: setting.value,
+    })
     .from(a)
     .innerJoin(c, eq(c.accountId, a.id))
     .leftJoin(s, agentCredentialSecretJoin(q))
+    .leftJoin(setting, eq(setting.key, sql`'agent-auth:' || ${a.id}`))
     .where(
       and(
         eq(a.workspaceId, workspaceId),
@@ -677,6 +690,29 @@ export function* ownerHasSignedInAgentAccountSteps(
     ownerUserId !== null &&
     (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1))) !== undefined
   );
+}
+
+export function* ownerAgentSignInSteps(
+  q: Q,
+  owner: { workspaceId: string; ownerUserId: string | null },
+  agent: string,
+): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
+  if (owner.ownerUserId === null) return { signedIn: false, expiredLabel: null };
+  const accounts = yield* q.all(
+    signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId, agent),
+  );
+  for (const { auth, version } of accounts) {
+    const state = auth
+      ? (JSON.parse(auth) as { health?: string; version?: number; retryAt?: number })
+      : null;
+    if (
+      state?.health !== "auth-expired" ||
+      state.version !== version ||
+      state.retryAt !== undefined
+    )
+      return { signedIn: true, expiredLabel: null };
+  }
+  return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }
 
 export async function bindAgentAccount(

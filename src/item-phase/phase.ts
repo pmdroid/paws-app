@@ -233,7 +233,9 @@ function queuedPhase(
         ? "Waiting for an admin to set up a runner"
         : setup.reason === "no-agent-account"
           ? "Add an agent account"
-          : `Sign in on ${runner}`;
+          : setup.reason === "sign-in-expired"
+            ? "Sign in again"
+            : `Sign in on ${runner}`;
     return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
   }
   const hold = sources.holds.get(item.id);

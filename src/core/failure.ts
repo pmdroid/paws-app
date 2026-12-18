@@ -305,7 +305,8 @@ export class SavedWorkNotOnBranch extends Error {
 export type RunnerSetupNeed =
   | { reason: "no-runner" }
   | { reason: "no-agent-account"; agent: string; forReviews?: boolean }
-  | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string };
+  | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
+  | { reason: "sign-in-expired"; agent: string; accountLabel: string };
 
 /**
  * A first start found no runner the delegator may use, as opposed to usable runners that are
@@ -318,7 +319,9 @@ export class RunnerSetupRequired extends Error {
     super(
       need.reason === "no-runner"
         ? "The delegator has no runner Paws can use"
-        : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
+        : need.reason === "sign-in-expired"
+          ? `${need.agent} sign-in "${need.accountLabel}" was rejected by the provider`
+          : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
     );
   }
 }

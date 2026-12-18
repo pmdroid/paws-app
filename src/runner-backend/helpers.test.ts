@@ -25,6 +25,7 @@ import {
 } from "../db";
 import {
   RunnerCommandRejectedError,
+  RunnerSetupRequired,
   RunnerSlotsBusyError,
   RunnerUpgradeWait,
   UserFacingError,
@@ -434,6 +435,41 @@ test.each([
     expect((error as Error).message).toContain(named);
   },
 );
+
+test("a helper for an item whose owner must sign in again holds for setup; one without an item fails", async () => {
+  const need = { reason: "sign-in-expired", agent: "codex", accountLabel: "Work" } as const;
+  const f = await fixture(() => ({
+    async candidates(input) {
+      input.onRejected?.({ runnerId: "runner", code: "auth_expired", detail: "sign-in expired" });
+      return [];
+    },
+    setupNeed: async () => need,
+    startedSteps: () =>
+      syncSteps(() => {
+        throw new Error("Must not dispatch");
+      }),
+    finishedSteps: () => syncSteps(() => ({ retryable: false })),
+  }));
+  const item = await insertQueuedItem(f.db, { id: "held", now: Date.now() });
+  const held = await f.backend
+    .forSession(
+      "session",
+      "classify",
+      undefined,
+      item.id,
+    )(f.input)
+    .catch((caught: unknown) => caught);
+  expect(held).toBeInstanceOf(RunnerSetupRequired);
+  expect((held as RunnerSetupRequired).need).toEqual(need);
+  const unheld = await f.backend
+    .forSession(
+      "session",
+      "classify",
+    )(f.input)
+    .catch((caught: unknown) => caught);
+  expect(unheld).toBeInstanceOf(UserFacingError);
+  expect((unheld as Error).message).toContain("No paired runner can run codex");
+});
 
 function refusingPlacement(refusals: readonly PlacementRefusal[]): () => RunnerPlacement {
   return () => ({
