@@ -11490,14 +11490,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if ((yield* acceptLinearStopSteps(q, sessionId, eventKey, requestedAt)) === null)
         return false;
       const items = yield* itemsForSessionSteps(q, sessionId);
-      if (items.length === 0) yield* stopSessionParentDelegationSteps(q, sessionId, requestedAt);
+      const parentStopped = yield* stopSessionParentDelegationSteps(q, sessionId, requestedAt);
       const cancelReason = yield* stoppedBeforeAcknowledgementSteps(
         q,
         sessionId,
         items,
         requestedAt,
       );
-      if (items.length === 0)
+      if (parentStopped || items.length === 0)
         yield* enqueueOutboxOnceSteps(q, {
           target: "linear",
           op: "activity",
