@@ -2,7 +2,7 @@ import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
-import { agentAuthFailureSteps, readAgentAuthSteps } from "./agent-auth";
+import { readAgentAuthSteps } from "./agent-auth";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
 import { notVmHostEnrollmentWhere } from "./vm-hosts";
@@ -591,12 +591,25 @@ export function signedInAgentAccounts(
   agent?: string,
   unboundRunnerId?: string,
 ) {
-  const { agentAccount: a, agentAccountBinding: b, agentAccountCredential: c, secret: s } = q.t;
+  const {
+    agentAccount: a,
+    agentAccountBinding: b,
+    agentAccountCredential: c,
+    secret: s,
+    setting,
+  } = q.t;
   return q.orm
-    .select({ id: a.id, concurrency: a.concurrency, label: a.label })
+    .select({
+      id: a.id,
+      concurrency: a.concurrency,
+      label: a.label,
+      version: c.version,
+      auth: setting.value,
+    })
     .from(a)
     .innerJoin(c, eq(c.accountId, a.id))
     .leftJoin(s, agentCredentialSecretJoin(q))
+    .leftJoin(setting, eq(setting.key, sql`'agent-auth:' || ${a.id}`))
     .where(
       and(
         eq(a.workspaceId, workspaceId),
@@ -679,21 +692,27 @@ export function* ownerHasSignedInAgentAccountSteps(
   );
 }
 
-export function* ownerExpiredSignInSteps(
+export function* ownerAgentSignInSteps(
   q: Q,
   owner: { workspaceId: string; ownerUserId: string | null },
   agent: string,
-): Steps<string | null> {
-  if (owner.ownerUserId === null) return null;
-  let label: string | null = null;
-  for (const signedIn of yield* q.all(
+): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
+  if (owner.ownerUserId === null) return { signedIn: false, expiredLabel: null };
+  const accounts = yield* q.all(
     signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId, agent),
-  )) {
-    const failure = yield* agentAuthFailureSteps(q, signedIn.id);
-    if (!failure || failure.retryAt !== undefined) return null;
-    label ??= signedIn.label;
+  );
+  for (const { auth, version } of accounts) {
+    const state = auth
+      ? (JSON.parse(auth) as { health?: string; version?: number; retryAt?: number })
+      : null;
+    if (
+      state?.health !== "auth-expired" ||
+      state.version !== version ||
+      state.retryAt !== undefined
+    )
+      return { signedIn: true, expiredLabel: null };
   }
-  return label;
+  return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }
 
 export async function bindAgentAccount(

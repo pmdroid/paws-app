@@ -10,7 +10,7 @@ import {
   listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
-  ownerExpiredSignInSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   runnerFilesystemsSteps,
   runnerHostVersionSteps,
@@ -172,8 +172,8 @@ export function* runnerSetupNeedSteps(
   const usable = (runner: EligibleRunner) =>
     runner.ownerId === owner.ownerUserId || runner.isolation === "issue_vm";
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const accountLabel = yield* ownerExpiredSignInSteps(q, owner, agent);
-    if (accountLabel) return { reason: "sign-in-expired", agent, accountLabel };
+    const { expiredLabel } = yield* ownerAgentSignInSteps(q, owner, agent);
+    if (expiredLabel) return { reason: "sign-in-expired", agent, accountLabel: expiredLabel };
   }
   const signIn = runners.find(
     (runner) =>

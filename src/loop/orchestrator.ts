@@ -591,7 +591,7 @@ import {
   cancelItemPendingJobsSteps,
   clearItemRecoverySteps,
   itemOwnerUserIdSteps,
-  ownerExpiredSignInSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
@@ -4203,7 +4203,7 @@ export class Orchestrator {
       if (!scope?.workspaceId || !hold.ownerUserId) return false;
       const owner = { workspaceId: scope.workspaceId, ownerUserId: hold.ownerUserId };
       if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, agent))) return false;
-      if (yield* ownerExpiredSignInSteps(q, owner, agent)) return false;
+      if ((yield* ownerAgentSignInSteps(q, owner, agent)).expiredLabel) return false;
     }
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
     this.options.journal?.(

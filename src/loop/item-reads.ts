@@ -6,7 +6,7 @@ import {
   getWorkItemSteps,
   listItemIdsSteps,
   listWorkItemsSteps,
-  ownerExpiredSignInSteps,
+  ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   type Q,
   type Steps,
@@ -42,10 +42,14 @@ export function* missingAgentAccountSteps(
   const owner = yield* itemOwnerScopeSteps(q, itemId);
   if (!owner) return null;
   const { implementer, reviewer } = profiles;
-  if (!(yield* ownerHasSignedInAgentAccountSteps(q, owner, implementer.agent)))
-    return { reason: "no-agent-account", agent: implementer.agent };
-  const accountLabel = yield* ownerExpiredSignInSteps(q, owner, implementer.agent);
-  if (accountLabel) return { reason: "sign-in-expired", agent: implementer.agent, accountLabel };
+  const signIn = yield* ownerAgentSignInSteps(q, owner, implementer.agent);
+  if (!signIn.signedIn) return { reason: "no-agent-account", agent: implementer.agent };
+  if (signIn.expiredLabel)
+    return {
+      reason: "sign-in-expired",
+      agent: implementer.agent,
+      accountLabel: signIn.expiredLabel,
+    };
   if (
     reviewer.agent !== implementer.agent &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, owner, reviewer.agent))
