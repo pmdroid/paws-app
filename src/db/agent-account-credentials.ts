@@ -146,7 +146,11 @@ export function* writeAgentCredentialCiphertextSteps(
   const { agentAccount, agentAccountCredential: c } = q.t;
   const account = yield* q.one(
     q.orm
-      .select({ agent: agentAccount.agent, workspaceId: agentAccount.workspaceId })
+      .select({
+        agent: agentAccount.agent,
+        workspaceId: agentAccount.workspaceId,
+        ownerUserId: agentAccount.ownerUserId,
+      })
       .from(agentAccount)
       .where(eq(agentAccount.id, input.accountId)),
   );
@@ -178,6 +182,10 @@ export function* writeAgentCredentialCiphertextSteps(
   for (const binding of yield* listAgentBindingsSteps(q, account.workspaceId, input.accountId))
     if (binding.removedAt === null)
       yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: binding.runnerId });
+  yield* enqueueRunnerSetupChecksSteps(q, input.now, {
+    runnerId: null,
+    ownerUserId: account.ownerUserId,
+  });
   return "written";
 }
 

@@ -2,7 +2,7 @@ import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
-import { readAgentAuthSteps } from "./agent-auth";
+import { agentAuthFailureSteps, readAgentAuthSteps } from "./agent-auth";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { ensureRunnerAgentPolicySteps } from "./runners";
 import { notVmHostEnrollmentWhere } from "./vm-hosts";
@@ -33,7 +33,7 @@ import {
   type RunnerCommand,
   type RunnerRetroCommand,
 } from "../runner-protocol";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { jsonField, jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -593,7 +593,7 @@ export function signedInAgentAccounts(
 ) {
   const { agentAccount: a, agentAccountBinding: b, agentAccountCredential: c, secret: s } = q.t;
   return q.orm
-    .select({ id: a.id, concurrency: a.concurrency })
+    .select({ id: a.id, concurrency: a.concurrency, label: a.label })
     .from(a)
     .innerJoin(c, eq(c.accountId, a.id))
     .leftJoin(s, agentCredentialSecretJoin(q))
@@ -677,6 +677,23 @@ export function* ownerHasSignedInAgentAccountSteps(
     ownerUserId !== null &&
     (yield* q.one(signedInAgentAccounts(q, workspaceId, ownerUserId, agent).limit(1))) !== undefined
   );
+}
+
+export function* ownerExpiredSignInSteps(
+  q: Q,
+  owner: { workspaceId: string; ownerUserId: string | null },
+  agent: string,
+): Steps<string | null> {
+  if (owner.ownerUserId === null) return null;
+  let label: string | null = null;
+  for (const signedIn of yield* q.all(
+    signedInAgentAccounts(q, owner.workspaceId, owner.ownerUserId, agent),
+  )) {
+    const failure = yield* agentAuthFailureSteps(q, signedIn.id);
+    if (!failure || failure.retryAt !== undefined) return null;
+    label ??= signedIn.label;
+  }
+  return label;
 }
 
 export async function bindAgentAccount(
