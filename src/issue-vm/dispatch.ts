@@ -63,7 +63,21 @@ export const ISSUE_VM_SWEEP_EVERY_MS = 15_000;
 
 const LIVE = ["creating", "awake", "asleep", "unknown"];
 
+const MAX_SIZED_CANDIDATES = 8;
+
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+
+type RepositoryVmSource = { name: string; read: () => RepositoryVm | undefined };
+
+function largestSpec(specs: IssueVmSpec[]): IssueVmSpec {
+  const disks = specs.flatMap((spec) => (spec.diskGb === null ? [] : [spec.diskGb]));
+  return {
+    vcpus: Math.max(...specs.map((spec) => spec.vcpus)),
+    memoryGb: Math.max(...specs.map((spec) => spec.memoryGb)),
+    diskGb: disks.length === 0 ? null : Math.max(...disks),
+    packages: [...new Set(specs.flatMap((spec) => spec.packages))],
+  };
+}
 
 type IssueVmDispatchInput = {
   probeAgent?: string;
@@ -72,7 +86,8 @@ type IssueVmDispatchInput = {
   memberUserId: string;
   providers: readonly IssueVmProvider[];
   now: number;
-  repository?: { name: string; read: () => RepositoryVm | undefined } | null;
+  repository?: RepositoryVmSource | null;
+  candidates?: readonly RepositoryVmSource[];
   /** When false, probes whether an issue VM is available without creating or waking one. */
   create?: boolean;
 };
@@ -140,7 +155,7 @@ function* chosenProviderSteps(
   input: IssueVmDispatchInput & { held?: boolean },
   spec: IssueVmSpec,
   latest: IssueVm | null,
-  repository?: string,
+  repository?: string | null,
 ): Steps<
   | { provider: IssueVmProvider; hostRunnerId: string | null }
   | { wait: string; provider?: IssueVmProvider }
@@ -164,10 +179,14 @@ function* chosenProviderSteps(
   const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
   const { workspaceId, now } = input;
   const write = input.create !== false;
-  if (write && repository !== undefined && (exeDevFits || boatFits || fittingHosts.length > 0))
+  if (
+    write &&
+    typeof repository === "string" &&
+    (exeDevFits || boatFits || fittingHosts.length > 0)
+  )
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
-    repository !== undefined &&
+    typeof repository === "string" &&
     !input.held &&
     !exeDevFits &&
     !boatFits &&
@@ -210,7 +229,9 @@ function* chosenProviderSteps(
     return { provider: "boat", hostRunnerId: null };
   if (instabox) {
     const [held] =
-      repository === undefined ? [] : yield* listIssueVmOversizeSteps(q, workspaceId, repository);
+      typeof repository !== "string"
+        ? []
+        : yield* listIssueVmOversizeSteps(q, workspaceId, repository);
     if (held && sameSize(held, spec))
       return { wait: new IssueVmTooLargeError(spec, held.largest).message };
     if (
@@ -255,6 +276,20 @@ export function* issueVmPlacementSteps(
       if (!file) return { wait: "Reading the repository VM requirements" };
       spec = resolveIssueVm(file);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
+    } else if (input.candidates?.length && input.candidates.length <= MAX_SIZED_CANDIDATES) {
+      const files = input.candidates.map((candidate) => candidate.read());
+      if (files.includes(undefined)) return { wait: "Reading the repository VM requirements" };
+      const merged = largestSpec(files.map((file) => resolveIssueVm(file!)));
+      const sized = yield* chosenProviderSteps(q, input, merged, latest, null);
+      if (sized?.provider !== undefined) {
+        spec = merged;
+        chosen = sized;
+      } else if (write)
+        afterCommit(q, () =>
+          journal(
+            `issue_vm_candidates_too_large item=${itemId} vcpus=${merged.vcpus} memory_gb=${merged.memoryGb} disk_gb=${merged.diskGb}`,
+          ),
+        );
     }
   }
   if (chosen === null) return null;
