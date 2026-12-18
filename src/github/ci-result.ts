@@ -7,10 +7,10 @@ import type { CiRerunInput } from "./ci-rerun";
 import { repoApiPath } from "./client";
 import { GitHubHttpError } from "./types";
 
-export const CI_TEST_SHARDS: readonly string[] = [
-  ...Array.from({ length: 6 }, (_, i) => `test (${i + 1}/6)`),
-  ...Array.from({ length: 6 }, (_, i) => `test (postgres ${i + 1}/6)`),
-];
+export const CI_TEST_SHARDS: readonly string[] = Array.from(
+  { length: 6 },
+  (_, i) => `test (${i + 1}/6)`,
+);
 
 export type CandidateCiResult =
   | { state: "pending" }

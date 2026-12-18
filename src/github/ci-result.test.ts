@@ -40,7 +40,7 @@ function read(...runs: Partial<FakeCiRun>[]): Promise<CandidateCiResult> {
   });
 }
 
-test("CI_TEST_SHARDS matches the test and test-postgres matrices in .github/workflows/ci.yml", () => {
+test("CI_TEST_SHARDS matches the test matrix in .github/workflows/ci.yml", () => {
   const workflow = Bun.YAML.parse(
     readFileSync(join(import.meta.dir, "../../.github/workflows/ci.yml"), "utf8"),
   ) as {
@@ -52,14 +52,14 @@ test("CI_TEST_SHARDS matches the test and test-postgres matrices in .github/work
       job.name.replace("${{ matrix.shard }}", String(shard)),
     );
   };
-  expect(CI_TEST_SHARDS).toEqual([...expand("test"), ...expand("test-postgres")]);
+  expect(CI_TEST_SHARDS).toEqual(expand("test"));
 });
 
 test("a full green artifact for the SHA passes", async () => {
   expect(await read({ receipt: receipt() })).toEqual({ state: "passed", run: 7 });
 });
 
-test("all twelve tests pass while packaging is still running", async () => {
+test("all test shards pass while packaging is still running", async () => {
   const jobs = [...greenJobs, { name: "rpm", status: "in_progress", conclusion: null }];
   expect(await read({ status: "in_progress", run_attempt: 2, jobs })).toEqual({
     state: "passed",
@@ -132,19 +132,19 @@ test("a queued run returns pending without fetching its jobs", async () => {
 });
 
 test("a failed shard fails with its name", async () => {
-  const body = receipt({ "test (postgres 2/6)": "failure", check: "failure" });
+  const body = receipt({ "test (2/6)": "failure", check: "failure" });
   expect(await read({ conclusion: "failure", receipt: body })).toEqual({
     state: "failed",
     run: 7,
     attempt: 1,
-    jobs: ["test (postgres 2/6)"],
+    jobs: ["test (2/6)"],
   });
 });
 
 test("another SHA, a missing or skipped shard, or a missing artifact is unusable", async () => {
-  expect(await read({ receipt: receipt({}, "test (postgres 6/6)") })).toEqual({
+  expect(await read({ receipt: receipt({}, "test (6/6)") })).toEqual({
     state: "unusable",
-    reason: "CI did not pass test (postgres 6/6)",
+    reason: "CI did not pass test (6/6)",
   });
   for (const run of [
     { receipt: { ...receipt(), sha: "b".repeat(40) } },

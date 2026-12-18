@@ -12,18 +12,11 @@ const gate = aggregate.steps.find((step) => step.name === "Require successful te
 
 test("the existing required aggregate waits for stress even when dependencies fail or skip", () => {
   expect(aggregate.name).toBe("lint, format, types, test, dashboard build");
-  expect(aggregate.needs).toEqual([
-    "test",
-    "test-postgres",
-    "select-changed-tests",
-    "changed-tests",
-    "checks",
-  ]);
+  expect(aggregate.needs).toEqual(["test", "select-changed-tests", "changed-tests", "checks"]);
   expect(aggregate.if).toBe("always()");
   expect(gate.env).toEqual({
     EVENT_NAME: "${{ github.event_name }}",
     TEST_RESULT: "${{ needs.test.result }}",
-    POSTGRES_RESULT: "${{ needs.test-postgres.result }}",
     CHECKS_RESULT: "${{ needs.checks.result }}",
     SELECTION_RESULT: "${{ needs.select-changed-tests.result }}",
     STRESS_RESULT: "${{ needs.changed-tests.result }}",
@@ -59,7 +52,6 @@ for (const event of ["pull_request", "push"]) {
           ...process.env,
           EVENT_NAME: event,
           TEST_RESULT: "success",
-          POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
           SELECTION_RESULT: event === "push" ? "skipped" : "success",
           STRESS_RESULT: stress,
@@ -70,7 +62,7 @@ for (const event of ["pull_request", "push"]) {
   }
 }
 
-for (const job of ["TEST_RESULT", "POSTGRES_RESULT", "CHECKS_RESULT"]) {
+for (const job of ["TEST_RESULT", "CHECKS_RESULT"]) {
   for (const status of ["failure", "cancelled", "skipped"]) {
     test(`push still rejects ${job} ${status}`, () => {
       const result = Bun.spawnSync(["bash", "-e", "-c", gate.run!], {
@@ -78,7 +70,6 @@ for (const job of ["TEST_RESULT", "POSTGRES_RESULT", "CHECKS_RESULT"]) {
           ...process.env,
           EVENT_NAME: "push",
           TEST_RESULT: "success",
-          POSTGRES_RESULT: "success",
           CHECKS_RESULT: "success",
           SELECTION_RESULT: "skipped",
           STRESS_RESULT: "skipped",
@@ -101,7 +92,6 @@ for (const status of ["failure", "cancelled", "skipped"]) {
         ...process.env,
         EVENT_NAME: "pull_request",
         TEST_RESULT: "success",
-        POSTGRES_RESULT: "success",
         SELECTION_RESULT: status,
         STRESS_RESULT: "success",
       },
@@ -122,7 +112,7 @@ for (const failing of [undefined, "needs", "shard"] as const) {
       "changed-tests": { result: "skipped" },
       "test-timing-snapshot": { result: "failure" },
     };
-    if (failing === "needs") gateNeeds["test-postgres"] = { result: "failure" };
+    if (failing === "needs") gateNeeds.checks = { result: "failure" };
     const run = Bun.spawnSync(["bash", "-e", "-c", result.steps.at(-1)!.run!], {
       cwd: dir,
       env: { ...process.env, NEEDS: JSON.stringify(gateNeeds) },
