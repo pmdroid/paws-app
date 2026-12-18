@@ -160,6 +160,31 @@ test("the item resumes once by itself when the installation returns", async () =
   }
 });
 
+test("a rejected App key waits without asking admins and resumes once the key works", async () => {
+  const f = await fixture();
+  try {
+    f.host.check = async () => {
+      throw new Error("GitHub rejected the GitHub App key configured on the Paws server.");
+    };
+    await f.jobs.tick();
+    const question = (await findOpenQuestion(f.db, "session"))!;
+    expect(question.kind).toBe("github-auth");
+    expect(question.body).toContain("Workspace authorization could not be checked");
+    expect(
+      (await listOutbox(f.db)).filter((row) =>
+        row.idempotencyKey.includes("github-integration:admin:"),
+      ),
+    ).toEqual([]);
+    f.host.check = async () => true;
+    await f.orchestrator.recoverGitHubAuth();
+    expect((await getQuestion(f.db, question.id))?.answeredBy).toBe("paws");
+    expect((await getWorkItem(f.db, f.item.id))?.state).toBe("running");
+  } finally {
+    await f.orchestrator.shutdown();
+    await f.close();
+  }
+});
+
 test("Stop prevents a returning installation from resuming the item", async () => {
   const f = await fixture();
   try {

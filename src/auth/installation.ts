@@ -36,6 +36,8 @@ export function createGitHubInstallationCheck(options: {
       );
       const jwt = signAppJwt(app.appId, privateKeyPem);
       const registered = await client.request({ method: "GET", path: "/app", token: jwt });
+      if (registered.status === 401)
+        throw new Error("GitHub rejected the GitHub App key configured on the Paws server.");
       if (
         registered.status !== 200 ||
         !record(registered.body) ||
