@@ -9,6 +9,7 @@ import {
   listFailedDelegationItemIdsSteps,
   listIssueBlockerItemsSteps,
   listParentSubIssuesSteps,
+  listParentSubIssuesWithReleasedSteps,
   moveParentSubIssueSessionSteps,
   outboxKeyExistsSteps,
   parentDelegationActiveSteps,
@@ -16,9 +17,11 @@ import {
   parentSubIssueForSessionSteps,
   parentSubIssueIdentifierSteps,
   readParentDelegationSteps,
+  releaseParentSubIssueSteps,
   setItemOwnerSteps,
   setParentDelegationErrorSteps,
   setParentSubIssueDelegationSteps,
+  stopSessionParentDelegationSteps,
   workspaceIssueHasOpenItemSteps,
   workspaceMemberUsable,
   applyWorkItemEventSteps,
@@ -40,18 +43,20 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { isBlockerSatisfied, ulid } from "../core";
-import type {
-  AcceptedLinearEvent,
-  DependencyEdge,
-  EpicSnapshot,
-  IntakeDecision,
-  LinearIssueLifecycle,
-  TrackerAdapter,
-  createSessionStarter,
+import {
+  LinearGraphQLError,
+  type AcceptedLinearEvent,
+  type DependencyEdge,
+  type EpicSnapshot,
+  type IntakeDecision,
+  type LinearIssueLifecycle,
+  type TrackerAdapter,
+  type createSessionStarter,
 } from "../linear";
 import type { IntakeResult } from "./intake";
 import { orderByBlocks } from "./order";
 import { parentSummaryMessage, type SummaryIssue, type SummarySubIssue } from "./parent-summary";
+import { issueDropped, openSubIssue } from "./scope";
 import { dashboardUrl } from "../dashboard-links";
 
 /** Refusal for a Linear event on a sub-issue that already runs in another session. */
@@ -188,7 +193,7 @@ export function createParentDelegations(input: {
   }
   function* blockerSatisfiedSteps(q: Q, parent: Parent, blockerId: string): Steps<boolean> {
     const delivered = yield* deliveredLinearIssueStateSteps(q, parent.organizationId, blockerId);
-    if (delivered?.stateType === "canceled") return true;
+    if (issueDropped(delivered?.stateType)) return true;
     const items = yield* listIssueBlockerItemsSteps(q, parent.workspaceId, blockerId);
     if (items.length > 0) {
       const active = items.filter((item) => !item.cancelRequested);
@@ -228,14 +233,30 @@ export function createParentDelegations(input: {
    * End the parent's own session with one response once its sub-issue sessions are open:
    * each sub-issue, whether it started, and the unfinished issues it waits for.
    */
-  async function summarize(parent: Parent, signal: AbortSignal) {
+  async function summarize(
+    parent: Parent,
+    signal: AbortSignal,
+    notStarted: ReadonlyMap<string, string>,
+  ) {
     const key = `parent-summary:${parent.delegationId}`;
     if (await store.run((q) => outboxKeyExistsSteps(q, key))) return;
-    const subs = await store.run((q) => listParentSubIssuesSteps(q, parent.delegationId));
+    const subs = await store.run((q) =>
+      listParentSubIssuesWithReleasedSteps(q, parent.delegationId),
+    );
     const own = new Map(subs.map((sub) => [sub.issueId, sub]));
     const outside = new Map<string, SummaryIssue | null>();
     const lines: SummarySubIssue[] = [];
     for (const sub of subs) {
+      if (sub.releasedAt !== null) {
+        lines.push({
+          identifier: sub.identifier,
+          title: sub.title,
+          url: sub.url,
+          blockers: [],
+          notStarted: notStarted.get(sub.issueId) ?? "",
+        });
+        continue;
+      }
       const pending = await store.run((q) => pendingBlockersSteps(q, parent, sub.issueId));
       const blockers: SummaryIssue[] = [];
       for (const edge of parent.edges) {
@@ -255,7 +276,7 @@ export function createParentDelegations(input: {
           const read = await input.lifecycle.inspect(blockerId, { signal });
           outside.set(
             blockerId,
-            ["completed", "canceled"].includes(read.stateType)
+            read.stateType === "completed" || issueDropped(read.stateType)
               ? null
               : { identifier: read.identifier ?? blockerId, url: read.url ?? null },
           );
@@ -295,6 +316,8 @@ export function createParentDelegations(input: {
         },
         now: now(),
       });
+      if (lines.every((line) => line.notStarted !== undefined))
+        yield* stopSessionParentDelegationSteps(q, parent.sessionId, now());
     });
   }
   async function advance(
@@ -305,30 +328,54 @@ export function createParentDelegations(input: {
     if (!startSession) return;
     if (!(await store.run((q) => ownerCanActSteps(q, parent))))
       throw new Error("The person who delegated the parent no longer has workspace access.");
+    const notStarted = new Map<string, string>();
+    async function release(issueId: string, reason: string) {
+      const changed = await store.run((q) =>
+        releaseParentSubIssueSteps(q, parent.delegationId, issueId, now()),
+      );
+      if (changed === 1) notStarted.set(issueId, reason);
+    }
     for (const sub of await store.run((q) => listParentSubIssuesSteps(q, parent.delegationId))) {
       context.signal.throwIfAborted();
       if (sub.sessionId) {
         if (!sub.delegationId) await input.resumeSession(sub.sessionId);
         continue;
       }
-      if ((await store.run((q) => waitingForSteps(q, parent, sub.issueId))).length > 0) continue;
-      await startSession(
-        { kind: "issue", id: sub.issueId },
-        dashboardUrl(input.origin),
-        context.signal,
-        async (event) => {
-          if (!(await context.isCurrent())) throw new Error("The parent delegation claim changed.");
-          if (event.issueId !== sub.issueId || !event.sessionId)
-            throw new Error("Linear returned another sub-issue.");
-          const sessionId = event.sessionId;
-          const changed = await store.run((q) =>
-            claimParentSubIssueSessionSteps(q, parent.delegationId, sub.issueId, sessionId),
-          );
-          if (changed !== 1) throw new Error("This sub-issue already has a session.");
-        },
+      const delivered = await store.run((q) =>
+        deliveredLinearIssueStateSteps(q, parent.organizationId, sub.issueId),
       );
+      if (delivered?.stateType && !openSubIssue(delivered)) {
+        await release(sub.issueId, `it is ${delivered.stateType} in Linear`);
+        continue;
+      }
+      if ((await store.run((q) => waitingForSteps(q, parent, sub.issueId))).length > 0) continue;
+      try {
+        await startSession(
+          { kind: "issue", id: sub.issueId },
+          dashboardUrl(input.origin),
+          context.signal,
+          async (event) => {
+            if (!(await context.isCurrent()))
+              throw new Error("The parent delegation claim changed.");
+            if (event.issueId !== sub.issueId || !event.sessionId)
+              throw new Error("Linear returned another sub-issue.");
+            const sessionId = event.sessionId;
+            const changed = await store.run((q) =>
+              claimParentSubIssueSessionSteps(q, parent.delegationId, sub.issueId, sessionId),
+            );
+            if (changed !== 1) throw new Error("This sub-issue already has a session.");
+          },
+        );
+      } catch (caughtError3) {
+        if (!(caughtError3 instanceof LinearGraphQLError)) throw caughtError3;
+        journalCaught(caughtError3, "parent-delegation.advance.startSession", null);
+        await release(
+          sub.issueId,
+          `Linear refused (${caughtError3.message.replace(/^Linear GraphQL: /, "")})`,
+        );
+      }
     }
-    await summarize((await readParent(parent.delegationId))!, context.signal);
+    await summarize((await readParent(parent.delegationId))!, context.signal, notStarted);
   }
 
   function* adoptParentSteps(
