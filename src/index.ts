@@ -2610,17 +2610,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
                 const binding = (yield* getWorkItemRepositorySteps(q, itemId)) ?? opts?.repository;
-                const repository = binding
-                  ? {
-                      name: `${binding.owner}/${binding.repo}`,
-                      read: () =>
-                        issueVmRepositoryFile(mirrorPath(paths.home, binding.owner, binding.repo)),
-                    }
-                  : opts?.repository === null
-                    ? undefined
-                    : null;
+                const vmFile = ({ owner, repo }: { owner: string; repo: string }) => ({
+                  name: `${owner}/${repo}`,
+                  read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
+                });
+                const unknown = !binding && opts?.repository === null;
+                const candidates = unknown
+                  ? yield* listRepositoryCandidatesSteps(
+                      q,
+                      (yield* getWorkItemSteps(q, itemId))?.sessionKey ?? null,
+                      repositories,
+                    )
+                  : [];
                 return yield* issueVmPlacementSteps(q, {
-                  repository,
+                  repository: binding ? vmFile(binding) : unknown ? undefined : null,
+                  candidates: candidates.map(vmFile),
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,
