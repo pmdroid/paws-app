@@ -7,6 +7,7 @@ import {
   upsertIssueVmOversizeSteps,
   getWorkItemSteps,
   holdIssueVmProviderSteps,
+  ISSUE_VM_TAILNET_HOLD_STATUS,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
@@ -27,7 +28,7 @@ import {
 } from "../db";
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
-import { isProvisioningError, type ProvisioningError } from "../provisioning";
+import { isBootstrapError, isProvisioningError } from "../provisioning";
 import { redactAgentText } from "../runner-protocol";
 import {
   ISSUE_VM_PROVIDER_HOLD_MS,
@@ -56,14 +57,18 @@ const MAX_STEPS = 6;
 const MAX_FAILURE = 500;
 const RELEASE_WAIT_MS = 4_000;
 
-function createRefusal(error: unknown): ProvisioningError | undefined {
+type ProviderHold = { status: number; message: string; gone: boolean };
+
+function createHold(error: unknown): ProviderHold | undefined {
+  if (isBootstrapError(error) && error.join === "rejected")
+    return { status: ISSUE_VM_TAILNET_HOLD_STATUS, message: error.message, gone: false };
   const found = isProvisioningError(error)
     ? error
     : error instanceof Error && isProvisioningError(error.cause)
       ? error.cause
       : undefined;
   return found?.operation === "createVm" && ISSUE_VM_REFUSED_STATUSES.includes(found.status ?? 0)
-    ? found
+    ? { status: found.status!, message: found.detail ?? found.message, gone: true }
     : undefined;
 }
 
@@ -253,9 +258,9 @@ export function createIssueVmLifecycle(
     note: string,
     {
       oversize,
-      refusal,
+      hold,
       signal,
-    }: { oversize?: IssueVmTooLargeError; refusal?: ProvisioningError; signal?: AbortSignal } = {},
+    }: { oversize?: IssueVmTooLargeError; hold?: ProviderHold; signal?: AbortSignal } = {},
   ) {
     const at = now();
     const moved = await store.transaction(function* (q) {
@@ -263,7 +268,7 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      if (set.state === "failed" && !refusal && options.onPhase)
+      if (set.state === "failed" && !hold?.gone && options.onPhase)
         yield* options.onPhase(q, vm.itemId, at);
       if (oversize) {
         const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
@@ -277,14 +282,16 @@ export function createIssueVmLifecycle(
           });
         }
       }
-      if (refusal) {
+      if (hold?.gone) {
         yield* revokeIssueVmRunnerSteps(q, vm, at);
         yield* markFailedIssueVmGoneSteps(q, { id: vm.id, now: at });
+      }
+      if (hold) {
         yield* holdIssueVmProviderSteps(q, {
           workspaceId: vm.workspaceId,
           provider: vm.provider,
-          status: refusal.status!,
-          message: failureText(refusal.detail ?? refusal.message),
+          status: hold.status,
+          message: failureText(hold.message),
           since: at,
           until: at + ISSUE_VM_PROVIDER_HOLD_MS,
         });
@@ -303,14 +310,14 @@ export function createIssueVmLifecycle(
     return moved;
   }
 
-  function stopped(vm: IssueVm, set: IssueVmMove, failure: string, refusal?: ProvisioningError) {
+  function stopped(vm: IssueVm, set: IssueVmMove, failure: string, hold?: ProviderHold) {
     const reason = failureText(failure);
-    const held = refusal ? ` provider_held=${refusal.status}` : "";
+    const held = hold ? ` provider_held=${hold.status}` : "";
     return move(
       vm,
       { ...set, failure: reason },
       `op=${vm.operation} reason=${JSON.stringify(reason)}${held}`,
-      refusal ? { refusal } : {},
+      hold ? { hold } : {},
     );
   }
 
@@ -409,8 +416,8 @@ export function createIssueVmLifecycle(
         op === "create"
           ? { state: "failed", operation: null, deadlineAt: null }
           : { state: "unknown" };
-      const refusal = op === "create" ? createRefusal(error) : undefined;
-      await stopped(begun, set, errorText(error), refusal);
+      const hold = op === "create" ? createHold(error) : undefined;
+      await stopped(begun, set, errorText(error), hold);
     } finally {
       claims.delete(claim);
     }

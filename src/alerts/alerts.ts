@@ -12,6 +12,7 @@ import {
   firstWorkspaceIdSteps,
   inboxBacklogSteps,
   activeIssueVmProviderHoldsSteps,
+  ISSUE_VM_TAILNET_HOLD_STATUS,
   listIssueVmOversizeSteps,
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
@@ -974,7 +975,10 @@ export async function readAlerts(
     ...holds.map(({ provider, status, message, since, until }): Alert => ({
       id: `issue_vm_provider_refused:${provider}`,
       severity: "critical",
-      title: `${provider} refused to create issue VMs with HTTP ${status}`,
+      title:
+        status === ISSUE_VM_TAILNET_HOLD_STATUS
+          ? `Tailscale refused the auth key for ${provider} issue VMs`
+          : `${provider} refused to create issue VMs with HTTP ${status}`,
       detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait for runners.`,
       since,
     })),

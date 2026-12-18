@@ -11,14 +11,16 @@ import {
   workspaceMemberUsable,
   type Db,
 } from "../db";
-import type {
-  BoatProvider,
-  BootstrapClock,
-  ExeDev,
-  ExeDevBootstrap,
-  InstaBox,
-  ProviderVm,
+import {
+  isBootstrapError,
+  type BoatProvider,
+  type BootstrapClock,
+  type ExeDev,
+  type ExeDevBootstrap,
+  type InstaBox,
+  type ProviderVm,
 } from "../provisioning";
+import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { createBoatIssueVmDriver, createBoatIssueVms } from "./boat";
 import { createExeDevIssueVms } from "./exe-dev";
@@ -63,11 +65,33 @@ function lazyBootstrap(load: () => Promise<ExeDevBootstrap>): ExeDevBootstrap {
   };
 }
 
+function recordingJoins(store: Db, now: () => number, bootstrap: ExeDevBootstrap): ExeDevBootstrap {
+  return {
+    ...bootstrap,
+    async joinTailnet(vm) {
+      try {
+        const joined = await bootstrap.joinTailnet(vm);
+        if (joined === "joined") await recordTailnetJoin(store, { vm, outcome: joined, at: now() });
+        return joined;
+      } catch (error) {
+        if (isBootstrapError(error) && error.join !== undefined)
+          await recordTailnetJoin(store, { vm, outcome: error.join, at: now() });
+        throw error;
+      }
+    },
+  };
+}
+
 export function createCloudIssueVmDrivers(
-  options: CloudIssueVmDriverOptions,
+  given: CloudIssueVmDriverOptions,
 ): Record<PricedIssueVmProvider, IssueVmDriver> {
-  const { store } = options;
-  const now = options.now ?? Date.now;
+  const { store } = given;
+  const now = given.now ?? Date.now;
+  const options = {
+    ...given,
+    bootstrap: async (provider: PricedIssueVmProvider) =>
+      recordingJoins(store, now, await given.bootstrap(provider)),
+  };
   const queue = createStartQueue({
     startsPerMinute: STARTS_PER_MINUTE,
     ...(options.clock ? { clock: options.clock } : {}),
