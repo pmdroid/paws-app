@@ -3176,10 +3176,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const workspaceApp = (workspaceId: string) => async () => {
         const connection = await store.run((q) => githubConnectionSteps(q, workspaceId));
         if (!connection?.secret_id) throw new Error("Connect the workspace GitHub App first.");
-        return {
-          ...appActivation.read<ActiveGitHubApp>(connection.secret_id),
-          generation: connection.generation,
-        };
+        return appActivation.connection(connection.secret_id, connection.generation);
       };
       created.jobs.register(CLOSEOUT_POLICY_REFRESH, async (job, context) => {
         const refreshed = await refreshCloseoutPolicySummary({
