@@ -8,7 +8,8 @@ import {
   createGitHubInstallationCheck,
   MISSING_GITHUB_APP_MESSAGE,
 } from "../src/auth";
-import { INSTALLATION_PERMISSIONS } from "../src/github";
+import { isTransient } from "../src/core";
+import { GitHubTokenError, INSTALLATION_PERMISSIONS } from "../src/github";
 
 const roots: string[] = [];
 const key = generateKeyPairSync("rsa", {
@@ -94,7 +95,25 @@ test("installation checks reject revoked, foreign and permission-reduced install
   expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(false);
 });
 
-function fixture(failure?: "client" | "installation" | "permissions") {
+test("a rejected App key fails the installation check instead of reporting a missing installation", async () => {
+  const scene = fixture("key");
+  const check = createGitHubInstallationCheck({
+    home: scene.home,
+    env: { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" },
+    fetch: scene.options.fetch,
+  });
+  const error = await check("acme/widgets", "write", new AbortController().signal).catch(
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe(
+    "GitHub rejected the GitHub App key configured on the Paws server.",
+  );
+  expect(error).not.toBeInstanceOf(GitHubTokenError);
+  expect(isTransient(error)).toBe(false);
+});
+
+function fixture(failure?: "client" | "installation" | "permissions" | "key") {
   const home = mkdtempSync(join(tmpdir(), "paws-auth-app-"));
   roots.push(home);
   const privateKeyPath = join(home, "source.pem");
@@ -112,6 +131,8 @@ function fixture(failure?: "client" | "installation" | "permissions") {
       const url = new URL(input);
       const token = new Headers(init?.headers).get("authorization");
       calls.push({ path: url.pathname, token });
+      if (url.pathname === "/app" && failure === "key")
+        return Response.json({ message: "A JSON web token could not be decoded" }, { status: 401 });
       if (url.pathname === "/app")
         return Response.json({
           id: 99,
