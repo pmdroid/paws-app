@@ -19,6 +19,7 @@ export default [
   "skills",
   "db",
   "workspace",
+  "workspace-webhooks",
   "deployment",
   "dashboard-links",
   "notebook",

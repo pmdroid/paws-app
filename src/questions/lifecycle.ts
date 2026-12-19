@@ -1,3 +1,4 @@
+import { enqueueWorkspaceWebhookSteps } from "../db";
 import {
   activeItemQuestionsSteps,
   amendQuestionRowSteps,
@@ -309,6 +310,14 @@ function* closeoutCandidateMovedSteps(
 
 function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
   if (question.kind === "github-auth") return;
+  if (question.kind === "agent" || question.kind === "clarification") {
+    yield* enqueueWorkspaceWebhookSteps(q, {
+      type: "question.opened",
+      itemId: question.itemId,
+      questionId: question.id,
+      now,
+    });
+  }
   if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
