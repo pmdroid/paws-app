@@ -3,7 +3,6 @@ import { join } from "node:path";
 import type { RunAgentOptions } from "../src/acp";
 import { openConnections, type ConnectionCredential } from "../src/connections";
 import { ulid } from "../src/core";
-import type { HelperToolHandler } from "../src/runner-helpers";
 import { openToolGrants, type ToolContext } from "../src/tool-grants";
 import { openToolRegistry, type RegistryTool, type ToolSource } from "../src/tool-registry";
 import { tempHome } from "./helpers";
@@ -130,13 +129,12 @@ test("the same fake provider answers through planning and code runners with filt
   await w.grant("planning");
   const code: NonNullable<RunAgentOptions["hostTools"]> = await w.registry().bind(w.code());
   const runner: NonNullable<RunAgentOptions["hostTools"]> = await w.registry().bind(w.planning);
-  const helper: HelperToolHandler = (name, args) => runner.call(name, args);
   expect(code.definitions.map((tool) => tool.name)).toEqual(["sentry_get_issue"]);
   expect(runner.definitions.map((tool) => tool.name)).toEqual(["sentry_get_issue"]);
   expect(code.definitions[0]!.description).toContain(`Approved resources: ${ISSUE}.`);
 
   const fromCode = await code.call("sentry_get_issue", { issue: ISSUE });
-  const fromRunner = await helper("sentry_get_issue", { issue: ISSUE });
+  const fromRunner = await runner.call("sentry_get_issue", { issue: ISSUE });
   expect(fromCode).toEqual(fromRunner);
   expect(fromCode.isError).toBeUndefined();
   expect(JSON.parse(fromCode.text)).toEqual({

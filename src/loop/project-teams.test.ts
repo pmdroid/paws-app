@@ -51,7 +51,6 @@ async function read(path: string) {
   const http = createNotebookHttp({
     db,
     now: () => 10,
-    channelAccess: { members: async () => null, slackUserId: async () => null },
   });
   const response = await http(new Request(`http://paws.test${path}`), {
     workspaceId: "ws",
