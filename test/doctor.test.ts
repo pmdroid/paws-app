@@ -23,7 +23,6 @@ import {
   putWorkspaceUser,
   type Db,
 } from "../src/db";
-import { slackCapabilities } from "../src/slack";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
@@ -138,53 +137,6 @@ test("doctor warns about secret files still on disk and names the retired copies
 test("doctor has no settings-overrides check", () => {
   for (const ready of [probe(true), probe(false)])
     expect(doctorChecks(ready).find((item) => item.name === "settings-overrides")).toBeUndefined();
-});
-
-test("doctor checks each Slack connection's thread scopes and treats the rest as optional", () => {
-  const ready = probe(true);
-  ready.facts.slack = [
-    {
-      teamId: "T0ONE",
-      capabilities: slackCapabilities(
-        "app_mentions:read,channels:history,channels:read,chat:write",
-      ),
-    },
-    { teamId: "T0TWO", capabilities: slackCapabilities("chat:write") },
-  ];
-  const slack = doctorChecks(ready).filter((item) => item.name.startsWith("slack"));
-  expect(slack.map((item) => [item.name, item.ok, item.note ?? false])).toEqual([
-    ["slack T0ONE", true, false],
-    ["slack T0ONE optional", true, true],
-    ["slack T0ONE reactions", true, true],
-    ["slack T0TWO", false, false],
-    ["slack T0TWO optional", true, true],
-    ["slack T0TWO reactions", true, true],
-  ]);
-  expect(slack[1]!.detail).toContain("app messages would need im:history, im:write");
-  expect(slack[1]!.detail).toContain("Slack Code is not available yet");
-  expect(slack[3]!.detail).toBe(
-    "channel threads need app_mentions:read, channels:history, channels:read",
-  );
-  expect(slack[3]!.fix).toContain("Reconnect Slack");
-});
-
-test("doctor notes a Slack connection without reactions:write and still passes", () => {
-  const ready = probe(true);
-  const threads = "app_mentions:read,channels:history,channels:read,chat:write";
-  ready.facts.slack = [{ teamId: "T0OLD", capabilities: slackCapabilities(threads) }];
-  const checks = doctorChecks(ready);
-  expect(checks.every((item) => item.ok)).toBe(true);
-  expect(checks.find((item) => item.name === "slack T0OLD reactions")).toEqual({
-    name: "slack T0OLD reactions",
-    ok: true,
-    note: true,
-    detail:
-      "Slack T0OLD: reactions are off. Add reactions:write to the Slack app and reconnect Slack to show 🐾 on messages Paws takes up. Reconnecting resets the channel setup and member links.",
-  });
-  ready.facts.slack = [
-    { teamId: "T0NEW", capabilities: slackCapabilities(`${threads},reactions:write`) },
-  ];
-  expect(doctorChecks(ready).some((item) => item.name.endsWith("reactions"))).toBe(false);
 });
 
 test("doctor reports whether the exe.dev token is present and readable", () => {

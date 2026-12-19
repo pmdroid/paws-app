@@ -16,7 +16,6 @@ type Server = {
   headerNames: string[];
   allowedTools: string[];
   readOnlyTools: string[];
-  slackChannel: boolean;
   enabled: boolean;
   catalog: { tools: Tool[]; fetchedAt: number } | null;
   headers: Record<string, "set" | "notSet">;
@@ -65,7 +64,6 @@ const open = (server: Server | null) => ({
   })),
   allowed: new Set(server?.allowedTools),
   confirmed: new Set(server?.readOnlyTools),
-  slackChannel: server?.slackChannel ?? false,
 });
 const kind = (tool: Tool) =>
   tool.readOnlyHint === false || tool.destructiveHint === true
@@ -101,7 +99,7 @@ export function createMcpServerSettings(
   const listMarkup = () =>
     (servers ?? [])
       .map((server) => {
-        return `<div class="card col" data-mcp-server="${server.id}"><div class="row"><h3 class="min-w-0 flex-1">${esc(server.name)}</h3>${button(`edit:${server.id}`, "Edit")}${button(`remove:${server.id}`, "Remove")}</div><p class="sub">${esc(server.url)}</p><p class="sub">${server.allowedTools.length} tool${server.allowedTools.length === 1 ? "" : "s"} allowed · ${fetched(server)}</p>${check(`mcp-slack-${server.id}`, "Use in the Slack channel", server.slackChannel, ` data-mcp-slack="${server.id}"`, true)}${server.error ? `<p class="settings-message err">${esc(server.error)}</p>` : ""}</div>`;
+        return `<div class="card col" data-mcp-server="${server.id}"><div class="row"><h3 class="min-w-0 flex-1">${esc(server.name)}</h3>${button(`edit:${server.id}`, "Edit")}${button(`remove:${server.id}`, "Remove")}</div><p class="sub">${esc(server.url)}</p><p class="sub">${server.allowedTools.length} tool${server.allowedTools.length === 1 ? "" : "s"} allowed · ${fetched(server)}</p>${server.error ? `<p class="settings-message err">${esc(server.error)}</p>` : ""}</div>`;
       })
       .join("") +
     (servers?.length === 0 ? '<p class="sub">No MCP servers yet.</p>' : "") +
@@ -126,7 +124,7 @@ export function createMcpServerSettings(
   };
   const formMarkup = (d: Draft) => {
     const tools = d.stored?.catalog?.tools;
-    return `<div class="card col"><form id="mcp-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}><h3>${d.stored ? `Edit ${esc(d.stored.name)}` : "Add a server"}</h3><div class="settings-controls"><div class="settings-field"><label for="mcp-name">Name</label><input id="mcp-name" type="text" autocomplete="off" placeholder="Sentry" value="${esc(d.name)}"></div><div class="settings-field"><label for="mcp-id">ID</label><input id="mcp-id" type="text" autocomplete="off" placeholder="sentry" aria-describedby="mcp-id-hint" value="${esc(d.id)}"${d.stored ? " disabled" : ""}></div><div class="settings-field"><label for="mcp-url">URL</label><input id="mcp-url" type="url" autocomplete="off" placeholder="https://mcp.sentry.dev/mcp" value="${esc(d.url)}"></div></div><p class="sub" id="mcp-id-hint">The ID is 2 to 12 lowercase letters and starts each tool's name.</p><div class="col"><p>Headers</p><p class="sub">Values are stored as secrets and never shown again.</p>${d.headers.map(headerMarkup).join("")}${d.headers.length < 4 ? `<div class="row">${button("add-header", "Add header")}</div>` : ""}</div>${check("mcp-slack", "Use in the Slack channel", d.slackChannel, "", true)}<div class="col"><div class="row"><p class="min-w-0 flex-1">Tools${d.stored ? ` <span class="sub">· ${fetched(d.stored)}</span>` : ""}</p>${button("fetch", "Fetch tools")}</div>${tools ? tools.map(toolMarkup).join("") || '<p class="sub">The server lists no tools.</p>' : '<p class="sub">Fetch tools to choose which ones agents may use.</p>'}</div><div class="row">${button("cancel", "Cancel")}<button class="btn primary" type="submit">Save</button></div></fieldset></form></div>`;
+    return `<div class="card col"><form id="mcp-form" class="col" novalidate><fieldset class="col"${busy ? " disabled" : ""}><h3>${d.stored ? `Edit ${esc(d.stored.name)}` : "Add a server"}</h3><div class="settings-controls"><div class="settings-field"><label for="mcp-name">Name</label><input id="mcp-name" type="text" autocomplete="off" placeholder="Sentry" value="${esc(d.name)}"></div><div class="settings-field"><label for="mcp-id">ID</label><input id="mcp-id" type="text" autocomplete="off" placeholder="sentry" aria-describedby="mcp-id-hint" value="${esc(d.id)}"${d.stored ? " disabled" : ""}></div><div class="settings-field"><label for="mcp-url">URL</label><input id="mcp-url" type="url" autocomplete="off" placeholder="https://mcp.sentry.dev/mcp" value="${esc(d.url)}"></div></div><p class="sub" id="mcp-id-hint">The ID is 2 to 12 lowercase letters and starts each tool's name.</p><div class="col"><p>Headers</p><p class="sub">Values are stored as secrets and never shown again.</p>${d.headers.map(headerMarkup).join("")}${d.headers.length < 4 ? `<div class="row">${button("add-header", "Add header")}</div>` : ""}</div><div class="col"><div class="row"><p class="min-w-0 flex-1">Tools${d.stored ? ` <span class="sub">· ${fetched(d.stored)}</span>` : ""}</p>${button("fetch", "Fetch tools")}</div>${tools ? tools.map(toolMarkup).join("") || '<p class="sub">The server lists no tools.</p>' : '<p class="sub">Fetch tools to choose which ones agents may use.</p>'}</div><div class="row">${button("cancel", "Cancel")}<button class="btn primary" type="submit">Save</button></div></fieldset></form></div>`;
   };
   const paint = () => {
     if (!root) return;
@@ -186,7 +184,6 @@ export function createMcpServerSettings(
     ),
     allowedTools: [...d.allowed],
     readOnlyTools: [...d.confirmed],
-    slackChannel: d.slackChannel,
     enabled: d.stored?.enabled ?? true,
   });
   const save = async (fetchOnly: boolean) => {
@@ -243,21 +240,10 @@ export function createMcpServerSettings(
   };
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const slack = input.dataset.mcpSlack;
-    if (slack) {
-      const server = servers?.find((entry) => entry.id === slack);
-      if (!server) return;
-      return void run(async () => {
-        const body = { ...payload(open(server)), slackChannel: input.checked };
-        replace((await request!("PUT", `${PATH}/${slack}`, body)) as Server);
-        return `${server.name} ${input.checked ? "can" : "can't"} be used in the Slack channel.`;
-      });
-    }
     if (!draft) return;
     const tools = draft.stored?.catalog?.tools ?? [];
     const tool = tools[Number(input.dataset.mcpAllow ?? input.dataset.mcpConfirm)];
-    if (input.id === "mcp-slack") draft.slackChannel = input.checked;
-    else if (tool && input.dataset.mcpAllow !== undefined) {
+    if (tool && input.dataset.mcpAllow !== undefined) {
       if (input.checked && kind(tool) !== "writes") draft.allowed.add(tool.name);
       else draft.allowed.delete(tool.name);
     } else if (tool && input.dataset.mcpConfirm !== undefined) {

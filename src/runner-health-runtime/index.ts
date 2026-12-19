@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { ulid } from "../core";
 import { z } from "zod";
-import { openDatabase, readRunnerToolRequests, type RunnerToolRequest } from "../runner-journal";
+import { openDatabase, readRunnerToolRequests } from "../runner-journal";
 import { publishRunnerAnswer } from "../runner-answers";
 import { git, prepareRepositorySnapshot } from "../acp";
 import { runGitHubGit } from "../github";
@@ -48,14 +48,6 @@ type Entry = {
   stopped?: Promise<void>;
   interrupted?: boolean;
   pulsing?: Promise<void>;
-  tools?: {
-    offset: number;
-    queue: RunnerToolRequest[];
-    answered: Set<string>;
-    failed: Set<string>;
-    forwarding?: Promise<void>;
-    timer?: ReturnType<typeof setInterval>;
-  };
   repositories?: {
     offset: number;
     requested: Set<string>;
@@ -66,10 +58,8 @@ type Entry = {
 };
 const HELPER_REPOSITORY_MS = 120_000;
 const WRITE_ERROR = /^(ENOSPC|EDQUOT)$/;
-const unanswered = { text: "Paws could not answer that tool.", isError: true };
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
-  command.type === "helper" &&
-  (command.purpose === "conversation" || command.purpose === "slack_reply");
+  command.type === "helper" && command.purpose === "conversation";
 const worker = z.object({
   executionId: z.string(),
   commandId: z.string(),
@@ -110,7 +100,6 @@ export async function openRunnerHealthRuntime(options: {
         RunnerDaemon,
         | "pollHelperCommands"
         | "helperLease"
-        | "helperRequest"
         | "helperRepositoryCredential"
         | "helperProbeCredential"
         | "postHelperResult"
@@ -268,57 +257,6 @@ export async function openRunnerHealthRuntime(options: {
     })().finally(() => {
       posting = undefined;
     });
-  }
-  async function forward(entry: Entry) {
-    const tools = entry.tools;
-    if (!tools || entry.command.type !== "helper" || !options.daemon.helperRequest) return;
-    let raw: Buffer;
-    try {
-      raw = readRunnerResultFile(options.results, entry.id, "events.jsonl");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return;
-    }
-    const read = readRunnerToolRequests(raw, tools.offset);
-    tools.offset = read.offset;
-    tools.queue.push(...read.requests);
-    for (const request of tools.queue.splice(0)) {
-      if (tools.answered.has(request.requestId) || closed || entry.interrupted || entry.result)
-        continue;
-      let answer: { text: string; isError?: boolean };
-      try {
-        answer = await options.daemon.helperRequest(entry.command.id, request);
-      } catch (error) {
-        journalCaught(error, "runner-health-runtime.forward.helperRequest", null);
-        const final = error instanceof RunnerRequestError && error.status < 500;
-        if (!final && !tools.failed.has(request.requestId)) {
-          tools.failed.add(request.requestId);
-          tools.queue.push(request);
-          continue;
-        }
-        answer = unanswered;
-      }
-      tools.answered.add(request.requestId);
-      publishRunnerAnswer(options.spool, entry.id, {
-        requestId: request.requestId,
-        answer: JSON.stringify(
-          answer.isError ? { text: answer.text, isError: true } : { text: answer.text },
-        ),
-      });
-    }
-  }
-  function forwarding(entry: Entry) {
-    const tools = entry.tools;
-    if (!tools || tools.forwarding) return;
-    if (closed || entry.interrupted || entry.result) {
-      clearInterval(tools.timer);
-      return;
-    }
-    tools.forwarding = forward(entry)
-      .catch(journalRejection("runner-health-runtime.forwarding", report, null))
-      .finally(() => {
-        tools.forwarding = undefined;
-      });
   }
   async function snapshot(entry: Entry, repository: string) {
     if (!options.daemon.helperRepositoryCredential)
@@ -483,7 +421,6 @@ export async function openRunnerHealthRuntime(options: {
       });
   }
   async function interrupt(entry: Entry) {
-    clearInterval(entry.tools?.timer);
     clearInterval(entry.repositories?.timer);
     entry.interrupted = true;
     entry.stopped ??= (async () => {
@@ -751,10 +688,6 @@ export async function openRunnerHealthRuntime(options: {
         check(entry);
         setPhase(id, "running");
         options.onHealth?.(null);
-        if (command.type === "helper" && command.tools && options.daemon.helperRequest) {
-          entry.tools = { offset: 0, queue: [], answered: new Set(), failed: new Set() };
-          entry.tools.timer = setInterval(() => forwarding(entry), 250);
-        }
         if (entry.repositories && options.daemon.helperRepositoryCredential)
           entry.repositories.timer = setInterval(() => adding(entry), 250);
         await options.daemon
@@ -856,11 +789,7 @@ export async function openRunnerHealthRuntime(options: {
         await Promise.all(held.map((entry) => interrupt(entry)));
         await Promise.allSettled([
           ticking,
-          ...held.flatMap((entry) => [
-            entry.pulsing,
-            entry.tools?.forwarding,
-            entry.repositories?.adding,
-          ]),
+          ...held.flatMap((entry) => [entry.pulsing, entry.repositories?.adding]),
         ]);
         db.close();
       })();

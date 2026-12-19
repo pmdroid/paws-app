@@ -13,7 +13,7 @@ type Flags = {
   agentTurnLimit?: boolean;
   moveStoredSessions: boolean;
   mcpServers?: boolean;
-  slackAgent?: boolean;
+  connections?: boolean;
 };
 type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Note = { text: string; failed: boolean };
@@ -148,15 +148,11 @@ export function createExperimentalSettings() {
             },
           },
           {
-            id: "slack-agent",
-            label: "Slack agent and connections",
-            hint: "Admins can set up the Slack agent and its connections. Slack replies stay on your runners until a workspace verifies and selects its API agent, and no connection is turned on for you. Turning this off stops unfinished Slack agent work and keeps its settings.",
-            on: flags.slackAgent === true,
-            save: async (on: boolean) => {
-              const done = await flag("slackAgent", "Slack agent and connections")(on);
-              setExperimentShown("slackAgent", flags!.slackAgent === true);
-              return done;
-            },
+            id: "connections",
+            label: "Connections",
+            hint: "Admins can set up workspace connections. Turning this off keeps their settings.",
+            on: flags.connections === true,
+            save: flag("connections", "Connections"),
           },
         ]
       : []),
@@ -208,7 +204,6 @@ export function createExperimentalSettings() {
         .then((data) => {
           flags = data;
           setExperimentShown("mcpServers", data.mcpServers === true);
-          setExperimentShown("slackAgent", data.slackAgent === true);
         })
         .catch((error: unknown) => fail(error, "flags")),
       request<{ offProviders?: string[] }>(engine!, "/api/settings/vm-sizes")

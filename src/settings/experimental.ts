@@ -3,7 +3,7 @@ import {
   parseExperimentalSettings,
   planningSettings,
   readSettingSections,
-  readSlackAgentGate,
+  readConnectionsGate,
   writeExperimentalSettings,
   type ExperimentalSettings,
 } from "../config";
@@ -26,18 +26,18 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   linkedPullRequests: "linked pull requests",
   moveStoredSessions: "moving stored sessions to a free runner",
   mcpServers: "MCP servers",
-  slackAgent: "the Slack agent and connections",
+  connections: "Connections",
   pullRequestArtifacts: "pull request artifacts",
   itemSpendBudget: "the item spend budget",
   agentTurnLimit: "the agent turn limit",
 };
 
 /**
- * The shared guard for every Slack agent and Connections route: while the switch is off the
+ * The shared guard for every Connections route: while the switch is off the
  * route answers 404 as if it did not exist. It reads the stored switch, not the cached one.
  */
-export async function slackAgentRouteClosed(home: string): Promise<Response | null> {
-  return (await readSlackAgentGate(home)).enabled ? null : json({ error: "Not found" }, 404);
+export async function connectionsRouteClosed(home: string): Promise<Response | null> {
+  return (await readConnectionsGate(home)).enabled ? null : json({ error: "Not found" }, 404);
 }
 
 export async function handleExperimentalSettingsRequest(

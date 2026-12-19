@@ -36,11 +36,6 @@ export const ENV_SETTINGS = {
     clientSecret: "LINEAR_CLIENT_SECRET",
     webhookSecret: "LINEAR_WEBHOOK_SECRET",
   },
-  slack: {
-    clientId: "SLACK_CLIENT_ID",
-    clientSecret: "SLACK_CLIENT_SECRET",
-    signingSecret: "SLACK_SIGNING_SECRET",
-  },
   storage: {
     bucket: "PAWS_S3_BUCKET",
     endpoint: "PAWS_S3_ENDPOINT",

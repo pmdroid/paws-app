@@ -1,10 +1,10 @@
 # AWS (experimental)
 
-With **Settings › Experimental › Slack agent and connections** on, a workspace admin can connect one AWS account through a read-only IAM role. Paws holds no AWS keys for the account. It assumes the role for 15 minutes at a time with an external ID that only this connection knows, and checks with STS that the session belongs to the account and role you named before it reads anything. With the switch off, every AWS route answers 404 and stored connections stay as they are.
+With **Settings › Experimental › Connections** on, a workspace admin can connect one AWS account through a read-only IAM role. Paws holds no AWS keys for the account. It assumes the role for 15 minutes at a time with an external ID that only this connection knows, and checks with STS that the session belongs to the account and role you named before it reads anything. With the switch off, every AWS route answers 404 and stored connections stay as they are.
 
 The role allows CloudWatch metric data and Logs Insights queries on the log groups you name, in the stack's region only. It can't write, list resources or read other services.
 
-Datadog can also authenticate this role through an identity mapping, so Paws reads Datadog monitors without a stored Datadog token ([Datadog through AWS federation](slack.md#through-aws-workload-identity-federation)).
+Datadog can also authenticate this role through an identity mapping, so Paws reads Datadog monitors without a stored Datadog token ([Datadog through AWS federation](datadog.md#through-aws-workload-identity-federation)).
 
 ## Before you start
 

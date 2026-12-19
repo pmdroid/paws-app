@@ -2,7 +2,6 @@ import {
   delegatedLinearUserIdSteps,
   getLinearSessionSteps,
   listWorkItemsSteps,
-  slackIssueOwnerSteps,
   type Db,
 } from "../db";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
@@ -17,7 +16,7 @@ export async function followUpSessionOwner(
 ): Promise<string | null> {
   const brief = await tracker.readBriefIssue?.(issueId, options);
   if (brief?.issue.issueId !== issueId || brief.creatorId !== appUserId) return null;
-  if (!brief.parent) return store.run((q) => slackIssueOwnerSteps(q, issueId, organizationId));
+  if (!brief.parent) return null;
   const parentId = brief.parent.issueId;
   return store.run(function* (q) {
     const items = yield* listWorkItemsSteps(q);

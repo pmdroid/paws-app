@@ -441,7 +441,7 @@ describe("connections", () => {
       await rejection(c.rotate(owner, linear.id, linear.revision, secret(), null)),
     ).toBeInstanceOf(ConnectionError);
     const personal = await rejection(
-      c.reference({ workspaceId: w.w1, memberId: w.maya }, { source: "slack", actorId: null }),
+      c.reference({ workspaceId: w.w1, memberId: w.maya }, { source: "linear", actorId: null }),
     );
     expect(personal).toBeInstanceOf(ConnectionError);
   });

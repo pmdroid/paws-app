@@ -159,7 +159,7 @@ export function createConsultations(options: {
       const repositories = [...new Set(request.repositories)].slice(0, RUNNER_HELPER_REPOSITORIES);
       const command = await dispatch(request, repositories);
       if (typeof command === "string") return { refused: command };
-      const unhandle = helpers.handle(command.id, undefined, async (name) => {
+      const unhandle = helpers.handle(command.id, async (name) => {
         const commit = repositories.includes(name) ? await options.defaultCommit(name) : null;
         return commit ? { commit } : null;
       });

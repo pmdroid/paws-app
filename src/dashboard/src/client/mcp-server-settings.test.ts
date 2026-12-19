@@ -12,7 +12,7 @@ const SECRET = "sntrys_secret_value";
 const tool = (name: string, description: string, hint = {}) => ({ name, description, ...hint });
 const sentry = {
   ...{ id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", enabled: true },
-  ...{ headerNames: ["Authorization"], headers: { Authorization: "set" }, slackChannel: false },
+  ...{ headerNames: ["Authorization"], headers: { Authorization: "set" } },
   ...{ allowedTools: ["find_issues"], readOnlyTools: [] },
   catalog: {
     fetchedAt: Date.UTC(2026, 11, 1),
@@ -76,26 +76,11 @@ async function save(root: HTMLElement) {
   return calls.at(-1)!;
 }
 
-test("the list shows the URL, allowed tools, fetch time and Slack switch", async () => {
+test("the list shows the URL, allowed tools and fetch time", async () => {
   const root = await mounted();
   const card = root.querySelector('[data-mcp-server="sentry"]')!.textContent;
   expect(card).toContain("https://mcp.sentry.dev/mcp");
   expect(card).toContain("1 tool allowed · Tools fetched 12/1/2026");
-  expect(root.querySelector<HTMLInputElement>("#mcp-slack-sentry")!.checked).toBe(false);
-  tick(root, "mcp-slack-sentry");
-  await until(() => calls.length === 2);
-  expect(calls[1]).toMatchObject({
-    method: "PUT",
-    path: "/api/settings/mcp-servers/sentry",
-    body: { slackChannel: true, headers: {}, allowedTools: ["find_issues"] },
-  });
-});
-
-test("a failed Slack switch save puts the switch back", async () => {
-  const root = await mounted(true);
-  tick(root, "mcp-slack-sentry");
-  await until(() => root.textContent?.includes("Paws refused the change.") ?? false);
-  expect(root.querySelector<HTMLInputElement>("#mcp-slack-sentry")!.checked).toBe(false);
 });
 
 test("header values are never rendered, and a replaced value is sent only on save", async () => {
@@ -142,7 +127,6 @@ test("a destructive tool can't be ticked, an unannotated one needs the read-only
     headers: {},
     allowedTools: ["find_issues", "get_trace"],
     readOnlyTools: ["get_trace"],
-    slackChannel: false,
     enabled: true,
   });
 });

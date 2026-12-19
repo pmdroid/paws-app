@@ -479,7 +479,6 @@ async function callScoped(
 
 export function mcpToolSource(options: ScopedMcpOptions): ToolSource {
   async function admitted(context: ToolContext): Promise<boolean> {
-    if (context.destination.kind === "slack_dm") return false;
     if (!(await options.enabled().catch(() => false))) return false;
     const { actor } = context;
     if (actor.kind !== "member") return true;

@@ -24,13 +24,6 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
   api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
     unprobed: "GitHub setup throws on the fixture's http origin",
   }),
-  api("GET DELETE", "/api/workspaces/slack", "delegated", "src/slack"),
-  api("POST", "/api/workspaces/slack/connect", "delegated", "src/slack"),
-  api("POST", "/api/workspaces/slack/adopt", "delegated", "src/slack"),
-  api("GET DELETE", "/api/workspaces/slack/link", "delegated", "src/slack"),
-  api("GET DELETE", "/api/workspaces/slack/links", "delegated", "src/slack"),
-  api("GET PUT", "/api/workspaces/slack/disclosure", "delegated", "src/slack"),
-  api("GET PUT DELETE", "/api/workspaces/slack/channel", "delegated", "src/slack"),
   api("GET", "/api/workspaces/sentry", "delegated", "src/sentry"),
   api("POST", "/api/workspaces/sentry/install", "delegated", "src/sentry"),
   api("POST", "/api/workspaces/sentry/service-account", "delegated", "src/sentry"),

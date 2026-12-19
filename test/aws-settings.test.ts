@@ -6,7 +6,7 @@ import {
   type AwsConnectionConfig,
   type AwsSessions,
 } from "../src/aws-connection";
-import { useSettingsStore, writeExperimentalSettings, readSlackAgentGate } from "../src/config";
+import { useSettingsStore, writeExperimentalSettings, readConnectionsGate } from "../src/config";
 import { openConnections } from "../src/connections";
 import { ulid } from "../src/core";
 import { handleAwsSettingsRequest, handleConnectionsSettingsRequest } from "../src/settings";
@@ -31,7 +31,7 @@ async function world() {
   const { db, close } = await tempStore();
   const saved = await useSettingsStore(home, sectionSettings(db));
   cleanups.push(close, () => saved.release());
-  await writeExperimentalSettings(home, { slackAgent: true });
+  await writeExperimentalSettings(home, { connections: true });
   const workspaceId = ulid();
   const adminId = ulid();
   await db.run(function* (q) {
@@ -55,7 +55,7 @@ async function world() {
   const connections = openConnections({
     db,
     secretsDir: join(home, "secrets"),
-    enabled: async () => (await readSlackAgentGate(home)).enabled,
+    enabled: async () => (await readConnectionsGate(home)).enabled,
   });
   const forgotten: string[] = [];
   const state: { sessions: AwsSessions | null; fake: ReturnType<typeof fakeAwsApi> | null } = {
@@ -216,6 +216,6 @@ test("connect needs setup, an admin, the CSRF token and the experiment", async (
     w.options(),
   );
   expect(forged?.status).toBe(403);
-  await writeExperimentalSettings(w.home, { slackAgent: false });
+  await writeExperimentalSettings(w.home, { connections: false });
   expect((await w.call("GET", "/api/settings/aws")).status).toBe(404);
 });

@@ -2,8 +2,6 @@ export const routes: readonly string[] = `
 /api/settings/agent-updates
 /api/settings/agents
 /api/settings/alerts
-/api/settings/alerts/slack-channels
-/api/settings/alerts/test
 /api/settings/aws
 /api/settings/aws/:id
 /api/settings/aws/setup
@@ -47,11 +45,6 @@ export const routes: readonly string[] = `
 /api/settings/runner-prices
 /api/settings/runner-vm-keys
 /api/settings/skills
-/api/settings/slack-app
-/api/settings/slack-model
-/api/settings/slack-model/activation
-/api/settings/slack-model/check
-/api/settings/slack-model/key
 /api/settings/splits
 /api/settings/storage
 /api/settings/storage-cleanup

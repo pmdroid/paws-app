@@ -112,7 +112,7 @@ export class ConnectionUnavailableError extends ConnectionError {
 
 export class ConnectionsDisabledError extends ConnectionError {
   constructor() {
-    super("Slack agent and connections are turned off in Experimental settings.", 404);
+    super("Connections are turned off in Experimental settings.", 404);
     this.name = "ConnectionsDisabledError";
   }
 }
@@ -302,7 +302,7 @@ export function openConnections(options: ConnectionsOptions): Connections {
 
   function* owned(q: Q, owner: ConnectionOwner, id: string): Steps<ConnectionRow> {
     const row = yield* ownedConnectionSteps(q, owner, id);
-    if (row === null) throw new ConnectionError(MISSING, 404);
+    if (row === null || row.secretSource === "slack") throw new ConnectionError(MISSING, 404);
     return row;
   }
 
@@ -390,7 +390,9 @@ export function openConnections(options: ConnectionsOptions): Connections {
   return {
     async list(owner) {
       await gate();
-      const rows = await db.run((q) => ownedConnectionsSteps(q, owner));
+      const rows = (await db.run((q) => ownedConnectionsSteps(q, owner))).filter(
+        (row) => row.secretSource !== "slack",
+      );
       const apps = await installedFor(owner.workspaceId, rows);
       const at = now();
       return rows.map((row) => connectionView(row, at, apps));

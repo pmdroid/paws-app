@@ -23,7 +23,6 @@ export default [
   "runtimes",
   "dashboard-links",
   "evidence",
-  "slack",
   "improvements",
   "notebook",
   "credentials",

@@ -97,7 +97,6 @@ const server = (site: DatadogSite): McpServer => ({
   headerNames: ["Authorization"],
   allowedTools: [],
   readOnlyTools: [],
-  slackChannel: false,
   enabled: true,
   catalog: null,
 });

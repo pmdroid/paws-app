@@ -33,14 +33,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
       },
     ),
   ),
-  api("GET", "/api/settings/alerts/slack-channels", "preserved", "src/settings", {
-    sample: "/api/settings/alerts/slack-channels",
-    member: 403,
-  }),
-  api("POST", "/api/settings/alerts/test", "preserved", "src/settings", {
-    sample: "/api/settings/alerts/test",
-    member: 403,
-  }),
   api("GET", "/api/settings/item-limits", "preserved", "src/settings", {
     sample: "/api/settings/item-limits",
     member: 200,
@@ -132,18 +124,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("DELETE", "/api/settings/aws/:id", "canonical", "src/settings", {
     sample: "/api/settings/aws/01M9PMDF0GH5QVAHTMZNWFT83S",
   }),
-  api("GET PUT", "/api/settings/slack-model", "canonical", "src/settings", {
-    sample: "/api/settings/slack-model",
-  }),
-  api("PUT DELETE", "/api/settings/slack-model/key", "canonical", "src/settings", {
-    sample: "/api/settings/slack-model/key",
-  }),
-  api("POST", "/api/settings/slack-model/check", "canonical", "src/settings", {
-    sample: "/api/settings/slack-model/check",
-  }),
-  api("PUT", "/api/settings/slack-model/activation", "canonical", "src/settings", {
-    sample: "/api/settings/slack-model/activation",
-  }),
   api("GET", "/api/settings/storage-usage", "preserved", "src/settings", {
     sample: "/api/settings/storage-usage",
   }),
@@ -172,5 +152,4 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
   }),
-  api("GET PUT", "/api/settings/slack-app", "delegated", "src/slack"),
 ];

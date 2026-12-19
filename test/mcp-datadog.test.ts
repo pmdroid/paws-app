@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import {
   pawsPaths,
   readCustomMcpConnections,
-  readSlackAgentGate,
+  readConnectionsGate,
   useSettingsStore,
   writeExperimentalSettings,
 } from "../src/config";
@@ -119,9 +119,21 @@ async function setup() {
     "INSERT INTO workspace(id, linear_organization_id, name, created_at) VALUES (?, ?, 'w1', 0)",
     [w1, `org-${w1}`],
   );
-  const slackOn = async () => (await readSlackAgentGate(home)).enabled;
+  for (const member of ["maya", "leo"]) {
+    await sqlRun(
+      db,
+      "INSERT INTO workspace_user(id, linear_user_id, name, email) VALUES (?, ?, ?, ?)",
+      [member, `lin-${member}`, member, `${member}@test.example`],
+    );
+    await sqlRun(
+      db,
+      "INSERT INTO workspace_member(workspace_id, user_id, role, source, active, checked_at) VALUES (?, ?, 'member', 'manual', 1, 0)",
+      [w1, member],
+    );
+  }
+  const connectionsOn = async () => (await readConnectionsGate(home)).enabled;
   const secretsDir = pawsPaths(home).secretsDir;
-  const connections = openConnections({ db, secretsDir, enabled: slackOn, now });
+  const connections = openConnections({ db, secretsDir, enabled: connectionsOn, now });
   const failing = { rotate: false };
   const shaky = {
     ...connections,
@@ -173,16 +185,16 @@ async function setup() {
       ...extra,
     });
   };
-  await writeExperimentalSettings(home, { mcpServers: true, slackAgent: true });
+  await writeExperimentalSettings(home, { mcpServers: true, connections: true });
   const tick = (ms: number) => (clock += ms);
   const owner = { workspaceId: w1, memberId: null };
   const binding = async () => (await readDatadogBinding(db, w1))!;
-  const grants = openToolGrants({ db, connections, enabled: slackOn });
+  const grants = openToolGrants({ db, connections, enabled: connectionsOn });
   const mcpOn = () => readCustomMcpConnections(home);
   const sources = [
     datadogToolSource({ store: db, connections, connection, federated, enabled: mcpOn }),
   ];
-  const registry = openToolRegistry({ grants, connections, sources, enabled: slackOn });
+  const registry = openToolRegistry({ grants, connections, sources, enabled: connectionsOn });
   const connectAws = async () => {
     const view = await connections.connect(owner, {
       provider: "aws",
@@ -241,9 +253,9 @@ async function setup() {
 test("Datadog setup needs both the MCP servers and Slack agent experiments", async () => {
   const s = await setup();
   for (const flags of [
-    { slackAgent: false, mcpServers: false },
-    { slackAgent: true, mcpServers: false },
-    { slackAgent: false, mcpServers: true },
+    { connections: false, mcpServers: false },
+    { connections: true, mcpServers: false },
+    { connections: false, mcpServers: true },
   ]) {
     await writeExperimentalSettings(s.home, flags);
     expect((await s.call("GET")).status).toBe(404);
@@ -328,12 +340,8 @@ test("expiry shows rotation guidance; an expired or revoked token blocks reads u
   expect((await s.call("POST", "/test", {})).body.connected.readTest.failure).toBe("connection");
 });
 
-test("a saved token stays hidden; after a read test two people in the approved channel get the same scoped monitors, and another channel gets no tool", async () => {
+test("a saved token stays hidden; after a read test two members in the approved workflow get the same scoped monitors, and an unapproved workflow gets no tool", async () => {
   const s = await setup();
-  await sqlRun(s.db, "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0)", [
-    `slack.channel:${s.w1}`,
-    JSON.stringify({ teamId: "T1", channelId: "C1", generation: 1, revision: 1 }),
-  ]);
   const saved = await s.save("ddsat_service_secret");
   expect(saved.raw).not.toContain("ddsat_service_secret");
   expect(saved.body.identity).toContain("never uses a personal token or OAuth consent");
@@ -341,35 +349,23 @@ test("a saved token stays hidden; after a read test two people in the approved c
   const { connectionId } = await s.binding();
   await s.grants.grant(s.w1, {
     connectionId,
-    destination: "slack_channel",
-    teamId: "T1",
-    channelId: "C1",
+    destination: "planning",
     operation: "datadog.search_monitors",
     resource: "checkout@prod",
-    modelProvider: "anthropic",
+    modelProvider: "runner",
   });
-  const asked = (slackUserId: string, channelId = "C1"): ToolContext => ({
-    workspaceId: s.w1,
-    actor: { kind: "slack_channel", teamId: "T1", slackUserId },
-    destination: {
-      kind: "slack_channel",
-      teamId: "T1",
-      channelId,
-      external: false,
-      generation: 1,
-      revision: 1,
-    },
-    modelProvider: "anthropic",
-    requestId: `req-${slackUserId}-${channelId}`,
+  const asked = (memberId: string, kind: "planning" | "code" = "planning"): ToolContext => ({
+    ...inPlanning(s.w1, memberId),
+    destination: { kind },
   });
-  expect((await s.registry.bind(asked("UMAYA"))).definitions).toEqual([]);
+  expect((await s.registry.bind(asked("maya"))).definitions).toEqual([]);
   const tested = await s.call("POST", "/test", {});
   expect(tested.raw).not.toContain("ddsat_service_secret");
   expect(tested.body.connected.readTest).toMatchObject({ ok: true, catalogOffersSearch: true });
   expect(tested.body.connected.readTest.detail).toContain("checkout@prod: 2 in scope, 3 withheld");
 
   const answers = [];
-  for (const person of ["UMAYA", "ULEO"]) {
+  for (const person of ["maya", "leo"]) {
     const bound = await s.registry.bind(asked(person));
     expect(bound.definitions.map((entry) => entry.name)).toEqual(["datadog_search_monitors"]);
     answers.push(await bound.call("datadog_search_monitors", {}));
@@ -384,40 +380,27 @@ test("a saved token stays hidden; after a read test two people in the approved c
   expect(JSON.stringify(await s.connections.list(s.owner))).not.toContain("ddsat_service_secret");
   expect(answers[0]!.text).not.toContain("secret runbook");
   expect(answers[0]!.text).not.toContain("M2");
-  expect((await s.registry.bind(asked("UMAYA", "C2"))).definitions).toEqual([]);
+  expect((await s.registry.bind(asked("maya", "code"))).definitions).toEqual([]);
   expect(s.datadog.calls.filter((call) => call.tool !== "search_datadog_monitors")).toEqual([]);
-  await writeExperimentalSettings(s.home, { mcpServers: false, slackAgent: true });
-  expect((await s.registry.bind(asked("UMAYA"))).definitions).toEqual([]);
+  await writeExperimentalSettings(s.home, { mcpServers: false, connections: true });
+  expect((await s.registry.bind(asked("maya"))).definitions).toEqual([]);
 });
 
-const inChannel = (workspaceId: string, slackUserId = "UMAYA"): ToolContext => ({
+const inPlanning = (workspaceId: string, memberId = "maya"): ToolContext => ({
   workspaceId,
-  actor: { kind: "slack_channel", teamId: "T1", slackUserId },
-  destination: {
-    kind: "slack_channel",
-    teamId: "T1",
-    channelId: "C1",
-    external: false,
-    generation: 1,
-    revision: 1,
-  },
-  modelProvider: "anthropic",
-  requestId: `req-${slackUserId}`,
+  actor: { kind: "member", memberId },
+  destination: { kind: "planning" },
+  modelProvider: "runner",
+  requestId: `req-${memberId}`,
 });
 
-async function approveChannel(s: Awaited<ReturnType<typeof setup>>, resource = "checkout@prod") {
-  await sqlRun(s.db, "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0)", [
-    `slack.channel:${s.w1}`,
-    JSON.stringify({ teamId: "T1", channelId: "C1", generation: 1, revision: 1 }),
-  ]);
+async function approvePlanning(s: Awaited<ReturnType<typeof setup>>, resource = "checkout@prod") {
   await s.grants.grant(s.w1, {
     connectionId: (await s.binding()).connectionId,
-    destination: "slack_channel",
-    teamId: "T1",
-    channelId: "C1",
+    destination: "planning",
     operation: "datadog.search_monitors",
     resource,
-    modelProvider: "anthropic",
+    modelProvider: "runner",
   });
 }
 
@@ -463,7 +446,7 @@ test("a missing mapping, another organization, a person or another service accou
   const s = await setup();
   const awsId = await s.connectAws();
   await s.federate(awsId);
-  await approveChannel(s);
+  await approvePlanning(s);
   const OTHER_SERVICE = { ...SERVICE_ACCOUNT, id: "11111111-2222-4333-8444-555555555555" };
   const PERSON = { ...SERVICE_ACCOUNT, serviceAccount: false };
   for (const [arrange, failure] of [
@@ -485,7 +468,7 @@ test("a missing mapping, another organization, a person or another service accou
     if (failure === "no_mapping")
       expect(tested.body.blocked).toContain("scoped service access token");
     expect(tested.body.blocked).not.toBeNull();
-    expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
+    expect((await s.registry.bind(inPlanning(s.w1))).definitions).toEqual([]);
   }
   expect(monitorReads(s)).toEqual([]);
   expect(s.datadog.hosts).toEqual([]);
@@ -496,12 +479,12 @@ test("a permitted aggregate reads REST without a stored Datadog key until AWS or
   const awsId = await s.connectAws();
   await s.federate(awsId);
   await s.map(SERVICE_ACCOUNT);
-  await approveChannel(s);
+  await approvePlanning(s);
   const tested = await s.call("POST", "/test", {});
   expect(tested.body.connected.readTest).toMatchObject({ ok: true, catalogOffersSearch: false });
   expect(tested.body.connected.readTest.detail).toContain("checkout@prod: 2 in scope, 3 withheld");
 
-  const bound = await s.registry.bind(inChannel(s.w1));
+  const bound = await s.registry.bind(inPlanning(s.w1));
   expect(bound.definitions.map((entry) => entry.name)).toEqual(["datadog_search_monitors"]);
   const answer = await bound.call("datadog_search_monitors", {});
   expect(answer.isError).toBeUndefined();
@@ -515,28 +498,28 @@ test("a permitted aggregate reads REST without a stored Datadog key until AWS or
     ["DD-FED-TOKEN-1", 200],
   ]);
 
-  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: false });
-  expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
-  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+  await writeExperimentalSettings(s.home, { mcpServers: true, connections: false });
+  expect((await s.registry.bind(inPlanning(s.w1))).definitions).toEqual([]);
+  await writeExperimentalSettings(s.home, { mcpServers: true, connections: true });
 
   await s.connections.disconnect(s.owner, awsId, null);
   const afterAws = await (
-    await s.registry.bind(inChannel(s.w1))
+    await s.registry.bind(inPlanning(s.w1))
   ).call("datadog_search_monitors", {});
   expect(afterAws.isError).toBe(true);
   await s.connections.disconnect(s.owner, (await s.binding()).connectionId, null);
-  expect((await s.registry.bind(inChannel(s.w1))).definitions).toEqual([]);
+  expect((await s.registry.bind(inPlanning(s.w1))).definitions).toEqual([]);
   expect(monitorReads(s)).toHaveLength(2);
 });
 
 test("the same unauthorized resource is denied under a service token and under AWS federation", async () => {
   const s = await setup();
   await s.save("ddsat_payments", { service: "payments" });
-  await approveChannel(s, "checkout@prod");
+  await approvePlanning(s, "checkout@prod");
   expect((await s.call("POST", "/test", {})).body.blocked).toBeNull();
   const awsId = await s.connectAws();
   const denied = async () => {
-    const bound = await s.registry.bind(inChannel(s.w1));
+    const bound = await s.registry.bind(inPlanning(s.w1));
     const answer = await bound.call("datadog_search_monitors", {});
     expect(answer).toMatchObject({ isError: true, text: expect.stringContaining("isn't allowed") });
   };

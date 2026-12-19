@@ -2,18 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import {
-  setExperimentShown,
-  setSettingsAdmin,
-  userSettingsPages,
-  workspacePages,
-} from "./settings-pages";
+import { setSettingsAdmin, userSettingsPages, workspacePages } from "./settings-pages";
 import type { Route } from "./route";
 import { Breadcrumb, Navigation } from "./shell";
 
 afterEach(() => {
   setSettingsAdmin(false);
-  setExperimentShown("slackAgent", false);
 });
 
 function sidebar(
@@ -134,8 +128,7 @@ test("the breadcrumb names the settings page and keeps its ancestors for screen 
   expect(crumb.querySelector("span")?.className).toContain("max-md:sr-only");
 });
 
-test("with the Slack agent switch on, Overview appears once under Workspace and never under Settings", () => {
-  setExperimentShown("slackAgent", true);
+test("Overview appears once under Workspace and never under Settings", () => {
   const route: Route = { view: "workspace", page: "overview" };
   const admin = sidebar(true, "/workspace/overview", route);
   expect(admin.filter((link) => link.text === "Overview" && link.href !== "/")).toEqual([
