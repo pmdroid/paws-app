@@ -1,3 +1,4 @@
+import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
 import {
   COST_EXPORT_RUN_PATH,
   costExportPath,
@@ -817,6 +818,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { error: "Workspace administration and a valid CSRF token are required." },
           { status: 403 },
         );
+      }
+      if (path === WORKSPACE_WEBHOOKS_PATH || path.startsWith(WORKSPACE_WEBHOOKS_PATH + "/")) {
+        const runtime = loadRuntime(secrets.statusEnv ?? process.env);
+        return manageWorkspaceWebhooks(request, {
+          store,
+          principal: access.principal,
+          secretsDir: runtime.env.paths.secretsDir,
+        });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
         const env = secrets.statusEnv ?? process.env;

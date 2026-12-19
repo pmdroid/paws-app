@@ -90,6 +90,16 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/telemetry/check", "canonical", "src/settings", {
     sample: "/api/settings/telemetry/check",
   }),
+  api("GET POST", "/api/settings/webhooks", "canonical", "src/workspace-webhooks", {
+    sample: "/api/settings/webhooks",
+    member: 403,
+  }),
+  api("DELETE", "/api/settings/webhooks/:id", "canonical", "src/workspace-webhooks", {
+    via: "/api/settings/webhooks",
+  }),
+  api("POST", "/api/settings/webhooks/:id/:action", "canonical", "src/workspace-webhooks", {
+    via: "/api/settings/webhooks",
+  }),
   api("GET", "/api/settings/mcp-servers", "canonical", "src/settings", {
     sample: "/api/settings/mcp-servers",
   }),

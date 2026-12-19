@@ -7,6 +7,7 @@ import {
   getItemPullRequestSteps,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
+  enqueueWorkspaceWebhookSteps,
   joinMergeQueueSteps,
   laneCiFailureTimeSteps,
   leaveMergeQueueSteps,
@@ -636,6 +637,19 @@ export async function mergeThroughGitHubQueue(
     queued: watch.queued,
     ...(queueCache ? { queueCache } : {}),
     isCancelled: () => mergeHeld(merge),
+    beforeEnqueue: () =>
+      store.transaction((q) =>
+        enqueueWorkspaceWebhookSteps(q, {
+          type: "pull_request.ready",
+          itemId: item.id,
+          url:
+            pull.url ??
+            `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.number}`,
+          pullNumber: pull.number,
+          head,
+          now: caps.now(),
+        }),
+      ),
     signal: published.signal,
   });
   if (await caps.stopped()) return { kind: "obsolete" };
