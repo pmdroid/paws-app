@@ -163,7 +163,6 @@ const routes: Route[] = [
       ["lease", 1_048_576],
       ["result", 1_048_576],
       ["repository-credential", 1_048_576],
-      ["request", 65_536],
     ] as const
   ).map(([kind, limit]) => ({
     name: `runner-helpers /v1/helper-commands/h1/${kind}`,
@@ -267,4 +266,12 @@ test("runner-control refuses a malformed content length before reading", async (
     const response = await route.handle(post(route, "{}", { "content-length": "2x" }));
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
+});
+
+test("the retired Slack helper request endpoint is not routed", async () => {
+  const request = new Request("https://paws.test/v1/helper-commands/h1/request", {
+    method: "POST",
+    body: "{}",
+  });
+  expect(await helpers.fetch(request, RUNNER)).toBeNull();
 });
