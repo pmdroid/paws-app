@@ -252,6 +252,7 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
+import { loadBuiltInPlugins } from "./plugins";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -693,6 +694,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
+  const plugins = loadBuiltInPlugins();
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -2006,18 +2008,28 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
-      doctor: () =>
-        realProbe(envSource, store, githubGitReader).then(
-          async (probe) =>
-            doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
+      doctor: async () => {
+        const names = plugins.list().map(({ kind, name, version }) => `${kind}:${name}@${version}`);
+        const check = {
+          name: "Built-in plugins",
+          ok: true,
+          detail: names.join(", ") || "None installed",
+        };
+        return realProbe(envSource, store, githubGitReader).then(
+          async (probe) => [
+            ...doctorChecks(probe, { deployLagUnavailable: await deployLagUnavailable(deployLag) }),
+            check,
+          ],
           (error: unknown) => [
             {
               name: "doctor",
               ok: false,
               detail: error instanceof Error ? error.message : String(error),
             },
+            check,
           ],
-        ),
+        );
+      },
       vmProviderChecks: {
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
         nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
