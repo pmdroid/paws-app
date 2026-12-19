@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,8 @@ import { workspaceWebhookDeliverer } from "./delivery";
 test("admin challenge enables only scoped, minimal delivery and rotation fences existing jobs", async () => {
   const { db, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "paws-webhooks-"));
+  const workspaceId = randomUUID();
+  const otherWorkspaceId = randomUUID();
   const project = "11111111-1111-4111-8111-111111111111";
   const issue = "22222222-2222-4222-8222-222222222222";
   const head = "a".repeat(40);
@@ -21,12 +23,12 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
       yield* q.exec(
         q.orm
           .insert(workspace)
-          .values({ id: "w1", linearOrganizationId: "o1", name: "w1", createdAt: 0 }),
+          .values({ id: workspaceId, linearOrganizationId: "o1", name: "w1", createdAt: 0 }),
       );
       yield* q.exec(
         q.orm
           .insert(linearProjectTeam)
-          .values({ workspaceId: "w1", projectId: project, teamId: "t1", seenAt: 1 }),
+          .values({ workspaceId, projectId: project, teamId: "t1", seenAt: 1 }),
       );
       yield* q.exec(
         q.orm.insert(linearSession).values({
@@ -92,7 +94,7 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
       }) as typeof fetch,
     };
     const principal = {
-      workspaceId: "w1",
+      workspaceId,
       role: "admin" as const,
       userId: "u1",
       authenticatedAt: 0,
@@ -113,7 +115,9 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
       projectId: project,
       events: ["question.opened", "pull_request.ready"],
     };
-    expect((await call("POST", "", input, { ...principal, workspaceId: "w2" })).status).toBe(400);
+    expect(
+      (await call("POST", "", input, { ...principal, workspaceId: otherWorkspaceId })).status,
+    ).toBe(400);
     const created = await call("POST", "", input);
     expect(created.status).toBe(201);
     expect(created.headers.get("cache-control")).toBe("no-store");
@@ -136,9 +140,9 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
     const listed = await (await call("GET")).text();
     expect(listed).not.toContain(secret);
     expect(listed).not.toContain("encryptedSecret");
-    expect((await call("GET", path, undefined, { ...principal, workspaceId: "w2" })).status).toBe(
-      404,
-    );
+    expect(
+      (await call("GET", path, undefined, { ...principal, workspaceId: otherWorkspaceId })).status,
+    ).toBe(404);
     const queue = () =>
       db.transaction(function* (q) {
         yield* enqueueWorkspaceWebhookSteps(q, {
