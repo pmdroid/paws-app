@@ -63,13 +63,13 @@ export const routes: readonly string[] = `
 /api/settings/storage/check
 /api/settings/telemetry
 /api/settings/telemetry/check
-/api/settings/webhooks
-/api/settings/webhooks/:id
-/api/settings/webhooks/:id/:action
 /api/settings/time-limits
 /api/settings/vm-providers
 /api/settings/vm-providers/check
 /api/settings/vm-sizes
+/api/settings/webhooks
+/api/settings/webhooks/:id
+/api/settings/webhooks/:id/:action
 `
   .trim()
   .split("\n");
