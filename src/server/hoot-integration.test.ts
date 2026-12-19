@@ -19,7 +19,7 @@ const ownerId = "10000000-0000-4000-8000-000000000004";
 const appId = "10000000-0000-4000-8000-000000000005";
 const scope = { organizationId, teamId, projectId };
 const env = {
-  PAWS_HOOT_TOKEN_SHA256: createHash("sha256").update(token).digest("hex"),
+  PAWS_HOOT_TOKEN_SHA256: "de150b3758af859b55b81dfb7c1989371058a4f85dc30d4da6d80323d3c51c45",
   PAWS_HOOT_ORGANIZATION_ID: organizationId,
   PAWS_HOOT_TEAM_ID: teamId,
   PAWS_HOOT_PROJECT_ID: projectId,
@@ -124,6 +124,73 @@ test("feature defaults off, partial config rejects, and browser credentials cann
   expect((await route(request(HOOT_CONNECTION_PATH, { auth: "b".repeat(64) }))).status).toBe(401);
   expect(routeHootIntegration(request("/api/issues"), route)).toBeUndefined();
   expect(calls).toEqual([]);
+});
+
+test("a configured digest cannot move to another scope or sponsor", async () => {
+  const { tracker, calls } = fake();
+  const otherId = "10000000-0000-4000-8000-000000000006";
+  let authorizations = 0;
+  const authorize = async () => {
+    authorizations++;
+    return true;
+  };
+  for (const key of [
+    "PAWS_HOOT_ORGANIZATION_ID",
+    "PAWS_HOOT_TEAM_ID",
+    "PAWS_HOOT_PROJECT_ID",
+    "PAWS_HOOT_OWNER_ID",
+  ] as const) {
+    const moved = createHootIntegration({
+      config: loadHootIntegration({ ...env, [key]: otherId }),
+      store: store.db,
+      tracker,
+      authorize,
+    });
+    const connection = await moved(request(HOOT_CONNECTION_PATH));
+    expect(connection.status).toBe(401);
+    expect(connection.headers.get("cache-control")).toBe("no-store");
+    expect(
+      (
+        await moved(
+          request(HOOT_ISSUES_PATH, {
+            method: "POST",
+            body: body("3".repeat(64)),
+          }),
+        )
+      ).status,
+    ).toBe(401);
+  }
+  const unscoped = createHootIntegration({
+    config: loadHootIntegration({
+      ...env,
+      PAWS_HOOT_TOKEN_SHA256: createHash("sha256").update(token).digest("hex"),
+    }),
+    store: store.db,
+    tracker,
+    authorize,
+  });
+  expect((await unscoped(request(HOOT_CONNECTION_PATH))).status).toBe(401);
+  expect(authorizations).toBe(0);
+  expect(calls).toEqual([]);
+});
+
+test("rotation accepts the new bearer on the same grant and rejects the old bearer", async () => {
+  const { tracker, calls } = fake();
+  const nextToken = "b".repeat(64);
+  const route = createHootIntegration({
+    config: loadHootIntegration({
+      ...env,
+      PAWS_HOOT_TOKEN_SHA256: "b4e52fa3c693cadfdad96f43d4bd494c08e3c98416162597c1178a748371a539",
+    }),
+    store: store.db,
+    tracker,
+    authorize: async () => true,
+  });
+  expect((await route(request(HOOT_CONNECTION_PATH))).status).toBe(401);
+  expect(calls).toHaveLength(0);
+  const current = await route(request(HOOT_CONNECTION_PATH, { auth: nextToken }));
+  expect(current.status).toBe(200);
+  expect(await current.json()).toEqual({ ok: true });
 });
 
 test("routes use verified destination, freshly authorized sponsor and no-store responses", async () => {

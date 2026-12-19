@@ -198,12 +198,10 @@ approval before issuing a write.
 
 Set all five values in the Paws web service environment:
 
-- `PAWS_HOOT_TOKEN_SHA256`: SHA-256 digest of a **new, random** 64-character
-  lowercase hexadecimal token. Generate the token with `openssl rand -hex 32`
-  and put the token itself into Hoot's encrypted Paws connection, not Paws.
-  To compute the Paws setting, pass the token without a newline to
-  `openssl dgst -sha256` and copy just the hex digest. Treat the token like a
-  password and keep it out of command history, chat and logs.
+- `PAWS_HOOT_TOKEN_SHA256`: the scope-bound verifier for a **new, random**
+  64-character lowercase hexadecimal bearer. Only Hoot receives the bearer;
+  Paws stores the verifier, not the bearer. Generate a different bearer for
+  each grant. Keep it out of command history, chat and logs.
 - `PAWS_HOOT_ORGANIZATION_ID`, `PAWS_HOOT_TEAM_ID`, `PAWS_HOOT_PROJECT_ID`: the
   exact Linear UUIDs to allow. Only share a project appropriate for the
   channels that use this connection.
@@ -214,12 +212,38 @@ Set all five values in the Paws web service environment:
   actual approval on its side, while Paws uses the sponsor for the existing
   eligibility and attribution flow.
 
-Restart Paws and test the connection in Hoot. For rotation, replace the digest
-in Paws, restart every web instance, and replace the token in Hoot. Revoke
-access by removing all five settings and restarting every web instance. This
-does not cancel already delegated Paws issues. Neither the token nor the
-claimed Hoot requester is accepted by the Paws dashboard, runner, or webhook
-routes.
+Generate the bearer and verifier in a trusted shell. Put the four lowercase
+UUIDs into local variables `organization`, `team`, `project` and `sponsor`
+first (they are the exact values that will be configured). Use the shell's
+built-in `printf` with shell tracing off:
+
+```sh
+token=$(openssl rand -hex 32)
+printf '%s\0%s\0%s\0%s\0%s\0%s' \
+  paws-hoot-token-v1 "$organization" "$team" "$project" "$sponsor" "$token" \
+  | openssl dgst -sha256 -r
+```
+
+Store only the first output field in `PAWS_HOOT_TOKEN_SHA256`. The verifier
+hashes the six ASCII fields in that order, separated by NUL bytes, with no
+trailing separator or newline. Transfer the bearer directly from the shell
+variable to Hoot's encrypted connection using your secret handling process,
+then unset it. Do not use a verifier of the bearer alone.
+
+Restart Paws and test the connection in Hoot. To rotate on the **same scope**,
+generate a new bearer and verifier, restart every Paws web instance with the
+new verifier, and replace the stored bearer in Hoot. To **change the scope
+or sponsor**, disconnect the old Hoot connection, remove its grants and
+cancel pending approvals. Revoke the old Paws grant by removing all five
+settings and restarting every web instance. Then issue a different bearer
+and verifier for the new scope, reconnect Hoot, and approve its channel
+grants and writes again. Never recompute a verifier for an existing bearer
+under a different scope. Editing just the configured organization, team,
+project, or sponsor makes the old verifier stop accepting that bearer.
+
+Revocation does not cancel already delegated Paws issues. Neither the bearer
+nor the claimed Hoot requester is accepted by the Paws dashboard, runner,
+or webhook routes.
 
 All calls use `Authorization: Bearer <token>`, always over HTTPS:
 

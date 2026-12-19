@@ -54,6 +54,22 @@ export function loadHootIntegration(env: Record<string, string | undefined>) {
   };
 }
 
+/** The bearer may be accepted only for this exact configured grant. */
+function scopedTokenDigest(scope: HootIssueScope, ownerId: string, token: string) {
+  return createHash("sha256")
+    .update(
+      [
+        "paws-hoot-token-v1",
+        scope.organizationId,
+        scope.teamId,
+        scope.projectId,
+        ownerId,
+        token,
+      ].join("\0"),
+    )
+    .digest();
+}
+
 function identifier(value: string) {
   const match = issue.exec(value);
   return match !== null && Number(match[1]) <= 2147483647;
@@ -102,7 +118,10 @@ export function createHootIntegration(options: {
     if (!config) return fail(404, "Not found.");
     if (location.protocol !== "https:") return fail(400, "This integration requires HTTPS.");
     const token = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (!token || !timingSafeEqual(config.digest, createHash("sha256").update(token).digest()))
+    if (
+      !token ||
+      !timingSafeEqual(config.digest, scopedTokenDigest(config.scope, config.ownerId, token))
+    )
       return fail(401, "A Paws integration credential is required.");
     if (location.search) return fail(400, "Query parameters are not supported.");
     if (tracker === null || active >= 8) return unavailable();
