@@ -1,5 +1,5 @@
 export { wakeMergesBehind } from "../db";
-import { parkLeasedJobSteps, type Db, type Job } from "../db";
+import { enqueueWorkspaceWebhookSteps, parkLeasedJobSteps, type Db, type Job } from "../db";
 import type { WaitingCiCheck } from "../github";
 
 const MERGE_RETRY_POLL_MS = 10_000;
@@ -45,6 +45,8 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
+  /** Exact ready-for-review pull evidence for integrations that forbid automatic merges. */
+  manualReview?: { pullNumber: number; url: string; head: string };
 };
 
 export async function parkMerge(
@@ -64,6 +66,7 @@ export async function parkMerge(
     payload.mergeWait = {
       reason: wait.reason,
       ...(wait.message ? { message: wait.message } : {}),
+      ...(wait.manualReview ? { manualReview: wait.manualReview } : {}),
       at: now,
     };
   if (wait.reason === "merge_outcome") {
@@ -92,6 +95,27 @@ export async function parkMerge(
   if (wait.queued) {
     delete payload.ciWaitDeadline;
     if (wait.githubQueue !== undefined) payload.githubQueue = wait.githubQueue;
+    const review =
+      wait.reason === "review" && wait.manualReview?.head === wait.head
+        ? wait.manualReview
+        : undefined;
+    if (review && typeof payload.itemId === "string") {
+      const itemId = payload.itemId;
+      const runAt = now + MERGE_BACKSTOP_POLL_MS;
+      payload.ciWaitNextReadAt = runAt;
+      // An expired merge job must not announce a PR. Store the receipt and event together.
+      return store.transaction(function* (q) {
+        const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
+        if (!parked) return "lost";
+        yield* enqueueWorkspaceWebhookSteps(q, {
+          type: "pull_request.ready",
+          itemId,
+          ...review,
+          now,
+        });
+        return "parked";
+      });
+    }
     return park(store, job, now + MERGE_BACKSTOP_POLL_MS, payload, now);
   }
   const head = wait.head;
