@@ -279,7 +279,6 @@ export function createWorkspaceAssignments(options: {
         installation.organizationId,
         session.appUserId,
         { signal },
-        { teamId: issue.teamId, projectId: issue.projectId ?? null },
       );
     if (!creatorId || creatorId === session.appUserId)
       return session.creatorId === session.appUserId || creatorId === session.appUserId

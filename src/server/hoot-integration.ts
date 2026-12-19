@@ -1,8 +1,23 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { hootItemState, reserveHootIssue, type Db } from "../db";
-import type { HootIssueScope, HootIssueTracker } from "../linear";
+import { hootItemState, reserveHootWrite, type Db } from "../db";
+import {
+  HootLinearReconnect,
+  hootUserIssueId,
+  type HootIssueActor,
+  type HootIssueScope,
+  type HootIssueTracker,
+} from "../linear";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { createRateLimiter } from "../workspace";
+import {
+  createHootLinks,
+  LINEAR_CALLBACK,
+  LINK_APPROVE,
+  LINK_EXCHANGE,
+  LINK_REVOKE,
+  LINK_START,
+  type HootConfig,
+} from "./hoot-links";
 
 export const HOOT_CONNECTION_PATH = "/api/integrations/hoot/v1/connection";
 export const HOOT_ISSUES_PATH = "/api/integrations/hoot/v1/issues";
@@ -11,59 +26,84 @@ const hex = /^[0-9a-f]{64}$/;
 const issue = /^[A-Z][A-Z0-9_]{0,31}-([1-9][0-9]{0,9})$/;
 const fail = (status: number, error: string) => jsonResponse({ error }, status);
 const unavailable = () => fail(503, "Paws could not verify or complete the request.");
+const browserPath = (path: string) =>
+  path === LINEAR_CALLBACK || path.startsWith(`${LINK_APPROVE}/`);
+const servicePath = (path: string) =>
+  path === LINK_START || path === LINK_EXCHANGE || path === LINK_REVOKE;
 
-export function loadHootIntegration(env: Record<string, string | undefined>) {
+function httpsUrl(value: string | undefined, path: string) {
+  try {
+    const url = new URL(value ?? "");
+    return url.protocol === "https:" &&
+      url.pathname === path &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadHootIntegration(env: Record<string, string | undefined>): HootConfig | null {
   const {
     PAWS_HOOT_TOKEN_SHA256,
-    PAWS_HOOT_ORGANIZATION_ID,
-    PAWS_HOOT_TEAM_ID,
-    PAWS_HOOT_PROJECT_ID,
-    PAWS_HOOT_OWNER_ID,
+    PAWS_HOOT_ORGANIZATION_ID: organizationId,
+    PAWS_HOOT_TEAM_ID: teamId,
+    PAWS_HOOT_PROJECT_ID: projectId,
+    PAWS_HOOT_CALLBACK_URL,
+    PAWS_HOOT_LINEAR_CLIENT_ID: clientId,
   } = env;
   if (
     !PAWS_HOOT_TOKEN_SHA256 &&
-    !PAWS_HOOT_ORGANIZATION_ID &&
-    !PAWS_HOOT_TEAM_ID &&
-    !PAWS_HOOT_PROJECT_ID &&
-    !PAWS_HOOT_OWNER_ID
+    !organizationId &&
+    !teamId &&
+    !projectId &&
+    !PAWS_HOOT_CALLBACK_URL &&
+    !clientId
   )
     return null;
+  const callback = httpsUrl(PAWS_HOOT_CALLBACK_URL, "/auth/paws/callback");
+  const origin = httpsUrl(env.PAWS_PUBLIC_URL, "/")?.origin;
   if (
     !PAWS_HOOT_TOKEN_SHA256 ||
     !hex.test(PAWS_HOOT_TOKEN_SHA256) ||
-    !PAWS_HOOT_ORGANIZATION_ID ||
-    !uuid.test(PAWS_HOOT_ORGANIZATION_ID) ||
-    !PAWS_HOOT_TEAM_ID ||
-    !uuid.test(PAWS_HOOT_TEAM_ID) ||
-    !PAWS_HOOT_PROJECT_ID ||
-    !uuid.test(PAWS_HOOT_PROJECT_ID) ||
-    !PAWS_HOOT_OWNER_ID ||
-    !uuid.test(PAWS_HOOT_OWNER_ID)
+    !organizationId ||
+    !uuid.test(organizationId) ||
+    !teamId ||
+    !uuid.test(teamId) ||
+    !projectId ||
+    !uuid.test(projectId) ||
+    !callback ||
+    !origin ||
+    !clientId ||
+    !/^[A-Za-z0-9_-]{8,200}$/.test(clientId)
   )
     throw new Error(
-      "Configure the Hoot token digest, Linear organization, team, project and sponsor together.",
+      "Configure the Hoot verifier, Linear organization, team, project and client ID, and exact HTTPS callback/origin together.",
     );
   return {
     digest: Buffer.from(PAWS_HOOT_TOKEN_SHA256, "hex"),
-    ownerId: PAWS_HOOT_OWNER_ID,
-    scope: {
-      organizationId: PAWS_HOOT_ORGANIZATION_ID,
-      teamId: PAWS_HOOT_TEAM_ID,
-      projectId: PAWS_HOOT_PROJECT_ID,
-    },
+    scope: { organizationId, teamId, projectId },
+    callback: callback.href,
+    clientId,
+    origin,
   };
 }
 
-/** The bearer may be accepted only for this exact configured grant. */
-function scopedTokenDigest(scope: HootIssueScope, ownerId: string, token: string) {
+function scopedTokenDigest(config: HootConfig, token: string) {
+  const { organizationId, teamId, projectId } = config.scope;
   return createHash("sha256")
     .update(
       [
-        "paws-hoot-token-v1",
-        scope.organizationId,
-        scope.teamId,
-        scope.projectId,
-        ownerId,
+        "paws-hoot-token-v2",
+        organizationId,
+        teamId,
+        projectId,
+        config.callback,
+        config.clientId,
         token,
       ].join("\0"),
     )
@@ -104,38 +144,76 @@ function createInput(raw: unknown) {
 }
 
 export function createHootIntegration(options: {
-  config: ReturnType<typeof loadHootIntegration>;
+  config: HootConfig;
   tracker: HootIssueTracker | null;
   store: Db;
-  authorize: (scope: HootIssueScope, ownerId: string, signal: AbortSignal) => Promise<boolean>;
+  secretsDir: string;
+  enabled: () => Promise<boolean>;
+  member: (
+    scope: HootIssueScope,
+    principal: { workspaceId: string; userId: string },
+    signal: AbortSignal,
+  ) => Promise<HootIssueActor | null>;
+  linear?: Parameters<typeof createHootLinks>[0]["linear"];
 }) {
   const { config, tracker, store } = options;
+  const links = createHootLinks({
+    config,
+    store,
+    secretsDir: options.secretsDir,
+    member: options.member,
+    destination: async (scope, signal) => tracker?.destination(scope, signal) ?? null,
+    ...(options.linear ? { linear: options.linear } : {}),
+  });
   const writes = createRateLimiter({ name: "hoot.issue.write", limit: 12, windowMs: 60_000 });
   let active = 0;
+  async function respond(row: Awaited<ReturnType<HootIssueTracker["status"]>>) {
+    if (row === null) return fail(404, "Issue not found in the approved project.");
+    if (!identifier(row.identifier) || !uuid.test(row.id)) return unavailable();
+    const current = await hootItemState(store, { ...config.scope, id: row.id });
+    const status =
+      row.state === "completed" && current !== "merged"
+        ? "completed"
+        : row.state === "canceled"
+          ? "cancelled"
+          : !row.delegated &&
+              current !== "merged" &&
+              current !== "completed" &&
+              current !== "cancelled"
+            ? "not_started"
+            : (current ?? "delegated");
+    return jsonResponse({
+      issue_id: row.id,
+      identifier: row.identifier,
+      status,
+      url: link(row.url, row.identifier),
+    });
+  }
   return async (request: Request): Promise<Response> => {
     const location = new URL(request.url);
-    const target = location.pathname;
-    if (!config) return fail(404, "Not found.");
+    const path = location.pathname;
     if (location.protocol !== "https:") return fail(400, "This integration requires HTTPS.");
-    const token = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (
-      !token ||
-      !timingSafeEqual(config.digest, scopedTokenDigest(config.scope, config.ownerId, token))
-    )
-      return fail(401, "A Paws integration credential is required.");
-    if (location.search) return fail(400, "Query parameters are not supported.");
+    const browser = browserPath(path);
+    if (!browser) {
+      const token = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1];
+      if (!token || !timingSafeEqual(config.digest, scopedTokenDigest(config, token)))
+        return fail(401, "A Paws integration credential is required.");
+      if (location.search) return fail(400, "Query parameters are not supported.");
+    }
     if (tracker === null || active >= 8) return unavailable();
-
     active++;
     try {
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
-      if (!(await options.authorize(config.scope, config.ownerId, signal)))
-        return fail(403, "The Paws integration sponsor is not authorized.");
-      if (target === HOOT_CONNECTION_PATH && request.method === "GET")
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
+      if (!(await options.enabled())) return unavailable();
+      if (browser) return await links.browser(request, location, signal);
+      if (servicePath(path)) return await links.service(request, path, signal);
+      if (path === HOOT_CONNECTION_PATH && request.method === "GET")
         return (await tracker.destination(config.scope, signal))
           ? jsonResponse({ ok: true })
           : unavailable();
-      if (target === HOOT_ISSUES_PATH && request.method === "POST") {
+      if (path === HOOT_ISSUES_PATH && request.method === "POST") {
+        const linked = await links.current(request, signal);
+        if (!linked) return fail(401, "A linked Paws account is required.");
         const raw = await readBoundedJson(request, 64 * 1024, 5_000).catch(() => null);
         const input = createInput(raw);
         if (!input) return fail(400, "Send request_id, title and description as JSON.");
@@ -151,50 +229,39 @@ export function createHootIntegration(options: {
               },
             },
           );
-        const payloadDigest = createHash("sha256")
-          .update(JSON.stringify([input.title, input.description]))
-          .digest("hex");
-        const reserved = await reserveHootIssue(
-          store,
-          tracker.issueId(config.scope, input.requestId),
-          { ...config.scope, ownerId: config.ownerId, payloadDigest },
+        const digest = (value: unknown) =>
+          createHash("sha256").update(JSON.stringify(value)).digest("hex");
+        const key = hootUserIssueId(config.scope, linked.actor, input.requestId);
+        if (!(await reserveHootWrite(store, key, digest([input.title, input.description]))))
+          return fail(409, "That request_id was already used for different work.");
+        const delegate = await tracker.destination(config.scope, signal);
+        if (!delegate) return unavailable();
+        const issueId = await links.linear.create(
+          linked.token,
+          config.scope,
+          linked.actor,
+          delegate,
+          input,
+          signal,
+          linked.isCurrent,
         );
-        if (!reserved) return fail(409, "That request_id was already used for different work.");
-        signal.throwIfAborted();
-        return await respond(await tracker.create(config.scope, input, signal));
+        const accepted = await tracker.status(config.scope, issueId, signal);
+        return accepted ? await respond(accepted) : unavailable();
       }
-      const key = target.startsWith(`${HOOT_ISSUES_PATH}/`)
-        ? target.slice(HOOT_ISSUES_PATH.length + 1)
+      const key = path.startsWith(`${HOOT_ISSUES_PATH}/`)
+        ? path.slice(HOOT_ISSUES_PATH.length + 1)
         : "";
       if (request.method === "GET" && identifier(key))
         return await respond(await tracker.status(config.scope, key, signal));
-      if (target === HOOT_CONNECTION_PATH || target === HOOT_ISSUES_PATH || identifier(key))
+      if (path === HOOT_CONNECTION_PATH || path === HOOT_ISSUES_PATH || identifier(key))
         return fail(405, "Method not allowed.");
       return fail(404, "Not found.");
-
-      async function respond(row: Awaited<ReturnType<HootIssueTracker["status"]>>) {
-        if (row === null) return fail(404, "Issue not found in the approved project.");
-        if (!identifier(row.identifier)) return unavailable();
-        const current = await hootItemState(store, { ...config!.scope, id: row.id });
-        const status =
-          row.state === "completed" && current !== "merged"
-            ? "completed"
-            : row.state === "canceled"
-              ? "cancelled"
-              : !row.delegated &&
-                  current !== "merged" &&
-                  current !== "completed" &&
-                  current !== "cancelled"
-                ? "not_started"
-                : (current ?? "delegated");
-        return jsonResponse({
-          identifier: row.identifier,
-          status,
-          url: link(row.url, row.identifier),
-        });
+    } catch (error) {
+      if (error instanceof HootLinearReconnect) {
+        await links.invalidate(request).catch(() => false);
+        return fail(401, "Reconnect your Linear account.");
       }
-    } catch {
-      // A failed dependency can contain issue content or secrets. Return a fixed error.
+      // Do not expose provider response text or user credentials.
       return unavailable();
     } finally {
       active--;
@@ -202,7 +269,6 @@ export function createHootIntegration(options: {
   };
 }
 
-/** Keep this independent of browser sign-in, cookies and onboarding dispatch. */
 export function routeHootIntegration(
   request: Request,
   handle: ((request: Request) => Promise<Response>) | undefined,
@@ -210,7 +276,9 @@ export function routeHootIntegration(
   const path = new URL(request.url).pathname;
   return path === HOOT_CONNECTION_PATH ||
     path === HOOT_ISSUES_PATH ||
-    path.startsWith(`${HOOT_ISSUES_PATH}/`)
+    path.startsWith(`${HOOT_ISSUES_PATH}/`) ||
+    browserPath(path) ||
+    servicePath(path)
     ? (handle?.(request) ?? fail(404, "Not found."))
     : undefined;
 }

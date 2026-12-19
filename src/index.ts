@@ -2006,22 +2006,44 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               config: hootConfig,
               tracker: linear.hootIssues,
               store,
-              authorize: async (scope, ownerId, signal) => {
+              secretsDir: paths.secretsDir,
+              enabled: async () => !!workspace && !linearReconnect && !(await linearRevoked()),
+              member: async (scope, principal, signal) => {
                 if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
-                  return false;
+                  return null;
                 const current = await workspace.access;
-                if (current.organizationId !== scope.organizationId) return false;
+                if (current.organizationId !== scope.organizationId) return null;
+                const load = () =>
+                  store.run(function* (q) {
+                    const row = yield* getWorkspaceSteps(q, principal.workspaceId);
+                    return row?.organizationId === scope.organizationId
+                      ? yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId)
+                      : null;
+                  });
+                const member = await load();
+                if (
+                  !member ||
+                  !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate")
+                    .allowed
+                )
+                  return null;
                 const identity = await linear.memberships.member(
                   scope.organizationId,
-                  ownerId,
+                  member.linearUserId,
                   signal,
                 );
-                const member = await store.run(function* (q) {
-                  const row = yield* workspaceForOrganizationSteps(q, scope.organizationId);
-                  return row ? yield* workspaceLinearMemberSteps(q, row.id, ownerId) : null;
-                });
-                return canAct({ id: ownerId, teamId: scope.teamId, member, identity }, "delegate")
-                  .allowed;
+                const latest = await load();
+                return latest?.linearUserId === member.linearUserId &&
+                  canAct(
+                    { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
+                    "delegate",
+                  ).allowed
+                  ? {
+                      workspaceId: latest.workspaceId,
+                      userId: latest.userId,
+                      linearUserId: latest.linearUserId,
+                    }
+                  : null;
               },
             }),
           }

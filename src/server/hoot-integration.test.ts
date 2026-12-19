@@ -1,8 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { hootIssueOwnerSteps } from "../db";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { putWorkspaceUser, syncWorkspaceMember, workspaceMemberSteps } from "../db";
 import { tempStore } from "../../test/pglite";
-import { createHootIssueTracker, followUpSessionOwner, type TrackerAdapter } from "../linear";
+import { seed } from "../../test/pglite-fixtures";
+import { createHootIssueTracker, createHootLinearUser, type HootIssueActor } from "../linear";
+import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
 import {
   createHootIntegration,
   HOOT_CONNECTION_PATH,
@@ -10,344 +15,425 @@ import {
   loadHootIntegration,
   routeHootIntegration,
 } from "./hoot-integration";
+import {
+  LINEAR_CALLBACK,
+  LINK_APPROVE,
+  LINK_EXCHANGE,
+  LINK_REVOKE,
+  LINK_START,
+  USER_GRANT,
+} from "./hoot-links";
 
 const token = "a".repeat(64);
 const organizationId = "10000000-0000-4000-8000-000000000001";
 const teamId = "10000000-0000-4000-8000-000000000002";
 const projectId = "10000000-0000-4000-8000-000000000003";
-const ownerId = "10000000-0000-4000-8000-000000000004";
 const appId = "10000000-0000-4000-8000-000000000005";
-const scope = { organizationId, teamId, projectId };
+const linearUserId = "10000000-0000-4000-8000-000000000006";
+const actor = { workspaceId: "workspace", userId: "member", linearUserId };
+const userToken = "synthetic-oauth-write-token";
+const origin = "https://paws.test";
+const callback = "https://hoot.test/auth/paws/callback";
+const client = "fixture_issue_client";
+const sha = (v: string, encoding: "hex" | "base64url" = "hex") =>
+  createHash("sha256").update(v).digest(encoding);
+const verifierDigest = (bearer: string) =>
+  sha(
+    ["paws-hoot-token-v2", organizationId, teamId, projectId, callback, client, bearer].join("\0"),
+  );
 const env = {
-  PAWS_HOOT_TOKEN_SHA256: "de150b3758af859b55b81dfb7c1989371058a4f85dc30d4da6d80323d3c51c45",
+  PAWS_HOOT_TOKEN_SHA256: verifierDigest(token),
   PAWS_HOOT_ORGANIZATION_ID: organizationId,
   PAWS_HOOT_TEAM_ID: teamId,
   PAWS_HOOT_PROJECT_ID: projectId,
-  PAWS_HOOT_OWNER_ID: ownerId,
+  PAWS_HOOT_CALLBACK_URL: callback,
+  PAWS_HOOT_LINEAR_CLIENT_ID: client,
+  PAWS_PUBLIC_URL: origin,
 };
 const config = loadHootIntegration(env)!;
+const state = "s".repeat(43);
+const proof = "p".repeat(43);
+const code_challenge = sha(proof, "base64url");
 
 let store: Awaited<ReturnType<typeof tempStore>>;
+let secretsDir: string;
+let browser: Awaited<ReturnType<typeof issueWorkspaceSession>>;
+let other: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 beforeAll(async () => {
   store = await tempStore();
+  secretsDir = await mkdtemp(join(tmpdir(), "paws-hoot-link-"));
+  const now = Date.now();
+  await seed(store.db, (q) =>
+    q.orm.insert(q.t.workspace).values({
+      id: actor.workspaceId,
+      linearOrganizationId: organizationId,
+      name: "Example",
+      createdAt: now,
+    }),
+  );
+  for (const user of [actor, { ...actor, userId: "other", linearUserId: "another-linear-id" }]) {
+    await putWorkspaceUser(store.db, {
+      id: user.userId,
+      linearUserId: user.linearUserId,
+      name: user.userId,
+      email: `${user.userId}@example.test`,
+    });
+    await syncWorkspaceMember(store.db, {
+      workspaceId: user.workspaceId,
+      userId: user.userId,
+      role: "member",
+      active: true,
+      teamIds: [teamId],
+      now,
+    });
+  }
+  browser = await issueWorkspaceSession(store.db, { ...actor, now });
+  other = await issueWorkspaceSession(store.db, { ...actor, userId: "other", now });
 });
 afterAll(async () => {
   await store?.close();
+  if (secretsDir) await rm(secretsDir, { recursive: true, force: true });
 });
 
-function request(
-  path: string,
-  { method = "GET", auth = token, body }: { method?: string; auth?: string; body?: unknown } = {},
-) {
-  return new Request(`https://paws.test${path}`, {
-    method,
-    headers: { authorization: `Bearer ${auth}`, "content-type": "application/json" },
+function service(path: string, body?: unknown, grant?: string, bearer = token) {
+  return new Request(origin + path, {
+    method: body !== undefined || grant ? "POST" : "GET",
+    headers: {
+      authorization: `Bearer ${bearer}`,
+      "content-type": "application/json",
+      ...(grant ? { [USER_GRANT]: grant } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
-const body = (request_id: string) => ({
+const write = (request_id = "1".repeat(64)) => ({
   request_id,
   title: "Demo work",
   description: "Test only.",
 });
+const cookie = (session: typeof browser) => workspaceSessionCookie(session.token).split(";")[0]!;
 
-function fake() {
-  const calls: { name: string; args?: Record<string, unknown> }[] = [];
+function fixture(configOverride = config, renew = false) {
+  const calls: { name: string; args?: Record<string, unknown>; user?: boolean }[] = [];
   const organization = { id: organizationId };
   const viewer = { id: appId, app: true, organization };
-  let issue: Record<string, unknown> | null = null;
+  const person = { id: linearUserId, app: false, guest: false, active: true, organization };
+  let row: Record<string, unknown> | null = null;
+  let activeMember = true;
   let lostReply = false;
+  let refreshes = 0;
+  let rejectRefresh = false;
+  const rotatedToken = "synthetic-oauth-rotated-token";
+  function record(document: string, args: Record<string, unknown> | undefined, user: boolean) {
+    const name = document.split("(")[0]!.split(" ")[1]!.trim();
+    calls.push({ name, ...(args && { args }), user });
+    return name;
+  }
   const tracker = createHootIssueTracker({
     async query(document, args) {
-      const name = document.split("(")[0]!.split(" ")[1]!;
-      calls.push({ name, ...(args && { args }) });
-      switch (name) {
+      switch (record(document, args, false)) {
         case "HootIssueDestination":
           return { viewer, projects: { nodes: [{ id: projectId }] } };
-        case "AgentIssueExisting":
         case "HootIssueStatus":
-          // Deliberately ignore the filter, proving the adapter rechecks scope locally.
-          return { viewer, issues: { nodes: issue ? [issue] : [] } };
-        case "AgentIssueCreate": {
-          const value = args?.input as Record<string, string>;
-          issue = {
-            id: value.id,
-            identifier: "DEMO-42",
-            url: "https://linear.app/example/issue/DEMO-42/demo-work",
-            team: { id: value.teamId },
-            project: { id: value.projectId },
-            delegate: { id: value.delegateId },
-            state: { type: "unstarted" },
-          };
-          if (lostReply) throw new Error("private provider detail");
-          return { issueCreate: { success: true, issue } };
-        }
+          return { viewer, issues: { nodes: row ? [row] : [] } };
         default:
-          throw new Error("Unexpected synthetic Linear operation.");
+          throw new Error("Unexpected synthetic app query.");
       }
     },
   });
-  return {
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith("/oauth/token")) {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get("grant_type") === "refresh_token") {
+        refreshes++;
+        expect(form.get("refresh_token")).toBe("synthetic-refresh-1");
+        if (rejectRefresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
+        return Response.json({
+          access_token: rotatedToken,
+          refresh_token: "synthetic-refresh-2",
+          expires_in: 3600,
+          scope: "read issues:create",
+        });
+      }
+      expect(form.get("grant_type")).toBe("authorization_code");
+      expect(form.get("redirect_uri")).toBe(origin + LINEAR_CALLBACK);
+      expect(form.get("code_verifier")).toHaveLength(43);
+      return Response.json({
+        access_token: userToken,
+        ...(renew ? { refresh_token: "synthetic-refresh-1" } : {}),
+        expires_in: renew ? 61 : 3600,
+        scope: "read issues:create",
+      });
+    }
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      `Bearer ${refreshes ? rotatedToken : userToken}`,
+    );
+    const { query, variables } = JSON.parse(String(init?.body)) as {
+      query: string;
+      variables: Record<string, unknown>;
+    };
+    switch (record(query, variables, true)) {
+      case "HootIssueUser":
+        return Response.json({ data: { viewer: person } });
+      case "HootExistingUserIssue":
+        return Response.json({ data: { issues: { nodes: row ? [row] : [] } } });
+      case "HootUserIssueCreate": {
+        const value = variables.input as Record<string, string>;
+        row = {
+          id: value.id,
+          identifier: "DEMO-42",
+          url: "https://linear.app/example/issue/DEMO-42/detail",
+          team: { id: value.teamId },
+          project: { id: value.projectId },
+          creator: { id: person.id },
+          delegate: { id: value.delegateId },
+          state: { type: "unstarted" },
+        };
+        if (lostReply) throw new Error("Uncertain user write");
+        return Response.json({ data: { issueCreate: { success: true, issue: row } } });
+      }
+      default:
+        throw new Error("Unexpected synthetic Linear user query.");
+    }
+  }) as typeof fetch;
+  const linear = createHootLinearUser({
+    clientId: client,
+    redirectUri: origin + LINEAR_CALLBACK,
+    fetch: fakeFetch,
+  });
+  const route = createHootIntegration({
+    config: configOverride,
     tracker,
+    store: store.db,
+    secretsDir,
+    linear,
+    enabled: async () => true,
+    member: async (scope, principal): Promise<HootIssueActor | null> => {
+      if (!activeMember || scope.organizationId !== organizationId) return null;
+      const current = await store.db.run((q) =>
+        workspaceMemberSteps(q, principal.workspaceId, principal.userId),
+      );
+      return current?.active && current.teamIds.includes(teamId)
+        ? {
+            workspaceId: current.workspaceId,
+            userId: current.userId,
+            linearUserId: current.linearUserId,
+          }
+        : null;
+    },
+  });
+  return {
+    route,
     calls,
-    organization,
-    put(delta: Record<string, unknown>) {
-      issue = { ...issue, ...delta };
-    },
-    loseCreateReply() {
-      lostReply = true;
-    },
+    person,
+    loseReply: () => (lostReply = true),
+    revokeMember: () => (activeMember = false),
+    rejectRefresh: () => (rejectRefresh = true),
+    refreshCount: () => refreshes,
+    updateIssue: (delta: Record<string, unknown>) => (row = { ...row, ...delta }),
   };
 }
 
-test("feature defaults off, partial config rejects, and browser credentials cannot authorize", async () => {
+async function start(route: ReturnType<typeof fixture>["route"]) {
+  const response = await route(service(LINK_START, { state, code_challenge }));
+  expect(response.status).toBe(200);
+  const url = new URL(((await response.json()) as { authorization_url: string }).authorization_url);
+  expect(url.origin).toBe(origin);
+  expect(url.pathname.startsWith(`${LINK_APPROVE}/`)).toBe(true);
+  expect(url.search).toBe("");
+  return url;
+}
+function authorize(
+  url: URL,
+  session = browser,
+  requestOrigin = origin,
+  csrf = session.session.csrfToken,
+) {
+  return new Request(url.href, {
+    method: "POST",
+    headers: {
+      origin: requestOrigin,
+      cookie: cookie(session),
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ csrf, decision: "allow" }),
+  });
+}
+async function approve(route: ReturnType<typeof fixture>["route"], url: URL) {
+  const permission = await route(authorize(url));
+  expect(permission.status).toBe(303);
+  const linear = new URL(permission.headers.get("location")!);
+  expect(linear.origin).toBe("https://linear.app");
+  expect(linear.searchParams.get("actor")).toBe("user");
+  expect(linear.searchParams.get("scope")).toBe("read,issues:create");
+  expect(linear.searchParams.get("code_challenge_method")).toBe("S256");
+  return new URL(
+    origin +
+      LINEAR_CALLBACK +
+      `?code=synthetic-provider-code&state=${linear.searchParams.get("state")}`,
+  );
+}
+async function mintCode(route: ReturnType<typeof fixture>["route"], resume: URL) {
+  const returned = await route(new Request(resume.href, { headers: { cookie: cookie(browser) } }));
+  expect(returned.status).toBe(303);
+  const target = new URL(returned.headers.get("location")!);
+  expect(target.origin + target.pathname).toBe(callback);
+  expect([...target.searchParams.keys()].sort()).toEqual(["code", "state"]);
+  expect(target.searchParams.get("state")).toBe(state);
+  return target.searchParams.get("code")!;
+}
+async function exchange(
+  route: ReturnType<typeof fixture>["route"],
+  code: string,
+  code_verifier = proof,
+) {
+  return route(service(LINK_EXCHANGE, { code, code_verifier }));
+}
+
+test("service credentials stay exact-scope and never authorize a user write on their own", async () => {
   expect(loadHootIntegration({})).toBeNull();
   expect(() =>
-    loadHootIntegration({ PAWS_HOOT_TOKEN_SHA256: env.PAWS_HOOT_TOKEN_SHA256 }),
+    loadHootIntegration({ ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" }),
   ).toThrow();
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_TEAM_ID: "DEMO" })).toThrow();
-  const { tracker, calls } = fake();
-  const route = createHootIntegration({
-    config,
-    store: store.db,
-    tracker,
-    authorize: async () => true,
-  });
-  const off = await routeHootIntegration(request(HOOT_CONNECTION_PATH), undefined);
-  expect(off?.status).toBe(404);
-  const http = new Request(`http://paws.test${HOOT_CONNECTION_PATH}`);
-  expect((await route(http)).status).toBe(400);
-  const browser = new Request(`https://paws.test${HOOT_CONNECTION_PATH}`, {
-    headers: { cookie: "paws_session=not-a-bearer" },
-  });
-  expect((await route(browser)).status).toBe(401);
-  expect((await route(request(HOOT_CONNECTION_PATH, { auth: "b".repeat(64) }))).status).toBe(401);
-  expect(routeHootIntegration(request("/api/issues"), route)).toBeUndefined();
+  const { route, calls } = fixture();
+  expect((await routeHootIntegration(service(HOOT_CONNECTION_PATH), undefined))?.status).toBe(404);
+  expect(
+    (
+      await route(
+        new Request(origin + HOOT_CONNECTION_PATH, { headers: { cookie: cookie(browser) } }),
+      )
+    ).status,
+  ).toBe(401);
+  expect((await route(service(HOOT_ISSUES_PATH, write()))).status).toBe(401);
   expect(calls).toEqual([]);
-});
-
-test("a configured digest cannot move to another scope or sponsor", async () => {
-  const { tracker, calls } = fake();
-  const otherId = "10000000-0000-4000-8000-000000000006";
-  let authorizations = 0;
-  const authorize = async () => {
-    authorizations++;
-    return true;
-  };
   for (const key of [
     "PAWS_HOOT_ORGANIZATION_ID",
     "PAWS_HOOT_TEAM_ID",
     "PAWS_HOOT_PROJECT_ID",
-    "PAWS_HOOT_OWNER_ID",
   ] as const) {
-    const moved = createHootIntegration({
-      config: loadHootIntegration({ ...env, [key]: otherId }),
-      store: store.db,
-      tracker,
-      authorize,
-    });
-    const connection = await moved(request(HOOT_CONNECTION_PATH));
-    expect(connection.status).toBe(401);
-    expect(connection.headers.get("cache-control")).toBe("no-store");
-    expect(
-      (
-        await moved(
-          request(HOOT_ISSUES_PATH, {
-            method: "POST",
-            body: body("3".repeat(64)),
-          }),
-        )
-      ).status,
-    ).toBe(401);
+    const moved = fixture(loadHootIntegration({ ...env, [key]: linearUserId })!);
+    expect((await moved.route(service(HOOT_CONNECTION_PATH))).status).toBe(401);
+    expect(moved.calls).toEqual([]);
   }
-  const unscoped = createHootIntegration({
-    config: loadHootIntegration({
-      ...env,
-      PAWS_HOOT_TOKEN_SHA256: createHash("sha256").update(token).digest("hex"),
-    }),
-    store: store.db,
-    tracker,
-    authorize,
-  });
-  expect((await unscoped(request(HOOT_CONNECTION_PATH))).status).toBe(401);
-  expect(authorizations).toBe(0);
-  expect(calls).toEqual([]);
+  const ok = await route(service(HOOT_CONNECTION_PATH));
+  expect(await ok.json()).toEqual({ ok: true });
+  expect(ok.headers.get("cache-control")).toBe("no-store");
 });
 
-test("rotation accepts the new bearer on the same grant and rejects the old bearer", async () => {
-  const { tracker, calls } = fake();
-  const nextToken = "b".repeat(64);
-  const route = createHootIntegration({
-    config: loadHootIntegration({
-      ...env,
-      PAWS_HOOT_TOKEN_SHA256: "b4e52fa3c693cadfdad96f43d4bd494c08e3c98416162597c1178a748371a539",
-    }),
-    store: store.db,
-    tracker,
-    authorize: async () => true,
-  });
-  expect((await route(request(HOOT_CONNECTION_PATH))).status).toBe(401);
-  expect(calls).toHaveLength(0);
-  const current = await route(request(HOOT_CONNECTION_PATH, { auth: nextToken }));
-  expect(current.status).toBe(200);
-  expect(await current.json()).toEqual({ ok: true });
-});
-
-test("routes use verified destination, freshly authorized sponsor and no-store responses", async () => {
-  const { tracker, calls, organization } = fake();
-  let allowed = false;
-  const route = createHootIntegration({
-    config,
-    store: store.db,
-    tracker,
-    authorize: async (requestedScope, sponsor) => {
-      expect(requestedScope).toEqual(scope);
-      expect(sponsor).toBe(ownerId);
-      return allowed;
-    },
-  });
-  expect((await route(request(HOOT_CONNECTION_PATH))).status).toBe(403);
-  expect(calls).toEqual([]);
-  allowed = true;
-  const connection = await route(request(HOOT_CONNECTION_PATH));
-  expect(connection.status).toBe(200);
-  expect(await connection.json()).toEqual({ ok: true });
-  expect(connection.headers.get("cache-control")).toBe("no-store");
-  expect(calls[0]?.args).toEqual({
-    filter: { id: { eq: projectId }, accessibleTeams: { some: { id: { eq: teamId } } } },
-  });
-  organization.id = "other-org";
-  const denied = await route(request(HOOT_CONNECTION_PATH));
-  expect(denied.status).toBe(503);
-  expect(await denied.json()).toEqual({ error: "Paws could not verify or complete the request." });
-});
-
-test("same approved write yields one issue, records a scoped owner and rejects key reuse", async () => {
-  const { tracker, calls, put } = fake();
-  const route = createHootIntegration({
-    config,
-    store: store.db,
-    tracker,
-    authorize: async () => true,
-  });
-  const write = body("1".repeat(64));
-  const submit = (payload: unknown) =>
-    route(request(HOOT_ISSUES_PATH, { method: "POST", body: payload }));
-
-  expect((await submit({ ...write, project_id: "injected" })).status).toBe(400);
-  expect((await submit({ ...write, description: "invalid\0" })).status).toBe(400);
-  expect((await submit({ ...write, request_id: "x" })).status).toBe(400);
-  expect(calls).toHaveLength(0);
-  const first = await submit(write);
-  expect(first.status).toBe(200);
-  expect(await first.json()).toEqual({
+test("browser consent requires sign-in and CSRF; real user token remains server-side and grant is single-use", async () => {
+  const { route, calls, updateIssue, loseReply } = fixture();
+  const url = await start(route);
+  expect((await route(new Request(url.href))).status).toBe(401);
+  const screen = await route(new Request(url.href, { headers: { cookie: cookie(browser) } }));
+  expect(await screen.text()).toContain("Continue to Linear");
+  expect(screen.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  expect((await route(authorize(url, browser, "https://wrong.test"))).status).toBe(403);
+  expect((await route(authorize(url, browser, origin, "wrong-csrf"))).status).toBe(403);
+  const resume = await approve(route, url);
+  expect(
+    (await route(new Request(resume.href, { headers: { cookie: cookie(other) } }))).status,
+  ).toBe(403);
+  const code = await mintCode(route, resume);
+  expect(
+    (await route(new Request(resume.href, { headers: { cookie: cookie(browser) } }))).status,
+  ).toBe(403);
+  expect((await exchange(route, code, "q".repeat(43))).status).toBe(401);
+  const outcomes = await Promise.all([exchange(route, code), exchange(route, code)]);
+  expect(outcomes.map((outcome) => outcome.status).sort()).toEqual([200, 401]);
+  const granted = outcomes.find((outcome) => outcome.status === 200)!;
+  const grantBody = await granted.text();
+  expect(grantBody).not.toContain(userToken);
+  const { user_grant, expires_at } = JSON.parse(grantBody) as {
+    user_grant: string;
+    expires_at: number;
+  };
+  expect(user_grant).toHaveLength(43);
+  expect(expires_at).toBeGreaterThan(Date.now());
+  const rows = await store.db.run((q) => q.all(q.orm.select().from(q.t.setting)));
+  expect(JSON.stringify(rows)).not.toContain(userToken);
+  expect(JSON.stringify(rows)).not.toContain(user_grant);
+  expect(
+    (await route(service(HOOT_ISSUES_PATH, { ...write(), owner: "other" }, user_grant))).status,
+  ).toBe(400);
+  loseReply();
+  const created = await route(service(HOOT_ISSUES_PATH, write(), user_grant));
+  expect(await created.json()).toEqual({
+    issue_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     identifier: "DEMO-42",
     status: "delegated",
     url: "https://linear.app/example/issue/DEMO-42",
   });
-  expect((await submit(write)).status).toBe(200);
-  expect((await submit({ ...write, title: "Changed" })).status).toBe(409);
-  const id = tracker.issueId(scope, write.request_id);
-  const creates = calls.filter((call) => call.name === "AgentIssueCreate");
-  expect(creates.map((call) => call.args)).toEqual([
-    {
-      input: {
-        id,
-        teamId,
-        projectId,
-        title: write.title,
-        description: write.description,
-        delegateId: appId,
-      },
-    },
-  ]);
-  expect(await store.db.run((q) => hootIssueOwnerSteps(q, { id, ...scope }))).toBe(ownerId);
-  const trackerBrief: Pick<TrackerAdapter, "readBriefIssue"> = {
-    readBriefIssue: async () => ({
-      issue: {
-        source: "linear",
-        issueId: id,
-        identifier: "DEMO-42",
-        title: "Synthetic issue",
-        description: null,
-        acceptanceCriteria: null,
-      },
-      creatorId: appId,
-      parent: null,
-      projectOverview: "",
-    }),
-  };
+  expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(200);
   expect(
-    await followUpSessionOwner(store.db, trackerBrief, id, organizationId, appId, undefined, scope),
-  ).toBe(ownerId);
-  expect(
-    await followUpSessionOwner(store.db, trackerBrief, id, organizationId, appId, undefined, {
-      ...scope,
-      projectId: "different-project",
-    }),
-  ).toBeNull();
-
-  put({ project: { id: "other-project" } });
-  const lookup = await route(request(`${HOOT_ISSUES_PATH}/DEMO-42`));
-  expect(lookup.status).toBe(404);
-  expect((await submit(write)).status).toBe(503);
-  expect(calls.filter((call) => call.name === "AgentIssueCreate")).toHaveLength(1);
+    (await route(service(HOOT_ISSUES_PATH, { ...write(), title: "Changed" }, user_grant))).status,
+  ).toBe(409);
+  const [mutation] = calls.filter((call) => call.name === "HootUserIssueCreate");
+  expect(mutation?.user).toBe(true);
+  expect(mutation?.args?.input).toMatchObject({ teamId, projectId, delegateId: appId });
+  expect(mutation?.args?.input).not.toHaveProperty("createAsUser");
+  expect(mutation?.args?.input).not.toHaveProperty("assigneeId");
+  expect(calls.filter((call) => call.name === "HootUserIssueCreate")).toHaveLength(1);
+  updateIssue({ project: { id: "different" } });
+  expect((await route(service(`${HOOT_ISSUES_PATH}/DEMO-42`))).status).toBe(404);
+  expect((await route(service(LINK_REVOKE, undefined, user_grant))).status).toBe(200);
+  expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(401);
 });
 
-test("a lost response reconciles the stable Linear UUID; native phase and safe links are projected", async () => {
-  const { tracker, calls, put, loseCreateReply } = fake();
-  const route = createHootIntegration({
-    config,
-    store: store.db,
-    tracker,
-    authorize: async () => true,
-  });
-  loseCreateReply();
-  const write = body("2".repeat(64));
-  const created = await route(request(HOOT_ISSUES_PATH, { method: "POST", body: write }));
-  expect(created.status).toBe(200);
-  expect(calls.filter((call) => call.name === "AgentIssueCreate")).toHaveLength(1);
-  const id = tracker.issueId(scope, write.request_id);
-  await store.db.transaction(function* (q) {
-    const { linearSession, workItem } = q.t;
-    yield* q.exec(
-      q.orm.insert(linearSession).values({
-        sessionId: "own",
-        issueId: id,
-        organizationId,
-        teamId,
-        createdAt: 1,
-      }),
-    );
-    yield* q.exec(
-      q.orm.insert(linearSession).values({
-        sessionId: "foreign",
-        issueId: id,
-        organizationId: "foreign",
-        teamId,
-        createdAt: 2,
-      }),
-    );
-    const fields = {
-      delegationId: "synthetic",
-      linearIssueId: id,
-      linearIdentifier: "DEMO-42",
-      linearProjectId: projectId,
-      title: "Synthetic issue",
-      branchName: "paws/demo",
-      position: 0,
-    };
-    yield* q.exec(
-      q.orm.insert(workItem).values([
-        { ...fields, id: "own", sessionKey: "own", state: "verifying", createdAt: 1 },
-        { ...fields, id: "foreign", sessionKey: "foreign", state: "merged", createdAt: 2 },
-      ]),
-    );
-  });
-  put({ url: "https://linear.app.attacker.test/example/issue/DEMO-42" });
-  const found = await route(request(`${HOOT_ISSUES_PATH}/DEMO-42`));
-  expect(await found.json()).toEqual({ identifier: "DEMO-42", status: "verifying", url: null });
-  expect(found.headers.get("cache-control")).toBe("no-store");
-  expect((await route(request(`${HOOT_ISSUES_PATH}/DEMO-2147483648`))).status).toBe(404);
-  expect((await route(request(`${HOOT_ISSUES_PATH}/DEMO-42?project=other`))).status).toBe(400);
+test("the Linear callback cannot mint a grant for a different account; members are rechecked on every write", async () => {
+  const wrong = fixture();
+  const resume = await approve(wrong.route, await start(wrong.route));
+  wrong.person.id = "different-linear-account";
+  const blocked = await wrong.route(
+    new Request(resume.href, { headers: { cookie: cookie(browser) } }),
+  );
+  expect(blocked.status).toBe(503);
+  expect(blocked.headers.get("location")).toBeNull();
+
+  const switched = fixture();
+  const code = await mintCode(
+    switched.route,
+    await approve(switched.route, await start(switched.route)),
+  );
+  const accepted = await exchange(switched.route, code);
+  const { user_grant } = (await accepted.json()) as { user_grant: string };
+  switched.revokeMember();
+  expect(
+    (await switched.route(service(HOOT_ISSUES_PATH, write("2".repeat(64)), user_grant))).status,
+  ).toBe(401);
+  expect(switched.calls.some((call) => call.name === "HootUserIssueCreate")).toBe(false);
+});
+
+test("expired-near access rotates once across concurrent writes without exposing the Linear pair", async () => {
+  const f = fixture(config, true);
+  const code = await mintCode(f.route, await approve(f.route, await start(f.route)));
+  const accepted = await exchange(f.route, code);
+  const { user_grant, expires_at } = (await accepted.json()) as {
+    user_grant: string;
+    expires_at: number;
+  };
+  expect(expires_at).toBeGreaterThan(Date.now() + 29 * 24 * 60 * 60_000);
+  const calls = await Promise.all([
+    f.route(service(HOOT_ISSUES_PATH, write("3".repeat(64)), user_grant)),
+    f.route(service(HOOT_ISSUES_PATH, write("3".repeat(64)), user_grant)),
+  ]);
+  expect(calls.map((call) => call.status)).toEqual([200, 200]);
+  expect(f.refreshCount()).toBe(1);
+  const rows = await store.db.run((q) => q.all(q.orm.select().from(q.t.setting)));
+  expect(JSON.stringify(rows)).not.toContain("synthetic-refresh-2");
+  expect(JSON.stringify(rows)).not.toContain("synthetic-oauth-rotated-token");
+});
+
+test("Linear invalid_grant revokes locally; reuse does not attempt another refresh or mutation", async () => {
+  const f = fixture(config, true);
+  const code = await mintCode(f.route, await approve(f.route, await start(f.route)));
+  const accepted = await exchange(f.route, code);
+  const { user_grant } = (await accepted.json()) as { user_grant: string };
+  f.rejectRefresh();
+  for (let attempt = 0; attempt < 2; attempt++)
+    expect(
+      (await f.route(service(HOOT_ISSUES_PATH, write("4".repeat(64)), user_grant))).status,
+    ).toBe(401);
+  expect(f.refreshCount()).toBe(1);
+  expect(f.calls.some((call) => call.name === "HootUserIssueCreate")).toBe(false);
 });

@@ -252,5 +252,13 @@ export {
 
 export { followUpSessionOwner } from "./session-owner";
 
-export { createHootIssueTracker, type HootIssueScope } from "./hoot-issues";
+export {
+  createHootIssueTracker,
+  createHootLinearUser,
+  HootLinearReconnect,
+  hootUserIssueId,
+  type HootIssueScope,
+  type HootIssueActor,
+  type HootLinearToken,
+} from "./hoot-issues";
 export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;

@@ -18,6 +18,25 @@ export const LINEAR_ROUTES: RouteEntry[] = [
     publicReason: "disabled without a machine credential configuration",
     member: 404,
   }),
+  ...["start", "exchange", "revoke"].map((route) =>
+    api("POST", `/api/integrations/hoot/v1/links/${route}`, "preserved", "src/server", {
+      anonymous: 404,
+      publicReason: "disabled without a machine credential configuration",
+    }),
+  ),
+  api("GET", "/api/integrations/hoot/v1/links/linear/callback", "preserved", "src/server", {
+    anonymous: 404,
+    publicReason: "disabled without a machine credential configuration",
+  }),
+  api("GET POST", "/api/integrations/hoot/v1/links/authorize/:id", "preserved", "src/server", {
+    via: "/api/integrations/hoot/v1/links/authorize",
+    sample: "/api/integrations/hoot/v1/links/authorize/pending",
+    anonymous: 404,
+    publicReason: "disabled without a machine credential configuration",
+  }),
+  api("GET", "/auth/paws/callback", "delegated", "src/server", {
+    unprobed: "fixed external Hoot callback; not owned by the Paws server",
+  }),
   api("GET", "/api/linear/artifacts/*", "preserved", "src/dashboard"),
   api("GET POST", "/api/linear/sessions", "preserved", "src/dashboard", {
     sample: "/api/linear/sessions",
