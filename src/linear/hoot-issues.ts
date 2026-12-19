@@ -263,6 +263,8 @@ export function createHootLinearUser(options: {
           description: write.description,
           teamId: scope.teamId,
           projectId: scope.projectId,
+          // Linear tracks the accountable human independently from the agent delegate.
+          assigneeId: actor.linearUserId,
           delegateId: appId,
         };
         try {

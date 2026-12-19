@@ -357,6 +357,9 @@ test("browser consent requires sign-in and CSRF; real user token remains server-
   expect(
     (await route(service(HOOT_ISSUES_PATH, { ...write(), owner: "other" }, user_grant))).status,
   ).toBe(400);
+  expect(
+    (await route(service(HOOT_ISSUES_PATH, { ...write(), assigneeId: appId }, user_grant))).status,
+  ).toBe(400);
   loseReply();
   const created = await route(service(HOOT_ISSUES_PATH, write(), user_grant));
   expect(await created.json()).toEqual({
@@ -371,9 +374,13 @@ test("browser consent requires sign-in and CSRF; real user token remains server-
   ).toBe(409);
   const [mutation] = calls.filter((call) => call.name === "HootUserIssueCreate");
   expect(mutation?.user).toBe(true);
-  expect(mutation?.args?.input).toMatchObject({ teamId, projectId, delegateId: appId });
+  expect(mutation?.args?.input).toMatchObject({
+    teamId,
+    projectId,
+    assigneeId: linearUserId,
+    delegateId: appId,
+  });
   expect(mutation?.args?.input).not.toHaveProperty("createAsUser");
-  expect(mutation?.args?.input).not.toHaveProperty("assigneeId");
   expect(calls.filter((call) => call.name === "HootUserIssueCreate")).toHaveLength(1);
   updateIssue({ project: { id: "different" } });
   expect((await route(service(`${HOOT_ISSUES_PATH}/DEMO-42`))).status).toBe(404);

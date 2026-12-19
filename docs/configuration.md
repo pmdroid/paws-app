@@ -263,6 +263,9 @@ All service calls use `Authorization: Bearer <token>` over HTTPS:
 | `GET /api/integrations/hoot/v1/issues/{identifier}` | Returns only the stable `issue_id`, current identifier, workflow status and canonical Linear URL (or null). An out-of-scope issue returns 404.                                                                         |
 | `POST /api/integrations/hoot/v1/issues`             | Requires `X-Paws-User-Grant`. Creates the issue using the linked Linear **user** token and requests delegation to the separately verified Paws app. The existing Paws intake, account and runner policies still apply. |
 
+Paws requests assignment to the verified Linear requester and delegation to the
+Paws agent in the same create call. Hoot cannot choose a different assignee.
+
 POST issue creation accepts only `request_id` (64 lowercase hex characters),
 `title` (1–256 characters) and `description` (1–20,000 characters), within a
 64 KiB JSON body. Retry the same approved write with the same ID and
