@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { checkServerIdentity } from "node:tls";
+import { checkServerIdentity, type PeerCertificate } from "node:tls";
 
 const nonPublic = new BlockList();
 for (const entry of [
@@ -57,7 +57,8 @@ function publicAddress(ip: { address: string; family: number }) {
 }
 
 type Resolve = (hostname: string) => Promise<{ address: string; family: number }[]>;
-export type DeliveryTransport = { resolve?: Resolve; post?: typeof fetch };
+type PinnedPost = (url: URL, init: RequestInit) => Promise<Response>;
+export type DeliveryTransport = { resolve?: Resolve; post?: PinnedPost };
 
 function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -114,7 +115,7 @@ export async function postWebhook(
   if (input.beforeSend && !(await input.beforeSend()))
     throw new Error("Webhook delivery is no longer current.");
   signal.throwIfAborted();
-  const response = await (transport.post ?? fetch)(pinned, {
+  const options = {
     method: "POST",
     redirect: "error",
     signal,
@@ -130,9 +131,13 @@ export async function postWebhook(
     body: input.body,
     tls: {
       serverName: url.hostname,
-      checkServerIdentity: (_, certificate) => checkServerIdentity(url.hostname, certificate),
+      checkServerIdentity: (_host: string, certificate: PeerCertificate) =>
+        checkServerIdentity(url.hostname, certificate),
     },
-  });
+  } satisfies RequestInit & {
+    tls: { serverName: string; checkServerIdentity: typeof checkServerIdentity };
+  };
+  const response = await (transport.post ?? fetch)(pinned, options);
   // Never read, store, or echo a receiver-controlled response body.
   void response.body?.cancel().catch(() => undefined);
   if (input.challenge && response.headers.get("paws-webhook-challenge") !== input.challenge)

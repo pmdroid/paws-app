@@ -58,6 +58,7 @@ import {
   loadSettings,
   readSlackAgentGate,
   resolveAgentProfiles,
+  pawsPaths,
 } from "../config";
 import {
   SENTRY_CALLBACK_PATH,
@@ -824,7 +825,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return manageWorkspaceWebhooks(request, {
           store,
           principal: access.principal,
-          secretsDir: runtime.env.paths.secretsDir,
+          secretsDir: pawsPaths(runtime.env.home).secretsDir,
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {

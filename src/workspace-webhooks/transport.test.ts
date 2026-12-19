@@ -28,10 +28,10 @@ test("accepts only exact HTTPS public hostname destinations", () => {
 
 test("refuses private, special, mapped, and mixed DNS answers before any POST", async () => {
   let sends = 0;
-  const post = (() => {
+  const post = () => {
     sends++;
     return Promise.resolve(new Response(null, { status: 204 }));
-  }) as typeof fetch;
+  };
   for (const [address, family] of [
     ["127.0.0.1", 4],
     ["10.205.0.3", 4],
