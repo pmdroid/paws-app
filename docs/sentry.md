@@ -1,6 +1,6 @@
 # Sentry (experimental)
 
-With **Settings › Experimental › Slack agent and connections** on, a workspace admin can connect Sentry so the Slack agent can read issues from projects the admin approved. The connection belongs to the Paws workspace, not to the admin who set it up, so it keeps working after they leave. No one needs a personal Sentry token. With the switch off, every Sentry route answers 404 and stored connections stay as they are.
+With **Settings › Experimental › Connections** on, a workspace admin can connect Sentry so agents can read issues from projects the admin approved. The connection belongs to the Paws workspace, not to the admin who set it up, so it keeps working after they leave. No one needs a personal Sentry token. With the switch off, every Sentry route answers 404 and stored connections stay as they are.
 
 Paws only reads from Sentry. It doesn't resolve, assign or comment on issues, and it creates no alerts or notifications.
 
@@ -42,9 +42,9 @@ A workspace has one Sentry installation at a time. To install again, disconnect 
 
 `PUT /api/workspaces/sentry/<connection>/projects` replaces the approved project IDs. It runs the same check with the connection's token and keeps the old list when the check fails.
 
-Approving a project doesn't expose it on its own. A shared tool grant still has to name the Slack channel, the operation, the project ID and the model provider. Paws answers a read only when the grant allows it and the project is still approved for that connection.
+Approving a project doesn't expose it on its own. A shared tool grant still has to name the operation, the project ID and the model provider. Paws answers a read only when the grant allows it and the project is still approved for that connection.
 
-## What the Slack agent can read
+## What agents can read
 
 - `sentry.list_issues`: up to 25 issues in one approved project, with an optional Sentry search. The project filter is always set. A search that names a project or organization is refused.
 - `sentry.get_issue`: one issue by numeric ID. Paws refuses it when Sentry says the issue belongs to another project.

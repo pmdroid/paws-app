@@ -83,7 +83,6 @@ async function setup(plans: string[], mcp?: { switchOn: boolean; mode: string })
         headerNames: [],
         allowedTools: ["search"],
         readOnlyTools: [],
-        slackChannel: false,
         enabled: true,
         catalog: { tools: [{ ...search, readOnlyHint: true }], fetchedAt: 1 },
       },

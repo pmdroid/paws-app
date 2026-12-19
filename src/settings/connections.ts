@@ -1,4 +1,4 @@
-import { pawsPaths, readSlackAgentGate } from "../config";
+import { pawsPaths, readConnectionsGate } from "../config";
 import {
   ConnectionError,
   ConnectionsDisabledError,
@@ -17,7 +17,7 @@ export const CONNECTIONS_SETTINGS_PATH = "/api/settings/connections";
 
 const CONNECTION_ROUTE = /^\/api\/settings\/connections\/([0-9A-Z]+)$/;
 const INSTALLATION_ROUTE = /^\/api\/settings\/connections\/installations\/([a-z]+)$/;
-const INSTALLATION_SOURCES: ReadonlySet<string> = new Set(["linear", "github", "slack"]);
+const INSTALLATION_SOURCES: ReadonlySet<string> = new Set(["linear", "github"]);
 
 const opened = new WeakMap<Db, Map<string, Connections>>();
 
@@ -30,7 +30,7 @@ export function homeConnections(home: string, db: Db): Connections {
   const connections = openConnections({
     db,
     secretsDir: pawsPaths(home).secretsDir,
-    enabled: async () => (await readSlackAgentGate(home)).enabled,
+    enabled: async () => (await readConnectionsGate(home)).enabled,
     installed: installedApps(db, home),
   });
   byHome.set(home, connections);

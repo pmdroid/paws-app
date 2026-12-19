@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { handleGitHubWebhook } from "../src/github";
 import { createInboxStore, handleLinearWebhook, type InboxStore } from "../src/linear";
-import { handleSlackWebhook } from "../src/slack";
 import { readWebhookBody } from "../src/webhook-body";
 import { tempStore } from "./pglite";
 
@@ -17,7 +16,7 @@ type Endpoint = {
   handle: (request: Request, secret: string | null) => Promise<Response>;
 };
 
-function endpoints(store: InboxStore): [Endpoint, Endpoint, Endpoint] {
+function endpoints(store: InboxStore): [Endpoint, Endpoint] {
   return [
     {
       name: "github",
@@ -40,25 +39,12 @@ function endpoints(store: InboxStore): [Endpoint, Endpoint, Endpoint] {
       }),
       handle: (request, key) => handleLinearWebhook(request, key, { store, now: () => now }),
     },
-    {
-      name: "slack",
-      limit: 1024 * 1024,
-      payload: JSON.stringify({ type: "url_verification", challenge: "京都 🐕" }),
-      headers: (body) => ({
-        "x-slack-signature": `v0=${createHmac("sha256", secret)
-          .update(`v0:${now / 1000}:`)
-          .update(body)
-          .digest("hex")}`,
-        "x-slack-request-timestamp": String(now / 1000),
-      }),
-      handle: (request, key) => handleSlackWebhook(request, key, now),
-    },
   ];
 }
 
-test("GitHub body reader saturation leaves Linear, Slack and internal capacity available", async () => {
+test("GitHub body reader saturation leaves Linear and internal capacity available", async () => {
   const { db, close } = await tempStore();
-  const [github, linear, slack] = endpoints(createInboxStore(db));
+  const [github, linear] = endpoints(createInboxStore(db));
   const controller = new AbortController();
   const delivery = (
     endpoint: Endpoint,
@@ -77,15 +63,13 @@ test("GitHub body reader saturation leaves Linear, Slack and internal capacity a
     delivery(github, new ReadableStream<Uint8Array>()),
   );
   try {
-    const [overflow, linearResult, slackResult, internalResult] = await Promise.all([
+    const [overflow, linearResult, internalResult] = await Promise.all([
       delivery(github),
       delivery(linear),
-      delivery(slack),
       readWebhookBody(new Request("https://paws.example", { method: "POST", body: "{}" }), 1024),
     ]);
-    expect([overflow.status, linearResult.status, slackResult.status, internalResult]).toEqual([
+    expect([overflow.status, linearResult.status, internalResult]).toEqual([
       503,
-      200,
       200,
       Buffer.from("{}"),
     ]);
@@ -97,7 +81,7 @@ test("GitHub body reader saturation leaves Linear, Slack and internal capacity a
   expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(Array(16).fill(408));
 });
 
-for (const name of ["github", "linear", "slack"]) {
+for (const name of ["github", "linear"]) {
   async function withEndpoint(run: (endpoint: Endpoint) => Promise<void>) {
     const { db, close } = await tempStore();
     try {

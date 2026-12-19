@@ -794,7 +794,6 @@ import {
   type StoredQuestion,
   type StoredVisualReview,
 } from "../questions";
-import { slackHandoffSteps } from "../slack";
 import {
   askForVisualReviewSteps,
   cancelVisualReviewQuestionSteps,
@@ -15343,7 +15342,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               issueId: item.linearIssueId,
               kind: "response",
               body: input.note ?? pawsAnswerNote(input.answeredByName, input.answer),
-              ...(input.note === undefined ? {} : { answeredInSlack: true }),
             },
             now: this.now(),
           }),
@@ -16875,7 +16873,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private withheldText(item: WorkItemRecord): string {
-    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off. If the switch is off, turn it back on. A revoked grant can't be restored, even by granting the same read again: the work that used it has to be replaced, so ask the agent to start over from main without that read.`;
+    return `Paws didn't write ${item.linearIdentifier}'s pull request text: this work read a Connections tool whose grant was revoked, or Connections switch is off. If the switch is off, turn it back on. A revoked grant can't be restored, even by granting the same read again: the work that used it has to be replaced, so ask the agent to start over from main without that read.`;
   }
 
   private async askWithheldDuringTurn(
@@ -17438,7 +17436,7 @@ type LiveOperation = {
 };
 
 const WITHHELD_RESPONSE =
-  "Paws withheld this result because a Connections grant it used changed: the work read a Connections tool whose grant was revoked, or the Slack agent and connections switch is off.";
+  "Paws withheld this result because a Connections grant it used changed: the work read a Connections tool whose grant was revoked, or Connections switch is off.";
 
 type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 
@@ -17488,12 +17486,7 @@ export function* workContextValuesSteps(
     : overview;
   const userUpdates = (yield* listLinearTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
   const sessionContext = item.sessionKey
-    ? [
-        yield* getLinearSessionContextSteps(q, item.sessionKey),
-        yield* slackHandoffSteps(q, item.sessionKey),
-      ]
-        .filter(Boolean)
-        .join("\n\n")
+    ? ((yield* getLinearSessionContextSteps(q, item.sessionKey)) ?? "")
     : "";
   return {
     brief: item.brief,

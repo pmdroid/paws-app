@@ -304,9 +304,6 @@ export const CONVERSATION_RESULT_MARGIN_MS = 30_000;
 const CONVERSATION_PREAMBLE =
   "A person wrote about this item. This turn is read-only: read the checkout and answer with the reply tool. Edits, commits and pushes are refused. Call start_work only when the person asked for a change or agreed to one; it ends this turn, and a work turn resumes this session with edits allowed. Its plan holds at most 4,000 characters: summarize what you will change and point at the person's messages instead of quoting them. Never claim to have changed code in this turn.";
 
-const SLACK_REPLY_PREAMBLE =
-  "A person mentioned you in a Slack channel thread. Answer them in your final message from the thread context below only. There is no repository or checkout, and this turn has no tools that change anything or post anywhere: Paws sends your final message to the thread itself. Do not claim to have read code, changed anything or started work.";
-
 /** Time for start_work's answer to reach the agent before its conversation turn stops. */
 const START_WORK_GRACE_MS = 500;
 
@@ -584,24 +581,20 @@ export function remoteRecall(
   };
 }
 
-const HELPER_TOOL_CALLS = 64;
-
 export function commandTools(
   command: RunnerCommand,
   emit: Parameters<typeof remoteTools>[1],
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
 ): Pick<RunAgentOptions, "hostTools"> {
-  const helper = command.type === "helper" && command.purpose === "slack_reply";
-  if ((command.type !== "run" && command.type !== "task" && !helper) || !command.tools || !answer)
-    return {};
+  if ((command.type !== "run" && command.type !== "task") || !command.tools || !answer) return {};
   return {
     hostTools: remoteTools(
       command.tools,
       emit,
       answer,
       signal ?? new AbortController().signal,
-      helper ? HELPER_TOOL_CALLS : HOST_TOOL_LIMITS.callsPerCommand,
+      HOST_TOOL_LIMITS.callsPerCommand,
     ),
   };
 }
@@ -636,10 +629,7 @@ export function commandRepositories(
     text: `Added at ${run ? join(worktree, "repositories", repository) : `repositories/${repository}`} (commit ${copied.get(repository)}).`,
   });
   const consult = command.type === "helper" && command.purpose === "consult";
-  const preloaded =
-    command.type === "helper" && (command.purpose === "slack_reply" || consult)
-      ? command.repositories
-      : [];
+  const preloaded = consult ? command.repositories : [];
   if (
     (command.type === "run" ? !command.addRepositories : !preloaded) ||
     (!answer && !consult) ||
@@ -1907,11 +1897,7 @@ export async function executeRunnerCommand(
         ? (options.inputs?.prompt ?? command.prompt)
         : "Check agent connection.";
     const prompt = readDelivered ? given : withoutGitHubReadPrompt(given);
-    const conversationPrompt = talk
-      ? `${CONVERSATION_PREAMBLE}\n\n${prompt}`
-      : command.type === "helper" && command.purpose === "slack_reply"
-        ? `${SLACK_REPLY_PREAMBLE}\n\n${prompt}`
-        : undefined;
+    const conversationPrompt = talk ? `${CONVERSATION_PREAMBLE}\n\n${prompt}` : undefined;
     if (resumed && !options.preserveStalled)
       emit({ type: "progress", text: "The agent restarted after a crash." });
     // A moved run unpacks its saved session at the same paths before the agent starts. Paws
@@ -1999,9 +1985,7 @@ export async function executeRunnerCommand(
       ...options.launch,
       hostAccess: !(
         command.type === "helper" &&
-        ["slack_reply", "repository_summary", "probe_distill", "probe_write", "consult"].includes(
-          command.purpose,
-        )
+        ["repository_summary", "probe_distill", "probe_write", "consult"].includes(command.purpose)
       ),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),

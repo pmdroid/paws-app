@@ -4,8 +4,6 @@ import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { initializeWorkspaceAudit } from "./workspace-audit";
 import { initializeWorkspaceGitHub } from "./workspace-github";
-import { initializeWorkspaceSlack } from "./workspace-slack";
-import { initializeWorkspaceSlackLink } from "./workspace-slack-link";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeLinearSettings } from "./linear-settings";
 import { initializeWorkspaceMembers } from "./workspace-members";
@@ -225,11 +223,9 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   initializeWorkspaceMembers(root, session);
   initializeLinearSettings(root, session.csrfToken, session.role === "admin");
   initializeWorkspaceAttribution(root, session.csrfToken);
-  initializeWorkspaceSlackLink(root, session.csrfToken);
   if (session.role === "admin") {
     initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, true);
-    initializeWorkspaceSlack(root, session.csrfToken);
     initializeWorkspaceAudit(root);
   }
   showWorkspaceSettingsPage(page());

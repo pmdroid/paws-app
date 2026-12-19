@@ -16,7 +16,7 @@ import {
 } from "../connections";
 import { deleteSettingSteps, readSettingSteps, updateSettingSteps, type Db } from "../db";
 import { isWorkspaceAdmin } from "../workspace";
-import { slackAgentRouteClosed } from "./experimental";
+import { connectionsRouteClosed } from "./experimental";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
 export const AWS_SETTINGS_PATH = "/api/settings/aws";
@@ -84,7 +84,7 @@ export async function handleAwsSettingsRequest(
           ? ["DELETE"]
           : null;
   if (allowed === null) return null;
-  const closed = await slackAgentRouteClosed(options.home);
+  const closed = await connectionsRouteClosed(options.home);
   if (closed !== null) return closed;
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "AWS settings are only available on the local Paws origin" }, 403);

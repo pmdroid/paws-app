@@ -7,11 +7,8 @@ import {
   openConnections,
   type InstallationView,
 } from "../src/connections";
-import { replaceScopedCredentialSteps } from "../src/credentials";
-import type { Db } from "../src/db";
 import { writeStoredToken } from "../src/linear";
 import { handleConnectionsSettingsRequest, homeConnections } from "../src/settings";
-import { markSlackInstallationSteps } from "../src/slack";
 import { openToolGrants } from "../src/tool-grants";
 import { tempHome } from "./helpers";
 import { sectionSettings } from "./saved-settings";
@@ -33,7 +30,6 @@ const SEED = [
   "INSERT INTO linear_installation_permission (organization_id, oauth_client_id, app_user_id, all_public_teams, observed_at) VALUES ('ORG1', 'C1', 'app-paws', 0, 1)",
   "INSERT INTO linear_team_access (organization_id, oauth_client_id, app_user_id, team_id, allowed, observed_at) VALUES ('ORG1', 'C1', 'app-paws', 'T-ENG', 1, 1), ('ORG1', 'C1', 'app-paws', 'T-OPS', 0, 1)",
   `INSERT INTO workspace_github_connection (workspace_id, secret_id, actor_id, installation_id, repositories) VALUES ('W1', 'github-secret', 'maya', '77', '["acme/api","acme/web"]')`,
-  `INSERT INTO setting VALUES ('slack.channel:W1', '{"teamId":"T0ONE","channelId":"C0ONE","generation":1}', 0)`,
 ];
 
 async function fixture() {
@@ -42,7 +38,7 @@ async function fixture() {
   cleanup.push(close, () => rmSync(home, { recursive: true, force: true }));
   const settings = await useSettingsStore(home, sectionSettings(db));
   cleanup.push(() => settings.release());
-  await writeExperimentalSettings(home, { slackAgent: true });
+  await writeExperimentalSettings(home, { connections: true });
   const dir = pawsPaths(home).secretsDir;
   for (const statement of SEED) await sqlRun(db, statement);
   await writeStoredToken(db, dir, {
@@ -52,7 +48,6 @@ async function fixture() {
     scope: "read,write",
     actor: "app",
   });
-  await installSlack(db, home, "W1", "T0ONE");
   const connections = homeConnections(home, db);
   const shared = { workspaceId: "W1", memberId: null };
   const call = (path: string, method = "GET", role = "admin", workspaceId = "W1") =>
@@ -62,27 +57,6 @@ async function fixture() {
     );
   const installations = () => connections.installations(shared);
   return { home, db, dir, connections, shared, call, installations };
-}
-
-async function installSlack(db: Db, home: string, workspaceId: string, team: string, version = 0) {
-  const dir = pawsPaths(home).secretsDir;
-  const token = JSON.stringify({
-    accessToken: `${SENTINEL}-slack`,
-    refreshToken: null,
-    expiresAtMs: null,
-    scope: "chat:write",
-    teamId: team,
-    teamName: `${team} Slack`,
-    botUserId: "B0PAWS",
-    appId: "A1",
-  });
-  await db.transaction(function* (q) {
-    const scope = { kind: "slack", workspace: `team:${team}` } as const;
-    yield* replaceScopedCredentialSteps(q, dir, scope, workspaceId, 0);
-    const own = { kind: "slack", workspace: workspaceId } as const;
-    yield* replaceScopedCredentialSteps(q, dir, own, token, version);
-    yield* markSlackInstallationSteps(q, workspaceId, 1);
-  });
 }
 
 const sourced = (views: readonly InstallationView[], source: string) =>
@@ -113,7 +87,6 @@ describe("existing installations in Connections", () => {
     expect(views.map((view) => [view.source, view.status, view.connection])).toEqual([
       ["linear", "active", null],
       ["github", "active", null],
-      ["slack", "active", null],
     ]);
     expect(sourced(views, "linear")).toMatchObject({
       organization: { id: "ORG1", name: "Acme" },
@@ -126,14 +99,8 @@ describe("existing installations in Connections", () => {
       connectedBy: "Maya",
       scope: { repositories: ["acme/api", "acme/web"] },
     });
-    expect(sourced(views, "slack")).toMatchObject({
-      organization: { id: "T0ONE", name: "T0ONE Slack" },
-      account: { type: "slack_bot", id: "B0PAWS" },
-      scope: { kind: "slack_channel", channelId: "C0ONE" },
-    });
-
     const ids: string[] = [];
-    for (const source of ["linear", "github", "slack"]) {
+    for (const source of ["linear", "github"]) {
       const once = await adopt(f, source);
       expect(once.status).toBe(200);
       expect((await adopt(f, source)).body.id).toBe(once.body.id);
@@ -195,47 +162,16 @@ describe("existing installations in Connections", () => {
     expect((await linear())?.status).toBe("missing");
   });
 
-  test("another workspace's Linear organization or Slack team isn't its own, and nothing is missing silently", async () => {
+  test("another workspace's Linear organization isn't its own, and nothing is missing silently", async () => {
     const f = await fixture();
     await sqlRun(
       f.db,
       "INSERT INTO workspace (id, linear_organization_id, name, created_at) VALUES ('W2', 'ORG2', 'Other', 1)",
     );
-    await installSlack(f.db, f.home, "W2", "T0ONE");
     const views = await f.connections.installations({ workspaceId: "W2", memberId: null });
-    expect(views.map((view) => view.status)).toEqual(["mismatched", "missing", "mismatched"]);
-    for (const source of ["linear", "github", "slack"])
+    expect(views.map((view) => view.status)).toEqual(["mismatched", "missing"]);
+    for (const source of ["linear", "github"])
       expect((await adopt(f, source, "admin", "W2")).status).toBe(409);
-  });
-
-  test("a replaced Slack installation revokes the old reference, and Slack backs no read grant", async () => {
-    const f = await fixture();
-    const old = (await adopt(f, "slack")).body.id as string;
-    const refused = await rejection(
-      grantsOf(f).grant("W1", {
-        connectionId: old,
-        destination: "slack_channel",
-        teamId: "T0ONE",
-        channelId: "C0OTHER",
-        operation: "slack.read_history",
-        resource: "C0OTHER",
-        modelProvider: "anthropic",
-      }),
-    );
-    expect(refused.message).toBe("No such workspace connection.");
-    const [row] = await sqlRows<{ version: number }>(
-      f.db,
-      "SELECT version FROM secret WHERE name = 'oauth-slack-W1'",
-    );
-    await installSlack(f.db, f.home, "W1", "T0TWO", Number(row!.version));
-    expect(sourced(await f.installations(), "slack")).toMatchObject({
-      externalInstallationId: "T0TWO",
-      status: "active",
-      scope: { channelId: null },
-      connection: null,
-    });
-    expect(await f.connections.get(f.shared, old)).toMatchObject({ state: "revoked" });
-    expect((await adopt(f, "slack")).body.id).not.toBe(old);
   });
 
   test("with the switch off nothing reads installations and the route is closed", async () => {
@@ -257,7 +193,7 @@ describe("existing installations in Connections", () => {
     ])
       expect(await rejection(attempt)).toBeInstanceOf(ConnectionsDisabledError);
     expect(reads).toBe(0);
-    await writeExperimentalSettings(f.home, { slackAgent: false });
+    await writeExperimentalSettings(f.home, { connections: false });
     expect((await f.call("/api/settings/connections"))!.status).toBe(404);
     expect((await adopt(f, "linear")).status).toBe(404);
     expect(await sqlRows(f.db, "SELECT * FROM connection")).toEqual([]);

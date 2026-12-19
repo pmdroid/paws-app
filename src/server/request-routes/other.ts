@@ -6,8 +6,6 @@ export const routes: readonly string[] = `
 /auth/linear/install/callback
 /health
 /oauth/sentry/callback
-/oauth/slack/callback
-/oauth/slack/link
 /onboard/*
 /onboard/:id
 /onboard/:id/github
@@ -16,7 +14,6 @@ export const routes: readonly string[] = `
 /webhooks/github
 /webhooks/linear
 /webhooks/sentry
-/webhooks/slack
 `
   .trim()
   .split("\n");

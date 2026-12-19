@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import {
   pawsPaths,
   readCustomMcpConnections,
-  readSlackAgentGate,
+  readConnectionsGate,
   useSettingsStore,
   writeExperimentalSettings,
 } from "../src/config";
@@ -198,14 +198,14 @@ async function setup() {
         }),
       );
   });
-  await writeExperimentalSettings(home, { mcpServers: true, slackAgent: true });
-  const slackOn = async () => (await readSlackAgentGate(home)).enabled;
+  await writeExperimentalSettings(home, { mcpServers: true, connections: true });
+  const connectionsOn = async () => (await readConnectionsGate(home)).enabled;
   const connections = openConnections({
     db,
     secretsDir: pawsPaths(home).secretsDir,
-    enabled: slackOn,
+    enabled: connectionsOn,
   });
-  const grants = openToolGrants({ db, connections, enabled: slackOn });
+  const grants = openToolGrants({ db, connections, enabled: connectionsOn });
   const server = fakeServer();
   const connection = { fetch: server.fetch, timeoutMs: 2_000 };
   let clock = Date.now();
@@ -213,7 +213,7 @@ async function setup() {
   const registry = openToolRegistry({
     grants,
     connections,
-    enabled: slackOn,
+    enabled: connectionsOn,
     sources: [
       mcpToolSource({
         store: db,
@@ -460,28 +460,13 @@ test("a personal-only server is unavailable for shared chat and never falls back
 
   await s.grants.grant(s.w1, {
     connectionId,
-    destination: "slack_channel",
-    teamId: "T0ONE",
-    channelId: "C0ONE",
+    destination: "code",
     operation: "acme.search_issues",
     resource: "web",
-    modelProvider: "anthropic",
+    modelProvider: "runner",
   });
-  const channel: ToolContext = {
-    workspaceId: s.w1,
-    actor: { kind: "slack_channel", teamId: "T0ONE", slackUserId: "ULEO" },
-    destination: {
-      kind: "slack_channel",
-      teamId: "T0ONE",
-      channelId: "C0ONE",
-      external: false,
-      generation: 1,
-      revision: 1,
-    },
-    modelProvider: "anthropic",
-    requestId: "req-chat",
-  };
-  expect((await s.registry.bind(channel)).definitions).toEqual([]);
+  const code: ToolContext = { ...s.planning(), destination: { kind: "code" } };
+  expect((await s.registry.bind(code)).definitions).toEqual([]);
   expect((await s.registry.bind(s.planning())).definitions).toEqual([]);
   expect(s.server.seen).toEqual([]);
 });
@@ -492,7 +477,7 @@ test("turning a switch off or changing the confirmed client stops an in-flight r
   expect(await s.read()).toEqual(OK);
 
   for (const change of [
-    () => writeExperimentalSettings(s.home, { slackAgent: false }),
+    () => writeExperimentalSettings(s.home, { connections: false }),
     () => writeExperimentalSettings(s.home, { mcpServers: false }),
     () =>
       writeScopedMcpServers(s.db, s.w1, (all) =>
@@ -514,7 +499,7 @@ test("turning a switch off or changing the confirmed client stops an in-flight r
     expect(await pending).toEqual(REFUSED);
     expect(s.server.seen.length).toBe(seen);
 
-    await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+    await writeExperimentalSettings(s.home, { mcpServers: true, connections: true });
     await s.call("POST", "/acme/connection/test", {
       tool: "search_issues",
       arguments: { project: "web" },

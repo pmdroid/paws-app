@@ -223,15 +223,15 @@ export async function probeLinearActivityBudget(
       assert.equal((await db.run((q) => getOutboxSteps(q, critical)))?.status, "pending");
       const before = requests;
       await activity(`other-${n}`, "thought");
-      const slack = await enqueueOutbox(db, {
-        target: "slack",
-        op: "message",
-        idempotencyKey: `slack:${n}`,
+      const github = await enqueueOutbox(db, {
+        target: "github",
+        op: "comment",
+        idempotencyKey: `github:${n}`,
       });
       await outbox.tick();
       await outbox.idle();
       assert.equal(requests, before);
-      assert.equal((await db.run((q) => getOutboxSteps(q, slack)))?.status, "sent");
+      assert.equal((await db.run((q) => getOutboxSteps(q, github)))?.status, "sent");
       if (n === 0) {
         await reopen();
         outbox = dispatcher();

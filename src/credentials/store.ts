@@ -156,7 +156,8 @@ export async function importCredentialFile(
 export async function moveCredentialGrants(store: Db, secretsDir: string): Promise<number> {
   let moved = 0;
   for (const row of await store.run(legacyCredentialRowsSteps)) {
-    const key = { kind: row.kind as CredentialKind, workspace: row.workspace };
+    if (row.kind !== "linear") continue;
+    const key = { kind: row.kind, workspace: row.workspace } as const;
     await store
       .transaction(function* (q) {
         const legacy = `credential:${key.kind}:${key.workspace}`;
@@ -175,6 +176,6 @@ export async function moveCredentialGrants(store: Db, secretsDir: string): Promi
         (error: unknown) => journalCaught(error, "credentials.moveCredentialGrants", null),
       );
   }
-  if (moved > 0) journal(`Moved ${moved} Linear and Slack grants into the secret table.`);
+  if (moved > 0) journal(`Moved ${moved} Linear grants into the secret table.`);
   return moved;
 }

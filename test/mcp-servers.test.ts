@@ -149,7 +149,6 @@ const server = (id: string, tools: ReturnType<typeof tool>[]): McpServer => ({
   headerNames: ["Authorization"],
   allowedTools: tools.map((entry) => entry.name),
   readOnlyTools: [],
-  slackChannel: false,
   enabled: true,
   catalog: { tools, fetchedAt: 1 },
 });
@@ -190,7 +189,6 @@ test("mcpHostTools is empty with the switch off, calls tools, and reports timeou
 
   expect((await mcpHostTools(input)).definitions).toEqual([]);
   await writeExperimentalSettings(home, { mcpServers: true });
-  expect((await mcpHostTools({ ...input, surface: "slack" })).definitions).toEqual([]);
   const tools = await mcpHostTools(input);
   expect(tools.definitions.map((entry) => entry.name)).toEqual([
     "sentry__search_issues",
@@ -220,21 +218,21 @@ test("mcpHostTools is empty with the switch off, calls tools, and reports timeou
   expect(lines.join("\n")).not.toContain("boom");
 });
 
-test("existing MCP tools follow the MCP servers switch alone, whatever the Slack agent switch says", async () => {
+test("existing MCP tools follow the MCP servers switch alone, whatever the Connections switch says", async () => {
   const { home, db, call } = await setup();
   await call("PUT", "/sentry", "admin", { ...sentry, allowedTools: ["search_issues"] });
   const input = { workspaceId: "w", surface: "code" as const, home, store: db, fetch: fakeMcp() };
   const offered: string[] = [];
-  for (const slackAgent of [false, true])
+  for (const connections of [false, true])
     for (const mcpServers of [false, true]) {
-      await writeExperimentalSettings(home, { slackAgent, mcpServers });
+      await writeExperimentalSettings(home, { connections, mcpServers });
       const names = (await mcpHostTools(input)).definitions.map((entry) => entry.name);
-      offered.push(`slackAgent=${slackAgent} mcpServers=${mcpServers}: ${names.join(",")}`);
+      offered.push(`connections=${connections} mcpServers=${mcpServers}: ${names.join(",")}`);
     }
   expect(offered).toEqual([
-    "slackAgent=false mcpServers=false: ",
-    "slackAgent=false mcpServers=true: sentry__search_issues",
-    "slackAgent=true mcpServers=false: ",
-    "slackAgent=true mcpServers=true: sentry__search_issues",
+    "connections=false mcpServers=false: ",
+    "connections=false mcpServers=true: sentry__search_issues",
+    "connections=true mcpServers=false: ",
+    "connections=true mcpServers=true: sentry__search_issues",
   ]);
 });

@@ -78,7 +78,7 @@ export type { PlanningSettingsOptions } from "./planning";
 export {
   EXPERIMENTAL_SETTINGS_PATH,
   handleExperimentalSettingsRequest,
-  slackAgentRouteClosed,
+  connectionsRouteClosed,
 } from "./experimental";
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
@@ -100,8 +100,3 @@ export {
   handleAwsSettingsRequest,
   homeAwsSessions,
 } from "./aws-connection";
-export {
-  SLACK_MODEL_SETTINGS_PATH,
-  handleSlackModelSettingsRequest,
-  homeSlackModel,
-} from "./slack-model";

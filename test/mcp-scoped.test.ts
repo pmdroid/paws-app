@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import {
   pawsPaths,
   readCustomMcpConnections,
-  readSlackAgentGate,
+  readConnectionsGate,
   useSettingsStore,
   writeExperimentalSettings,
 } from "../src/config";
@@ -120,29 +120,19 @@ async function setup() {
       }),
     );
   });
-  const approve = (revision: number) =>
-    sqlRun(
-      db,
-      "INSERT INTO setting(key, value, updated_at) VALUES (?, ?, 0) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      [
-        `slack.channel:${w1}`,
-        JSON.stringify({ teamId: "T0ONE", channelId: "C0ONE", generation: 1, revision }),
-      ],
-    );
-  await approve(1);
-  const slackOn = async () => (await readSlackAgentGate(home)).enabled;
+  const connectionsOn = async () => (await readConnectionsGate(home)).enabled;
   const connections = openConnections({
     db,
     secretsDir: pawsPaths(home).secretsDir,
-    enabled: slackOn,
+    enabled: connectionsOn,
   });
-  const grants = openToolGrants({ db, connections, enabled: slackOn });
+  const grants = openToolGrants({ db, connections, enabled: connectionsOn });
   const mcp = fakeMcp();
   const connection = { fetch: mcp.fetch, timeoutMs: 2_000 };
   const registry = openToolRegistry({
     grants,
     connections,
-    enabled: slackOn,
+    enabled: connectionsOn,
     sources: [
       mcpToolSource({
         store: db,
@@ -187,28 +177,13 @@ async function setup() {
     modelProvider: "runner",
     requestId: "req-plan",
   });
-  const channel: ToolContext = {
-    workspaceId: w1,
-    actor: { kind: "slack_channel", teamId: "T0ONE", slackUserId: "ULEO" },
-    destination: {
-      kind: "slack_channel",
-      teamId: "T0ONE",
-      channelId: "C0ONE",
-      external: false,
-      generation: 1,
-      revision: 1,
-    },
-    modelProvider: "anthropic",
-    requestId: "req-chat",
-  };
-  const dm: ToolContext = { ...channel, destination: { kind: "slack_dm" } };
+  const code: ToolContext = { ...planning(), destination: { kind: "code" }, requestId: "req-code" };
   return {
     home,
     db,
     w1,
     w2,
     maya,
-    approve,
     connections,
     grants,
     mcp,
@@ -216,8 +191,7 @@ async function setup() {
     registry,
     call,
     planning,
-    channel,
-    dm,
+    code,
   };
 }
 
@@ -227,7 +201,6 @@ const LEGACY_SERVER = {
   headerNames: ["Authorization"],
   headers: { Authorization: LEGACY },
   allowedTools: ["search_issues", "read_big", "get_unscoped", "get_broken"],
-  slackChannel: false,
 };
 const CONFIRM = {
   confirmOwnership: true,
@@ -246,8 +219,8 @@ test("with either switch off no scoped MCP access exists, and the legacy path st
   const before = await mcpHostTools({ ...legacy, surface: "code" });
 
   for (const flags of [
-    { slackAgent: false, mcpServers: true },
-    { slackAgent: true, mcpServers: false },
+    { connections: false, mcpServers: true },
+    { connections: true, mcpServers: false },
   ]) {
     await writeExperimentalSettings(s.home, flags);
     expect((await s.call("GET", "/sentry/connection")).status).toBe(404);
@@ -256,7 +229,7 @@ test("with either switch off no scoped MCP access exists, and the legacy path st
     expect(await names(s.registry.bind(s.planning()))).toEqual([]);
   }
 
-  await writeExperimentalSettings(s.home, { slackAgent: false, mcpServers: true });
+  await writeExperimentalSettings(s.home, { connections: false, mcpServers: true });
   const after = await mcpHostTools({ ...legacy, surface: "code" });
   expect(after.definitions).toEqual(before.definitions);
   expect(after.definitions.map((entry) => entry.name)).toEqual([
@@ -273,7 +246,7 @@ test("with either switch off no scoped MCP access exists, and the legacy path st
 
 test("an admin confirms a legacy server, the catalog and a real read are separate, and grants decide each call", async () => {
   const s = await setup();
-  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+  await writeExperimentalSettings(s.home, { mcpServers: true, connections: true });
   await s.call("PUT", "/sentry", LEGACY_SERVER);
   const listed = await s.call("GET", "");
   expect(listed.body.servers[0].reference).toEqual({
@@ -346,19 +319,15 @@ test("an admin confirms a legacy server, the catalog and a real read are separat
 
   await s.grants.grant(s.w1, {
     connectionId,
-    destination: "slack_channel",
-    teamId: "T0ONE",
-    channelId: "C0ONE",
+    destination: "code",
     operation: "sentry.search_issues",
     resource: "web",
-    modelProvider: "anthropic",
+    modelProvider: "runner",
   });
-  expect(await names(s.registry.bind(s.channel))).toEqual(["sentry_search_issues"]);
-  expect(await names(s.registry.bind(s.dm))).toEqual([]);
+  expect(await names(s.registry.bind(s.code))).toEqual(["sentry_search_issues"]);
   const direct = await mcpHostTools({
     workspaceId: s.w1,
-    surface: "slack",
-    slackDirect: true,
+    surface: "code",
     home: s.home,
     store: s.db,
     ...s.connection,
@@ -370,7 +339,7 @@ test("an admin confirms a legacy server, the catalog and a real read are separat
 
 test("an origin, workspace, policy, credential revision, membership or grant change stops old catalogs and calls", async () => {
   const s = await setup();
-  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+  await writeExperimentalSettings(s.home, { mcpServers: true, connections: true });
   await s.call("PUT", "/sentry", LEGACY_SERVER);
   const confirmed = await s.call("PUT", "/sentry/connection", CONFIRM);
   const connectionId = confirmed.body.confirmed.connectionId as string;
@@ -389,12 +358,10 @@ test("an origin, workspace, policy, credential revision, membership or grant cha
   });
   await s.grants.grant(s.w1, {
     connectionId,
-    destination: "slack_channel",
-    teamId: "T0ONE",
-    channelId: "C0ONE",
+    destination: "code",
     operation: "sentry.search_issues",
     resource: "web",
-    modelProvider: "anthropic",
+    modelProvider: "runner",
   });
   const read = async (context = s.planning()) => {
     const bound = await s.registry.bind(context);
@@ -442,13 +409,12 @@ test("an origin, workspace, policy, credential revision, membership or grant cha
   held = await read();
   expect(await held.ok()).toBe(true);
 
-  const channel = await read(s.channel);
-  expect(await channel.ok()).toBe(true);
-  await s.approve(2);
-  expect(await channel.ok()).toBe(false);
+  const code = await read(s.code);
+  expect(await code.ok()).toBe(true);
 
   await sqlRun(s.db, "DELETE FROM workspace_member WHERE user_id = ?", [s.maya]);
   expect(await held.ok()).toBe(false);
+  expect(await code.ok()).toBe(false);
   expect(await names(s.registry.bind(s.planning()))).toEqual([]);
   await s.db.run(function* (q) {
     yield* q.exec(
@@ -492,7 +458,7 @@ test("an origin, workspace, policy, credential revision, membership or grant cha
 
 test("conflicting names, destructive names, multi-header servers and private URLs fail safely", async () => {
   const s = await setup();
-  await writeExperimentalSettings(s.home, { mcpServers: true, slackAgent: true });
+  await writeExperimentalSettings(s.home, { mcpServers: true, connections: true });
   await s.call("PUT", "/sentry", LEGACY_SERVER);
   await writeMcpServers(s.db, (all) =>
     all.map((server) => ({

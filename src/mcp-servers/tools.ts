@@ -173,8 +173,7 @@ export function planMcpTools(servers: readonly McpServer[]): McpPlan {
 export async function mcpHostTools(
   input: {
     workspaceId: string;
-    surface: "code" | "slack" | "planning";
-    slackDirect?: boolean;
+    surface: "code" | "planning";
     home: string;
     store: Db;
   } & McpConnection,
@@ -184,13 +183,7 @@ export async function mcpHostTools(
 }> {
   if (!connectionSwitches(experimentalSettings(input.home)).mcpTools)
     return { definitions: [], call: noTool };
-  const plan = planMcpTools(
-    (await readMcpServers(input.store)).filter(
-      (server) =>
-        server.enabled &&
-        (input.surface !== "slack" || input.slackDirect === true || server.slackChannel),
-    ),
-  );
+  const plan = planMcpTools((await readMcpServers(input.store)).filter((server) => server.enabled));
   return {
     definitions: plan.tools.map((entry) => entry.definition),
     async call(name, args) {

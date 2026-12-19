@@ -11,7 +11,6 @@ const ENGINE = "http://127.0.0.1:8787";
 const LIST = [
   { kind: "user", id: "u1", name: "Your notebook", size: 120, limit: 4000 },
   { kind: "repository", id: "acme/web", name: "acme/web", size: 5, limit: 12000 },
-  { kind: "channel", id: "C1", name: "#launch", size: 9, limit: 4000 },
   { kind: "project", id: "p1", name: "Launch", size: 40, limit: 4000 },
   { kind: "repository", id: "acme/app", name: "acme/app", size: 812, limit: 12000 },
 ];
@@ -118,7 +117,7 @@ test("Notebooks is in the main navigation after Questions for every member", () 
   expect(page.title).toBe("Paws status · Notebooks");
   expect(page.content).toContain('id="notebooks-page"');
   expect(page.content).toContain(
-    "What agents wrote down for your projects, channels and repositories, and your own notebook. Correct an entry or undo a change.",
+    "What agents wrote down for your projects and repositories, and your own notebook. Correct an entry or undo a change.",
   );
 });
 
@@ -129,14 +128,14 @@ test("the old settings page redirects to Notebooks", () => {
   expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
 });
 
-test("the list groups your notebook, projects, channels and repositories with their size", async () => {
+test("the list groups your notebook, projects and repositories with their size", async () => {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createNotebooks().mount(root, ENGINE);
   await settle();
   const headings = [...root.querySelectorAll("h2")].map((heading) => heading.textContent);
-  expect(headings).toEqual(["Your notebook", "Projects", "Slack channels", "Repositories"]);
+  expect(headings).toEqual(["Your notebook", "Projects", "Repositories"]);
   const names = [...root.querySelectorAll("[data-notebook-open]")].map((item) => item.textContent);
-  expect(names).toEqual(["Your notebook", "Launch", "#launch", "acme/app", "acme/web"]);
+  expect(names).toEqual(["Your notebook", "Launch", "acme/app", "acme/web"]);
   expect(root.textContent).toContain("acme/app812 of 12,000 characters");
   expect(root.textContent).toContain("Launch40 of 4,000 characters");
   expect(root.textContent).not.toContain(NOTEBOOK_OWN_EMPTY);

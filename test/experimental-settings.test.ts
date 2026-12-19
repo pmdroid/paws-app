@@ -4,15 +4,15 @@ import {
   connectionSwitches,
   experimentalSettings,
   parseExperimentalSettings,
-  readSlackAgentGate,
-  slackAgentRevisionCurrent,
+  readConnectionsGate,
+  connectionsRevisionCurrent,
   storedExperimental,
   useSettingsStore,
 } from "../src/config";
 import {
   handleExperimentalSettingsRequest,
   handlePlanningSettingsRequest,
-  slackAgentRouteClosed,
+  connectionsRouteClosed,
   type ExperimentalSettingsOptions,
 } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -63,7 +63,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
-    slackAgent: false,
+    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -78,7 +78,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
-    slackAgent: false,
+    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -91,7 +91,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: false,
     mcpServers: false,
-    slackAgent: false,
+    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -138,7 +138,7 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     moveStoredSessions: true,
     mcpServers: false,
-    slackAgent: false,
+    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -147,7 +147,7 @@ test("members read experimental switches, only admins change them, and planning 
   expect(enabled).toBe(true);
 });
 
-test("the Slack agent switch is off by default, gates its routes and work, and survives a restart", async () => {
+test("the Connections switch is off by default, gates its routes and work, and survives a restart", async () => {
   const home = tempHome();
   const other = tempHome();
   const { db, close } = await tempStore();
@@ -179,85 +179,83 @@ test("the Slack agent switch is off by default, gates its routes and work, and s
       },
     ))!;
 
-  expect(experimentalSettings(home).slackAgent).toBe(false);
-  expect(await readSlackAgentGate(home)).toEqual({ enabled: false, revision: 0 });
-  expect((await slackAgentRouteClosed(home))?.status).toBe(404);
+  expect(experimentalSettings(home).connections).toBe(false);
+  expect(await readConnectionsGate(home)).toEqual({ enabled: false, revision: 0 });
+  expect((await connectionsRouteClosed(home))?.status).toBe(404);
 
-  expect((await call({ slackAgent: true }, "member")).status).toBe(403);
-  expect((await call({ slackAgent: true }, "admin", { "x-paws-csrf": "wrong" })).status).toBe(403);
+  expect((await call({ connections: true }, "member")).status).toBe(403);
+  expect((await call({ connections: true }, "admin", { "x-paws-csrf": "wrong" })).status).toBe(403);
   expect(
-    (await call({ slackAgent: true }, "admin", { origin: "https://evil.example" })).status,
+    (await call({ connections: true }, "admin", { origin: "https://evil.example" })).status,
   ).toBe(403);
-  expect(experimentalSettings(home).slackAgent).toBe(false);
+  expect(experimentalSettings(home).connections).toBe(false);
   expect(audits).toEqual([]);
 
-  const on = await call({ slackAgent: true }, "admin");
-  expect(((await on.json()) as { slackAgent: boolean }).slackAgent).toBe(true);
-  expect(audits).toEqual([
-    "settings.experimental: Set the Slack agent and connections (experimental) from off to on",
-  ]);
-  expect(experimentalSettings(home)).toMatchObject({ slackAgent: true, mcpServers: false });
-  expect(await slackAgentRouteClosed(home)).toBeNull();
-  const started = await readSlackAgentGate(home);
+  const on = await call({ connections: true }, "admin");
+  expect(((await on.json()) as { connections: boolean }).connections).toBe(true);
+  expect(audits).toEqual(["settings.experimental: Set Connections (experimental) from off to on"]);
+  expect(experimentalSettings(home)).toMatchObject({ connections: true, mcpServers: false });
+  expect(await connectionsRouteClosed(home)).toBeNull();
+  const started = await readConnectionsGate(home);
   expect(started).toEqual({ enabled: true, revision: 1 });
-  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(true);
+  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
 
   await call({ mcpServers: true }, "admin");
-  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(true);
+  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
 
-  expect(experimentalSettings(other).slackAgent).toBe(false);
-  expect(await readSlackAgentGate(other)).toEqual(started);
+  expect(experimentalSettings(other).connections).toBe(false);
+  expect(await readConnectionsGate(other)).toEqual(started);
 
-  await call({ slackAgent: false }, "admin");
-  expect(experimentalSettings(other).slackAgent).toBe(false);
-  expect(await slackAgentRevisionCurrent(other, started.revision)).toBe(false);
-  expect((await slackAgentRouteClosed(other))?.status).toBe(404);
-  await call({ slackAgent: true }, "admin");
-  expect(await slackAgentRevisionCurrent(home, started.revision)).toBe(false);
-  expect(await readSlackAgentGate(home)).toEqual({ enabled: true, revision: 3 });
+  await call({ connections: false }, "admin");
+  expect(experimentalSettings(other).connections).toBe(false);
+  expect(await connectionsRevisionCurrent(other, started.revision)).toBe(false);
+  expect((await connectionsRouteClosed(other))?.status).toBe(404);
+  await call({ connections: true }, "admin");
+  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(false);
+  expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
   expect(experimentalSettings(home).mcpServers).toBe(true);
   expect(audits.at(-1)).toBe(
-    "settings.experimental: Set the Slack agent and connections (experimental) from off to on",
+    "settings.experimental: Set Connections (experimental) from off to on",
   );
 
   settings.release();
   settings = await useSettingsStore(home, sectionSettings(db));
-  expect(experimentalSettings(home)).toMatchObject({ slackAgent: true, mcpServers: true });
-  expect(await readSlackAgentGate(home)).toEqual({ enabled: true, revision: 3 });
+  expect(experimentalSettings(home)).toMatchObject({ connections: true, mcpServers: true });
+  expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
 });
 
 test("MCP tools follow their own switch, native connections need the Slack agent, custom MCP needs both", () => {
-  const combinations = [false, true].flatMap((slackAgent) =>
+  const combinations = [false, true].flatMap((connections) =>
     [false, true].map((mcpServers) => ({
-      slackAgent,
+      connections,
       mcpServers,
-      ...connectionSwitches({ slackAgent, mcpServers }),
+      ...connectionSwitches({ connections, mcpServers }),
     })),
   );
   expect(combinations).toEqual([
     {
-      slackAgent: false,
+      connections: false,
       mcpServers: false,
       mcpTools: false,
       nativeConnections: false,
       customMcpConnections: false,
     },
     {
-      slackAgent: false,
+      connections: false,
       mcpServers: true,
       mcpTools: true,
       nativeConnections: false,
       customMcpConnections: false,
     },
     {
-      slackAgent: true,
+      connections: true,
       mcpServers: false,
       mcpTools: false,
       nativeConnections: true,
       customMcpConnections: false,
     },
     {
-      slackAgent: true,
+      connections: true,
       mcpServers: true,
       mcpTools: true,
       nativeConnections: true,
@@ -336,7 +334,7 @@ test("the item spend budget and agent turn limit switches are off unless stored 
   ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, slackAgent, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, mcpServers, connections, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
     );
 
   const home = tempHome();
