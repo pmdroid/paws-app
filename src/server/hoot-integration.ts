@@ -20,6 +20,7 @@ import {
 } from "./hoot-links";
 
 export const HOOT_CONNECTION_PATH = "/api/integrations/hoot/v1/connection";
+export const HOOT_LINK_CURRENT_PATH = "/api/integrations/hoot/v1/links/current";
 export const HOOT_ISSUES_PATH = "/api/integrations/hoot/v1/issues";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex = /^[0-9a-f]{64}$/;
@@ -207,6 +208,15 @@ export function createHootIntegration(options: {
       if (!(await options.enabled())) return unavailable();
       if (browser) return await links.browser(request, location, signal);
       if (servicePath(path)) return await links.service(request, path, signal);
+      if (path === HOOT_LINK_CURRENT_PATH) {
+        if (request.method !== "GET") return fail(405, "Method not allowed.");
+        const grant = await links.current(request, signal);
+        if (!grant) return fail(401, "A linked Paws account is required.");
+        await links.linear.verify(grant.token, config.scope, grant.actor, signal);
+        return (await grant.isCurrent())
+          ? jsonResponse({ valid: true })
+          : fail(401, "Reconnect your Linear account.");
+      }
       if (path === HOOT_CONNECTION_PATH && request.method === "GET")
         return (await tracker.destination(config.scope, signal))
           ? jsonResponse({ ok: true })
@@ -275,6 +285,7 @@ export function routeHootIntegration(
 ) {
   const path = new URL(request.url).pathname;
   return path === HOOT_CONNECTION_PATH ||
+    path === HOOT_LINK_CURRENT_PATH ||
     path === HOOT_ISSUES_PATH ||
     path.startsWith(`${HOOT_ISSUES_PATH}/`) ||
     browserPath(path) ||

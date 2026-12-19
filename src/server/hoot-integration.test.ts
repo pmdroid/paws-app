@@ -12,6 +12,7 @@ import {
   createHootIntegration,
   HOOT_CONNECTION_PATH,
   HOOT_ISSUES_PATH,
+  HOOT_LINK_CURRENT_PATH,
   loadHootIntegration,
   routeHootIntegration,
 } from "./hoot-integration";
@@ -376,7 +377,39 @@ test("browser consent requires sign-in and CSRF; real user token remains server-
   expect(calls.filter((call) => call.name === "HootUserIssueCreate")).toHaveLength(1);
   updateIssue({ project: { id: "different" } });
   expect((await route(service(`${HOOT_ISSUES_PATH}/DEMO-42`))).status).toBe(404);
+  const current = await route(
+    new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-paws-user-grant": user_grant,
+      },
+    }),
+  );
+  expect(await current.json()).toEqual({ valid: true });
+  expect(
+    (
+      await route(
+        new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+          headers: {
+            authorization: `Bearer ${token}`,
+          },
+        }),
+      )
+    ).status,
+  ).toBe(401);
   expect((await route(service(LINK_REVOKE, undefined, user_grant))).status).toBe(200);
+  expect(
+    (
+      await route(
+        new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+          headers: {
+            authorization: `Bearer ${token}`,
+            "x-paws-user-grant": user_grant,
+          },
+        }),
+      )
+    ).status,
+  ).toBe(401);
   expect((await route(service(HOOT_ISSUES_PATH, write(), user_grant))).status).toBe(401);
 });
 

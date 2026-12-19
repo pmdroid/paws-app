@@ -240,6 +240,7 @@ export function createHootLinearUser(options: {
       await verify(next, scope, actor, signal);
       return next;
     },
+    verify,
     async create(
       token: HootLinearToken,
       scope: HootIssueScope,
