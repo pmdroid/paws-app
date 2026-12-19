@@ -10,7 +10,7 @@ import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 
 export async function followUpSessionOwner(
   store: Db,
-  tracker: TrackerAdapter,
+  tracker: Pick<TrackerAdapter, "readBriefIssue">,
   issueId: string,
   organizationId: string,
   appUserId: string,

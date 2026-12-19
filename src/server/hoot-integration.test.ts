@@ -195,9 +195,21 @@ test("same approved write yields one issue, records a scoped owner and rejects k
     },
   ]);
   expect(await store.db.run((q) => hootIssueOwnerSteps(q, { id, ...scope }))).toBe(ownerId);
-  const trackerBrief = {
-    readBriefIssue: async () => ({ issue: { issueId: id }, creatorId: appId, parent: null }),
-  } as Pick<TrackerAdapter, "readBriefIssue"> as TrackerAdapter;
+  const trackerBrief: Pick<TrackerAdapter, "readBriefIssue"> = {
+    readBriefIssue: async () => ({
+      issue: {
+        source: "linear",
+        issueId: id,
+        identifier: "DEMO-42",
+        title: "Synthetic issue",
+        description: null,
+        acceptanceCriteria: null,
+      },
+      creatorId: appId,
+      parent: null,
+      projectOverview: "",
+    }),
+  };
   expect(
     await followUpSessionOwner(store.db, trackerBrief, id, organizationId, appId, undefined, scope),
   ).toBe(ownerId);
