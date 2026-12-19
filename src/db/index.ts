@@ -184,6 +184,7 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export { hootIssueOwnerSteps, hootItemState, reserveHootIssue } from "./hoot-issues";
 export * from "./runner-results";
 export * from "./agent-usage";
 export * from "./model-prices";

@@ -251,3 +251,6 @@ export {
 } from "./improvement-issues";
 
 export { followUpSessionOwner } from "./session-owner";
+
+export { createHootIssueTracker, type HootIssueScope } from "./hoot-issues";
+export type HootIssueTracker = ReturnType<typeof import("./hoot-issues").createHootIssueTracker>;

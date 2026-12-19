@@ -429,7 +429,7 @@ import {
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
-import { startServer } from "./server";
+import { createHootIntegration, loadHootIntegration, startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
@@ -693,6 +693,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
+  const hootConfig = loadHootIntegration(envSource);
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -1999,6 +2000,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   try {
     server = startServer({
       healthOnly: !components.web,
+      ...(hootConfig
+        ? {
+            hootIntegration: createHootIntegration({
+              config: hootConfig,
+              tracker: linear.hootIssues,
+              store,
+              authorize: async (scope, ownerId, signal) => {
+                if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
+                  return false;
+                const current = await workspace.access;
+                if (current.organizationId !== scope.organizationId) return false;
+                const identity = await linear.memberships.member(
+                  scope.organizationId,
+                  ownerId,
+                  signal,
+                );
+                const member = await store.run(function* (q) {
+                  const row = yield* workspaceForOrganizationSteps(q, scope.organizationId);
+                  return row ? yield* workspaceLinearMemberSteps(q, row.id, ownerId) : null;
+                });
+                return canAct({ id: ownerId, teamId: scope.teamId, member, identity }, "delegate")
+                  .allowed;
+              },
+            }),
+          }
+        : {}),
       role: runtime.role,
       storageUsage,
       telemetry,

@@ -186,3 +186,59 @@ Settings › Telemetry exports metrics, alerts, item events and traces over OTLP
 - **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+
+## Hoot integration
+
+Paws exposes a small HTTPS API for Hoot. It is off by default. This is a
+service credential for a single Linear organization, team and project, not a
+Paws sign-in, a runner key, or the Linear OAuth token. It can create delegated
+issues and read basic issue status in that scope; it does not expose issue
+descriptions, comments, runner controls or transcripts. Hoot should require
+approval before issuing a write.
+
+Set all five values in the Paws web service environment:
+
+- `PAWS_HOOT_TOKEN_SHA256`: SHA-256 digest of a **new, random** 64-character
+  lowercase hexadecimal token. Generate the token with `openssl rand -hex 32`
+  and put the token itself into Hoot's encrypted Paws connection, not Paws.
+  To compute the Paws setting, pass the token without a newline to
+  `openssl dgst -sha256` and copy just the hex digest. Treat the token like a
+  password and keep it out of command history, chat and logs.
+- `PAWS_HOOT_ORGANIZATION_ID`, `PAWS_HOOT_TEAM_ID`, `PAWS_HOOT_PROJECT_ID`: the
+  exact Linear UUIDs to allow. Only share a project appropriate for the
+  channels that use this connection.
+- `PAWS_HOOT_OWNER_ID`: Linear UUID of the service's sponsor, an existing active
+  Paws member who can delegate in the selected team. Paws checks their live
+  team membership and normal Paws permissions. Hoot authenticates as a service,
+  not as this person; it never receives their credentials. Hoot records the
+  actual approval on its side, while Paws uses the sponsor for the existing
+  eligibility and attribution flow.
+
+Restart Paws and test the connection in Hoot. For rotation, replace the digest
+in Paws, restart every web instance, and replace the token in Hoot. Revoke
+access by removing all five settings and restarting every web instance. This
+does not cancel already delegated Paws issues. Neither the token nor the
+claimed Hoot requester is accepted by the Paws dashboard, runner, or webhook
+routes.
+
+All calls use `Authorization: Bearer <token>`, always over HTTPS:
+
+| Method and path                                     | Result                                                                                                                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/integrations/hoot/v1/connection`          | Confirms the configured project and sponsor are usable.                                                                                                         |
+| `GET /api/integrations/hoot/v1/issues/{identifier}` | Returns only `identifier`, `status` and a canonical Linear `url` (or `null`). A missing or out-of-scope issue returns 404.                                      |
+| `POST /api/integrations/hoot/v1/issues`             | Creates and delegates a new issue through the existing Linear workflow. Returns the same result shape; `delegated` means Paws has not yet reported a run phase. |
+
+The status is Paws’s persisted workflow state, not a live heartbeat or a
+guarantee that an agent is executing; runner admission and other normal gates
+still apply.
+
+POST accepts only `request_id` (64 lowercase hex characters), `title` (1–256
+characters) and `description` (1–20,000 characters), in a JSON body of up to
+64 KiB. Retries of the same
+approved write must use the same ID and content. Different content with an
+existing ID returns 409. If a response is lost, retry the same ID; do not
+create another request. As a safeguard, a web process accepts at most 12
+write requests per minute for this integration. The write supplies only the title and description:
+the server selects the team, project, sponsor and Paws delegation. Existing
+issues may be read; delegate an existing issue from Linear itself.
