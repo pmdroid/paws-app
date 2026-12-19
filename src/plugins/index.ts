@@ -1,19 +1,28 @@
+import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 export const PLUGIN_API_VERSION = 1;
 
 const metadata = z.object({
-  kind: z.enum(["stage", "vm", "issue-provider"]),
+  kind: z.enum(["stage", "vm-provider", "issue-provider"]),
   name: z.string().regex(/^[a-z][a-z0-9-]*$/),
   apiVersion: z.literal(PLUGIN_API_VERSION),
-  version: z.string().trim().min(1),
+  implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
 });
+
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | Readonly<{ [key: string]: JsonValue }>;
 
 export type PluginDefinition = Readonly<
   Omit<z.infer<typeof metadata>, "needs"> & {
     needs: readonly string[];
-    configSchema: z.ZodType;
+    configSchema: boolean | Readonly<Record<string, JsonValue>>;
   }
 >;
 
@@ -21,10 +30,11 @@ export function definePlugin<const T extends PluginDefinition>(definition: T): T
   return definition;
 }
 
-type InstalledPlugin = Readonly<{ definition: PluginDefinition; config?: unknown }>;
+export type PluginInstallation = Readonly<{ definition: PluginDefinition; config?: JsonValue }>;
 
-export function createPluginRegistry(installations: readonly InstalledPlugin[]) {
+export function createPluginRegistry(installations: readonly PluginInstallation[]) {
   const plugins = new Map<string, PluginDefinition>();
+  let ajv: Ajv2020 | undefined;
 
   for (const { definition, config } of installations) {
     const name = definition?.name ?? "(unnamed)";
@@ -33,22 +43,21 @@ export function createPluginRegistry(installations: readonly InstalledPlugin[]) 
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
-    if (!(definition.configSchema instanceof z.ZodType)) {
-      throw new Error(`Plugin "${name}" has an invalid config schema.`);
-    }
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
-    // Only check startup config when supplied. Future pipeline selection validates its own input.
-    if (config !== undefined) {
-      let valid = false;
-      try {
-        valid = definition.configSchema.safeParse(config).success;
-      } catch (error) {
-        throw new Error(`Plugin "${name}" config could not be validated synchronously.`, {
-          cause: error,
-        });
-      }
-      if (!valid) throw new Error(`Plugin "${name}" has invalid startup config.`);
+    const schema = definition.configSchema;
+    let validate;
+    try {
+      // Compile even without config. References are local to each registration's schema.
+      ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false });
+      validate = ajv.compile(schema);
+      if ("$async" in validate) throw new Error("Async config schemas aren't supported.");
+    } catch (error) {
+      throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
+    }
+    // Repository selections will validate their own config when they are introduced.
+    if (config !== undefined && !validate(config)) {
+      throw new Error(`Plugin "${name}" has invalid startup config.`);
     }
     plugins.set(key, Object.freeze({ ...definition, needs: Object.freeze([...definition.needs]) }));
   }
@@ -58,19 +67,12 @@ export function createPluginRegistry(installations: readonly InstalledPlugin[]) 
       return plugins.get(`${kind}:${name}`);
     },
     list() {
-      return [...plugins.values()].map(({ kind, name, apiVersion, version }) => ({
+      return [...plugins.values()].map(({ kind, name, apiVersion, implementationVersion }) => ({
         kind,
         name,
         apiVersion,
-        version,
+        implementationVersion,
       }));
     },
   });
-}
-
-// Only operators shipping Paws can add static registrations here. There are no consumers in v1.
-const builtIns: readonly InstalledPlugin[] = [];
-
-export function loadBuiltInPlugins() {
-  return createPluginRegistry(builtIns);
 }

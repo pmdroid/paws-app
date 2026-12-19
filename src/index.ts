@@ -252,7 +252,7 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe } from "./doctor";
-import { loadBuiltInPlugins } from "./plugins";
+import { createPluginRegistry, type PluginInstallation } from "./plugins";
 import {
   ALERTS_EXPORT_EVERY_MS,
   ALERTS_EXPORT_JOB,
@@ -618,6 +618,8 @@ export type PawsProcess = {
 };
 
 export type StartOptions = {
+  /** Trusted registrations supplied by the host, never by repository config. */
+  pluginInstallations?: readonly PluginInstallation[];
   server?: Bun.Server<undefined>;
   hostClock?: Clock;
   commitPolicyForItem?: (item: WorkItemRecord) => Promise<GitCommitPolicy>;
@@ -632,6 +634,9 @@ export type StartOptions = {
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
+
+// Only the host composition root can choose which built-ins ship with Paws.
+const BUILT_IN_PLUGIN_INSTALLATIONS: readonly PluginInstallation[] = [];
 
 const LOOPBACK = "127.0.0.1";
 const SKILL_UPDATES_KEY = "skills.updates";
@@ -694,7 +699,9 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 /** Open ~/.paws, migrate, recover in-flight work, and listen on 127.0.0.1. */
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
-  const plugins = loadBuiltInPlugins();
+  const plugins = createPluginRegistry(
+    options?.pluginInstallations ?? BUILT_IN_PLUGIN_INSTALLATIONS,
+  );
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -2009,7 +2016,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costExportStorage: s3,
       issueVmProviders,
       doctor: async () => {
-        const names = plugins.list().map(({ kind, name, version }) => `${kind}:${name}@${version}`);
+        const names = plugins
+          .list()
+          .map(
+            ({ kind, name, implementationVersion }) => `${kind}:${name}@${implementationVersion}`,
+          );
         const check = {
           name: "Built-in plugins",
           ok: true,

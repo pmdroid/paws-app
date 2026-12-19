@@ -1,27 +1,31 @@
 import { describe, expect, test } from "bun:test";
-import { z } from "zod";
 
-import { createPluginRegistry, definePlugin, loadBuiltInPlugins, PLUGIN_API_VERSION } from ".";
+import { createPluginRegistry, definePlugin, PLUGIN_API_VERSION } from ".";
 
 const sample = definePlugin({
   kind: "stage",
   name: "sample-verify",
   apiVersion: PLUGIN_API_VERSION,
-  version: "0.1.0",
+  implementationVersion: "0.1.0",
   needs: [],
-  configSchema: z.strictObject({ enabled: z.boolean() }),
+  configSchema: {
+    type: "object",
+    properties: { enabled: { type: "boolean" } },
+    required: ["enabled"],
+    additionalProperties: false,
+  },
 });
 
 describe("built-in plugin registry", () => {
   test("resolves only installed names within the selected kind", () => {
     const registry = createPluginRegistry([{ definition: sample, config: { enabled: true } }]);
     expect(registry.resolveInstalled("stage", "sample-verify")).toEqual(sample);
-    expect(registry.resolveInstalled("vm", "sample-verify")).toBeUndefined();
+    expect(registry.resolveInstalled("vm-provider", "sample-verify")).toBeUndefined();
     expect(registry.resolveInstalled("stage", "./sample-verify")).toBeUndefined();
     expect(registry.list()).toEqual([
-      { kind: "stage", name: "sample-verify", version: "0.1.0", apiVersion: 1 },
+      { kind: "stage", name: "sample-verify", implementationVersion: "0.1.0", apiVersion: 1 },
     ]);
-    expect(loadBuiltInPlugins().list()).toEqual([]);
+    expect(createPluginRegistry([]).list()).toEqual([]);
   });
 
   test("names the registration with an unsupported API version", () => {
@@ -32,10 +36,9 @@ describe("built-in plugin registry", () => {
   });
 
   test("names malformed schemas and invalid config without echoing input", () => {
-    // @ts-expect-error Simulate a malformed registration at startup.
-    expect(() => createPluginRegistry([{ definition: { ...sample, configSchema: {} } }])).toThrow(
-      /sample-verify.*config schema/,
-    );
+    expect(() =>
+      createPluginRegistry([{ definition: { ...sample, configSchema: { type: "invalid" } } }]),
+    ).toThrow(/sample-verify.*config schema/);
     expect(() =>
       createPluginRegistry([{ definition: sample, config: { enabled: "not-for-logs" } }]),
     ).toThrow('Plugin "sample-verify" has invalid startup config.');
