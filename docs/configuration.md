@@ -186,3 +186,99 @@ Settings › Telemetry exports metrics, alerts, item events and traces over OTLP
 - **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+
+## Hoot integration
+
+Paws exposes an opt-in HTTPS API for Hoot, limited to one Linear organization,
+team and project. The connection credential can read basic issue status and
+start account linking. It cannot file or delegate an issue alone. Each write
+also needs a personal grant from a signed-in Paws member with live delegation
+access to that team. Hoot verifies the requester and obtains approval for the
+write. Paws does not receive Slack IDs or depend on a Paws Slack installation.
+
+Set the following in the Paws web service environment:
+
+- `PAWS_PUBLIC_URL`: the HTTPS origin of this Paws deployment.
+- `PAWS_HOOT_ORGANIZATION_ID`, `PAWS_HOOT_TEAM_ID`, `PAWS_HOOT_PROJECT_ID`:
+  exact lowercase Linear UUIDs. Use a project suitable for the Hoot channels
+  allowed to read its status.
+- `PAWS_HOOT_CALLBACK_URL`: the exact HTTPS Hoot callback ending in
+  `/auth/paws/callback`. No query string or fragment.
+- `PAWS_HOOT_LINEAR_CLIENT_ID`: a dedicated Linear OAuth application's client
+  ID. Register the exact Paws callback
+  `https://<paws-origin>/api/integrations/hoot/v1/links/linear/callback`.
+  The user explicitly authorizes `read,issues:create` as a Linear **user** using
+  PKCE. This is separate from the existing Paws sign-in and agent app grants.
+  No Linear OAuth secret or user token is configured in Hoot.
+- `PAWS_HOOT_TOKEN_SHA256`: a verifier for a fresh random service bearer. Use
+  a different bearer for every connection or scope.
+
+Generate the bearer and verifier in a trusted shell. Set `organization`,
+`team`, `project`, `callback` and `client_id` to the exact values above
+before running this with shell tracing off:
+
+```sh
+token=$(openssl rand -hex 32)
+printf '%s\0%s\0%s\0%s\0%s\0%s\0%s' \
+  paws-hoot-token-v2 "$organization" "$team" "$project" "$callback" "$client_id" "$token" \
+  | openssl dgst -sha256 -r
+```
+
+Store only the first output field in Paws, and transfer the bearer directly
+to Hoot's encrypted connection through your normal secret handling process.
+Then unset it. Use the canonical callback URL (the configured origin and
+literal path); the verifier hashes seven ASCII fields separated by NUL bytes,
+without a trailing separator or newline. Never reuse a bearer for different
+scope settings or keep it in logs, history or chat.
+
+Restart Paws and test the connection in Hoot. A user links from Hoot, signs
+in to Paws if needed, explicitly consents, and then authorizes the **same**
+Linear account on Linear. The Linear user access token is stored encrypted
+in Paws; Hoot receives only an opaque revocable grant. The grant
+lasts up to 30 days or until revoked. When Linear issues a refresh token,
+Paws stores the pair encrypted, refreshes before access expires, coordinates
+rotation across processes, and verifies the same Linear user and workspace
+again. Without a refresh token the grant ends with the access token. If
+Linear revokes authorization, reconnect instead of repeating the write.
+Disconnect from Hoot to remove the grant and stored tokens from Paws. To revoke the
+underlying authorization in Linear as well, remove the dedicated OAuth app
+from the user's Linear authorized applications. Revocation does not cancel
+already delegated work.
+
+For service bearer rotation, replace the verifier in Paws, restart every
+web instance, then replace the bearer in Hoot and have users relink. To
+change the approved scope, disconnect Hoot and remove its old channel grants
+and pending approvals. Disable the old Paws configuration and restart all
+web instances before setting a new scope and a new bearer. Do not migrate
+old approvals to a new destination.
+
+All service calls use `Authorization: Bearer <token>` over HTTPS:
+
+| Method and path                                     | Behavior                                                                                                                                                                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/integrations/hoot/v1/connection`          | Verifies the configured Paws app can see the project in the chosen team.                                                                                                                                               |
+| `POST /api/integrations/hoot/v1/links/start`        | Starts a ten-minute browser authorization with `state` and `code_challenge` (S256).                                                                                                                                    |
+| `POST /api/integrations/hoot/v1/links/exchange`     | Trades a single-use `code` and `code_verifier` for `user_grant` and `expires_at` (Unix milliseconds).                                                                                                                  |
+| `POST /api/integrations/hoot/v1/links/revoke`       | Revokes the grant in `X-Paws-User-Grant`.                                                                                                                                                                              |
+| `GET /api/integrations/hoot/v1/issues/{identifier}` | Returns only the stable `issue_id`, current identifier, workflow status and canonical Linear URL (or null). An out-of-scope issue returns 404.                                                                         |
+| `POST /api/integrations/hoot/v1/issues`             | Requires `X-Paws-User-Grant`. Creates the issue using the linked Linear **user** token and requests delegation to the separately verified Paws app. The existing Paws intake, account and runner policies still apply. |
+
+Paws requests assignment to the verified Linear requester and delegation to the
+Paws agent in the same create call. Hoot cannot choose a different assignee.
+
+POST issue creation accepts only `request_id` (64 lowercase hex characters),
+`title` (1–256 characters) and `description` (1–20,000 characters), within a
+64 KiB JSON body. Retry the same approved write with the same ID and
+content. A reused ID with different content returns 409. If a response is
+lost, do not issue a new request ID. Each web process accepts up to 12 write
+requests per minute for this integration. Existing issues can be read but
+must still be delegated from Linear itself. Paws verifies Hoot-originated work
+and opens the pull request, but never automatically merges it or adds it to
+GitHub’s merge queue. A person merges it in GitHub. A status of `delegated` does not
+prove a runner started or a Linear agent session was created.
+
+Before rollout, verify in a disposable Linear team that a user-authenticated
+create attributes the issue and the delegation to the intended user, creates
+an agent session, and reaches Paws intake with the user's normal account
+and permission gates. The local tests exercise the protocol with synthetic
+Linear responses, not a live workspace.

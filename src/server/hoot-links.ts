@@ -1,0 +1,421 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  clearCredentialRefreshSteps,
+  CredentialUnusableError,
+  openSecret,
+  refreshCredential,
+  sealSecret,
+} from "../credentials";
+import {
+  pruneHootStatesSteps,
+  putHootStateSteps,
+  readHootStateSteps,
+  replaceHootGrantSteps,
+  workspaceMemberSteps,
+  takeHootStateSteps,
+  type Db,
+} from "../db";
+import {
+  createHootLinearUser,
+  HootLinearReconnect,
+  type HootIssueActor,
+  type HootIssueScope,
+  type HootLinearToken,
+} from "../linear";
+import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
+import {
+  canAct,
+  createRateLimiter,
+  requestWorkspaceSession,
+  validWorkspaceCsrf,
+} from "../workspace";
+
+export const LINK_START = "/api/integrations/hoot/v1/links/start";
+export const LINK_EXCHANGE = "/api/integrations/hoot/v1/links/exchange";
+export const LINK_REVOKE = "/api/integrations/hoot/v1/links/revoke";
+export const LINK_APPROVE = "/api/integrations/hoot/v1/links/authorize";
+export const LINEAR_CALLBACK = "/api/integrations/hoot/v1/links/linear/callback";
+export const USER_GRANT = "x-paws-user-grant";
+
+const TEN_MINUTES = 10 * 60_000;
+const GRANT_MS = 30 * 24 * 60 * 60_000;
+const refreshId = (key: string) => `hoot.user:${key}`;
+const opaque = /^[A-Za-z0-9_-]{43}$/;
+const random = () => randomBytes(32).toString("base64url");
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const s256 = (value: string) => createHash("sha256").update(value).digest("base64url");
+const browserVerifier = (csrf: string, state: string) =>
+  createHmac("sha256", csrf).update(state).digest("base64url");
+const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
+
+export type HootConfig = {
+  digest: Buffer;
+  scope: HootIssueScope;
+  callback: string;
+  clientId: string;
+  origin: string;
+};
+type Pending = { installation: string; state: string; challenge: string; expiresAt: number };
+type Provider = Pending & { actor: HootIssueActor; sessionHash: string };
+type Grant = {
+  installation: string;
+  actor: HootIssueActor;
+  expiresAt: number;
+  lineage: string;
+  secret: string;
+};
+type Code = Grant & { challenge: string; codeExpiresAt: number };
+type MemberCheck = (
+  scope: HootIssueScope,
+  principal: { workspaceId: string; userId: string },
+  signal: AbortSignal,
+) => Promise<HootIssueActor | null>;
+type UserLinear = ReturnType<typeof createHootLinearUser>;
+
+const denied = () => jsonResponse({ error: "A linked Paws account is required." }, 401);
+const unavailable = () => jsonResponse({ error: "Paws cannot complete this connection." }, 503);
+const redirect = (location: string) =>
+  new Response(null, { status: 303, headers: { ...noStore, location } });
+const object = (v: unknown): Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+const formBody = createBodyReader({ slots: 4 });
+
+function page(body: string, status = 200, callbackOrigin = "") {
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Hoot to Paws</title><main><h1>Connect Hoot to Paws</h1>${body}</main></html>`,
+    {
+      status,
+      headers: {
+        ...noStore,
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://linear.app ${callbackOrigin}`,
+        "x-content-type-options": "nosniff",
+      },
+    },
+  );
+}
+
+function one(url: URL, key: string): string | null {
+  const values = url.searchParams.getAll(key);
+  return values.length === 1 ? values[0]! : null;
+}
+
+export function createHootLinks(options: {
+  config: HootConfig;
+  store: Db;
+  secretsDir: string;
+  member: MemberCheck;
+  destination: (scope: HootIssueScope, signal: AbortSignal) => Promise<string | null>;
+  linear?: UserLinear;
+}) {
+  const { config, store } = options;
+  const installation = config.digest.toString("hex");
+  const rate = createRateLimiter({ name: "hoot.link.start", limit: 30, windowMs: 60_000 });
+  const linear =
+    options.linear ??
+    createHootLinearUser({
+      clientId: config.clientId,
+      redirectUri: config.origin + LINEAR_CALLBACK,
+    });
+  const decrypt = (grant: Grant) =>
+    JSON.parse(
+      openSecret(options.secretsDir, `integration:hoot:${grant.lineage}`, grant.secret),
+    ) as HootLinearToken;
+  const valid = (v: Pending | Grant | null, now: number) =>
+    v?.installation === installation && v.expiresAt > now;
+
+  function callback(state: string, result: { code: string } | { error: "access_denied" }) {
+    const target = new URL(config.callback);
+    target.search = new URLSearchParams({ ...result, state }).toString();
+    return redirect(target.href);
+  }
+  async function approve(request: Request, publicId: string, signal: AbortSignal) {
+    if (!opaque.test(publicId)) return page("<p>That request is not valid.</p>", 404);
+    const requestHash = hash(publicId);
+    const pending = await store.run((q) => readHootStateSteps<Pending>(q, "request", requestHash));
+    if (!pending || !valid(pending, Date.now()))
+      return page("<p>That request expired. Start again from Hoot.</p>", 404);
+    const browser = await requestWorkspaceSession(store, request);
+    if (!browser)
+      return page(
+        '<p><a href="/auth/linear" target="_blank" rel="noopener noreferrer">Sign in to Paws</a>, then return here and reload.</p>',
+        401,
+      );
+    const actor = await options.member(config.scope, browser.principal, signal);
+    if (!actor) return page("<p>Your Paws account cannot delegate in this project.</p>", 403);
+    if (request.method === "GET") {
+      // The URL ID and CSRF token are both validated URL-safe random strings.
+      const csrf = browser.session.csrfToken;
+      if (!opaque.test(csrf)) return page("<p>Your session could not be verified.</p>", 403);
+      return page(
+        `<p>Allow Hoot to ask Paws to file and delegate issues as your signed-in Linear account in project <code>${config.scope.projectId}</code>. Hoot never receives your Linear token.</p><form method="post"><input type="hidden" name="csrf" value="${csrf}"><button name="decision" value="allow">Continue to Linear</button> <button name="decision" value="deny">Decline</button></form>`,
+        200,
+        new URL(config.callback).origin,
+      );
+    }
+    if (
+      request.method !== "POST" ||
+      request.headers.get("origin") !== config.origin ||
+      request.headers.get("content-type")?.split(";", 1)[0] !== "application/x-www-form-urlencoded"
+    )
+      return page("<p>Use the authorization form to continue.</p>", 403);
+    const body = await formBody(request, 4096);
+    if (body instanceof Response) return page("<p>Invalid authorization form.</p>", 400);
+    const form = new URLSearchParams(body.toString("utf8"));
+    const csrf = form.getAll("csrf");
+    const decision = form.getAll("decision");
+    const probe = new Request(config.origin, { headers: { "x-paws-csrf": csrf[0] ?? "" } });
+    if (
+      csrf.length !== 1 ||
+      decision.length !== 1 ||
+      !validWorkspaceCsrf(probe, browser.session) ||
+      (decision[0] !== "allow" && decision[0] !== "deny")
+    )
+      return page("<p>Invalid authorization form.</p>", 403);
+    const providerState = random();
+    const accepted = await store.transaction(function* (q) {
+      const held = yield* takeHootStateSteps<Pending>(q, "request", requestHash);
+      const now = Date.now();
+      if (!held || !valid(held, now)) return false;
+      if (decision[0] === "allow") {
+        const value: Provider = {
+          ...held,
+          actor,
+          sessionHash: browser.session.tokenHash,
+        };
+        yield* putHootStateSteps(q, "provider", hash(providerState), value, now);
+      }
+      return true;
+    });
+    if (!accepted) return page("<p>That request expired. Start again from Hoot.</p>", 404);
+    if (decision[0] === "deny") return callback(pending.state, { error: "access_denied" });
+    return redirect(
+      linear.url(providerState, browserVerifier(browser.session.csrfToken, providerState)),
+    );
+  }
+
+  async function providerCallback(request: Request, url: URL, signal: AbortSignal) {
+    if (request.method !== "GET") return page("<p>Invalid Linear callback.</p>", 405);
+    const state = one(url, "state");
+    if (!state || !opaque.test(state)) return page("<p>Invalid Linear callback.</p>", 400);
+    const stateHash = hash(state);
+    const browser = await requestWorkspaceSession(store, request);
+    const expected = await store.run((q) => readHootStateSteps<Provider>(q, "provider", stateHash));
+    if (
+      !browser ||
+      !expected ||
+      !valid(expected, Date.now()) ||
+      expected.sessionHash !== browser.session.tokenHash
+    )
+      return page("<p>Return to Hoot and start again from the original browser.</p>", 403);
+    const actor = await options.member(config.scope, browser.principal, signal);
+    if (
+      !actor ||
+      actor.linearUserId !== expected.actor.linearUserId ||
+      actor.userId !== expected.actor.userId ||
+      actor.workspaceId !== expected.actor.workspaceId
+    )
+      return page("<p>Your Paws account could not be verified.</p>", 403);
+    const pending = await store.transaction((q) =>
+      takeHootStateSteps<Provider>(q, "provider", stateHash),
+    );
+    if (!pending || !valid(pending, Date.now())) return page("<p>That request expired.</p>", 404);
+    const providerCode = one(url, "code");
+    if (!providerCode || providerCode.length > 4096 || url.searchParams.has("error"))
+      return callback(pending.state, { error: "access_denied" });
+    const received = await linear.exchange(
+      providerCode,
+      browserVerifier(browser.session.csrfToken, state),
+      config.scope,
+      actor,
+      signal,
+    );
+    const now = Date.now();
+    if (!valid(pending, now))
+      return page("<p>That request expired. Start again from Hoot.</p>", 404);
+    const code = random();
+    const lineage = random();
+    const row: Code = {
+      installation,
+      actor,
+      lineage,
+      challenge: pending.challenge,
+      codeExpiresAt: Math.min(pending.expiresAt, now + 2 * 60_000),
+      expiresAt: received.refreshToken ? now + GRANT_MS : received.expiresAt,
+      secret: sealSecret(
+        options.secretsDir,
+        `integration:hoot:${lineage}`,
+        JSON.stringify(received),
+      ),
+    };
+    await store.transaction((q) => putHootStateSteps(q, "code", hash(code), row, now));
+    return callback(pending.state, { code });
+  }
+
+  async function browserRoute(request: Request, url: URL, signal: AbortSignal) {
+    try {
+      if (url.origin !== config.origin) return page("<p>Invalid authorization origin.</p>", 400);
+      if (url.pathname === LINEAR_CALLBACK) return await providerCallback(request, url, signal);
+      if (url.search) return page("<p>Invalid authorization request.</p>", 400);
+      return await approve(request, url.pathname.slice(LINK_APPROVE.length + 1), signal);
+    } catch {
+      return page(
+        "<p>Paws could not verify your Linear authorization. Start again from Hoot.</p>",
+        503,
+      );
+    }
+  }
+
+  async function invalidate(request: Request) {
+    const raw = request.headers.get(USER_GRANT) ?? "";
+    if (!opaque.test(raw)) return false;
+    const key = hash(raw);
+    return store.transaction(function* (q) {
+      const active = yield* readHootStateSteps<Grant>(q, "grant", key);
+      if (active && active.installation !== installation) return false;
+      if (active) {
+        yield* takeHootStateSteps<Grant>(q, "grant", key);
+        yield* clearCredentialRefreshSteps(q, refreshId(key));
+      }
+      return true;
+    });
+  }
+
+  async function service(request: Request, path: string, signal: AbortSignal): Promise<Response> {
+    if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+    if (path === LINK_REVOKE)
+      return (await invalidate(request)) ? jsonResponse({ revoked: true }) : denied();
+    const body = object(await readBoundedJson(request, 4096).catch(() => null));
+    if (path === LINK_START) {
+      const { state, code_challenge } = body;
+      if (
+        Object.keys(body).length !== 2 ||
+        typeof state !== "string" ||
+        !opaque.test(state) ||
+        typeof code_challenge !== "string" ||
+        !opaque.test(code_challenge)
+      )
+        return jsonResponse({ error: "State and S256 challenge are required." }, 400);
+      if (!rate.take(installation).allowed) return jsonResponse({ error: "Too many links." }, 429);
+      if (!(await options.destination(config.scope, signal))) return unavailable();
+      const publicId = random();
+      const now = Date.now();
+      const row: Pending = {
+        installation,
+        state,
+        challenge: code_challenge,
+        expiresAt: now + TEN_MINUTES,
+      };
+      await store.transaction(function* (q) {
+        yield* pruneHootStatesSteps(q, now, GRANT_MS, TEN_MINUTES);
+        yield* putHootStateSteps(q, "request", hash(publicId), row, now);
+      });
+      return jsonResponse({ authorization_url: `${config.origin}${LINK_APPROVE}/${publicId}` });
+    }
+    const { code, code_verifier } = body;
+    if (
+      Object.keys(body).length !== 2 ||
+      typeof code !== "string" ||
+      !opaque.test(code) ||
+      typeof code_verifier !== "string" ||
+      !opaque.test(code_verifier)
+    )
+      return denied();
+    const key = hash(code);
+    const pending = await store.run((q) => readHootStateSteps<Code>(q, "code", key));
+    const supplied = Buffer.from(s256(code_verifier));
+    if (
+      !pending ||
+      !valid(pending, Date.now()) ||
+      pending.codeExpiresAt <= Date.now() ||
+      !timingSafeEqual(Buffer.from(pending.challenge), supplied)
+    )
+      return denied();
+    const checked = await options.member(config.scope, pending.actor, signal);
+    if (!checked || checked.linearUserId !== pending.actor.linearUserId) return denied();
+    const grant = random();
+    const saved = await store.transaction(function* (q) {
+      const record = yield* takeHootStateSteps<Code>(q, "code", key);
+      const now = Date.now();
+      if (!record || !valid(record, now) || record.codeExpiresAt <= now) return false;
+      const value: Grant = {
+        installation,
+        actor: record.actor,
+        expiresAt: record.expiresAt,
+        lineage: record.lineage,
+        secret: record.secret,
+      };
+      yield* putHootStateSteps(q, "grant", hash(grant), value, now);
+      return true;
+    });
+    return saved ? jsonResponse({ user_grant: grant, expires_at: pending.expiresAt }) : denied();
+  }
+
+  async function current(request: Request, signal: AbortSignal) {
+    const bearer = request.headers.get(USER_GRANT) ?? "";
+    if (!opaque.test(bearer)) return null;
+    const key = hash(bearer);
+    const grant = await store.run((q) => readHootStateSteps<Grant>(q, "grant", key));
+    if (!grant || !valid(grant, Date.now())) return null;
+    const actor = await options.member(config.scope, grant.actor, signal);
+    if (!actor || actor.linearUserId !== grant.actor.linearUserId) return null;
+    const isOwned = (row: Grant | null): row is Grant =>
+      !!row && valid(row, Date.now()) && row.lineage === grant.lineage;
+    let token = decrypt(grant);
+    if (token.refreshToken && token.expiresAt < Date.now() + 60_000) {
+      try {
+        token = await refreshCredential({
+          db: store,
+          identity: refreshId(key),
+          needsRefresh: (value) => value.expiresAt < Date.now() + 60_000,
+          read: function* (q) {
+            signal.throwIfAborted();
+            const row = yield* readHootStateSteps<Grant>(q, "grant", key);
+            return isOwned(row) ? decrypt(row) : null;
+          },
+          write: function* (q, value) {
+            const row = yield* readHootStateSteps<Grant>(q, "grant", key);
+            if (
+              !isOwned(row) ||
+              !(yield* replaceHootGrantSteps(q, key, row, {
+                ...row,
+                secret: sealSecret(
+                  options.secretsDir,
+                  `integration:hoot:${row.lineage}`,
+                  JSON.stringify(value),
+                ),
+              }))
+            )
+              throw new HootLinearReconnect();
+          },
+          refresh: (previous, timeout) =>
+            linear.refresh(previous, config.scope, actor, AbortSignal.any([signal, timeout])),
+        });
+      } catch (error) {
+        if (
+          error instanceof CredentialUnusableError ||
+          error instanceof HootLinearReconnect ||
+          (error instanceof Error && error.cause instanceof HootLinearReconnect)
+        )
+          throw new HootLinearReconnect();
+        throw error;
+      }
+    }
+    return {
+      actor,
+      token,
+      isCurrent: () =>
+        store.run(function* (q) {
+          const latest = yield* readHootStateSteps<Grant>(q, "grant", key);
+          if (!isOwned(latest)) return false;
+          const member = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
+          return (
+            member?.linearUserId === actor.linearUserId &&
+            canAct({ id: actor.linearUserId, teamId: config.scope.teamId, member }, "delegate")
+              .allowed
+          );
+        }),
+    };
+  }
+  return { browser: browserRoute, service, current, linear, invalidate };
+}

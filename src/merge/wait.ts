@@ -45,6 +45,8 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
+  /** Exact ready-for-review pull evidence for integrations that forbid automatic merges. */
+  manualReview?: { pullNumber: number; url: string; head: string };
 };
 
 export async function parkMerge(
@@ -64,6 +66,7 @@ export async function parkMerge(
     payload.mergeWait = {
       reason: wait.reason,
       ...(wait.message ? { message: wait.message } : {}),
+      ...(wait.manualReview ? { manualReview: wait.manualReview } : {}),
       at: now,
     };
   if (wait.reason === "merge_outcome") {

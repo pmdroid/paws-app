@@ -23,11 +23,14 @@ export async function refreshCredential<T extends RotatingCredential>(input: {
   read: (q: Q) => Steps<T | null>;
   write: (q: Q, value: T) => Steps<unknown>;
   refresh: (value: T, signal: AbortSignal) => Promise<T>;
+  /** A concurrent request may have refreshed just before this call read the grant. */
+  needsRefresh?: (value: T) => boolean;
   leaseMs?: number;
 }): Promise<T> {
   const store = input.db;
   const read = () => store.run((q) => input.read(q));
   const original = await read();
+  if (original && input.needsRefresh && !input.needsRefresh(original)) return original;
   if (original?.refreshToken == null)
     throw new CredentialUnusableError("No refresh token is stored. Reconnect the integration.");
   const queue = `oauth.refresh.${digest(input.identity)}.${digest(original.refreshToken)}`;

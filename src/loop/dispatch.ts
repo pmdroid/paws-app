@@ -3,7 +3,7 @@ import {
   UNTRUSTED_FEEDBACK_COMMENT_OP,
 } from "./untrusted-feedback";
 import { journalCaught } from "../journal";
-import { acknowledgementBody } from "../linear";
+import { acknowledgementBody, subIssueId } from "../linear";
 import type {
   ActionDetails,
   ActivityKind,
@@ -26,6 +26,7 @@ import {
   getEvidenceSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
+  markHootSplitSteps,
   recordSplitFiledSteps,
   prepareLinearActivitySteps,
   recordPlanFiledSteps,
@@ -465,9 +466,18 @@ async function fileSplit(
   const sessionId = readString(payload, "sessionId");
   const split = splitId ? await store.run((q) => getIssueSplitSteps(q, splitId)) : null;
   if (!split || !sessionId) throw new Error("Split filing is missing its proposal");
+  const key = `split:${split.id}`;
+  await store.transaction((q) =>
+    markHootSplitSteps(
+      q,
+      { linearIssueId: split.parentIssueId, sessionKey: sessionId },
+      split.drafts.map((_, index) => subIssueId(key, index)),
+      Date.now(),
+    ),
+  );
   const filed = await tracker.createSubIssues(
     {
-      key: `split:${split.id}`,
+      key,
       parentIssueId: split.parentIssueId,
       drafts: split.drafts,
       repository: split.repository,
