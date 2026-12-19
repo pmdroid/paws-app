@@ -114,7 +114,7 @@ export function createHootLinearUser(options: {
   const fetchImpl = options.fetch ?? fetch;
   async function query(
     token: HootLinearToken,
-    query: string,
+    document: string,
     variables: unknown,
     signal: AbortSignal,
   ) {
@@ -123,7 +123,7 @@ export function createHootLinearUser(options: {
       method: "POST",
       redirect: "error",
       headers: { "content-type": "application/json", authorization: `Bearer ${token.accessToken}` },
-      body: JSON.stringify({ query, variables }),
+      body: JSON.stringify({ query: document, variables }),
       signal,
     });
     if (response.status === 401) throw new HootLinearReconnect();

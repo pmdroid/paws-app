@@ -252,7 +252,7 @@ export function createHootLinks(options: {
     return callback(pending.state, { code });
   }
 
-  async function browser(request: Request, url: URL, signal: AbortSignal) {
+  async function browserRoute(request: Request, url: URL, signal: AbortSignal) {
     try {
       if (url.origin !== config.origin) return page("<p>Invalid authorization origin.</p>", 400);
       if (url.pathname === LINEAR_CALLBACK) return await providerCallback(request, url, signal);
@@ -417,5 +417,5 @@ export function createHootLinks(options: {
         }),
     };
   }
-  return { browser, service, current, linear, invalidate };
+  return { browser: browserRoute, service, current, linear, invalidate };
 }
