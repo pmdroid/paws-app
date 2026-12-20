@@ -8,6 +8,9 @@ export {
   definePlugin,
   type PluginDefinition,
   type VmRunnerBootstrap,
+  type VmLifecycleReporter,
+  type VmLifecycleStage,
+  type VmLifecycleFailureCode,
 } from "./api";
 
 const metadata = z.object({

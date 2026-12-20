@@ -6,6 +6,7 @@ import {
   type VmAdapter,
   type VmCreateSpec,
   type VmExecResult,
+  type VmLifecycleReporter,
   type VmRunnerBootstrap,
 } from "../../api";
 
@@ -54,7 +55,8 @@ export function createExeDevVmPlugin(
   }
 
   const adapter = {
-    async create(name, { runnerImage, ...size }, operationId) {
+    async create(name, { runnerImage, ...size }, operationId, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "allocating" });
       const vm = await client.createVm(name, size, {
         key: operationId,
         ...(runnerImage === undefined ? {} : { image: runnerImage }),
@@ -64,9 +66,18 @@ export function createExeDevVmPlugin(
     async status(name) {
       return (await inspect(name))?.state ?? "missing";
     },
-    delete: (name) => client.deleteVm(name),
-    sleep: (name) => client.pauseVm(name),
-    wake: (name) => client.resumeVm(name),
+    async delete(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "removing" });
+      return client.deleteVm(name);
+    },
+    async sleep(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "sleeping" });
+      await client.pauseVm(name);
+    },
+    async wake(name, reporter?: VmLifecycleReporter) {
+      await reporter?.report({ stage: "waking" });
+      await client.resumeVm(name);
+    },
     exec: (name, command, options) => client.execVm(name, command, options),
   } satisfies VmAdapter;
 
@@ -81,6 +92,8 @@ export function createExeDevVmPlugin(
           throw new Error(`${context.name}: runner install timed out`);
       };
       await check();
+      await context.reporter?.report({ stage: "installing_runner" });
+      await check();
       let status = await context.begin();
       while (status === "started" || status === "running") {
         await context.wait(Math.min(1_000, Math.max(0, context.deadlineAt - context.now())));
@@ -88,7 +101,11 @@ export function createExeDevVmPlugin(
         status = await context.inspect();
       }
       await check();
-      if (status !== "succeeded") throw new Error(`${context.name}: runner install failed`);
+      if (status !== "succeeded") {
+        await context.reporter?.report({ stage: "failed", code: "install_failed" });
+        throw new Error(`${context.name}: runner install failed`);
+      }
+      await context.reporter?.report({ stage: "waiting_for_runner" });
     },
   } satisfies VmRunnerBootstrap;
 

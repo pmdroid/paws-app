@@ -1,4 +1,4 @@
-import type { IssueVmSpec } from "./schema-pg/issue-vms";
+import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   type AnyColumn,
   and,
@@ -42,7 +42,7 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 const REUSED_ACTION = "issue_vm_reused";
 
-export type { IssueVmSpec } from "./schema-pg/issue-vms";
+export type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 
 export type IssueVm = {
   id: string;
@@ -61,6 +61,7 @@ export type IssueVm = {
   deadlineAt: number | null;
   generation: number;
   failure: string | null;
+  providerProgress?: IssueVmProviderProgress | null;
   releasedAt?: number | null;
   spec?: IssueVmSpec | null;
   provisionedSize?: { vcpus: number; memoryGb: number; diskGb: number } | null;
@@ -109,6 +110,8 @@ export function* listIssueVmsSteps(
         provider: vm.provider,
         state: vm.state,
         stateSince: vm.stateAt,
+        providerProgress: vm.providerProgress,
+        generation: vm.generation,
         createdAt: vm.createdAt,
         operation: vm.operation,
         spec: vm.spec,
@@ -167,6 +170,20 @@ export function* lockIssueVmSteps(q: Q, id: string) {
   const { issueVm: v } = q.t;
   const row = yield* q.one(q.orm.select().from(v).where(eq(v.id, id)).for("update"));
   return (row ?? null) as IssueVm | null;
+}
+
+export function* saveIssueVmProviderProgressSteps(
+  q: Q,
+  id: string,
+  progress: IssueVmProviderProgress,
+) {
+  const vm = q.t.issueVm;
+  yield* q.exec(
+    q.orm
+      .update(vm)
+      .set({ providerProgress: progress })
+      .where(and(eq(vm.id, id), eq(vm.generation, progress.generation))),
+  );
 }
 
 export type IssueVmPhaseRow = IssueVm & {
