@@ -166,7 +166,6 @@ const SLEEPING_TESTS = new Set([
   "runner-runtime-session.test.ts",
   "runner-runtime.test.ts",
   "runner-session-snapshot.test.ts",
-  "runner-setup-hold-queue.test.ts",
   "runner-setup-hold.test.ts",
   "runner-sign-in-checks.test.ts",
   "runner-snapshot-history.test.ts",
