@@ -141,14 +141,8 @@ import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
 import {
-  PLAN_HELD_KINDS,
-  PLAN_QUIET_JOB,
-  armPlanQuiet,
   closeActiveRunSteps,
-  holdPlanReply,
-  isProjectPlan,
   planHook,
-  planningSessions,
   proposePlan,
   requestTaskClarification,
   type PlanStepState,
@@ -529,7 +523,6 @@ import {
   saveRunResultSteps,
   saveTaskModeSteps,
   getTaskSteps,
-  type PlanScope,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
   taskRequiresRepositorySteps,
@@ -1015,14 +1008,7 @@ import { createTaskPlanner } from "./task-planner";
 import { classifyTask } from "./task-classifier";
 import { boundRunnerError, type PromptPart } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import {
-  PLAN_DISCARDED,
-  PLAN_NO_PROPOSAL,
-  PLAN_PROMPT,
-  PLAN_QUIET_MS,
-  PROJECT_PLAN_PROMPT,
-  projectPlanChoice,
-} from "./plan-proposal";
+import { PLAN_PROMPT } from "./plan-proposal";
 import type { LinearTaskAccess } from "./linear-task-access";
 import { guardGitHubPublication } from "./publication";
 import { applyPullRequestDraft } from "./pull-request-text";
@@ -1487,7 +1473,6 @@ export class Orchestrator {
         ? (sessionId) => options.remoteExecution!.agentForSession(sessionId, "classify")
         : undefined,
       profile: () => resolveAgentProfiles(loadSettings(options.pawsRoot)).implementer,
-      planning: () => planningSessions(this.planStepState()),
     });
     this.catchUpFn = options.catchUp ?? (() => Promise.resolve());
     this.bus.subscribe((command) => {
@@ -1594,13 +1579,6 @@ export class Orchestrator {
           ? event.activityCreatedAtMs
           : event.updatedAtMs,
       ));
-    if (
-      prompt &&
-      !openQuestion &&
-      !beforeStop &&
-      (await this.projectPlanPrompt(event, prompt.sessionId, prompt.body))
-    )
-      return;
     if (
       event.action === "prompted" &&
       event.sessionId &&
@@ -1941,12 +1919,6 @@ export class Orchestrator {
           await this.flush();
           return;
         }
-        if (
-          question &&
-          questionItem &&
-          (await holdPlanReply(this.planStepState(), question, event))
-        )
-          return;
       }
       if (!question && event.sessionId) {
         await this.resumeLinearSession(event.sessionId);
@@ -2062,107 +2034,6 @@ export class Orchestrator {
     );
     pending.reported = true;
     throw pending;
-  }
-
-  private async projectPlanPrompt(
-    event: AcceptedLinearEvent,
-    sessionId: string,
-    body: string,
-  ): Promise<boolean> {
-    const routed = await this.store.run((q) => workItemForSessionSteps(q, sessionId));
-    const item = routed ? await this.store.run((q) => getWorkItemSteps(q, routed.id)) : null;
-    if (!item || item.state !== "running" || !(await isProjectPlan(this.planStepState(), item.id)))
-      return false;
-    const choice = projectPlanChoice(body);
-    const now = this.now();
-    if (choice === "discard") {
-      const command: LinearCommand = {
-        type: "cancel",
-        itemId: item.id,
-        source: "linear",
-        requestedAt: now,
-      };
-      const result = await applyLinearCommand(this.store, command, now, PLAN_DISCARDED, {
-        responseOnly: true,
-      });
-      if (result.applied) {
-        this.bus.emit(command);
-        await this.interruptItem(item.id);
-      }
-    }
-    if (choice === "create")
-      await this.store.transaction((q) =>
-        enqueueOutboxOnceSteps(q, {
-          target: "linear",
-          op: "activity",
-          orderingKey: sessionId,
-          idempotencyKey: `plan-no-proposal:${event.dedupeKey}`,
-          payload: { sessionId, itemId: item.id, kind: "response", body: PLAN_NO_PROPOSAL },
-          now,
-        }),
-      );
-    if (choice !== null) {
-      await this.flush();
-      return true;
-    }
-    await recordTurn(this.sessionActivityState(), event);
-    return true;
-  }
-
-  private async answerHeldPlanReplies(sessionId: string): Promise<void> {
-    const turns = await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
-    if (!turns.length) return;
-    const latest = turns.reduce((max, turn) => Math.max(max, turn.createdAtMs), 0);
-    if (latest + PLAN_QUIET_MS > this.now()) {
-      await armPlanQuiet(
-        this.planStepState(),
-        sessionId,
-        `${turns.at(-1)!.eventKey}:${latest}`,
-        latest,
-      );
-      return;
-    }
-    const question = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
-    const item = question && (await this.store.run((q) => getWorkItemSteps(q, question.itemId)));
-    if (!question || !item) {
-      const routed = await this.store.run((q) => workItemForSessionSteps(q, sessionId));
-      const stale = routed && (await this.store.run((q) => getWorkItemSteps(q, routed.id)));
-      if (stale && !isTerminalWorkItemState(stale.state) && stale.state !== "running")
-        await this.resumeLinearSession(sessionId);
-      return;
-    }
-    if (!PLAN_HELD_KINDS.includes(question.kind)) return;
-    const [first, ...rest] = turns;
-    const body = turns.map((turn) => turn.body.trim()).join("\n\n");
-    await this.store.transaction(function* (q) {
-      yield* rewritePendingLinearTurnSteps(q, { sessionId, eventKey: first!.eventKey }, body);
-      yield* applyLinearTurnsSteps(
-        q,
-        sessionId,
-        rest.map((turn) => turn.eventKey),
-        item.id,
-      );
-    });
-    const now = this.now();
-    await this.answerQuestionPrompt(
-      {
-        dedupeKey: first!.eventKey,
-        deliveryId: null,
-        source: "webhook",
-        action: "prompted",
-        sessionId,
-        issueId: null,
-        activityId: first!.activityId,
-        actorId: first!.actorId,
-        activityCreatedAtMs: now,
-        body,
-        signal: null,
-        updatedAtMs: now,
-        payload: first!.payload,
-      },
-      question,
-      item,
-    );
   }
 
   private async answerQuestionPrompt(
@@ -2561,10 +2432,10 @@ export class Orchestrator {
           const generation = sessionId
             ? await this.store.run((q) => getLinearSessionGenerationSteps(q, sessionId))
             : 0;
-          const { mode, planScope = null } = classification;
+          const { mode } = classification;
           const repository = classification.repository === true;
           await this.store.transaction((q) =>
-            saveTaskModeSteps(q, item.id, mode, generation, repository, planScope),
+            saveTaskModeSteps(q, item.id, mode, generation, repository),
           );
         }
       }
@@ -2809,22 +2680,6 @@ export class Orchestrator {
         await reaskDeadQuestion(this.store, { itemId, questionId, jobId: job.id, now: this.now() })
       )
         await this.flush();
-    });
-    jobs.register(PLAN_QUIET_JOB, async (job) => {
-      const sessionId = readString(job.payload, "sessionId");
-      if (sessionId === null) return;
-      const previous = this.sessionEvents.get(sessionId) ?? Promise.resolve();
-      const done = previous
-        .catch(() => undefined)
-        .then(() => this.answerHeldPlanReplies(sessionId));
-      this.sessionEvents.set(sessionId, done);
-      try {
-        await done;
-      } finally {
-        if (this.sessionEvents.get(sessionId) === done) this.sessionEvents.delete(sessionId);
-      }
-      await this.flush();
-      await this.reconcileExecution();
     });
     jobs.register(JOB_KIND.runnerSetupCheck, async (job) => {
       const owner = readString(job.payload, "ownerUserId");
@@ -4632,12 +4487,7 @@ export class Orchestrator {
             item = await this.beginQueuedItem(item);
             if (!item) return;
           }
-          await this.runResponse(
-            item,
-            { mode, planScope: task?.planScope ?? null },
-            handoff,
-            freshRun(item),
-          );
+          await this.runResponse(item, { mode }, handoff, freshRun(item));
           return;
         }
       }
@@ -5268,7 +5118,6 @@ export class Orchestrator {
           classification?.mode ?? "code",
           generation,
           classification?.repository === true,
-          classification?.planScope ?? null,
         ),
       );
       return true;
@@ -5302,7 +5151,6 @@ export class Orchestrator {
         launch: (input) => this.launchAgent(input),
         agentRunner: helperRunner(this.runnerWaitState(), item, "classify"),
         onCleanupFailure: () => this.blockConversation(item.id),
-        planning: await planningSessions(this.planStepState()),
       });
       controller.signal.throwIfAborted();
       if (
@@ -5343,19 +5191,11 @@ export class Orchestrator {
             resolved.mode,
             generation,
             resolved.repository === true,
-            resolved.planScope ?? null,
           ),
         );
       else
         await this.store.transaction((q) =>
-          saveTaskModeSteps(
-            q,
-            item.id,
-            resolved.mode,
-            generation,
-            resolved.repository === true,
-            resolved.planScope ?? null,
-          ),
+          saveTaskModeSteps(q, item.id, resolved.mode, generation, resolved.repository === true),
         );
       return true;
     } finally {
@@ -5389,12 +5229,11 @@ export class Orchestrator {
 
   private async runResponse(
     item: WorkItemRecord,
-    task: { mode: ResponseTaskMode; planScope: PlanScope | null },
+    task: { mode: ResponseTaskMode },
     handoff: string | undefined,
     freshRun: boolean,
   ): Promise<void> {
     const { mode } = task;
-    const projectPlan = mode === "plan" && task.planScope === "project";
     const run = await this.ensureRun(item, freshRun);
     if (!(await this.checkRunProfiles(item, run.id))) return;
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
@@ -5465,9 +5304,7 @@ export class Orchestrator {
         mode === "answer"
           ? "Answer the user's request in this Linear conversation. Provide the complete answer in your final message."
           : mode === "plan"
-            ? projectPlan
-              ? PROJECT_PLAN_PROMPT
-              : PLAN_PROMPT
+            ? PLAN_PROMPT
             : "Create the requested deliverable files in this workspace, publish them using publish_artifact, and include the published file links in your complete final response.",
         "Use ask_team when a product decision is required.",
         "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
@@ -5502,8 +5339,7 @@ export class Orchestrator {
           home: this.options.home,
           prompt: text,
           readOnly: isReadOnlyTaskMode(mode),
-          publishArtifact:
-            mode === "artifact" || projectPlan ? await this.artifactPublisher(item) : undefined,
+          publishArtifact: mode === "artifact" ? await this.artifactPublisher(item) : undefined,
           checkpoint: false,
           signal: controller.signal,
           askTeam: this.askHook(item, run.id),
@@ -5533,46 +5369,17 @@ export class Orchestrator {
       };
       if (!(await turn(prompt, responseComments))) return;
       starting = false;
-      const sessionKey = item.sessionKey;
-      const turnCap = projectPlan ? PLAN_REPLY_TURNS : RESPONSE_COMMENT_TURNS;
       let seen: string | undefined;
-      for (let extra = 0; extra < turnCap; extra++) {
+      for (let extra = 0; extra < RESPONSE_COMMENT_TURNS; extra++) {
         const later = await this.linearCommentBrief(item);
-        const replies =
-          projectPlan && sessionKey
-            ? await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionKey))
-            : [];
-        if (later?.text === seen && !replies.length) break;
+        if (later?.text === seen) break;
         seen = later?.text;
-        const again = [
-          later?.text,
-          ...replies.map((reply) => reply.body),
-          RESPONSE_COMMENT_PROMPT[mode],
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-        const continued = await turn(again, later);
-        if (replies.length)
-          await this.store.transaction((q) =>
-            applyLinearTurnsSteps(
-              q,
-              sessionKey!,
-              replies.map((reply) => reply.eventKey),
-              item.id,
-            ),
-          );
-        if (!continued) return;
+        const again = [later?.text, RESPONSE_COMMENT_PROMPT[mode]].filter(Boolean).join("\n\n");
+        if (!(await turn(again, later))) return;
       }
       activity.flush();
       if (mode === "plan") {
-        await proposePlan(
-          this.planStepState(),
-          item,
-          run.id,
-          activity.resultBody(),
-          handoff,
-          projectPlan,
-        );
+        await proposePlan(this.planStepState(), item, run.id, activity.resultBody(), handoff);
         return;
       }
       const finish = {
@@ -5637,9 +5444,6 @@ export class Orchestrator {
       clearInterval(keepAlive);
       await this.releaseAskedRun(run.id);
       this.endLive(run.id, live);
-      const held = projectPlan && item.sessionKey;
-      const pending = held ? await this.store.run((q) => listPendingLinearTurnsSteps(q, held)) : [];
-      if (held && pending.length) await armPlanQuiet(this.planStepState(), held, run.id);
       await this.flush();
     }
   }
@@ -17054,7 +16858,6 @@ const PROMPT_REFUSED =
 const FIRST_ACTIVITY_HOLD_MS = 5_000;
 
 const RESPONSE_COMMENT_TURNS = 3;
-const PLAN_REPLY_TURNS = 20;
 
 const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
   answer:

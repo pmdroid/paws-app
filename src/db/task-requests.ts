@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { TaskMode } from "../core";
 import { type Q, type Db } from "./db";
-import type { PlanScope } from "./tasks";
 
 export type TaskScopeEstimate = {
   paths: string[];
@@ -18,7 +17,6 @@ export type StoredTaskClassification =
       redirect?: { taskKey: string; itemId: string };
       context?: string;
       sourceItemId?: string;
-      planScope?: PlanScope;
     }
   | { mode: "clarify"; question: string };
 

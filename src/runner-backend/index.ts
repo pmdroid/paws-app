@@ -1,5 +1,5 @@
 import { recoveryPrompt } from "./recovery-note";
-import { PLANNING_PLACES, clearPlacementRace, recordPlacementRace } from "../scheduler";
+import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
@@ -51,8 +51,6 @@ import {
   setRunnerWorkCursorSteps,
   usageLimitResetSteps,
   getTaskModeSteps,
-  getTaskSteps,
-  runnerPlanningSessionsSteps,
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getPublishedHeadSteps,
@@ -808,12 +806,6 @@ export function createRemoteAgentRunner(options: {
       }
       function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
         const runId = item!.currentRunId!;
-        if ((yield* getTaskSteps(q, itemId))?.planScope === "project") {
-          const sessions = (yield* runnerPlanningSessionsSteps(q, now(), runId)).get(runner.id);
-          return (sessions ?? 0) < PLANNING_PLACES
-            ? null
-            : { code: "no_free_capacity", detail: `${RUNNER_FULL} (planning ${sessions})` };
-        }
         const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
         const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
         const between = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId);
@@ -2172,12 +2164,6 @@ export function createRemoteAgentRunner(options: {
                         sessionGeneration: taskScope.sessionGeneration,
                         taskModeGeneration: taskScope.taskModeGeneration,
                         purpose: taskScope.purpose,
-                        ...(taskScope.purpose === "plan" && taskScope.publishArtifacts
-                          ? { publishArtifacts: true as const }
-                          : {}),
-                        ...(taskScope.offerTools && input.hostTools?.definitions.length
-                          ? { tools: [...input.hostTools.definitions] as HostToolDefinitions }
-                          : {}),
                         ...(taskScope.repository
                           ? {
                               repository: {
@@ -2307,34 +2293,20 @@ export function createRemoteAgentRunner(options: {
                   signal.throwIfAborted();
                   const { id, runId: selectedRunId } = selected;
                   const at = now();
-                  if (!isChecks && (yield* getTaskSteps(q, itemId))?.planScope === "project") {
-                    const sessions =
-                      (yield* runnerPlanningSessionsSteps(q, at, selectedRunId)).get(id) ?? 0;
-                    if (sessions >= PLANNING_PLACES)
-                      throw new RetryableRunnerError(
-                        id,
-                        "Runner reached its planning session limit before assignment",
-                        undefined,
-                        false,
-                        undefined,
-                        true,
-                      );
-                  } else {
-                    const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
-                    const held = isChecks
-                      ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
-                      : 0;
-                    if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
-                      if (isChecks) throw new RunnerCapacityWait([id]);
-                      throw new RetryableRunnerError(
-                        id,
-                        "Runner became busy before assignment",
-                        undefined,
-                        false,
-                        undefined,
-                        true,
-                      );
-                    }
+                  const others = (yield* unassignedSteps(q, selectedRunId)).get(id) ?? 0;
+                  const held = isChecks
+                    ? yield* runnerSlotsHeldBetweenCommandsSteps(q, id, at, selectedRunId)
+                    : 0;
+                  if (!(yield* runnerHasCapacitySteps(q, id, at, selectedRunId, others + held))) {
+                    if (isChecks) throw new RunnerCapacityWait([id]);
+                    throw new RetryableRunnerError(
+                      id,
+                      "Runner became busy before assignment",
+                      undefined,
+                      false,
+                      undefined,
+                      true,
+                    );
                   }
                   yield* work.assignSteps(
                     q,
@@ -3804,7 +3776,6 @@ export type StoredCheckpoint = {
 };
 export { createRemoteSessionAgentRunner } from "./helpers";
 export type { ConversationTurns } from "./conversation";
-export { createConsultations, type ConsultOutcome, type ConsultRequest } from "./consult";
 
 export function createConversationTurns(options: {
   store: Db;

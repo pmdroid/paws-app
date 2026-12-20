@@ -1,5 +1,4 @@
 import {
-  getTaskSteps,
   agentCredentialCiphertextSteps,
   credentialSavedAfterSteps,
   chargeRunnerAgentSteps,
@@ -107,7 +106,6 @@ export class PlacementRaceError extends Error {
 const PINNED_ELSEWHERE = "run pinned to another online runner";
 const ISSUE_VM_ELSEWHERE = "the item runs only in its own issue VM";
 const ISSUE_VM_TAKEN = "the issue VM of another item";
-const PLANNING_OWN_RUNNERS = "planning sessions run only on their owner's runners";
 export const SESSION_GRACE_MS = 2 * 60_000;
 /** How far back finished executions count toward a runner's recent load. */
 export const LOAD_HISTORY_MS = 6 * 60 * 60_000;
@@ -519,10 +517,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         : vmRunners.some((vm) => vm.runnerId === runnerId && vm.itemId !== input.itemId)
           ? { code: "other", detail: ISSUE_VM_TAKEN }
           : null;
-    const planning =
-      input.itemId !== undefined &&
-      input.purpose !== "helper" &&
-      (yield* getTaskSteps(q, input.itemId))?.planScope === "project";
     const usePrecomputed = precomputed !== undefined && !input.findingGroups && scopes.length === 1;
     const rows: (EligibleRunner & { own: boolean })[] = [];
     for (const owner of scopes)
@@ -541,11 +535,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
               detail: eligibleReasonText(runner),
               eligibilityReason: runner.reason,
             }
-          : planning && (runner.reason !== "own" || runner.isolation === "issue_vm")
-            ? { code: "not_yours", detail: PLANNING_OWN_RUNNERS }
-            : pinnedOnline && runner.id !== pinnedRunnerId
-              ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
-              : vmReason(runner.id);
+          : pinnedOnline && runner.id !== pinnedRunnerId
+            ? { code: "pinned_elsewhere", detail: PINNED_ELSEWHERE }
+            : vmReason(runner.id);
         if (refusal) input.onRejected?.({ runnerId: runner.id, ...refusal });
         else
           rows.push({

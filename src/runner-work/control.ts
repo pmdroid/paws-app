@@ -27,7 +27,6 @@ import {
   getRunSteps,
   getTaskModeGenerationSteps,
   getTaskModeSteps,
-  getTaskSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerCommandSteps,
@@ -161,8 +160,6 @@ type ResponseTask = {
   taskModeGeneration: number;
   purpose: string | null;
   publishArtifacts: boolean;
-  /** Only a project plan task may be offered Paws tools. */
-  offerTools: boolean;
   repository: { owner: string; repo: string; remoteUrl: string } | undefined;
 };
 
@@ -325,16 +322,13 @@ export function createRunnerWork(options: {
         !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
     )
       throw new RunnerWorkFencedError("Linear response task authority changed");
-    const projectPlan =
-      purpose === "plan" && (yield* getTaskSteps(q, item.id))?.planScope === "project";
     return {
       item,
       sessionId,
       sessionGeneration: session.generation,
       taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
       purpose,
-      publishArtifacts: purpose === "artifact" || projectPlan,
-      offerTools: projectPlan,
+      publishArtifacts: purpose === "artifact",
       repository: (yield* taskRequiresRepositorySteps(q, item.id))
         ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion, allowQueued)).repository
         : undefined,
@@ -348,7 +342,7 @@ export function createRunnerWork(options: {
       command.taskModeGeneration !== current.taskModeGeneration ||
       command.purpose !== current.purpose ||
       (command.publishArtifacts === true && !current.publishArtifacts) ||
-      (command.tools !== undefined && !current.offerTools) ||
+      command.tools !== undefined ||
       (command.repository === undefined) !== (current.repository === undefined) ||
       (command.repository &&
         (!current.repository ||
@@ -533,14 +527,7 @@ export function createRunnerWork(options: {
       command.type === "checks"
         ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
         : 0;
-    const projectPlan =
-      command.type === "task" &&
-      command.purpose === "plan" &&
-      (yield* getTaskSteps(q, command.itemId))?.planScope === "project";
-    if (
-      !projectPlan &&
-      !(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))
-    ) {
+    if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
       if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);

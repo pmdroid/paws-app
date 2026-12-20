@@ -20,13 +20,12 @@ export const SETTINGS_SECTIONS = [
   "item_limits",
   "skills",
   "checkout",
-  "planning",
   "experimental",
   "linear_session",
 ] as const;
 
 /** Saved sections with no settings behind them any more: the startup upgrade deletes them. */
-export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits"];
+export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits", "planning"];
 
 export const SAVED_SETTINGS_SECTIONS = [
   ...SETTINGS_SECTIONS,
