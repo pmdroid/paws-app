@@ -138,10 +138,6 @@ function parseGrant(body: unknown, now: number): GrantInput | string {
 }
 
 const MAX_USD = 1_000_000;
-const SNAPSHOTS = {
-  boat: /^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/,
-};
-
 type SpendChanges = Partial<IssueVmSpendSettings>;
 
 function amount(value: unknown, name: string): number | string {
@@ -154,22 +150,13 @@ function parseSpend(body: unknown): SpendChanges | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
   const { monthlyLimitUsd, snapshots } = body as Record<string, unknown>;
   const changes: SpendChanges = {};
+  if (snapshots !== undefined) return "Change provider snapshots in Settings › Runner VMs.";
   if (monthlyLimitUsd !== undefined) {
     const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
     if (typeof limit === "string") return limit;
     changes.monthlyLimitUsd = limit;
   }
-  if (snapshots !== undefined) {
-    if (typeof snapshots !== "object" || snapshots === null) return "snapshots must be an object";
-    for (const [provider, value] of Object.entries(snapshots)) {
-      if (provider !== "boat") return "snapshots takes only boat";
-      const name = typeof value === "string" ? value.trim() || null : value;
-      if (name !== null && (typeof name !== "string" || !SNAPSHOTS[provider].test(name)))
-        return `snapshots.${provider} must be a boat snapshot name of up to 64 letters, digits, dashes and underscores, or null`;
-      changes.boatSnapshot = name;
-    }
-  }
-  if (Object.keys(body).length === 0) return "Expected monthlyLimitUsd or snapshots";
+  if (Object.keys(body).length === 0) return "Expected monthlyLimitUsd";
   return changes;
 }
 
@@ -177,7 +164,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
   const { db, principal } = options;
   const workspaceId = principal.workspaceId;
   const read = () => db.run((q) => issueVmSpendSteps(q, { workspaceId, at: now }));
-  const response = (spend: Awaited<ReturnType<typeof read>>) =>
+  const response = ({ snapshots: _snapshots, ...spend }: Awaited<ReturnType<typeof read>>) =>
     json({ ...spend, catalog: ISSUE_VM_CATALOG });
   if (request.method === "GET") return response(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);

@@ -1,4 +1,9 @@
 import {
+  vmConfigurationPatch,
+  vmConfigurationView,
+  type VmPluginSettings,
+} from "./vm-plugin-configuration";
+import {
   loadSettings,
   MEMBER_VM_PROVIDERS,
   writeMemberVmProviderOff,
@@ -28,9 +33,8 @@ type VmPluginEntry = {
   canCheck?: boolean;
   canPlace: boolean;
   canCreateMemberVm?: boolean;
-  supportsSnapshots?: boolean;
-  options?: readonly ("runnerImage" | "standalone")[];
   note?: string;
+  configuration?: VmPluginSettings;
   operatorStatus?: { set: boolean; off: boolean };
 };
 
@@ -45,6 +49,7 @@ export type VmProvidersSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
   workspaceId?: string;
+  userId?: string;
   audit: (action: string, subject: string) => Promise<void>;
   now?: () => number;
 };
@@ -84,6 +89,37 @@ export async function handleVmProvidersSettingsRequest(
     return status(options);
   }
   const provider = body?.provider;
+  if (body && Object.hasOwn(body, "configuration")) {
+    if (typeof provider !== "string" || Object.keys(body).length !== 2)
+      return json({ error: "Name a VM plugin and its configuration fields." }, 400);
+    const settings = options.pluginCatalogue?.()?.find(({ id }) => id === provider)?.configuration;
+    if (!settings) return json({ error: "This provider has no editable settings." }, 404);
+    const actor = settingsActor(options);
+    if (
+      !actor ||
+      !options.trustedOrigin ||
+      request.headers.get("origin") !== options.trustedOrigin ||
+      !(await settings.canEdit(actor))
+    )
+      return json({ error: "You cannot edit this provider's configuration." }, 403);
+    const patch = vmConfigurationPatch(settings.description, body.configuration);
+    if (!patch)
+      return json({ error: "Check the provider's configuration fields and try again." }, 400);
+    try {
+      await settings.save(actor, patch);
+    } catch {
+      return json(
+        {
+          error:
+            "Provider configuration could not be saved. Refresh its status before trying again.",
+        },
+        409,
+      );
+    }
+    await options.audit("settings.vm_providers", `Updated configuration for ${provider}`);
+    return status(options);
+  }
+
   if (provider === "tailscale")
     return json({ error: "Tailscale can't be turned off: every provider needs it." }, 400);
   if (!isOffable(provider) || typeof body?.off !== "boolean")
@@ -96,6 +132,12 @@ export async function handleVmProvidersSettingsRequest(
   }
   await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
   return status(options);
+}
+
+function settingsActor(options: VmProvidersSettingsOptions) {
+  return options.workspaceId !== undefined && options.userId !== undefined
+    ? { workspaceId: options.workspaceId, userId: options.userId }
+    : undefined;
 }
 
 const inFlight = new WeakMap<VmProviderCheckService, Map<VmProviderKeyName, Promise<void>>>();
@@ -164,14 +206,19 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   const catalogue = options.pluginCatalogue?.() ?? null;
   return json({
     ...byId,
-    plugins: (catalogue ?? []).map(({ operatorStatus, ...plugin }) => ({
-      ...plugin,
-      status: (isProviderKey(plugin.id) ? byId[plugin.id] : undefined) ?? {
-        set: operatorStatus?.set ?? false,
-        off: operatorStatus?.off ?? true,
-        check: null,
-      },
-    })),
+    plugins: await Promise.all(
+      (catalogue ?? []).map(async ({ operatorStatus, configuration, ...plugin }) => ({
+        ...(configuration
+          ? { configuration: await vmConfigurationView(configuration, settingsActor(options)) }
+          : {}),
+        ...plugin,
+        status: (isProviderKey(plugin.id) ? byId[plugin.id] : undefined) ?? {
+          set: operatorStatus?.set ?? false,
+          off: operatorStatus?.off ?? true,
+          check: null,
+        },
+      })),
+    ),
     nextCheckAt: await options.checks.nextCheckAt(),
   });
 }

@@ -4,7 +4,7 @@ import { createRunnerVmKeys } from "./runner-vm-keys";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
-import type { VmPluginStatus } from "./vm-provider-catalogue";
+import type { VmConfiguration, VmPluginStatus } from "./vm-provider-catalogue";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -51,8 +51,31 @@ async function mount(
     global[name] = name === "window" ? window : (window as unknown as typeof global)[name];
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   const calls: unknown[][] = [];
-  let snapshots = { boat: "initial-image" };
-  let issueVm = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
+  const configs: Record<string, VmConfiguration> = {
+    "exe-dev": {
+      scope: "installation",
+      canEdit: true,
+      restartRequired: false,
+      fields: [
+        { id: "exeDevImage", label: "Use the Paws runner image", type: "boolean" },
+        { id: "exeDevStandalone", label: "Use standalone issue VMs", type: "boolean" },
+      ],
+      values: { exeDevImage: false, exeDevStandalone: false },
+    },
+    boat: {
+      scope: "workspace",
+      canEdit: true,
+      restartRequired: false,
+      fields: [{ id: "snapshot", label: "Issue VM snapshot", type: "text" }],
+      values: { snapshot: "initial-image" },
+    },
+  };
+  for (const plugin of options?.extra ?? [])
+    if (plugin.configuration)
+      configs[plugin.id] = {
+        ...plugin.configuration,
+        values: { ...plugin.configuration.values },
+      };
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const { pathname, search } = new URL(String(url));
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -75,11 +98,19 @@ async function mount(
         ...status,
         [body.key]: { ...status[body.key as "boat"], check: check("working") },
       };
-    if (pathname === "/api/settings/vm-providers" && method === "PUT")
-      status = {
-        ...status,
-        [body.provider]: { ...status[body.provider as "boat"], off: body.off },
-      };
+    if (pathname === "/api/settings/vm-providers" && method === "PUT") {
+      expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
+      if (body.configuration) {
+        const config = configs[body.provider]!;
+        for (const field of config.fields)
+          if (field.type !== "password") config.values[field.id] = body.configuration[field.id];
+      } else {
+        status = {
+          ...status,
+          [body.provider]: { ...status[body.provider as "boat"], off: body.off },
+        };
+      }
+    }
     if (pathname === "/api/settings/runner-vm-keys" && method === "PUT") {
       const [key] = Object.keys(body);
       const name = key === "exeDev" ? "exe-dev" : (key as "boat");
@@ -92,14 +123,6 @@ async function mount(
       const name = key === "exeDev" ? "exe-dev" : (key as "boat");
       status = { ...status, [name]: { ...status[name], set: false, check: null } };
       return Response.json({});
-    }
-    if (pathname === "/api/settings/issue-vm") {
-      if (method === "PATCH") issueVm = { ...issueVm, ...body };
-      return Response.json(issueVm);
-    }
-    if (pathname === "/api/settings/issue-vm/spend") {
-      if (method === "PUT") snapshots = { ...snapshots, ...body.snapshots };
-      return Response.json({ snapshots });
     }
     return Response.json({
       ...status,
@@ -114,11 +137,10 @@ async function mount(
           },
           canCheck: true,
           canPlace: true,
-          supportsSnapshots: id === "boat",
-          options: id === "exe-dev" ? ["runnerImage", "standalone"] : [],
+          configuration: configs[id],
           status: status[id],
         })),
-        ...(options?.extra ?? []),
+        ...(options?.extra ?? []).map((entry) => ({ ...entry, configuration: configs[entry.id] })),
       ],
     });
   }) as typeof fetch;
@@ -279,34 +301,88 @@ test("an empty catalogue has no cloud controls and keeps network settings visibl
   expect(card("tailscale").querySelector("[data-connect-open]")).not.toBeNull();
 });
 
-test("plugin-declared snapshots update from the provider card", async () => {
-  const { root, calls, card } = await mount(none());
-  const form = card("boat").querySelector<HTMLFormElement>("[data-provider-snapshot]")!;
-  expect(card("exe-dev").querySelector("[data-provider-snapshot]")).toBeNull();
-  form.querySelector<HTMLInputElement>("input")!.value = " paws-base ";
+async function saveConfiguration(form: HTMLFormElement) {
   form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await settle();
-  expect(calls).toEqual([
-    ["PUT", "/api/settings/issue-vm/spend", { snapshots: { boat: "paws-base" } }],
+}
+
+test("Boat and exe.dev use one form and save endpoint for settings with distinct scopes", async () => {
+  const { calls, card, click } = await mount(none());
+  await click('[data-vm-config-edit="boat"]');
+  const boatForm = card("boat").querySelector<HTMLFormElement>("[data-vm-config]")!;
+  const snapshot = boatForm.querySelector<HTMLInputElement>('input[name="snapshot"]')!;
+  expect(snapshot.value).toBe("initial-image");
+  expect(boatForm.textContent).toContain("apply to this workspace");
+  snapshot.value = " paws-base ";
+  await saveConfiguration(boatForm);
+  expect(calls[0]).toEqual([
+    "PUT",
+    "/api/settings/vm-providers",
+    { provider: "boat", configuration: { snapshot: "paws-base" } },
   ]);
-  expect(root.querySelector<HTMLInputElement>("#vm-snapshot-boat")?.value).toBe("paws-base");
-  expect(root.textContent).toContain("Snapshot saved.");
+  await click('[data-vm-config-edit="boat"]');
+  expect(card("boat").querySelector<HTMLInputElement>('input[name="snapshot"]')?.value).toBe(
+    "paws-base",
+  );
+  await click("[data-vm-config-cancel]");
+  expect(card("boat").querySelector("[data-vm-config]")).toBeNull();
+  await click('[data-vm-config-edit="exe-dev"]');
+  const exeForm = card("exe-dev").querySelector<HTMLFormElement>("[data-vm-config]")!;
+  expect(exeForm.textContent).toContain("apply to all workspaces");
+  const image = exeForm.querySelector<HTMLInputElement>('input[name="exeDevImage"]')!;
+  expect(image.checked).toBe(false);
+  image.checked = true;
+  await saveConfiguration(exeForm);
+  expect(calls[1]).toEqual([
+    "PUT",
+    "/api/settings/vm-providers",
+    { provider: "exe-dev", configuration: { exeDevImage: true, exeDevStandalone: false } },
+  ]);
+  await click('[data-vm-config-edit="exe-dev"]');
+  expect(
+    card("exe-dev").querySelector<HTMLInputElement>('input[name="exeDevImage"]')?.checked,
+  ).toBe(true);
 });
 
-test("exe.dev's boot and placement options appear only inside its plugin", async () => {
-  const { card, calls } = await mount(none());
-  const toggle = card("exe-dev").querySelector<HTMLInputElement>(
-    '[data-plugin-option="runnerImage"]',
-  )!;
-  expect(toggle.checked).toBe(false);
-  expect(card("boat").querySelector("[data-plugin-option]")).toBeNull();
-  toggle.checked = true;
-  toggle.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
-  await settle();
-  expect(calls).toEqual([["PATCH", "/api/settings/issue-vm", { exeDevImage: true }]]);
-  expect(
-    card("exe-dev").querySelector<HTMLInputElement>('[data-plugin-option="runnerImage"]')?.checked,
-  ).toBe(true);
+test("an operator saves a plugin credential once; denied configuration stays read-only", async () => {
+  const profile = {
+    scope: "installation" as const,
+    canEdit: true,
+    restartRequired: true,
+    fields: [{ id: "apiToken", label: "Cloud API token", type: "password" as const }],
+    values: { apiToken: "must-never-render" },
+  };
+  const plugin = {
+    id: "hetzner",
+    label: "Hetzner Cloud",
+    canPlace: false,
+    status: { set: false, check: null },
+    configuration: profile,
+  };
+  const { root, calls, card, click } = await mount(none(), undefined, { extra: [plugin] });
+  await click('[data-vm-config-edit="hetzner"]');
+  const form = card("hetzner").querySelector<HTMLFormElement>("[data-vm-config]")!;
+  const input = form.querySelector<HTMLInputElement>('input[name="apiToken"]')!;
+  expect(form.textContent).toContain("all workspaces");
+  expect(input.value).toBe("");
+  expect(root.innerHTML).not.toContain("must-never-render");
+  await saveConfiguration(form);
+  expect(calls).toHaveLength(0);
+  const retry = card("hetzner").querySelector<HTMLFormElement>("[data-vm-config]")!;
+  retry.querySelector<HTMLInputElement>('input[name="apiToken"]')!.value = " synthetic-token ";
+  await saveConfiguration(retry);
+  expect(calls[0]).toEqual([
+    "PUT",
+    "/api/settings/vm-providers",
+    { provider: "hetzner", configuration: { apiToken: "synthetic-token" } },
+  ]);
+  expect(root.textContent).toContain("Restart Paws to apply them");
+  expect(root.innerHTML).not.toContain("synthetic-token");
+  const denied = await mount(none(), undefined, {
+    extra: [{ ...plugin, configuration: { ...profile, canEdit: false } }],
+  });
+  expect(denied.card("hetzner").textContent).toContain("Installation settings are read-only");
+  expect(denied.card("hetzner").querySelector("button, input")).toBeNull();
 });
 
 test("a VM stays listed after its key is removed and failures reach the summary", async () => {
@@ -328,4 +404,63 @@ test("a VM stays listed after its key is removed and failures reach the summary"
   expect(root.querySelector("[data-vm-summary]")?.textContent).toContain(
     "0 of 1 VM providers working.",
   );
+});
+
+test("a new registered provider can declare settings without dashboard changes", async () => {
+  const { calls, card, click } = await mount(none(), undefined, {
+    extra: [
+      {
+        id: "arbitrary-canary",
+        label: "Canary Cloud",
+        status: { set: false, check: null },
+        configuration: {
+          scope: "workspace",
+          canEdit: true,
+          restartRequired: false,
+          fields: [
+            { id: "region", label: "Default region", type: "text", required: true },
+            { id: "managedNetwork", label: "Use managed network", type: "boolean" },
+            {
+              id: "profile",
+              label: "Approved profile",
+              type: "text",
+              required: true,
+              choices: [
+                { value: "ubuntu-low", label: "Ubuntu · Low capacity" },
+                { value: "ubuntu-high", label: "Ubuntu · High capacity" },
+              ],
+            },
+          ],
+          values: { region: "local-1", managedNetwork: false, profile: "ubuntu-low" },
+        },
+      },
+    ],
+  });
+  await click('[data-vm-config-edit="arbitrary-canary"]');
+  const form = card("arbitrary-canary").querySelector<HTMLFormElement>("[data-vm-config]")!;
+  const region = form.querySelector<HTMLInputElement>('[name="region"]')!;
+  expect(region.value).toBe("local-1");
+  expect(region.required).toBe(true);
+  region.value = "local-2";
+  form.querySelector<HTMLInputElement>('[name="managedNetwork"]')!.checked = true;
+  const profile = form.querySelector<HTMLSelectElement>('select[name="profile"]')!;
+  expect(profile.value).toBe("ubuntu-low");
+  expect(profile.options[2]?.textContent).toBe("Ubuntu · High capacity");
+  profile.value = "ubuntu-high";
+  await saveConfiguration(form);
+  expect(calls[0]).toEqual([
+    "PUT",
+    "/api/settings/vm-providers",
+    {
+      provider: "arbitrary-canary",
+      configuration: { region: "local-2", managedNetwork: true, profile: "ubuntu-high" },
+    },
+  ]);
+  await click('[data-vm-config-edit="arbitrary-canary"]');
+  expect(card("arbitrary-canary").querySelector<HTMLInputElement>('[name="region"]')?.value).toBe(
+    "local-2",
+  );
+  expect(
+    card("arbitrary-canary").querySelector<HTMLSelectElement>('select[name="profile"]')?.value,
+  ).toBe("ubuntu-high");
 });

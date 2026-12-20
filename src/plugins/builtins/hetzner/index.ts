@@ -31,6 +31,49 @@ const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
+export const hetznerVmProfileSettings = {
+  scope: "installation",
+  restartRequired: true,
+  fields: [
+    {
+      id: "profile",
+      type: "text",
+      label: "Approved installation profile",
+      help: "The operator catalogue defines the Ubuntu version, server size, location, and managed or existing deny-inbound firewall.",
+      required: true,
+      pattern: "^[a-z][a-z0-9-]{0,63}$",
+    },
+  ],
+} as const satisfies import("../../api").VmSettingsDescription;
+
+export const hetznerVmPlacementSettings = {
+  scope: "installation",
+  restartRequired: true,
+  fields: [
+    {
+      id: "placement",
+      type: "boolean",
+      label: "Allow new Hetzner Issue VMs",
+      help: "Requires host approval and a current quote. Does not interrupt cleanup of existing resources.",
+    },
+  ],
+} as const satisfies import("../../api").VmSettingsDescription;
+
+export const hetznerVmSettings = {
+  scope: "installation",
+  restartRequired: false,
+  fields: [
+    {
+      id: "apiToken",
+      type: "password",
+      label: "Hetzner Cloud API token",
+      help: "Install the first token for the operator-approved profile. Rotate existing credentials through the operator's secret store.",
+      required: true,
+      pattern: "^\\S{1,4096}$",
+    },
+  ],
+} as const satisfies import("../../api").VmSettingsDescription;
+
 export const hetznerVmDefinition = definePlugin({
   kind: "vm-provider",
   name: "hetzner",

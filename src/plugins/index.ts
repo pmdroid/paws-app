@@ -11,6 +11,7 @@ export {
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
+  type VmSettingsDescription,
 } from "./api";
 
 const metadata = z.object({
@@ -68,7 +69,18 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
   });
 }
 
-export { createExeDevVmPlugin, exeDevVmDefinition } from "./builtins/exe-dev";
-export { createBoatVmPlugin, boatVmDefinition, type BoatVmBootstrap } from "./builtins/boat";
+export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
+export {
+  createBoatVmPlugin,
+  boatVmDefinition,
+  boatVmSettings,
+  type BoatVmBootstrap,
+} from "./builtins/boat";
 
-export { createHetznerVmPlugin, hetznerVmDefinition } from "./builtins/hetzner";
+export {
+  createHetznerVmPlugin,
+  hetznerVmDefinition,
+  hetznerVmSettings,
+  hetznerVmProfileSettings,
+  hetznerVmPlacementSettings,
+} from "./builtins/hetzner";

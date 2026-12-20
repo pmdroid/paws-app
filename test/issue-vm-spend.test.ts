@@ -174,15 +174,11 @@ describePglite((connect) => {
     const legacy = await call(db, "PUT", { body: { prices: { boat: "ignored" } } });
     expect(legacy?.status).toBe(200);
     expect(await legacy!.json()).toEqual(await (await call(db, "GET"))!.json());
-    const named = await call(db, "PUT", {
-      body: { snapshots: { boat: " paws.base " } },
+    const named = await call(db, "PUT", { body: { snapshots: { boat: "paws.base" } } });
+    expect(named?.status).toBe(400);
+    expect(await named?.json()).toEqual({
+      error: "Change provider snapshots in Settings › Runner VMs.",
     });
-    expect(await named!.json()).toMatchObject({
-      catalog: spend.catalog,
-      snapshots: { boat: "paws.base" },
-    });
-    const cleared = await call(db, "PUT", { body: { snapshots: { boat: "" } } });
-    expect(await cleared!.json()).toMatchObject({ snapshots: { boat: null } });
   });
 
   test("an awake interval keeps its recorded price and an older null rate uses the catalog", async () => {

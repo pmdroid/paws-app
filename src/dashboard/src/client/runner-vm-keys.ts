@@ -4,6 +4,7 @@ import { ago, clock, esc } from "./format";
 import { routeHref } from "./route";
 import type { Runner } from "./runners";
 import { renderMarkup } from "./theme";
+import { readVmConfiguration, vmConfigurationMarkup } from "./vm-provider-configuration";
 import type { VmProviderEntry, VmProviderCheck, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Name = string;
@@ -18,22 +19,6 @@ const TAILSCALE = {
   label: "Tailscale auth key",
   help: "Runner VMs that need a tailnet use this key. Make it reusable and pre-authorized, tagged tag:paws-runner. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
 };
-const OPTIONS = {
-  runnerImage: {
-    key: "exeDevImage",
-    label: "Use the Paws runner image",
-    hint: "Start issue VMs with the pinned runner image when it exists for this runner version.",
-  },
-  standalone: {
-    key: "exeDevStandalone",
-    label: "Use standalone issue VMs",
-    hint: "Reserve capacity for each issue VM instead of sharing the team pool. Requires a plan that supports standalone VMs.",
-  },
-} as const;
-type PluginOption = keyof typeof OPTIONS;
-type IssueVmProviderSettings = Record<string, unknown> &
-  Partial<Record<(typeof OPTIONS)[PluginOption]["key"], boolean>>;
-
 const BADGE: Record<string, [string, string, string]> = {
   working: ["ok", "✓", "Working"],
   limited: ["warn", "!", "Limited"],
@@ -89,8 +74,7 @@ export function createRunnerVmKeys() {
   let engine = "";
   let status: Status | null = null;
   let fleet: Runner[] = [];
-  let snapshots: Record<string, string | null> | null = null;
-  let issueVm: IssueVmProviderSettings | null = null;
+  let editingConfiguration: string | null = null;
   let connecting: Name | null = null;
   let replacing: Name | null = null;
   let found: Check | null | undefined;
@@ -157,18 +141,6 @@ export function createRunnerVmKeys() {
     return `<ol class="m-0 col list-none p-0" data-connect="${esc(name)}">${step(1, "Paste the key", saved ? '<p class="muted">Key saved.</p>' : keyForm(name, "Save and check"))}${step(2, "See what Paws found", result)}${on}</ol>${saved ? '<div class="row"><button class="btn" type="button" data-cancel>Done</button></div>' : ""}`;
   };
 
-  const optionControls = (id: string) => {
-    if (!issueVm) return "";
-    const options = plugin(id)?.options ?? [];
-    return options
-      .map((option) => {
-        const field = OPTIONS[option];
-        const domId = `vm-option-${esc(id)}-${esc(option)}`;
-        return `<div class="col"><label class="settings-inherit" for="${domId}"><input type="checkbox" role="switch" id="${domId}" aria-describedby="${domId}-hint" data-plugin-option="${esc(option)}" data-plugin-id="${esc(id)}"${issueVm?.[field.key] ? " checked" : ""}${busy ? " disabled" : ""}><span>${field.label}</span></label><p id="${domId}-hint" class="muted text-sm">${field.hint}</p></div>`;
-      })
-      .join("");
-  };
-
   const row = (name: Name) => {
     const entry = entryOf(name);
     const check = entry.check;
@@ -206,11 +178,12 @@ export function createRunnerVmKeys() {
       name === "tailscale"
         ? `<p class="muted">${esc(TAILSCALE.help)}</p>`
         : `${definition?.note ? `<p class="muted" data-provider-note>${esc(definition.note)}</p>` : ""}${entry.set || entry.vms?.length ? runners(name) : ""}`;
-    const snapshot =
-      definition?.supportsSnapshots && snapshots !== null
-        ? `<form class="col" data-provider-snapshot="${esc(name)}"><div class="settings-field"><label for="vm-snapshot-${esc(name)}">Issue VM snapshot</label><input id="vm-snapshot-${esc(name)}" name="snapshot" autocomplete="off" value="${esc(snapshots[name] ?? "")}"><p class="sub">Optional. Leave blank to install the runner when the VM starts.</p></div><div><button class="btn" type="submit"${busy ? " disabled" : ""}>Save snapshot</button></div></form>`
-        : "";
-    return `<article class="grid min-w-0 grid-cols-1 items-start gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[11rem_minmax(0,1fr)]" data-vm-provider="${esc(name)}"><div class="col"><h3 class="min-w-0">${esc(title(name))}</h3><div class="flex min-w-0 flex-col items-start gap-1">${health}${checked}</div></div><div class="col min-w-0">${supporting}${placement}${details}${optionControls(name)}${snapshot}</div></article>`;
+    const config = definition?.configuration;
+    const settings = config
+      ? vmConfigurationMarkup(name, config, editingConfiguration === name, Boolean(busy))
+      : "";
+    const headingId = `vm-provider-${esc(name)}-heading`;
+    return `<article class="grid min-w-0 grid-cols-1 items-start gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[11rem_minmax(0,1fr)]" data-vm-provider="${esc(name)}" aria-labelledby="${headingId}"><div class="col"><h3 class="min-w-0" id="${headingId}">${esc(title(name))}</h3><div class="flex min-w-0 flex-col items-start gap-1">${health}${checked}</div></div><div class="col min-w-0">${supporting}${placement}${details}${settings}</div></article>`;
   };
 
   const summary = () => {
@@ -295,41 +268,40 @@ export function createRunnerVmKeys() {
   const load = () =>
     run("load", "", async () => {
       [, status] = await Promise.all([loadRunners(), call("/api/settings/vm-providers")]);
-      await Promise.all([
-        plugins().some(({ supportsSnapshots }) => supportsSnapshots)
-          ? call("/api/settings/issue-vm/spend").then(
-              (spend: { snapshots?: Record<string, string | null> }) =>
-                (snapshots = spend.snapshots ?? {}),
-            )
-          : null,
-        plugins().some(({ options }) => !!options?.length)
-          ? call("/api/settings/issue-vm").then(
-              (settings: IssueVmProviderSettings) => (issueVm = settings),
-            )
-          : null,
-      ]);
     });
 
   const nameOf = (key: string) => names().find((id) => credential(id)?.key === key);
 
   const submit = (event: Event) => {
     const form = event.target as HTMLFormElement;
-    const id = form.dataset.providerSnapshot;
-    if (id && plugin(id)?.supportsSnapshots && !busy) {
+    const id = form.dataset.vmConfig;
+    if (id) {
       event.preventDefault();
-      const value = form.querySelector("input")!.value.trim() || null;
-      void run(`snapshot:${id}`, "Snapshot saved.", async () => {
-        const saved = (await call("/api/settings/issue-vm/spend", "PUT", {
-          snapshots: { [id]: value },
-        })) as { snapshots?: Record<string, string | null> };
-        snapshots = saved.snapshots ?? {};
-      });
+      const config = plugin(id)?.configuration;
+      if (!config?.canEdit || busy || editingConfiguration !== id) return;
+      const configuration = readVmConfiguration(form, config);
+      if (Object.keys(configuration).length === 0) {
+        message = "Enter a value before saving.";
+        failed = true;
+        paint();
+        return;
+      }
+      void run(
+        `configuration:${id}`,
+        config.restartRequired ? "Settings saved. Restart Paws to apply them." : "Settings saved.",
+        async () => {
+          status = await call("/api/settings/vm-providers", "PUT", { provider: id, configuration });
+          editingConfiguration = null;
+        },
+      );
       return;
     }
     const key = form.dataset.runnerVmKey;
     if (!key || busy) return;
     event.preventDefault();
-    const value = form.querySelector("input")!.value;
+    const input = form.querySelector("input")!;
+    const value = input.value;
+    input.value = "";
     const name = nameOf(key);
     const field = name && credential(name);
     if (!field) return;
@@ -347,16 +319,6 @@ export function createRunnerVmKeys() {
 
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const option = input.dataset.pluginOption as PluginOption | undefined;
-    const providerId = input.dataset.pluginId;
-    if (option && providerId && plugin(providerId)?.options?.includes(option) && !busy) {
-      const { key, label } = OPTIONS[option];
-      const on = input.checked;
-      void run(`option:${option}`, `${label}: ${on ? "on" : "off"}.`, async () => {
-        issueVm = await call("/api/settings/issue-vm", "PATCH", { [key]: on });
-      });
-      return;
-    }
     const provider = input.dataset.providerOn;
     if (!provider || !plugin(provider)?.canPlace || !credential(provider) || busy) return;
     const on = input.checked;
@@ -371,10 +333,29 @@ export function createRunnerVmKeys() {
 
   const click = (event: Event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-check],[data-replace],[data-clear],[data-connect-open],[data-cancel]",
+      "[data-check],[data-replace],[data-clear],[data-connect-open],[data-cancel],[data-vm-config-edit],[data-vm-config-cancel]",
     );
     if (!target || busy) return;
-    const { check, replace, clear, connectOpen } = target.dataset;
+    const { check, replace, clear, connectOpen, vmConfigEdit, vmConfigCancel } = target.dataset;
+    if (vmConfigEdit !== undefined || vmConfigCancel !== undefined) {
+      if (vmConfigEdit !== undefined && !plugin(vmConfigEdit)?.configuration?.canEdit) return;
+      const previous = editingConfiguration;
+      editingConfiguration = vmConfigEdit || null;
+      if (editingConfiguration) {
+        connecting = replacing = null;
+        found = undefined;
+      }
+      message = "";
+      failed = false;
+      paint();
+      if (editingConfiguration)
+        root?.querySelector<HTMLElement>("[data-vm-config] :is(input, select)")?.focus();
+      else
+        Array.from(root?.querySelectorAll<HTMLButtonElement>("[data-vm-config-edit]") ?? [])
+          .find(({ dataset }) => dataset.vmConfigEdit === previous)
+          ?.focus();
+      return;
+    }
     if (check && plugin(check)?.canCheck)
       void run(`check:${check}`, `Checked ${title(check)}.`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });
@@ -390,6 +371,7 @@ export function createRunnerVmKeys() {
     } else {
       replacing = replace && credential(replace) ? replace : null;
       connecting = connectOpen && credential(connectOpen) ? connectOpen : null;
+      editingConfiguration = null;
       found = undefined;
       message = "";
       paint();
@@ -405,8 +387,7 @@ export function createRunnerVmKeys() {
       root = next;
       engine = nextEngine;
       status = null;
-      snapshots = null;
-      issueVm = null;
+      editingConfiguration = null;
       connecting = replacing = null;
       message = "";
       root.addEventListener("submit", submit);

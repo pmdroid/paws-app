@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeExperimentalSettings } from "../src/config";
+import { readSecretFile, writeSecretFile } from "../src/credentials";
+import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { startPaws } from "../src/index";
 import { definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
@@ -50,9 +51,24 @@ async function vmCatalogue(server: Bun.Server<undefined>) {
 }
 
 const vmProviders = [
-  { id: "exe-dev", canPlace: true, status: { set: false } },
-  { id: "boat", canPlace: true, status: { set: false } },
-  { id: "hetzner", canPlace: false, status: { set: false, off: true } },
+  {
+    id: "exe-dev",
+    canPlace: true,
+    status: { set: false },
+    configuration: { scope: "installation", canEdit: false },
+  },
+  {
+    id: "boat",
+    canPlace: true,
+    status: { set: false },
+    configuration: { scope: "workspace", canEdit: false },
+  },
+  {
+    id: "hetzner",
+    canPlace: false,
+    status: { set: false, off: true },
+    configuration: { scope: "installation", canEdit: false, values: { apiToken: null } },
+  },
 ];
 
 test.each([undefined, false])(
@@ -154,7 +170,12 @@ test.each([4, undefined])(
           plugins: [
             vmProviders[0],
             vmProviders[1],
-            { id: "hetzner", canPlace: false, status: { set: true, off: true } },
+            {
+              id: "hetzner",
+              canPlace: false,
+              status: { set: false, off: true },
+              configuration: { scope: "installation", canEdit: false, values: { apiToken: null } },
+            },
           ],
         });
       };
@@ -175,3 +196,38 @@ test.each([4, undefined])(
   },
   20_000,
 );
+
+test("provider configuration, retired off switches and existing secret survive repeated startup", async () => {
+  await withPluginHome(false, async (env) => {
+    await withHomeStore(env.PAWS_HOME, (db) =>
+      seedSettings(
+        db,
+        '[experimental]\nplugin_system = false\n[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev", "instabox"]\n[issue_vm]\nexe_dev_image = true\n',
+      ),
+    );
+    const token = join(env.PAWS_HOME, "secrets", "hetzner-token");
+    // A migrated legacy credential is inert without an approved provider profile.
+    writeSecretFile(token, "fixture-only-key");
+    for (let restart = 0; restart < 2; restart++) {
+      const paws = await startPaws(env);
+      try {
+        const config = loadSettings(env.PAWS_HOME);
+        expect(config.vmSizes).toMatchObject({ provider: "boat", offProviders: ["exe-dev"] });
+        expect(config.issueVm).toMatchObject({ exeDevImage: true });
+        expect(await doctor(paws.server)).toBeUndefined();
+        const catalogue = await vmCatalogue(paws.server);
+        expect(catalogue).toMatchObject({
+          plugins: [
+            { id: "exe-dev", status: { off: true } },
+            { id: "boat", status: { off: false } },
+            { id: "hetzner", canPlace: false },
+          ],
+        });
+        expect(readSecretFile(token, false)).toBe("fixture-only-key");
+        expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
+      } finally {
+        await paws.stop();
+      }
+    }
+  });
+}, 30_000);

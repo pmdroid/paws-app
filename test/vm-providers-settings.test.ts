@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { loadSettings, useSettingsStore } from "../src/config";
-import { failMemberVmStep, insertMemberVm } from "../src/db";
+import { failMemberVmStep, insertMemberVm, putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "../src/provisioning";
 import {
@@ -12,8 +12,10 @@ import {
 } from "../src/settings";
 import { createVmProviderChecks, exeDevKeyCheck } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
-import { withoutForeignKeys } from "./pglite-fixtures";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { boatVmSettings, exeDevVmSettings, hetznerVmSettings } from "../src/plugins";
+import { verifyVmInstallationOperator } from "../src/settings/vm-plugin-configuration";
 
 const base = "http://127.0.0.1:8787/api/settings";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
@@ -59,12 +61,14 @@ async function instance(saved = "") {
     role = "admin",
     workspaceId?: string,
     pluginCatalogue?: VmPluginCatalogue,
+    userId?: string,
   ) =>
     (await handleVmProvidersSettingsRequest(request, {
       ...common(role),
       home: configPath,
       store: db,
-      ...(workspaceId === undefined ? {} : { workspaceId }),
+      ...(workspaceId === undefined ? {} : { workspaceId, userId }),
+      ...(userId === undefined ? {} : { trustedOrigin: new URL(base).origin }),
       now: () => clock,
       ...(pluginCatalogue ? { pluginCatalogue } : {}),
     }))!;
@@ -229,4 +233,107 @@ test("catalogue only exposes registered plugins and handles operator-managed sta
   });
   expect(JSON.stringify(body)).not.toContain("exe-token-1");
   expect(JSON.stringify(body)).not.toContain("operatorStatus");
+});
+
+test("plugin settings validate declared fields and require the explicitly designated installation operator", async () => {
+  const { db, providers, audits } = await instance();
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspace).values({
+      id: "allowed",
+      linearOrganizationId: "org",
+      name: "Test",
+      createdAt: 0,
+    }),
+  );
+  for (const id of ["u1", "u2"]) {
+    await putWorkspaceUser(db, {
+      id,
+      linearUserId: `linear-${id}`,
+      name: id,
+      email: `${id}@example.test`,
+    });
+    await syncWorkspaceMember(db, {
+      workspaceId: "allowed",
+      userId: id,
+      role: "admin",
+      active: true,
+      teamIds: [],
+      now: 1,
+    });
+  }
+  const operator = verifyVmInstallationOperator(
+    {
+      PAWS_VM_OPERATOR_WORKSPACE_ID: "allowed",
+      PAWS_VM_OPERATOR_LINEAR_USER_ID: "linear-u1",
+    },
+    db,
+  );
+  const writes: unknown[] = [];
+  const catalogue: VmPluginCatalogue = () =>
+    (
+      [
+        ["exe-dev", exeDevVmSettings],
+        ["boat", boatVmSettings],
+        ["hetzner", hetznerVmSettings],
+      ] as const
+    ).map(([id, description]) => ({
+      id,
+      label: id,
+      canPlace: false,
+      configuration: {
+        description,
+        canEdit: description.scope === "installation" ? operator : async () => true,
+        values: async () => ({ apiToken: "secret-must-not-leak", snapshot: "fixture" }),
+        save: async (actor, patch) => {
+          writes.push({ actor, patch });
+        },
+      },
+    }));
+  const request = (
+    provider: string,
+    configuration: unknown,
+    userId: string,
+    origin = new URL(base).origin,
+  ) =>
+    providers(
+      new Request(base + "/vm-providers", {
+        method: "PUT",
+        headers: { ...headers, origin },
+        body: JSON.stringify({ provider, configuration }),
+      }),
+      "admin",
+      "allowed",
+      catalogue,
+      userId,
+    );
+
+  expect((await request("hetzner", { apiToken: "test-key" }, "u2")).status).toBe(403);
+  expect(
+    (await request("hetzner", { apiToken: "test-key" }, "u1", "https://untrusted.test")).status,
+  ).toBe(403);
+  expect((await request("hetzner", { apiToken: "test key" }, "u1")).status).toBe(400);
+  expect((await request("hetzner", { placement: true }, "u1")).status).toBe(400);
+  expect((await request("boat", { snapshot: "bad snapshot" }, "u2")).status).toBe(400);
+  expect((await request("exe-dev", { exeDevImage: "true" }, "u1")).status).toBe(400);
+  expect(writes).toEqual([]);
+
+  expect((await request("boat", { snapshot: " bsh_1 " }, "u2")).status).toBe(200);
+  expect((await request("exe-dev", { exeDevImage: true }, "u1")).status).toBe(200);
+  const authorized = await request("hetzner", { apiToken: "test-key" }, "u1");
+  expect(authorized.status).toBe(200);
+  const result = await authorized.json();
+  expect(result).toMatchObject({
+    plugins: [
+      { id: "exe-dev", configuration: { canEdit: true } },
+      { id: "boat", configuration: { canEdit: true, values: { snapshot: "fixture" } } },
+      { id: "hetzner", configuration: { canEdit: true, values: { apiToken: null } } },
+    ],
+  });
+  expect(writes).toEqual([
+    { actor: { workspaceId: "allowed", userId: "u2" }, patch: { snapshot: "bsh_1" } },
+    { actor: { workspaceId: "allowed", userId: "u1" }, patch: { exeDevImage: true } },
+    { actor: { workspaceId: "allowed", userId: "u1" }, patch: { apiToken: "test-key" } },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("secret-must-not-leak");
+  expect(JSON.stringify(audits)).not.toContain("test-key");
 });
