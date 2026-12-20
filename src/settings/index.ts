@@ -52,8 +52,6 @@ export { MEMBER_VM_SETTINGS_PATH, handleMemberVmSettingsRequest } from "./member
 export type { MemberVmSettingsOptions } from "./member-vm";
 export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm";
 export type { IssueVmSettingsOptions } from "./issue-vm";
-export { PLANNING_SETTINGS_PATH, handlePlanningSettingsRequest } from "./planning";
-export type { PlanningSettingsOptions } from "./planning";
 export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";

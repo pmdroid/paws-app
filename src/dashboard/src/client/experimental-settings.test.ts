@@ -11,7 +11,6 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 let requests: { method: string; path: string; body: unknown }[];
 
 const SWITCHES = [
-  "planning-sessions",
   "pr-label-tool",
   "linked-pull-requests",
   "pull-request-artifacts",
@@ -28,15 +27,12 @@ beforeEach(() => {
   }
   requests = [];
   let flags = { prLabelTool: true, linkedPullRequests: false };
-  let planning = { enabled: false };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path, body });
-    if (path === "/api/settings/planning") planning = body ?? planning;
     if (path === "/api/settings/experimental" && body) flags = { ...flags, ...body };
-    if (path === "/api/settings/planning") return Response.json(planning);
-    return Response.json({ ...flags, planningSessions: planning.enabled });
+    return Response.json(flags);
   }) as typeof fetch;
 });
 
@@ -53,7 +49,7 @@ async function until(ready: () => boolean) {
   while (!ready()) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-async function mounted(wait = "#experimental-planning-sessions") {
+async function mounted(wait = "#experimental-pr-label-tool") {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   createExperimentalSettings().mount(root, "http://127.0.0.1:8787");
   await until(() => root.querySelector(wait) !== null);
@@ -85,11 +81,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
-  expect(await flip(root, "planning-sessions", "Planning sessions setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/planning",
-    body: { enabled: true },
-  });
   expect(
     await flip(root, "linked-pull-requests", "Continue linked pull requests setting saved."),
   ).toEqual({

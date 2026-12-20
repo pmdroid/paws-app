@@ -44,8 +44,6 @@ export {
   writeIssueVmSettings,
 } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
-export { parsePlanningSettings, planningSettings, writePlanningSettings } from "./planning";
-export type { PlanningSettings } from "./planning";
 export {
   experimentalSettings,
   storedExperimental,

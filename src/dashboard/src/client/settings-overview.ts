@@ -23,7 +23,6 @@ type Summaries = {
 const LEADING: readonly string[] = ["integrations", "agents", "members", "audit", "experimental"];
 
 const SWITCH_NAMES: Record<string, string> = {
-  planningSessions: "Planning sessions",
   prLabelTool: "Pull request label tool",
   linkedPullRequests: "Continue linked pull requests",
   pullRequestArtifacts: "Pull request artifacts",

@@ -9,7 +9,6 @@ import {
 } from "../src/config";
 import {
   handleExperimentalSettingsRequest,
-  handlePlanningSettingsRequest,
   type ExperimentalSettingsOptions,
 } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -21,7 +20,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-test("members read experimental switches, only admins change them, and planning is read-only", async () => {
+test("members read experimental switches, only admins change them, and retired switches are refused", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
@@ -60,7 +59,6 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: "yes" }), "admin")).status).toBe(400);
@@ -71,7 +69,6 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect(audits).toEqual([]);
 
@@ -80,7 +77,6 @@ test("members read experimental switches, only admins change them, and planning 
     linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
-    planningSessions: false,
   });
   expect(audits).toEqual([
     "settings.experimental: Set the pull request label tool (experimental) from off to on",
@@ -106,23 +102,6 @@ test("members read experimental switches, only admins change them, and planning 
   await call(put(path, { prLabelTool: true, linkedPullRequests: false }), "admin");
   expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
 
-  await handlePlanningSettingsRequest(put("/api/settings/planning", { enabled: true }), {
-    ...options("admin"),
-    audit: async () => {},
-  });
-  const planning = await handlePlanningSettingsRequest(
-    new Request(`${origin}/api/settings/planning`),
-    options("member"),
-  );
-  const { enabled } = (await planning!.json()) as { enabled: boolean };
-  expect(await read()).toEqual({
-    prLabelTool: true,
-    linkedPullRequests: false,
-    pullRequestArtifacts: false,
-    pluginSystem: false,
-    planningSessions: enabled,
-  });
-  expect(enabled).toBe(true);
   expect((await call(put(path, { pluginSystem: true }), "member")).status).toBe(403);
   expect((await call(put(path, { pluginSystem: "true" }), "admin")).status).toBe(400);
   expect(await (await call(put(path, { pluginSystem: true }), "admin")).json()).toMatchObject({

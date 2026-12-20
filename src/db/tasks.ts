@@ -11,9 +11,7 @@ import { enqueueIssueStatusSteps } from "./linear-delegation";
 
 type TaskRow = typeof workItemTask.$inferSelect;
 
-export type PlanScope = "project";
-
-export type SavedTask = { mode: TaskMode; planScope: PlanScope | null };
+export type SavedTask = { mode: TaskMode };
 
 function* taskColumnSteps<K extends "mode" | "generation" | "repositoryContext">(
   q: Q,
@@ -34,10 +32,7 @@ export function* getTaskModeSteps(q: Q, itemId: string) {
 export function* getTaskSteps(q: Q, itemId: string) {
   const { workItemTask: task } = q.t;
   const row = yield* q.one(
-    q.orm
-      .select({ mode: task.mode, planScope: task.planScope })
-      .from(task)
-      .where(eq(task.itemId, itemId)),
+    q.orm.select({ mode: task.mode }).from(task).where(eq(task.itemId, itemId)),
   );
   return (row ?? null) as SavedTask | null;
 }
@@ -63,12 +58,11 @@ export function* saveTaskModeSteps(
   mode: TaskMode,
   generation = 0,
   repository = false,
-  planScope: PlanScope | null = null,
 ) {
   yield* q.exec(
     q.orm
       .insert(q.t.workItemTask)
-      .values({ itemId, mode, generation, repositoryContext: repository ? 1 : 0, planScope })
+      .values({ itemId, mode, generation, repositoryContext: repository ? 1 : 0 })
       .onConflictDoNothing(),
   );
   const saved = yield* getTaskModeSteps(q, itemId);
@@ -108,7 +102,6 @@ export function* selectTaskModeForTurnSteps(
   mode: TaskMode,
   generation: number,
   repository = false,
-  planScope: PlanScope | null = null,
 ) {
   const item = yield* getWorkItemSteps(q, itemId);
   if (
@@ -127,7 +120,7 @@ export function* selectTaskModeForTurnSteps(
   yield* q.exec(
     q.orm
       .update(task)
-      .set({ mode, generation, repositoryContext: repository ? 1 : 0, planScope, response: null })
+      .set({ mode, generation, repositoryContext: repository ? 1 : 0, response: null })
       .where(eq(task.itemId, itemId)),
   );
   return mode;

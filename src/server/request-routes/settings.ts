@@ -25,7 +25,6 @@ export const routes: readonly string[] = `
 /api/settings/linear-session
 /api/settings/merging
 /api/settings/model-prices
-/api/settings/planning
 /api/settings/probes/collect
 /api/settings/runner-packages
 /api/settings/runner-prices

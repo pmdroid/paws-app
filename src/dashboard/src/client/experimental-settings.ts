@@ -5,7 +5,6 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 type Flags = {
-  planningSessions: boolean;
   prLabelTool: boolean;
   linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
@@ -53,30 +52,16 @@ export function createExperimentalSettings() {
     journalCaught(error, `experimental-settings.${key}`, null);
     note = { text: error instanceof Error ? error.message : "Try again.", failed: true };
   };
-  const flag =
-    (key: Exclude<keyof Flags, "planningSessions">, label: string) => async (on: boolean) => {
-      flags = {
-        ...flags!,
-        ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
-      };
-      return `${label} setting saved.`;
+  const flag = (key: keyof Flags, label: string) => async (on: boolean) => {
+    flags = {
+      ...flags!,
+      ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
     };
+    return `${label} setting saved.`;
+  };
   const switches = (): Switch[] => [
     ...(flags
       ? [
-          {
-            id: "planning-sessions",
-            label: "Planning sessions",
-            hint: "Delegate an idea or a rough request to Paws, for example from Workbench, and it starts a planning session.",
-            on: flags.planningSessions,
-            save: async (on: boolean) => {
-              const saved = await request<{ enabled: boolean }>(engine!, "/api/settings/planning", {
-                enabled: on,
-              });
-              flags = { ...flags!, planningSessions: saved.enabled };
-              return "Planning sessions setting saved.";
-            },
-          },
           {
             id: "pr-label-tool",
             label: "Pull request label tool",

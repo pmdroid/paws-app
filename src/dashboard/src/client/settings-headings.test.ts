@@ -52,7 +52,6 @@ const RESPONSES: Record<string, unknown> = {
     default: { order: "queue", mainMoved: "overlap" },
     parallel: 3,
   },
-  "/api/settings/planning": { enabled: false },
   "/api/settings/storage": {
     kind: "local",
     source: "settings",
