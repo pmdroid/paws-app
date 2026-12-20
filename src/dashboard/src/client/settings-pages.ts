@@ -178,6 +178,12 @@ export const WORKSPACE_PAGES = [
     sections: ["GitHub", "Configure the GitHub App", "Prerequisites"],
   },
   {
+    id: "webhooks",
+    name: "Webhooks",
+    description: "Send signed project events to an HTTPS endpoint.",
+    sections: ["Add a subscription", "Subscriptions", "Recent deliveries"],
+  },
+  {
     id: "performance",
     name: "Performance",
     description:
@@ -345,6 +351,8 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
+  if (page === "webhooks")
+    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p><div id="webhook-settings"></div></div>`;
   if (page === "overview")
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
   if (page === "account")

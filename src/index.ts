@@ -1,3 +1,4 @@
+import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { assetPath, buildVersion, compiled } from "./assets";
@@ -2448,6 +2449,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return value;
     },
     async prepare(created) {
+      created.outbox.setTargetHandler(
+        "webhook",
+        workspaceWebhookDeliverer({ store, secretsDir: paths.secretsDir }),
+      );
       // A crashed instance's runs move to a live one without waiting for a restart.
       created.jobs.register(
         JOB_KIND.runnerTurn,

@@ -11,6 +11,7 @@ import {
   emitJobReady,
   endMergeCallSteps,
   enqueueJobOnceSteps,
+  enqueueWorkspaceWebhookSteps,
   fixRoundsSteps,
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
@@ -534,6 +535,16 @@ export async function advanceMerge(
                 "squash",
               );
               yield* beginMergeCallSteps(q, item.id, expectedHead, caps.now());
+              yield* enqueueWorkspaceWebhookSteps(q, {
+                type: "pull_request.ready",
+                itemId: item.id,
+                url:
+                  pull.url ??
+                  `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.number}`,
+                pullNumber: pull.number,
+                head: expectedHead,
+                now: caps.now(),
+              });
             }),
         },
         { head, base: facts.base },
