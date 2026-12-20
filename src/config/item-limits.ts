@@ -2,16 +2,11 @@ import { z } from "zod";
 import { saveSettingsSection } from "./file";
 import type { SettingSections } from "./settings-store";
 
+/** A limit of 0 is off. */
 export type ItemLimits = { turns: number; spendUsd: number };
 export type StoredItemLimits = Partial<ItemLimits>;
-export type ItemLimitSettings = {
-  saved: StoredItemLimits;
-  default: ItemLimits;
-  effective: ItemLimits;
-};
+export type ItemLimitSettings = { saved: StoredItemLimits; effective: ItemLimits };
 export type RepositoryItemLimits = { item_turns?: number; item_spend_usd?: number };
-
-export const DEFAULT_ITEM_LIMITS: ItemLimits = { turns: 15, spendUsd: 60 };
 
 const whole = (max: number) =>
   z
@@ -34,23 +29,20 @@ export function storedItemLimits(sections: SettingSections): StoredItemLimits {
   };
 }
 
+/** A repository's value wins over the saved one; a limit neither sets is off (0). */
 export function effectiveItemLimits(
   sections: SettingSections,
   repository?: RepositoryItemLimits | null,
 ): ItemLimits {
   const saved = storedItemLimits(sections);
   return {
-    turns: repository?.item_turns ?? saved.turns ?? DEFAULT_ITEM_LIMITS.turns,
-    spendUsd: repository?.item_spend_usd ?? saved.spendUsd ?? DEFAULT_ITEM_LIMITS.spendUsd,
+    turns: repository?.item_turns ?? saved.turns ?? 0,
+    spendUsd: repository?.item_spend_usd ?? saved.spendUsd ?? 0,
   };
 }
 
 export function readItemLimitSettings(sections: SettingSections): ItemLimitSettings {
-  return {
-    saved: storedItemLimits(sections),
-    default: { ...DEFAULT_ITEM_LIMITS },
-    effective: effectiveItemLimits(sections),
-  };
+  return { saved: storedItemLimits(sections), effective: effectiveItemLimits(sections) };
 }
 
 export function parseItemLimitSettings(value: unknown): StoredItemLimits {

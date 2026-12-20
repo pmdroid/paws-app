@@ -6,8 +6,6 @@ export type ExperimentalSettings = {
   linkedPullRequests: boolean;
   moveStoredSessions: boolean;
   pullRequestArtifacts: boolean;
-  itemSpendBudget: boolean;
-  agentTurnLimit: boolean;
   pluginSystem: boolean;
 };
 
@@ -16,8 +14,6 @@ const KEYS = {
   linkedPullRequests: "linked_pull_requests",
   moveStoredSessions: "move_stored_sessions",
   pullRequestArtifacts: "pull_request_artifacts",
-  itemSpendBudget: "item_spend_budget",
-  agentTurnLimit: "agent_turn_limit",
   pluginSystem: "plugin_system",
 } as const;
 
@@ -39,8 +35,6 @@ export function storedExperimental(sections: SettingSections): ExperimentalSetti
     linkedPullRequests: table[KEYS.linkedPullRequests] === true,
     moveStoredSessions: table[KEYS.moveStoredSessions] === true,
     pullRequestArtifacts: table[KEYS.pullRequestArtifacts] === true,
-    itemSpendBudget: table[KEYS.itemSpendBudget] === true,
-    agentTurnLimit: table[KEYS.agentTurnLimit] === true,
     pluginSystem: table[KEYS.pluginSystem] === true,
   };
 }
@@ -54,7 +48,7 @@ export function parseExperimentalSettings(value: unknown): Partial<ExperimentalS
     entries.some(([key, enabled]) => !Object.hasOwn(KEYS, key) || typeof enabled !== "boolean")
   )
     throw new Error(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts, itemSpendBudget, agentTurnLimit or pluginSystem, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts or pluginSystem, true or false",
     );
   return Object.fromEntries(entries) as Partial<ExperimentalSettings>;
 }
@@ -76,8 +70,6 @@ export async function writeExperimentalSettings(
         [KEYS.linkedPullRequests]: after.linkedPullRequests,
         [KEYS.moveStoredSessions]: after.moveStoredSessions,
         [KEYS.pullRequestArtifacts]: after.pullRequestArtifacts,
-        [KEYS.itemSpendBudget]: after.itemSpendBudget,
-        [KEYS.agentTurnLimit]: after.agentTurnLimit,
         [KEYS.pluginSystem]: after.pluginSystem,
       },
     };

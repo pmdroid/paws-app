@@ -25,8 +25,6 @@ const NAMES: Record<keyof ExperimentalSettings, string> = {
   linkedPullRequests: "linked pull requests",
   moveStoredSessions: "moving stored sessions to a free runner",
   pullRequestArtifacts: "pull request artifacts",
-  itemSpendBudget: "the item spend budget",
-  agentTurnLimit: "the agent turn limit",
   pluginSystem: "the plugin system",
 };
 
