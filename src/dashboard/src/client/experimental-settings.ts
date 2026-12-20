@@ -12,7 +12,6 @@ type Flags = {
   pluginSystem?: boolean;
   moveStoredSessions: boolean;
 };
-type IssueVm = Record<string, unknown> & { exeDevImage?: boolean; exeDevStandalone?: boolean };
 type Note = { text: string; failed: boolean };
 type Switch = {
   id: string;
@@ -21,8 +20,6 @@ type Switch = {
   on: boolean;
   save: (on: boolean) => Promise<string>;
 };
-
-const EXE_DEV = '<a href="http://exe.dev">exe.dev</a>';
 
 async function request<T>(engine: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(new URL(path, engine), {
@@ -51,8 +48,6 @@ export function createExperimentalSettings() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let flags: Flags | null = null;
-  let issueVm: IssueVm | null = null;
-  let exeDevOn = false;
   let busy = false;
   let note: Note | null = null;
   const fail = (error: unknown, key: string) => {
@@ -66,14 +61,6 @@ export function createExperimentalSettings() {
         ...(await request<Flags>(engine!, "/api/settings/experimental", { [key]: on })),
       };
       return `${label} setting saved.`;
-    };
-  const vmSwitch =
-    (key: "exeDevImage" | "exeDevStandalone", done: string) => async (on: boolean) => {
-      issueVm = await request<IssueVm>(engine!, "/api/settings/issue-vm", {
-        ...issueVm,
-        [key]: on,
-      });
-      return done;
     };
   const switches = (): Switch[] => [
     ...(flags
@@ -115,7 +102,7 @@ export function createExperimentalSettings() {
           {
             id: "plugin-system",
             label: "Plugin system",
-            hint: "Off by default. Enables the built-in plugin registry after restarting Paws. Existing workflows stay unchanged. Turning it off hides the plugin inventory.",
+            hint: "Off by default. Loads experimental plugins after restarting Paws. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
             on: flags.pluginSystem === true,
             save: flag("pluginSystem", "Plugin system"),
           },
@@ -126,28 +113,6 @@ export function createExperimentalSettings() {
             on: flags.moveStoredSessions,
             save: flag("moveStoredSessions", "Move waiting work to a free runner"),
           },
-        ]
-      : []),
-    ...(issueVm
-      ? [
-          {
-            id: "runner-image",
-            label: "Runner image",
-            hint: `Start ${EXE_DEV} VMs from the Paws runner image. Faster starts: the runner, Docker and Tailscale come preinstalled. When no image exists for the runner version, Paws installs as before.`,
-            on: issueVm.exeDevImage === true,
-            save: vmSwitch("exeDevImage", "Runner image setting saved."),
-          },
-          ...(exeDevOn
-            ? [
-                {
-                  id: "standalone-vms",
-                  label: "Standalone VMs",
-                  hint: `Give each issue VM its own reserved capacity on ${EXE_DEV} instead of sharing your team's pool. Needs a plan with standalone VMs.`,
-                  on: issueVm.exeDevStandalone === true,
-                  save: vmSwitch("exeDevStandalone", "Standalone VMs setting saved."),
-                },
-              ]
-            : []),
         ]
       : []),
   ];
@@ -170,22 +135,11 @@ export function createExperimentalSettings() {
     renderMarkup(root, `<section class="col">${rows}${rows ? member : ""}${message}</section>`);
   };
   const load = async () => {
-    const admin = settingsAreEditable();
-    await Promise.all([
-      request<Flags>(engine!, "/api/settings/experimental")
-        .then((data) => {
-          flags = data;
-        })
-        .catch((error: unknown) => fail(error, "flags")),
-      request<{ offProviders?: string[] }>(engine!, "/api/settings/vm-sizes")
-        .then((data) => (exeDevOn = !data.offProviders?.includes("exe-dev")))
-        .catch((error: unknown) => journalCaught(error, "experimental-settings.vm", null)),
-      admin
-        ? request<IssueVm>(engine!, "/api/settings/issue-vm")
-            .then((data) => (issueVm = data))
-            .catch((error: unknown) => fail(error, "issue-vm"))
-        : null,
-    ]);
+    await request<Flags>(engine!, "/api/settings/experimental")
+      .then((data) => {
+        flags = data;
+      })
+      .catch((error: unknown) => fail(error, "flags"));
     paint();
   };
   const change = (event: Event) => {
@@ -211,8 +165,6 @@ export function createExperimentalSettings() {
       root = next;
       engine = nextEngine;
       flags = null;
-      issueVm = null;
-      exeDevOn = false;
       note = null;
       root.addEventListener("change", change);
       paint();

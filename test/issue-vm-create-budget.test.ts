@@ -1,3 +1,5 @@
+import { fakeBoatAdapter } from "./fake-boat-plugin";
+import { createExeDevVmPlugin } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { IssueVm } from "../src/db";
@@ -83,8 +85,8 @@ async function world(
   ) as unknown as ExeDevBootstrap;
   const exeDev = createFakeExeDev();
   const drivers = createIssueVmDrivers(db, undefined, {
-    exeDev,
-    boat: createFakeBoat(),
+    exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
+    boatVmAdapter: fakeBoatAdapter(createFakeBoat()),
 
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
@@ -286,7 +288,7 @@ test("time spent installing packages comes out of the runner install budget", as
   const started = subject.clock.now();
   await subject.lifecycle().sweep();
   const error = await subject.finished();
-  expect(String(error)).toContain("the create deadline passed before reading the runner install");
+  expect(String(error)).toContain("runner install timed out");
   expect(subject.clock.now() - started).toBeLessThanOrEqual(15 * MINUTE + 2_000);
   const polls = subject.steps().filter((step) => step === "installStatus").length;
   expect(polls).toBeGreaterThan(250);
@@ -295,7 +297,7 @@ test("time spent installing packages comes out of the runner install budget", as
   expect(await subject.row()).toMatchObject({
     state: "failed",
     runnerId: null,
-    failure: `${subject.name}: the create deadline passed before reading the runner install`,
+    failure: `${subject.name}: runner install timed out`,
   });
 });
 

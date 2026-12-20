@@ -79,7 +79,7 @@ A setting without a control on its page is described by what it does and marked 
 
 ### Plugin system (experimental)
 
-The built-in plugin registry is disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load the registered built-ins. Repository `.agents/paws.yaml` cannot enable it or load code. With the switch off, Paws skips the registry and omits the plugin inventory from Doctor; existing workflows use the same paths. No built-in plugins ship enabled.
+Experimental plugins are disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load experimental installations. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup.
 
 ### Merging
 

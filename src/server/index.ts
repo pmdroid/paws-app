@@ -12,3 +12,4 @@ export {
 export { createGitHubRepositorySetup } from "./github-repository-setup";
 
 export type { HealthReport } from "./health";
+export { createIssueVmDebug, parseIssueVmDebugScope } from "./issue-vm-debug";

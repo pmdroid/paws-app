@@ -87,7 +87,27 @@ function checkVmSizeIn(
   throw new Error(`${name} has no ${asked}. Use ${allowed}.`);
 }
 
+const RETIRED_MEMBER_VM_PROVIDERS: readonly unknown[] = ["instabox"];
+
 export function upgradeSettingSections(sections: SettingSections): SettingSections {
+  return withoutRetiredProvidersOff(withoutLegacyMemberVm(sections));
+}
+
+function withoutRetiredProvidersOff(sections: SettingSections): SettingSections {
+  const vmSizes = sections["vm_sizes"] as Record<string, unknown> | undefined;
+  const off = vmSizes?.["off_providers"];
+  if (!Array.isArray(off) || !off.some((id) => RETIRED_MEMBER_VM_PROVIDERS.includes(id)))
+    return sections;
+  return {
+    ...sections,
+    vm_sizes: {
+      ...vmSizes,
+      off_providers: off.filter((id) => !RETIRED_MEMBER_VM_PROVIDERS.includes(id)),
+    },
+  };
+}
+
+function withoutLegacyMemberVm(sections: SettingSections): SettingSections {
   const { member_vm: legacy, ...rest } = sections;
   if (legacy === undefined) return sections;
   if (rest["vm_sizes"] !== undefined) return rest;

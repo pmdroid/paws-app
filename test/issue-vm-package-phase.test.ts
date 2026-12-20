@@ -1,6 +1,13 @@
+import { createExeDevVmPlugin } from "../src/plugins";
+import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { expect, test } from "bun:test";
 import { createBoatIssueVms, createExeDevIssueVms, createStartQueue } from "../src/issue-vm";
-import { createFakeBoat, createFakeBootstrap, createFakeExeDev } from "../src/provisioning";
+import {
+  createFakeBoat,
+  createFakeBootstrap,
+  createFakeExeDev,
+  isProvisioningError,
+} from "../src/provisioning";
 
 const SIZE = { cpu: 4, memoryGb: 8 };
 const APT = /apt-get/;
@@ -34,7 +41,10 @@ const adapters: Record<string, () => Adapter> = {
     exeDev.scriptExec("vm", /setsid nohup/, { exitCode: 0 });
     exeDev.scriptExec("vm", /^if \[ -s/, { exitCode: 0, stdout: "exited 0\n" });
     const vms = createExeDevIssueVms({
-      exeDev,
+      adapter: createExeDevVmPlugin(
+        exeDev,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter,
       loadBootstrap: async () => createFakeBootstrap(),
       loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
       remember: () => {},
@@ -51,7 +61,7 @@ const adapters: Record<string, () => Adapter> = {
     const ids = new Map<string, string>();
     const boat = createFakeBoat({ now: time.now, lookup: (name) => ids.get(name) ?? null });
     const vms = createBoatIssueVms({
-      boat,
+      adapter: fakeBoatAdapter(boat),
       bootstrap: createFakeBootstrap(),
       queue: createStartQueue({ startsPerMinute: 10, clock: time }),
       readToken: () => "boat_fake-key",
@@ -103,4 +113,40 @@ test.each(Object.keys(adapters))("%s skips the package phase without packages", 
   });
   expect(recorded).toBe(0);
   expect(adapter.commands().some((command) => APT.test(command))).toBe(false);
+});
+
+test("the exe.dev image fallback stays inside the installed plugin", async () => {
+  const exeDev = createFakeExeDev();
+  const options: unknown[] = [];
+  const adapter = createExeDevVmPlugin(
+    {
+      ...exeDev,
+      createVm: async (name, size, request) => {
+        options.push(request);
+        if (request.image) throw new Error("image unavailable");
+        return exeDev.createVm(name, size);
+      },
+    },
+    (error) => isProvisioningError(error) && error.code === "missing",
+  ).adapter;
+  const observations: unknown[] = [];
+  const vms = createExeDevIssueVms({
+    adapter,
+    loadBootstrap: async () => createFakeBootstrap({ runnerVersion: "1.2.3" }),
+    loadSettings: async () => ({ exeDevImage: true, exeDevStandalone: false }),
+    remember: (_name, _id, imageFallback) => void observations.push(imageFallback),
+    clock: clock(),
+  });
+  await vms.create({
+    name: "vm",
+    key: "stable-create",
+    snapshot: null,
+    size: SIZE,
+    mintToken: async () => "fixture",
+  });
+  expect(options).toEqual([
+    { key: "stable-create", image: "ghcr.io/pmdroid/paws-runner-vm:1.2.3" },
+    { key: "stable-create" },
+  ]);
+  expect(observations).toEqual([true]);
 });

@@ -2,6 +2,7 @@ import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { enqueueOutboxOnceSteps } from "./outbox";
+import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import type { itemBranchState, itemPullRequest } from "./schema-pg";
 
 export type ItemBranchState = typeof itemBranchState.$inferSelect;
@@ -38,8 +39,14 @@ export function* getItemBranchStateSteps(q: Q, itemId: string): Steps<ItemBranch
 }
 
 export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): Steps<void> {
-  const { itemPullRequest } = q.t;
+  const { itemPullRequest, workItemRepository } = q.t;
   const { published, ...row } = pull;
+  const before = yield* q.one(
+    q.orm
+      .select({ pullNumber: itemPullRequest.pullNumber })
+      .from(itemPullRequest)
+      .where(eq(itemPullRequest.itemId, pull.itemId)),
+  );
   const findings = published
     ? { publishedHead: published.head, openFindingsLine: published.line }
     : {};
@@ -56,6 +63,29 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
         },
       }),
   );
+  // Republishing records the same number again; only the first record of a number is an event.
+  if (before?.pullNumber === pull.pullNumber) return;
+  const repository = pull.pullUrl
+    ? null
+    : yield* q.one(
+        q.orm
+          .select({ owner: workItemRepository.owner, repo: workItemRepository.repo })
+          .from(workItemRepository)
+          .where(eq(workItemRepository.itemId, pull.itemId)),
+      );
+  const url =
+    pull.pullUrl ??
+    (repository
+      ? `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.pullNumber}`
+      : null);
+  if (url !== null)
+    yield* enqueueWorkspaceWebhookSteps(q, {
+      type: "pull_request.opened",
+      itemId: pull.itemId,
+      pullNumber: pull.pullNumber,
+      url,
+      now: pull.openedAt,
+    });
 }
 
 /**
@@ -64,7 +94,7 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
  * open there, already escaped; an empty line means nothing was open.
  */
 export async function recordItemPullRequest(store: Db, pull: RecordedPullRequest): Promise<void> {
-  await store.run((q) => recordItemPullRequestSteps(q, pull));
+  await store.transaction((q) => recordItemPullRequestSteps(q, pull));
 }
 
 export function* getItemPullRequestSteps(q: Q, itemId: string): Steps<ItemPullRequest | null> {

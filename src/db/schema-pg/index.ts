@@ -20,6 +20,7 @@ export * from "./item-filed-issues";
 export * from "./linear-project-team";
 export * from "./storage";
 export * from "./issue-vms";
+export * from "./hetzner-allocations";
 export * from "./vm-hosts";
 export * from "./vm-provider-checks";
 export * from "./metrics";

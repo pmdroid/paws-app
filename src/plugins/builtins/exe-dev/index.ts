@@ -22,7 +22,7 @@ type ExeDevTransport = {
   deleteVm(name: string): Promise<"deleted" | "missing">;
   pauseVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
-  execVm(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
+  execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
 
 export const exeDevVmDefinition = definePlugin({
@@ -78,7 +78,8 @@ export function createExeDevVmPlugin(
       await reporter?.report({ stage: "waking" });
       await client.resumeVm(name);
     },
-    exec: (name, command, options) => client.execVm(name, command, options),
+    exec: (name, command, options?: { timeoutMs?: number }) =>
+      client.execVm(name, command, options),
   } satisfies VmAdapter;
 
   const bootstrap = {

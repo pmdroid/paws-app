@@ -1,4 +1,5 @@
 import {
+  hetznerAllocationIntervalsSteps,
   issueVmAwakeIntervalsSteps,
   issueVmSpendSettingsSteps,
   type IssueVmProvider,
@@ -8,7 +9,7 @@ import {
 import { issueVmHourlyUsd } from "./resources";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
-export type PricedIssueVmProvider = Exclude<IssueVmProvider, "host">;
+export type PricedIssueVmProvider = Extract<IssueVmProvider, "exe-dev" | "boat">;
 
 const HOUR = 3_600_000;
 const MICRO = 1_000_000;
@@ -44,11 +45,28 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
   const intervals = yield* issueVmAwakeIntervalsSteps(q, { workspaceId, from, to: until });
   let spentUsd = 0;
   for (const interval of intervals) {
-    if (interval.provider === "host") continue;
+    // Hetzner's awake intervals still describe uptime, not what is billed.
+    if (interval.provider === "host" || String(interval.provider) === "hetzner") continue;
     const start = Math.max(interval.startedAt, from);
     const end = Math.min(interval.endedAt ?? until, until);
     const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval) ?? 0;
     if (end > start) spentUsd += ((end - start) / HOUR) * price;
+  }
+  const allocations = yield* hetznerAllocationIntervalsSteps(q, { workspaceId, from, to: until });
+  for (const allocation of allocations) {
+    if (allocation.cleanup === "not_allocated") continue;
+    const start = Math.max(allocation.startedAt, from);
+    const end = Math.min(allocation.endedAt ?? until, until);
+    if (
+      end > start ||
+      (end === start &&
+        (allocation.endedAt === null ||
+          (allocation.cleanup === "deleted" && allocation.startedAt === start)))
+    ) {
+      // Charge a conservative whole-hour ceiling, clipping to this UTC calendar month.
+      spentUsd +=
+        (Math.max(1, Math.ceil((end - start) / HOUR)) * allocation.hourlyUsdMicros) / MICRO;
+    }
   }
   return { ...limit, month, spentUsd: Math.round(spentUsd * MICRO) / MICRO, prices: defaultPrices };
 }

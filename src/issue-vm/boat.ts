@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  isProvisioningError,
-  type BoatProvider,
   type BootstrapClock,
   type EnrolledRunner,
   type ExeDevBootstrap,
@@ -9,6 +7,7 @@ import {
   type ExeDevVmSize,
   type VmState,
 } from "../provisioning";
+import type { createBoatVmPlugin, VmLifecycleReporter } from "../plugins";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
 import {
@@ -18,17 +17,6 @@ import {
 } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
-
-export const BOAT_PREPARE_COMMAND = [
-  "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
-  "sudo chown root:root /opt",
-  "sudo systemctl --global mask wireplumber.service pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket",
-  "{ sudo pkill -x wireplumber; sudo pkill -x pipewire-pulse; sudo pkill -x pipewire; true; }",
-  "printf '%s\\n' 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/90-paws-overcommit.conf >/dev/null",
-  "sudo chmod 0644 /etc/sysctl.d/90-paws-overcommit.conf",
-  "sudo sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf",
-  "if getent passwd paws-agent >/dev/null; then sudo mkdir -p /var/lib/paws-agent/.local/share && sudo chown paws-agent:paws-agent /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share && sudo chmod 2770 /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
-].join(" && ");
 
 export class BoatIssueVmError extends Error {
   readonly code: "retention" | "lost" | "timeout" | "failed";
@@ -40,9 +28,10 @@ export class BoatIssueVmError extends Error {
   }
 }
 
+export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
+
 export type BoatIssueVmOptions = {
-  boat: BoatProvider;
-  requireInboundBeforeBootstrap?: boolean;
+  adapter: IssueBoatVmAdapter;
   bootstrap: ExeDevBootstrap;
   queue: StartQueue;
   readToken: ExeDevTokenReader;
@@ -66,15 +55,16 @@ export type BoatIssueVmCreate = {
   owned?: () => Promise<void>;
   signal?: AbortSignal;
   budgetMs?: number;
+  reporter?: VmLifecycleReporter;
 };
 
 export type BoatIssueVm = EnrolledRunner & { name: string; id: string };
 
 export type BoatIssueVms = {
   create(input: BoatIssueVmCreate): Promise<BoatIssueVm>;
-  sleep(name: string): Promise<void>;
-  wake(name: string): Promise<void>;
-  remove(name: string): Promise<"deleted" | "missing">;
+  sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
+  remove(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
 };
 
 const SYSTEM_CLOCK: BootstrapClock = {
@@ -83,7 +73,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
 };
 
 export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
-  const { boat, bootstrap, queue } = options;
+  const { adapter, bootstrap, queue } = options;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const pollMs = options.pollMs ?? 1_000;
 
@@ -93,13 +83,9 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   }
 
   async function state(name: string): Promise<VmState> {
-    try {
-      return (await boat.getVm(name)).state;
-    } catch (error) {
-      if (isProvisioningError(error) && error.code === "missing")
-        throw new BoatIssueVmError("lost", `boat no longer lists ${name}.`);
-      throw error;
-    }
+    const value = await adapter.status(name);
+    if (value === "missing") throw new BoatIssueVmError("lost", `boat no longer lists ${name}.`);
+    return value;
   }
 
   async function reach(
@@ -128,7 +114,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   async function stop(name: string, ms: number, budget?: CreateBudget): Promise<void> {
     const seen = await state(name);
     if (seen === "stopped") return;
-    if (seen !== "stopping") await boat.stopVm(name);
+    if (seen !== "stopping") await adapter.sleep(name);
     await reach(name, "stopped", ms, "stopping", budget);
   }
 
@@ -141,27 +127,11 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         budget?.check("waking");
         await queue.start(key, () => {
           budget?.check("waking");
-          return boat.resumeVm(name);
+          return adapter.wake(name);
         });
       }
     }
     await reach(name, "running", ms, "waking", budget);
-  }
-
-  async function install(name: string, token: string, budget: CreateBudget): Promise<void> {
-    const started = await bootstrap.startInstall(name, token);
-    if (started === "succeeded") return;
-    const deadline = budget.until(options.installMs ?? 900_000);
-    for (;;) {
-      budget.check("reading the runner install");
-      const status = await bootstrap.installStatus(name, "status-only");
-      if (status === "succeeded") return;
-      if (status === "failed")
-        throw new BoatIssueVmError("failed", await installFailureMessage(bootstrap, name, token));
-      if (clock.now() >= deadline)
-        throw new BoatIssueVmError("timeout", `The runner install on ${name} did not finish.`);
-      await clock.sleep(pollMs);
-    }
   }
 
   return {
@@ -169,34 +139,32 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       const budget = createBudget(clock, input.name, input);
       const key = await queueKey();
       budget.check("creating the VM");
+      await input.reporter?.report({ stage: "allocating" });
       const created = await queue.start(key, () => {
         budget.check("creating the VM");
-        return boat.createVm(input.name, input.size, {
-          key: input.key,
-          ...(input.snapshot === null ? {} : { from: input.snapshot }),
-        });
+        return adapter.create(
+          input.name,
+          { ...input.size, ...(input.snapshot === null ? {} : { snapshot: input.snapshot }) },
+          input.key,
+        );
       });
       budget.check("recording the created VM");
       await options.remember(input.name, created.id);
-      if (options.requireInboundBeforeBootstrap) {
-        budget.check("closing inbound access before bootstrap");
-        await input.owned?.();
-        await boat.closeInbound(input.name);
-      }
+      await input.reporter?.report({ stage: "securing_network" });
+      budget.check("closing inbound access before bootstrap");
+      await input.owned?.();
+      await adapter.closeInbound(input.name);
+      await input.reporter?.report({ stage: "booting" });
       await resume(input.name, options.readyMs ?? 120_000, budget);
       budget.check("preparing the VM");
-      const prepared = await boat.execVm(input.name, BOAT_PREPARE_COMMAND, {
-        timeoutMs: budget.within(60_000),
-      });
-      if (prepared.exitCode !== 0)
-        throw new BoatIssueVmError(
-          "failed",
-          `Preparing ${input.name} for the runner failed: ${prepared.stderr.trim().slice(0, 300)}`,
-        );
+      await input.owned?.();
+      budget.check("preparing the VM");
+      await adapter.bootstrap.prepare(input.name, budget.within(60_000));
       if (input.packages?.length) {
         budget.check("installing packages");
+        await input.reporter?.report({ stage: "installing_packages" });
         await input.recordPackages?.();
-        const installed = await boat.execVm(input.name, issueVmAptCommand(input.packages), {
+        const installed = await adapter.exec(input.name, issueVmAptCommand(input.packages), {
           timeoutMs: budget.within(300_000),
         });
         if (installed.exitCode !== 0)
@@ -218,7 +186,28 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       }
       await resume(input.name, options.wakeMs ?? 120_000, budget);
       budget.check("installing the runner");
-      await install(input.name, await input.mintToken(), budget);
+      let installToken: string | undefined;
+      await adapter.bootstrap.install({
+        name: input.name,
+        reporter: input.reporter,
+        deadlineAt: budget.until(options.installMs ?? 900_000),
+        now: () => clock.now(),
+        wait: (ms) => clock.sleep(ms),
+        async assertCurrent() {
+          budget.check("installing the runner");
+          await input.owned?.();
+          budget.check("installing the runner");
+        },
+        async begin() {
+          const token = await input.mintToken();
+          installToken = token;
+          await input.owned?.();
+          budget.check("starting the runner installer");
+          return bootstrap.startInstall(input.name, token);
+        },
+        inspect: () => bootstrap.installStatus(input.name, "status-only"),
+        failureMessage: () => installFailureMessage(bootstrap, input.name, installToken ?? ""),
+      });
       budget.check("staging the enrollment token");
       await bootstrap.stageToken(input.name, await input.mintToken());
       budget.check("joining the tailnet");
@@ -231,17 +220,18 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       await bootstrap.startRunner(input.name, "issue-vm");
       budget.check("closing inbound access");
       await input.owned?.();
-      await boat.closeInbound(input.name);
+      await adapter.closeInbound(input.name);
       return { name: input.name, id: created.id, ...enrolled };
     },
 
-    async sleep(name) {
+    async sleep(name, reporter) {
+      await reporter?.report({ stage: "sleeping" });
       const seen = await state(name);
       if (seen === "stopped") return;
       if (seen === "stopping") return reach(name, "stopped", options.sleepMs ?? 60_000, "stopping");
       if (seen !== "running")
         throw new BoatIssueVmError("failed", `${name} can't sleep while it is ${seen}.`);
-      const checked = await boat.execVm(name, ISSUE_VM_SLEEP_CHECK, { timeoutMs: 60_000 });
+      const checked = await adapter.exec(name, ISSUE_VM_SLEEP_CHECK, { timeoutMs: 60_000 });
       if (checked.exitCode !== 0)
         throw new BoatIssueVmError(
           "failed",
@@ -250,14 +240,17 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       await stop(name, options.sleepMs ?? 60_000);
     },
 
-    async wake(name) {
+    async wake(name, reporter) {
+      await reporter?.report({ stage: "waking" });
       await resume(name, options.wakeMs ?? 120_000);
       // A retry can find the VM already running after a failed readback.
-      if (options.requireInboundBeforeBootstrap) await boat.verifyInbound?.(name);
+      await reporter?.report({ stage: "securing_network" });
+      await adapter.verifyInbound(name);
     },
 
-    async remove(name) {
-      return boat.deleteVm(name);
+    async remove(name, reporter) {
+      await reporter?.report({ stage: "removing" });
+      return adapter.delete(name);
     },
   };
 }

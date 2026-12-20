@@ -158,3 +158,105 @@ test.each(["omitted before", "nonempty before", "nonempty after"])(
     );
   },
 );
+
+test("Boat verifies the live firewall before starting the shared installer and reports progress", async () => {
+  const steps: string[] = [];
+  const { vm: adapter, ids } = fixture(({ path }) => {
+    expect(path).toEndWith("/network?include=inboundAllow");
+    steps.push("firewall");
+    return Response.json({
+      network: { inbound: "boat-only", inboundAllow: [], status: "enforced" },
+    });
+  });
+  expect(adapter.bootstrap.kind).toBe("remote-exec");
+  ids.set(name, id);
+  let now = 0;
+  await adapter.bootstrap.install({
+    name,
+    deadlineAt: 10_000,
+    now: () => now,
+    wait: async (ms) => {
+      now += ms;
+    },
+    assertCurrent: async () => {},
+    begin: async () => {
+      steps.push("begin");
+      return "started";
+    },
+    inspect: async () => {
+      steps.push("poll");
+      return "succeeded";
+    },
+    reporter: {
+      report: async (event) => {
+        steps.push(event.stage);
+      },
+    },
+  });
+  expect(steps).toEqual(["firewall", "installing_runner", "begin", "poll", "waiting_for_runner"]);
+});
+
+test.each(["firewall", "abandoned", "timed out"])(
+  "Boat does not continue installation when it is %s",
+  async (failure) => {
+    let began = false;
+    let inspected = false;
+    let now = 0;
+    const { vm, ids } = fixture(() =>
+      Response.json({
+        network: {
+          inbound: "boat-only",
+          inboundAllow: failure === "firewall" ? ["192.0.2.1/32"] : [],
+          status: "enforced",
+        },
+      }),
+    );
+    ids.set(name, id);
+    await expect(
+      vm.bootstrap.install({
+        name,
+        deadlineAt: 10,
+        now: () => now,
+        wait: async (ms) => {
+          now += ms;
+        },
+        assertCurrent: async () => {
+          if (failure === "abandoned") throw new Error("Abandoned create claim.");
+        },
+        begin: async () => {
+          began = true;
+          return "started";
+        },
+        inspect: async () => {
+          inspected = true;
+          return "succeeded";
+        },
+      }),
+    ).rejects.toThrow();
+    expect(began).toBe(failure === "timed out");
+    expect(inspected).toBe(false);
+  },
+);
+
+test.each([true, false])(
+  "Boat prepares the guest only with verified inbound policy (%s)",
+  async (safe) => {
+    const { vm, ids, requests } = fixture(({ path, body }) => {
+      if (path.endsWith("/network?include=inboundAllow"))
+        return Response.json({
+          network: {
+            inbound: "boat-only",
+            inboundAllow: safe ? [] : ["192.0.2.1/32"],
+            status: "enforced",
+          },
+        });
+      expect(path).toEndWith("/commands");
+      expect(body).toMatchObject({ command: expect.stringContaining("sysctl") });
+      return Response.json({ exitCode: 0, stdout: "", stderr: "" });
+    });
+    ids.set(name, id);
+    if (safe) await vm.bootstrap.prepare(name, 30_000);
+    else await expect(vm.bootstrap.prepare(name, 30_000)).rejects.toThrow();
+    expect(requests.some(({ path }) => path.endsWith("/commands"))).toBe(safe);
+  },
+);

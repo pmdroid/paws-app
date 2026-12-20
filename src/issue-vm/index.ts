@@ -21,7 +21,7 @@ export {
   ISSUE_VM_SPEND_PATH,
 } from "./http";
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
-export { BOAT_PREPARE_COMMAND, BoatIssueVmError, createBoatIssueVms } from "./boat";
+export { BoatIssueVmError, createBoatIssueVms } from "./boat";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
 export { createExeDevIssueVms } from "./exe-dev";
 export { createStartQueue } from "./start-queue";
@@ -51,6 +51,8 @@ export { createBoatIssueVmDriver } from "./boat";
 export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
+export { createFirstBootIssueVmDriver } from "./first-boot";
+export { createHetznerIssueVmRuntime, loadHetznerIssueVmConfig } from "./hetzner-runtime";
 export { issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer } from "./replace";

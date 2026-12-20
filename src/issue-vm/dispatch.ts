@@ -5,6 +5,7 @@ import {
   errorText,
   getWorkItemSteps,
   hasLiveIssueVm,
+  hasOpenHetznerAllocationSteps,
   issueVmBuild,
   ISSUE_VM_KEEP_ITEM_STATES,
   upsertIssueVmOversizeSteps,
@@ -84,6 +85,7 @@ type IssueVmDispatchInput = {
   itemId: string;
   memberUserId: string;
   providers: readonly IssueVmProvider[];
+  hetznerSize?: NonNullable<IssueVm["provisionedSize"]>;
   now: number;
   repository?: RepositoryVmSource | null;
   candidates?: readonly RepositoryVmSource[];
@@ -116,7 +118,10 @@ function* availableProvidersSteps(
   at: number,
 ) {
   const held = yield* heldIssueVmProvidersSteps(q, workspaceId, at);
-  return providers.filter((provider) => !held.includes(provider));
+  const hetznerInUse = providers.includes("hetzner") && (yield* hasOpenHetznerAllocationSteps(q));
+  return providers.filter(
+    (provider) => !held.includes(provider) && (provider !== "hetzner" || !hetznerInUse),
+  );
 }
 
 function* configuredProvidersSteps(
@@ -126,7 +131,9 @@ function* configuredProvidersSteps(
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
-  const cloudProviders = providers.filter((provider) => provider in ISSUE_VM_CATALOG.sizes);
+  const cloudProviders = providers.filter(
+    (provider) => provider === "hetzner" || provider in ISSUE_VM_CATALOG.sizes,
+  );
   return { configuredHosts, cloudProviders };
 }
 
@@ -171,12 +178,16 @@ function* chosenProviderSteps(
   const exeDevFits = exeDev && smallestIssueVmSize(EXE_DEV_ISSUE_VM_LIMITS, spec) !== undefined;
   const boat = cloudProviders.includes("boat");
   const boatFits = boat && smallestIssueVmSize(boatSizes, spec) !== undefined;
+  const hetzner = cloudProviders.includes("hetzner") && input.hetznerSize !== undefined;
+  const hetznerSizes = hetzner ? [input.hetznerSize!] : [];
+  const hetznerFits =
+    spec.packages.length === 0 && smallestIssueVmSize(hetznerSizes, spec) !== undefined;
   const { workspaceId, now } = input;
   const write = input.create !== false;
   if (
     write &&
     typeof repository === "string" &&
-    (exeDevFits || boatFits || fittingHosts.length > 0)
+    (exeDevFits || boatFits || hetznerFits || fittingHosts.length > 0)
   )
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
@@ -184,9 +195,10 @@ function* chosenProviderSteps(
     !input.held &&
     !exeDevFits &&
     !boatFits &&
+    !hetznerFits &&
     fittingHosts.length === 0 &&
     configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
-    (exeDev || boat || configuredHosts.length > 0)
+    (exeDev || boat || hetzner || configuredHosts.length > 0)
   ) {
     const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
       const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
@@ -197,6 +209,7 @@ function* chosenProviderSteps(
       ...sizes,
       ...(exeDev ? EXE_DEV_ISSUE_VM_LIMITS : []),
       ...(boat ? boatSizes : []),
+      ...hetznerSizes,
     ]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);
@@ -220,6 +233,7 @@ function* chosenProviderSteps(
     return { provider: "exe-dev", hostRunnerId: null };
   if (boat && (repository === undefined || boatFits))
     return { provider: "boat", hostRunnerId: null };
+  if (hetznerFits) return { provider: "hetzner", hostRunnerId: null };
   return hostWait === null
     ? null
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
@@ -230,6 +244,12 @@ export function* issueVmPlacementSteps(
   given: IssueVmDispatchInput,
 ): Steps<IssueVmPlacement | null> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
+  if (
+    latest?.provider === "hetzner" &&
+    latest.deletedAt === null &&
+    !given.providers.includes("hetzner")
+  )
+    return { wait: "Waiting for its Hetzner VM to drain" };
   const providers = hasLiveIssueVm(latest)
     ? given.providers
     : yield* availableProvidersSteps(q, given.workspaceId, given.providers, given.now);
@@ -272,11 +292,14 @@ export function* issueVmPlacementSteps(
   if (chosen === null) return null;
   if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
     const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
-    const candidate = yield* reusableIssueVmSteps(q, {
-      ...request,
-      asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
-      claim: write,
-    });
+    const candidate =
+      chosen.provider === "hetzner"
+        ? null
+        : yield* reusableIssueVmSteps(q, {
+            ...request,
+            asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
+            claim: write,
+          });
     if (candidate) {
       const admission = yield* issueVmWakeAdmissionSteps(q, { ...request, at: now });
       if (!admission.ok) return { wait: refusalLine(admission) };
@@ -349,10 +372,17 @@ export function* issueVmPlacementSteps(
   return { runnerId: vm.runnerId };
 }
 
-function* followIssueVmItemsSteps(q: Q, now: number, onPhase?: IssueVmPhaseObserver) {
+function* followIssueVmItemsSteps(
+  q: Q,
+  now: number,
+  onPhase?: IssueVmPhaseObserver,
+  canPlaceHetzner?: () => boolean,
+) {
   for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
     if (onPhase) yield* onPhase(q, vm.itemId, now);
-    if (!ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+    const drainHetzner =
+      vm.provider === "hetzner" && canPlaceHetzner?.() === false && itemState === "queued";
+    if (drainHetzner || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")
@@ -365,6 +395,7 @@ export type IssueVmDrivers = Partial<Record<IssueVmProvider, IssueVmDriver>>;
 export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, sizes?: VmSizes) {
   return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
     if (provider === "host") return true;
+    if (provider === "hetzner") return false; // Requires separate operator-owned, metered admission.
     if (sizes?.offProviders?.includes(provider)) return false;
     try {
       return readVmProviderToken(home, provider) !== null;
@@ -387,7 +418,12 @@ export function createIssueVmDrivers(
 
 export function createIssueVmSweep(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number; onPhase?: IssueVmPhaseObserver },
+  options: {
+    drivers: IssueVmDrivers;
+    now?: () => number;
+    onPhase?: IssueVmPhaseObserver;
+    canPlaceHetzner?: () => boolean;
+  },
 ) {
   const now = options.now ?? Date.now;
   const lifecycle = createIssueVmLifecycle(store, options);
@@ -397,7 +433,9 @@ export function createIssueVmSweep(
   const sweep = async () => {
     if (stopping) return;
     await deleter.claim();
-    await store.transaction((q) => followIssueVmItemsSteps(q, now(), options.onPhase));
+    await store.transaction((q) =>
+      followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlaceHetzner),
+    );
     if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
     if (stopping) return;

@@ -518,12 +518,17 @@ export const runnerEnrollment = pgTable(
     runnerId: text("runner_id").references(() => runner.id),
     adminRepositories: jsonb("admin_repositories"),
     issueVmId: text("issue_vm_id"),
+    issueVmGeneration: integer("issue_vm_generation"),
     kind: text().default("personal").notNull(),
     vmHostSettings: jsonb("vm_host_settings"),
   },
   (table) => [
     unique().on(table.tokenHash),
     check("runner_enrollment_kind", sql`kind IN ('personal','vm_host')`),
+    check(
+      "runner_enrollment_issue_vm_generation",
+      sql`issue_vm_generation IS NULL OR (issue_vm_id IS NOT NULL AND issue_vm_generation >= 1)`,
+    ),
     index("runner_enrollment_expiry")
       .on(table.expiresAt)
       .where(sql`used_at IS NULL`),

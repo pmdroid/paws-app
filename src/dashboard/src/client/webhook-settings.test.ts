@@ -15,7 +15,7 @@ let root: HTMLElement;
 let subscription: {
   id: string;
   url: string;
-  projectId: string;
+  projectId: string | null;
   events: string[];
   enabled: boolean;
   verified: boolean;
@@ -23,6 +23,7 @@ let subscription: {
 } | null;
 let failedTest: boolean;
 let failedRead: boolean;
+let projects: { id: string; name: string }[];
 let calls: { path: string; method: string; body?: unknown; csrf: string | null }[];
 
 beforeEach(() => {
@@ -36,6 +37,7 @@ beforeEach(() => {
   subscription = null;
   failedTest = false;
   failedRead = false;
+  projects = [{ id: "p", name: "Sample Project" }];
   calls = [];
   restoreFetch = globalThis.fetch;
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
@@ -47,7 +49,7 @@ beforeEach(() => {
       return failedRead
         ? Response.json({}, { status: 503 })
         : Response.json({
-            projects: [{ id: "p", name: "Sample Project" }],
+            projects,
             subscriptions: subscription ? [subscription] : [],
             eventTypes: [EVENT],
           });
@@ -56,7 +58,7 @@ beforeEach(() => {
       subscription = {
         id: "sub",
         url: "https://consumer.example.test/events",
-        projectId: "p",
+        projectId: (body as { projectId: string | null }).projectId,
         events: [EVENT],
         enabled: false,
         verified: false,
@@ -107,11 +109,11 @@ const change = (selector: string, value: string) => {
   input.value = value;
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 };
-const create = async () => {
+const create = async (project: string | null = "p") => {
   settings.mount(root, ENGINE);
   await settleReactWork();
   change("#webhook-url", "https://consumer.example.test/events");
-  change("#webhook-project", "p");
+  if (project !== null) change("#webhook-project", project);
   const checkbox = root.querySelector<HTMLInputElement>('input[name="events"]')!;
   checkbox.checked = true;
   checkbox.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
@@ -161,6 +163,21 @@ test("admins can create, test, enable, disable, rotate and remove a project webh
   await press(action("remove"));
   await press("[data-webhook-confirm]");
   expect(root.textContent).toContain("No subscriptions configured.");
+});
+
+test("a webhook left on All projects is created with no project, even before Paws knows one", async () => {
+  projects = [];
+  await create(null);
+  expect(root.querySelector<HTMLSelectElement>("#webhook-project")?.required).toBe(false);
+  expect(calls[1]?.body).toEqual({
+    url: "https://consumer.example.test/events",
+    projectId: null,
+    events: [EVENT],
+  });
+  await press("[data-webhook-dismiss]");
+  expect(root.querySelector('section[aria-label="Webhook for All projects"] h3')?.textContent).toBe(
+    "All projects",
+  );
 });
 
 test("a refresh failure after creation doesn’t lose the one-time secret, and leaving clears it", async () => {

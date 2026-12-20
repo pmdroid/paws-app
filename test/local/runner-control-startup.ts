@@ -68,6 +68,7 @@ export async function probeRunnerControlStartupMode(root: string, mode: string, 
       env: {
         PATH: process.env.PATH,
         HOME: home,
+        TMPDIR: root,
         KYOTOAGENT_ROOT: home,
         PAWS_HOME: home,
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent-paws-verification-bus",

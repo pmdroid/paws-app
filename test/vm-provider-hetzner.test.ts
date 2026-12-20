@@ -1,4 +1,15 @@
 import { expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHetznerVmPlugin } from "../src/plugins";
 
 const vm = "paws-vm-hetzner-fixture";
@@ -18,7 +29,11 @@ type Server = {
   status: string;
   labels: Record<string, unknown>;
   private_net: unknown[];
-  public_net: { firewalls: Array<{ id: number; status: string }> };
+  public_net: {
+    firewalls: Array<{ id: number; status: string }>;
+    ipv4?: { id: number };
+    ipv6?: { id: number };
+  };
 };
 type FixtureOptions = {
   missingFirewall?: boolean;
@@ -28,12 +43,24 @@ type FixtureOptions = {
   driftAfterCreate?: boolean;
   loseCreateReply?: boolean;
   createError?: { status: number; code: string };
+  missingIpv6?: boolean;
+  wrongAssignee?: boolean;
+  noAutoDelete?: boolean;
+  retainedIp?: boolean;
+  ambiguousAbsence?: boolean;
+  unownedFirewall?: boolean;
+  wrongManagedClaim?: boolean;
+  firewallCreateGate?: { entered(): void; proceed: Promise<void> };
+  loseFirewallResponse?: "before" | "after";
 };
 
 function fixture(fail: FixtureOptions = {}) {
   const calls: Array<{ path: string; method: string | undefined; body?: unknown }> = [];
   let server: Server | null = null;
   let inspectCount = 0;
+  let addressesCreated = false;
+  let managedFirewall: Record<string, unknown> | null = null;
+  let firewallClaim: string | null = null;
 
   async function fetch(url: string, init: RequestInit): Promise<Response> {
     const parsed = new URL(url);
@@ -43,12 +70,50 @@ function fixture(fail: FixtureOptions = {}) {
     const path = parsed.pathname.replace(/^\/v1/, "") + parsed.search;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ path, method: init.method, body });
+    if (init.method === "GET" && path.startsWith("/firewalls?")) {
+      const name = parsed.searchParams.get("name");
+      expect(name).toMatch(/^paws-ingress-deny-[a-f0-9]{32}$/);
+      expect(parsed.searchParams.get("per_page")).toBe("2");
+      return Response.json({
+        firewalls: fail.unownedFirewall
+          ? [{ id: 900, name }]
+          : managedFirewall
+            ? [managedFirewall]
+            : [],
+        meta: { pagination: { next_page: null } },
+      });
+    }
     switch (`${init.method} ${path}`) {
       case "GET /servers?name=paws-vm-hetzner-fixture":
         return Response.json({ servers: server === null ? [] : [server] });
+      case "POST /firewalls": {
+        fail.firewallCreateGate?.entered();
+        await fail.firewallCreateGate?.proceed;
+        if (fail.loseFirewallResponse === "before") throw new Error("lost before committing");
+        const data = body as {
+          name: string;
+          labels: object;
+          rules: unknown[];
+          apply_to: unknown[];
+        };
+        expect(data.rules).toEqual([]);
+        expect(data.apply_to).toEqual([]);
+        managedFirewall = {
+          id: 900,
+          name: data.name,
+          rules: [],
+          labels: fail.wrongManagedClaim
+            ? { ...data.labels, "paws-firewall-claim": "another-claim" }
+            : data.labels,
+          applied_to: [],
+        };
+        if (fail.loseFirewallResponse === "after") throw new Error("lost after committing");
+        return Response.json({ firewall: managedFirewall }, { status: 201 });
+      }
       case "GET /firewalls/900":
         return Response.json({
           firewall: {
+            ...managedFirewall,
             id: 900,
             rules: fail.unsafeRule
               ? [fail.unsafeRule]
@@ -69,6 +134,7 @@ function fixture(fail: FixtureOptions = {}) {
           );
         }
         const valid = body as { labels: Record<string, unknown> };
+        addressesCreated = true;
         server = {
           id: 75,
           name: vm,
@@ -76,6 +142,8 @@ function fixture(fail: FixtureOptions = {}) {
           labels: valid.labels,
           private_net: fail.privateNetwork ? [{ network: 9 }] : [],
           public_net: {
+            ipv4: { id: 80 },
+            ...(fail.missingIpv6 ? {} : { ipv6: { id: 81 } }),
             firewalls: fail.missingFirewall
               ? []
               : [
@@ -104,6 +172,23 @@ function fixture(fail: FixtureOptions = {}) {
         if (!server) throw new Error("fixture server is not present");
         server.status = "off";
         return Response.json({ action: { id: 778, status: "success" } }, { status: 201 });
+      case "GET /primary_ips/80":
+      case "GET /primary_ips/81": {
+        const v4 = path.endsWith("80");
+        if (!addressesCreated || (!server && (!fail.retainedIp || !v4))) {
+          if (fail.ambiguousAbsence) return new Response(null, { status: 204 });
+          return Response.json({ error: { code: "not_found" } }, { status: 404 });
+        }
+        return Response.json({
+          primary_ip: {
+            id: v4 ? 80 : 81,
+            type: v4 ? "ipv4" : "ipv6",
+            assignee_type: "server",
+            assignee_id: fail.wrongAssignee || server === null ? 999 : server.id,
+            auto_delete: !fail.noAutoDelete,
+          },
+        });
+      }
       case "DELETE /servers/75":
         server = null;
         return new Response(null, { status: 204 });
@@ -112,13 +197,30 @@ function fixture(fail: FixtureOptions = {}) {
     }
   }
 
-  const open = (config: Readonly<typeof options> = options) =>
-    createHetznerVmPlugin(config, {
-      readToken: () => "fixture-only-token",
-      fetch,
-      timeoutMs: 1000,
-      pollMs: 1,
-    });
+  const open = (
+    config: Readonly<Parameters<typeof createHetznerVmPlugin>[0]> = options,
+    boot?: Parameters<typeof createHetznerVmPlugin>[2],
+  ) =>
+    createHetznerVmPlugin(
+      config,
+      {
+        readToken: () => "fixture-only-token",
+        fetch,
+        firewallClaims: {
+          async read() {
+            return firewallClaim;
+          },
+          async claim(value) {
+            if (firewallClaim !== null) return false;
+            firewallClaim = value;
+            return true;
+          },
+        },
+        timeoutMs: fail.retainedIp ? 100 : 1000,
+        pollMs: 1,
+      },
+      boot,
+    );
   return {
     open,
     calls,
@@ -174,6 +276,90 @@ test("Hetzner creates an unbooted server and verifies the firewall before first 
   expect(await adapter.delete(vm)).toBe("deleted");
   expect(await adapter.delete(vm)).toBe("missing");
   expect(w.count("DELETE", "/servers/75")).toBe(1);
+});
+
+test("creates a default empty firewall once before a managed VM and reuses it across adapter restarts", async () => {
+  const w = fixture();
+  const config = { ...options, firewallId: undefined };
+  const plugin = w.open(config);
+  const { adapter } = plugin;
+  expect(await plugin.checkKey()).toMatchObject({ state: "limited" });
+  expect(await adapter.status(vm)).toBe("missing");
+  expect(w.count("POST", "/firewalls")).toBe(0);
+  await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  const order = w.calls.map(({ path, method }) => `${method} ${path}`);
+  expect(order.indexOf("POST /firewalls")).toBeLessThan(order.indexOf("POST /servers"));
+  const server = w.calls.find((call) => call.method === "POST" && call.path === "/servers");
+  expect(server?.body).toMatchObject({ firewalls: [{ firewall: 900 }], start_after_create: false });
+  expect(server?.body).not.toHaveProperty("networks");
+  const restarted = w.open(config).adapter;
+  await restarted.closeInbound(vm);
+  await restarted.delete(vm);
+  await restarted.create(vm, { startupData: cloudInit }, "slot-2");
+  expect(w.count("POST", "/firewalls")).toBe(1);
+  expect(
+    w.calls.some(({ path, method }) => path.startsWith("/firewalls") && method === "DELETE"),
+  ).toBe(false);
+});
+
+test.each(["before", "after"] as ("before" | "after")[])(
+  "does not repeat a lost managed firewall POST (%s commit)",
+  async (loseFirewallResponse) => {
+    const w = fixture({ loseFirewallResponse });
+    const config = { ...options, firewallId: undefined };
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-1"),
+    ).rejects.toMatchObject({ code: "unreachable" });
+    expect(w.count("POST", "/servers")).toBe(0);
+    const resumed = w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-2");
+    if (loseFirewallResponse === "after")
+      await expect(resumed).resolves.toEqual({ name: vm, id: "75" });
+    else await expect(resumed).rejects.toMatchObject({ code: "missing" });
+    expect(w.count("POST", "/firewalls")).toBe(1);
+  },
+);
+
+test("a second adapter cannot POST a managed firewall while the first claim is in flight", async () => {
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const w = fixture({
+    firewallCreateGate: { entered: () => entered.resolve(), proceed: proceed.promise },
+  });
+  const config = { ...options, firewallId: undefined };
+  const first = w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  try {
+    await entered.promise;
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, "slot-2"),
+    ).rejects.toMatchObject({ code: "missing" });
+    expect(w.count("POST", "/firewalls")).toBe(1);
+    expect(w.count("POST", "/servers")).toBe(0);
+  } finally {
+    proceed.resolve();
+    await first;
+  }
+});
+
+test("a managed firewall receipt with a different claim never authorizes VM creation", async () => {
+  const w = fixture({ wrongManagedClaim: true });
+  const config = { ...options, firewallId: undefined };
+  for (const operationId of ["slot-1", "slot-2"]) {
+    await expect(
+      w.open(config).adapter.create(vm, { startupData: cloudInit }, operationId),
+    ).rejects.toMatchObject({ code: "firewall" });
+  }
+  expect(w.count("POST", "/firewalls")).toBe(1);
+  expect(w.count("POST", "/servers")).toBe(0);
+});
+
+test("rejects an unmanaged namesake without changing it or booting a server", async () => {
+  const w = fixture({ unownedFirewall: true });
+  await expect(
+    w
+      .open({ ...options, firewallId: undefined })
+      .adapter.create(vm, { startupData: cloudInit }, "slot-1"),
+  ).rejects.toMatchObject({ code: "firewall" });
+  expect(w.calls.some(({ method }) => method !== "GET")).toBe(false);
 });
 
 test.each([{ direction: "in" }, { direction: "out" }])(
@@ -289,4 +475,372 @@ test("bounds a hung transport and aborts it", async () => {
   await expect(provider.adapter.status(vm)).rejects.toMatchObject({ code: "timeout" });
   expect(signals).toHaveLength(1);
   expect(signals[0]?.aborted).toBe(true);
+});
+
+const now = 1_800_000_000_000;
+const bootstrapConfig = {
+  runnerVersion: "0.1.133",
+  runnerSha256: { amd64: "b".repeat(64) },
+  controlPlaneUrl: "https://paws.example.com",
+  runnerApiUrl: "https://runner.example.com:443",
+  serverCa: null,
+  now: () => now,
+};
+const bootContext = {
+  name: vm,
+  operationId: "slot-1",
+  runnerVersion: bootstrapConfig.runnerVersion,
+  generation: 1,
+  enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
+};
+
+test("Hetzner renders stock Ubuntu cloud-init for an exact, integrity-checked runner", async () => {
+  const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
+  expect(runnerBootstrap?.plan()).toEqual({ image: "ubuntu-24.04", startPoweredOff: true });
+  const data = runnerBootstrap!.render(bootContext);
+  expect(Buffer.byteLength(data)).toBeLessThanOrEqual(32 * 1024);
+  const syntax = Bun.spawnSync(["bash", "-n"], { stdin: Buffer.from(data) });
+  expect(syntax.stderr.toString()).toBe("");
+  expect(syntax.exitCode).toBe(0);
+  const integrity = data.indexOf("sha256sum --strict --check --status");
+  const installRunner = data.indexOf('install "$deb"');
+  const checkMount = data.indexOf('findmnt -n -o FSTYPE --mountpoint "$homes"');
+  const checkRuntime = data.indexOf('findmnt -n -o FSTYPE -T "$runtime"');
+  const checkDocker = data.indexOf("grep -Fq name=rootless");
+  const enroll = data.indexOf("runner enroll");
+  expect(integrity).toBeGreaterThan(0);
+  expect(installRunner).toBeGreaterThan(integrity);
+  expect(checkMount).toBeGreaterThan(installRunner);
+  expect(checkRuntime).toBeGreaterThan(checkMount);
+  expect(checkDocker).toBeGreaterThan(checkRuntime);
+  expect(enroll).toBeGreaterThan(checkDocker);
+  expect(data.indexOf('systemctl enable --now "$unit"')).toBeGreaterThan(enroll);
+  expect(data).not.toMatch(/full-upgrade|fixture-only-token|vsock|ssh.service/);
+  expect(data).toContain('--token-file "$work/token"');
+  expect(data).toContain('rm -f "$work/token"');
+});
+
+test("Hetzner refuses unapproved inputs and redacts malformed enrollment data", () => {
+  const w = fixture();
+  expect(() => w.open({ ...options, image: "debian-12" }, bootstrapConfig)).toThrow(
+    "stock Ubuntu 24.04",
+  );
+  expect(() =>
+    w.open(options, { ...bootstrapConfig, runnerSha256: { amd64: "unpinned" } }),
+  ).toThrow("approved package checksums");
+  for (const controlPlaneUrl of [
+    "http://paws.example.com",
+    "https://127.0.0.1",
+    "https://paws.synth.ts.net",
+    "https://paws.example.com/untrusted",
+    "https://user:secret@paws.example.com",
+  ])
+    expect(() => w.open(options, { ...bootstrapConfig, controlPlaneUrl })).toThrow(
+      "public HTTPS origins",
+    );
+  const { runnerBootstrap } = w.open(options, bootstrapConfig);
+  expect(() => runnerBootstrap!.render({ ...bootContext, runnerVersion: "0.1.134" })).toThrow(
+    "approved release or create deadline",
+  );
+  for (const expiresAt of [now, now - 1, now + 600_001])
+    expect(() =>
+      runnerBootstrap!.render({
+        ...bootContext,
+        enrollment: { ...bootContext.enrollment, expiresAt },
+      }),
+    ).toThrow("approved release or create deadline");
+  expect(() =>
+    runnerBootstrap!.render({
+      ...bootContext,
+      enrollment: { ...bootContext.enrollment, token: "$()SYNTHETIC_NOT_IN_ERROR" },
+    }),
+  ).toThrow("approved release or create deadline");
+  expect(w.calls).toEqual([]);
+});
+
+test("Hetzner fenced create checks the verified provider ID before boot and does not invent guest stages", async () => {
+  const w = fixture();
+  const { adapter, runnerBootstrap } = w.open(options, bootstrapConfig);
+  const spec = { startupData: runnerBootstrap!.render(bootContext) };
+  const stages: string[] = [];
+  expect(() => adapter.create(vm, spec, bootContext.operationId)).toThrow(
+    "verified Paws create claim",
+  );
+  const ref = await adapter.createFirstBoot(
+    vm,
+    spec,
+    bootContext.operationId,
+    {
+      issuanceId: "issue-1",
+      expiresAt: bootContext.enrollment.expiresAt,
+      async beforePowerOn(owned) {
+        expect(owned).toEqual({ name: vm, id: "75" });
+        expect(w.count("GET", "/firewalls/900")).toBe(2);
+        expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
+      },
+    },
+    {
+      async report(event) {
+        stages.push(event.stage);
+      },
+    },
+  );
+  expect(ref).toEqual({ name: vm, id: "75" });
+  expect(w.count("POST", "/servers/75/actions/poweron")).toBe(1);
+  expect(stages).toEqual(["allocating", "securing_network", "booting", "waiting_for_runner"]);
+});
+
+test("lost Hetzner create reply cannot boot an expired or replaced issuance", async () => {
+  let time = now;
+  const w = fixture({ loseCreateReply: true });
+  const { adapter, runnerBootstrap } = w.open(options, { ...bootstrapConfig, now: () => time });
+  const spec = { startupData: runnerBootstrap!.render(bootContext) };
+  let attempts = 0;
+  const enrollment = {
+    issuanceId: "original",
+    expiresAt: bootContext.enrollment.expiresAt,
+    async beforePowerOn() {
+      attempts++;
+    },
+  };
+  await expect(
+    adapter.createFirstBoot(vm, spec, bootContext.operationId, enrollment),
+  ).rejects.toThrow();
+  expect(await adapter.status(vm)).toBe("stopped");
+  time = enrollment.expiresAt;
+  await expect(
+    adapter.createFirstBoot(vm, {}, bootContext.operationId, enrollment),
+  ).rejects.toThrow("invalid or expired");
+  await expect(
+    adapter.createFirstBoot(vm, { startupData: spec.startupData }, bootContext.operationId, {
+      ...enrollment,
+      issuanceId: "replacement",
+      expiresAt: time + 60_000,
+    }),
+  ).rejects.toThrow("does not match this create");
+  expect(w.count("POST", "/servers")).toBe(1);
+  expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
+  expect(attempts).toBe(0);
+  expect(() => adapter.delete(vm)).toThrow("exact server and Primary IP identity");
+  const owned = await adapter.inventoryOwnedAllocation(vm);
+  expect(owned).toEqual(allocation);
+  expect(await adapter.deleteOwnedAllocation(vm, owned!)).toEqual(allocation);
+  expect(await adapter.status(vm)).toBe("missing");
+});
+
+test("Hetzner leaves a protected server off when the host claim fails or expires during the fence", async () => {
+  let time = now;
+  const w = fixture();
+  const { adapter, runnerBootstrap } = w.open(options, { ...bootstrapConfig, now: () => time });
+  const spec = { startupData: runnerBootstrap!.render(bootContext) };
+  const enrollment = {
+    issuanceId: "current",
+    expiresAt: bootContext.enrollment.expiresAt,
+    async beforePowerOn() {
+      throw new Error("stale claim");
+    },
+  };
+  await expect(
+    adapter.createFirstBoot(vm, spec, bootContext.operationId, enrollment),
+  ).rejects.toThrow();
+  expect(await adapter.status(vm)).toBe("stopped");
+  await expect(
+    adapter.createFirstBoot(vm, {}, bootContext.operationId, {
+      ...enrollment,
+      async beforePowerOn() {
+        time = enrollment.expiresAt;
+      },
+    }),
+  ).rejects.toThrow("invalid or expired");
+  expect(w.count("POST", "/servers")).toBe(1);
+  expect(w.count("POST", "/servers/75/actions/poweron")).toBe(0);
+});
+
+// Execute the rendered script, with filesystem paths rebased into a disposable fixture and
+// system/package/network operations mocked. This is not an Ubuntu/systemd guest or a cloud smoke.
+function runFirstBoot(failure: string) {
+  const root = mkdtempSync(join(tmpdir(), "paws-hetzner-first-boot-"));
+  try {
+    const mockBin = join(root, "bin");
+    const log = join(root, "calls");
+    mkdirSync(mockBin);
+    mkdirSync(join(root, "run"));
+    mkdirSync(join(root, "etc"));
+    writeFileSync(join(root, "etc", "fstab"), "");
+    const driver = join(root, "driver");
+    writeFileSync(
+      driver,
+      [
+        "#!/bin/bash",
+        "set -eu",
+        "cmd=${0##*/}",
+        'printf "%s\\n" "$cmd" >> "$LOG"',
+        'case "$cmd" in',
+        'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") echo 901;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
+        'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) echo rw,nosuid,nodev,noexec;; *) exit 7;; esac;;',
+        "dpkg) echo amd64;;",
+        'date) [[ "$FAILURE" != expired ]] && echo 1800000000 || echo 1800000600;;',
+        'timeout) [[ "$1" != --kill-after=5 ]] || shift; shift; exec "$@";;',
+        'apt-get) [[ "$FAILURE" != install ]];;',
+        'curl) while [[ "$1" != -o ]]; do shift; done; : > "$2";;',
+        'sha256sum) cat >/dev/null; [[ "$FAILURE" != checksum ]];;',
+        'dpkg-deb) case "$3" in Package) echo paws-runner;; Architecture) echo amd64;; Version) [[ "$FAILURE" != version ]] && echo 0.1.133 || echo 0.1.134;; *) exit 7;; esac;;',
+        'dpkg-query) echo "installed 0.1.133";;',
+        "install) :;;",
+        "mountpoint) exit 0;;",
+        'stat) case "$*" in *accounts*) echo "900:902:770";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
+        'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *" -p RuntimeDirectory "*) echo paws-runner/credentials;; *" -p RuntimeDirectoryMode "*) echo 0700;; *" -p RuntimeDirectoryPreserve "*) echo no;; *) :;; esac;;',
+        "runuser) echo '[\"name=rootless\"]';;",
+        'paws-runner) [[ "$*" == *"--token-file "* ]]; test -s "${!#}"; [[ "$FAILURE" != replay ]];;',
+        "*) exit 7;;",
+        "esac",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    for (const name of [
+      "id",
+      "findmnt",
+      "dpkg",
+      "date",
+      "timeout",
+      "apt-get",
+      "curl",
+      "sha256sum",
+      "dpkg-deb",
+      "dpkg-query",
+      "install",
+      "mountpoint",
+      "mount",
+      "stat",
+      "systemctl",
+      "runuser",
+      "paws-runner",
+    ])
+      symlinkSync(driver, join(mockBin, name));
+    const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
+    const data = runnerBootstrap!
+      .render(bootContext)
+      .replaceAll("/run/paws-first-boot.", join(root, "run", "paws-first-boot."))
+      .replaceAll("/etc/fstab", join(root, "etc", "fstab"))
+      .replaceAll("/opt/paws-runner/bin/paws-runner", join(mockBin, "paws-runner"));
+    const result = Bun.spawnSync(["bash"], {
+      stdin: Buffer.from(data),
+      env: { PATH: `${mockBin}:/usr/bin:/bin`, LOG: log, FAILURE: failure },
+      timeout: 10_000,
+    });
+    return {
+      status: result.exitCode,
+      stderr: result.stderr.toString(),
+      calls: readFileSync(log, "utf8"),
+      leftovers: readdirSync(join(root, "run")),
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("rendered bootstrap reaches enrollment only after the package and hardening checks", () => {
+  const result = runFirstBoot("none");
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("Paws first boot completed; waiting for runner check-in.\n");
+  expect(result.leftovers).toEqual([]);
+  expect(result.calls).toContain(
+    "runuser\ndate\ninstall\ntimeout\npaws-runner\ntimeout\nsystemctl",
+  );
+});
+
+for (const [failure, stage] of [
+  ["expired", "prepare"],
+  ["install", "packages"],
+  ["checksum", "runner"],
+  ["version", "runner"],
+  ["mount", "hardening"],
+  ["replay", "enroll"],
+]) {
+  test(`rendered bootstrap fails closed and clears the token on ${failure}`, () => {
+    const result = runFirstBoot(failure!);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe(`Paws first boot failed: ${stage}\n`);
+    expect(result.leftovers).toEqual([]);
+    if (failure !== "replay") expect(result.calls).not.toContain("paws-runner\n");
+  });
+}
+
+const allocation = { serverId: "75", ipv4Id: "80", ipv6Id: "81" };
+
+test("owned Hetzner allocation receipts require both auto-deleting IPs and verify all exact IDs are gone", async () => {
+  const w = fixture();
+  const { adapter } = w.open();
+  expect(await adapter.inventoryOwnedAllocation(vm)).toBeNull();
+  await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  expect(await adapter.inventoryOwnedAllocation(vm)).toEqual(allocation);
+  expect(await adapter.deleteOwnedAllocation(vm, allocation)).toEqual(allocation);
+  expect(await adapter.deleteOwnedAllocation(vm, allocation)).toEqual(allocation);
+  expect(w.count("DELETE", "/servers/75")).toBe(1);
+  expect(w.count("GET", "/primary_ips/80")).toBe(4);
+  expect(w.count("GET", "/primary_ips/81")).toBe(4);
+  expect(w.calls.filter(({ method }) => method === "DELETE")).toEqual([
+    { method: "DELETE", path: "/servers/75", body: undefined },
+  ]);
+});
+
+test.each([{ missingIpv6: true }, { wrongAssignee: true }, { noAutoDelete: true }])(
+  "refuses inventory and deletion of a Hetzner VM with unsafe IP identity: %j",
+  async (fail) => {
+    const w = fixture(fail);
+    const { adapter } = w.open();
+    await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+    await expect(adapter.inventoryOwnedAllocation(vm)).rejects.toThrow();
+    await expect(adapter.deleteOwnedAllocation(vm, allocation)).rejects.toThrow();
+    expect(w.count("DELETE", "/servers/75")).toBe(0);
+  },
+);
+
+test("deletion refuses mismatched saved IPs or a server belonging to another installation", async () => {
+  const w = fixture();
+  const { adapter } = w.open();
+  await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+  await expect(adapter.deleteOwnedAllocation(vm, { ...allocation, ipv4Id: "701" })).rejects.toThrow(
+    "allocation changed",
+  );
+  const foreign = w.open({ ...options, installationId: "other-installation" });
+  await expect(foreign.adapter.deleteOwnedAllocation(vm, allocation)).rejects.toThrow("not owned");
+  expect(w.count("DELETE", "/servers/75")).toBe(0);
+});
+
+test("cleanup must not claim success or send any IP delete when an IP remains or receives an empty 2xx", async () => {
+  for (const fail of [{ retainedIp: true }, { ambiguousAbsence: true }]) {
+    const w = fixture(fail);
+    const { adapter } = w.open();
+    await adapter.create(vm, { startupData: cloudInit }, "slot-1");
+    await expect(adapter.deleteOwnedAllocation(vm, allocation)).rejects.toThrow();
+    expect(w.count("DELETE", "/servers/75")).toBe(1);
+    expect(w.count("DELETE", "/primary_ips/80")).toBe(0);
+    expect(w.count("DELETE", "/primary_ips/81")).toBe(0);
+  }
+});
+
+test("durable reservation runs after firewall preflight and can refuse allocation", async () => {
+  const w = fixture();
+  const { adapter, runnerBootstrap } = w.open(options, bootstrapConfig);
+  const spec = { startupData: runnerBootstrap!.render(bootContext) };
+  let reservations = 0;
+  await expect(
+    adapter.createFirstBoot(vm, spec, bootContext.operationId, {
+      issuanceId: "current",
+      expiresAt: bootContext.enrollment.expiresAt,
+      async beforeAllocate() {
+        reservations++;
+        expect(w.count("GET", "/firewalls/900")).toBe(1);
+        expect(w.count("POST", "/servers")).toBe(0);
+        throw new Error("operator capacity is exhausted");
+      },
+      async beforePowerOn() {
+        throw new Error("not reached");
+      },
+    }),
+  ).rejects.toThrow("operator capacity is exhausted");
+  expect(reservations).toBe(1);
+  expect(w.count("POST", "/servers")).toBe(0);
 });

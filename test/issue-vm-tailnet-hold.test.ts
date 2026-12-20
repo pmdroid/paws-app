@@ -1,3 +1,5 @@
+import { fakeBoatAdapter } from "./fake-boat-plugin";
+import { createExeDevVmPlugin } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { activeIssueVmProviderHoldsSteps, vmProviderCheckSteps, type IssueVm } from "../src/db";
@@ -53,8 +55,8 @@ async function world() {
   const bootstrap = createFakeBootstrap({ tailnet: "joined" });
   const boat = createFakeBoat();
   const { boat: driver } = createIssueVmDrivers(db, undefined, {
-    exeDev: createFakeExeDev(),
-    boat,
+    exeDevVmAdapter: createExeDevVmPlugin(createFakeExeDev(), () => false).adapter,
+    boatVmAdapter: fakeBoatAdapter(boat),
 
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,

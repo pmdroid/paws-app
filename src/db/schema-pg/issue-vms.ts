@@ -79,7 +79,7 @@ export const issueVm = pgTable(
       .on(table.itemId)
       .where(sql`state NOT IN ('deleted','failed') AND released_at IS NULL`),
     index("issue_vm_workspace_member").on(table.workspaceId, table.memberUserId),
-    check("issue_vm_provider", sql`provider IN ('exe-dev','boat','instabox','host')`),
+    check("issue_vm_provider", sql`provider IN ('exe-dev','boat','hetzner','instabox','host')`),
     check(
       "issue_vm_state",
       sql`state IN ('creating','awake','asleep','unknown','deleting','deleted','failed')`,

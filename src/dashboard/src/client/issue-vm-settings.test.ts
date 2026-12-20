@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import {
   renderSettingsPage,
@@ -12,12 +13,14 @@ import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
+const DEBUG_PATH = "/api/settings/issue-vm/debug";
 const RUNNER = "01JRRNNER0000000000000000A";
 const GLOBALS = [
   "window",
   "document",
   "Element",
   "HTMLElement",
+  "HTMLInputElement",
   "Event",
   "MutationObserver",
 ] as const;
@@ -36,9 +39,8 @@ let host: Record<string, unknown>;
 let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
-let offProviders: string[];
-let boatKey: boolean;
 let providerKeySet: boolean;
+let debug: ((body: unknown) => Response | Promise<Response>) | null;
 
 const member = () => ({
   userId: "user-2",
@@ -60,6 +62,7 @@ beforeEach(() => {
   calls = [];
   limits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
   grant = null;
+  debug = null;
   spend = {
     month: "2026-11",
     spentUsd: 40,
@@ -78,8 +81,6 @@ beforeEach(() => {
   failing = new Set();
   others = [];
   failingDeletes = [];
-  offProviders = [];
-  boatKey = true;
   providerKeySet = true;
   host = {
     runnerId: RUNNER,
@@ -101,6 +102,12 @@ beforeEach(() => {
     calls.push({ method, path, body });
     if (failing.has(`${method} ${path}`))
       return Response.json({ error: "Paws is restarting." }, { status: 503 });
+    if (path === DEBUG_PATH) {
+      if (!debug) return new Response(null, { status: 404 });
+      if (method === "GET") return Response.json({ enabled: true });
+      expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
+      return debug(body);
+    }
     if (path === "/api/settings/issue-vm") {
       if (method === "PUT") {
         if (body.workspaceMax > 500)
@@ -114,8 +121,10 @@ beforeEach(() => {
     }
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        "exe-dev": { set: providerKeySet },
-        boat: { set: providerKeySet && boatKey },
+        plugins: [
+          { id: "exe-dev", label: "exe.dev", canPlace: true, status: { set: providerKeySet } },
+          { id: "boat", label: "boat", canPlace: true, status: { set: providerKeySet } },
+        ],
       });
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
@@ -146,7 +155,6 @@ beforeEach(() => {
       grant = null;
       return Response.json({});
     }
-    if (path === "/api/settings/vm-sizes") return Response.json({ offProviders });
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
     if (path === `/api/runners/${RUNNER}/vm-host` && method === "PUT")
@@ -181,6 +189,15 @@ async function mount(admin = true) {
   createIssueVmSettings().mount(root, ENGINE);
   await settle();
   return root;
+}
+
+async function mountDebug(admin = true) {
+  setSettingsAdmin(admin);
+  window.document.body.innerHTML = renderSettingsPage("debug");
+  const root = window.document.querySelector("#debug-settings");
+  createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
+  await settle();
+  return window.document.body as unknown as HTMLElement;
 }
 
 function type(root: HTMLElement, selector: string, value: string) {
@@ -349,25 +366,9 @@ test("Cost shows the catalog even when there are no saved provider keys", async 
   providerKeySet = false;
   const root = await mount();
   expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
-    "Save a provider key in Runner VMs to start cloud issue VMs.",
+    "No VM provider plugin is enabled for new cloud issue VMs.",
   );
   expect(root.querySelector('tbody[aria-label="boat"] td')).not.toBeNull();
-});
-
-test("an admin saves the snapshot each cloud provider starts issue VMs from", async () => {
-  const root = await mount();
-  expect(root.textContent).toContain(
-    "Optional: issue VMs start faster from a snapshot; without one each VM installs the runner first, which takes a few minutes.",
-  );
-  expect(root.textContent).not.toContain("No cloud issue VMs until a snapshot is set");
-  type(root, "#issue-vm-snapshot-boat", " paws-base ");
-  await submit(root, "[data-snapshots]");
-  expect(calls.find((call) => call.path.endsWith("/spend") && call.method === "PUT")?.body).toEqual(
-    { snapshots: { boat: "paws-base" } },
-  );
-  expect(root.textContent).toContain("Snapshots saved.");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-snapshot-boat")!.value).toBe("paws-base");
-  expect(root.textContent).toContain("$40.00 of $50.00");
 });
 
 test("an unreadable monthly limit does not send a PUT", async () => {
@@ -511,28 +512,14 @@ test("a blank limit is refused before it can reset the saved value", async () =>
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-test("an admin sees the snapshots and no provider switches or size editors", async () => {
+test("cloud provider controls are only on Runner VMs", async () => {
   const root = await mount();
-  const snapshots = root.querySelector("#vm-sizes")!;
-  expect(snapshots.querySelector("h2")?.textContent).toBe("Snapshots");
-  expect(snapshots.querySelector("#issue-vm-snapshots-edit")).not.toBeNull();
-  expect(root.querySelector('[role="switch"], [data-vm-on], [data-vm-row]')).toBeNull();
-  expect(snapshots.querySelector("select, input:not([name=boat])")).toBeNull();
-  expect(snapshots.querySelector("[data-vm-size]")).toBeNull();
-  expect(snapshots.textContent).not.toMatch(/Change .* size|This size applies|Provider default/);
-  expect(calls.some((call) => call.path === "/api/settings/vm-sizes")).toBe(false);
-});
-
-test("a member sees only whether each cloud provider is on or off", async () => {
-  offProviders = ["boat"];
-  const root = await mount(false);
   const providers = root.querySelector("#vm-sizes")!;
-  expect([...providers.querySelectorAll("[data-vm-row]")].map((row) => row.textContent)).toEqual([
-    "exe.dev: on",
-    "boat: off",
-  ]);
-  expect(providers.querySelector("input, select, button")).toBeNull();
-  expect(providers.textContent).not.toContain("This size applies");
+  expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
+  expect(providers.querySelector("select, input, button")).toBeNull();
+  expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
+  const memberView = await mount(false);
+  expect(memberView.querySelector("#vm-sizes")).toBeNull();
 });
 
 test("the old Member VMs page opens the VM sizes section", () => {
@@ -573,8 +560,115 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   expect(root.querySelector("[data-spend-exhausted]")?.textContent).toContain(
     "monthly limit is reached",
   );
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-snapshot-boat")!.value).toBe("paws-base");
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();
+});
+
+test("Issue VMs never loads the Debug tool", async () => {
+  debug = () => Response.json({});
+  const root = await mount();
+  expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(calls.some((call) => call.path === DEBUG_PATH)).toBe(false);
+});
+
+test("debug capability is hidden when disabled and is not queried for a member", async () => {
+  const root = await mountDebug();
+  expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(root.textContent).toContain("diagnostics are not enabled");
+  const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
+  debug = () => Response.json({});
+  const memberRoot = await mountDebug(false);
+  expect(memberRoot.querySelector("#debug-settings")).toBeNull();
+  expect(settingsRedirect("/workspace/debug")).toBe("/settings/account");
+  expect(calls.filter((call) => call.path === DEBUG_PATH)).toHaveLength(capabilityChecks);
+});
+
+test("an admin checks and refreshes the real test issue status without starting a VM", async () => {
+  let delegated = false;
+  debug = (body) => {
+    expect(body).toEqual({ identifier: "TEST-123" });
+    return Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app/example/issue/TEST-123",
+      delegated,
+      ...(delegated
+        ? {
+            pawsUrl: "/dashboard/issues/TEST-123",
+            sessionStartedAt: Date.UTC(2026, 11, 20, 21),
+            phase: {
+              phase: "connecting",
+              provider: "hetzner",
+              since: Date.now(),
+              detail: "Waiting for runner heartbeat",
+            },
+          }
+        : {}),
+    });
+  };
+  const root = await mountDebug();
+  const panel = () => root.querySelector("#issue-vm-debug")!;
+  type(root, "#issue-vm-test-identifier", "bad");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("TEST-123");
+  expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+  type(root, "#issue-vm-test-identifier", "test-123");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("Not delegated to Paws");
+  expect(panel().textContent).toContain("Refresh status");
+  expect(panel().querySelector("a")?.getAttribute("href")).toBe(
+    "https://linear.app/example/issue/TEST-123",
+  );
+  delegated = true;
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("Connecting · Hetzner Cloud");
+  expect(panel().textContent).toContain("Waiting for runner heartbeat");
+  expect(panel().querySelector("time")?.getAttribute("datetime")).toBe("2026-12-20T21:00:00.000Z");
+  expect(panel().textContent).toContain("does not prove a fresh install");
+  expect(panel().querySelector('a[href="/dashboard/issues/TEST-123"]')).not.toBeNull();
+  expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([
+    DEBUG_PATH,
+    DEBUG_PATH,
+  ]);
+});
+
+test("editing the identifier invalidates an older response and its links", async () => {
+  const pending = Promise.withResolvers<Response>();
+  debug = () => pending.promise;
+  const root = await mountDebug();
+  type(root, "#issue-vm-test-identifier", "TEST-123");
+  await submit(root, "[data-vm-debug]");
+  const input = root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")!;
+  input.value = "TEST-124";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  pending.resolve(
+    Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app/example/issue/TEST-123",
+      delegated: true,
+    }),
+  );
+  await settle();
+  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain("Open in Linear");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")?.value).toBe("TEST-124");
+});
+
+test("tracking errors and unsafe response links do not leave a misleading run link", async () => {
+  debug = () =>
+    Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app.example.test/issue/TEST-123",
+      pawsUrl: "//example.test/dashboard/issues/TEST-123",
+      delegated: true,
+    });
+  const root = await mountDebug();
+  const panel = () => root.querySelector("#issue-vm-debug")!;
+  type(root, "#issue-vm-test-identifier", "TEST-123");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("No Issue VM lifecycle has been reported yet.");
+  expect(panel().querySelector("a")).toBeNull();
+  debug = () => Response.json({ error: "The issue is out of scope." }, { status: 403 });
+  await submit(root, "[data-vm-debug]");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toBe("The issue is out of scope.");
+  expect(panel().textContent).not.toContain("Delegated to Paws.");
 });

@@ -6,7 +6,7 @@ export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: nu
 
 type Size = { vcpus: number; memoryGb: number; diskGb: number };
 type CatalogSize = Size & { hourlyUsd: number; stoppedHourlyUsd: number };
-type CloudProvider = Exclude<IssueVm["provider"], "host">;
+type CloudProvider = Extract<IssueVm["provider"], "exe-dev" | "boat">;
 
 const EXE_DEV_DEFAULT_DISK_GB = 25;
 
@@ -84,7 +84,7 @@ export function issueVmHourlyUsd({
   spec,
   provisionedSize,
 }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">) {
-  if (provider === "host") return null;
+  if (provider === "host" || provider === "hetzner") return null;
   const requested = spec ?? DEFAULT_ISSUE_VM;
   const sizes = ISSUE_VM_CATALOG.sizes[provider];
   if (!provisionedSize) {

@@ -14,6 +14,7 @@ export const routes: readonly string[] = `
 /api/settings/github-access
 /api/settings/hooks
 /api/settings/issue-vm
+/api/settings/issue-vm/debug
 /api/settings/issue-vm/grants
 /api/settings/issue-vm/grants/:id
 /api/settings/issue-vm/members

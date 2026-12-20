@@ -179,6 +179,14 @@ export function* answerQuestionSteps(
   if (!updated) return null;
   yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
+  // The same kinds that announce question.opened, so every answered event had an opened one.
+  if (answered !== null && (answered.kind === "agent" || answered.kind === "clarification"))
+    yield* enqueueWorkspaceWebhookSteps(q, {
+      type: "question.answered",
+      itemId: answered.itemId,
+      questionId: answered.id,
+      now,
+    });
   if (answered !== null) yield* promoteNextSteps(q, answered.sessionId, now);
   return answered;
 }
