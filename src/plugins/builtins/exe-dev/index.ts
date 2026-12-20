@@ -25,6 +25,15 @@ type ExeDevTransport = {
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
 
+export const exeDevVmSettings = {
+  scope: "installation",
+  restartRequired: false,
+  fields: [
+    { id: "exeDevImage", type: "boolean", label: "Use the Paws runner image" },
+    { id: "exeDevStandalone", type: "boolean", label: "Use standalone issue VMs" },
+  ],
+} as const satisfies import("../../api").VmSettingsDescription;
+
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
   name: "exe-dev",

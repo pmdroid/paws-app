@@ -41,7 +41,10 @@ const installation = z.strictObject({
   }),
 });
 
-export function loadHetznerIssueVmConfig(source: EnvSource) {
+export function loadHetznerIssueVmConfig(
+  source: EnvSource,
+  purpose: "create" | "cleanup" = "create",
+) {
   const raw = source.PAWS_HETZNER_ISSUE_VM;
   if (raw === undefined || raw.trim() === "") return null;
   let input: unknown;
@@ -56,7 +59,7 @@ export function loadHetznerIssueVmConfig(source: EnvSource) {
       "PAWS_HETZNER_ISSUE_VM requires an approved stock Ubuntu profile, runner release, and USD quote.",
     );
   const config = parsed.data;
-  if (!runnerReleaseAtLeast(config.runnerVersion, MINIMUM_RUNNER_VERSION))
+  if (purpose === "create" && !runnerReleaseAtLeast(config.runnerVersion, MINIMUM_RUNNER_VERSION))
     throw new Error("The Hetzner issue VM runner package is below the minimum supported version.");
   return config;
 }

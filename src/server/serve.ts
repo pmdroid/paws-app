@@ -1182,7 +1182,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       ...(principal === undefined
         ? {}
-        : { role: principal.role, workspaceId: principal.workspaceId }),
+        : { role: principal.role, workspaceId: principal.workspaceId, userId: principal.userId }),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId: principal?.workspaceId ?? null,

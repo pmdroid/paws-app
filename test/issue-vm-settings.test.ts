@@ -50,8 +50,6 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     perMember: 2,
     workspaceMax: 10,
     deleteAfterHours: 1,
-    exeDevImage: false,
-    exeDevStandalone: false,
   });
 
   await seedSettings(
@@ -64,8 +62,6 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     perMember: 2,
     workspaceMax: 10,
     deleteAfterHours: 1,
-    exeDevImage: false,
-    exeDevStandalone: false,
   });
 
   const saved = await handleIssueVmSettingsRequest(
@@ -77,8 +73,6 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
     perMember: 0,
     workspaceMax: 500,
     deleteAfterHours: 1440,
-    exeDevImage: false,
-    exeDevStandalone: false,
   });
   const stored = await savedSettingsText(db);
   expect(stored).toContain(
@@ -129,76 +123,20 @@ test("values outside the ranges are refused", async () => {
   expect(await savedSettingsText(db)).not.toContain("issue_vm");
 });
 
-test("an admin can toggle exe.dev runner images and older clients preserve the choice", async () => {
+test("the old VM limits route cannot change provider settings", async () => {
   const { db, options } = await instance();
-  for (const exeDevImage of [true, false]) {
-    const saved = await handleIssueVmSettingsRequest(put({ exeDevImage }), options("admin"));
-    expect(saved!.status).toBe(200);
-    expect(await saved!.json()).toMatchObject({ exeDevImage });
-    expect(await savedSettingsText(db)).toContain(`exe_dev_image = ${exeDevImage}`);
-    const limits = await handleIssueVmSettingsRequest(put({ perMember: 3 }), options("admin"));
-    expect(await limits!.json()).toMatchObject({ perMember: 3, exeDevImage });
-  }
-  for (const exeDevImage of ["true", 1, null, [], {}]) {
-    const refused = await handleIssueVmSettingsRequest(put({ exeDevImage }), options("admin"));
-    expect(refused!.status).toBe(400);
-    expect(await refused!.json()).toEqual({ error: "issue_vm.exe_dev_image must be a boolean" });
-  }
-  expect(await savedSettingsText(db)).toContain("exe_dev_image = false");
-});
-
-test("an admin can toggle standalone exe.dev issue VMs and other saves preserve the choice", async () => {
-  const { db, options } = await instance();
-  for (const exeDevStandalone of [true, false]) {
-    const saved = await handleIssueVmSettingsRequest(put({ exeDevStandalone }), options("admin"));
-    expect(saved!.status).toBe(200);
-    expect(await saved!.json()).toMatchObject({ exeDevStandalone });
-    const limits = await handleIssueVmSettingsRequest(put({ perMember: 3 }), options("admin"));
-    expect(await limits!.json()).toMatchObject({ perMember: 3, exeDevStandalone });
-    expect(await savedSettingsText(db)).toContain(`exe_dev_standalone = ${exeDevStandalone}`);
-  }
-  const denied = await handleIssueVmSettingsRequest(
-    put({ exeDevStandalone: true }),
-    options("member"),
-  );
-  expect(denied!.status).toBe(403);
-  const refused = await handleIssueVmSettingsRequest(
-    put({ exeDevStandalone: null }),
-    options("admin"),
-  );
-  expect(refused!.status).toBe(400);
-  expect(await refused!.json()).toEqual({ error: "issue_vm.exe_dev_standalone must be a boolean" });
-});
-
-test("plugin PATCH changes only submitted options and cannot erase workspace limits", async () => {
-  const { options } = await instance();
-  const patch = (body: unknown) =>
-    new Request(url, {
-      method: "PATCH",
-      headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-      body: JSON.stringify(body),
+  for (const body of [{ exeDevImage: true }, { exeDevStandalone: true }]) {
+    const response = await handleIssueVmSettingsRequest(put(body), options("admin"));
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toEqual({
+      error: "Change provider options in Settings › Runner VMs.",
     });
-  await handleIssueVmSettingsRequest(put({ perMember: 3, workspaceMax: 17 }), options("admin"));
-  await Promise.all([
-    handleIssueVmSettingsRequest(patch({ exeDevImage: true }), options("admin")),
-    handleIssueVmSettingsRequest(patch({ exeDevStandalone: true }), options("admin")),
-  ]);
-  expect(
-    (
-      await handleIssueVmSettingsRequest(
-        patch({ workspaceMax: null, exeDevImage: false }),
-        options("admin"),
-      )
-    )?.status,
-  ).toBe(400);
-  expect(
-    (await handleIssueVmSettingsRequest(patch({ exeDevImage: false }), options("member")))?.status,
-  ).toBe(403);
-  const state = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
-  expect(await state?.json()).toMatchObject({
-    perMember: 3,
-    workspaceMax: 17,
-    exeDevImage: true,
-    exeDevStandalone: true,
+  }
+  const patch = new Request(url, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
+    body: JSON.stringify({ exeDevImage: true }),
   });
+  expect((await handleIssueVmSettingsRequest(patch, options("admin")))?.status).toBe(405);
+  expect(await savedSettingsText(db)).not.toContain("exe_dev_image");
 });

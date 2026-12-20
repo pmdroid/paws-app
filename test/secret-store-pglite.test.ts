@@ -99,6 +99,19 @@ test("doctor reports undecryptable secret files before it loads the runtime", as
 });
 
 describePglite((connect) => {
+  test("concurrent exclusive writes cannot rotate an existing installation token", async () => {
+    const { db, dir } = await setup(connect);
+    await install(db, dir);
+    const path = join(dir, "hetzner-token");
+    const saves = await Promise.allSettled([
+      saveSecret(path, "fixture-original", true),
+      saveSecret(path, "fixture-second", true),
+    ]);
+    expect(saves[0]?.status).toBe("fulfilled");
+    expect(saves[1]?.status).toBe("rejected");
+    expect(readSecretFile(path)).toBe("fixture-original");
+  });
+
   test("a write or delete the database refuses rejects and leaves the stored value", async () => {
     const { db, dir } = await setup(connect);
     const path = join(dir, "linear-webhook");
