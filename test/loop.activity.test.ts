@@ -463,7 +463,7 @@ describe("live tool line", () => {
     return tools;
   }
 
-  const path = "/home/x/work/repo/src/slack/threads.ts";
+  const path = "/home/x/work/repo/src/linear/webhook.ts";
 
   test.each([
     ["read", "Reading"],
@@ -472,7 +472,7 @@ describe("live tool line", () => {
     ["move", "Moving"],
   ])("%s names the last two path segments", (kind, action) => {
     expect(details({ kind, locations: [{ path }, { path: "/other/file.ts" }] })).toEqual([
-      { action, parameter: "slack/threads.ts" },
+      { action, parameter: "linear/webhook.ts" },
     ]);
     expect(details({ kind })).toEqual([{ action, parameter: "files" }]);
   });
@@ -492,6 +492,6 @@ describe("live tool line", () => {
   test("tool call updates map the same way", () => {
     expect(
       details({ sessionUpdate: "tool_call_update", kind: "edit", locations: [{ path }] }),
-    ).toEqual([{ action: "Editing", parameter: "slack/threads.ts" }]);
+    ).toEqual([{ action: "Editing", parameter: "linear/webhook.ts" }]);
   });
 });

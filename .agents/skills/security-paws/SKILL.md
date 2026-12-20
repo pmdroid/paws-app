@@ -19,7 +19,7 @@ Treat any choices listed under `Decisions already made` in the review instructio
 
 ### Webhooks fail closed
 
-- A webhook handler (`src/linear/webhook.ts`, `src/github/webhook.ts`, `src/slack/webhook.ts`) answers 401 and does no work until the signature over the raw body passes. A missing secret, missing signature, or stale timestamp is a failure, not a skip.
+- A webhook handler (`src/linear/webhook.ts`, `src/github/webhook.ts`) answers 401 and does no work until the signature over the raw body passes. A missing secret, missing signature, or stale timestamp is a failure, not a skip.
 - Signatures compare with `timingSafeEqual` on equal-length buffers. The body is parsed only after verification.
 - A path that returns 200 or enqueues work for an unverified body is P0.
 
