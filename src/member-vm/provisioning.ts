@@ -6,6 +6,8 @@ import {
   PINNED_MISE,
   PINNED_TAILSCALE,
   type ExeDevBootstrap,
+  type InstallStatus,
+  type StartInstallResult,
   type ExeDevTokenReader,
   type VmProvider,
   type VmProviderId,
@@ -32,6 +34,12 @@ export type MemberVmProvisioningSource = {
   providers?: readonly VmProvider[];
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
   requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
+  // Each operation stays resumable; the member-VM job still persists progress between polls.
+  guardInstall?: <T extends StartInstallResult | InstallStatus>(
+    provider: VmProviderId,
+    name: string,
+    action: () => Promise<T>,
+  ) => Promise<T>;
   /** Replaces the bootstrap built from the release and installer. Tests pass the fake. */
   bootstrap?: ExeDevBootstrap;
 };
@@ -63,10 +71,19 @@ export function createMemberVmProvisioning(
       ...(size && { size }),
       requireInboundBeforeBootstrap: source.requireInboundBeforeBootstrap?.has(id) ?? false,
     };
+    const withInstallGuard = (bootstrap: ExeDevBootstrap): ExeDevBootstrap => {
+      const guard = source.guardInstall;
+      if (!guard) return bootstrap;
+      return {
+        ...bootstrap,
+        startInstall: (name, token) => guard(id, name, () => bootstrap.startInstall(name, token)),
+        installStatus: (name, mode) => guard(id, name, () => bootstrap.installStatus(name, mode)),
+      };
+    };
     if (source.bootstrap)
       return {
         ...vm,
-        bootstrap: source.bootstrap,
+        bootstrap: withInstallGuard(source.bootstrap),
       };
     if (!source.runnerUrl && control.port === undefined)
       throw new Error(
@@ -92,6 +109,6 @@ export function createMemberVmProvisioning(
       serverCa: source.serverCa ?? null,
       tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
     });
-    return { ...vm, bootstrap };
+    return { ...vm, bootstrap: withInstallGuard(bootstrap) };
   };
 }

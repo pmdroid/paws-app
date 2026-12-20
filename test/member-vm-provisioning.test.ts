@@ -6,6 +6,8 @@ import {
   type MemberVmRunnerControl,
 } from "../src/member-vm";
 import {
+  createFakeBoat,
+  createFakeBootstrap,
   createFakeExeDev,
   isBootstrapError,
   latestRunnerRelease,
@@ -13,6 +15,7 @@ import {
   PINNED_TAILSCALE,
 } from "../src/provisioning";
 import { setJournalSink } from "../src/journal";
+import { createBoatVmPlugin } from "../src/plugins";
 
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
@@ -189,4 +192,41 @@ test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
   expect(staged).toContain(`"runnerApiUrl":"${runnerUrl}"`);
   expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);
+});
+
+test("Boat's install guard is used again after member provisioning is reconstructed", async () => {
+  const boat = createFakeBoat();
+  const bootstrap = createFakeBootstrap();
+  const visits: string[] = [];
+  let inboundProtected = true;
+  const plugin = createBoatVmPlugin(
+    {
+      ...boat,
+      listVms: async () => [],
+      verifyInboundPolicy: async (name, requireEnforced) => {
+        expect(requireEnforced).toBe(true);
+        visits.push(name);
+        if (!inboundProtected) throw new Error("Inbound policy no longer enforced.");
+      },
+    },
+    () => false,
+  );
+  const { value } = source({
+    providers: [boat],
+    bootstrap,
+    guardInstall: (id, name, action) =>
+      id === "boat" ? plugin.adapter.bootstrap.withInstallFirewall(name, action) : action(),
+  });
+  const first = await createMemberVmProvisioning(value)("boat");
+  expect(await first.bootstrap.startInstall(VM, "synthetic-token")).toBe("started");
+  inboundProtected = false;
+  const afterRestart = await createMemberVmProvisioning(value)("boat");
+  await expect(afterRestart.bootstrap.installStatus(VM)).rejects.toThrow(
+    "Inbound policy no longer enforced.",
+  );
+  expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall"]);
+  expect(visits).toEqual([VM, VM]);
+  inboundProtected = true;
+  expect(await afterRestart.bootstrap.installStatus(VM)).toBe("running");
+  expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall", "installStatus"]);
 });

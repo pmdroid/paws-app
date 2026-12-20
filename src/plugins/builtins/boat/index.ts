@@ -7,6 +7,7 @@ import {
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
+  type VmRemoteInstallStatus,
   type VmRunnerBootstrap,
 } from "../../api";
 
@@ -41,6 +42,10 @@ export const BOAT_PREPARE_COMMAND = [
 
 export type BoatVmBootstrap = Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
   prepare(name: string, timeoutMs: number): Promise<void>;
+  withInstallFirewall<T extends VmRemoteInstallStatus>(
+    name: string,
+    action: () => Promise<T>,
+  ): Promise<T>;
 };
 
 export const boatVmDefinition = definePlugin({
@@ -109,8 +114,17 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
   } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
 
+  async function withInstallFirewall<T extends VmRemoteInstallStatus>(
+    name: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    await client.verifyInboundPolicy(name, true);
+    return action();
+  }
+
   const bootstrap = {
     kind: "remote-exec",
+    withInstallFirewall,
     async prepare(name, timeoutMs) {
       await client.verifyInboundPolicy(name, true);
       const result = await client.execVm(name, BOAT_PREPARE_COMMAND, { timeoutMs });
