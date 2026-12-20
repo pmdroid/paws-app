@@ -1,4 +1,4 @@
-import { ciFixRefusal, ciFixSettingsView } from "./handler";
+import { CI_FIX_ATTEMPTS_NOT_SAVED, ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import {
@@ -10,7 +10,6 @@ import {
   MAX_CONFLICT_PRONE_DAYS,
   MAX_MERGE_PARALLEL,
   MERGE_NO_PROJECT,
-  parseCiFixAttempts,
   parseCommentWait,
   parseMergeLanes,
   parseMergePolicy,
@@ -20,7 +19,6 @@ import {
   storedMerge,
   writeMergePolicy,
   type CommentWait,
-  type CommentWaitInput,
   type MergeChoice,
   type MergeLaneSplit,
   type MergeNoProject,
@@ -49,11 +47,6 @@ export type MergeSettingsOptions = {
   store?: Db;
   /** Records each change in the audit history. */
   audit?: (action: string, subject: string) => Promise<void>;
-  /**
-   * The configured repositories (`owner/repo`) whose base branch has a GitHub merge queue. The
-   * page offers "Add to the GitHub merge queue" only when one has.
-   */
-  githubQueues?: (signal: AbortSignal) => Promise<string[]>;
   upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
   /**
    * Whether a high-risk pull request waits for an approval in Paws, and why not. The gate needs
@@ -85,7 +78,6 @@ const MERGE_SETTINGS_PATH = "/api/settings/merging";
 const ORDER_NAMES: Record<MergeChoice["order"], string> = {
   queue: "Merge queue",
   "ci-green": "Merge each pull request when its CI is green",
-  "github-queue": "Add to the GitHub merge queue",
 };
 const MAIN_MOVED_NAMES: Record<MergeChoice["mainMoved"], string> = {
   overlap: "Update and re-test only when main changed the same files or package",
@@ -123,7 +115,6 @@ export async function handleMergeSettingsRequest(
     return json({
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
-      projects: projectLanesView(policy),
       ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
@@ -134,7 +125,6 @@ export async function handleMergeSettingsRequest(
       conflictProneDays: policy.conflictProneDays,
       commentWait: policy.commentWait,
       ...(options.riskGate ? { riskGate: options.riskGate } : {}),
-      ...(options.githubQueues ? await githubQueueView(options.githubQueues) : {}),
       ...(options.upToDateRules ? await upToDateRuleView(options.upToDateRules) : {}),
       ...(options.hotFiles
         ? await hotFileView(
@@ -162,13 +152,12 @@ export async function handleMergeSettingsRequest(
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
   let policy: MergePolicy;
-  let commentWait: CommentWaitInput | undefined;
+  let commentWait: CommentWait | undefined;
   let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
   let lanes: MergeLaneSplit[] | undefined;
   let noProject: MergeNoProject | undefined;
   let parallel: number | undefined;
-  let ciFixAttempts: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
   let session: Partial<Record<keyof SessionDoneSettings, unknown>> | undefined;
   try {
@@ -229,11 +218,8 @@ export async function handleMergeSettingsRequest(
       overlapHold = enabled;
       body = rest;
     }
-    if (isRecord(body)) {
-      const { ciFixAttempts: attempts, source: _source, ...rest } = body;
-      if (attempts !== undefined) ciFixAttempts = parseCiFixAttempts(attempts);
-      body = rest;
-    }
+    if (isRecord(body) && ("ciFixAttempts" in body || "source" in body))
+      throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
     policy = parseMergePolicy(body);
   } catch (error) {
     journalCaught(error, "merging.handleMergeSettingsRequest.parseMergePolicy", null);
@@ -253,10 +239,6 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
-  const ciFixBefore = before?.ciFixAttempts ?? deployment.ciFixAttempts;
-  const refusal = ciFixRefusal(deployment.env ?? {}, ciFixAttempts, ciFixBefore);
-  if (refusal !== null) return json({ error: refusal }, 409);
-  if (ciFixAttempts === ciFixBefore) ciFixAttempts = undefined;
   let sessionBefore = DEFAULT_SESSION_DONE;
   let sessionAfter = DEFAULT_SESSION_DONE;
   try {
@@ -272,26 +254,6 @@ export async function handleMergeSettingsRequest(
       { error: "Turn on the risk gate before enabling automatic high-risk approval." },
       400,
     );
-  if (
-    options.githubQueues &&
-    policy.default.order === "github-queue" &&
-    before?.default.order !== "github-queue"
-  ) {
-    let repositories: string[] | null = null;
-    try {
-      repositories = await options.githubQueues(AbortSignal.timeout(10_000));
-    } catch (caughtError5) {
-      journalCaught(caughtError5, "merging.handleMergeSettingsRequest.githubQueues", null);
-    }
-    if (repositories !== null && repositories.length === 0)
-      return json(
-        {
-          error:
-            "No configured repository has a GitHub merge queue, so Add to the GitHub merge queue is not available.",
-        },
-        400,
-      );
-  }
   try {
     await writeMergePolicy(
       options.home,
@@ -303,7 +265,6 @@ export async function handleMergeSettingsRequest(
         ...(lanes === undefined ? {} : { lanes }),
         ...(noProject === undefined ? {} : { noProject }),
         ...(parallel === undefined ? {} : { parallel }),
-        ...(ciFixAttempts === undefined ? {} : { ciFixAttempts }),
         ...conflictProne,
       },
       commentWait,
@@ -333,14 +294,6 @@ export async function handleMergeSettingsRequest(
   }
   for (const change of mergeChanges(before, policy))
     await options.audit?.("settings.merging", change);
-  let ciFixSaved = ciFixBefore;
-  try {
-    ciFixSaved = readMergeSettings(loadSettings(options.home)).ciFixAttempts;
-  } catch (error) {
-    journalCaught(error, "merging.handleMergeSettingsRequest.ciFixAttempts", null);
-  }
-  if (ciFixSaved !== ciFixBefore)
-    await options.audit?.("settings.merging", `CI fix attempts: ${ciFixBefore} → ${ciFixSaved}`);
   if (lanes !== undefined && lanes.join() !== before?.lanes.join())
     await options.audit?.(
       "settings.merging",
@@ -397,11 +350,6 @@ export async function handleMergeSettingsRequest(
       "settings.merging",
       `Pull request comment wait: ${waitBefore.quietSeconds}s quiet, ${waitBefore.maxWaitSeconds}s at most → ${waitAfter.quietSeconds}s quiet, ${waitAfter.maxWaitSeconds}s at most`,
     );
-  if (waitAfter.reviewWaitMaxSeconds !== waitBefore.reviewWaitMaxSeconds)
-    await options.audit?.(
-      "settings.merging",
-      `Review check wait: ${waitBefore.reviewWaitMaxSeconds}s at most → ${waitAfter.reviewWaitMaxSeconds}s at most`,
-    );
   let after: MergeSettings | null = null;
   try {
     after = readMergeSettings(loadSettings(options.home));
@@ -410,11 +358,7 @@ export async function handleMergeSettingsRequest(
   }
   return json({
     default: policy.default,
-    ...ciFixSettingsView(
-      after?.ciFixAttempts ?? ciFixAttempts ?? ciFixBefore,
-      deployment.env ?? {},
-    ),
-    projects: projectLanesView(after),
+    ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     ...sessionAfter,
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
@@ -430,20 +374,6 @@ export async function handleMergeSettingsRequest(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function githubQueueView(
-  githubQueues: (signal: AbortSignal) => Promise<string[]>,
-): Promise<{ githubQueue: { repositories: string[] } | null; githubQueueError?: string }> {
-  try {
-    return { githubQueue: { repositories: await githubQueues(AbortSignal.timeout(10_000)) } };
-  } catch (caughtError7) {
-    journalCaught(caughtError7, "merging.githubQueueView.githubQueues", null);
-    return {
-      githubQueue: null,
-      githubQueueError: "Paws could not check which repositories have a GitHub merge queue.",
-    };
-  }
 }
 
 async function upToDateRuleView(
@@ -522,10 +452,4 @@ export function mergeChanges(
     changes.push(`Workspace default ${title}: ${name(old)} → ${name(next)}`);
   }
   return changes;
-}
-
-function projectLanesView(settings: MergeSettings | null) {
-  return Object.fromEntries(
-    Object.entries(settings?.projectLanes ?? {}).map(([id, lane]) => [id, { lane }]),
-  );
 }

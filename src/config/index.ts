@@ -13,7 +13,6 @@ export {
   saveSettingsSections,
   configFromSections,
   writeFindingsGroupingTime,
-  updateMemberVmProvidersOff,
   writeMemberVmProviderOff,
   IMPLEMENTERS,
 } from "./file";
@@ -35,13 +34,7 @@ export {
   readGitHubAccessSettings,
   writeGitHubAccess,
 } from "./github-access";
-export {
-  checkMemberVmSize,
-  MEMBER_VM_PROVIDERS,
-  memberVmProvider,
-  memberVmSection,
-  parseMemberVmSettings,
-} from "./member-vm";
+export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { readMemberVmSizes } from "./member-vm-env";
 export {
@@ -124,13 +117,13 @@ export {
   MAX_CONFLICT_PRONE_DAYS,
   DEFAULT_COMMENT_WAIT,
   DEFAULT_MERGE_CHOICE,
+  REVIEW_WAIT_MAX_SECONDS,
   MAIN_MOVED,
   MAX_CI_FIX_ATTEMPTS,
   MAX_MERGE_PARALLEL,
   MERGE_NO_PROJECT,
   MERGE_ORDERS,
   MERGE_OVERRIDES_IGNORED,
-  parseCiFixAttempts,
   parseCommentWait,
   parseMergePolicy,
   parseMergeLanes,
@@ -141,10 +134,8 @@ export {
 } from "./merge";
 export type {
   CommentWait,
-  CommentWaitInput,
   MainMoved,
   MergeChoice,
-  MergeLane,
   MergeLaneSplit,
   MergeNoProject,
   MergeOrder,
@@ -163,6 +154,7 @@ export {
 export type { StoredTimeLimits, TimeLimitMinutes, TimeLimitSettings } from "./time-limits";
 export {
   effectiveItemLimits,
+  itemLimitsOn,
   parseItemLimitSettings,
   readItemLimitSettings,
   writeItemLimits,

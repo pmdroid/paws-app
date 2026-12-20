@@ -4,7 +4,7 @@ import { createItemLimitSettings, type ItemLimitSettings } from "./item-limit-se
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { unmountReactRoots } from "./react-roots";
 
-const SETTINGS: ItemLimitSettings = { saved: { turns: 20 }, default: { turns: 15, spendUsd: 60 } };
+const SETTINGS: ItemLimitSettings = { saved: { turns: 20 } };
 
 let window: Window;
 const saved = new Map<string, unknown>();
@@ -66,7 +66,7 @@ async function submit(root: HTMLElement) {
   await settle();
 }
 
-test("the page shows the saved values, the defaults and what each limit does", async () => {
+test("the page shows the saved values, No limit for an empty field and what each limit does", async () => {
   expect(renderSettingsPage("item-limits")).toContain('id="item-limit-settings"');
   const root = await mounted();
   expect(requests.map((request) => request.url)).toEqual([
@@ -74,14 +74,15 @@ test("the page shows the saved values, the defaults and what each limit does", a
   ]);
   expect(input(root, "turns").value).toBe("20");
   expect(input(root, "spendUsd").value).toBe("");
-  expect(input(root, "spendUsd").getAttribute("placeholder")).toBe("60");
-  expect(root.querySelector("#item-limit-turns-default")!.textContent).toBe("Default: 15 turns");
-  expect(root.querySelector("#item-limit-spend-default")!.textContent).toBe("Default: $60");
+  expect(input(root, "spendUsd").getAttribute("placeholder")).toBe("No limit");
+  expect(root.querySelector("#item-limit-turns-current")!.textContent).toBe("Now: 20 turns");
+  expect(root.querySelector("#item-limit-spend-current")!.textContent).toBe("Now: No limit");
   for (const text of [
     "Agent turns per issue",
     "Agent spend per issue, USD",
     "Paws asks before starting another agent turn",
-    ".agents/paws.yaml wins for that repository",
+    "Leave it empty or enter 0 for no limit.",
+    "While a limit is on, a value in a repository's .agents/paws.yaml wins for that repository",
   ])
     expect(root.textContent).toContain(text);
 });

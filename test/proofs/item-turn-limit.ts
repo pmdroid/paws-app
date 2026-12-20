@@ -69,9 +69,11 @@ items:
   },
   async run(proof) {
     await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
+    // The workspace turns the limit on (unless a caller saved one); the repository's paws.yaml
+    // sets its value.
     await proof.store.transaction((q) =>
-      db.updateSettingSectionsSteps(q, ["experimental"], () => ({
-        experimental: { agent_turn_limit: true },
+      db.updateSettingSectionsSteps(q, ["item_limits"], (stored) => ({
+        item_limits: stored["item_limits"] ?? { turns: 15 },
       })),
     );
     await proof.delegate();

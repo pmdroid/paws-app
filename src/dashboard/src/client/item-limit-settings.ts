@@ -6,7 +6,7 @@ import { renderMarkup } from "./theme";
 
 type Limits = { turns: number; spendUsd: number };
 type Field = keyof Limits;
-export type ItemLimitSettings = { saved: Partial<Limits>; default: Limits };
+export type ItemLimitSettings = { saved: Partial<Limits> };
 type ItemLimitView = {
   data: ItemLimitSettings | null;
   draft: Partial<Record<Field, string>>;
@@ -21,8 +21,8 @@ const FIELDS: [Field, string, string, string][] = [
   ["spendUsd", "Agent spend per issue, USD", "item-limit-spend", "its spend reaches this"],
 ];
 
-const shown = (field: Field, value: number) =>
-  value === 0 ? "Off" : field === "spendUsd" ? `$${value}` : `${value} turns`;
+const shown = (field: Field, value: number | undefined) =>
+  !value ? "No limit" : field === "spendUsd" ? `$${value}` : `${value} turns`;
 
 const fieldText = (view: ItemLimitView, field: Field) =>
   view.draft[field] ??
@@ -44,8 +44,7 @@ function renderItemLimitSettings(view: ItemLimitView, admin: boolean): string {
   const off = admin ? "" : " disabled";
   const fields = FIELDS.map(([field, label, id, help]) => {
     const value = fieldText(view, field);
-    const fallback = data.default[field];
-    return `<div class="settings-field"><label class="basis-full" for="${id}">${label}</label><input id="${id}" name="${field}" type="number" inputmode="numeric" min="0" step="1" value="${esc(value)}" placeholder="${fallback}" aria-describedby="${id}-default ${id}-help"${off}><span class="sub" id="${id}-default">Default: ${shown(field, fallback)}</span><small class="sub basis-full" id="${id}-help">When ${help}, Paws asks before starting another agent turn. 0 turns it off; leave it empty to use the default. A limit in <code>.agents/paws.yaml</code> wins for that repository.</small></div>`;
+    return `<div class="settings-field"><label class="basis-full" for="${id}">${label}</label><input id="${id}" name="${field}" type="number" inputmode="numeric" min="0" step="1" value="${esc(value)}" placeholder="No limit" aria-describedby="${id}-current ${id}-help"${off}><span class="sub" id="${id}-current">Now: ${shown(field, data.saved[field])}</span><small class="sub basis-full" id="${id}-help">When ${help}, Paws asks before starting another agent turn. Leave it empty or enter 0 for no limit. While a limit is on, a value in a repository's <code>.agents/paws.yaml</code> wins for that repository.</small></div>`;
   }).join("");
   const feedback = view.error
     ? `<p class="settings-message err" role="alert">${esc(view.error)}</p>`

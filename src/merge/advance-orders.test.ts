@@ -1024,15 +1024,14 @@ describe("advanceMerge with local proof of failed CI", () => {
   });
 });
 
-describe("advanceMerge with the GitHub merge queue order", () => {
-  async function githubQueue(branches?: string[]) {
+describe("advanceMerge when main has a GitHub merge queue", () => {
+  async function githubQueue() {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({
-      ...(branches ? { branches } : {}),
       ahead: 1,
       headOf: () => head(),
     });
-    const h = await start({ settings: { order: "github-queue" }, queue });
+    const h = await start({ settings: { order: "queue" }, queue });
     await h.addItem("ENG-1");
     head = () => h.remoteHead("ENG-1");
     return { h, queue };
@@ -1119,16 +1118,6 @@ describe("advanceMerge with the GitHub merge queue order", () => {
     expect(body).toContain("@octocat removed");
     expect(body).toContain("from the acme/app GitHub merge queue (MANUAL).");
     expect(body).toContain("What should Paws do?");
-  });
-
-  test("without a merge queue on main, Paws merges the pull request itself", async () => {
-    const { h, queue } = await githubQueue([]);
-    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
-    expect(queue.enqueued).toEqual([]);
-    expect(h.github.merged).toHaveLength(1);
-    expect(h.bodies("status")).toContain(
-      "main in acme/app has no GitHub merge queue. Paws merges the pull request itself when its CI is green.",
-    );
   });
 });
 
@@ -1390,7 +1379,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
 
   test("the GitHub merge queue path waits for the review before any git work", async () => {
     const queue = createFakeMergeQueue();
-    const h = await start({ settings: { order: "github-queue" }, queue });
+    const h = await start({ settings: { order: "queue" }, queue });
     await h.addItem("ENG-1");
     h.state.reviews.set(1, "REVIEW_REQUIRED");
     h.state.beforeGit = () => {
@@ -1473,7 +1462,7 @@ describe("CI collection across merge paths", () => {
   test("acme GitHub queue waits then hands off both failures", async () => {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({ headOf: () => head() });
-    const h = await start({ settings: { order: "github-queue" }, queue });
+    const h = await start({ settings: { order: "queue" }, queue });
     await h.addItem("ACME-queue");
     head = () => h.remoteHead("ACME-queue");
     h.state.ci = () => checks(null);

@@ -113,8 +113,7 @@ test("each lane control reads its setting from the settings API", async () => {
   expect(field(root, '[name="lane-person"]').checked).toBe(false);
   expect(field(root, '[name="lane-no-project"]:checked').value).toBe("own");
   expect(field<HTMLSelectElement>(root, '[name="merge-parallel"]').value).toBe("3");
-  const batch = field(root, '[name="merge-batch-check"]');
-  expect([batch.checked, batch.disabled]).toEqual([true, true]);
+  expect(root.querySelector('[name="merge-batch-check"]')).toBeNull();
   for (const text of ["Merge lanes", "Give each lane its own", "One lane, like a project"])
     expect(section.textContent).toContain(text);
 });
@@ -182,8 +181,8 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   expect(window.innerWidth).toBe(375);
   const section = field<HTMLElement>(root, "#merge-lanes");
   expect(section.innerHTML).not.toMatch(/nowrap|w-\[|min-w-\[|overflow-x/);
-  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(4);
-  expect(section.querySelectorAll(".ds-choice")).toHaveLength(6);
+  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(3);
+  expect(section.querySelectorAll(".ds-choice")).toHaveLength(5);
   expect(field(root, "#merge-lanes-preview").classList.contains("ds-hint")).toBe(true);
 });
 
@@ -192,7 +191,6 @@ test("saving a lane change keeps every rule the person did not touch", async () 
     ...MERGING,
     autoApproveHighRisk: true,
     riskGate: { on: true },
-    projects: { billing: { lane: "repository" } },
     commentWait: { quietSeconds: 90, maxWaitSeconds: 600 },
     sessionDone: "settled",
     sessionQuietMinutes: 17,
@@ -209,21 +207,8 @@ test("saving a lane change keeps every rule the person did not touch", async () 
   expect(puts).toEqual([mergeSettingsBody({ ...served, lanes: ["project", "person"] })]);
 });
 
-test("Add project opens on request and closes once the project is added", async () => {
-  served = { ...MERGING, projects: {} };
+test("the page has no project lane overrides", async () => {
   const root = await mount();
-  const group = field<HTMLDetailsElement>(root, "#merge-projects-group");
-  const add = field<HTMLDetailsElement>(root, "#merge-add-project");
-  expect([group.open, add.open]).toEqual([false, false]);
-  expect(group.querySelector("summary h3")?.textContent).toBe("Project lanes");
-  expect(group.querySelector("summary .ds-fold-value")?.textContent).toBe("No overrides");
-  expect(root.querySelector("#merge-add-repository")).toBeNull();
-  group.open = true;
-  add.open = true;
-  field(root, "#new-project").value = "p-web";
-  field<HTMLButtonElement>(root, '[data-merge="add-project"]').click();
-  expect(field<HTMLDetailsElement>(root, "#merge-projects-group").open).toBe(true);
-  expect(field<HTMLDetailsElement>(root, "#merge-add-project").open).toBe(false);
-  expect(field(root, "#new-project").value).toBe("");
-  expect(field(root, '[for="project-lane-0"]').textContent).toBe("p-web");
+  for (const gone of ["#merge-projects-group", "#merge-add-project", "#new-project"])
+    expect(root.querySelector(gone)).toBeNull();
 });

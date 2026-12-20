@@ -20,8 +20,10 @@ export type AgentSettings = {
       sources?: Partial<Record<"agent" | "model" | "effort", EnvironmentSource>>;
     }
   > & {
-    reviewerFallback?: AgentProfile;
-    helper?: AgentProfile;
+    /** Read-only: set by PAWS_DEFAULT_REVIEWER_FALLBACK_* on the Paws host. */
+    reviewerFallback?: AgentProfile & { source?: { variable: string } };
+    /** Read-only: set by PAWS_DEFAULT_HELPER_* on the Paws host. */
+    helper?: AgentProfile & { source?: { variable: string } };
     accounts?: AccountLists;
   };
   presets?: Record<string, AgentPreset>;

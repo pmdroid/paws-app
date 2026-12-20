@@ -15,8 +15,6 @@ const SWITCHES = [
   "pr-label-tool",
   "linked-pull-requests",
   "pull-request-artifacts",
-  "item-spend-budget",
-  "agent-turn-limit",
   "move-stored-sessions",
   "plugin-system",
 ];
@@ -107,16 +105,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pullRequestArtifacts: true },
-  });
-  expect(await flip(root, "item-spend-budget", "Item spend budget setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { itemSpendBudget: true },
-  });
-  expect(await flip(root, "agent-turn-limit", "Agent turn limit setting saved.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { agentTurnLimit: true },
   });
   expect(await flip(root, "plugin-system", "Plugin system setting saved.")).toEqual({
     method: "PUT",

@@ -159,19 +159,18 @@ test("doctor reports whether the exe.dev token is present and readable", () => {
   }
 });
 
-test("doctor checks a VM provider's key only when the setting or a VM names it", async () => {
+test("doctor checks the exe.dev key, and another provider's only when a VM names it", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-vm-"));
   const { db, close } = await tempStore();
   try {
-    const names = async (settings?: { provider?: "exe-dev" | "boat" }) => {
+    const names = async () => {
       const ready = probe(true);
-      Object.assign(ready.facts, await vmProviderKeyFacts(home, settings, db));
+      Object.assign(ready.facts, await vmProviderKeyFacts(home, db));
       return doctorChecks(ready)
         .map((item) => item.name)
         .filter((name) => ["exe-dev", "boat"].includes(name));
     };
     expect(await names()).toEqual(["exe-dev"]);
-    expect(await names({ provider: "boat" })).toEqual(["boat"]);
     await putWorkspaceUser(db, { id: "me", linearUserId: "me", name: "me", email: "me@x.invalid" });
     await consumeWorkspaceBootstrap(db, {
       id: "ws",
@@ -193,8 +192,7 @@ test("doctor checks a VM provider's key only when the setting or a VM names it",
       }),
     );
     expect(await names()).toEqual(["exe-dev", "boat"]);
-    const boat = (await vmProviderKeyFacts(home, { provider: "boat" }, null)).boatToken;
-    expect(boat).toBe("absent");
+    expect(await vmProviderKeyFacts(home, null)).toEqual({ exeDevToken: "absent" });
   } finally {
     await close();
     rmSync(home, { recursive: true, force: true });

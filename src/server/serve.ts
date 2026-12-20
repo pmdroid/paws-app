@@ -88,7 +88,6 @@ import {
   handleRunnerPackagesSettingsRequest,
   type RunnerPackagesSettingsOptions,
   handleBriefSettingsRequest,
-  ALERT_SETTINGS_PATHS,
   FINDING_SETTINGS_PATH,
   AGENT_UPDATE_SETTINGS_PATH,
   handleAgentUpdateSettingsRequest,
@@ -97,7 +96,6 @@ import {
   handleAgentSettingsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
-  handleAlertSettingsRequest,
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
   handleSkillSettingsRequest,
@@ -326,8 +324,6 @@ export type ServerOptions = {
       identifier: string,
       workspaceId?: string,
     ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
-    /** Configured repositories whose main has a GitHub merge queue, for Settings → Merging. */
-    githubQueues?: (signal: AbortSignal) => Promise<string[]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     /** Whether high-risk pull requests wait for an approval in Paws, for Settings → Merging. */
     riskGate?: { on: boolean; reason?: string };
@@ -928,24 +924,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (ALERT_SETTINGS_PATHS.includes(path) && secrets.store) {
-    const store = secrets.store;
-    return (await handleAlertSettingsRequest(request, {
-      store,
-      csrfToken,
-      ...(principal === undefined ? {} : { workspaceId: principal.workspaceId }),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === FINDING_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
@@ -1213,8 +1191,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === MEMBER_VM_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     return (await handleMemberVmSettingsRequest(request, {
       home: secrets.agentSettings.home,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
@@ -1369,7 +1345,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
   if (secrets.agentSettings) {
-    const { githubQueues, upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
+    const { upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
     const repositoryNames = (store: Db) =>
       store.run((q) => listWorkspaceRepositoryNamesSteps(q, principal?.workspaceId));
     const shared = {
@@ -1416,7 +1392,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               overlapHolds: () => secrets.store!.run((q) => overlapHoldsSteps(q)),
             }
           : {}),
-        ...(githubQueues ? { githubQueues } : {}),
         ...(upToDateRules ? { upToDateRules } : {}),
         ...(riskGate ? { riskGate } : {}),
       }));

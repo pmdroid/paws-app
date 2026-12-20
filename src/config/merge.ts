@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
-import { envSetting } from "./env-settings";
 
 export const DEFAULT_CI_FIX_ATTEMPTS = 3;
 export const MAX_CI_FIX_ATTEMPTS = 10;
@@ -15,33 +14,27 @@ export const MAX_CONFLICT_PRONE_DAYS = 30;
  * to the agent together: `quietSeconds` after the latest one, and never longer than
  * `maxWaitSeconds` after the first.
  */
-export type CommentWait = {
-  quietSeconds: number;
-  maxWaitSeconds: number;
-  reviewWaitMaxSeconds: number;
-};
-export type CommentWaitInput = Omit<CommentWait, "reviewWaitMaxSeconds"> & {
-  reviewWaitMaxSeconds?: number;
-};
-export const DEFAULT_COMMENT_WAIT: CommentWait = {
-  quietSeconds: 60,
-  maxWaitSeconds: 300,
-  reviewWaitMaxSeconds: 900,
-};
+export type CommentWait = { quietSeconds: number; maxWaitSeconds: number };
+export const DEFAULT_COMMENT_WAIT: CommentWait = { quietSeconds: 60, maxWaitSeconds: 300 };
+/**
+ * How long collected pull request feedback waits for review apps still checking the head, counted
+ * from the head's push.
+ */
+export const REVIEW_WAIT_MAX_SECONDS = 900;
 export const MAX_COMMENT_WAIT_SECONDS = 3600;
 
-/** `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI. */
-export const MERGE_ORDERS = ["queue", "ci-green", "github-queue"] as const;
+/**
+ * `queue`: one pull request at a time per repository. `ci-green`: each merges on its own green CI.
+ * Either way, a base branch with a GitHub merge queue merges through it.
+ */
+export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 /**
  * What happens when main moved before the merge. `ci` (default): rebase, and the new head merges
  * once its CI is green. `overlap`: merge without a rebase when main changed none of the pull
  * request's files or packages. `closeout`: rebase and run Closeout again on the new head.
  */
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
-/**
- * Which merge-queue lane an item joins in its repository. `project` (default): one lane per Linear
- * project, and items without a project share the repository-wide lane. `repository`: one lane.
- */
+/** The legacy `[merge] lane`, read as `[merge] lanes`: `project` splits by project and person. */
 export const MERGE_LANES = ["project", "repository"] as const;
 /**
  * How `[merge] lanes` splits a repository's merge queue: by Linear project, by the item's owner, or
@@ -54,18 +47,12 @@ export type MergeLaneSplit = (typeof MERGE_LANE_SPLITS)[number];
 export type MergeNoProject = (typeof MERGE_NO_PROJECT)[number];
 
 export type MergeOrder = (typeof MERGE_ORDERS)[number];
-export type MergeLane = (typeof MERGE_LANES)[number];
 export type MainMoved = (typeof MAIN_MOVED)[number];
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
-export type MergePolicy = {
-  default: MergeChoice;
-  projects?: Record<string, { lane?: MergeLane }>;
-};
-export type MergeSettings = Pick<MergePolicy, "default"> & {
+export type MergePolicy = { default: MergeChoice };
+export type MergeSettings = MergePolicy & {
   lanes: MergeLaneSplit[];
   noProject: MergeNoProject;
-  /** `[merge.projects."<Linear project id>"] lane`, kept apart from the Merging settings policy. */
-  projectLanes: Record<string, MergeLane>;
   autoApproveHighRisk: boolean;
   overlapHold: boolean;
   ciFixAttempts: number;
@@ -78,16 +65,13 @@ export type MergeSettings = Pick<MergePolicy, "default"> & {
 export type StoredMerge = Partial<MergeChoice> & {
   lanes?: MergeLaneSplit[];
   noProject?: MergeNoProject;
-  projectLanes?: Record<string, MergeLane>;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
-  ciFixAttempts?: number;
   parallel?: number;
   conflictProneAfter?: number;
   conflictProneDays?: number;
   commentQuietSeconds?: number;
   commentMaxWaitSeconds?: number;
-  reviewWaitMaxSeconds?: number;
 };
 
 export const DEFAULT_MERGE_CHOICE: MergeChoice = { order: "queue", mainMoved: "ci" };
@@ -96,24 +80,14 @@ export const DEFAULT_MERGE_NO_PROJECT: MergeNoProject = "own";
 export const MERGE_OVERRIDES_IGNORED =
   "Saved settings merge choices under [merge.projects] and [[merge.rules]] are ignored; every item uses the [merge] default";
 
-const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
-const projectId = z.string().regex(PROJECT_ID, "must be a Linear project id");
 const tomlSchema = z.object({
   merge: z
-    .object({
-      projects: z
-        .record(projectId, z.object({ lane: z.enum(MERGE_LANES).optional() }).catchall(z.unknown()))
-        .optional(),
-      rules: z.array(z.unknown()).optional(),
-    })
+    .object({ projects: z.unknown().optional(), rules: z.array(z.unknown()).optional() })
     .optional(),
 });
 
 const policySchema = z.strictObject({
   default: z.strictObject({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
-  projects: z
-    .record(projectId, z.strictObject({ lane: z.enum(MERGE_LANES).optional() }))
-    .optional(),
 });
 
 export function storedMerge(config: PawsConfigFile): StoredMerge {
@@ -123,12 +97,10 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
     ...(mainMoved === undefined ? {} : { mainMoved }),
     ...(config.mergeLanes === undefined ? {} : { lanes: config.mergeLanes }),
     ...(config.mergeNoProject === undefined ? {} : { noProject: config.mergeNoProject }),
-    ...(config.mergeProjectLanes === undefined ? {} : { projectLanes: config.mergeProjectLanes }),
     ...(config.autoApproveHighRisk === undefined
       ? {}
       : { autoApproveHighRisk: config.autoApproveHighRisk }),
     ...(config.overlapHold === undefined ? {} : { overlapHold: config.overlapHold }),
-    ...(config.ciFixAttempts === undefined ? {} : { ciFixAttempts: config.ciFixAttempts }),
     ...(config.mergeParallel === undefined ? {} : { parallel: config.mergeParallel }),
     ...(config.conflictProneAfter === undefined
       ? {}
@@ -142,9 +114,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
     ...(config.commentMaxWaitSeconds === undefined
       ? {}
       : { commentMaxWaitSeconds: config.commentMaxWaitSeconds }),
-    ...(config.reviewWaitMaxSeconds === undefined
-      ? {}
-      : { reviewWaitMaxSeconds: config.reviewWaitMaxSeconds }),
   };
 }
 
@@ -157,40 +126,14 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
     },
     lanes: [...(stored.lanes ?? DEFAULT_MERGE_LANES)],
     noProject: stored.noProject ?? DEFAULT_MERGE_NO_PROJECT,
-    projectLanes: stored.projectLanes ?? {},
     autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
-    ciFixAttempts: ciFixAttempts(config, stored),
+    ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
     parallel: stored.parallel ?? 1,
     conflictProneAfter: stored.conflictProneAfter ?? DEFAULT_CONFLICT_PRONE_AFTER,
     conflictProneDays: stored.conflictProneDays ?? DEFAULT_CONFLICT_PRONE_DAYS,
     commentWait: commentWait(stored),
   };
-}
-
-function ciFixAttemptsFromEnvironment(config: PawsConfigFile): boolean {
-  return envSetting(config.deploymentDefaults.env ?? {}, "merge", "ciFixAttempts") !== undefined;
-}
-
-function ciFixAttempts(config: PawsConfigFile, stored: StoredMerge): number {
-  const saved = stored.ciFixAttempts;
-  return ciFixAttemptsFromEnvironment(config) ||
-    saved === undefined ||
-    saved < 1 ||
-    saved > MAX_CI_FIX_ATTEMPTS
-    ? config.deploymentDefaults.ciFixAttempts
-    : saved;
-}
-
-export function parseCiFixAttempts(value: unknown): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > MAX_CI_FIX_ATTEMPTS
-  )
-    throw new Error(`ciFixAttempts must be a whole number from 1 to ${MAX_CI_FIX_ATTEMPTS}`);
-  return value;
 }
 
 /** The stored comment wait, within bounds, with the longest wait never below the quiet time. */
@@ -204,21 +147,14 @@ function commentWait(stored: StoredMerge): CommentWait {
       bound(stored.commentMaxWaitSeconds, DEFAULT_COMMENT_WAIT.maxWaitSeconds),
       quietSeconds,
     ),
-    reviewWaitMaxSeconds: bound(
-      stored.reviewWaitMaxSeconds,
-      DEFAULT_COMMENT_WAIT.reviewWaitMaxSeconds,
-    ),
   };
 }
 
 /** The Merging settings body's `commentWait`: whole seconds, the longest wait at least the quiet time. */
-export function parseCommentWait(value: unknown): CommentWaitInput {
+export function parseCommentWait(value: unknown): CommentWait {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("commentWait must be an object");
-  const { quietSeconds, maxWaitSeconds, reviewWaitMaxSeconds, ...rest } = value as Record<
-    string,
-    unknown
-  >;
+  const { quietSeconds, maxWaitSeconds, ...rest } = value as Record<string, unknown>;
   if (Object.keys(rest).length > 0) throw new Error("commentWait has an unknown key");
   const seconds = (name: string, field: unknown) => {
     if (
@@ -235,9 +171,6 @@ export function parseCommentWait(value: unknown): CommentWaitInput {
   const wait = {
     quietSeconds: seconds("quietSeconds", quietSeconds),
     maxWaitSeconds: seconds("maxWaitSeconds", maxWaitSeconds),
-    ...(reviewWaitMaxSeconds === undefined
-      ? {}
-      : { reviewWaitMaxSeconds: seconds("reviewWaitMaxSeconds", reviewWaitMaxSeconds) }),
   };
   if (wait.maxWaitSeconds < wait.quietSeconds)
     throw new Error("commentWait.maxWaitSeconds must be at least the quiet time");
@@ -246,20 +179,15 @@ export function parseCommentWait(value: unknown): CommentWaitInput {
 
 /**
  * The item's merge-queue lane in its repository: `<project id>:<owner id>`, each part present only
- * when `[merge] lanes` splits by it, `""` for the repository-wide lane. A `[merge.projects.*] lane`
- * of `repository` turns the project split off for that project. An item without a project under
- * `no_project = "own"` gets its own id as its lane. Labels play no part.
+ * when `[merge] lanes` splits by it, `""` for the repository-wide lane. An item without a project
+ * under `no_project = "own"` gets its own id as its lane. Labels play no part.
  */
 export function mergeLaneKey(
   item: { id: string; project: string | null; owner: string | null },
-  settings: Pick<MergeSettings, "lanes" | "noProject" | "projectLanes">,
+  settings: Pick<MergeSettings, "lanes" | "noProject">,
 ): string {
   if (item.project === null && settings.noProject === "own") return item.id;
-  const byProject =
-    item.project !== null &&
-    (settings.projectLanes[item.project] ??
-      (settings.lanes.includes("project") ? "project" : "repository")) === "project";
-  const project = byProject ? item.project! : "";
+  const project = item.project !== null && settings.lanes.includes("project") ? item.project : "";
   return settings.lanes.includes("person") ? `${project}:${item.owner ?? ""}` : project;
 }
 
@@ -273,12 +201,10 @@ export function parseMergeLanes(value: unknown): MergeLaneSplit[] {
 }
 
 /**
- * `[merge.projects."…"] lane`. A choice under `[merge.projects."…"]`
- * and `[[merge.rules]]` load and are ignored. The flat `[merge]` keys are read in `file.ts`.
+ * Anything under `[merge.projects."…"]` and `[[merge.rules]]` loads and is ignored. The flat
+ * `[merge]` keys are read in `file.ts`.
  */
-export function parseMergeTables(
-  section: unknown,
-): Pick<PawsConfigFile, "mergeProjectLanes" | "ignoredMergeOverrides"> {
+export function parseMergeTables(section: unknown): Pick<PawsConfigFile, "ignoredMergeOverrides"> {
   if (section === undefined) return {};
   const parsed = tomlSchema.safeParse({ merge: section });
   if (!parsed.success) {
@@ -288,17 +214,11 @@ export function parseMergeTables(
     );
   }
   const merge = parsed.data.merge;
-  const projects = Object.entries(merge?.projects ?? {});
-  const lanes = projects.flatMap(([id, value]) =>
-    value.lane === undefined ? [] : [[id, value.lane] as const],
-  );
-  return {
-    ...(lanes.length ? { mergeProjectLanes: Object.fromEntries(lanes) } : {}),
-    ...(merge?.rules?.length ||
-    projects.some(([, value]) => Object.keys(value).some((key) => key !== "lane"))
-      ? { ignoredMergeOverrides: true }
-      : {}),
-  };
+  const projects = merge?.projects;
+  return merge?.rules?.length ||
+    (typeof projects === "object" && projects !== null && Object.keys(projects).length > 0)
+    ? { ignoredMergeOverrides: true }
+    : {};
 }
 
 /** The Merging settings body: `{ default }`. */
@@ -314,33 +234,25 @@ export function parseMergePolicy(value: unknown): MergePolicy {
 }
 
 export function mergeSection(settings: StoredMerge): Record<string, unknown> | undefined {
-  const projects = Object.entries(settings.projectLanes ?? {});
-  const section = {
-    ...defined({
-      order: settings.order,
-      main_moved: settings.mainMoved,
-      lanes: settings.lanes,
-      no_project: settings.noProject,
-      auto_approve_high_risk: settings.autoApproveHighRisk,
-      overlap_hold: settings.overlapHold === false ? false : undefined,
-      ci_fix_attempts: settings.ciFixAttempts,
-      parallel: settings.parallel,
-      conflict_prone_after:
-        settings.conflictProneAfter === DEFAULT_CONFLICT_PRONE_AFTER
-          ? undefined
-          : settings.conflictProneAfter,
-      conflict_prone_days:
-        settings.conflictProneDays === DEFAULT_CONFLICT_PRONE_DAYS
-          ? undefined
-          : settings.conflictProneDays,
-      comment_quiet_seconds: settings.commentQuietSeconds,
-      comment_max_wait_seconds: settings.commentMaxWaitSeconds,
-      review_wait_max_seconds: settings.reviewWaitMaxSeconds,
-    }),
-    ...(projects.length
-      ? { projects: Object.fromEntries(projects.map(([id, lane]) => [id, { lane }])) }
-      : {}),
-  };
+  const section = defined({
+    order: settings.order,
+    main_moved: settings.mainMoved,
+    lanes: settings.lanes,
+    no_project: settings.noProject,
+    auto_approve_high_risk: settings.autoApproveHighRisk,
+    overlap_hold: settings.overlapHold === false ? false : undefined,
+    parallel: settings.parallel,
+    conflict_prone_after:
+      settings.conflictProneAfter === DEFAULT_CONFLICT_PRONE_AFTER
+        ? undefined
+        : settings.conflictProneAfter,
+    conflict_prone_days:
+      settings.conflictProneDays === DEFAULT_CONFLICT_PRONE_DAYS
+        ? undefined
+        : settings.conflictProneDays,
+    comment_quiet_seconds: settings.commentQuietSeconds,
+    comment_max_wait_seconds: settings.commentMaxWaitSeconds,
+  });
   return Object.keys(section).length ? section : undefined;
 }
 
@@ -353,18 +265,8 @@ export function writeMergePolicy(
   path: string,
   policy: MergePolicy,
   current: StoredMerge,
-  wait?: CommentWaitInput,
+  wait?: CommentWait,
 ): Promise<void> {
-  if (policy.projects !== undefined) {
-    current = {
-      ...current,
-      projectLanes: Object.fromEntries(
-        Object.entries(policy.projects).flatMap(([id, value]) =>
-          value.lane === undefined ? [] : [[id, value.lane]],
-        ),
-      ),
-    };
-  }
   return saveSettingsSection(
     path,
     "merge",
@@ -372,12 +274,10 @@ export function writeMergePolicy(
       ...policy.default,
       ...(current.lanes === undefined ? {} : { lanes: current.lanes }),
       ...(current.noProject === undefined ? {} : { noProject: current.noProject }),
-      ...(current.projectLanes === undefined ? {} : { projectLanes: current.projectLanes }),
       ...(current.autoApproveHighRisk === undefined
         ? {}
         : { autoApproveHighRisk: current.autoApproveHighRisk }),
       ...(current.overlapHold === undefined ? {} : { overlapHold: current.overlapHold }),
-      ...(current.ciFixAttempts === undefined ? {} : { ciFixAttempts: current.ciFixAttempts }),
       ...(current.parallel === undefined ? {} : { parallel: current.parallel }),
       ...(current.conflictProneAfter === undefined
         ? {}
@@ -385,11 +285,6 @@ export function writeMergePolicy(
       ...(current.conflictProneDays === undefined
         ? {}
         : { conflictProneDays: current.conflictProneDays }),
-      ...(wait?.reviewWaitMaxSeconds !== undefined
-        ? { reviewWaitMaxSeconds: wait.reviewWaitMaxSeconds }
-        : current.reviewWaitMaxSeconds === undefined
-          ? {}
-          : { reviewWaitMaxSeconds: current.reviewWaitMaxSeconds }),
       ...(wait
         ? { commentQuietSeconds: wait.quietSeconds, commentMaxWaitSeconds: wait.maxWaitSeconds }
         : {

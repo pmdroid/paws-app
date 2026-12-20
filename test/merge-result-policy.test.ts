@@ -78,7 +78,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
 
   test("with GitHub's merge queue, a merge result whose policy doesn't load is never queued", async () => {
     const queue = createFakeMergeQueue({ ahead: 1, headOf: async () => "" });
-    const { h } = await policyChange({ settings: { order: "github-queue" }, queue });
+    const { h } = await policyChange({ settings: { order: "queue" }, queue });
     await h.moveMain(skill("acme-reviewer"), "# Acme review\n", [skill("acme-review")]);
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
     expect(queue.enqueued).toEqual([]);
@@ -90,7 +90,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
   test("with GitHub's merge queue, a merge result whose policy loads is queued as before", async () => {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({ ahead: 1, headOf: () => head() });
-    const { h } = await policyChange({ settings: { order: "github-queue" }, queue });
+    const { h } = await policyChange({ settings: { order: "queue" }, queue });
     head = () => h.remoteHead("ENG-1");
     await h.moveMain("side.txt", "side\n");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
@@ -100,7 +100,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
   test("with GitHub's merge queue, main breaking a queued merge result takes it out of the queue", async () => {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({ ahead: 1, headOf: () => head() });
-    const { h } = await policyChange({ settings: { order: "github-queue" }, queue });
+    const { h } = await policyChange({ settings: { order: "queue" }, queue });
     head = () => h.remoteHead("ENG-1");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
     await h.moveMain(skill("acme-reviewer"), "# Acme review\n", [skill("acme-review")]);
@@ -128,7 +128,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
 
   test("with GitHub's merge queue, an unreadable main policy holds the pull request instead of queueing it", async () => {
     const queue = createFakeMergeQueue({ ahead: 1, headOf: async () => "" });
-    const { h } = await policyChange({ settings: { order: "github-queue" }, queue });
+    const { h } = await policyChange({ settings: { order: "queue" }, queue });
     h.state.mainPolicy = unreadableMain;
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "policy", queued: true });
     expect(queue.enqueued).toEqual([]);
@@ -140,7 +140,7 @@ describe("advanceMerge when the pull request changes the Closeout policy", () =>
   test("with GitHub's merge queue, main's policy breaking while queued takes the pull request out and holds it", async () => {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({ ahead: 1, headOf: () => head() });
-    const { h } = await policyChange({ settings: { order: "github-queue" }, queue });
+    const { h } = await policyChange({ settings: { order: "queue" }, queue });
     head = () => h.remoteHead("ENG-1");
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
     h.state.mainPolicy = unreadableMain;

@@ -303,11 +303,13 @@ import {
 import {
   DEFAULT_COMMENT_WAIT,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+  REVIEW_WAIT_MAX_SECONDS,
   agentReadAllowed,
   githubMirrorsOn,
   loadSettings,
   storedExperimental,
   effectiveItemLimits,
+  itemLimitsOn,
   mergeLaneKey,
   readMergeSettings,
   readQueueSettings,
@@ -4804,11 +4806,10 @@ export class Orchestrator {
   ): Promise<SpendHold | null> {
     const split = readString(payload, "spendSplit");
     if (split && (await this.store.run((q) => spendSplitGrantedSteps(q, split)))) return null;
-    const settings = await this.store.run((q) =>
-      readSettingSectionsSteps(q, ["experimental", "item_limits"]),
-    );
-    const { itemSpendBudget, agentTurnLimit } = storedExperimental(settings);
-    if (turn ? !agentTurnLimit : !itemSpendBudget && !agentTurnLimit) return null;
+    const settings = await this.store.run((q) => readSettingSectionsSteps(q, ["item_limits"]));
+    // Only a limit the workspace turned on needs the repository's file, which can change its value.
+    const on = itemLimitsOn(settings);
+    if (turn ? !on.turns : !on.turns && !on.spendUsd) return null;
     if (!turn && (await this.store.run((q) => turnPendingSteps(q, item, this.now())))) return null;
     const repository = await this.repositoryForItem(item);
     if (!repository) return null;
@@ -4819,11 +4820,7 @@ export class Orchestrator {
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     this.policyReadRetries.delete(key);
     const limits = effectiveItemLimits(settings, file.limits);
-    const limit = {
-      stepUsd: itemSpendBudget ? limits.spendUsd : 0,
-      stepTurns: agentTurnLimit ? limits.turns : 0,
-      payload: payload ?? {},
-    };
+    const limit = { stepUsd: limits.spendUsd, stepTurns: limits.turns, payload: payload ?? {} };
     const hold = await this.store.run((q) => spendHoldSteps(q, item.id, limit));
     const { item_turns, item_spend_usd } = file.limits ?? {};
     const repositoryLimits = { item_turns, item_spend_usd };
@@ -10839,7 +10836,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return {
       quietMs: wait.quietSeconds * 1000,
       maxMs: wait.maxWaitSeconds * 1000,
-      reviewMaxMs: wait.reviewWaitMaxSeconds * 1000,
+      reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
     };
   }
 

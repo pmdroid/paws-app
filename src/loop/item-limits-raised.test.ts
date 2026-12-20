@@ -25,16 +25,14 @@ afterEach(() => close());
 async function setup() {
   const store = await tempStore();
   close = store.close;
-  await limits(store.db, {});
+  // The limits a workspace that had both switches on keeps after the startup upgrade.
+  await limits(store.db, { turns: 15, spend_usd: 60 });
   return store.db;
 }
 
 async function limits(db: Db, item_limits: { turns?: number; spend_usd?: number }) {
   await db.transaction((q) =>
-    updateSettingSectionsSteps(q, ["experimental", "item_limits"], () => ({
-      experimental: { item_spend_budget: true, agent_turn_limit: true },
-      item_limits,
-    })),
+    updateSettingSectionsSteps(q, ["item_limits"], () => ({ item_limits })),
   );
 }
 
@@ -90,7 +88,7 @@ test("items over only the spend limit restart; one over both restarts only when 
   const db = await setup();
   const spendOnly = [await heldItem(db, "PAS-1", 2, 30), await heldItem(db, "PAS-2", 3, 20)];
   const both = await heldItem(db, "PAS-3", 15, 4);
-  await limits(db, { spend_usd: 100 });
+  await limits(db, { spend_usd: 100, turns: 15 });
   for (const ask of spendOnly) expect(await resume(db, ask.questionId)).toBe(true);
   expect(await resume(db, both.questionId)).toBe(false);
   await limits(db, { spend_usd: 100, turns: 20 });

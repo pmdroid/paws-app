@@ -6,7 +6,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ...[
     "agents",
     "agent-updates",
-    "alerts",
     "brief",
     "brief/preview",
     "findings",
@@ -16,7 +15,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "planning",
     "experimental",
     "linear-session",
-    "vm-sizes",
     "merging",
     "skills",
     "time-limits",
@@ -45,6 +43,9 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/closeout-summary",
   }),
   api("GET", "/api/settings/runner-packages", "preserved", "src/settings"),
+  api("GET", "/api/settings/vm-sizes", "preserved", "src/settings", {
+    sample: "/api/settings/vm-sizes",
+  }),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
     member: 200,

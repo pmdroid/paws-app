@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { AgentModelCatalog, AgentSettings } from "../agent-settings";
+import type { AgentModelCatalog, AgentProfile, AgentSettings } from "../agent-settings";
 import { renderAgentSettings, settingsProblems, settingsRequest } from "./agent-settings";
 import { render } from "./render";
 import { parseRoute, routeHref } from "./route";
@@ -15,6 +15,10 @@ function settings(): AgentSettings {
       reviewer: { agent: "codex", model: "gpt-5.4" },
     },
   };
+}
+
+function withPreset(implementer: AgentProfile, reviewer: AgentProfile): AgentSettings {
+  return { ...settings(), presets: { Preset: { implementer, reviewer } } };
 }
 
 function view(data: AgentSettings | null = settings()) {
@@ -120,30 +124,72 @@ describe("agent settings", () => {
     expect(html).not.toContain("Also switch runs that are waiting");
   });
 
+  test("reviewer fallback and helper render read-only with the variables that set them", () => {
+    const unset = renderAgentSettings(view());
+    expect(unset).toContain(
+      '<div class="row" data-default="reviewerFallback"><div><h3>Reviewer fallback</h3><p>None</p>',
+    );
+    expect(unset).toContain(
+      '<div class="row" data-default="helper"><div><h3>Helper</h3><p>Same as implementer</p>',
+    );
+    expect(unset).toContain(
+      "Set <code>PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT</code> on the Paws host to choose one.",
+    );
+    expect(unset).toContain(
+      "Set <code>PAWS_DEFAULT_HELPER_AGENT</code> on the Paws host to choose one.",
+    );
+    const data = settings();
+    data.defaults.reviewerFallback = {
+      agent: "claude",
+      model: "sonnet",
+      effort: "high",
+      source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
+    };
+    data.defaults.helper = {
+      agent: "codex",
+      model: "gpt-5.4",
+      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
+    };
+    const set = renderAgentSettings(view(data));
+    expect(set).toContain("<h3>Reviewer fallback</h3><p>Claude Code · Sonnet · High effort</p>");
+    expect(set).toContain("<h3>Helper</h3><p>Codex · GPT 5.4 · Agent default effort</p>");
+    expect(set).toContain("Set by <code>PAWS_DEFAULT_REVIEWER_FALLBACK_*</code> on the Paws host.");
+    expect(set).toContain("Set by <code>PAWS_DEFAULT_HELPER_*</code> on the Paws host.");
+    expect(set).not.toContain('id="defaults-');
+    expect(set).not.toContain("Edit reviewer fallback");
+    expect(set).not.toContain("Edit helper");
+  });
+
   test("saved effort stays in the field", () => {
-    const state = view();
-    state.data!.defaults.helper = { agent: "codex", model: "gpt-5.4", effort: "high" };
+    const state = view(
+      withPreset(
+        { agent: "claude", model: null },
+        { agent: "codex", model: "gpt-5.4", effort: "high" },
+      ),
+    );
     const saved = renderAgentSettings(state);
     expect(saved).toContain('<option value="high" selected>High</option>');
     expect(saved).not.toContain("Test connection");
   });
 
   test("effort choices follow the cached selected model", () => {
-    const state = view();
-    state.data!.defaults.helper = { agent: "codex", model: "another-model" };
+    const state = view(
+      withPreset({ agent: "claude", model: null }, { agent: "codex", model: "another-model" }),
+    );
     const html = renderAgentSettings(state);
-    const effort = html.match(/<select id="defaults-helper-effort"[\s\S]*?<\/select>/)?.[0];
+    const effort = html.match(/<select id="preset-0-reviewer-effort"[\s\S]*?<\/select>/)?.[0];
     expect(effort).toContain('<option value="xhigh" >Extra high</option>');
     expect(effort).not.toContain('<option value="high"');
   });
 
   test("missing catalogs retain saved and default model choices without a runner hint", async () => {
     await withSettingsDom(async (win) => {
-      const state = view();
-      state.data!.defaults.helper = { agent: "claude", model: null };
+      const state = view(
+        withPreset({ agent: "claude", model: null }, { agent: "codex", model: "gpt-5.4" }),
+      );
       win.document.body.innerHTML = renderAgentSettings({ ...state, catalogs: [] });
-      const helper = win.document.querySelector("#defaults-helper-model");
-      expect(helper?.querySelector("option[selected]")?.textContent).toBe("Agent default");
+      const model = win.document.querySelector("#preset-0-implementer-model");
+      expect(model?.querySelector("option[selected]")?.textContent).toBe("Agent default");
       expect(win.document.body.textContent).not.toContain("Sign in on a runner");
     });
   });
@@ -151,7 +197,9 @@ describe("agent settings", () => {
   test("a 1M entry is listed next to its standard model and only its selection shows the hint", () => {
     const hint = "1M context uses more of your Claude usage.";
     const withLongContext = (model: string | null) => {
-      const current = view();
+      const current = view(
+        withPreset({ agent: "claude", model }, { agent: "codex", model: "gpt-5.4" }),
+      );
       current.catalogs[0]!.models.push(
         { id: "opus", name: "Opus 5.5", efforts: [{ id: "high", name: "High" }] },
         {
@@ -161,7 +209,6 @@ describe("agent settings", () => {
           efforts: [{ id: "high", name: "High" }],
         },
       );
-      current.data!.defaults.helper = { agent: "claude", model };
       return renderAgentSettings(current);
     };
     const standard = withLongContext("opus");
@@ -172,10 +219,10 @@ describe("agent settings", () => {
     expect(long).toContain('<option value="opus[1m]" selected>Opus 5.5 · 1M context</option>');
     expect(long.split(hint)).toHaveLength(2);
     expect(long).toContain(
-      'id="defaults-helper-model" name="defaults-helper-model" aria-describedby="defaults-helper-model-hint"',
+      'id="preset-0-implementer-model" name="preset-0-implementer-model" aria-describedby="preset-0-implementer-model-hint"',
     );
     expect(long).toMatch(
-      /<div class="settings-field"><label for="defaults-helper-model">Model<\/label><select[^]*?<\/select><small class="sub" id="defaults-helper-model-hint">1M context uses more of your Claude usage\.<\/small><\/div>/,
+      /<div class="settings-field"><label for="preset-0-implementer-model">Model<\/label><select[^]*?<\/select><small class="sub" id="preset-0-implementer-model-hint">1M context uses more of your Claude usage\.<\/small><\/div>/,
     );
     expect(withLongContext(null)).not.toContain(hint);
   });
@@ -245,19 +292,18 @@ describe("agent settings", () => {
 });
 
 test("Fast mode shows only for a model with fast support and keeps a hidden saved value", () => {
-  const data = settings();
-  data.defaults.helper = { agent: "claude", model: "sonnet" };
-  data.defaults.reviewerFallback = { agent: "grok", model: "grok-4", fast: true };
+  const implementer: AgentProfile = { agent: "claude", model: "sonnet" };
+  const data = withPreset(implementer, { agent: "grok", model: "grok-4", fast: true });
   const markup = renderAgentSettings(view(data));
-  expect(markup).toContain('id="defaults-helper-fast"');
+  expect(markup).toContain('id="preset-0-implementer-fast"');
   expect(markup).toMatch(
-    /id="defaults-helper-fast"[^>]*>Fast mode<\/label><small class="sub" id="defaults-helper-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
+    /id="preset-0-implementer-fast"[^>]*>Fast mode<\/label><small class="sub" id="preset-0-implementer-fast-hint">Fast applies to agent turns; Paws' short helper turns always run without it\.<\/small>/,
   );
-  expect(markup).not.toContain("defaults-reviewerFallback-fast-hint");
-  expect(markup).not.toContain('id="defaults-reviewerFallback-fast"');
+  expect(markup).not.toContain("preset-0-reviewer-fast-hint");
+  expect(markup).not.toContain('id="preset-0-reviewer-fast"');
   expect(markup).toContain("Fast mode isn't available for this model");
-  data.defaults.helper.fast = true;
-  expect(renderAgentSettings(view(data))).toMatch(/id="defaults-helper-fast"[^>]*checked/);
+  implementer.fast = true;
+  expect(renderAgentSettings(view(data))).toMatch(/id="preset-0-implementer-fast"[^>]*checked/);
 });
 
 async function withSettingsDom(run: (win: import("happy-dom").Window) => Promise<void>) {
@@ -462,13 +508,14 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
   });
 });
 
-test("a rejected save keeps the draft and focuses the first named role error", async () => {
+test("a rejected save keeps the draft and focuses the server's error", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
-    const data = settings();
-    data.defaults.implementer = { agent: "codex", model: "another-model" };
-    data.defaults.reviewerFallback = { agent: "claude", model: "sonnet" };
-    const refusal = "No runner offers claude sonnet for the helper.";
+    const data = withPreset(
+      { agent: "claude", model: "sonnet" },
+      { agent: "codex", model: "gpt-5.4" },
+    );
+    const refusal = "No runner offers codex another-model for the reviewer.";
     let loads = 0;
     let saves = 0;
     globalThis.fetch = (async (url, init) => {
@@ -478,9 +525,9 @@ test("a rejected save keeps the draft and focuses the first named role error", a
         return Response.json(data);
       }
       saves++;
-      expect(JSON.parse(String(init.body)).defaults.helper).toEqual({
-        agent: "claude",
-        model: "sonnet",
+      expect(JSON.parse(String(init.body)).presets.Preset.reviewer).toEqual({
+        agent: "codex",
+        model: "another-model",
       });
       return Response.json({ error: refusal }, { status: 400 });
     }) as typeof fetch;
@@ -488,117 +535,76 @@ test("a rejected save keeps the draft and focuses the first named role error", a
     win.document.body.appendChild(root as never);
     let completed = Promise.withResolvers<void>();
     const controller = createAgentSettings(() => completed.resolve());
-    const field = (id: string) => root.querySelector<HTMLSelectElement>(`#defaults-${id}`)!;
-    const change = (id: string, value: string) => {
-      const select = field(id);
-      select.value = value;
-      select.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
-    };
-    const submit = () =>
-      root
-        .querySelector("form")!
-        .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
+    const field = () => root.querySelector<HTMLSelectElement>("#preset-0-reviewer-model")!;
     try {
       controller.mount(root, "http://localhost:8787");
       await completed.promise;
-      change("helper-agent", "claude");
-      change("helper-model", "sonnet");
+      field().value = "another-model";
+      field().dispatchEvent(new win.Event("change", { bubbles: true }) as never);
       completed = Promise.withResolvers<void>();
-      submit();
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
       await completed.promise;
 
       expect(loads).toBe(1);
       expect(saves).toBe(1);
-      expect(field("helper-agent").value).toBe("claude");
-      expect(field("helper-model").value).toBe("sonnet");
-      expect(root.querySelector("#settings-feedback")?.textContent).toBe(refusal);
-      const firstError = root.querySelector("#defaults-helper-editor[open] [role=alert]");
-      expect(firstError?.textContent).toBe(refusal);
-      expect(document.activeElement).toBe(firstError);
+      expect(field().value).toBe("another-model");
+      const error = root.querySelector('#settings-feedback [role="alert"]');
+      expect(error?.textContent).toBe(refusal);
+      expect(document.activeElement).toBe(error);
     } finally {
       controller.mount(root, null);
     }
   });
 });
 
-test("optional defaults load, save, report field errors and clear", async () => {
+test("a save never sends the environment's reviewer fallback or helper", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
     const data = settings();
-    data.defaults.reviewerFallback = { agent: "claude", model: "sonnet", effort: "high" };
-    data.defaults.helper = { agent: "codex", model: "gpt-5.4" };
-    const refusal = "The reviewer fallback must use a different agent than the reviewer";
-    const helperError = "No runner offers codex another-model for the helper.";
-    let submitted: { defaults: Partial<AgentSettings["defaults"]> } | undefined;
+    data.defaults.reviewerFallback = {
+      agent: "claude",
+      model: "sonnet",
+      source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
+    };
+    data.defaults.helper = {
+      agent: "codex",
+      model: "gpt-5.4",
+      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
+    };
+    let submitted: Record<string, unknown> | undefined;
     globalThis.fetch = (async (url, init) => {
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method !== "PUT") return Response.json(data);
-      submitted = JSON.parse(String(init.body)) as NonNullable<typeof submitted>;
-      if (submitted.defaults.helper?.model === "another-model")
-        return Response.json({ error: helperError }, { status: 400 });
-      return Response.json({
-        ...submitted,
-        defaults: { ...settings().defaults, ...submitted.defaults },
-      });
+      submitted = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return Response.json({ ...data, ...submitted, defaults: data.defaults });
     }) as typeof fetch;
     const root = win.document.createElement("div") as unknown as HTMLElement;
     win.document.body.appendChild(root as never);
     let completed = Promise.withResolvers<void>();
-    const controller = createAgentSettings(() => completed.resolve());
+    let saves = 0;
+    const controller = createAgentSettings(
+      () => completed.resolve(),
+      () => saves++,
+    );
     try {
       controller.mount(root, "http://localhost:8787");
       await completed.promise;
-      const field = (id: string) => root.querySelector<HTMLSelectElement>(`#defaults-${id}`)!;
-      const change = (id: string, value: string) => {
-        const select = field(id);
-        select.value = value;
-        select.dispatchEvent(new win.Event("change", { bubbles: true }) as never);
-      };
-      const save = async () => {
-        completed = Promise.withResolvers<void>();
-        root
-          .querySelector("form")!
-          .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
-        await completed.promise;
-      };
-
-      expect(field("reviewerFallback-agent").value).toBe("claude");
-      expect(field("reviewerFallback-model").value).toBe("sonnet");
-      expect(field("reviewerFallback-effort").value).toBe("high");
-      expect(field("helper-agent").value).toBe("codex");
-      expect(field("helper-model").value).toBe("gpt-5.4");
-      await save();
-      expect(submitted?.defaults).toEqual({
-        reviewerFallback: data.defaults.reviewerFallback,
-        helper: data.defaults.helper,
-      });
-      expect(submitted).not.toHaveProperty("applyToWaiting");
-
-      change("reviewerFallback-agent", "codex");
-      expect(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
-      expect(submitted?.defaults.reviewerFallback?.agent).toBe("claude");
-      expect(root.querySelector("#defaults-reviewerFallback-editor[open]")).not.toBeNull();
-      expect(root.querySelector("#defaults-reviewerFallback-error")?.textContent).toBe(refusal);
-      expect(field("reviewerFallback-agent").getAttribute("aria-invalid")).toBe("true");
-      change("reviewerFallback-agent", "claude");
-      change("helper-model", "another-model");
-      await save();
-      expect(root.querySelector("#defaults-helper-editor[open]")).not.toBeNull();
-      expect(root.querySelector("#defaults-helper-error")?.textContent).toBe(helperError);
-
-      expect(field("reviewerFallback-agent").options[0]?.textContent).toBe("None");
-      expect(field("helper-agent").options[0]?.textContent).toBe("Same as implementer");
-      change("reviewerFallback-agent", "");
-      change("helper-agent", "");
-      await save();
+      expect(root.querySelector('[data-default="helper"]')?.textContent).toContain(
+        "Codex · GPT 5.4",
+      );
+      completed = Promise.withResolvers<void>();
+      root
+        .querySelector("form")!
+        .dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as never);
+      await completed.promise;
       expect(submitted?.defaults).toEqual({});
-      expect(field("reviewerFallback-agent").value).toBe("");
-      expect(field("helper-agent").value).toBe("");
-
-      change("helper-agent", "claude");
-      change("helper-model", "sonnet");
-      await save();
-      expect(submitted?.defaults.helper).toEqual({ agent: "claude", model: "sonnet" });
+      expect(submitted).not.toHaveProperty("applyToWaiting");
+      expect(saves).toBe(1);
+      expect(root.querySelector('[data-default="reviewerFallback"]')?.textContent).toContain(
+        "Claude Code · Sonnet",
+      );
     } finally {
       controller.mount(root, null);
     }

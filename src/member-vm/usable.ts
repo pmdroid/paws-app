@@ -39,11 +39,8 @@ export async function usableVmProvider(
 export type ChosenVmProvider = { provider: MemberVmProviderName; usability: VmProviderUsability };
 
 export async function chooseVmProvider(
-  setting: MemberVmProviderName | undefined,
   source: VmProviderUsabilitySource,
 ): Promise<ChosenVmProvider> {
-  if (setting !== undefined)
-    return { provider: setting, usability: await usableVmProvider(setting, source) };
   let first: ChosenVmProvider | undefined;
   for (const provider of MEMBER_VM_PROVIDERS) {
     const usability = await usableVmProvider(provider, source);
