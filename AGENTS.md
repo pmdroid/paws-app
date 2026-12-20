@@ -132,6 +132,8 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
 
+Put each shipped built-in under its own named directory inside the plugins module's `builtins/` folder. It may import files in its own directory, the plugin API at `src/plugins/api.ts`, and external packages. The `plugin-import-boundary` test checks imports and re-exports in CI; dynamic imports and direct require calls must use literal paths. This is an architecture check, not runtime isolation; only install operator-trusted in-process code.
+
 `src/core` does not open the database and does not talk to Linear. `transition()` is pure. The single writer that commits a transition, outbox rows, and jobs in one transaction comes later; call `transition()` and do not add a second state machine.
 
 Paws keeps its state in Postgres (PGlite or a server). Migrations are drizzle-kit migrations in `src/db/drizzle-pg/`, append-only and generated from the schema in `src/db/schema-pg/`: change the schema, then run `bun x drizzle-kit generate --name <what_it_does>`. Use a custom migration (`bun x drizzle-kit generate --custom --name <what_it_does>`) with hand-written SQL only for what drizzle-kit can't express: triggers, data backfills. Shipped migrations, their snapshots and journal entries are never edited. The runner's own SQLite stores (`src/runner-journal`, `src/runner-daemon`) open through `openDatabase()` with WAL, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000` and `temp_store=MEMORY`.

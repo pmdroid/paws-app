@@ -1,34 +1,17 @@
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
-export const PLUGIN_API_VERSION = 1;
+import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
+
+export { PLUGIN_API_VERSION, definePlugin, type PluginDefinition } from "./api";
 
 const metadata = z.object({
-  kind: z.enum(["stage", "vm-provider", "issue-provider"]),
+  kind: z.enum(PLUGIN_KINDS),
   name: z.string().regex(/^[a-z][a-z0-9-]*$/),
   apiVersion: z.literal(PLUGIN_API_VERSION),
   implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
 });
-
-type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly JsonValue[]
-  | Readonly<{ [key: string]: JsonValue }>;
-
-export type PluginDefinition = Readonly<
-  Omit<z.infer<typeof metadata>, "needs"> & {
-    needs: readonly string[];
-    configSchema: boolean | Readonly<Record<string, JsonValue>>;
-  }
->;
-
-export function definePlugin<const T extends PluginDefinition>(definition: T): T {
-  return definition;
-}
 
 export type PluginInstallation = Readonly<{ definition: PluginDefinition; config?: JsonValue }>;
 
