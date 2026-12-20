@@ -14,6 +14,7 @@ const WORKSPACE_PAGE_IDS = [
   "telemetry",
   "splits",
   "issue-vms",
+  "debug",
   "runner-vms",
   "brief",
   "integrations",

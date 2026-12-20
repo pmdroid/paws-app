@@ -52,6 +52,11 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/issue-vm/grants", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/grants",
   }),
+  api("GET", "/api/settings/issue-vm/debug", "canonical", "src/server", {
+    sample: "/api/settings/issue-vm/debug",
+    member: 403,
+  }),
+  api("POST", "/api/settings/issue-vm/debug", "canonical", "src/server"),
   api("GET PUT", "/api/settings/issue-vm/spend", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/spend",
     member: 200,

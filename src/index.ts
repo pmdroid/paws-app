@@ -305,6 +305,7 @@ import {
   type TrackerAdapter,
   webhookIssue,
   LinearIntakeRefusedError,
+  type HootIssueScope,
   type IntakeDecision,
   POLL_DUE_CURSOR,
   POLL_INTERVAL_FAILING_MS,
@@ -413,7 +414,13 @@ import {
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
-import { createHootIntegration, loadHootIntegration, startServer } from "./server";
+import {
+  createHootIntegration,
+  createIssueVmDebug,
+  loadHootIntegration,
+  parseIssueVmDebugScope,
+  startServer,
+} from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
@@ -673,6 +680,7 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
   const hootConfig = loadHootIntegration(envSource);
+  const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
   const memberVmSizes = readMemberVmSizes(envSource);
   const execution = envSource.PAWS_EXECUTION;
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
@@ -2094,11 +2102,61 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : undefined,
       );
     });
+  const verifyDelegatingMember = async (
+    scope: HootIssueScope,
+    principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
+    signal: AbortSignal,
+  ) => {
+    if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
+      return null;
+    const current = await workspace.access;
+    if (current.organizationId !== scope.organizationId) return null;
+    const load = () =>
+      store.run(function* (q) {
+        const row = yield* getWorkspaceSteps(q, principal.workspaceId);
+        return row?.organizationId === scope.organizationId
+          ? yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId)
+          : null;
+      });
+    const member = await load();
+    if (
+      !member ||
+      !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate").allowed
+    )
+      return null;
+    const identity = await linear.memberships.member(
+      scope.organizationId,
+      member.linearUserId,
+      signal,
+    );
+    const latest = await load();
+    return latest?.linearUserId === member.linearUserId &&
+      canAct(
+        { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
+        "delegate",
+      ).allowed
+      ? {
+          workspaceId: latest.workspaceId,
+          userId: latest.userId,
+          linearUserId: latest.linearUserId,
+        }
+      : null;
+  };
   let jobLoop: JobLoop | null = null;
   let server: Bun.Server<undefined>;
   try {
     server = startServer({
       healthOnly: !components.web,
+      ...(issueVmDebugScope && linear.hootIssues
+        ? {
+            issueVmDebug: createIssueVmDebug({
+              scope: issueVmDebugScope,
+              tracker: linear.hootIssues,
+              store,
+              member: verifyDelegatingMember,
+            }),
+          }
+        : {}),
       ...(hootConfig
         ? {
             hootIntegration: createHootIntegration({
@@ -2107,43 +2165,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               store,
               secretsDir: paths.secretsDir,
               enabled: async () => !!workspace && !linearReconnect && !(await linearRevoked()),
-              member: async (scope, principal, signal) => {
-                if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
-                  return null;
-                const current = await workspace.access;
-                if (current.organizationId !== scope.organizationId) return null;
-                const load = () =>
-                  store.run(function* (q) {
-                    const row = yield* getWorkspaceSteps(q, principal.workspaceId);
-                    return row?.organizationId === scope.organizationId
-                      ? yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId)
-                      : null;
-                  });
-                const member = await load();
-                if (
-                  !member ||
-                  !canAct({ id: member.linearUserId, teamId: scope.teamId, member }, "delegate")
-                    .allowed
-                )
-                  return null;
-                const identity = await linear.memberships.member(
-                  scope.organizationId,
-                  member.linearUserId,
-                  signal,
-                );
-                const latest = await load();
-                return latest?.linearUserId === member.linearUserId &&
-                  canAct(
-                    { id: latest.linearUserId, teamId: scope.teamId, member: latest, identity },
-                    "delegate",
-                  ).allowed
-                  ? {
-                      workspaceId: latest.workspaceId,
-                      userId: latest.userId,
-                      linearUserId: latest.linearUserId,
-                    }
-                  : null;
-              },
+              member: verifyDelegatingMember,
             }),
           }
         : {}),

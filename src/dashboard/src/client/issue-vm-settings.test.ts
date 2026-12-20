@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import {
   renderSettingsPage,
@@ -12,12 +13,14 @@ import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
 
 const ENGINE = "http://127.0.0.1:8787";
+const DEBUG_PATH = "/api/settings/issue-vm/debug";
 const RUNNER = "01JRRNNER0000000000000000A";
 const GLOBALS = [
   "window",
   "document",
   "Element",
   "HTMLElement",
+  "HTMLInputElement",
   "Event",
   "MutationObserver",
 ] as const;
@@ -37,6 +40,7 @@ let failing: Set<string>;
 let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
 let providerKeySet: boolean;
+let debug: ((body: unknown) => Response | Promise<Response>) | null;
 
 const member = () => ({
   userId: "user-2",
@@ -58,6 +62,7 @@ beforeEach(() => {
   calls = [];
   limits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
   grant = null;
+  debug = null;
   spend = {
     month: "2026-11",
     spentUsd: 40,
@@ -97,6 +102,12 @@ beforeEach(() => {
     calls.push({ method, path, body });
     if (failing.has(`${method} ${path}`))
       return Response.json({ error: "Paws is restarting." }, { status: 503 });
+    if (path === DEBUG_PATH) {
+      if (!debug) return new Response(null, { status: 404 });
+      if (method === "GET") return Response.json({ enabled: true });
+      expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
+      return debug(body);
+    }
     if (path === "/api/settings/issue-vm") {
       if (method === "PUT") {
         if (body.workspaceMax > 500)
@@ -178,6 +189,15 @@ async function mount(admin = true) {
   createIssueVmSettings().mount(root, ENGINE);
   await settle();
   return root;
+}
+
+async function mountDebug(admin = true) {
+  setSettingsAdmin(admin);
+  window.document.body.innerHTML = renderSettingsPage("debug");
+  const root = window.document.querySelector("#debug-settings");
+  createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
+  await settle();
+  return window.document.body as unknown as HTMLElement;
 }
 
 function type(root: HTMLElement, selector: string, value: string) {
@@ -543,4 +563,112 @@ test("an active grant leads the extra usage, and a spent budget stays visible", 
   const own = await mount(false);
   expect(own.querySelector("[data-spend-exhausted]")).not.toBeNull();
   expect(own.querySelector("details")).toBeNull();
+});
+
+test("Issue VMs never loads the Debug tool", async () => {
+  debug = () => Response.json({});
+  const root = await mount();
+  expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(calls.some((call) => call.path === DEBUG_PATH)).toBe(false);
+});
+
+test("debug capability is hidden when disabled and is not queried for a member", async () => {
+  const root = await mountDebug();
+  expect(root.querySelector("#issue-vm-debug")).toBeNull();
+  expect(root.textContent).toContain("diagnostics are not enabled");
+  const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
+  debug = () => Response.json({});
+  const memberRoot = await mountDebug(false);
+  expect(memberRoot.querySelector("#debug-settings")).toBeNull();
+  expect(settingsRedirect("/workspace/debug")).toBe("/settings/account");
+  expect(calls.filter((call) => call.path === DEBUG_PATH)).toHaveLength(capabilityChecks);
+});
+
+test("an admin checks and refreshes the real test issue status without starting a VM", async () => {
+  let delegated = false;
+  debug = (body) => {
+    expect(body).toEqual({ identifier: "TEST-123" });
+    return Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app/example/issue/TEST-123",
+      delegated,
+      ...(delegated
+        ? {
+            pawsUrl: "/dashboard/issues/TEST-123",
+            sessionStartedAt: Date.UTC(2026, 11, 20, 21),
+            phase: {
+              phase: "connecting",
+              provider: "hetzner",
+              since: Date.now(),
+              detail: "Waiting for runner heartbeat",
+            },
+          }
+        : {}),
+    });
+  };
+  const root = await mountDebug();
+  const panel = () => root.querySelector("#issue-vm-debug")!;
+  type(root, "#issue-vm-test-identifier", "bad");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("TEST-123");
+  expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+  type(root, "#issue-vm-test-identifier", "test-123");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("Not delegated to Paws");
+  expect(panel().textContent).toContain("Refresh status");
+  expect(panel().querySelector("a")?.getAttribute("href")).toBe(
+    "https://linear.app/example/issue/TEST-123",
+  );
+  delegated = true;
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("Connecting · Hetzner Cloud");
+  expect(panel().textContent).toContain("Waiting for runner heartbeat");
+  expect(panel().querySelector("time")?.getAttribute("datetime")).toBe("2026-12-20T21:00:00.000Z");
+  expect(panel().textContent).toContain("does not prove a fresh install");
+  expect(panel().querySelector('a[href="/dashboard/issues/TEST-123"]')).not.toBeNull();
+  expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([
+    DEBUG_PATH,
+    DEBUG_PATH,
+  ]);
+});
+
+test("editing the identifier invalidates an older response and its links", async () => {
+  const pending = Promise.withResolvers<Response>();
+  debug = () => pending.promise;
+  const root = await mountDebug();
+  type(root, "#issue-vm-test-identifier", "TEST-123");
+  await submit(root, "[data-vm-debug]");
+  const input = root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")!;
+  input.value = "TEST-124";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  pending.resolve(
+    Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app/example/issue/TEST-123",
+      delegated: true,
+    }),
+  );
+  await settle();
+  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain("Open in Linear");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")?.value).toBe("TEST-124");
+});
+
+test("tracking errors and unsafe response links do not leave a misleading run link", async () => {
+  debug = () =>
+    Response.json({
+      identifier: "TEST-123",
+      linearUrl: "https://linear.app.example.test/issue/TEST-123",
+      pawsUrl: "//example.test/dashboard/issues/TEST-123",
+      delegated: true,
+    });
+  const root = await mountDebug();
+  const panel = () => root.querySelector("#issue-vm-debug")!;
+  type(root, "#issue-vm-test-identifier", "TEST-123");
+  await submit(root, "[data-vm-debug]");
+  expect(panel().textContent).toContain("No Issue VM lifecycle has been reported yet.");
+  expect(panel().querySelector("a")).toBeNull();
+  debug = () => Response.json({ error: "The issue is out of scope." }, { status: 403 });
+  await submit(root, "[data-vm-debug]");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toBe("The issue is out of scope.");
+  expect(panel().textContent).not.toContain("Delegated to Paws.");
 });

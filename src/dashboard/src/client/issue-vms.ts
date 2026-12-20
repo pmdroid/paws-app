@@ -41,6 +41,11 @@ function issueVmStatus({ phase, state }: Pick<StatusIssueVm, "phase" | "state">)
   return phase === undefined ? STATES[state] : PHASES[phase];
 }
 
+export function issueVmPhaseLabel(phase: string): string {
+  const known: Readonly<Record<string, [ItemState, string]>> = PHASES;
+  return Object.hasOwn(known, phase) ? (known[phase]?.[1] ?? "Status unknown") : "Status unknown";
+}
+
 export function issueVmProviderLabel(provider: string): string {
   return Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider]! : provider;
 }
