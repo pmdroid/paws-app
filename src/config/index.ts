@@ -52,13 +52,11 @@ export { parsePlanningSettings, planningSettings, writePlanningSettings } from "
 export type { PlanningSettings } from "./planning";
 export {
   experimentalSettings,
-  readConnectionsGate,
-  connectionsRevisionCurrent,
   storedExperimental,
   parseExperimentalSettings,
   writeExperimentalSettings,
 } from "./experimental";
-export type { ExperimentalSettings, ConnectionsGate } from "./experimental";
+export type { ExperimentalSettings } from "./experimental";
 export {
   isLinearSessionDetail,
   linearSessionDetail,

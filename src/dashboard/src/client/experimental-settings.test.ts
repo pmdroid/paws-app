@@ -19,7 +19,6 @@ const SWITCHES = [
   "item-spend-budget",
   "agent-turn-limit",
   "move-stored-sessions",
-  "connections",
   "runner-image",
   "standalone-vms",
 ];
@@ -133,9 +132,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
     path: "/api/settings/experimental",
     body: { moveStoredSessions: true },
   });
-  expect((await flip(root, "connections", "Connections setting saved."))?.body).toEqual({
-    connections: true,
-  });
   expect((await flip(root, "runner-image", "Runner image setting saved."))?.body).toEqual({
     perMember: 2,
     workspaceMax: 10,
@@ -165,7 +161,7 @@ test("standalone VMs is hidden while exe.dev is turned off", async () => {
 test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
   const root = await mounted();
   const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(8);
+  expect(shown.length).toBe(7);
   expect(shown.every((input) => input.disabled)).toBe(true);
   expect(root.querySelector("#experimental-admin")?.textContent).toBe(
     "Only a workspace admin can change this.",
@@ -176,14 +172,9 @@ test("a member sees the switches disabled with the admin hint and sends no PUT",
   ]);
 });
 
-test("an admin can find the Connections switch while it is off", async () => {
+test("Connections is absent from Experimental settings and search", async () => {
   setSettingsAdmin(true);
   const root = await mounted("#experimental-runner-image");
-  expect(toggle(root, "connections")!.checked).toBe(false);
-  expect(root.querySelector("#experimental-connections-hint")?.textContent).toContain(
-    "Admins can set up workspace connections",
-  );
-  expect(searchSettings("connections")).toEqual([
-    { id: "experimental", name: "Experimental", section: "Connections" },
-  ]);
+  expect(toggle(root, "connections")).toBeNull();
+  expect(searchSettings("connections")).toEqual([]);
 });

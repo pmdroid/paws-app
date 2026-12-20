@@ -115,7 +115,6 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  readConnectionsGate,
   MERGE_OVERRIDES_IGNORED,
   useSettingsStore,
   SETTINGS_CONVERSION,
@@ -411,12 +410,9 @@ import { startServer } from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,
-  homeConnections,
   linearWebhookSecret,
   readAlertSettings,
 } from "./settings";
-import { openToolGrants } from "./tool-grants";
-import { openToolRegistry } from "./tool-registry";
 import {
   createLocalRetroArtifactObjects,
   createRetroArtifacts,
@@ -2420,7 +2416,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         outbox: created.outbox,
         executes: components.worker,
         pawsRoot: paths.home,
-        connectionTools: taskConnectionTools(paths.home, store),
         linearSessionDetail: () =>
           linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
         tracker,
@@ -3433,20 +3428,6 @@ function pullCommentFilter(
       }
       return { quietMs: wait.quietSeconds * 1000, maxMs: wait.maxWaitSeconds * 1000 };
     },
-  };
-}
-
-function taskConnectionTools(
-  home: string,
-  store: Db,
-): NonNullable<OrchestratorOptions["connectionTools"]> {
-  const enabled = async () => (await readConnectionsGate(home)).enabled;
-  const connections = homeConnections(home, store);
-  const grants = openToolGrants({ db: store, connections, enabled });
-  return {
-    grants,
-    enabled,
-    registry: openToolRegistry({ grants, connections, sources: [], enabled }),
   };
 }
 

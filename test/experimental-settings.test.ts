@@ -3,8 +3,6 @@ import { rmSync } from "node:fs";
 import {
   experimentalSettings,
   parseExperimentalSettings,
-  readConnectionsGate,
-  connectionsRevisionCurrent,
   storedExperimental,
   useSettingsStore,
   writeExperimentalSettings,
@@ -12,7 +10,6 @@ import {
 import {
   handleExperimentalSettingsRequest,
   handlePlanningSettingsRequest,
-  connectionsRouteClosed,
   type ExperimentalSettingsOptions,
 } from "../src/settings";
 import { tempHome } from "./helpers";
@@ -62,7 +59,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -76,7 +72,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: false,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -88,7 +83,6 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: false,
-    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
@@ -134,88 +128,12 @@ test("members read experimental switches, only admins change them, and planning 
     prLabelTool: true,
     linkedPullRequests: false,
     moveStoredSessions: true,
-    connections: false,
     pullRequestArtifacts: false,
     itemSpendBudget: false,
     agentTurnLimit: false,
     planningSessions: enabled,
   });
   expect(enabled).toBe(true);
-});
-
-test("the Connections switch is off by default, gates its routes and work, and survives a restart", async () => {
-  const home = tempHome();
-  const other = tempHome();
-  const { db, close } = await tempStore();
-  let settings = await useSettingsStore(home, sectionSettings(db));
-  const otherProcess = await useSettingsStore(other, sectionSettings(db));
-  cleanups.push(close, () => {
-    settings.release();
-    otherProcess.release();
-    rmSync(home, { recursive: true, force: true });
-    rmSync(other, { recursive: true, force: true });
-  });
-  const origin = "http://127.0.0.1:8787";
-  const path = "/api/settings/experimental";
-  const audits: string[] = [];
-  const call = async (body: unknown, role: string, headers: Record<string, string> = {}) =>
-    (await handleExperimentalSettingsRequest(
-      new Request(`${origin}${path}`, {
-        method: "PUT",
-        headers: { "content-type": "application/json", "x-paws-csrf": "csrf", ...headers },
-        body: JSON.stringify(body),
-      }),
-      {
-        home,
-        csrfToken: "csrf",
-        role,
-        audit: async (action, subject) => {
-          audits.push(`${action}: ${subject}`);
-        },
-      },
-    ))!;
-
-  expect(experimentalSettings(home).connections).toBe(false);
-  expect(await readConnectionsGate(home)).toEqual({ enabled: false, revision: 0 });
-  expect((await connectionsRouteClosed(home))?.status).toBe(404);
-
-  expect((await call({ connections: true }, "member")).status).toBe(403);
-  expect((await call({ connections: true }, "admin", { "x-paws-csrf": "wrong" })).status).toBe(403);
-  expect(
-    (await call({ connections: true }, "admin", { origin: "https://evil.example" })).status,
-  ).toBe(403);
-  expect(experimentalSettings(home).connections).toBe(false);
-  expect(audits).toEqual([]);
-
-  const on = await call({ connections: true }, "admin");
-  expect(((await on.json()) as { connections: boolean }).connections).toBe(true);
-  expect(audits).toEqual(["settings.experimental: Set Connections (experimental) from off to on"]);
-  expect(experimentalSettings(home)).toMatchObject({ connections: true });
-  expect(await connectionsRouteClosed(home)).toBeNull();
-  const started = await readConnectionsGate(home);
-  expect(started).toEqual({ enabled: true, revision: 1 });
-  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
-
-  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(true);
-
-  expect(experimentalSettings(other).connections).toBe(false);
-  expect(await readConnectionsGate(other)).toEqual(started);
-
-  await call({ connections: false }, "admin");
-  expect(experimentalSettings(other).connections).toBe(false);
-  expect(await connectionsRevisionCurrent(other, started.revision)).toBe(false);
-  expect((await connectionsRouteClosed(other))?.status).toBe(404);
-  await call({ connections: true }, "admin");
-  expect(await connectionsRevisionCurrent(home, started.revision)).toBe(false);
-  expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
-  expect(audits.at(-1)).toBe(
-    "settings.experimental: Set Connections (experimental) from off to on",
-  );
-
-  settings.release();
-  settings = await useSettingsStore(home, sectionSettings(db));
-  expect(experimentalSettings(home)).toMatchObject({ connections: true });
-  expect(await readConnectionsGate(home)).toEqual({ enabled: true, revision: 3 });
 });
 
 test("the pull request artifacts switch is off unless stored as true, and the route saves and audits it", async () => {
@@ -288,7 +206,7 @@ test("the item spend budget and agent turn limit switches are off unless stored 
   ).toMatchObject({ itemSpendBudget: true, agentTurnLimit: false });
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: "yes" })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, connections, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
+      "experimental takes prLabelTool, linkedPullRequests, moveStoredSessions, pullRequestArtifacts, itemSpendBudget or agentTurnLimit, true or false",
     );
 
   const home = tempHome();
@@ -346,10 +264,13 @@ test("the item spend budget and agent turn limit switches are off unless stored 
   ]);
 });
 
-test("retired MCP setting is ignored, preserved for rollback, and cannot be enabled by API", async () => {
+test("retired MCP and Connections settings are retained but unavailable through the API", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
-  await seedSettings(db, "[experimental]\nmcp_servers = true\n");
+  await seedSettings(
+    db,
+    "[experimental]\nmcp_servers = true\nconnections = true\nconnections_revision = 5\nslack_agent = true\nslack_agent_revision = 4\n",
+  );
   const settings = await useSettingsStore(home, sectionSettings(db));
   cleanups.push(close, () => {
     settings.release();
@@ -357,7 +278,17 @@ test("retired MCP setting is ignored, preserved for rollback, and cannot be enab
   });
   expect(experimentalSettings(home)).not.toHaveProperty("mcpServers");
   expect(() => parseExperimentalSettings({ mcpServers: true })).toThrow();
-  await writeExperimentalSettings(home, { connections: true });
-  expect(experimentalSettings(home).connections).toBe(true);
-  expect(await savedSettingsText(db)).toContain("mcp_servers = true");
+  expect(experimentalSettings(home)).not.toHaveProperty("connections");
+  expect(() => parseExperimentalSettings({ connections: true })).toThrow();
+  await writeExperimentalSettings(home, { prLabelTool: true });
+  expect(experimentalSettings(home).prLabelTool).toBe(true);
+  const saved = await savedSettingsText(db);
+  for (const line of [
+    "mcp_servers = true",
+    "connections = true",
+    "connections_revision = 5",
+    "slack_agent = true",
+    "slack_agent_revision = 4",
+  ])
+    expect(saved).toContain(line);
 });

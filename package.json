@@ -30,7 +30,6 @@
     "@agentclientprotocol/claude-agent-acp": "0.118.1",
     "@agentclientprotocol/codex-acp": "2.16.1",
     "@agentclientprotocol/sdk": "1.8.0",
-    "@aws-sdk/client-sts": "3.1189.0",
     "@electric-sql/pglite": "0.5.15",
     "@grpc/grpc-js": "1.14.7",
     "@opencode/cli": "2.5.1",

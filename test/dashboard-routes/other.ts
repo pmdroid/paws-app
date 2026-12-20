@@ -76,10 +76,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     unprobed: "GitHub setup throws on the fixture's http origin",
   }),
   api("GET", "/auth/github-attribution/callback", "delegated", "src/workspace"),
-  api("GET", "/oauth/sentry/callback", "delegated", "src/sentry", {
-    anonymous: 302,
-    publicReason: "Sentry install callback, checked by its session-bound state",
-  }),
   api("GET POST", "/onboard/:id", "delegated", "src/onboarding", {
     anonymous: 404,
     publicReason: "onboarding link, checked by its token",
@@ -103,7 +99,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     ["/webhooks/*", "src/server", 404],
     ["/webhooks/linear", "src/linear", 404],
     ["/webhooks/github", "src/github", 404],
-    ["/webhooks/sentry", "src/sentry", 401],
   ].map(([pattern, owner, anonymous]) =>
     api("POST", pattern as string, "preserved", owner as string, {
       anonymous: anonymous as number,

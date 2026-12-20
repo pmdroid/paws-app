@@ -1,5 +1,4 @@
 export default [
-  "sentry",
   "credentials",
   "issue-vm",
   "infra-costs",
