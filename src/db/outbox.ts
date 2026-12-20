@@ -37,7 +37,7 @@ import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
 
-const OUTBOX_TARGETS = ["linear", "github"] as const;
+const OUTBOX_TARGETS = ["linear", "github", "webhook"] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
@@ -51,6 +51,15 @@ export const DEFAULT_OUTBOX_MAX_ATTEMPTS = 5;
 const LINEAR_OUTBOX_NOT_BEFORE = "linear_outbox_not_before";
 const WAITING_FOR_ANSWER = "Waiting for a Linear question to close.";
 export const LINEAR_PROGRESS_INTERVAL_MS = 30_000;
+
+export class OutboxFinalDisposition extends Error {
+  constructor(
+    readonly status: "dead" | "dropped",
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export class OutboxQuestionHold extends Error {
   constructor(readonly drop: boolean) {
@@ -659,6 +668,27 @@ export function* retryOutboxSteps(
       );
       outboxReadyAt(q, now);
     }
+    return { reasked: false };
+  }
+  if (error instanceof OutboxFinalDisposition) {
+    yield* q.exec(
+      q.orm
+        .update(outbox)
+        .set({
+          status: error.status,
+          lockedBy: null,
+          lockedUntil: null,
+          error: error.message,
+        })
+        .where(
+          and(
+            eq(outbox.id, row.id),
+            eq(outbox.status, "pending"),
+            heldBy(q, row.lockedBy),
+            eq(outbox.attempts, row.attempts),
+          ),
+        ),
+    );
     return { reasked: false };
   }
   const retryAfter =

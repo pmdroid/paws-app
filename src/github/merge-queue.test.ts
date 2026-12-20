@@ -30,7 +30,7 @@ function harness(options: { branches?: string[]; failing?: boolean; pending?: bo
       return fakeRequiredChecks(request) ?? { status: 404, body: {} };
     },
   };
-  const pass = (queued: boolean) =>
+  const pass = (queued: boolean, beforeEnqueue?: () => Promise<void>) =>
     githubQueueMerge({
       owner: "acme",
       repo: "platform",
@@ -39,6 +39,7 @@ function harness(options: { branches?: string[]; failing?: boolean; pending?: bo
       client,
       tokenProvider: { tokenFor: async () => "ghs_test" } as never,
       queued,
+      beforeEnqueue,
     });
   return { queue, client, pass };
 }
@@ -99,6 +100,18 @@ describe("GitHub merge queue", () => {
       failedChecks: [{ name: "test", url: "https://ci.example/1" }],
     });
     expect(queue.enqueued).toEqual([]);
+  });
+
+  test("the readiness callback runs only for an exact green candidate before enqueue", async () => {
+    for (const options of [{ pending: true }, { failing: true }, {}]) {
+      const { queue, pass } = harness(options);
+      let ready = 0;
+      const result = await pass(false, async () => {
+        expect(queue.enqueued).toHaveLength(0);
+        ready++;
+      });
+      expect(ready).toBe(result.outcome === "queued" ? 1 : 0);
+    }
   });
 
   test("a removal is reported once Paws saw the pull request queued", async () => {

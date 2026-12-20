@@ -21,10 +21,12 @@ import { createAlertSettings } from "./alert-settings";
 import { createTelemetrySettings } from "./telemetry-settings";
 import { createTimeLimitSettings } from "./time-limit-settings";
 import { createItemLimitSettings } from "./item-limit-settings";
+import { createWebhookSettings } from "./webhook-settings";
 import { mountRepositorySettings } from "./repository-settings";
 
 export function createSettingsMounts(paint: () => void) {
   const settings = createAgentSettings(paint);
+  const webhooks = createWebhookSettings();
   const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
   const hookSettings = createHookSettings();
@@ -51,6 +53,7 @@ export function createSettingsMounts(paint: () => void) {
     mount(engine: string) {
       mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
       mountRepositorySettings(engine);
+      webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
       if (overviewRoot) overview.mount(overviewRoot, engine);
       const settingsRoot = document.querySelector<HTMLElement>("#agent-settings");
