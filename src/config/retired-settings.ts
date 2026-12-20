@@ -32,8 +32,22 @@ function retireVmSettings(sections: SettingSections): SettingSections {
   return sections;
 }
 
+/** `[merge]` keys with no setting behind them any more. */
+const RETIRED_MERGE_KEYS = new Set(["review_wait_max_seconds", "ci_fix_attempts", "projects"]);
+
+/**
+ * Drops the review wait, the saved CI fix attempts and the project lane overrides from `[merge]`,
+ * and reads the GitHub merge queue order as the default merge queue order.
+ */
 function retireMergeSettings(sections: SettingSections): SettingSections {
-  return sections;
+  const merge = sectionTable(sections, "merge");
+  if (merge === undefined) return sections;
+  const next: Table = {};
+  for (const [key, value] of Object.entries(merge)) {
+    if (RETIRED_MERGE_KEYS.has(key.toLowerCase())) continue;
+    next[key] = key.toLowerCase() === "order" && value === "github-queue" ? "queue" : value;
+  }
+  return withSection(sections, "merge", next);
 }
 
 /** The startup settings upgrade: legacy member VM sections, then the retired settings. */

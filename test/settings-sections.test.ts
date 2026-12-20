@@ -27,7 +27,7 @@ mirrors = true
 
 [merge]
 order = "ci-green"
-ci_fix_attempts = 4
+parallel = 2
 
 [merge.repositories."acme/app"]
 packages = ["apps/*"]
