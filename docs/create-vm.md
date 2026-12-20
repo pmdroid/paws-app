@@ -107,3 +107,34 @@ The auth key never appears on a command line. The VM makes a fresh RSA key in it
 Without a saved Tailscale auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` ends in `.ts.net` and the key is missing, Create VM refuses before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
 
 If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve <host>` usually means MagicDNS is off for the tailnet. `<url> did not answer` usually means the ACL does not let `tag:paws-runner` reach port 8787.
+
+### Hetzner Cloud adapter smoke
+
+This smoke uses the Hetzner plugin without starting Paws. It tests the provider's firewall, create, shutdown, wake and cleanup, not installation or runner enrollment. The default is a dry run with no API requests.
+
+```sh
+bun --no-env-file scripts/verify-vm-provider-hetzner.ts
+PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
+  bun --no-env-file scripts/verify-vm-provider-hetzner.ts --live \
+  --firewall-id YOUR_FIREWALL_ID --max-monthly-eur YOUR_APPROVED_LIMIT
+```
+
+Set `PAWS_VM_SMOKE_HETZNER_TOKEN` locally with a read/write token from a dedicated disposable project with no servers or primary IPs. Don't run this concurrently or use a production project. Create an empty-rule Cloud Firewall in that project and supply its numeric ID. The smoke uses one CX23 with Ubuntu 24.04 in Falkenstein, no private network, and no guest workloads or secrets. It checks the current gross monthly server and IP list prices against your EUR limit before creating anything. This is a price check, not a provider-side billing cap; abandoned resources keep accruing charges.
+
+Keep the recovery name printed before create. If cleanup is unverified or the process is interrupted, check that exact server name and its `paws-installation` label in the dedicated project, and check the printed primary IP IDs or the project's IP inventory. Clean up only resources from this run. A successful receipt verifies both IP IDs and the server are gone. Run `bun test test/vm-provider-hetzner-smoke.test.ts` to verify the command without a token or spend.
+
+### Boat adapter smoke
+
+The Boat smoke uses one `small` sandbox outside Paws, checks its managed inbound policy after create and resume, runs a fixed guest command, and verifies the exact sandbox is gone.
+
+```sh
+bun --no-env-file scripts/verify-vm-provider-boat.ts  # dry run, no API requests
+PAWS_VM_SMOKE_CONFIRM=create-one-disposable-vm \
+  PAWS_VM_SMOKE_BOAT_WALLET=dedicated-no-auto-top-up \
+  bun --no-env-file scripts/verify-vm-provider-boat.ts --live \
+  --org YOUR_TEAM_ID --hourly-usd CURRENT_SMALL_RATE --max-usd YOUR_APPROVED_LIMIT
+```
+
+Set `PAWS_VM_SMOKE_BOAT_TOKEN` locally to a narrowly scoped token for an empty, disposable organization wallet. Verify auto top-up is off, and enter the current hourly USD rate for [Boat's small size](https://docs.boat.dev/pricing). Ensure the test organization's default environment has no repository or setup scripts; the smoke requests no environment secrets. The policy gives each of the two starts a 600-second auto-stop and checks their estimated compute cost against your limit before create. The estimate is not a provider-side spending cap and does not cover an existing plan fee, future rate changes or a failed cleanup.
+
+Keep the organization, sandbox name and label printed before create. If the process is interrupted or reports unverified cleanup, use those exact identifiers in the same organization; do not rerun create or use a broad prefix to clean up. Run `bun test test/vm-provider-boat-smoke.test.ts` to verify the command without a token or spend.
