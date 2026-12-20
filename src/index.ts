@@ -2088,7 +2088,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
   const verifyDelegatingMember = async (
     scope: HootIssueScope,
-    principal: WorkspacePrincipal,
+    principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
   ) => {
     if (!workspace || !linear.memberships || linearReconnect || (await linearRevoked()))
