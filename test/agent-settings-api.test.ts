@@ -125,6 +125,41 @@ describe("local agent settings API", () => {
     });
   });
 
+  test("GET shows the environment's reviewer fallback and helper with their variables", async () => {
+    const { options } = fixture();
+    useMemorySettings(
+      options.home,
+      "",
+      loadDeploymentDefaults({
+        PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
+        PAWS_DEFAULT_HELPER_AGENT: "codex",
+        PAWS_DEFAULT_HELPER_MODEL: "gpt-5.4",
+      }),
+    );
+    const body = (await (await handleAgentSettingsRequest(request(), options))!.json()) as {
+      defaults: Record<string, unknown>;
+    };
+    expect(body.defaults.reviewerFallback).toEqual({
+      agent: "claude",
+      model: null,
+      source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
+    });
+    expect(body.defaults.helper).toEqual({
+      agent: "codex",
+      model: "gpt-5.4",
+      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
+    });
+    const saved = await handleAgentSettingsRequest(
+      request(undefined, "PUT", { failoverContext: "full" }),
+      options,
+    );
+    expect(saved?.status).toBe(200);
+    expect(await saved!.json()).toMatchObject({
+      failoverContext: "full",
+      defaults: { helper: { agent: "codex", model: "gpt-5.4" } },
+    });
+  });
+
   test("a save from a stale revision is refused and the newer file is kept", async () => {
     const { options } = fixture();
     useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');

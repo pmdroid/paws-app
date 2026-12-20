@@ -805,8 +805,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
+  // The upgrade drops saved reviewer fallback and helper defaults; journal what it dropped.
+  let ignoredDefaults: string | undefined;
   try {
-    await store.transaction((q) => convertConfigSettingsSteps(q, SETTINGS_CONVERSION));
+    await store.transaction((q) =>
+      convertConfigSettingsSteps(q, {
+        ...SETTINGS_CONVERSION,
+        upgrade: (sections) => {
+          ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
+          return SETTINGS_CONVERSION.upgrade(sections);
+        },
+      }),
+    );
   } catch (error) {
     await database.close();
     throw error;
@@ -831,7 +841,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     throw error;
   });
-  const ignoredDefaults = ignoredAgentDefaults(readSettingSections(paths.home)["agents"]);
   if (ignoredDefaults) journal(ignoredDefaults);
   runtime = (await browserSetupRuntime(store, loadRuntime(envSource), envSource)).runtime;
   let refreshTelemetry: (() => Promise<void>) | undefined;

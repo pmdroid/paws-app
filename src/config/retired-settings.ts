@@ -21,7 +21,12 @@ export function sectionTable(sections: SettingSections, name: string): Table | u
 // values never block reading the settings.
 
 function retireAgentSettings(sections: SettingSections): SettingSections {
-  return sections;
+  const agents = sectionTable(sections, "agents");
+  const defaults = agents && sectionTable(agents, "defaults");
+  if (!agents || !defaults || !("reviewer_fallback" in defaults || "helper" in defaults))
+    return sections;
+  const { reviewer_fallback: _fallback, helper: _helper, ...kept } = defaults;
+  return withSection(sections, "agents", withSection(agents, "defaults", kept));
 }
 
 function retireLimitSwitches(sections: SettingSections): SettingSections {
