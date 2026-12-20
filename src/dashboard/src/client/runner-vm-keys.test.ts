@@ -25,7 +25,7 @@ const settle = async () => {
 type Check = { state: string; message: string; facts: unknown[]; checkedAt: number };
 type Vm = { vmName: string; runnerId: string | null; step: string; failure?: string | null };
 type Entry = { set: boolean; off?: boolean; vms?: Vm[]; check: Check | null };
-type Status = Record<"exe-dev" | "boat" | "instabox" | "tailscale", Entry> & {
+type Status = Record<"exe-dev" | "boat" | "tailscale", Entry> & {
   nextCheckAt: number | null;
 };
 const check = (state: string, message = `${state} message`): Check => ({
@@ -37,7 +37,6 @@ const check = (state: string, message = `${state} message`): Check => ({
 const none = (): Status => ({
   "exe-dev": { set: false, off: false, check: null },
   boat: { set: false, off: false, check: null },
-  instabox: { set: false, off: false, check: null },
   tailscale: { set: false, check: null },
   nextCheckAt: null,
 });
@@ -115,13 +114,11 @@ test("each provider state shows its badge with an icon and a word", async () => 
     ],
     check: check("rejected", "boat refused the key."),
   };
-  status.instabox = { set: true, off: false, vms: [], check: check("unreachable") };
   status.tailscale = { set: true, check: check("limited") };
   const { root, badge, card } = await mount(status);
   expect(window.document.querySelector("h1")?.textContent).toBe("Runner VMs");
   expect(badge("exe-dev")).toBe("✓Working");
   expect(badge("boat")).toBe("✕Key rejected");
-  expect(badge("instabox")).toBe("⚠Can't reach");
   expect(badge("tailscale")).toBe("!Limited");
   expect(card("boat").querySelector('[role="alert"]')?.textContent).toBe("boat refused the key.");
   expect(card("exe-dev").querySelector('[role="alert"]')).toBeNull();
@@ -130,32 +127,19 @@ test("each provider state shows its badge with an icon and a word", async () => 
   expect(card("boat").textContent).toContain("boat-runner");
   expect(card("boat").textContent).toContain("4 CPUs · 8 GB");
   expect(card("boat").textContent).toContain("vm-2Size not reportedinstall");
-  expect(card("instabox").textContent).toContain("No runners on InstaBox.");
   expect(card("exe-dev").textContent).toContain("Runners could not be listed.");
   expect(card("tailscale").querySelector("[data-provider-on]")).toBeNull();
   expect(card("tailscale").textContent).toContain("can't be turned off");
   expect(root.querySelector("[data-vm-summary]")?.textContent).toContain(
-    "1 of 3 VM providers working.",
+    "1 of 2 VM providers working.",
   );
 
   const off = none();
   off.boat = { set: true, off: true, check: check("working") };
-  off.instabox = {
-    set: false,
-    off: false,
-    vms: [
-      { vmName: "ibx-1", runnerId: null, step: "failed", failure: "InstaBox refused the size" },
-    ],
-    check: null,
-  };
   const second = await mount(off);
   expect(second.badge("boat")).toBe("○Off");
-  expect(second.badge("instabox")).toBe("–Not connected");
-  expect(second.card("instabox").querySelector("[data-connect-open]")?.textContent).toBe("Connect");
-  expect(second.card("instabox").textContent).toContain("ibx-1");
-  expect(second.card("instabox").querySelector("[data-vm-failure]")?.textContent).toBe(
-    "InstaBox refused the size",
-  );
+  expect(second.root.querySelector('[data-vm-provider="instabox"]')).toBeNull();
+  expect(second.root.querySelector('[data-connect-open="instabox"]')).toBeNull();
 });
 
 test("Check now posts to the check route and repaints the card", async () => {
@@ -169,21 +153,18 @@ test("Check now posts to the check route and repaints the card", async () => {
 
 test("the switch sends PUT and shows the new state", async () => {
   const status = none();
-  status.instabox = { set: true, off: false, check: check("working") };
+  status.boat = { set: true, off: false, check: check("working") };
+  status.boat = { set: true, off: false, check: check("working") };
   const { root, calls, badge } = await mount(status);
-  const input = root.querySelector<HTMLInputElement>('[data-provider-on="instabox"]')!;
+  const input = root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!;
   expect(input.checked).toBe(true);
   input.checked = false;
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await settle();
-  expect(calls).toEqual([
-    ["PUT", "/api/settings/vm-providers", { provider: "instabox", off: true }],
-  ]);
-  expect(badge("instabox")).toBe("○Off");
-  expect(root.querySelector<HTMLInputElement>('[data-provider-on="instabox"]')!.checked).toBe(
-    false,
-  );
-  expect(root.textContent).toContain("InstaBox is off for new VMs.");
+  expect(calls).toEqual([["PUT", "/api/settings/vm-providers", { provider: "boat", off: true }]]);
+  expect(badge("boat")).toBe("○Off");
+  expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(false);
+  expect(root.textContent).toContain("boat is off for new VMs.");
 });
 
 test("connecting a provider saves the key, shows the check result and offers the switch", async () => {
@@ -233,41 +214,33 @@ test("Replace key shows the check message and Remove key disconnects", async () 
   expect(badge("tailscale")).toBe("–Not connected");
 });
 
-test("unused providers wait under Connect provider and open one flow at a time", async () => {
+test("only active providers are offered in Connect provider", async () => {
   const status = none();
   status.boat = { set: true, off: false, vms: [], check: check("working") };
-  const { root, card, click } = await mount(status, () => check("working", "InstaBox is fine."));
+  const { root, card, click } = await mount(status, () => check("working", "exe.dev is fine."));
   const section = (id: string) => root.querySelector(`#${id}`)!.closest("section")!;
   expect(
     [...section("vm-connect-heading").querySelectorAll("[data-connect-open]")].map(
       (b) => b.textContent,
     ),
-  ).toEqual(["exe.dev", "InstaBox"]);
-  expect(root.querySelectorAll("[data-vm-provider]").length).toBe(2);
-  expect(root.textContent).not.toContain("machines:read");
-  await click('[data-connect-open="instabox"]');
+  ).toEqual(["exe.dev"]);
+  await click('[data-connect-open="exe-dev"]');
   expect(root.querySelectorAll("[data-connect]").length).toBe(1);
   expect(section("vm-connect-heading").querySelector("[data-connect-open]")).toBeNull();
-  expect(card("instabox").textContent).toContain("machines:read");
-  const input = root.querySelector<HTMLInputElement>("#runner-vm-instabox")!;
-  input.value = "ibx";
+  const input = root.querySelector<HTMLInputElement>("#runner-vm-exeDev")!;
+  input.value = "example";
   input.form!.dispatchEvent(
     new window.Event("submit", { bubbles: true, cancelable: true }) as never,
   );
   await settle();
-  expect(card("instabox").querySelector("[data-connect-result]")?.textContent).toContain(
-    "InstaBox is fine.",
+  expect(card("exe-dev").querySelector("[data-connect-result]")?.textContent).toContain(
+    "exe.dev is fine.",
   );
-  expect(root.querySelectorAll('[data-provider-on="instabox"]').length).toBe(1);
   await click("[data-cancel]");
   expect(
-    section("vm-providers-heading").querySelector('[data-vm-provider="instabox"]'),
+    section("vm-providers-heading").querySelector('[data-vm-provider="exe-dev"]'),
   ).not.toBeNull();
-  expect(
-    [...section("vm-connect-heading").querySelectorAll("[data-connect-open]")].map(
-      (b) => b.textContent,
-    ),
-  ).toEqual(["exe.dev"]);
+  expect(root.querySelector("#vm-connect-heading")).toBeNull();
 });
 
 test("a VM stays listed after its key is removed and failures reach the summary", async () => {

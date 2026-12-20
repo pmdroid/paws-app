@@ -1,10 +1,5 @@
 export default [
-  "aws-connection",
-  "datadog-federation",
-  "connections",
-  "slack-model",
   "alerts",
-  "slack",
   "agent-catalog",
   "runner-placement",
   "repository-config",
@@ -22,5 +17,4 @@ export default [
   "runner-transcript-config",
   "runner-protocol",
   "telemetry",
-  "mcp-servers",
 ];

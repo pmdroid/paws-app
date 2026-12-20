@@ -1770,27 +1770,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         throw new Error("Runner helper lease differs from the admitted command.");
       return result;
     },
-    async helperRequest(
-      id: string,
-      request: { requestId: string; name: string; arguments: Record<string, unknown> },
-    ) {
-      helperCommand(id, true);
-      return z
-        .strictObject({ text: z.string(), isError: z.boolean().optional() })
-        .parse(
-          await authenticated(
-            `/v1/helper-commands/${encodeURIComponent(id)}/request`,
-            "POST",
-            request,
-            undefined,
-            45_000,
-          ),
-        );
-    },
     async helperRepositoryCredential(id: string, repository: string) {
       const command = helperCommand(id);
       if (
-        (command.purpose !== "slack_reply" && command.purpose !== "consult") ||
+        command.purpose !== "consult" ||
         !command.repositories ||
         !RunnerRepositoryNameSchema.safeParse(repository).success
       )

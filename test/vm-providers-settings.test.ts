@@ -80,7 +80,6 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
   expect(await (await providers(new Request(`${base}/vm-providers`))).json()).toEqual({
     "exe-dev": empty,
     boat: empty,
-    instabox: empty,
     tailscale: { set: false, check: null },
     nextCheckAt: 5_000_000,
   });
@@ -148,9 +147,9 @@ test("overlapping toggles of different providers both stay saved", async () => {
   const { configPath, providers } = await instance();
   await Promise.all([
     providers(send("PUT", "/vm-providers", { provider: "boat", off: true })),
-    providers(send("PUT", "/vm-providers", { provider: "instabox", off: true })),
+    providers(send("PUT", "/vm-providers", { provider: "exe-dev", off: true })),
   ]);
-  expect(loadSettings(configPath).vmSizes?.offProviders?.toSorted()).toEqual(["boat", "instabox"]);
+  expect(loadSettings(configPath).vmSizes?.offProviders?.toSorted()).toEqual(["boat", "exe-dev"]);
 });
 
 test("saving a key returns its check result beside the set flags", async () => {
@@ -192,6 +191,5 @@ test("GET with a workspace lists each provider's runner VMs, whatever Create VM'
   expect(body["exe-dev"]!.vms).toEqual([
     { vmName: "vm-2", runnerId: null, step: "failed", failure: "exe.dev refused" },
   ]);
-  expect(body.instabox!.vms).toEqual([]);
   expect(body.tailscale!.vms).toBeUndefined();
 });

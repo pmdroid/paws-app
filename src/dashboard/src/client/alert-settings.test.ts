@@ -12,7 +12,6 @@ let window: Window;
 const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let calls: { method: string; body: unknown }[];
-let channels: Response;
 let healthAlerts: Response;
 
 beforeEach(() => {
@@ -26,30 +25,13 @@ beforeEach(() => {
   window.document.head.innerHTML = '<meta name="paws-csrf" content="token-1">';
   calls = [];
   healthAlerts = Response.json([]);
-  const stored = {
-    slack: {
-      enabled: true,
-      channelId: "C1",
-      channelName: "alerts",
-      minSeverity: "critical",
-      sendCleared: true,
-    },
-    muted: [],
-  };
-  channels = Response.json({
-    channels: [
-      { id: "C1", name: "alerts", isMember: true },
-      { id: "C2", name: "ops", isMember: false },
-    ],
-  });
+  const stored = { muted: [] };
   globalThis.fetch = (async (url: URL | string, init: RequestInit = {}) => {
     const path = new URL(String(url), ENGINE).pathname;
     if (path === "/api/alerts") return healthAlerts;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method: init.method ?? "GET", body });
-    if (path.endsWith("/slack-channels")) return channels;
-    if (path.endsWith("/test"))
-      return Response.json({ ok: false, error: "not_in_channel" }, { status: 502 });
+    expect(path).toBe("/api/settings/alerts");
     return Response.json({ ...(body ?? stored), kinds: KINDS });
   }) as typeof fetch;
 });
@@ -85,13 +67,10 @@ const submit = (root: HTMLElement) =>
     .querySelector("#alert-settings-form")!
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
 
-test("the page loads the settings and channels", async () => {
+test("the page loads current muted settings", async () => {
   const root = await mounted();
   expect(root.textContent).toContain("No active alerts.");
-  expect(root.querySelector('#alerts-channel option[value="C2"]')?.textContent).toBe(
-    "#ops · Paws isn't in this channel",
-  );
-  expect(root.querySelector<HTMLSelectElement>("#alerts-channel")!.value).toBe("C1");
+  expect(root.querySelector('[name="mute:merge_stalled"]')).not.toBeNull();
   expect(save(root).disabled).toBe(true);
 });
 
@@ -111,7 +90,6 @@ test("Active shows critical and warning alerts above the settings form", async (
   const root = await mounted();
   expect(Array.from(root.querySelectorAll("h2"), (heading) => heading.textContent)).toEqual([
     "Active",
-    "Slack",
     "Muted",
   ]);
   const alerts = root.querySelector(".health-alerts")!;
@@ -123,14 +101,12 @@ test("Active shows critical and warning alerts above the settings form", async (
   expect(save(root).disabled).toBe(true);
 });
 
-test("saving Slack and muted settings still works when active alerts fail to load", async () => {
+test("saving muted settings still works when active alerts fail to load", async () => {
   healthAlerts = new Response(null, { status: 503 });
   const root = await mounted();
   expect(root.querySelector(".settings-message.err")?.textContent).toBe(
     "Alerts couldn't be loaded.",
   );
-  change(root, "#alerts-channel", (input) => (input.value = "C2"));
-  change(root, "#alerts-severity", (input) => (input.value = "warning"));
   change(root, '[name="mute:merge_stalled"]', (input) => (input.checked = true));
   expect(save(root).disabled).toBe(false);
   submit(root);
@@ -138,27 +114,10 @@ test("saving Slack and muted settings still works when active alerts fail to loa
   expect(calls.at(-1)).toMatchObject({
     method: "PUT",
     body: {
-      slack: { channelId: "C2", channelName: "ops", minSeverity: "warning" },
       muted: ["merge_stalled"],
     },
   });
   expect(save(root).disabled).toBe(true);
-});
-
-test("a test failure with not_in_channel shows the invite text", async () => {
-  const root = await mounted();
-  root.querySelector<HTMLButtonElement>("[data-alerts-test]")!.click();
-  await until(() => root.querySelector('[data-alerts-test-result][role="alert"]') !== null);
-  expect(root.querySelector("[data-alerts-test-result]")?.textContent).toContain(
-    "Invite @Paws to #alerts",
-  );
-});
-
-test("without a Slack connection the section links to Connect Slack", async () => {
-  channels = Response.json({ ok: false, error: "slack_not_connected" }, { status: 400 });
-  const root = await mounted();
-  expect(root.querySelector("#alerts-channel")).toBeNull();
-  expect(root.querySelector("a")?.textContent).toBe("Connect Slack");
 });
 
 test("non-admins don't see the page", () => {

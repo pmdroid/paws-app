@@ -47,36 +47,23 @@ const linear = {
   ...{ scope: null, actor: "app" as const },
 };
 
-test("grants move from credential into secret under their own names", async () => {
+test("startup moves Linear grants and leaves retired Slack ciphertext untouched", async () => {
   const { db, dir, legacy, rows } = await setup();
   await legacy("linear", "installation", JSON.stringify(linear));
   await legacy("slack", "W1", JSON.stringify({ accessToken: "marker-slack", teamId: "T1" }));
   await legacy("slack", "team:T1", "W1");
 
-  expect(await moveCredentialGrants(db, dir)).toBe(3);
+  const before = await rows();
+  expect(await moveCredentialGrants(db, dir)).toBe(1);
   expect(await readStoredToken(db, dir)).toMatchObject(linear);
-  const slack = await db.run((q) => scopedCredentialsSteps(q, dir, "slack"));
-  const moved = slack.map(({ workspace, version, updatedAt }) => [workspace, version, updatedAt]);
-  expect(moved.sort()).toEqual([
-    ["W1", 1, 1234],
-    ["team:T1", 1, 1234],
-  ]);
-  const owner = { kind: "slack" as const, workspace: "team:T1" };
-  expect((await db.run((q) => readScopedCredentialSteps(q, dir, owner)))?.value).toBe("W1");
   const names = await db.run((q) => q.all(q.orm.select().from(q.t.secret)));
-  expect(names.map((row) => row.name).sort()).toEqual([
-    "oauth-linear-installation",
-    "oauth-slack-W1",
-    "oauth-slack-team-T1",
-  ]);
+  expect(names.map((row) => row.name)).toEqual(["oauth-linear-installation"]);
   expect(JSON.stringify(names)).not.toContain("marker-");
-  expect(
-    (await rows()).map(({ kind, workspace, ciphertext }) => [kind, workspace, ciphertext]),
-  ).toEqual([
-    ["linear", "installation", ""],
-    ["slack", "W1", ""],
-    ["slack", "team:T1", ""],
-  ]);
+  const after = await rows();
+  expect(after.filter((row) => row.kind === "slack")).toEqual(
+    before.filter((row) => row.kind === "slack"),
+  );
+  expect(after.find((row) => row.kind === "linear")?.ciphertext).toBe("");
   expect(await moveCredentialGrants(db, dir)).toBe(0);
 });
 

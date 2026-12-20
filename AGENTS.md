@@ -42,11 +42,9 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
 | `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/aws-connection`                                     | AWS role connection, verified STS sessions and the role template      |
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
-| `src/connections`                                        | Workspace connections: identities, sealed secrets, refresh and revoke |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
 | `src/credentials`                                        | Secret file access and credential refresh                             |
@@ -76,7 +74,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
 | `src/member-vm`                                          | Member VM provisioning, persistence and HTTP routes                   |
 | `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
-| `src/mcp-servers`                                        | Admin-configured MCP servers and their read-only host tools           |
 | `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                                         | Onboarding routes and reconnection                                    |
 | `src/probe-collector`                                    | Runner probe collection and result storage                            |
@@ -123,14 +120,10 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
 | `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
 | `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
-| `src/slack`                                              | Slack OAuth, identity, authorization and webhooks                     |
-| `src/slack-model`                                        | Slack agent model provider: settings, key, check and chat tool loop   |
 | `src/storage-cleanup`                                    | Admin cleanups: preview, run, daily schedule and history              |
 | `src/storage-backfill`                                   | Copying a host's Linear and retro files into shared storage           |
 | `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
 | `src/telemetry`                                          | OTLP export: settings, header secret, exporters and export status     |
-| `src/tool-grants`                                        | Shared tool grants by destination and resource, and their audit       |
-| `src/tool-registry`                                      | Authorized native and MCP read tools bound to one request             |
 | `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |
@@ -138,6 +131,14 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/worktree-checkout`                                  | Worktree checkout and folder exclusion policies                       |
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
+
+Put each shipped built-in under its own named directory inside the plugins module's `builtins/` folder. It may import files in its own directory, the plugin API at `src/plugins/api.ts`, and external packages. The `plugin-import-boundary` test checks imports and re-exports in CI; dynamic imports and direct require calls must use literal paths. This is an architecture check, not runtime isolation; only install operator-trusted in-process code.
+
+Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It uses the existing fake provider and fake HTTP responses; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database. The disabled startup path keeps the legacy driver. Changes to the plugin switch take effect for VM routing at restart.
+
+VM plugins own provider lifecycle calls and the runner setup strategy. A remote-exec bootstrap starts and polls the host-bound shared installer; a first-boot bootstrap renders the provider payload from trusted inputs. Paws owns the create claim, deadlines, enrollment, and worker eligibility. A return from installation isn't proof of a registered runner. A create-only payload is immutable for that provider resource during recovery: track the original non-secret issuance reference and expiry, not the bearer or payload, and never boot a recovered VM as if a new token had been installed.
+
+Run each other VM adapter separately with `bun test test/vm-provider-boat.test.ts` or `bun test test/vm-provider-hetzner.test.ts`. Both default to offline, synthetic provider responses. Boat sets `boat-only` with an empty allowlist at create, and verifies enforcement before runner setup. This blocks public inbound while retaining Boat's authenticated management transport. Hetzner first verifies and attaches the dedicated empty-rule Cloud Firewall, waits for it to apply before boot, and disallows private network attachments. The Hetzner adapter is not a placement option until Paws supplies a host-generated, bounded outbound enrollment flow. Do not send live credentials in startup data or provision a real host as part of the tests.
 
 `src/core` does not open the database and does not talk to Linear. `transition()` is pure. The single writer that commits a transition, outbox rows, and jobs in one transaction comes later; call `transition()` and do not add a second state machine.
 

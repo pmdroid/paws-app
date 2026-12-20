@@ -1,12 +1,19 @@
+import { renderIssueViewPreference } from "./issue-view-preference";
 import { routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
   {
     id: "account",
     name: "Your account",
-    description: "Manage your sign-in and public GitHub credit.",
+    description: "Manage your sign-in, display preferences and public GitHub credit.",
 
-    sections: ["Linear account", "Sign out", "Linear updates", "GitHub credit"],
+    sections: [
+      "Issue detail view",
+      "Linear account",
+      "Sign out",
+      "Linear updates",
+      "GitHub credit",
+    ],
   },
   {
     id: "agent-accounts",
@@ -118,8 +125,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "alerts",
     name: "Alerts",
-    description: "Configure Slack delivery and mute individual alert kinds.",
-    sections: ["Slack", "Muted"],
+    description: "View active alerts and mute individual alert kinds.",
+    sections: ["Active", "Muted"],
   },
   {
     id: "telemetry",
@@ -168,23 +175,7 @@ export const WORKSPACE_PAGES = [
     name: "Integrations",
     description: "Connect the services your workspace uses.",
 
-    sections: ["GitHub", "Configure the GitHub App", "Slack", "Linked members", "Prerequisites"],
-  },
-  {
-    id: "mcp-servers",
-    name: "MCP servers",
-    description:
-      "Connect MCP servers such as Datadog or Sentry. Agents get only the read-only tools you allow.",
-
-    sections: ["Header values", "Fetch tools", "Allowed tools", "Slack channel"],
-  },
-  {
-    id: "slack-agent",
-    name: "Slack agent",
-    description:
-      "Choose a model for Slack chat, test it, and select it or your runners as the backend.",
-
-    sections: ["Model", "API key", "Test and activate", "Return to the runner"],
+    sections: ["GitHub", "Configure the GitHub App", "Prerequisites"],
   },
   {
     id: "performance",
@@ -224,8 +215,6 @@ export const WORKSPACE_PAGES = [
       "Pull request label tool",
       "Continue linked pull requests",
       "Move waiting work to a free runner",
-      "MCP servers",
-      "Slack agent and connections",
       "Runner image",
       "Standalone VMs",
     ],
@@ -239,61 +228,9 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-type Experiment = "mcpServers" | "slackAgent";
-const experimentsShown: Record<Experiment, boolean> = { mcpServers: false, slackAgent: false };
-/**
- * Workspace pages that exist only while their experimental switch is on. A page behind
- * `slackAgent` is also closed to direct links; MCP servers keeps its earlier behaviour.
- */
-const PAGE_EXPERIMENT: Partial<Record<string, Experiment>> = {
-  overview: "slackAgent",
-  "mcp-servers": "mcpServers",
-  "slack-agent": "slackAgent",
-};
-const pageShown = (page: string | null | undefined) => {
-  const experiment = PAGE_EXPERIMENT[page ?? ""];
-  return experiment === undefined || experimentsShown[experiment];
-};
-const closedToLinks = (page: string | null | undefined) =>
-  PAGE_EXPERIMENT[page ?? ""] === "slackAgent" && !experimentsShown.slackAgent;
-const closedLanding = (page: string | null | undefined): SettingsPage =>
-  settingsAdmin && isWorkspacePage(page) ? "agents" : "account";
-export const userSettingsPages = () =>
-  USER_SETTINGS_PAGES.filter((page) => !closedToLinks(page.id));
-let shownWorkspacePages: readonly (typeof WORKSPACE_PAGES)[number][] = WORKSPACE_PAGES.filter(
-  (page) => pageShown(page.id),
-);
-const pageListeners = new Set<() => void>();
+export const userSettingsPages = () => USER_SETTINGS_PAGES;
+export const workspacePages = () => WORKSPACE_PAGES;
 
-/** Workspace pages in the menu: a page behind an experimental switch only while it is on. */
-export function workspacePages(): readonly (typeof WORKSPACE_PAGES)[number][] {
-  return shownWorkspacePages;
-}
-
-export function setExperimentShown(experiment: Experiment, on: boolean): void {
-  if (experimentsShown[experiment] === on) return;
-  experimentsShown[experiment] = on;
-  shownWorkspacePages = WORKSPACE_PAGES.filter((page) => pageShown(page.id));
-  for (const listener of [...pageListeners]) listener();
-}
-
-export function experimentShown(experiment: Experiment): boolean {
-  return experimentsShown[experiment];
-}
-
-/** Reads the experimental switches so the menu shows their pages. */
-export async function loadExperimentsShown(): Promise<void> {
-  const response = await fetch("/api/settings/experimental", { cache: "no-store" });
-  if (!response.ok) throw new Error(`Experimental settings failed (${response.status}).`);
-  const flags = (await response.json()) as { mcpServers?: boolean; slackAgent?: boolean };
-  setExperimentShown("mcpServers", flags.mcpServers === true);
-  setExperimentShown("slackAgent", flags.slackAgent === true);
-}
-
-export function onWorkspacePagesChange(listener: () => void): () => void {
-  pageListeners.add(listener);
-  return () => pageListeners.delete(listener);
-}
 const settingsRoleListeners = new Set<() => void>();
 const MEMBER_PAGES: readonly string[] = [
   "agents",
@@ -318,7 +255,7 @@ export function ownSettingsPages(): readonly { id: SettingsPage; name: string }[
 export function openableSettingsPages(): readonly (typeof SETTINGS_PAGES)[number][] {
   return settingsAdmin
     ? [...userSettingsPages(), ...workspacePages()]
-    : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id) && !closedToLinks(page.id));
+    : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id));
 }
 export function settingsAreEditable(): boolean {
   return settingsAdmin;
@@ -350,7 +287,6 @@ export function settingsPageRoute(page: SettingsPage): Route {
 export function shownSettingsPage(route: Route): SettingsPage | null {
   if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
-  if (closedToLinks(route.page)) return closedLanding(route.page);
   if (settingsAdmin) return route.page ?? "agents";
   return route.page && memberPage(route.page) ? route.page : "account";
 }
@@ -390,9 +326,6 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
-  if (head === "settings" && closedToLinks(page)) return "/settings/account";
-  if (head === "workspace" && closedToLinks(page))
-    return settingsAdmin ? "/workspace/agents" : "/settings/account";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))
@@ -406,11 +339,7 @@ export function agentAccountsHeader(add = ""): string {
 }
 
 export function renderSettingsPage(requested: SettingsPage = "account"): string {
-  const page = closedToLinks(requested)
-    ? closedLanding(requested)
-    : settingsAdmin || memberCanOpen(requested)
-      ? requested
-      : "account";
+  const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "merging")
     return `<div class="merging-page"><h1>${current.name}</h1><p class="merging-lede">${current.description}</p><div id="merge-settings"></div></div>`;
@@ -418,5 +347,7 @@ export function renderSettingsPage(requested: SettingsPage = "account"): string 
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
   if (page === "overview")
     return `<div class="settings-overview"><h1>${current.name}</h1><p class="settings-overview-lede">${current.description}</p><div id="settings-overview"></div></div>`;
-  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : page === "mcp-servers" ? '<div id="mcp-server-settings" class="skill-settings"></div>' : page === "slack-agent" ? '<div id="slack-agent-settings"></div>' : ""}</div>`;
+  if (page === "account")
+    return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="sub">${current.description}</p>${renderIssueViewPreference()}</div>`;
+  return `<h1>${current.name}</h1><div class="settings-body min-w-0 space-y-4"><p class="${SELF_EXPLAINING_PAGES.includes(page) ? "sub sr-only" : "sub"}">${current.description}</p>${page === "repositories" ? '<div id="repositories-settings"></div>' : page === "agents" ? '<div id="agent-settings" class="agent-settings"></div>' : page === "brief" ? '<div id="brief-settings" class="agent-settings"></div><div id="skill-settings" class="skill-settings"></div><div id="hook-settings" class="skill-settings"></div>' : page === "storage" ? '<div id="storage-settings" class="agent-settings"></div><div id="storage-disk-settings" class="agent-settings"></div>' : page === "alerts" ? '<div id="alert-settings" class="agent-settings"></div>' : page === "telemetry" ? '<div id="telemetry-settings" class="agent-settings"></div>' : page === "issue-vms" ? '<div id="issue-vm-settings" class="agent-settings"></div>' : page === "splits" ? '<div id="split-settings" class="skill-settings"></div>' : page === "experimental" ? '<div id="experimental-settings" class="skill-settings"></div>' : page === "runner-vms" ? '<div id="runner-vm-keys" class="agent-settings"></div>' : page === "closeout" ? '<div id="closeout-settings" class="agent-settings"></div>' : page === "performance" ? '<div id="performance-settings"></div>' : page === "limits" ? '<div id="queue-settings" class="skill-settings"></div><div id="time-limit-settings" class="skill-settings"></div>' : page === "item-limits" ? '<div id="item-limit-settings" class="skill-settings"></div>' : page === "integrations" ? '<div id="doctor-checks"></div>' : ""}</div>`;
 }

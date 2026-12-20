@@ -2760,7 +2760,12 @@ function toLiveCheck(
     logPath: step.logPath,
     evidencePath: step.evidencePath,
     active: step.state === "running",
-    ...(step.state === "running" ? { liveTail: step.liveTail, liveAt: step.liveAt } : {}),
+    ...(step.state === "running"
+      ? {
+          liveTail: step.liveTail === null ? null : redactCloseoutText(step.liveTail, env),
+          liveAt: step.liveAt,
+        }
+      : {}),
     ...(step.id === "test"
       ? { selectedFileCount: closeoutSelectedFileCount(step.testSelection) }
       : {}),

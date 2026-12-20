@@ -16,19 +16,12 @@ function helper(now: number): Helper {
     workspaceId: "workspace",
     issuedAt: now,
     expiresAt: now + 180_000,
-    sessionId: "slack-1",
+    sessionId: "conversation-1",
     sessionGeneration: 1,
-    purpose: "slack_reply",
+    purpose: "conversation",
     profile: { agent: "claude", model: null },
     prompt: "Which issue covers the acme checkout?",
-    slack: {
-      requestId: "slack-1",
-      teamId: "T0ACME",
-      channelId: "C0GENERAL",
-      threadTs: "1795053091.151000",
-      memberUserId: "member",
-      installGeneration: 1,
-    },
+    conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   };
 }
 

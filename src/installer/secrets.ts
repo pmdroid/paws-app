@@ -4,7 +4,7 @@ import { setupLink } from "../onboarding";
 export const SETUP_LINK_HINT = "Start Paws, then run paws setup-link to get the setup link.";
 
 export const BROWSER_SETUP_LINE =
-  "GitHub, Linear, Slack and the runner VM keys are set up in the browser.";
+  "GitHub, Linear and the runner VM keys are set up in the browser.";
 
 export type SecretsStepInput = {
   home: string;

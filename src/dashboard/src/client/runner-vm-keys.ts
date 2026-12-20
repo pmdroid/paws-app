@@ -5,7 +5,7 @@ import { routeHref } from "./route";
 import type { Runner } from "./runners";
 import { renderMarkup } from "./theme";
 
-type Name = "exe-dev" | "boat" | "instabox" | "tailscale";
+type Name = "exe-dev" | "boat" | "tailscale";
 type Provider = Exclude<Name, "tailscale">;
 type Fact = { name: string; text: string; level: "ok" | "warn" | "error" };
 type Check = {
@@ -19,30 +19,25 @@ type Vm = { vmName: string; runnerId: string | null; step: string; failure?: str
 type Entry = { set: boolean; off?: boolean; vms?: Vm[]; check: Check | null };
 type Status = Record<Name, Entry> & { nextCheckAt: number | null };
 
-const PROVIDERS: Provider[] = ["exe-dev", "boat", "instabox"];
+const PROVIDERS: Provider[] = ["exe-dev", "boat"];
 const KEY: Record<Name, string> = {
   "exe-dev": "exeDev",
   boat: "boat",
-  instabox: "instabox",
   tailscale: "tailscale",
 };
 const TITLE: Record<Name, string> = {
   "exe-dev": "exe.dev",
   boat: "boat",
-  instabox: "InstaBox",
   tailscale: "Tailscale",
 };
 const KEY_LABEL: Record<Name, string> = {
   "exe-dev": "exe.dev API token",
   boat: "boat API key",
-  instabox: "InstaBox API key",
   tailscale: "Tailscale auth key",
 };
 const HELP: Record<Name, string> = {
   "exe-dev": "Create VM uses it to make runner VMs on exe.dev.",
   boat: "Create VM uses it to make runner VMs on boat. It needs to create, read, stop, resume and delete sandboxes, and to run commands.",
-  instabox:
-    "Create VM uses it to make runner VMs on InstaBox. It needs the scopes machines:read, machines:write and machines:delete.",
   tailscale:
     'Runner VMs join your tailnet with it. Make it reusable and pre-authorized, tagged <code>tag:paws-runner</code>. In the tailnet policy, add <code>"tagOwners": { "tag:paws-runner": ["autogroup:admin"] }</code> and <code>{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8787,8788"] }</code>.',
 };

@@ -144,7 +144,6 @@ items:
       - "src/runner-identity/**"
       - "src/runner-repository-access/**"
       - "src/server/**"
-      - "src/slack/**"
       - "src/dashboard/src/server/**"
       - "src/workspace/**"
       - "src/worktree-checkout/**"

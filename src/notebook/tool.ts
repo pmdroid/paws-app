@@ -14,15 +14,13 @@ import {
 export const NOTEBOOK_TOOL_DESCRIPTION =
   "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source, ideally in 200–400 characters. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, rewrite it with `patch`, and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
 
-type NotebookToolKind = NotebookScopeKind;
+type NotebookToolKind = Exclude<NotebookScopeKind, "channel">;
 
 const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
   repository:
     "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 12,000-character total limit.",
   project:
     "`project`: decisions and requirements shared by this Linear project's issues; 4,000-character total limit.",
-  channel:
-    "`channel`: this Slack channel's shared notebook, which every channel member can read; 4,000-character total limit.",
   user: "`user`: your notebook for this person, which only they can read; 4,000-character total limit.",
 };
 
@@ -40,7 +38,7 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
     "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
 } as const;
 
-export const NOTEBOOK_TITLES: Record<NotebookToolKind, string> = {
+export const NOTEBOOK_TITLES: Record<NotebookScopeKind, string> = {
   repository: "Repository notebook",
   project: "Project notebook",
   channel: "Channel notebook",

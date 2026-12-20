@@ -18,12 +18,7 @@ import {
   issueVmPlacementSteps,
   issueVmSpendSteps,
 } from "../../src/issue-vm";
-import {
-  createFakeBoat,
-  createFakeBootstrap,
-  createFakeExeDev,
-  createFakeInstaBox,
-} from "../../src/provisioning";
+import { createFakeBoat, createFakeBootstrap, createFakeExeDev } from "../../src/provisioning";
 import { setJournalSink } from "../../src/journal";
 import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
@@ -36,7 +31,7 @@ const clock = new FakeClock(NOW);
 
 export default {
   covers: [
-    "src/issue-vm/{exe-dev,instabox,boat,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
+    "src/issue-vm/{exe-dev,boat,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
     "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
@@ -80,7 +75,7 @@ export default {
       now: () => now,
       onPhase,
       boat: createFakeBoat(),
-      instaBox: createFakeInstaBox(),
+
       bootstrap: async () => ({
         ...bootstrap,
         startRunner(vm, mode) {
@@ -272,8 +267,6 @@ export default {
     await setState("third", "cancelled");
     await sweep();
     for (const [provider, packages] of [
-      ["instabox", []],
-      ["instabox", ["binutils"]],
       ["boat", []],
       ["boat", ["binutils"]],
     ] as const) {
@@ -293,7 +286,7 @@ export default {
       const seen = phases.get(itemId);
       const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
       proof.expect(
-        `${provider === "boat" ? "Boat" : "InstaBox"} reports the provisioning phases for ${itemId}`,
+        `Boat reports the provisioning phases for ${itemId}`,
         Bun.deepEquals(seen, expected),
         [...(seen ?? [])],
       );
@@ -307,8 +300,6 @@ export default {
     for (const [itemId, count] of [
       ["first", 1],
       ["third", 0],
-      ["instabox-packages", 1],
-      ["instabox-plain", 0],
       ["boat-packages", 1],
       ["boat-plain", 0],
     ] as const) {

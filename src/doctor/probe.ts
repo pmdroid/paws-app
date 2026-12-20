@@ -33,7 +33,6 @@ import { createLinearClient, readStoredToken } from "../linear";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
-import { slackConnectionsSteps, type SlackCapabilities } from "../slack";
 
 /** Core REST calls left for the App installation. Below this, doctor reports no headroom. */
 export const GITHUB_RATE_HEADROOM = 100;
@@ -84,9 +83,7 @@ export type ProbeFacts = {
   githubDelivery?: { event: string; receivedAt: number } | null;
   exeDevToken?: ExeDevTokenStatus;
   boatToken?: ExeDevTokenStatus;
-  instaboxToken?: ExeDevTokenStatus;
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
-  slack?: { teamId: string; capabilities: SlackCapabilities }[] | null;
   publicUrl: string | null;
   /** `owner/repo` names the workspace chose, plus `PAWS_GITHUB_REPOS`. */
   repos: string[];
@@ -142,9 +139,6 @@ export async function realProbeFacts(
     ),
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
-    slack: await readPawsDb(store, (db) =>
-      db.run((q) => slackConnectionsSteps(q, runtime.env.home)),
-    ),
     publicUrl: runtime.publicUrl,
     repos,
     team: runtime.linearTeam,
@@ -171,7 +165,7 @@ export async function vmProviderKeyFacts(
   home: string,
   settings: VmSizes | undefined,
   store: Db | null,
-): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken" | "instaboxToken">> {
+): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken">> {
   const used = new Set([
     memberVmProvider(settings),
     ...((await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? []),
@@ -180,11 +174,9 @@ export async function vmProviderKeyFacts(
     used.has(provider) ? { status: vmProviderTokenStatus(home, provider) } : null;
   const exeDev = status("exe-dev");
   const boat = status("boat");
-  const instabox = status("instabox");
   return {
     ...(exeDev && { exeDevToken: exeDev.status }),
     ...(boat && { boatToken: boat.status }),
-    ...(instabox && { instaboxToken: instabox.status }),
   };
 }
 

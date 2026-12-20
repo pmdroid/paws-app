@@ -72,15 +72,12 @@ const FIX = {
   exeDev:
     "Generate an exe.dev API token that may run new, ls, ssh and rm, and save it on Settings › Runner VMs (docs/create-vm.md).",
   boat: "Create a boat API key and save it on Settings › Runner VMs (docs/create-vm.md).",
-  instabox: "Create an InstaBox API key and save it on Settings › Runner VMs (docs/create-vm.md).",
   tailscaleAuthKey:
     "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Settings › Runner VMs (docs/create-vm.md).",
   githubWebhook:
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
   githubEvents:
     "In the GitHub App settings, under Permissions & events, subscribe to Check run, Check suite, Status, Pull request, Pull request review, Pull request review comment, Issue comment, Merge group, Push and Release, then accept the change on the installation (docs/github-app.md).",
-  slack:
-    "Reconnect Slack in Workspace > Integrations so Slack grants the missing scopes (docs/slack.md).",
 } as const;
 
 /** Prerequisite checks for a real local run. Missing tools are reported, not thrown. */
@@ -137,11 +134,8 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push(providerKeyCheck("exe-dev", "exe.dev", facts.exeDevToken, FIX.exeDev));
   if (facts.boatToken !== undefined)
     checks.push(providerKeyCheck("boat", "boat", facts.boatToken, FIX.boat));
-  if (facts.instaboxToken !== undefined)
-    checks.push(providerKeyCheck("instabox", "InstaBox", facts.instaboxToken, FIX.instabox));
   if (facts.tailscaleAuthKey !== undefined)
     checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
-  for (const slack of facts.slack ?? []) checks.push(...slackChecks(slack));
   if (facts.webhooks) {
     const webhook =
       facts.linearClient?.webhook ?? (env.linearWebhookSecret !== null ? "environment" : "unset");
@@ -387,40 +381,6 @@ function tailscaleAuthKeyCheck(status: TailscaleAuthKeyStatus, tailnet: boolean)
         FIX.tailscaleAuthKey,
       );
   }
-}
-
-function slackChecks(slack: NonNullable<ProbeFacts["slack"]>[number]): DoctorCheck[] {
-  const { teamId, capabilities } = slack;
-  const { threads } = capabilities;
-  const optional = [
-    ["app messages", capabilities.directMessages],
-    ["agent status", capabilities.agent],
-  ] as const;
-  const later = optional
-    .filter(([, state]) => !state.ready)
-    .map(([name, state]) => `${name} would need ${state.missing.join(", ")}`);
-  return [
-    check(
-      `slack ${teamId}`,
-      threads.ready,
-      threads.ready
-        ? "channel threads ready"
-        : `channel threads need ${threads.missing.join(", ")}`,
-      FIX.slack,
-    ),
-    note(
-      `slack ${teamId} optional`,
-      [...later, "Slack Code is not available yet; channel threads work without it"].join("; "),
-    ),
-    ...(capabilities.reactions.ready
-      ? []
-      : [
-          note(
-            `slack ${teamId} reactions`,
-            `Slack ${teamId}: reactions are off. Add reactions:write to the Slack app and reconnect Slack to show 🐾 on messages Paws takes up. Reconnecting resets the channel setup and member links.`,
-          ),
-        ]),
-  ];
 }
 
 function note(name: string, detail: string): DoctorCheck {

@@ -52,7 +52,6 @@ export type VmProviderChecks = {
 const KEY_STATUS: Record<VmProviderKeyName, (home: string) => ExeDevTokenStatus> = {
   "exe-dev": exeDevTokenStatus,
   boat: (home) => vmProviderTokenStatus(home, "boat"),
-  instabox: (home) => vmProviderTokenStatus(home, "instabox"),
   tailscale: tailscaleAuthKeyStatus,
 };
 

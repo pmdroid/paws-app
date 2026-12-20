@@ -17,13 +17,34 @@ Direction: dense, quiet, keyboard-first control plane (Linear-like). One accent.
  1. Status = glyph shape (dashed circle queued, half circle running, ring+dot needs input, arrow merge queue, check merged, x needs a person) plus neutral text. Never a coloured pill, never a raw enum like `awaiting_input`.
  2. Lists are rows, not cards: 32px, hairline separators, group headers ordered by what needs the user first (Needs you, In flight, Merge queue, Queued, Done). Show real detail in the last column, never a column of dashes.
  3. No card inside a card. Page sections are separated by headings and hairlines. A bordered panel is allowed only for the step strip and popovers.
- 4. Detail pages: title + one lede sentence, step strip, sections as line lists, properties in a right rail. No dot-separated meta runs.
+ 4. Detail pages: title, one status line, and the next action or result. Use a short step strip or properties rail only when it helps with the current task; neither is required. Keep sections as line lists. No dot-separated meta runs.
  5. Mono only for identifiers. Prose and labels are Inter.
  6. No gradients, emoji, decorative icons or drop shadows on content. Icons 16px, 1.6 stroke, gray.
  7. Minimum text contrast: g7 on white or better for any text. g6 is never text.
  8. Every list and page declares its keys in the footer (j k, enter, /, g then letter, ?). ⌘K is the single jump/search entry.
  9. Filters are chips and a `/` filter field in the toolbar, not full-width labelled inputs above the table.
 10. Verify each change with a 1440x900 screenshot next to the reference mockup before merging.
+
+## What belongs on a page
+
+Before adding a block that would be closed by default, name the task it helps the reader do.
+
+* **Show it directly** if it affects what someone should do now: the active stage, what is blocked, an approval request, or the next useful action. Do not make people expand a section to learn that a check failed or that Paws needs their input.
+* **Leave it off the page** if it only repeats status or adds routine events and metadata people do not need for that task. Do not keep a generic collapsed section just because the data exists.
+* **Link to a focused view** when the information is useful for a different task. Use specific labels such as **Open failed check**, **Full check log**, or **Audit history**. Preserve the underlying evidence and its access controls; simplifying a page does not erase the audit trail.
+
+Apply this to issue detail, Overview, Issues, Merge queue and Runners. A dense page needs better prioritization, not more disclosure controls.
+
+### Issue detail
+
+* Keep the issue title, current stage, blocking decision or result, and next action visible. Say **No action needed** when that is true. A status banner and a card should not repeat the same message.
+* For a Simple view, show a short stage strip and active checks or timings when they help someone understand the wait. Do not add generic closed **Checks & evidence** or **Activity** drawers. Provide a direct link to the specific evidence or to Detailed when there is a concrete reason to use it.
+* For a Detailed view, show concurrent checks separately, with their actual status and elapsed time. Show the latest available output of the selected check inline. If no output is available or it is stale, say so. Use a link for the full log or audit history rather than expanding a transcript on the page. Keep check output scoped to the correct attempt and the viewer's permissions.
+* The issue view is a personal preference, not a workspace permission. Put useful predictions in Detailed only when enough comparable history supports a clearly labeled range. Do not show a precise countdown or conflate check time with time waiting for CI, people, or runner capacity.
+
+### Copy and review evidence
+
+Write the reason and the next action first. Say what an approval authorizes and what it does not; keep the exact reviewed version, access checks, and audit record. Linear and GitHub can mirror a short summary, but Paws owns the decision. Closeout should lead with the failed check or blocker and link to the full evidence. **Not run**, **waiting**, and **inconclusive** never mean **passed**.
 
 ## Settings pages
 
@@ -35,7 +56,7 @@ User and workspace settings use a two-column row, not cards.
 * Controls share one width, 100% up to 400px: selects, text fields, textareas. Do not place two selects in one row.
 * Checkboxes and radios are 14px. Checkboxes have a 3px radius, radios are a circle. On = accent fill (or a filled dot). Disabled-and-on uses g5, never a native control.
 * Use a 28×16px toggle for a binary that is off by default and uncommon or dangerous, such as auto-approving high-risk changes.
-* Secondary or rarely changed groups collapse to a fold row: label on the left, the current value and a chevron on the right, same hairline.
+* In a long settings form, a coherent, rarely changed group may use a fold row if it is genuinely useful: label on the left, current value and a chevron on the right, same hairline. Required settings, blocking errors, and controls for the current task stay visible. This exception is not the default for issue or other work pages.
 * Account lists (Agent accounts) are rows under a 15px agent heading: name, usage, status glyph, action. Usage is a 4px accent bar with the percent and reset time beside it, never text on the bar.
 
 ## CSS reference: mockup `style.css`

@@ -5,7 +5,6 @@ import {
   isTailnetUrl,
   PINNED_MISE,
   PINNED_TAILSCALE,
-  type ExeDev,
   type ExeDevBootstrap,
   type ExeDevTokenReader,
   type VmProvider,
@@ -29,9 +28,10 @@ export type MemberVmProvisioningSource = {
   latestRelease: () => Promise<string | null>;
   /** Reads the `tailscale-authkey` key. Absent or null: the VM joins no tailnet. */
   tailscaleAuthKey?: () => string | null;
-  exeDev?: ExeDev;
+  exeDev?: VmProvider;
   providers?: readonly VmProvider[];
   sizes?: Partial<Record<VmProviderId, MemberVmSize>>;
+  requireInboundBeforeBootstrap?: ReadonlySet<VmProviderId>;
   /** Replaces the bootstrap built from the release and installer. Tests pass the fake. */
   bootstrap?: ExeDevBootstrap;
 };
@@ -57,7 +57,12 @@ export function createMemberVmProvisioning(
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
     const size = source.sizes?.[id];
-    const vm = { provider, mintEnrollment: control.mintEnrollment, ...(size && { size }) };
+    const vm = {
+      provider,
+      mintEnrollment: control.mintEnrollment,
+      ...(size && { size }),
+      requireInboundBeforeBootstrap: source.requireInboundBeforeBootstrap?.has(id) ?? false,
+    };
     if (source.bootstrap)
       return {
         ...vm,

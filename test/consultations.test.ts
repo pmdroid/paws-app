@@ -171,7 +171,7 @@ test("a consultation runs as a consult helper on the session's runner and return
     purpose: "consult",
     repositories: ["acme/app"],
   });
-  expect(command.tools).toBeUndefined();
+  expect(command).not.toHaveProperty("tools");
   const granted = await f.credential(row.id, "acme/app");
   expect(await granted!.json()).toMatchObject({ commit: COMMIT, branch: null });
   expect((await f.credential(row.id, "acme/other"))!.status).toBe(403);

@@ -1,3 +1,4 @@
+import { issueVmProviderPhase } from "./phase";
 import { configFromSections, issueVmSettings } from "../config";
 import {
   activeIssueVmGrantsSteps,
@@ -61,7 +62,19 @@ export async function handleIssueVmListRequest(
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
   const failedSince = Date.now() - DAY;
   const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
-  return json({ vms });
+  return json({
+    vms: vms.map(({ generation, providerProgress, ...vm }) => {
+      const progress = issueVmProviderPhase({
+        ...vm,
+        generation,
+        providerProgress,
+        provider: vm.provider as Parameters<typeof issueVmProviderPhase>[0]["provider"],
+        state: vm.state as Parameters<typeof issueVmProviderPhase>[0]["state"],
+        operation: vm.operation as Parameters<typeof issueVmProviderPhase>[0]["operation"],
+      });
+      return progress ? { ...vm, phase: progress.phase, detail: progress.detail } : vm;
+    }),
+  });
 }
 
 export function isIssueVmGrantPath(path: string): boolean {
@@ -127,7 +140,6 @@ function parseGrant(body: unknown, now: number): GrantInput | string {
 const MAX_USD = 1_000_000;
 const SNAPSHOTS = {
   boat: /^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/,
-  instabox: /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/,
 };
 
 type SpendChanges = Partial<IssueVmSpendSettings>;
@@ -150,12 +162,11 @@ function parseSpend(body: unknown): SpendChanges | string {
   if (snapshots !== undefined) {
     if (typeof snapshots !== "object" || snapshots === null) return "snapshots must be an object";
     for (const [provider, value] of Object.entries(snapshots)) {
-      if (provider !== "boat" && provider !== "instabox")
-        return "snapshots takes only boat and instabox";
+      if (provider !== "boat") return "snapshots takes only boat";
       const name = typeof value === "string" ? value.trim() || null : value;
       if (name !== null && (typeof name !== "string" || !SNAPSHOTS[provider].test(name)))
-        return `snapshots.${provider} must be a ${provider === "boat" ? "boat" : "InstaBox"} snapshot name of up to 64 letters, digits, dashes and underscores, or null`;
-      changes[provider === "boat" ? "boatSnapshot" : "instaboxSnapshot"] = name;
+        return `snapshots.${provider} must be a boat snapshot name of up to 64 letters, digits, dashes and underscores, or null`;
+      changes.boatSnapshot = name;
     }
   }
   if (Object.keys(body).length === 0) return "Expected monthlyLimitUsd or snapshots";

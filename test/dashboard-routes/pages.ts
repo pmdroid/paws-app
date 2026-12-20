@@ -17,8 +17,6 @@ const WORKSPACE_PAGE_IDS = [
   "runner-vms",
   "brief",
   "integrations",
-  "mcp-servers",
-  "slack-agent",
   "performance",
   "members",
   "audit",

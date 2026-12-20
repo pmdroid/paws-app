@@ -39,13 +39,13 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `GITHUB_APP_PRIVATE_KEY_PATH`                 | Path to the App private key, mode `0600`.                                                                                                                                                                                                                                                                                                                                                                                           | The key saved in Settings              |
 | `GITHUB_WEBHOOK_SECRET`                       | The GitHub webhook secret.                                                                                                                                                                                                                                                                                                                                                                                                          | The secret saved in Settings           |
 
-[Workspace access](workspace-access.md), [runner enrollment](runner-enrollment.md), [Slack](slack.md) and [Sentry](sentry.md) describe the variables for a public dashboard, the runner listener, Slack and the Sentry app. [AWS](aws.md) covers connecting an AWS account through a read-only role.
+[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runner listener.
 
 ### `paws install secrets`
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear, [Slack](slack.md) and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
 
 A workspace admin rotates the saved Linear webhook signing secret through the Settings API: `POST /api/settings/linear-client/webhook-secret` with `{"webhookSecret": "…"}`. The next delivery is checked against the new secret, without a restart. While `LINEAR_WEBHOOK_SECRET` is set, the rotation is refused. When the saved secret can't be read, Linear deliveries get 401.
 
@@ -76,6 +76,10 @@ Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional se
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it, journals its name, and Workspace › Agents lists it with a **Remove** button that deletes it.
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
+
+### Plugin system (experimental)
+
+The built-in plugin registry is disabled by default. An installation administrator can enable **Settings → Experimental → Plugin system** and restart Paws to load the registered built-ins. Repository `.agents/paws.yaml` cannot enable it or load code. With the switch off, Paws skips the registry and omits the plugin inventory from Doctor; existing workflows use the same paths. No built-in plugins ship enabled.
 
 ### Merging
 
@@ -176,7 +180,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Member VM
 
-`[vm_sizes]` holds one size per VM provider, and `provider`, where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. exe.dev takes **CPUs**, **Memory (GB)**, **Disk (GB)**, **Image** and **Default pool**; boat and InstaBox take CPUs and memory from their own sizes, and saving refuses any other with the allowed list. A provider without a size uses its default, and existing VMs keep their size; see [Choose the provider](create-vm.md#choose-the-provider). A single size saved under the old `[member_vm]` moves to the provider it named, or to exe.dev, when Paws starts. Save each provider's API key, and the Tailscale auth key, on Settings › Runner VMs.
+`[vm_sizes].provider` selects where Create VM makes new VMs: `exe-dev` (the default) or `boat`. Set per-provider CPU, memory and disk defaults through [the VM sizing environment variables](create-vm.md#choose-the-size). Sizing changes affect new VMs only. Save each provider's API key and the Tailscale auth key on Settings › Runner VMs.
 
 ### Telemetry
 

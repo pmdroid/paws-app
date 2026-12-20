@@ -14,7 +14,6 @@ import {
   createFakeBoat,
   createFakeBootstrap,
   createFakeExeDev,
-  createFakeInstaBox,
   type ExeDevBootstrap,
   type FakeBootstrap,
 } from "../src/provisioning";
@@ -32,7 +31,7 @@ afterEach(async () => {
 type Step = Exclude<keyof ExeDevBootstrap, "runnerVersion">;
 type Hook = (step: Step) => void | Promise<void>;
 
-type Provider = "exe-dev" | "boat" | "instabox";
+type Provider = "exe-dev" | "boat";
 
 async function world(
   options: { packages?: string[]; installPolls?: number; provider?: Provider } = {},
@@ -86,7 +85,7 @@ async function world(
   const drivers = createIssueVmDrivers(db, undefined, {
     exeDev,
     boat: createFakeBoat(),
-    instaBox: createFakeInstaBox(),
+
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock,
@@ -311,7 +310,7 @@ test("a failed create keeps its failure with secrets redacted", async () => {
   expect(subject.steps()).not.toContain("enroll");
 });
 
-for (const provider of ["boat", "instabox"] as const)
+for (const provider of ["boat"] as const)
   test(`stopping during the ${provider} runner install stages no token and never enrolls`, async () => {
     const subject = await world({ provider, installPolls: 100 });
     let lifecycle: IssueVmLifecycle | undefined;

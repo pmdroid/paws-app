@@ -144,12 +144,6 @@ export function readSettingSections(home: string): SettingSections {
   return snapshotOf(home)?.stored ?? {};
 }
 
-/** Reads the saved sections from the store, bypassing the cached snapshot. */
-export async function readAuthoritativeSettingSections(home: string): Promise<SettingSections> {
-  const snapshot = snapshotOf(home);
-  return snapshot === undefined ? {} : await snapshot.store.read();
-}
-
 export async function updateSettingSections(
   home: string,
   change: (stored: SettingSections) => SettingSections,
@@ -168,7 +162,7 @@ export function knownConfigSection(section: string): boolean {
     /^(github_access|merge|queue|findings|agents|member_vm|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|splits|planning|experimental|linear_session)$/.test(
       section,
     ) ||
-    /^vm_sizes\.(exe-dev|boat|instabox)$/.test(section) ||
+    /^vm_sizes\.(exe-dev|boat)$/.test(section) ||
     /^(merge|checkout|skills|brief|time_limits)\./.test(section) ||
     /^agents\.(allowed|defaults|projects|presets)(\.|$)/.test(section)
   );

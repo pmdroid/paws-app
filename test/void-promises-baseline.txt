@@ -22,6 +22,5 @@ src/runner-runtime/index.ts 2
 src/runner-worker/index.ts 2
 src/server/github-installation-cache.ts 1
 src/server/serve.ts 1
-src/slack/threads.ts 1
 src/storage-usage/service.ts 3
 src/workspace/github-user-grant.ts 1

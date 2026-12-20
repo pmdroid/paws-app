@@ -12,7 +12,6 @@ import {
   type Db,
 } from "../db";
 import { createFakeTracker, type AgentIssue } from "../linear";
-import type { ConnectionTools } from "./connection-tools";
 import { GRANT_CHANGED, linearToolsFor, NOT_YOURS } from "./linear-tools";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
@@ -86,11 +85,8 @@ async function setup(options: { mode?: string | null; creator?: string | null } 
   );
   const run = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 0 }));
   const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
-  const tools = (
-    runId = run.id,
-    filed = new Map<string, number>(),
-    connectionTools?: ConnectionTools,
-  ) => linearToolsFor({ store: db, tracker, item, runId, filed, connectionTools });
+  const tools = (runId = run.id, filed = new Map<string, number>()) =>
+    linearToolsFor({ store: db, tracker, item, runId, filed });
   return { db, run, tracker, tools };
 }
 
@@ -239,21 +235,6 @@ test("update_issue applies to the item's own issue and one it filed, not to anot
   expect(tracker.agentIssues.find((entry) => entry.id === "pas-2")!.title).toBe("PAS-2");
 });
 
-function connections(grant: { valid: boolean }) {
-  const rechecks: unknown[] = [];
-  const tools: ConnectionTools = {
-    registry: {} as ConnectionTools["registry"],
-    enabled: async () => true,
-    grants: {
-      recheck: async (_context, dependencies) => {
-        rechecks.push(dependencies);
-        return grant.valid;
-      },
-    },
-  };
-  return { rechecks, tools };
-}
-
 async function readFromConnection(db: Db, runId: string) {
   await db.run((q) =>
     recordConnectionReadsSteps(q, [
@@ -266,25 +247,11 @@ async function readFromConnection(db: Db, runId: string) {
   );
 }
 
-test("create_issue after a Connections read files and delegates while the grant stays valid", async () => {
+test("create_issue after a historical Connections read files and delegates nothing", async () => {
   const { db, run, tracker, tools } = await setup();
   await readFromConnection(db, run.id);
-  const grant = connections({ valid: true });
-  const set = (await tools(run.id, new Map(), grant.tools))!;
-  const created = await set.call("create_issue", { title: "Next", description: "", start: true });
-  expect(created.isError).toBeUndefined();
-  expect(tracker.agentIssues.at(-1)!).toMatchObject({ title: "Next", delegate: "Paws" });
-  expect(grant.rechecks).toEqual([
-    [{ grantId: "grant", connectionId: "conn", operation: "issues.get", resource: "project-1" }],
-  ]);
-});
-
-test("create_issue after a revoked Connections grant files and delegates nothing", async () => {
-  const { db, run, tracker, tools } = await setup();
-  await readFromConnection(db, run.id);
-  const grant = connections({ valid: false });
   const filed = new Map<string, number>();
-  const set = (await tools(run.id, filed, grant.tools))!;
+  const set = (await tools(run.id, filed))!;
   const count = tracker.agentIssues.length;
   const refused = await set.call("create_issue", { title: "Next", description: "", start: true });
   expect(refused).toEqual({ text: GRANT_CHANGED, isError: true });
@@ -293,12 +260,10 @@ test("create_issue after a revoked Connections grant files and delegates nothing
   expect(filed.get(run.id) ?? 0).toBe(0);
 });
 
-test("create_issue in a run without Connections reads files without a recheck", async () => {
+test("create_issue in a run without Connections reads still files", async () => {
   const { run, tracker, tools } = await setup();
-  const grant = connections({ valid: false });
-  const set = (await tools(run.id, new Map(), grant.tools))!;
+  const set = (await tools(run.id))!;
   const created = await set.call("create_issue", { title: "Next", description: "" });
   expect(created.isError).toBeUndefined();
   expect(tracker.agentIssues.at(-1)!.title).toBe("Next");
-  expect(grant.rechecks).toEqual([]);
 });
