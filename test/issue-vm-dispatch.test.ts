@@ -247,7 +247,12 @@ test.each([
     );
 });
 
-const imageCases = ["off", "enabled", "fallback", "install failure"] as const;
+const imageCases: ("off" | "enabled" | "fallback" | "install failure")[] = [
+  "off",
+  "enabled",
+  "fallback",
+  "install failure",
+];
 test.each(imageCases)("exe.dev plugin runner image outcome=%s", async (scenario) => {
   const db = await world();
   await member(db);

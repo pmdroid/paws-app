@@ -45,7 +45,7 @@ Before the live command, use a separate test-only exe.dev account/team and an ac
 
 The smoke creates only one small VM (1 vCPU, 2 GB RAM and 25 GB disk), without standalone mode. It runs a harmless command before and after pause/resume, then verifies deletion through exact-name status and team inventory. The main lifecycle has a five-minute deadline to begin cleanup; in-flight requests and cleanup can take additional time. An uncertain create is never retried. If the create response is lost, it requires both targeted status and authenticated team inventory to find the same unique name that was absent before create, then verifies deletion. It exits nonzero when cleanup cannot be verified. The provider CLI does not consistently report pool identity per VM, so reconciling a lost response relies on the dedicated team, pre-create absence check, and random name. If interrupted or told cleanup is unverified, keep the printed name and verify its deletion in the provider dashboard; this matters even if a create response never arrived. This test uses real provider resources and may cost money.
 
-This is a provider lifecycle test, not proof that a Paws runner installed, enrolled or executed a scheduled issue. It does not yet support Boat or Hetzner.
+This command tests only exe.dev. The separate Boat and Hetzner commands below also test provider operations, not runner installation or enrollment.
 
 ## boat
 
@@ -53,7 +53,7 @@ This is a provider lifecycle test, not proof that a Paws runner installed, enrol
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 
-Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allowlist at creation, including when launching from a snapshot. Public SSH, forwarded ports, and hosted ports are blocked; authenticated Boat management commands still work. With the plugin enabled, Paws verifies that Boat reports an empty inbound allowlist before runner bootstrap and before marking the runner ready. On resume it verifies the saved allowlist before starting and waits for enforced policy before treating the sandbox as awake. The key needs access to read and write network policy and a plan with network controls. A refusal blocks provisioning rather than falling back to an open VM. See [Boat’s network settings](https://docs.boat.dev/api/reference/sandboxes/create-sandbox).
+Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allowlist at creation, including when launching from a snapshot. Public SSH, forwarded ports, and hosted ports are blocked; authenticated Boat management commands still work. Paws verifies that Boat reports an empty inbound allowlist before runner bootstrap and before marking the runner ready. On resume it verifies the saved allowlist before starting and waits for enforced policy before treating the sandbox as awake. The key needs access to read and write network policy and a plan with network controls. A refusal blocks provisioning rather than falling back to an open VM. See [Boat’s network settings](https://docs.boat.dev/api/reference/sandboxes/create-sandbox).
 
 ## VM names and limits
 
@@ -79,6 +79,24 @@ Hetzner is for short-lived **issue VMs**, not member VM pools. Operators configu
 - Verify the standalone provider lifecycle and a disposable end-to-end runner check-in before using `placement: true` outside staging. The scheduler prefers eligible self-hosted VMs, exe.dev, and Boat; for a Hetzner canary, keep those out of the staging placement pool. The canary only accepts work that fits the approved size and does not require extra repository packages. Paws verifies the firewall and owned addresses before boot. Stock Ubuntu cloud-init sets up the pinned runner with short-lived enrollment; provider power-on alone is not runner readiness. Hetzner VMs are retired by verified deletion, not suspended for reuse.
 
 For rollback, set `placement: false` and restart while **keeping the provider profile, project token, and installation ID**. This closes admission but lets Paws reconcile and retire owned VMs. Remove the provider configuration only after there are no tracked resources or open allocations. Unknown create outcomes keep the allocation open until the exact server and billed IPs can be verified; an empty list alone is not proof that an uncertain request never created a server.
+
+## Verify a fresh VM end to end in staging
+
+First run the offline lifecycle proof from the rollout revision:
+
+```sh
+bun install --frozen-lockfile
+bun run verify:proof exe-dev-issue-vm
+```
+
+This uses a simulated cloud provider. The standalone live smoke commands in this guide use real providers but do **not** enroll a runner into Paws. To verify that last mile, use a separate staging Paws, workspace, repository, and provider account or project. A live test can create billable resources. Limit it to one new VM, cap the staging spend, and note the VM ID so you can verify cleanup. Do not copy production credentials into staging.
+
+1. Run the staging Paws on the rollout revision. Verify [HTTPS enrollment and the runner listener](runner-enrollment.md#prepare-paws-and-the-host) are reachable **from the new VM**, not just from your laptop. For a Tailscale-only deployment use the [exe.dev or Boat tailnet setup](#paws-reachable-only-on-tailscale). The Hetzner bootstrap needs reachable public HTTPS origins.
+2. Keep **Experimental → Plugin system** off. For **exe.dev or Boat**, connect only the provider under test in **Settings → Runner VMs**. For the clean-install test, do not use a Boat snapshot or the exe.dev prebuilt runner image. As a workspace admin, choose **Runners → Create VM** for the staging member who will delegate the issue.
+3. For **Hetzner**, use the [operator profile above](#hetzner-cloud-operator-managed-issue-vms) with a dedicated empty-rule firewall and stock Ubuntu. Do not use **Create VM**: Hetzner is issue-only. In the isolated staging deployment, exclude self-hosted VM hosts, exe.dev and Boat from new issue-VM placement. Give the staging member a nonzero issue-VM allowance, verify the spending limit and quote, set `placement: true`, and delegate one small issue whose repository fits the profile and requests no extra packages.
+4. Confirm the new VM passes install and enrollment. Open that **exact** runner in **Runners** and make sure the reported version is the intended one and **Last seen** moves as new heartbeats arrive. For exe.dev/Boat, if you have approved provider console access, `dpkg-query -W paws-runner`, `systemctl is-active paws-runner.service` and `journalctl -u paws-runner.service -n 80 --no-pager` can help diagnose a failed install. Do not open inbound access to debug it.
+5. Use a healthy agent account and one tiny staging issue, for example a text-file edit with one check and manual review. For an exe.dev/Boat **member** VM, keep other eligible runners out of the staging pool so they cannot pick up the issue first. Verify Paws shows that the issue’s **first agent turn ran on the newly enrolled runner** and that its check output reaches the issue. A created server, a queued issue, or even a first heartbeat alone does not prove dispatch worked. Do not merge the test issue automatically.
+6. For exe.dev/Boat, delete the test VM from **Runners** and verify its exact provider record is gone. For Hetzner, finish or cancel the issue, set `placement: false` and let Paws retire the VM. Keep the same profile, token and installation ID until the server and both exact Primary IPs are gone. Treat unverified cleanup as a failed test; check the provider dashboard.
 
 ## Paws reachable only on Tailscale
 
