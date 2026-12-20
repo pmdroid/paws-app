@@ -116,3 +116,20 @@ test("enabled Paws registers the preinstalled VM adapters", async () => {
     }
   });
 });
+
+test("malformed Hetzner operator config is ignored when plugins are disabled and refused when enabled", async () => {
+  const PAWS_HETZNER_ISSUE_VM = "not JSON";
+  await withPluginHome(false, async (env) => {
+    const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM });
+    try {
+      expect(await doctor(paws.server)).toBeUndefined();
+    } finally {
+      await paws.stop();
+    }
+  });
+  await withPluginHome(true, async (env) => {
+    await expect(startPaws({ ...env, PAWS_HETZNER_ISSUE_VM })).rejects.toThrow(
+      "must be valid JSON",
+    );
+  });
+});

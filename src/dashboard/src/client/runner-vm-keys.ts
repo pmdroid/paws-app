@@ -193,7 +193,7 @@ export function createRunnerVmKeys() {
         ? `<button class="btn primary self-start" type="button" data-connect-open="${esc(name)}">Connect</button>`
         : "";
     const placement =
-      definition?.canPlace && entry.set && connecting !== name
+      definition?.canPlace && field && entry.set && connecting !== name
         ? `${toggle(name, entry)}<p class="muted text-sm">Turning this off stops new VMs, not cleanup of existing VMs.</p>`
         : "";
     const details =
@@ -362,7 +362,7 @@ export function createRunnerVmKeys() {
       return;
     }
     const provider = input.dataset.providerOn;
-    if (!provider || !plugin(provider)?.canPlace || busy) return;
+    if (!provider || !plugin(provider)?.canPlace || !credential(provider) || busy) return;
     const on = input.checked;
     void run(
       `switch:${provider}`,

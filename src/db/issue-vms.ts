@@ -24,7 +24,7 @@ import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "host"] as const;
+export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "hetzner", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
 
 export const ISSUE_VM_STATES = [
@@ -899,6 +899,35 @@ export function* undeletedFailedIssueVmsSteps(q: Q) {
   return rows as IssueVm[];
 }
 
+/** Retire a failed first-boot VM under the same deletion claim as an idle VM. */
+export function* moveFailedIssueVmToDeletingSteps(
+  q: Q,
+  input: { id: string; generation: number; now: number },
+) {
+  const { issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .update(v)
+      .set({
+        state: "deleting",
+        stateAt: input.now,
+        operation: null,
+        deadlineAt: null,
+        generation: input.generation + 1,
+      })
+      .where(
+        and(
+          eq(v.id, input.id),
+          eq(v.generation, input.generation),
+          eq(v.state, "failed"),
+          isNull(v.deletedAt),
+        ),
+      )
+      .returning({ id: v.id }),
+  );
+  return rows.length === 1;
+}
+
 export function* markFailedIssueVmGoneSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
   yield* q.exec(
@@ -934,6 +963,19 @@ export function* issueVmRunnersSteps(q: Q) {
     itemId: releasedAt === null ? itemId : "",
     runnerId: runnerId!,
   }));
+}
+
+/** Includes creating, failed and deleting VMs: lack of a runner is not proof of cleanup. */
+export function* hasIssueVmProviderResourcesSteps(q: Q, provider: IssueVmProvider) {
+  const { issueVm: v } = q.t;
+  const found = yield* q.one(
+    q.orm
+      .select({ id: v.id })
+      .from(v)
+      .where(and(eq(v.provider, provider), isNull(v.deletedAt)))
+      .limit(1),
+  );
+  return found != null;
 }
 
 export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {

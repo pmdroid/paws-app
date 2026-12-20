@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
   type VmCreateSpec,
+  type VmLifecycleReporter,
 } from "../../api";
 import {
   createHetznerTransport,
@@ -18,7 +20,10 @@ import {
 } from "./client";
 
 const OWNER = "paws-installation";
+import { createHetznerFirstBoot, type HetznerFirstBootConfig } from "./first-boot";
+
 const OPERATION = "paws-create";
+const FIRST_BOOT_ISSUANCE = "paws-first-boot";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
@@ -55,6 +60,15 @@ export type HetznerVmConfig = {
 /** Private host data, never a repository setting. */
 export type HetznerVmCreateSpec = VmCreateSpec & { startupData?: string; snapshot?: string };
 
+type FirstBootCreate = Readonly<{
+  issuanceId: string;
+  expiresAt: number;
+  beforeAllocate?(): Promise<void>;
+  beforePowerOn(vm: ProviderVmRef): Promise<void>;
+}>;
+
+type OwnedAllocation = Readonly<{ serverId: string; ipv4Id: string; ipv6Id: string }>;
+
 type Server = {
   id: number;
   name: string;
@@ -62,18 +76,21 @@ type Server = {
   labels: Record<string, unknown>;
   privateNet: unknown[];
   firewalls: unknown[];
+  publicNet: Record<string, unknown>;
 };
 
 function readServer(value: unknown, operation: HetznerRequest): Server {
   const server = object(value);
   const id = server?.id;
   const labels = object(server?.labels);
-  const fw = object(server?.public_net)?.firewalls;
+  const publicNet = object(server?.public_net);
+  const fw = publicNet?.firewalls;
   if (
     !positiveId(id) ||
     typeof server?.name !== "string" ||
     typeof server.status !== "string" ||
     labels === null ||
+    publicNet === null ||
     !Array.isArray(server.private_net) ||
     !Array.isArray(fw)
   ) {
@@ -86,6 +103,7 @@ function readServer(value: unknown, operation: HetznerRequest): Server {
     labels,
     privateNet: server.private_net as unknown[],
     firewalls: fw as unknown[],
+    publicNet,
   };
 }
 
@@ -109,6 +127,7 @@ function vmState(status: string): Exclude<ProviderVmState, "missing"> {
 export function createHetznerVmPlugin(
   suppliedConfig: Readonly<HetznerVmConfig>,
   options: HetznerTransportOptions,
+  bootConfig?: HetznerFirstBootConfig,
 ) {
   const config = { ...suppliedConfig };
   if (
@@ -121,6 +140,9 @@ export function createHetznerVmPlugin(
     throw new HetznerVmError("get", "invalid_config", "Invalid trusted Hetzner VM settings.");
   }
   const within = createHetznerTransport(options);
+  const runnerBootstrap =
+    bootConfig === undefined ? null : createHetznerFirstBoot(config.image, bootConfig);
+  const now = bootConfig?.now ?? Date.now;
 
   function owns(server: Server, name: string, operation: HetznerRequest) {
     if (server.name !== name || server.labels[OWNER] !== config.installationId) {
@@ -150,6 +172,108 @@ export function createHetznerVmPlugin(
     const found = readServer(object(response)?.server, operation);
     if (found.id !== server.id) throw invalid(operation);
     return owns(found, server.name, operation);
+  }
+
+  async function existing(http: HetznerHttp, path: string): Promise<unknown | null> {
+    try {
+      const value = await http.request("GET", path);
+      // Only HTTP 404 proves absence: never accept an empty 2xx response as a receipt.
+      if (value === null) throw invalid("get");
+      return value;
+    } catch (error) {
+      if (error instanceof HetznerVmError && error.code === "missing" && error.status === 404)
+        return null;
+      throw error;
+    }
+  }
+
+  async function addresses(http: HetznerHttp, server: Server): Promise<OwnedAllocation> {
+    const ipv4 = object(server.publicNet.ipv4)?.id;
+    const ipv6 = object(server.publicNet.ipv6)?.id;
+    if (!positiveId(ipv4) || !positiveId(ipv6) || ipv4 === ipv6) throw invalid("get");
+
+    for (const [kind, id] of [
+      ["ipv4", ipv4],
+      ["ipv6", ipv6],
+    ] as const) {
+      const item = object(object(await http.request("GET", `/primary_ips/${id}`))?.primary_ip);
+      if (
+        item?.id !== id ||
+        item.type !== kind ||
+        item.assignee_type !== "server" ||
+        item.assignee_id !== server.id ||
+        item.auto_delete !== true
+      )
+        throw new HetznerVmError(
+          "get",
+          "conflict",
+          "The Hetzner Primary IP is not attached to the owned VM with auto-delete.",
+        );
+    }
+
+    return { serverId: String(server.id), ipv4Id: String(ipv4), ipv6Id: String(ipv6) };
+  }
+
+  function inventoryOwnedAllocation(name: string): Promise<OwnedAllocation | null> {
+    return within("get", async (http) => {
+      const server = await byName(http, name, "get");
+      if (server === null) return null;
+      return addresses(http, await byId(http, server, "get"));
+    });
+  }
+
+  function deleteOwnedAllocation(
+    name: string,
+    identity: OwnedAllocation,
+    reporter?: VmLifecycleReporter,
+  ): Promise<OwnedAllocation> {
+    return within("delete", async (http) => {
+      const saved = { ...identity };
+      if (
+        !NAME.test(name) ||
+        ![saved.serverId, saved.ipv4Id, saved.ipv6Id].every(
+          (id) => /^\d+$/.test(id) && positiveId(Number(id)) && String(Number(id)) === id,
+        ) ||
+        saved.ipv4Id === saved.ipv6Id
+      )
+        throw new HetznerVmError(
+          "delete",
+          "invalid_config",
+          "The Hetzner cleanup identity is invalid.",
+        );
+      const serverPath = `/servers/${saved.serverId}`;
+      const ipPaths = [`/primary_ips/${saved.ipv4Id}`, `/primary_ips/${saved.ipv6Id}`];
+      const current = await existing(http, serverPath);
+      if (current !== null) {
+        const server = owns(readServer(object(current)?.server, "delete"), name, "delete");
+        if (String(server.id) !== saved.serverId) throw invalid("delete");
+        const observed = await addresses(http, server);
+        if (observed.ipv4Id !== saved.ipv4Id || observed.ipv6Id !== saved.ipv6Id)
+          throw new HetznerVmError(
+            "delete",
+            "conflict",
+            "The Hetzner VM allocation changed before cleanup.",
+          );
+        await reporter?.report({ stage: "removing" });
+        try {
+          await http.request("DELETE", serverPath);
+        } catch (error) {
+          if (
+            !(error instanceof HetznerVmError && error.code === "missing" && error.status === 404)
+          )
+            throw error;
+        }
+      }
+      // Only the provider's server deletion cascades. Do not try to delete an IP directly:
+      // it may have been detached or reassigned. Any remaining resource blocks the receipt.
+      for (;;) {
+        const remaining = await Promise.all(
+          [serverPath, ...ipPaths].map((path) => existing(http, path)),
+        );
+        if (remaining.every((item) => item === null)) return saved;
+        await http.poll();
+      }
+    });
   }
 
   async function firewall(http: HetznerHttp) {
@@ -220,7 +344,10 @@ export function createHetznerVmPlugin(
   }
 
   async function powerOn(http: HetznerHttp, initial: Server, operation: "create" | "wake") {
-    const server = await waitProtected(http, initial, operation);
+    await startProtected(http, await waitProtected(http, initial, operation), operation);
+  }
+
+  async function startProtected(http: HetznerHttp, server: Server, operation: "create" | "wake") {
     if (server.status === "off") {
       await http.request("POST", `/servers/${server.id}/actions/poweron`, {});
     } else if (server.status !== "starting" && server.status !== "running") {
@@ -254,81 +381,176 @@ export function createHetznerVmPlugin(
     }
   }
 
-  const adapter = {
-    create(name: string, spec: HetznerVmCreateSpec, operationId: string) {
-      return within("create", async (http) => {
-        if (!operationId.trim() || operationId.length > 1024) {
+  function create(
+    name: string,
+    spec: HetznerVmCreateSpec,
+    operationId: string,
+    firstBoot?: FirstBootCreate,
+    reporter?: VmLifecycleReporter,
+  ) {
+    return within("create", async (http) => {
+      if (!operationId.trim() || operationId.length > 1024) {
+        throw new HetznerVmError(
+          "create",
+          "invalid_config",
+          "Invalid Hetzner create operation ID.",
+        );
+      }
+      const issuanceKey =
+        firstBoot === undefined
+          ? undefined
+          : createHash("sha256")
+              .update(JSON.stringify([firstBoot.issuanceId, firstBoot.expiresAt]))
+              .digest("hex")
+              .slice(0, 63);
+      function checkExpiry() {
+        if (
+          firstBoot !== undefined &&
+          (!/^[A-Za-z0-9_-]{1,128}$/.test(firstBoot.issuanceId) ||
+            !Number.isSafeInteger(firstBoot.expiresAt) ||
+            firstBoot.expiresAt <= now() ||
+            firstBoot.expiresAt - now() > 10 * 60_000)
+        )
           throw new HetznerVmError(
             "create",
-            "invalid_config",
-            "Invalid Hetzner create operation ID.",
+            "locked",
+            "Hetzner first-boot enrollment is invalid or expired.",
           );
-        }
-        const operationKey = createHash("sha256").update(operationId).digest("hex").slice(0, 63);
-        let server = await byName(http, name, "create");
-        if (server !== null && server.labels[OPERATION] !== operationKey) {
+      }
+      checkExpiry();
+      await reporter?.report({ stage: "allocating" });
+      const operationKey = createHash("sha256").update(operationId).digest("hex").slice(0, 63);
+      let server = await byName(http, name, "create");
+      if (server !== null && server.labels[OPERATION] !== operationKey) {
+        throw new HetznerVmError(
+          "create",
+          "conflict",
+          "The existing Hetzner server belongs to a different create operation.",
+        );
+      }
+      function checkIssuance(found: Server) {
+        if (
+          found.labels[OPERATION] !== operationKey ||
+          found.labels[FIRST_BOOT_ISSUANCE] !== issuanceKey
+        )
           throw new HetznerVmError(
             "create",
             "conflict",
-            "The existing Hetzner server belongs to a different create operation.",
+            "Hetzner server first-boot issuance does not match this create. Clean up the existing server before replacing it.",
+          );
+      }
+      if (server !== null) checkIssuance(server);
+      if (server === null) {
+        const startup = spec.startupData;
+        if (
+          !startup ||
+          !/^(#!\/|#cloud-config(?:\r?\n|$))/.test(startup) ||
+          Buffer.byteLength(startup, "utf8") > CLOUD_INIT_LIMIT
+        ) {
+          throw new HetznerVmError(
+            "create",
+            "invalid_config",
+            "Hetzner needs trusted cloud-init user data (up to 32 KiB) for outbound runner enrollment.",
           );
         }
-        if (server === null) {
-          const startup = spec.startupData;
-          if (
-            !startup ||
-            !/^(#!\/|#cloud-config(?:\r?\n|$))/.test(startup) ||
-            Buffer.byteLength(startup, "utf8") > CLOUD_INIT_LIMIT
-          ) {
-            throw new HetznerVmError(
-              "create",
-              "invalid_config",
-              "Hetzner needs trusted cloud-init user data (up to 32 KiB) for outbound runner enrollment.",
-            );
-          }
-          if (
-            spec.runnerImage !== undefined ||
-            (spec.image !== undefined && spec.image !== config.image)
-          ) {
-            throw new HetznerVmError(
-              "create",
-              "invalid_config",
-              "Hetzner uses a configured Cloud image, not a repository or container runner image.",
-            );
-          }
-          const image = spec.snapshot ?? config.image;
-          const requestedImage = /^\d+$/.test(image) ? Number(image) : image;
-          if (
-            !IMAGE.test(image) ||
-            (typeof requestedImage === "number" && !positiveId(requestedImage)) ||
-            (spec.snapshot !== undefined && typeof requestedImage !== "number")
-          ) {
-            throw new HetznerVmError(
-              "create",
-              "invalid_config",
-              "Invalid trusted Hetzner image or snapshot.",
-            );
-          }
-          await verifySize(http, spec);
-          await firewall(http);
-          const created = await http.request("POST", "/servers", {
-            name,
-            server_type: config.serverType,
-            image: requestedImage,
-            location: config.location,
-            user_data: startup,
-            start_after_create: false,
-            firewalls: [{ firewall: config.firewallId }],
-            public_net: { enable_ipv4: true, enable_ipv6: true },
-            labels: { [OWNER]: config.installationId, [OPERATION]: operationKey },
-          });
-          server = owns(readServer(object(created)?.server, "create"), name, "create");
-          // Only power on a VM whose creation we can attribute to this request.
-          if (server.labels[OPERATION] !== operationKey) throw invalid("create");
+        if (
+          spec.runnerImage !== undefined ||
+          (spec.image !== undefined && spec.image !== config.image)
+        ) {
+          throw new HetznerVmError(
+            "create",
+            "invalid_config",
+            "Hetzner uses a configured Cloud image, not a repository or container runner image.",
+          );
         }
-        await powerOn(http, server, "create");
-        return { name, id: String(server.id) };
-      });
+        if (firstBoot !== undefined && spec.snapshot !== undefined)
+          throw new HetznerVmError(
+            "create",
+            "invalid_config",
+            "Hetzner runner first boot does not accept snapshots.",
+          );
+        const image = spec.snapshot ?? config.image;
+        const requestedImage = /^\d+$/.test(image) ? Number(image) : image;
+        if (
+          !IMAGE.test(image) ||
+          (typeof requestedImage === "number" && !positiveId(requestedImage)) ||
+          (spec.snapshot !== undefined && typeof requestedImage !== "number")
+        ) {
+          throw new HetznerVmError(
+            "create",
+            "invalid_config",
+            "Invalid trusted Hetzner image or snapshot.",
+          );
+        }
+        await verifySize(http, spec);
+        await firewall(http);
+        checkExpiry();
+        await firstBoot?.beforeAllocate?.();
+        checkExpiry();
+        const created = await http.request("POST", "/servers", {
+          name,
+          server_type: config.serverType,
+          image: requestedImage,
+          location: config.location,
+          user_data: startup,
+          start_after_create: false,
+          firewalls: [{ firewall: config.firewallId }],
+          public_net: { enable_ipv4: true, enable_ipv6: true },
+          labels: {
+            [OWNER]: config.installationId,
+            [OPERATION]: operationKey,
+            ...(issuanceKey === undefined ? {} : { [FIRST_BOOT_ISSUANCE]: issuanceKey }),
+          },
+        });
+        server = owns(readServer(object(created)?.server, "create"), name, "create");
+        // Only power on a VM whose creation we can attribute to this request.
+        if (server.labels[OPERATION] !== operationKey) throw invalid("create");
+      }
+      await reporter?.report({ stage: "securing_network" });
+      const protectedVm = await waitProtected(http, server, "create");
+      checkIssuance(protectedVm);
+      const ref = { name, id: String(protectedVm.id) };
+      await reporter?.report({ stage: "booting" });
+      checkExpiry();
+      await firstBoot?.beforePowerOn(ref);
+      checkExpiry();
+      await startProtected(http, protectedVm, "create");
+      if (firstBoot !== undefined) await reporter?.report({ stage: "waiting_for_runner" });
+      return ref;
+    });
+  }
+
+  const adapter = {
+    inventoryOwnedAllocation,
+    deleteOwnedAllocation,
+    create(
+      name: string,
+      spec: HetznerVmCreateSpec,
+      operationId: string,
+      reporter?: VmLifecycleReporter,
+    ) {
+      if (runnerBootstrap !== null)
+        throw new HetznerVmError(
+          "create",
+          "invalid_config",
+          "Hetzner runner first boot requires a verified Paws create claim.",
+        );
+      return create(name, spec, operationId, undefined, reporter);
+    },
+    createFirstBoot(
+      name: string,
+      spec: HetznerVmCreateSpec,
+      operationId: string,
+      enrollment: FirstBootCreate,
+      reporter?: VmLifecycleReporter,
+    ) {
+      if (runnerBootstrap === null)
+        throw new HetznerVmError(
+          "create",
+          "invalid_config",
+          "Hetzner runner first boot is not configured.",
+        );
+      return create(name, spec, operationId, enrollment, reporter);
     },
     status(name: string): Promise<ProviderVmState> {
       return within("get", async (http) => {
@@ -344,6 +566,12 @@ export function createHetznerVmPlugin(
       });
     },
     delete(name: string): Promise<"deleted" | "missing"> {
+      if (runnerBootstrap !== null)
+        throw new HetznerVmError(
+          "delete",
+          "invalid_config",
+          "Hetzner runner cleanup needs the exact server and Primary IP identity.",
+        );
       return within("delete", async (http) => {
         const server = await byName(http, name, "delete");
         if (server === null) return "missing";
@@ -386,7 +614,18 @@ export function createHetznerVmPlugin(
         await firewall(http);
       });
     },
-  } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
+  } satisfies VmAdapter & {
+    inventoryOwnedAllocation: typeof inventoryOwnedAllocation;
+    deleteOwnedAllocation: typeof deleteOwnedAllocation;
+    closeInbound(name: string): Promise<void>;
+    createFirstBoot(
+      name: string,
+      spec: HetznerVmCreateSpec,
+      operationId: string,
+      enrollment: FirstBootCreate,
+      reporter?: VmLifecycleReporter,
+    ): Promise<ProviderVmRef>;
+  };
 
   async function checkKey(): Promise<{
     state: "working" | "rejected" | "unreachable" | "limited";
@@ -437,6 +676,7 @@ export function createHetznerVmPlugin(
       startupData: true,
     } as const,
     adapter,
+    runnerBootstrap,
     checkKey,
   };
 }

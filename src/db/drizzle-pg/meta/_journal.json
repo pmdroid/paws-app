@@ -1107,6 +1107,13 @@
       "when": 1797791741382,
       "tag": "0157_workspace_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "7",
+      "when": 1797796308571,
+      "tag": "0158_hetzner_issue_vm_lifecycle",
+      "breakpoints": true
     }
   ]
 }

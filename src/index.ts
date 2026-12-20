@@ -213,6 +213,8 @@ import {
   jobInstanceElsewhereSteps,
   recoverOnStartup,
   registerInstanceSteps,
+  hasIssueVmProviderResourcesSteps,
+  hasOpenHetznerAllocationSteps,
   runPendingJobNowSteps,
   runRunnerAvailability,
   stopInstanceSteps,
@@ -377,6 +379,8 @@ import {
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import {
   createIssueVmDrivers,
+  createHetznerIssueVmRuntime,
+  loadHetznerIssueVmConfig,
   enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
@@ -830,8 +834,37 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         { definition: pluginModule.hetznerVmDefinition },
       ],
     );
+    const hetznerConfig = registry.resolveInstalled("vm-provider", "hetzner")
+      ? loadHetznerIssueVmConfig(envSource)
+      : null;
+    const readHetznerToken = () =>
+      readSecretFile(join(paths.secretsDir, "hetzner-token"), false)?.trim() || null;
+    const hetznerTokenReadable = () => {
+      try {
+        return readHetznerToken() !== null;
+      } catch {
+        // Keep the installed driver available for cleanup once the operator restores the token.
+        return false;
+      }
+    };
+    const hetzner = hetznerConfig
+      ? pluginModule.createHetznerVmPlugin(
+          hetznerConfig,
+          { readToken: readHetznerToken },
+          {
+            runnerVersion: hetznerConfig.runnerVersion,
+            runnerSha256: hetznerConfig.runnerSha256,
+            controlPlaneUrl: hetznerConfig.controlPlaneUrl,
+            runnerApiUrl: hetznerConfig.runnerApiUrl,
+            serverCa: readFileSync(hetznerConfig.serverCaFile, "utf8"),
+          },
+        )
+      : null;
     return {
       ...registry,
+      hetzner,
+      hetznerConfig,
+      hetznerTokenReadable,
       createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
       createBoatVmPlugin: pluginModule.createBoatVmPlugin,
     };
@@ -1681,6 +1714,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       boat: boatKeyCheck(boatAdapter ?? memberVmBoat),
     },
   });
+  const hetznerRuntime =
+    plugins?.hetzner && plugins.hetznerConfig
+      ? createHetznerIssueVmRuntime(
+          store,
+          plugins.hetznerConfig,
+          plugins.hetzner,
+          reportIssueVmPhaseSteps,
+          Date.now,
+          plugins.hetznerTokenReadable,
+        )
+      : null;
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDev: issueVmExeDev,
     ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
@@ -1690,10 +1734,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
   });
+  if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
   const issueVmProviders = () =>
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
-      : enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings());
+      : [
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings()),
+          ...(hetznerRuntime?.placement() ? (["hetzner"] as const) : []),
+        ];
   const MEMBER_VM_STOP_WAIT_MS = 15_000;
   const memberVmControl = memberVmRunnerControl({
     store,
@@ -1990,6 +2038,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
   const issueVmSweep = createIssueVmSweep(store, {
     drivers: issueVmDrivers,
+    canPlaceHetzner: () => hetznerRuntime?.placement() ?? false,
     onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
@@ -2139,6 +2188,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ],
         );
       },
+      pluginDisableBlocker: async () => {
+        if (hetznerRuntime?.configuredForPlacement)
+          return "Disable Hetzner placement in the operator configuration and restart Paws first.";
+        const pending = await store.run(function* (q) {
+          if (yield* hasIssueVmProviderResourcesSteps(q, "hetzner")) return true;
+          return yield* hasOpenHetznerAllocationSteps(q);
+        });
+        return pending
+          ? "Wait for Paws to verify deletion of its Hetzner VMs and primary IPs before disabling plugins."
+          : null;
+      },
       vmPluginCatalogue: () => {
         if (plugins === null || !experimentalSettings(paths.home).pluginSystem) return null;
         const entries = [
@@ -2171,8 +2231,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           {
             id: "hetzner",
             label: "Hetzner Cloud",
-            canPlace: false,
-            note: "Needs operator configuration and a verified rollout before it can run new VMs.",
+            canPlace: hetznerRuntime?.placement() === true,
+            operatorStatus: {
+              set: hetznerRuntime != null,
+              off: hetznerRuntime?.placement() !== true,
+            },
+            note: hetznerRuntime
+              ? "Placement is managed by the operator. Disabling placement does not stop cleanup."
+              : "Needs operator configuration and a verified rollout before it can run new VMs.",
           },
         ] as const;
         return entries.filter(({ id }) => plugins.resolveInstalled("vm-provider", id));
@@ -2708,6 +2774,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
+                  hetznerSize: hetznerRuntime?.size,
                   now,
                   probeAgent: opts?.probeAgent,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
