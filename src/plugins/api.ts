@@ -124,3 +124,17 @@ export type VmFirstBootContext = Readonly<{
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
 }>;
+
+export type VmSettingsDescription = Readonly<{
+  scope: "workspace" | "installation";
+  restartRequired: boolean;
+  fields: readonly Readonly<{
+    id: string;
+    label: string;
+    type: "boolean" | "text" | "password";
+    help?: string;
+    required?: boolean;
+    pattern?: string;
+    choices?: readonly Readonly<{ value: string; label: string }>[];
+  }>[];
+}>;

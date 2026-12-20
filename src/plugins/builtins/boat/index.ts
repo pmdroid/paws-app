@@ -53,6 +53,20 @@ export type BoatVmBootstrap = Omit<
   ): Promise<T>;
 };
 
+export const boatVmSettings = {
+  scope: "workspace",
+  restartRequired: false,
+  fields: [
+    {
+      id: "snapshot",
+      type: "text",
+      label: "Issue VM snapshot",
+      help: "Leave blank to use the default image.",
+      pattern: "^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
+    },
+  ],
+} as const satisfies import("../../api").VmSettingsDescription;
+
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",
   name: "boat",

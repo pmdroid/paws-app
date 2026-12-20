@@ -1,3 +1,5 @@
+import { openHetznerUiProfile } from "./issue-vm";
+import { verifyVmInstallationOperator, type VmPluginSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
@@ -59,6 +61,8 @@ import {
   moveCredentialGrants,
   loadSecretKey,
   readSecretFile,
+  saveSecret,
+  secretFileExists,
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
@@ -104,6 +108,8 @@ import {
   githubMirrorsOn,
   useActiveGitHubMirrors,
   loadSettings,
+  issueVmSettings,
+  patchIssueVmPluginOptions,
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
@@ -174,6 +180,8 @@ import {
   type Q,
   runnerHasCapacitySteps,
   workspaceMemberSteps,
+  issueVmSpendSettingsSteps,
+  saveIssueVmSpendSettingsSteps,
   enabledRunnerIdsSteps,
   listWorkspaceIds,
   missingSnapshotTargetsSteps,
@@ -380,7 +388,7 @@ import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-cont
 import {
   createIssueVmDrivers,
   createHetznerIssueVmRuntime,
-  loadHetznerIssueVmConfig,
+  DEFAULT_MONTHLY_LIMIT_USD,
   enabledIssueVmProviders,
   issueVmProviderVmId,
   createIssueVmSweep,
@@ -845,9 +853,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(options?.pluginInstallations ?? [])
       : null;
-    const hetznerConfig = loadHetznerIssueVmConfig(envSource);
-    const readHetznerToken = () =>
-      readSecretFile(join(paths.secretsDir, "hetzner-token"), false)?.trim() || null;
+    const hetznerUi = await openHetznerUiProfile(store, envSource);
+    const hetznerConfig = hetznerUi.config;
+    const hetznerTokenPath = join(paths.secretsDir, "hetzner-token");
+    const readHetznerToken = () => readSecretFile(hetznerTokenPath, false)?.trim() || null;
     const hetznerTokenReadable = () => {
       try {
         return readHetznerToken() !== null;
@@ -879,12 +888,107 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           },
         )
       : null;
+    const operator = verifyVmInstallationOperator(envSource, store);
+    const profileSettings = {
+      description: {
+        ...pluginModule.hetznerVmProfileSettings,
+        fields: pluginModule.hetznerVmProfileSettings.fields.map((field) => ({
+          ...field,
+          choices: hetznerUi.profiles,
+        })),
+      },
+      canEdit: async (actor) =>
+        !secretFileExists(hetznerTokenPath) &&
+        (await operator(actor)) &&
+        (await hetznerUi.profileUnclaimed()),
+      values: async () => ({ profile: null }),
+      save: async (actor, { profile }) => {
+        if (
+          typeof profile !== "string" ||
+          secretFileExists(hetznerTokenPath) ||
+          !(await operator(actor))
+        )
+          throw new Error("Hetzner profile installation is not permitted.");
+        await hetznerUi.select(profile);
+      },
+    } satisfies VmPluginSettings;
+    const placementSettings = {
+      description: pluginModule.hetznerVmPlacementSettings,
+      canEdit: operator,
+      values: async () => ({ placement: await hetznerUi.requested() }),
+      save: async (actor, { placement }) => {
+        if (typeof placement !== "boolean" || !(await operator(actor)))
+          throw new Error("Hetzner placement changes are not permitted.");
+        await hetznerUi.setPlacement(placement);
+      },
+    } satisfies VmPluginSettings;
+    const tokenSettings = {
+      description: pluginModule.hetznerVmSettings,
+      canEdit: async (actor) =>
+        !!hetznerConfig && !secretFileExists(hetznerTokenPath) && (await operator(actor)),
+      values: async () => ({}),
+      save: async (actor, { apiToken }) => {
+        if (!hetznerConfig || typeof apiToken !== "string" || !(await operator(actor)))
+          throw new Error("Hetzner initial setup is not permitted.");
+        // Preserve the allocation account through cleanup; never rotate from UI.
+        await saveSecret(hetznerTokenPath, apiToken, true);
+      },
+    } satisfies VmPluginSettings;
+    const settings = {
+      exeDev: {
+        description: pluginModule.exeDevVmSettings,
+        canEdit: operator,
+        values: async () => {
+          const { exeDevImage, exeDevStandalone } = issueVmSettings(
+            loadSettings(paths.home).issueVm,
+          );
+          return { exeDevImage, exeDevStandalone };
+        },
+        save: async (actor, { exeDevImage, exeDevStandalone }) => {
+          if (!(await operator(actor)))
+            throw new Error("exe.dev installation setup is not permitted.");
+          await patchIssueVmPluginOptions(paths.home, {
+            exeDevImage: typeof exeDevImage === "boolean" ? exeDevImage : undefined,
+            exeDevStandalone: typeof exeDevStandalone === "boolean" ? exeDevStandalone : undefined,
+          });
+        },
+      },
+      boat: {
+        description: pluginModule.boatVmSettings,
+        canEdit: async () => true,
+        values: async ({ workspaceId }) => ({
+          snapshot:
+            (await store.run((q) => issueVmSpendSettingsSteps(q, workspaceId)))?.boatSnapshot ??
+            null,
+        }),
+        save: async ({ workspaceId, userId }, { snapshot }) => {
+          if (typeof snapshot !== "string") throw new Error("Missing snapshot.");
+          await store.transaction((q) =>
+            saveIssueVmSpendSettingsSteps(q, {
+              workspaceId,
+              changes: { boatSnapshot: snapshot || null },
+              defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
+              updatedBy: userId,
+              now: Date.now(),
+            }),
+          );
+        },
+      },
+    } satisfies Record<string, VmPluginSettings>;
     return {
       ...registry,
+      settings,
       experimental,
       hetzner,
       hetznerConfig,
       hetznerTokenReadable,
+      hetznerUi,
+      hetznerSettings: () =>
+        hetznerUi.profiles.length > 0
+          ? profileSettings
+          : hetznerUi.selected && hetznerTokenReadable()
+            ? placementSettings
+            : tokenSettings,
       createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
       createBoatVmPlugin: pluginModule.createBoatVmPlugin,
     };
@@ -2222,7 +2326,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             canCheck: true,
             canPlace: true,
             canCreateMemberVm: true,
-            options: ["runnerImage", "standalone"],
+            configuration: vmPlugins.settings.exeDev,
           },
           {
             id: "boat",
@@ -2235,19 +2339,29 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             canCheck: true,
             canPlace: true,
             canCreateMemberVm: true,
-            supportsSnapshots: true,
+            configuration: vmPlugins.settings.boat,
           },
           {
             id: "hetzner",
             label: "Hetzner Cloud",
+            configuration: vmPlugins.hetznerSettings(),
             canPlace: hetznerRuntime?.placement() === true,
             operatorStatus: {
-              set: hetznerRuntime != null,
+              set: hetznerRuntime != null && vmPlugins.hetznerTokenReadable(),
               off: hetznerRuntime?.placement() !== true,
             },
-            note: hetznerRuntime
-              ? "Placement is managed by the operator. Disabling placement does not stop cleanup."
-              : "Needs operator configuration and a verified rollout before it can run new VMs.",
+            note:
+              vmPlugins.hetznerUi.profiles.length > 0
+                ? `Choose an operator-approved profile: ${vmPlugins.hetznerUi.profiles.map(({ value }) => value).join(", ")}. Restart to apply the new profile.`
+                : vmPlugins.hetznerUi.selected && vmPlugins.hetznerTokenReadable()
+                  ? vmPlugins.hetznerUi.hardVeto
+                    ? "The host currently forbids new placement. Cleanup is still available."
+                    : "Placement changes apply after all Paws processes restart. The chosen profile cannot be changed."
+                  : hetznerRuntime
+                    ? vmPlugins.hetznerTokenReadable()
+                      ? "Token configured. Placement and credential rotation remain under installation operator control."
+                      : "The installation operator can set the first token. An approved profile and current quote are still required for placement."
+                    : "Needs an operator-approved Ubuntu profile, runner release and quote before setup.",
           },
         ] as const;
         return entries.filter(({ id }) => vmPlugins.resolveInstalled("vm-provider", id));
