@@ -1745,8 +1745,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const memberVmHttp = createMemberVmHttp({
     store,
     available: createVmAvailable,
-    provider: async () =>
-      (await chooseVmProvider(memberVmSettings()?.provider, memberVmUsability)).provider,
+    provider: async () => (await chooseVmProvider(memberVmUsability)).provider,
     usable: (provider) => usableVmProvider(provider, memberVmUsability),
     exeDev: options?.memberVm?.exeDev ?? memberVmExeDev,
   });

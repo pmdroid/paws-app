@@ -34,12 +34,7 @@ export {
   readGitHubAccessSettings,
   writeGitHubAccess,
 } from "./github-access";
-export {
-  checkMemberVmSize,
-  MEMBER_VM_PROVIDERS,
-  memberVmProvider,
-  memberVmSection,
-} from "./member-vm";
+export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
 export { readMemberVmSizes } from "./member-vm-env";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";

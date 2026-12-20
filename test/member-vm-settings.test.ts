@@ -30,9 +30,9 @@ async function instance() {
   return { db, options, read };
 }
 
-test("GET lists the provider and switches without legacy sizing", async () => {
+test("GET lists the providers turned off, without the retired provider or legacy sizing", async () => {
   const { read } = await instance();
-  expect(await read()).toEqual({ provider: "boat", offProviders: ["instabox"] });
+  expect(await read()).toEqual({ offProviders: ["instabox"] });
 });
 
 test("PUT is refused and leaves the stored section as it was", async () => {

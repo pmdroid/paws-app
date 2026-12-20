@@ -141,13 +141,16 @@ test("a blob that does not parse stops the conversion with its line and stays in
   expect(Object.keys(await rows(db))).toEqual([CONFIG_SETTINGS_KEY]);
 });
 
-test("an old single VM size converts to the provider it names, from a blob or a row", async () => {
+test("an old single VM size converts to the provider it names, which is then dropped", async () => {
   const db = await database();
   const legacy =
     '[member_vm]\nprovider = "boat"\ncpu = 8\nmemory_gb = 16\n\n[queue]\nstart_timeout_hours = 12\n';
   await updateSetting(db, CONFIG_SETTINGS_KEY, () => legacy, 1);
   expect(await convert(db)).toBe(true);
-  expect(loadSettings(await open(db)).vmSizes).toEqual({ provider: "boat" });
+  expect(JSON.parse((await rows(db))["settings.vm_sizes"]!.value)).toEqual({
+    boat: { cpu: 8, memory_gb: 16 },
+  });
+  expect(loadSettings(await open(db)).vmSizes).toBeUndefined();
   const row = await database();
   await updateSetting(row, "settings.member_vm", () => '{"cpu":4,"pool":"build"}', 1);
   expect(await convert(row)).toBe(false);

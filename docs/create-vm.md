@@ -12,13 +12,11 @@ Only workspace admins create, move, retry and delete runner VMs. An admin picks 
 
 Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pool list` and `pool adopt`, and save it on Settings › Runner VMs. exe.dev lists each subcommand on its own: `"pool"` does not allow `pool list`. Without `pool list` the Runners page cannot list pools and shows HTTP 403, and only team admins may `pool adopt`.
 
-Create VM appears on the Runners page once the key of the configured provider is saved. The Prerequisites checks on Workspace › Integrations report it as `exe-dev`.
+Create VM appears on the Runners page once any provider's key is saved. The Prerequisites checks on Workspace › Integrations report it as `exe-dev`.
 
 ## Choose the provider
 
-`provider` in `[vm_sizes]` names where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. Each VM keeps the provider it was created with, so changing the setting affects only VMs created afterwards. Save the provider's API key on Settings › Runner VMs: the boat key or the InstaBox key. The Prerequisites checks report them as `boat` and `instabox` once the setting or a VM names that provider.
-
-To stop Create VM from using a provider without removing its key, list it in `off_providers`, for example `off_providers = ["boat"]`. Create VM also refuses a provider whose key the background check last found rejected. In both cases it creates nothing and names the reason, for example `boat is turned off on Settings › Runner VMs.` It doesn't fall back to another provider. VMs already on that provider can still be read, woken and deleted.
+Create VM makes new VMs on the first usable provider, in the order exe.dev, boat, InstaBox. A provider is usable when its API key is saved on Settings › Runner VMs, **Make new VMs here** is on for it there (saved as `off_providers` in `[vm_sizes]`), and the background check didn't last find its key rejected. Each VM keeps the provider it was created with, so a change affects only VMs created afterwards. When no provider is usable, Create VM creates nothing and names the first provider's reason, for example `exe.dev is turned off on Settings › Runner VMs.` VMs already on a provider that is turned off can still be read, woken and deleted. The Prerequisites checks always report `exe-dev`, and report `boat` and `instabox` once a VM uses that provider.
 
 ## Choose the size
 
@@ -34,7 +32,7 @@ For boat and InstaBox, set CPU and memory together or leave both unset. boat acc
 
 ## boat
 
-[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key and set `provider = "boat"` in `[vm_sizes]`.
+[boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on Settings › Runner VMs as the boat key. Create VM uses boat once exe.dev isn't usable, for example when exe.dev is turned off there.
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and Create VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
 

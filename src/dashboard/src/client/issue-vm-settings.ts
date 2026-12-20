@@ -26,7 +26,7 @@ type Note = { text: string; failed: boolean };
 type SnapshotProvider = "boat" | "instabox";
 type VmProvider = "exe-dev" | SnapshotProvider;
 type ProviderKeys = Record<VmProvider, { set: boolean }>;
-type VmProviderSettings = { provider?: VmProvider; offProviders?: VmProvider[] };
+type VmProviderSettings = { offProviders?: VmProvider[] };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number };
 type Spend = {
   month: string;

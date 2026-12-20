@@ -29,7 +29,11 @@ function retireLimitSwitches(sections: SettingSections): SettingSections {
 }
 
 function retireVmSettings(sections: SettingSections): SettingSections {
-  return sections;
+  const vmSizes = sectionTable(sections, "vm_sizes");
+  if (vmSizes === undefined) return sections;
+  const kept = Object.entries(vmSizes).filter(([key]) => key.toLowerCase() !== "provider");
+  if (kept.length === Object.keys(vmSizes).length) return sections;
+  return withSection(sections, "vm_sizes", Object.fromEntries(kept));
 }
 
 function retireMergeSettings(sections: SettingSections): SettingSections {

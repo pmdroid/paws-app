@@ -24,8 +24,5 @@ export async function handleMemberVmSettingsRequest(
     journalCaught(error, "member-vm.handleMemberVmSettingsRequest.read", null);
     return json({ error: "Member VM settings could not be read" }, 503);
   }
-  return json({
-    provider: settings?.provider,
-    offProviders: settings?.offProviders,
-  });
+  return json({ offProviders: settings?.offProviders });
 }

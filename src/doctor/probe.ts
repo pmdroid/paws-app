@@ -7,7 +7,6 @@ import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
   loadRuntime,
-  memberVmProvider,
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
   pawsPaths,
@@ -15,7 +14,6 @@ import {
   type EnvSource,
   type ExeDevTokenStatus,
   type MemberVmProviderName,
-  type VmSizes,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
@@ -157,18 +155,17 @@ export async function realProbeFacts(
       );
       return { client, webhook, error };
     }),
-    ...(await vmProviderKeyFacts(runtime.env.home, runtime.file.vmSizes, store)),
+    ...(await vmProviderKeyFacts(runtime.env.home, store)),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };
 }
 
 export async function vmProviderKeyFacts(
   home: string,
-  settings: VmSizes | undefined,
   store: Db | null,
 ): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken" | "instaboxToken">> {
-  const used = new Set([
-    memberVmProvider(settings),
+  const used = new Set<MemberVmProviderName>([
+    "exe-dev",
     ...((await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? []),
   ]);
   const status = (provider: MemberVmProviderName) =>
