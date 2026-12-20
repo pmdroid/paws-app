@@ -6,6 +6,7 @@ import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { createExperimentalSettings } from "./experimental-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
+import { mountIssueViewPreference } from "./issue-view-preference";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
@@ -48,6 +49,7 @@ export function createSettingsMounts(paint: () => void) {
 
   return {
     mount(engine: string) {
+      mountIssueViewPreference(document.querySelector<HTMLSelectElement>("#issue-view-mode"));
       mountRepositorySettings(engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
       if (overviewRoot) overview.mount(overviewRoot, engine);

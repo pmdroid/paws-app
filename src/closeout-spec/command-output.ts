@@ -3,7 +3,9 @@ import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../runner-protocol";
 import { credentialSecrets } from "./run/env";
 import { createStreamScrubber } from "./run/scrub";
 
-const INTERVAL_MS = 15_000;
+// Running checks surface these snapshots on the next dashboard refresh. Keep the first
+// output prompt without shipping a new snapshot for every individual process chunk.
+const INTERVAL_MS = 2_000;
 
 export type LiveCommandOutput = {
   tail: string;
@@ -18,7 +20,6 @@ export function trackCommandOutput(publish: (output: LiveCommandOutput) => void)
   let tailBytes = 0;
   let bytes = 0;
   let sentBytes = 0;
-  let sentAt = 0;
   return {
     stream() {
       const decoder = new StringDecoder("utf8");
@@ -50,9 +51,8 @@ export function trackCommandOutput(publish: (output: LiveCommandOutput) => void)
     watch() {
       const start = (started ??= performance.now());
       const timer = setInterval(() => {
+        if (bytes === sentBytes) return;
         const elapsed = performance.now() - start;
-        if (bytes === sentBytes || elapsed - sentAt < INTERVAL_MS) return;
-        sentAt = elapsed;
         sentBytes = bytes;
         publish({ tail, bytes, elapsedMs: Math.floor(elapsed) });
       }, INTERVAL_MS);

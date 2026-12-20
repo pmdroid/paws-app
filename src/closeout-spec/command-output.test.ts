@@ -21,11 +21,16 @@ test.each([
     for (let offset = 0; offset < bytes.length; offset += 65_535)
       push(bytes.subarray(offset, offset + 65_535));
     output.watch();
-    const [tick] = timer.mock.calls[0]!;
-    now.mockReturnValue(15_000);
+    const [tick, interval] = timer.mock.calls[0]!;
+    expect(interval).toBe(2_000);
+    // A timer firing slightly early must not defer the first output to a second tick.
+    now.mockReturnValue(1_999);
     tick();
     expect(published.map((text) => Buffer.byteLength(text))).toEqual([Buffer.byteLength(expected)]);
     expect(published[0] === expected).toBe(true);
+    now.mockReturnValue(4_000);
+    tick();
+    expect(published).toHaveLength(1);
   } finally {
     timer.mockRestore();
     now.mockRestore();

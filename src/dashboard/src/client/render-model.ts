@@ -35,6 +35,7 @@ export interface RenderModel {
   error: string | null;
   engineUrl: string | null;
   closeout?: CloseoutView;
+  issueViewMode?: "simple" | "detailed";
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 
