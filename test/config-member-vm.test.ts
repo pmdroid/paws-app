@@ -98,9 +98,7 @@ test("a retired VM provider saved as off is dropped when stored settings are upg
   const upgraded = SETTINGS_CONVERSION.upgrade({
     vm_sizes: { provider: "boat", off_providers: ["exe-dev", "instabox"] },
   });
-  expect(upgraded).toEqual({ vm_sizes: { provider: "boat", off_providers: ["exe-dev"] } });
-  expect(configFromSections(upgraded).vmSizes).toEqual({
-    provider: "boat",
-    offProviders: ["exe-dev"],
-  });
+  // The retired provider choice goes too, so only the other provider stays off.
+  expect(upgraded).toEqual({ vm_sizes: { off_providers: ["exe-dev"] } });
+  expect(configFromSections(upgraded).vmSizes).toEqual({ offProviders: ["exe-dev"] });
 });
