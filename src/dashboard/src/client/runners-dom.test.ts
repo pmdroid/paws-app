@@ -600,7 +600,6 @@ async function mountSections(
       return Response.json({
         "exe-dev": { set: options.providerSet ?? false },
         boat: { set: false },
-        instabox: { set: false },
       });
     if (path === "/api/vm-hosts")
       return Response.json({

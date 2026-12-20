@@ -9,14 +9,9 @@ export function boatTokenPath(home: string): string {
   return join(pawsPaths(home).secretsDir, "boat-token");
 }
 
-export function instaboxTokenPath(home: string): string {
-  return join(pawsPaths(home).secretsDir, "instabox-token");
-}
-
 const TOKEN_PATHS = {
   "exe-dev": exeDevTokenPath,
   boat: boatTokenPath,
-  instabox: instaboxTokenPath,
 } as const;
 
 export function readVmProviderToken(

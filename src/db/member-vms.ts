@@ -20,7 +20,7 @@ export type MemberVmDeleteStep = (typeof MEMBER_VM_DELETE_STEPS)[number];
 export const MEMBER_VM_STEPS = ["create", "install", "enroll", "health", "ready"] as const;
 export type MemberVmStep = (typeof MEMBER_VM_STEPS)[number];
 
-export type MemberVmProvider = "exe-dev" | "boat" | "instabox";
+export type MemberVmProvider = "exe-dev" | "boat";
 
 export type MemberVmReportedSize = {
   vcpus: number | null;

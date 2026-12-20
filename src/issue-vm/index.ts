@@ -23,14 +23,6 @@ export {
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
 export { BOAT_PREPARE_COMMAND, BoatIssueVmError, createBoatIssueVms } from "./boat";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
-export {
-  createInstaBoxIssueVms,
-  INSTABOX_BOOT_HOOK,
-  INSTABOX_BOOT_SHELL,
-  INSTABOX_PREPARE_COMMAND,
-  InstaBoxIssueVmError,
-} from "./instabox";
-export type { InstaBoxIssueVmCreate, InstaBoxIssueVms } from "./instabox";
 export { createExeDevIssueVms } from "./exe-dev";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";
@@ -56,7 +48,6 @@ export type {
   IssueVmRequest,
 } from "./lifecycle";
 export { createBoatIssueVmDriver } from "./boat";
-export { createInstaBoxIssueVmDriver } from "./instabox";
 export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";

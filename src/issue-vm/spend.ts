@@ -33,7 +33,7 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
-    snapshots: { boat: row?.boatSnapshot ?? null, instabox: row?.instaboxSnapshot ?? null },
+    snapshots: { boat: row?.boatSnapshot ?? null },
   } satisfies IssueVmSpendLimit;
 }
 
@@ -56,7 +56,6 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
 const defaultPrices = {
   "exe-dev": issueVmHourlyUsd({ provider: "exe-dev" }),
   boat: issueVmHourlyUsd({ provider: "boat" }),
-  instabox: issueVmHourlyUsd({ provider: "instabox" }),
 };
 const dollars = (value: number) => `$${value.toFixed(2)}`;
 

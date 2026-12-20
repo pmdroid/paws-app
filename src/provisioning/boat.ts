@@ -198,6 +198,7 @@ export function createBoat(options: BoatOptions): Boat {
               ...(from === undefined ? {} : { from }),
               ttlSeconds: null,
               labels: { paws: "runner" },
+              network: { inbound: "boat-only", inboundAllow: [] },
             },
             ...(request === undefined ? {} : { headers: { "Idempotency-Key": request.key } }),
           },
@@ -330,7 +331,7 @@ export function createBoat(options: BoatOptions): Boat {
             {
               method,
               path: `/sandboxes/${id}/network`,
-              ...(method === "PUT" ? { body: { inbound: "boat-only" } } : {}),
+              ...(method === "PUT" ? { body: { inbound: "boat-only", inboundAllow: [] } } : {}),
             },
             method === "PUT"
               ? timeout.closeInbound
@@ -338,13 +339,17 @@ export function createBoat(options: BoatOptions): Boat {
           );
         const policy = (response: { status: number; body: unknown }) => {
           const said = record(record(response.body)?.["network"]);
-          if (said === null || (said["inbound"] !== undefined && said["inbound"] !== "boat-only"))
+          if (
+            said === null ||
+            said["inbound"] !== "boat-only" ||
+            (said["inboundAllow"] !== undefined &&
+              (!Array.isArray(said["inboundAllow"]) || said["inboundAllow"].length !== 0))
+          )
             throw invalid("closeInbound", vm, response.status);
           return said["status"];
         };
         const put = await network("PUT");
         let status = policy(put);
-        if (put.status === 200 && status !== "pending") return;
         while (status !== "enforced") {
           if (now() + INBOUND_POLL_MS > deadline)
             throw new ProvisioningError(

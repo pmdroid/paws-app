@@ -178,7 +178,6 @@ export { EXE_DEV_TOKEN_FILE, exeDevTokenPath, exeDevTokenStatus, readExeDevToken
 export type { ExeDevTokenStatus } from "./exe-dev";
 export {
   boatTokenPath,
-  instaboxTokenPath,
   memberVmKeyReadable,
   readVmProviderToken,
   vmProviderTokenStatus,

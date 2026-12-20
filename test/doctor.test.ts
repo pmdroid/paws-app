@@ -163,12 +163,12 @@ test("doctor checks a VM provider's key only when the setting or a VM names it",
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-vm-"));
   const { db, close } = await tempStore();
   try {
-    const names = async (settings?: { provider?: "exe-dev" | "boat" | "instabox" }) => {
+    const names = async (settings?: { provider?: "exe-dev" | "boat" }) => {
       const ready = probe(true);
       Object.assign(ready.facts, await vmProviderKeyFacts(home, settings, db));
       return doctorChecks(ready)
         .map((item) => item.name)
-        .filter((name) => ["exe-dev", "boat", "instabox"].includes(name));
+        .filter((name) => ["exe-dev", "boat"].includes(name));
     };
     expect(await names()).toEqual(["exe-dev"]);
     expect(await names({ provider: "boat" })).toEqual(["boat"]);
@@ -188,11 +188,11 @@ test("doctor checks a VM provider's key only when the setting or a VM names it",
         userId: "me",
         vmName: "me-paws",
         pool: null,
-        provider: "instabox",
+        provider: "boat",
         now: 1,
       }),
     );
-    expect(await names()).toEqual(["exe-dev", "instabox"]);
+    expect(await names()).toEqual(["exe-dev", "boat"]);
     const boat = (await vmProviderKeyFacts(home, { provider: "boat" }, null)).boatToken;
     expect(boat).toBe("absent");
   } finally {

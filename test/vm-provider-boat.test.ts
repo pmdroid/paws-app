@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import { createPluginRegistry } from "../src/plugins";
+import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
+import {
+  BOAT_ENDPOINT,
+  createBoat,
+  isProvisioningError,
+  type ExeDevFetch,
+} from "../src/provisioning";
+
+const name = "paws-boat-fixture";
+const id = "bx_fixture";
+
+type RequestLog = { path: string; method: string; body: unknown; headers: Headers };
+function fixture(respond: (request: RequestLog) => Response) {
+  const requests: RequestLog[] = [];
+  const ids = new Map<string, string>();
+  const fetch: ExeDevFetch = async (url, init) => {
+    expect(url.startsWith(`${BOAT_ENDPOINT}/`)).toBe(true);
+    const request = {
+      path: url.slice(BOAT_ENDPOINT.length),
+      method: init.method ?? "GET",
+      headers: new Headers(init.headers),
+      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+    };
+    requests.push(request);
+    return respond(request);
+  };
+  const client = createBoat({
+    fetch,
+    readToken: () => "boat_fixture_key",
+    lookup: (vm) => ids.get(vm) ?? null,
+  });
+  const plugin = createBoatVmPlugin(
+    client,
+    (error) => isProvisioningError(error) && error.code === "missing",
+  );
+  return { ids, requests, plugin, vm: plugin.adapter };
+}
+
+test("boat registers independently and sends snapshot, sleep/wake, exec, network and delete requests", async () => {
+  let state = "ready";
+  const { ids, requests, plugin, vm } = fixture(({ path, method }) => {
+    if (path === "/sandboxes" && method === "POST")
+      return Response.json({ sandbox: { id } }, { status: 202 });
+    if (path === "/sandboxes?limit=200") return Response.json({ sandboxes: [{ id, state }] });
+    if (path === `/sandboxes/${id}/stop`) state = "archived";
+    if (path === `/sandboxes/${id}/resume`) state = "ready";
+    if (path === `/sandboxes/${id}/commands`)
+      return Response.json({ exitCode: 0, stdout: "fixture", stderr: "" });
+    if (path === `/sandboxes/${id}/network`)
+      return Response.json({ network: { inbound: "boat-only", status: "enforced" } });
+    return Response.json({ sandbox: { state } });
+  });
+
+  const registry = createPluginRegistry([
+    { definition: plugin.definition, config: { snapshot: "bsh_fixture" } },
+  ]);
+  expect(registry.resolveInstalled("vm-provider", "boat")).toEqual(plugin.definition);
+  expect(plugin.capabilities).toEqual({
+    sleep: true,
+    exec: true,
+    snapshot: true,
+    closeInbound: true,
+    inbound: "provider-only",
+  });
+  expect(plugin.secret.name).toBe("boat");
+  expect(await vm.status(name)).toBe("missing");
+  expect(await vm.create(name, { snapshot: "bsh_fixture" }, "stable-create")).toEqual({ name, id });
+  ids.set(name, id);
+  expect(await vm.inspect(name)).toEqual({ name, state: "running", status: "ready" });
+  await vm.sleep(name);
+  expect(await vm.status(name)).toBe("stopped");
+  await vm.wake(name);
+  expect(await vm.status(name)).toBe("running");
+  expect(await vm.exec(name, "echo fixture", { timeoutMs: 2000 })).toEqual({
+    exitCode: 0,
+    stdout: "fixture",
+    stderr: "",
+  });
+  await vm.closeInbound(name);
+  expect(await vm.listVms()).toEqual([{ id, state: "running" }]);
+  expect(await vm.delete(name)).toBe("deleted");
+  ids.delete(name);
+  expect(await vm.delete(name)).toBe("missing");
+  expect(requests[0]?.headers.get("idempotency-key")).toBe("stable-create");
+  expect(requests[0]?.body).toEqual({
+    name,
+    from: "bsh_fixture",
+    ttlSeconds: null,
+    labels: { paws: "runner" },
+    network: { inbound: "boat-only", inboundAllow: [] },
+  });
+  expect(requests.map(({ method, path }) => [method, path])).toContainEqual([
+    "PUT",
+    `/sandboxes/${id}/network`,
+  ]);
+  expect(
+    requests.find(({ method }) => method === "DELETE")?.headers.get("X-Ascii-Confirm-Delete"),
+  ).toBe(id);
+});
+
+test("boat preserves real client authentication and plan refusal errors", async () => {
+  const { ids, vm } = fixture(({ method }) =>
+    method === "POST"
+      ? Response.json(
+          { code: "trial_auto_stop_required", message: "Trial sandboxes stop." },
+          { status: 403 },
+        )
+      : Response.json({ code: "invalid_api_key" }, { status: 401 }),
+  );
+  ids.set(name, id);
+  await expect(vm.status(name)).rejects.toMatchObject({ code: "unauthorized", status: 401 });
+  await expect(vm.listVms()).rejects.toMatchObject({ code: "unauthorized", status: 401 });
+  await expect(vm.create(name, { cpu: 2, memoryGb: 4 }, "create-1")).rejects.toMatchObject({
+    operation: "createVm",
+    status: 403,
+    message: "boat's plan does not allow turning auto-stop off; a runner VM needs that.",
+  });
+});
+
+test("boat refuses a provider response that leaves an inbound exception", async () => {
+  const { ids, vm } = fixture(() =>
+    Response.json({
+      network: { inbound: "boat-only", inboundAllow: ["192.0.2.1/32"], status: "enforced" },
+    }),
+  );
+  ids.set(name, id);
+  await expect(vm.closeInbound(name)).rejects.toMatchObject({
+    operation: "closeInbound",
+    code: "invalid_response",
+  });
+});

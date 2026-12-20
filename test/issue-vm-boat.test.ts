@@ -15,7 +15,12 @@ import {
 
 const SIZE = { cpu: 8, memoryGb: 16 };
 
-function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitMs?: number) {
+function setup(
+  boatOptions: FakeBoatOptions = {},
+  startsPerMinute = 10,
+  maxWaitMs?: number,
+  requireInboundBeforeBootstrap = false,
+) {
   let now = 1_000_000;
   const clock = {
     now: () => now,
@@ -37,6 +42,7 @@ function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitM
   });
   const vms = createBoatIssueVms({
     boat,
+    requireInboundBeforeBootstrap,
     bootstrap,
     queue,
     readToken: () => "boat_fake-key",
@@ -95,6 +101,22 @@ describe("boat issue VMs", () => {
     ]);
     if (refusal === null) expect(created).toBeNull();
     else expect((created as Error).message).toBe(refusal);
+  });
+
+  test("the plugin does not install or mint enrollment when inbound protection is refused", async () => {
+    const world = setup(
+      {
+        closeInbound: () => {
+          throw new ProvisioningError("closeInbound", "unauthorized", "Firewall denied.", 403);
+        },
+      },
+      10,
+      undefined,
+      true,
+    );
+    await expect(world.create("pas-1-vm")).rejects.toThrow("Firewall denied.");
+    expect(world.bootstrap.calls).toEqual([]);
+    expect(world.minted).toEqual([]);
   });
 
   test("an issue gets a VM from the snapshot, sleeps, wakes and is deleted", async () => {
