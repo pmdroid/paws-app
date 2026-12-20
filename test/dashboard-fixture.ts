@@ -9,6 +9,7 @@ import {
   enterMergeQueue,
   insertQueuedItem,
   postgresDb,
+  type Db,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
@@ -30,6 +31,7 @@ export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
     initialSettings?: string;
+    issueVmDebug?: (db: Db) => ServerOptions["issueVmDebug"];
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
     linearUsage?: () => Promise<LinearUsage>;
@@ -175,6 +177,7 @@ export async function startDashboardFixture(
     hostname: "127.0.0.1",
     db,
     workspaceAccess: access,
+    issueVmDebug: options.issueVmDebug?.(db),
     issueVmProviders: options.issueVmProviders,
     runnerModels: createRunnerModelCatalog({ store: db }).browser,
     runnerControl: options.runnerControl,

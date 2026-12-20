@@ -1,3 +1,4 @@
+import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "../issue-vm/debug";
 import { routeHootIntegration } from "./hoot-integration";
 import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
 import {
@@ -298,6 +299,7 @@ export type ServerOptions = {
   healthNow?: () => number;
   /** Clock the dashboard resources read their time-derived fields from. Defaults to the system clock. */
   dashboardNow?: () => Date;
+  issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
   /** Job-loop liveness, read by `/health` apart from the listener accepting connections. */
   jobLoop?: () => JobLoopLiveness | null;
@@ -439,6 +441,7 @@ export function startServer(options: ServerOptions = {}): Bun.Server<undefined> 
           githubWebhookSecret,
           linearWebhook,
           linearUsage: options.linearUsage,
+          issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
@@ -554,6 +557,7 @@ type Secrets = {
   linearWebhook: LinearWebhookDeps | undefined;
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
+  issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
@@ -765,6 +769,17 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         return Response.json(setup, { headers: setupHeaders });
       }
+      if (path === ISSUE_VM_DEBUG_PATH)
+        return secrets.issueVmDebug
+          ? secrets.issueVmDebug(
+              request,
+              { principal, origin: workspace.origin, csrfToken: access.session.csrfToken },
+              async () => {
+                const clientId = await workspace.clientId();
+                return store.run((q) => workspaceSessionIdsSteps(q, workspaceId, userId, clientId));
+              },
+            )
+          : Response.json({ error: "Issue VM diagnostics are not configured." }, { status: 404 });
       const clientId = await workspace.clientId();
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),

@@ -1,8 +1,8 @@
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { durationLabel, esc } from "./format";
 import { routeHref } from "./route";
-import { issueVmProviderLabel } from "./issue-vms";
+import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 import type { VmProviderStatus } from "./vm-provider-catalogue";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
@@ -109,6 +109,53 @@ async function request<T>(engine: string, path: string, method = "GET", body?: u
   return data as T;
 }
 
+const DEBUG_PATH = "/api/settings/issue-vm/debug";
+const TEST_IDENTIFIER = /^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/;
+type DebugResult = {
+  identifier: string;
+  linearUrl: string;
+  delegated: boolean;
+  pawsUrl?: string | null;
+  sessionStartedAt?: number | null;
+  phase?: { phase: string; provider: string | null; since: number; detail: string | null } | null;
+};
+
+function testIssueSession(result: DebugResult) {
+  if (result.sessionStartedAt == null || !Number.isFinite(result.sessionStartedAt)) return "";
+  const date = new Date(result.sessionStartedAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  return `<p class="sub">Paws session started <time datetime="${date.toISOString()}">${esc(date.toLocaleString())}</time>. An existing run or heartbeat does not prove a fresh install.</p>`;
+}
+
+function testIssueLinks(result: DebugResult) {
+  let linear = "";
+  try {
+    const target = new URL(result.linearUrl);
+    if (target.origin === "https://linear.app" && !target.username && !target.password)
+      linear = `<a class="btn" href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">Open in Linear</a>`;
+  } catch (error) {
+    journalCaught(error, "issue-vm-settings.debug-link", null);
+  }
+  const paws =
+    result.pawsUrl && /^\/dashboard\/issues\/[A-Za-z0-9_%.-]+$/.test(result.pawsUrl)
+      ? `<a class="btn" href="${esc(result.pawsUrl)}">Open Paws issue</a>`
+      : "";
+  return `<div class="row flex-wrap">${linear}${paws}</div>`;
+}
+
+function testIssueStatus(result: DebugResult) {
+  const phase = result.phase;
+  if (!phase)
+    return result.delegated
+      ? "Delegated to Paws. No Issue VM lifecycle has been reported yet."
+      : "Not delegated to Paws. Open the issue in Linear and choose Delegate to Paws, then refresh status here.";
+  const provider = phase.provider ? ` · ${issueVmProviderLabel(phase.provider)}` : "";
+  const elapsed = Number.isFinite(phase.since)
+    ? ` · ${durationLabel(Math.max(0, Date.now() - phase.since))}`
+    : "";
+  return esc(`${issueVmPhaseLabel(phase.phase)}${provider}${elapsed}`);
+}
+
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 function field(id: string, name: string, label: string, value: string, min: number, max: number) {
@@ -129,6 +176,13 @@ export function createIssueVmSettings() {
   let notes: Record<string, Note> = {};
   let busy = false;
   let recipient = "";
+  let debugAllowed = false;
+  let debugIdentifier = "";
+  let debugResult: DebugResult | null = null;
+  let debugBusy = false;
+  // Invalidates responses both across edits and when mounting another view.
+  let debugCheck = 0;
+  let debugMount = 0;
   const admin = () => settingsAreEditable();
   const note = (key: string) => {
     const entry = notes[key];
@@ -264,12 +318,91 @@ export function createIssueVmSettings() {
           "vm-sizes",
         )
       : "";
+  const debugSection = () =>
+    debugAllowed
+      ? section(
+          "Test an issue VM",
+          `<p class="sub">Staging only. Use a fresh disposable test issue for each verification. Check it here, then delegate it to Paws from Linear using your own account. That uses the normal issue path and may create a billable VM. Checking or refreshing status here does not start a VM.</p>
+          <form data-vm-debug class="col">
+            <div class="settings-field"><label for="issue-vm-test-identifier">Linear test issue</label><input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" required></div>
+            <div class="row"><button class="btn primary" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button></div>
+          </form>
+          <div class="col min-w-0" aria-live="polite" aria-busy="${debugBusy}">
+            ${note("debug")}
+            ${debugResult ? `<p><strong>${esc(debugResult.identifier)}</strong> · ${testIssueStatus(debugResult)}</p>${debugResult.phase?.detail ? `<p class="sub">${esc(debugResult.phase.detail)}</p>` : ""}${testIssueSession(debugResult)}${testIssueLinks(debugResult)}` : ""}
+          </div>`,
+          "issue-vm-debug",
+        )
+      : "";
+  const loadDebug = async () => {
+    if (!engine || !admin()) return;
+    const mount = debugMount;
+    try {
+      const response = await fetch(new URL(DEBUG_PATH, engine), {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) return;
+      const capability: { enabled?: boolean } = await response.json();
+      if (mount !== debugMount || !admin()) return;
+      debugAllowed = capability.enabled === true;
+      paint();
+    } catch (error) {
+      journalCaught(error, "issue-vm-settings.debug-capability", null);
+    }
+  };
+  const checkDebug = async (form: HTMLFormElement) => {
+    if (!engine || !debugAllowed || !admin() || debugBusy) return;
+    const identifier = form
+      .querySelector<HTMLInputElement>("[name=identifier]")!
+      .value.trim()
+      .toUpperCase();
+    debugIdentifier = identifier;
+    debugResult = null;
+    delete notes.debug;
+    if (!TEST_IDENTIFIER.test(identifier)) {
+      notes.debug = {
+        text: "Enter a Linear test issue identifier, for example TEST-123.",
+        failed: true,
+      };
+      paint();
+      return;
+    }
+    const check = ++debugCheck;
+    debugBusy = true;
+    paint();
+    try {
+      const result = await request<DebugResult>(engine, DEBUG_PATH, "POST", { identifier });
+      if (check === debugCheck) debugResult = result;
+    } catch (error) {
+      if (check === debugCheck) {
+        notes.debug = { text: error instanceof Error ? error.message : "Try again.", failed: true };
+      }
+    } finally {
+      if (check === debugCheck) {
+        debugBusy = false;
+        paint();
+      }
+    }
+  };
+  const editDebug = (event: Event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.id !== "issue-vm-test-identifier") return;
+    debugIdentifier = input.value;
+    if (debugResult || debugBusy || notes.debug) {
+      debugCheck++;
+      debugResult = null;
+      debugBusy = false;
+      delete notes.debug;
+      paint();
+    }
+  };
   const paint = () => {
     if (!root) return;
     renderMarkup(
       root,
       admin()
-        ? `${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
+        ? `${debugSection()}${deletesSection()}${limitsSection()}${spendSection()}${grantsSection()}${hostsSection()}${vmSection()}`
         : `${deletesSection()}${spendSection()}${grantsSection()}${vmSection()}`,
     );
   };
@@ -370,6 +503,11 @@ export function createIssueVmSettings() {
     );
   const submit = (event: Event) => {
     const form = event.target as HTMLFormElement;
+    if (form.matches("[data-vm-debug]")) {
+      event.preventDefault();
+      void checkDebug(form);
+      return;
+    }
     if (!engine || busy) return;
     event.preventDefault();
     if (form.matches("[data-limits]"))
@@ -452,6 +590,7 @@ export function createIssueVmSettings() {
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("click", click);
       root?.removeEventListener("change", change);
+      root?.removeEventListener("input", editDebug);
       root = next;
       engine = nextEngine;
       limits = null;
@@ -461,11 +600,19 @@ export function createIssueVmSettings() {
       failingDeletes = [];
       hosts = new Map();
       notes = {};
+      debugAllowed = false;
+      debugIdentifier = "";
+      debugResult = null;
+      debugBusy = false;
+      debugCheck++;
+      debugMount++;
       root.addEventListener("submit", submit);
       root.addEventListener("click", click);
       root.addEventListener("change", change);
+      root.addEventListener("input", editDebug);
       paint();
       void load();
+      void loadDebug();
     },
   };
 }
