@@ -2187,7 +2187,7 @@ export class Orchestrator {
       )) &&
       isResponseTaskMode(await this.store.run((q) => getTaskModeSteps(q, questionItem.id))),
     );
-    const outcome = await this.deliverPrompt(event, responseMode);
+    const outcome = await this.deliverPrompt(event, question?.id, responseMode);
     if (event.sessionId) {
       const sessionId = event.sessionId;
       const eventKey = event.dedupeKey;
@@ -11251,7 +11251,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async deliverPrompt(
     event: AcceptedLinearEvent,
-    redirect = false,
+    expectedQuestionId: string | undefined,
+    redirect: boolean,
   ): Promise<"answered" | "redirect" | "rejected"> {
     const sessionId = event.sessionId;
     let answer = event.body?.trim() ?? "";
@@ -11259,7 +11260,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (await this.store.run((q) => questionReplyConsumedSteps(q, sessionId, event.dedupeKey)))
       return "rejected";
     const open = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
-    if (open === null) return "rejected";
+    if (open === null || open.id !== expectedQuestionId) return "rejected";
     const createdAt =
       event.activityCreatedAtMs === undefined ? event.updatedAtMs : event.activityCreatedAtMs;
     if (createdAt === null || createdAt <= open.createdAt) return "rejected";
@@ -11290,6 +11291,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const user = answerer(answeredBy);
     if (user === null) return "rejected";
+    // A different question can become current while awaiting an authorization or item read.
+    const reply = (): QuestionReply => ({
+      sessionId,
+      expectedQuestionId: open.id,
+      deliveryId: event.dedupeKey,
+      body: answer,
+      answeredBy,
+      now: this.now(),
+    });
     if (open.kind === "visual-review") {
       const review = await this.store.run((q) => getVisualReviewSteps(q, open.id));
       const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
@@ -11369,7 +11379,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       (open.kind === "ci-help" && open.reason === MERGE_REVIEW_REASON)
     ) {
       const outcome = await this.answerInStore(
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: this.now() },
+        reply(),
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11389,7 +11399,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       )
         return "rejected";
       const outcome = await this.answerInStore(
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: this.now() },
+        reply(),
         questionEffects(this.store, {
           now: this.now(),
           maxAwakeMs: this.options.caps?.maxAwakeMs,
@@ -11434,7 +11444,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const answered = yield* answerSteps(
         q,
-        { sessionId, deliveryId: event.dedupeKey, body: answer, answeredBy, now: now() },
+        reply(),
         questionEffects(store, {
           maxAwakeMs: caps?.maxAwakeMs,
           timeLimits: caps?.limits,
@@ -15426,7 +15436,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       const answered = yield* answerSteps(
         q,
-        { sessionId, deliveryId: eventKey, body: answer, answeredBy, now },
+        {
+          sessionId,
+          expectedQuestionId: open.id,
+          deliveryId: eventKey,
+          body: answer,
+          answeredBy,
+          now,
+        },
         effects,
       );
       return answered.status === "answered" ? ("answered" as const) : ("rejected" as const);

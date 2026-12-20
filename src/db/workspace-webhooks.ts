@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, like } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { getWorkItemSteps } from "./items";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -244,10 +244,28 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   let identity: string;
   switch (source.type) {
     case "question.opened":
-    case "question.answered":
+    case "question.answered": {
+      const { question } = q.t;
+      const asked = yield* q.one(
+        q.orm
+          .select({ id: question.id })
+          .from(question)
+          .where(
+            and(
+              eq(question.id, source.questionId),
+              eq(question.itemId, item.id),
+              eq(question.sessionId, item.sessionKey),
+              eq(question.status, source.type === "question.answered" ? "answered" : "open"),
+              inArray(question.kind, ["agent", "clarification"]),
+              isNull(question.cancelledAt),
+            ),
+          ),
+      );
+      if (!asked) return;
       identity = source.questionId;
       data = { ...issue, question_id: source.questionId, url: linearUrl };
       break;
+    }
     case "pull_request.ready":
       if (!sha.test(source.head) || item.acceptedHead !== source.head || !pull(source)) return;
       identity = source.head;

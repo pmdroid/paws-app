@@ -12,6 +12,7 @@ import {
   listOutbox,
   recordConfirmedRemoteMergeSteps,
   recordItemPullRequest,
+  type WebhookDelivery,
 } from "../db";
 import { manageWorkspaceWebhooks } from "./admin";
 import { workspaceWebhookDeliverer } from "./delivery";
@@ -467,6 +468,59 @@ test("a subscription with no project covers the whole workspace and a project on
     expect(after.events).toEqual([]);
     expect(after.dropped).toHaveLength(1);
     expect(after.dropped[0]).toContain("no longer current");
+  } finally {
+    await f.close();
+  }
+});
+
+test("question events bind to the persisted question and never follow a replacement session", async () => {
+  const f = await fixture();
+  try {
+    await f.subscribe({ events: ["question.opened"] });
+    const original = await f.item({});
+    const unrelated = await f.item({});
+    const enqueue = (itemId: string, questionId: string) =>
+      f.db.transaction((q) =>
+        enqueueWorkspaceWebhookSteps(q, { type: "question.opened", itemId, questionId, now: 2 }),
+      );
+    await enqueue(original.id, unrelated.question);
+    await enqueue(original.id, original.question);
+    await enqueue(original.id, original.question);
+    const queued = (await listOutbox(f.db)).filter((row) => row.target === "webhook");
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.payload).toMatchObject({
+      event: { type: "question.opened", version: 1 },
+    });
+    expect((queued[0]!.payload as WebhookDelivery).event.data).toEqual({
+      issue_id: original.issue,
+      issue_key: original.key,
+      question_id: original.question,
+      url: `https://linear.app/issue/${original.key}`,
+    });
+
+    await f.db.transaction(function* (q) {
+      const { linearSession, workItem } = q.t;
+      yield* q.exec(
+        q.orm.insert(linearSession).values({
+          sessionId: "replacement",
+          issueId: original.issue,
+          organizationId: "o1",
+          teamId: "t1",
+          createdAt: 3,
+        }),
+      );
+      yield* q.exec(
+        q.orm
+          .update(workItem)
+          .set({ sessionKey: "replacement" })
+          .where(eq(workItem.id, original.id)),
+      );
+    });
+
+    const stale = await f.flush();
+    expect(stale.events).toEqual([]);
+    expect(stale.dropped).toHaveLength(1);
+    expect(stale.dropped[0]).toContain("no longer current");
   } finally {
     await f.close();
   }

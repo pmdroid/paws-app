@@ -51,7 +51,9 @@ has no project; only a subscription for all projects receives those. Every `data
 | `item.cancelled`      | `url` (Linear)                                               | The work was cancelled.                                                                                                                                                       |
 
 A subscription receives only the types it selected. New types may be added to version 1, so ignore
-types you do not handle.
+types you do not handle. Question events describe a change in question state on the original
+Linear session. Their `url` links to the issue, not to a specific question or to an answer
+endpoint. The event is not proof that a question is still open or permission to answer it.
 
 Events do not include issue descriptions, question or answer text, failure text, transcripts, or
 credentials. Runtime delivery is asynchronous and can be duplicated or reordered. Paws attempts
