@@ -490,7 +490,7 @@ function issuePage(
     const latest = detailed ? historyEvents(item, run).slice(-3).reverse() : [];
     const recent = latest.length
       ? `<section class="issue-line-section issue-mode-recent" aria-label="Recent activity"><h2>Recent activity</h2>${latest
-          .map(([at, label]) => detailLine(`${timelineTime(at)}<span>${esc(label)}</span>`))
+          .map(([at, label]) => `<div>${timelineTime(at)}<span>${esc(label)}</span></div>`)
           .join("")}</section>`
       : "";
     const direct =
