@@ -1,3 +1,4 @@
+import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { durationLabel, esc } from "./format";
@@ -54,9 +55,10 @@ function testIssueLinks(result: DebugResult) {
   } catch (error) {
     journalCaught(error, "workspace-debug.debug-link", null);
   }
+  const issuePath = dashboardIssuePath(result.identifier);
   const paws =
-    result.pawsUrl && /^\/dashboard\/issues\/[A-Za-z0-9_%.-]+$/.test(result.pawsUrl)
-      ? `<a class="btn" href="${esc(result.pawsUrl)}">Open Paws issue</a>`
+    TEST_IDENTIFIER.test(result.identifier) && result.pawsUrl === issuePath
+      ? `<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`
       : "";
   return `<div class="row flex-wrap">${linear}${paws}</div>`;
 }

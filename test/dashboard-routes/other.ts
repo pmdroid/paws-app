@@ -14,12 +14,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     anonymous: 200,
     publicReason: "static dashboard shell; its data routes require a session",
   }),
-  api("GET", "/dashboard/issues/:id", "canonical", "PAS-895", {
-    sample: "/dashboard/issues/PAS-1",
-    member: 200,
-    anonymous: 200,
-    publicReason: "static dashboard shell; issue data requires a session",
-  }),
   api("GET", "/dashboard/runs/:id/transcript", "canonical", "PAS-895", {
     via: "/dashboard",
     sample: "/dashboard/runs/{run}/transcript",
