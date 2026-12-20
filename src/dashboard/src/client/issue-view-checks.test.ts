@@ -77,8 +77,6 @@ test("a completed check can display the authenticated fetched output directly", 
     [checkKey("ENG-101", 2, "test")]: {
       status: "loaded",
       checkState: "passed",
-      detail: null,
-      findings: null,
       stdout: "all tests passed",
       stderr: "",
       truncated: false,
