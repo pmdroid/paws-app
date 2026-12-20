@@ -37,7 +37,6 @@ import {
   boatKeyCheck,
   createVmProviderChecks,
   exeDevKeyCheck,
-  instaBoxKeyCheck,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
@@ -45,13 +44,14 @@ import {
   createBoat,
   createExeDev,
   isProvisioningError,
-  createInstaBox,
+  ProvisioningError,
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
   type ExeDevBootstrap,
   type VmProvider,
+  type BoatProvider,
 } from "./provisioning";
 import {
   envelopeSubkey,
@@ -822,9 +822,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const pluginModule = await import("./plugins");
     // Only the host composition root chooses the preinstalled modules.
     const registry = pluginModule.createPluginRegistry(
-      options?.pluginInstallations ?? [{ definition: pluginModule.exeDevVmDefinition }],
+      options?.pluginInstallations ?? [
+        { definition: pluginModule.exeDevVmDefinition },
+        { definition: pluginModule.boatVmDefinition },
+        { definition: pluginModule.hetznerVmDefinition },
+      ],
     );
-    return { ...registry, createExeDevVmPlugin: pluginModule.createExeDevVmPlugin };
+    return {
+      ...registry,
+      createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
+      createBoatVmPlugin: pluginModule.createBoatVmPlugin,
+    };
   }).catch(async (error: unknown) => {
     savedSettings.release();
     try {
@@ -1625,10 +1633,37 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
-  const memberVmInstaBox = createInstaBox({
-    readToken: () => readVmProviderToken(paths.home, "instabox"),
-    lookup: providerVmId,
-  });
+  const boatAdapter = plugins?.resolveInstalled("vm-provider", "boat")
+    ? plugins.createBoatVmPlugin(
+        memberVmBoat,
+        (error) => isProvisioningError(error) && error.code === "missing",
+      ).adapter
+    : undefined;
+  const boatProvider: BoatProvider = boatAdapter
+    ? {
+        id: "boat",
+        createVm: (name, size, request) =>
+          boatAdapter.create(
+            name,
+            { ...size, ...(request?.from === undefined ? {} : { snapshot: request.from }) },
+            request?.key ?? name,
+          ),
+        async getVm(name) {
+          const vm = await boatAdapter.inspect(name);
+          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+          return vm;
+        },
+        deleteVm: boatAdapter.delete,
+        execVm: (name, command, execOptions) =>
+          execOptions?.timeoutMs === undefined
+            ? memberVmBoat.execVm(name, command)
+            : boatAdapter.exec(name, command, { timeoutMs: execOptions.timeoutMs }),
+        stopVm: boatAdapter.sleep,
+        resumeVm: boatAdapter.wake,
+        closeInbound: boatAdapter.closeInbound,
+        verifyInbound: boatAdapter.verifyInbound,
+      }
+    : memberVmBoat;
   const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
   const exeDevVmAdapter = plugins?.resolveInstalled("vm-provider", "exe-dev")
     ? plugins.createExeDevVmPlugin(
@@ -1641,15 +1676,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     home: paths.home,
     checks: {
       "exe-dev": exeDevKeyCheck(exeDevVmAdapter ?? issueVmExeDev),
-      boat: boatKeyCheck(memberVmBoat),
-      instabox: instaBoxKeyCheck(memberVmInstaBox),
+      boat: boatKeyCheck(boatAdapter ?? memberVmBoat),
     },
   });
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDev: issueVmExeDev,
     ...(exeDevVmAdapter ? { exeDevVmAdapter } : {}),
-    boat: memberVmBoat,
-    instaBox: memberVmInstaBox,
+    boat: boatProvider,
+    requireBoatInboundBeforeBootstrap: boatAdapter !== undefined,
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: async (provider) => (await provisionMemberVm(provider)).bootstrap,
     onPhase: reportIssueVmPhaseSteps,
@@ -1678,7 +1712,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: exeDevToken,
     sizes: memberVmSizes,
     tailscaleAuthKey,
-    providers: [memberVmBoat, memberVmInstaBox],
+    providers: [boatProvider],
+    requireInboundBeforeBootstrap: boatAdapter ? new Set<VmProvider["id"]>(["boat"]) : undefined,
     exeDev: exeDevMemberProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
@@ -2438,7 +2473,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...(options?.memberVm?.pollMs === undefined ? {} : { pollMs: options.memberVm.pollMs }),
       });
       registerMemberVmDeleteJob(created.jobs, {
-        providers: [exeDevMemberProvider, memberVmBoat, memberVmInstaBox],
+        providers: [exeDevMemberProvider, boatProvider],
         stopTask: async (itemId) => {
           if (orchestrator === null) throw new Error("Paws is still starting. Retry the delete.");
           await submitCommand(store, orchestrator.bus, {

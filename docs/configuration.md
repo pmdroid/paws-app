@@ -180,7 +180,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Member VM
 
-`[vm_sizes]` holds one size per VM provider, and `provider`, where Create VM makes new VMs: `exe-dev` (the default), `boat` or `instabox`. exe.dev takes **CPUs**, **Memory (GB)**, **Disk (GB)**, **Image** and **Default pool**; boat and InstaBox take CPUs and memory from their own sizes, and saving refuses any other with the allowed list. A provider without a size uses its default, and existing VMs keep their size; see [Choose the provider](create-vm.md#choose-the-provider). A single size saved under the old `[member_vm]` moves to the provider it named, or to exe.dev, when Paws starts. Save each provider's API key, and the Tailscale auth key, on Settings › Runner VMs.
+`[vm_sizes].provider` selects where Create VM makes new VMs: `exe-dev` (the default) or `boat`. Set per-provider CPU, memory and disk defaults through [the VM sizing environment variables](create-vm.md#choose-the-size). Sizing changes affect new VMs only. Save each provider's API key and the Tailscale auth key on Settings › Runner VMs.
 
 ### Telemetry
 

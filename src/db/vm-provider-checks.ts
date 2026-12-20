@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { type Q } from "./db";
 
-export const VM_PROVIDER_KEY_NAMES = ["exe-dev", "boat", "instabox", "tailscale"] as const;
+export const VM_PROVIDER_KEY_NAMES = ["exe-dev", "boat", "tailscale"] as const;
 export type VmProviderKeyName = (typeof VM_PROVIDER_KEY_NAMES)[number];
 
 export type VmProviderCheckState = "working" | "limited" | "rejected" | "unreachable";

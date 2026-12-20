@@ -24,7 +24,7 @@ import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 
-export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "instabox", "host"] as const;
+export const ISSUE_VM_PROVIDERS = ["exe-dev", "boat", "host"] as const;
 export type IssueVmProvider = (typeof ISSUE_VM_PROVIDERS)[number];
 
 export const ISSUE_VM_STATES = [
@@ -767,13 +767,18 @@ export function* issueVmAwakeIntervalsSteps(
 export type IssueVmSpendSettings = {
   monthlyLimitUsd: number;
   boatSnapshot: string | null;
-  instaboxSnapshot: string | null;
 };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   const { issueVmSpend: s } = q.t;
-  const row = yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)));
-  return (row ?? null) as IssueVmSpendSettings | null;
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ monthlyLimitUsd: s.monthlyLimitUsd, boatSnapshot: s.boatSnapshot })
+        .from(s)
+        .where(eq(s.workspaceId, workspaceId)),
+    )) ?? null
+  );
 }
 
 export function* saveIssueVmSpendSettingsSteps(

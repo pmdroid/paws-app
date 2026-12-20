@@ -83,7 +83,6 @@ export type ProbeFacts = {
   githubDelivery?: { event: string; receivedAt: number } | null;
   exeDevToken?: ExeDevTokenStatus;
   boatToken?: ExeDevTokenStatus;
-  instaboxToken?: ExeDevTokenStatus;
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
   /** `owner/repo` names the workspace chose, plus `PAWS_GITHUB_REPOS`. */
@@ -166,7 +165,7 @@ export async function vmProviderKeyFacts(
   home: string,
   settings: VmSizes | undefined,
   store: Db | null,
-): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken" | "instaboxToken">> {
+): Promise<Pick<ProbeFacts, "exeDevToken" | "boatToken">> {
   const used = new Set([
     memberVmProvider(settings),
     ...((await readPawsDb(store, (db) => db.run(memberVmProvidersSteps))) ?? []),
@@ -175,11 +174,9 @@ export async function vmProviderKeyFacts(
     used.has(provider) ? { status: vmProviderTokenStatus(home, provider) } : null;
   const exeDev = status("exe-dev");
   const boat = status("boat");
-  const instabox = status("instabox");
   return {
     ...(exeDev && { exeDevToken: exeDev.status }),
     ...(boat && { boatToken: boat.status }),
-    ...(instabox && { instaboxToken: instabox.status }),
   };
 }
 

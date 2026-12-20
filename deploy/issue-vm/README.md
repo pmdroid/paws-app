@@ -11,7 +11,7 @@
 | `disk.sh`      | Runs on the host as root: the thin pool and each issue VM's own disk in it                                                      |
 | `vm.sh`        | Runs in each VM unit on the host: the seed, disk owner and network before Cloud Hypervisor, and the sign-in check before a stop |
 
-The boat and InstaBox snapshots run the same `provision.sh` and `seal.sh` with the same `image.env`.
+The boat snapshots run the same `provision.sh` and `seal.sh` with the same `image.env`.
 
 ## Build
 

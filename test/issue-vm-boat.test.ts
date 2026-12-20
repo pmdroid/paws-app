@@ -15,7 +15,13 @@ import {
 
 const SIZE = { cpu: 8, memoryGb: 16 };
 
-function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitMs?: number) {
+function setup(
+  boatOptions: FakeBoatOptions = {},
+  startsPerMinute = 10,
+  maxWaitMs?: number,
+  requireInboundBeforeBootstrap = false,
+  verifyInbound?: (name: string) => Promise<void>,
+) {
   let now = 1_000_000;
   const clock = {
     now: () => now,
@@ -36,7 +42,8 @@ function setup(boatOptions: FakeBoatOptions = {}, startsPerMinute = 10, maxWaitM
     ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
   });
   const vms = createBoatIssueVms({
-    boat,
+    boat: verifyInbound === undefined ? boat : { ...boat, verifyInbound },
+    requireInboundBeforeBootstrap,
     bootstrap,
     queue,
     readToken: () => "boat_fake-key",
@@ -95,6 +102,22 @@ describe("boat issue VMs", () => {
     ]);
     if (refusal === null) expect(created).toBeNull();
     else expect((created as Error).message).toBe(refusal);
+  });
+
+  test("the plugin does not install or mint enrollment when inbound protection is refused", async () => {
+    const world = setup(
+      {
+        closeInbound: () => {
+          throw new ProvisioningError("closeInbound", "unauthorized", "Firewall denied.", 403);
+        },
+      },
+      10,
+      undefined,
+      true,
+    );
+    await expect(world.create("pas-1-vm")).rejects.toThrow("Firewall denied.");
+    expect(world.bootstrap.calls).toEqual([]);
+    expect(world.minted).toEqual([]);
   });
 
   test("an issue gets a VM from the snapshot, sleeps, wakes and is deleted", async () => {
@@ -213,6 +236,22 @@ describe("boat issue VMs", () => {
     expect((error as BoatIssueVmError).code).toBe("retention");
     expect((error as Error).message).toContain("Turn zero data retention off");
     expect(bootstrap.calls).toHaveLength(0);
+  });
+
+  test("a wake retry rechecks the network even when the sandbox is already running", async () => {
+    const checks: string[] = [];
+    let inboundVerified = false;
+    const { boat, vms, create } = setup({}, 10, undefined, true, async (name) => {
+      checks.push(name);
+      if (!inboundVerified) throw new Error("Inbound is not verified");
+    });
+    await create("pas-1-vm");
+    await expect(vms.wake("pas-1-vm")).rejects.toThrow("Inbound is not verified");
+    const resumes = boat.calls.filter(({ operation }) => operation === "resumeVm").length;
+    inboundVerified = true;
+    await vms.wake("pas-1-vm");
+    expect(checks).toEqual(["pas-1-vm", "pas-1-vm"]);
+    expect(boat.calls.filter(({ operation }) => operation === "resumeVm")).toHaveLength(resumes);
   });
 
   test("a VM boat no longer lists after sleeping is lost, not awake", async () => {

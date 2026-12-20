@@ -91,6 +91,7 @@ describe("boat client", () => {
         type: "large",
         ttlSeconds: null,
         labels: { paws: "runner" },
+        network: { inbound: "boat-only", inboundAllow: [] },
       });
     }
   });
@@ -240,6 +241,7 @@ describe("boat client", () => {
       from: "paws-issue-vm",
       ttlSeconds: null,
       labels: { paws: "runner" },
+      network: { inbound: "boat-only", inboundAllow: [] },
     });
     expect(sent[1]?.body).toMatchObject({ type: "small", from: "bsh_abc123" });
     const refused = await failure(boat.createVm("ada-paws", undefined, { key: "k", from: "a b" }));
@@ -282,7 +284,11 @@ describe("boat client", () => {
     const { boat, sent, slept } = client(() => policy("enforced"));
     await boat.closeInbound("ada-paws");
     expect(sent.map((r) => [r.method, r.url, r.body])).toEqual([
-      ["PUT", `${BOAT_ENDPOINT}/sandboxes/${ID}/network`, { inbound: "boat-only" }],
+      [
+        "PUT",
+        `${BOAT_ENDPOINT}/sandboxes/${ID}/network`,
+        { inbound: "boat-only", inboundAllow: [] },
+      ],
     ]);
     expect(slept).toEqual([]);
   });
