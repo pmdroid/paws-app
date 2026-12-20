@@ -148,22 +148,9 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
         hint:
           data.parallel === undefined
             ? "This Paws merges one pull request of a lane at a time."
-            : "Green pull requests that change none of the same files merge together.",
+            : "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
       },
       `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint"${data.parallel === undefined ? " disabled" : ""}>${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
-    )}
-    ${settingsRow(
-      {
-        label: "Check main after a batch",
-        hint: "When main's CI fails after a batch, the lane merges one at a time until main is green again.",
-      },
-      settingsChoice({
-        kind: "checkbox",
-        name: "merge-batch-check",
-        label: "Check main after a batch",
-        defaultChecked: true,
-        disabled: true,
-      }),
     )}
   </section>`;
 }

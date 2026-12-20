@@ -113,8 +113,7 @@ test("each lane control reads its setting from the settings API", async () => {
   expect(field(root, '[name="lane-person"]').checked).toBe(false);
   expect(field(root, '[name="lane-no-project"]:checked').value).toBe("own");
   expect(field<HTMLSelectElement>(root, '[name="merge-parallel"]').value).toBe("3");
-  const batch = field(root, '[name="merge-batch-check"]');
-  expect([batch.checked, batch.disabled]).toEqual([true, true]);
+  expect(root.querySelector('[name="merge-batch-check"]')).toBeNull();
   for (const text of ["Merge lanes", "Give each lane its own", "One lane, like a project"])
     expect(section.textContent).toContain(text);
 });
@@ -182,8 +181,8 @@ test("at 375 px every lane label wraps inside the section instead of scrolling s
   expect(window.innerWidth).toBe(375);
   const section = field<HTMLElement>(root, "#merge-lanes");
   expect(section.innerHTML).not.toMatch(/nowrap|w-\[|min-w-\[|overflow-x/);
-  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(4);
-  expect(section.querySelectorAll(".ds-choice")).toHaveLength(6);
+  expect(section.querySelectorAll(".ds-setting > .ds-controls")).toHaveLength(3);
+  expect(section.querySelectorAll(".ds-choice")).toHaveLength(5);
   expect(field(root, "#merge-lanes-preview").classList.contains("ds-hint")).toBe(true);
 });
 
