@@ -2,14 +2,18 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { dashboardIssuePath } from "../dashboard-links";
 import { workItemForSessionSteps, type Db } from "../db";
 import type { createHootIssueTracker, HootIssueScope } from "../linear";
-import { isRecord, json, readJson, sameToken } from "../settings/handler";
+import { json, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { itemIssueVmStatusSteps } from "./phase";
+import { itemIssueVmStatusSteps } from "../issue-vm";
 
 export const ISSUE_VM_DEBUG_PATH = "/api/settings/issue-vm/debug";
 
 type DebugScope = HootIssueScope & { workspaceId: string };
 const SCOPE_KEYS = ["workspaceId", "organizationId", "teamId", "projectId"] as const;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function parseIssueVmDebugScope(raw: string | undefined): DebugScope | null {

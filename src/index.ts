@@ -1,4 +1,3 @@
-import { createIssueVmDebug, parseIssueVmDebugScope } from "./issue-vm/debug";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
@@ -414,7 +413,13 @@ import {
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
-import { createHootIntegration, loadHootIntegration, startServer } from "./server";
+import {
+  createHootIntegration,
+  createIssueVmDebug,
+  loadHootIntegration,
+  parseIssueVmDebugScope,
+  startServer,
+} from "./server";
 import {
   activeAgentFleet,
   activeRunnerReadiness,

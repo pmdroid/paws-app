@@ -4,7 +4,7 @@ import {
   createIssueVmDebug,
   ISSUE_VM_DEBUG_PATH,
   parseIssueVmDebugScope,
-} from "../src/issue-vm/debug";
+} from "../src/server/issue-vm-debug";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";

@@ -1,4 +1,4 @@
-import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "../issue-vm/debug";
+import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeHootIntegration } from "./hoot-integration";
 import { manageWorkspaceWebhooks, WORKSPACE_WEBHOOKS_PATH } from "../workspace-webhooks";
 import {
